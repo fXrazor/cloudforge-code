@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Test VM with fewer inputs; use existing Azure resources — 21 December 2026
+
+Dale (15:03): a test VM stopped on os_disk "Storage account type" (empty, flagged required). It is the disk SKU, not a storage account; it is required unless `os_managed_disk_id` boots from an existing OS disk (pick-one rule, which is why the schema says optional but the form shows a red dot). Dale also wanted existing cloud resources (disks, storage…) selectable through the SDK and referenced from Terraform. Branch `claude/project-thread-b12d8r` (code + backend).
+
+- `studio/src/quickStartDefaults.ts` (+test): quick-start values per type/path (VM: size Standard_B2s, admin user, `os_disk.caching` ReadWrite, `os_disk.storage_account_type` StandardSSD_LRS with the provider's list and a note, Ubuntu 24.04 / Windows Server 2022 image; VMSS, managed disk, NIC ip_configuration, public IP, storage account, AKS pool, service plan, key vault, Log Analytics, ACR, aws_instance, google_compute_instance). Folded in by the provider-rules enhancer and by `liveSchemaAttributes`/`liveSchemaBlocks` (`default` seeds new resources/blocks, `options` makes a dropdown, `riskGuidance` shows the note). `App.addCatalogueResource` seeds top-level ones. Empty fields with a value show "Suggested for a test deployment. Use X"; a block with 2+ shows "Use suggested values".
+- Existing resources: backend `listAzureExistingResources` (`az resource list --resource-type`, 14 allow-listed ARM types, 200 cap, read-only) → `src/canvas/existingCloudResources.ts` (shared allow-list + payload parser) → `requestAzureExistingResources` / `azureExistingResources` messages → `ExistingCloudResourcePicker.tsx` under any azurerm field whose reference type is listed (`existingCloud.ts`). Choosing one adds `data "<type>" { name, resource_group_name }` once (reused if already there) and binds the field to `data.<type>.<label>.id` (or `.name`). Attached disks / other regions are listed but marked restricted.
+- `os_managed_disk_id`: azurerm 4.x/5.x CAN boot a Linux/Windows VM from an existing OS disk. Choosing one clears admin user/password, source image, admin_ssh_key, `os_disk.storage_account_type`/name/size (`existingOsDiskPatch`). Existing data disks still go through `azurerm_virtual_machine_data_disk_attachment`.
+- `referenceInference.ts`: `os_managed_disk_id` → azurerm_managed_disk, `source_image_id` → azurerm_image. `formBuildTerraform.ts`: the fill pass skips a pick-one member that clashes with a value the form starts with.
+- Checks (cloud): studio tsc clean, 656/656; extension `node --test test/*.test.ts` 499 pass; extension esbuild bundle ok; backend new parser/allow-list test passes standalone (crate is Windows-only, `cargo test` not run here). Not run: Windows app, live `az` listing.
+- Needs a backend build with this commit for the picker to list anything (older service answers "method not found" → the picker shows a failure line).
+- Checklist: project files `test-vm-quick-start/TEST-CHECKLIST.md`.
+
 ## Status checkpoint: everything merged — 21 December 2026, 13:00
 
 Dale (12:43): "merge all work and hand off and build installer". All open work is now on `main`:

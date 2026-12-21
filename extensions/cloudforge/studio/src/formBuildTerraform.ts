@@ -9,7 +9,7 @@ import { providerRegions } from './fixture.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { terraformCode } from './terraformProjection.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
-import { oneOfRules, unmetOneOf, unmetTogether } from './providerRules.ts';
+import { oneOfIssues, oneOfRules, unmetOneOf, unmetTogether } from './providerRules.ts';
 import { additionalBlocks, requiredBlockInstances, type BlockDefinition } from './formDefinition.ts';
 import { isSensitiveProperty } from './variables.ts';
 
@@ -57,7 +57,11 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 				let attributes: readonly AttrDef[] = getDef(entry.type)?.attributes ?? [];
 				for (const type of scope.prefix) { const definition = level.find(item => item.type === type); level = definition?.children ?? []; attributes = definition?.attributes ?? []; }
 				const simple = scope.members.filter(member => !member.includes('.'));
-				const choice = simple.find(member => attributes.some(attribute => attribute.name === member && !attribute.readOnly && attribute.type !== 'block')) ?? simple.find(member => level.some(item => item.type === member));
+				// Skip a member that would clash with a value the form already starts with (a VM's OS disk type rules out os_managed_disk_id).
+				const conflicts = () => oneOfIssues(resource, entry.type).filter(issue => /Set only one/.test(issue)).length;
+				const clashes = (member: string) => { const before = conflicts(); const had = Object.hasOwn(scope.values, member); scope.values[member] = 'x'; const after = conflicts(); if (!had) { delete scope.values[member]; } return after > before; };
+				const settable = simple.filter(member => attributes.some(attribute => attribute.name === member && !attribute.readOnly && attribute.type !== 'block'));
+				const choice = settable.find(member => !clashes(member)) ?? simple.find(member => level.some(item => item.type === member)) ?? settable[0];
 				if (!choice) { continue; }
 				const block = level.find(item => item.type === choice);
 				if (block) { const added = requiredBlockInstances([{ ...block, min: 1 }], () => id + '-block-' + next++); fillBlocks(added, level); scope.blocks.push(...added); continue; }

@@ -286,3 +286,19 @@ test('Studio can open the subscription picker but cannot supply an account or a 
 		assert.equal(parseWebviewMessage({ ...request, [key]: 'unexpected' }), undefined);
 	}
 });
+
+test('existing Azure resource listing: only allow-listed types, payload rows validated', async () => {
+	const { parseAzureExistingResourcesPayload } = await import('../src/canvas/existingCloudResources.ts');
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureExistingResources', resourceType: 'microsoft.compute/DISKS', refresh: true }), { type: 'requestAzureExistingResources', resourceType: 'Microsoft.Compute/disks', refresh: true });
+	assert.equal(parseWebviewMessage({ type: 'requestAzureExistingResources', resourceType: 'Microsoft.Compute/virtualMachines' }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'requestAzureExistingResources', resourceType: 'Microsoft.Compute/disks & whoami' }), undefined);
+	const payload = parseAzureExistingResourcesPayload({ status: 'ok', resourceType: 'Microsoft.Compute/disks', refreshedAt: '2026-12-21T15:00:00Z', truncated: false, resources: [
+		{ id: '/subscriptions/1/resourceGroups/rg/providers/Microsoft.Compute/disks/os1', name: 'os1', resourceGroup: 'rg', location: 'UKSouth', sku: 'StandardSSD_LRS' },
+		{ id: 'bad', name: 'x', resourceGroup: 'rg', location: 'uksouth' },
+		{ id: '/subscriptions/1/resourceGroups/rg/providers/Microsoft.Compute/disks/os2', name: 'os2\u0007', resourceGroup: 'rg', location: 'uksouth' },
+	] }, 'Microsoft.Compute/disks');
+	assert.ok(payload);
+	assert.equal(payload.resources.length, 1);
+	assert.equal(payload.resources[0].location, 'uksouth');
+	assert.equal(parseAzureExistingResourcesPayload({ status: 'weird', resources: [] }, 'Microsoft.Compute/disks'), undefined);
+});

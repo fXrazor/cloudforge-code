@@ -1,4 +1,7 @@
 import { IdentityInspector } from './IdentityInspector.tsx';
+import { ExistingCloudResourcePicker, type ExistingCloudProps } from './ExistingCloudResourcePicker.tsx';
+import { existingCloudKind } from './existingCloud.ts';
+import { quickStartValue } from './quickStartDefaults.ts';
 import { AccessGrants } from './AccessGrants.tsx';
 import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
@@ -10,7 +13,7 @@ import { listedRegion, regionPatch } from './regionMatch.ts';
 import { Code2, ExternalLink, Trash2 } from 'lucide-react';
 import { LiveOfferingPicker, type LiveOfferingPickerProps, type OfferingColumn, type OfferingRow } from './LiveOfferingPicker.tsx';
 import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
-import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
+import { Fragment, useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
@@ -22,7 +25,7 @@ import { MetaArguments } from './MetaArguments.tsx';
 import { ResourceOutputs } from './ResourceOutputs.tsx';
 import { ResourceLinks } from './ResourceLinks.tsx';
 import type { AssociationOption } from './resourceLinks.ts';
-import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
+import { bindingKey, canBindField, eligibleReferenceTargets, hasRefBinding, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
 import { namePatch } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
 import { addressHint, addressRanges, AZURE_SUBNET_DELEGATIONS, blockHints, buildDelegationBlock, formatUtilizationLabel, inlineSubnetsToConvert, ipv4Range, ipv6Range, networkAddressPlan, nextFreeRange, planMultiAzSubnets, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
@@ -166,6 +169,21 @@ function ProviderOutput({ name, value }: { name: string; value: string }) {
 	return <div className="schema-field"><label>{name.replaceAll('_', ' ')}<input aria-label={name + ' provider output'} readOnly value={value}/></label><p className="field-help">Provider output · read only</p></div>;
 }
 
+/** An empty field with a quick-start value offers "Use <value>" (fields bound to a variable or reference never do). */
+function quickStartHint(resource: Resource, typeName: string, path: string, target: FieldTarget, value: string): { text: string; suggestion: string } | undefined {
+	if (value.trim() || resource.blockKind === 'data' || extraFieldValue(resource, target) !== undefined) { return undefined; }
+	const key = bindingKey(target);
+	if (resource.fieldBindings?.[key] || hasRefBinding(resource.resourceRefs?.[key])) { return undefined; }
+	const quick = quickStartValue(typeName, path);
+	return quick ? { text: 'Suggested for a test deployment.', suggestion: quick.value } : undefined;
+}
+
+/** The empty fields of one block that have quick-start values, as [name, value]. */
+function quickStartFills(resource: Resource, block: ResourceBlock, fields: readonly string[]): [string, string][] {
+	const typeName = resourceDefinition(resource).type;
+	return fields.flatMap(name => { const target: FieldTarget = { kind: 'block', blockId: block.id, name }; const quick = quickStartHint(resource, typeName, fieldTargetPath(resource, target).join('.'), target, block.values[name] ?? ''); return quick ? [[name, quick.suggestion] as [string, string]] : []; });
+}
+
 function fieldState(resource:Resource,architecture:Architecture|undefined,target:FieldTarget,dispatch:Dispatch<Action>,onManageVariables?:()=>void,onRevealResource?:(id:string)=>void,liveSchemas?:LiveSchemaMap,onConfigureTerraform?:(query?:string)=>void) {
 	const path = fieldTargetPath(resource,target);
 	const available = architecture&&inheritedReference(architecture,{...resource,inheritanceOverrides:[]},path);
@@ -185,7 +203,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, existingCloud, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; existingCloud?: ExistingCloudProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const properties = editableFields(resource, liveSchemas);
@@ -244,7 +262,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   if (!resource.catalogue && definition?.type === 'list') { try { JSON.parse(value); } catch { display = JSON.stringify([value]); } }
   if (!resource.catalogue && definition?.type === 'bool' && ['Enabled','Disabled'].includes(value)) { display = value === 'Enabled' ? 'true' : 'false'; }
   const address = addressHint(architecture, resource, path);
-  const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
+  const quick = quickStartHint(resource, typeName, path, {kind:'setting',name}, display);
+  const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : quick ? { ...quick, onUse: update } : undefined;
   const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} compactHint={!primaryParameters[typeName]?.includes(path) && classifyFieldTier(baseDefinition) !== 'essential'} {...binding({kind:'setting',name})} />;
   const staleRegionWarning = (() => {
    const val = display.trim();
@@ -458,6 +477,12 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     <p className="live-sku-warning" role="status">{staleRegionWarning}</p>
    </div>;
   }
+  if (existingCloud && existingCloudKind(resource, definition)) {
+   return <div key={name} className="vm-size-field-wrap">
+    {fieldNode}
+    <ExistingCloudResourcePicker resource={resource} architecture={architecture} target={{kind:'setting',name}} definition={definition} existing={existingCloud}/>
+   </div>;
+  }
   return fieldNode;
  }
 
@@ -598,7 +623,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					</div>
 				</details>
 			)}
-			<NestedBlocks onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} gcpSqlOfferings={gcpSqlOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
+			<NestedBlocks existingCloud={existingCloud} onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} gcpSqlOfferings={gcpSqlOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
@@ -655,7 +680,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	);
 }
 
-function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, azureVmImageOfferings, gcpSqlOfferings }: {
+function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, azureVmImageOfferings, gcpSqlOfferings, existingCloud }: {
+	existingCloud?: ExistingCloudProps;
 	onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void;
 	onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void;
 	onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void;
@@ -946,14 +972,15 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 					<div className="nested-block-body">
 						{blockHints[block.type] ? <p className="field-help block-hint">{blockHints[block.type]}</p> : definition?.description && <p className="field-help">{definition.description}</p>}
 						{!definition && <p className="field-help">Schema unavailable. Existing values are preserved; review against your provider version.</p>}
+						{(() => { const fills = quickStartFills(resource, block, fields); return fills.length > 1 ? <p className="field-help quick-start-fill">{fills.length} fields have suggested test values. <button type="button" className="quiet-button" onClick={() => update({ ...block, values: { ...block.values, ...Object.fromEntries(fills) } })}>Use suggested values</button></p> : null; })()}
 						{fields.map(name => {
 							const blockAttr = definition?.attributes?.find(field => field.name === name);
 							const blockSensitive = isSensitiveProperty(blockAttr?.name ?? name, blockAttr?.sensitive) || isSensitiveProperty(name, blockAttr?.sensitive);
 							return isComputedField(liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
 								? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
-								: <SchemaField key={name} name={name} value={block.values[name] ?? ''} definition={blockAttr} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>;
+								: <Fragment key={name}><SchemaField name={name} value={block.values[name] ?? ''} definition={blockAttr} hint={(() => { const quick = quickStartHint(resource, resourceDefinition(resource).type, fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), { kind: 'block', blockId: block.id, name }, block.values[name] ?? ''); return quick ? { ...quick, onUse: (value: string) => update({ ...block, values: { ...block.values, [name]: value } }) } : undefined; })()} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/><ExistingCloudResourcePicker resource={resource} architecture={architecture} target={{ kind: 'block', blockId: block.id, name }} definition={fieldDefinition(resource, { kind: 'block', blockId: block.id, name }, liveSchemas)} existing={existingCloud}/></Fragment>;
 						})}
-						<NestedBlocks blocks={block.blocks} definitions={definition?.children ?? []} scope={label} parentBlockId={block.id}
+						<NestedBlocks existingCloud={existingCloud} blocks={block.blocks} definitions={definition?.children ?? []} scope={label} parentBlockId={block.id}
 								resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform} onChange={children => update({ ...block, blocks: children })} />
 						<button type="button" className="remove-block code-action" disabled={required} title={removeTitle} onClick={() => onChange(blocks.filter(item => item.id !== block.id))}><Trash2 size={13} aria-hidden="true"/>{required ? label + ' is required' : 'Remove ' + label}</button>
 					</div>

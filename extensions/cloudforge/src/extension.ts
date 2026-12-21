@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload } from './canvas/existingCloudResources';
 import { randomBytes } from 'node:crypto';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
@@ -1529,6 +1530,7 @@ export function activate(context: ExtensionContext): void {
 	const cachedAwsAvailabilityZones = new TimedCache<CanvasAwsAvailabilityZonesPayload>(OFFERINGS_TTL_MS);
 	const cachedGcpZones = new TimedCache<CanvasGcpZonesPayload>(OFFERINGS_TTL_MS);
 	const cachedAzureResourceGroups = new TimedCache<CanvasAzureResourceGroupsPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedAzureExistingResources = new TimedCache<AzureExistingResourcesPayload>(LIVE_INVENTORY_TTL_MS);
 	const cachedAwsVpcs = new TimedCache<CanvasAwsVpcsPayload>(LIVE_INVENTORY_TTL_MS);
 	const cachedGcpNetworks = new TimedCache<CanvasGcpNetworksPayload>(LIVE_INVENTORY_TTL_MS);
 	const cachedAzureComputeQuotas = new TimedCache<AzureComputeQuotasPayload>(LIVE_INVENTORY_TTL_MS);
@@ -1735,6 +1737,20 @@ export function activate(context: ExtensionContext): void {
 		}, p => p.status === 'ok');
 	}
 
+	async function loadAzureExistingResources(workspaceId: string, resourceType: string, refresh = false): Promise<AzureExistingResourcesPayload> {
+		return cachedAzureExistingResources.getOrLoad(`${workspaceId}|${resourceType}`, refresh, async () => {
+			const result = await callService<unknown>('listAzureExistingResources', { workspaceId, resourceType });
+			return (result.ok ? parseAzureExistingResourcesPayload(result.value, resourceType) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not list existing Azure resources. Update the CloudForge service if this keeps happening.'),
+				resourceType,
+				refreshedAt: new Date().toISOString(),
+				resources: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
+	}
+
 	async function loadAwsVpcs(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsVpcsPayload> {
 		const normalized = region.trim().toLowerCase();
 		return cachedAwsVpcs.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
@@ -1857,6 +1873,7 @@ export function activate(context: ExtensionContext): void {
 			cachedAzurePostgresSkus.clear();
 			cachedAzureStorageSkus.clear();
 			cachedAzureResourceGroups.clear();
+			cachedAzureExistingResources.clear();
 			cachedAzureComputeQuotas.clear();
 			cachedAzureKeyVaults.clear();
 		}
@@ -3310,6 +3327,7 @@ export function activate(context: ExtensionContext): void {
 		onLoadAwsAvailabilityZones: loadAwsAvailabilityZones,
 		onLoadGcpZones: loadGcpZones,
 		onLoadAzureResourceGroups: loadAzureResourceGroups,
+		onLoadAzureExistingResources: loadAzureExistingResources,
 		onLoadAwsVpcs: loadAwsVpcs,
 		onLoadGcpNetworks: loadGcpNetworks,
 		onInspectDependencies: inspectArchitectureDependenciesOutcome,

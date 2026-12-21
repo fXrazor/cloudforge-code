@@ -12,6 +12,7 @@
  * losing typed reference or inheritance constraints.
  */
 
+import { quickStartValue, withQuickStart } from './quickStartDefaults.ts';
 import type { AttrDef, AttrType } from './cloudlab-core/catalog/types.ts';
 import type { BlockDefinition } from './formDefinition.ts';
 import type { LiteralShape } from '../../src/canvas/literalSchema.ts';
@@ -187,7 +188,7 @@ export function liveSchemaAttributes(source: HostFormSchema, curatedAttributes: 
 		if (attr.access === 'computedOnly') {
 			continue;
 		}
-		merged.set(attr.name, toAttrDef(attr, curatedByName.get(attr.name)));
+		merged.set(attr.name, withQuickStart(toAttrDef(attr, curatedByName.get(attr.name)), quickStartValue(schema.typeName, attr.name)));
 	}
 	return [...merged.values()];
 }
@@ -210,7 +211,7 @@ export function liveSchemaBlocks(source: HostFormSchema, curatedAttributes: read
 		const curatedChildren = new Map((curated?.children ?? []).filter(child => child.type !== 'block').map(child => [child.name, child]));
 		const attributes: AttrDef[] = block.attributes
 			.filter(attr => attr.access !== 'computedOnly')
-			.map(attr => toAttrDef(attr, curatedChildren.get(attr.name)));
+			.map(attr => withQuickStart(toAttrDef(attr, curatedChildren.get(attr.name)), quickStartValue(schema.typeName, [...path, attr.name].join('.'))));
 		const fields = Object.fromEntries(
 			attributes
 				.map(attr => [attr.name, attr.default ?? curatedChildren.get(attr.name)?.default] as const)

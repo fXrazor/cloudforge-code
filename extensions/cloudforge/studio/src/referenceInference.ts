@@ -7,6 +7,8 @@ import type { AttrDef } from './cloudlab-core/catalog/index.ts';
 /** Provider names that differ from the argument stem (`public_ip_address_id` points at `azurerm_public_ip`). */
 const aliases: Record<string, string> = {
 	azurerm_public_ip_address: 'azurerm_public_ip',
+	azurerm_os_managed_disk: 'azurerm_managed_disk',
+	azurerm_source_image: 'azurerm_image',
 	aws_vpc_security_group: 'aws_security_group',
 };
 /**

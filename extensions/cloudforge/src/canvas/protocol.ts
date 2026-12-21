@@ -7,6 +7,7 @@
 // Canvas Webview. Pure TypeScript with zero runtime `vscode` or DOM imports.
 // Trust boundary: Webviews never receive or send filesystem paths or process commands.
 
+import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
 import type { DeploymentView } from '../deploy/deployment';
@@ -1295,6 +1296,10 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasAzureResourceGroupsPayload;
 	}
 	| {
+		readonly type: 'azureExistingResources';
+		readonly data: AzureExistingResourcesPayload;
+	}
+	| {
 		readonly type: 'awsVpcs';
 		readonly data: CanvasAwsVpcsPayload;
 	}
@@ -1479,6 +1484,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureResourceGroups'; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureExistingResources'; readonly resourceType: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| {
@@ -2433,6 +2439,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
 			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
+		}
+		case 'requestAzureExistingResources': {
+			const resourceType = knownArmType(value.resourceType);
+			if (!resourceType) { return undefined; }
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, resourceType, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestAzureResourceGroups':
 		case 'requestGcpNetworks': {
