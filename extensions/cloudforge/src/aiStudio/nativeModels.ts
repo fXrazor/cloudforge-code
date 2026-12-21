@@ -12,7 +12,7 @@ export const nativeModels = [
 	{ value: 'native:claude', label: 'Claude Code', command: 'claude' },
 	{ value: 'native:codex', label: 'Codex', command: 'codex' },
 ] as const;
-export type NativeModel = typeof nativeModels[number] & { readonly modelId?: string };
+export type NativeModel = Omit<typeof nativeModels[number], 'label'> & { readonly label: string; readonly modelId?: string };
 
 export function codexModelId(value: unknown): string | undefined {
 	if (value === undefined || value === '') { return undefined; }

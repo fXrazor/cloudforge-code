@@ -16,3 +16,5 @@ After consent, Plan, build and review runs three separate calls with the selecte
 Verify with a new Azure lab resource group, a virtual network and standalone web and data subnets. Inspect both subnet references and every rationale. Check that the proposal stays pending and the source revision is unchanged. Include a lighter native model, a failed review and an existing guided.tf in coverage.
 
 Graph excerpts use up to 24 addresses and 12 links in 3,600 characters. The token estimate covers only this excerpt. Questions can also include three clipped exchanges. Changing the provider or saved architecture revision resets the conversation. External clients can use an explicitly shared MCP graph. Native design roles have no direct tool access and do not require an Orca daemon.
+
+With [local Orca coordination](SPEC-studio-orca.md) enabled, a dedicated local Run gates the same three roles. Users choose the native provider for each role before sharing. CloudForge checks the selected architecture revision and records only generic task names and status in Orca. Native mode still works without Orca.

@@ -304,7 +304,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private startGuide(reconnectBrief?: string): void {
 		if (this.transcript.busy || this.guide?.busy) { return; }
 		this.guide?.clear();
-		this.guide = new GuidedFlow(this.host, () => this.nativeChoices.find(m => m.value === this.native?.value)?.label ?? (this.choseBridge ? this.selectedModel()?.name : undefined), (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render(), reconnectBrief);
+		this.guide = new GuidedFlow(this.host, () => this.nativeChoices.find(m => m.value === this.native?.value)?.label ?? (this.choseBridge ? this.selectedModel()?.name : undefined), (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render(), reconnectBrief, {
+			current: () => this.nativeChoices.find(m => m.value === this.native?.value),
+			models: this.nativeChoices,
+			pick: async choices => (await window.showQuickPick(choices.map(context => ({ label: context.path, context })), {
+				title: 'Local Orca coordinator · Choose a trusted worktree for a temporary terminal',
+				placeHolder: 'Filter by path. Only task names and status are sent to Orca.'
+			}))?.context,
+			request: (model, prompt, signal) => requestNative({ ...model, modelId: model.command === 'codex' ? codexModelId(this.codexModel) : undefined }, prompt, signal)
+		});
 		this.render();
 	}
 
