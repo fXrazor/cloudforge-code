@@ -7,10 +7,9 @@ import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, type Dispatch, type ReactNode } from 'react';
 import type { Action, Architecture } from './model.ts';
 import { canvasElements, resizeTargets } from './canvasOperations.ts';
-import { ElementAppearance } from './ElementAppearance.tsx';
-import { ContextPopover } from './ContextPopover.tsx';
+import { AppearanceStrip } from './AppearanceStrip.tsx';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MoreHorizontal, Pencil, SlidersHorizontal, PanelRight } from 'lucide-react';
+import { MoreHorizontal, Pencil, PanelRight } from 'lucide-react';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
@@ -103,10 +102,12 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? 'Frame' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource?.label || resource?.name || 'Resource');
  return <section className="selection-controls nodrag nopan" aria-label="Selection controls" aria-keyshortcuts="Alt+F10"
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
-  <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>
+  {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || first?.kind === 'shape' || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
-   {!locked && selected.length === 1 && first?.kind !== 'ink' && <button onClick={() => run('edit')} title={resource ? 'Configure resource' : 'Edit text (Enter)'}><Pencil size={14}/>{resource ? 'Configure' : 'Edit text'}</button>}
-   {!locked && allDrawings && <ContextPopover label="Appearance" icon={<SlidersHorizontal size={14}/>} container={container}><ElementAppearance item={first} ids={ids} dispatch={dispatch}/></ContextPopover>}
+   {!locked && selected.length === 1 && first?.kind !== 'ink' && (resource
+    ? <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>
+    : <button className="strip-button" aria-label="Edit text" data-tip="Edit text (Enter or double-click)" onClick={() => run('edit')}><Pencil size={15}/></button>)}
+   {!locked && allDrawings && <AppearanceStrip item={first} ids={ids} dispatch={dispatch}/>}
    {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}
    {resource && !isResourceContainer(resource) && mode === 'visual' && !locked && <select aria-label="Resource icon size" title="Icon size" value={resourceIconSize(resource)} onChange={event => dispatch({type:'resizeResource',id:resource.id,position:resource.positions.visual,iconSize:Number(event.target.value)})}>
     {![24,32,48,64,96,128,160].includes(resourceIconSize(resource)) && <option value={resourceIconSize(resource)}>{resourceIconSize(resource)} px</option>}{[24,32,48,64,96,128,160].map(size=><option key={size} value={size}>{size} px</option>)}

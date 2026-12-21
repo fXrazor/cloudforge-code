@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Miro-style editing pass — 21 December 2026
+
+Dale (21 Dec 10:41, 10:44): more Miro-like editing; Appearance should be a long one-line edit bar, not a panel; line colours not working; the top + on notes was hidden under the selection bar; no dark box when editing note text; every clickable control needs hover/press feedback and animation. Same branch and PR as Quick add (`claude/project-thread-vl4ww3`, PR #97).
+
+- `studio/src/AppearanceStrip.tsx`: one-line strip in the selection bar for drawings (type, font, size, B/I/U, alignment cycle, text colour, fill, border, More). Colour menus are `StripMenu` panels (close on outside pointerdown/Escape). `ElementAppearance` gained `extrasOnly` (size presets, vertical alignment, opacity, rotation, W/H) for More; icons keep the full panel.
+- `DrawingText.tsx`: transparent in-place editor (`field-sizing: content`, no border/background), Enter = new line, Escape/Ctrl+Enter/blur commit, caret at end, empty text boxes removed on exit, focus retried for ~20 frames because React Flow hides new nodes until measured. New notes/text start empty and open for typing (`editNew` in DesignCanvas; `onAddItem` now returns the id); shapes start empty; connected copies open for typing too.
+- Line colour bug: overlay lines (`ConnectionOverlays.tsx`, used for selected/free-end/bent lines) set `stroke` as an SVG attribute, which React Flow's `.react-flow__edge-path` CSS overrides, so the chosen colour never showed. Now inline style; halo uses the line colour; focus glow no longer replaces the colour.
+- `SelectionResizeHandle.tsx`: top + handle; `SelectionAnchor` takes `offset` (46 px when + handles show) so the bar clears it.
+- `styles.css`: strip styles; global hover/press (`scale .94`)/focus-visible/transition rules for studio and canvas controls; pop/fade animations for selection bar, menus, Quick add, swatch panels; + handles grow on hover; all off under `prefers-reduced-motion`.
+- Checks: studio tsc clean, 639/639 tests, build ok; Chromium preview light/dark: note typing in place, strip panels, connected copy typing, orange line stroke computed `rgb(232, 89, 12)` while selected. Not run: Windows app.
+- Checklist: project files `miro-editing/TEST-CHECKLIST.md`.
+
 ## Quick add on the Studio canvas — 21 December 2026
 
 Dale (21 Dec): continue refining the UI and workflow gaps. Quick add was first on the design-gap list (quick add, cloud-neutral blocks, free connector ends, multiple views, pinned comments, draw.io import, environments, present mode). Branch `claude/project-thread-vl4ww3` (from main 18145f11). Studio only.

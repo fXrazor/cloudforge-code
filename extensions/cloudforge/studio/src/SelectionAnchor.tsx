@@ -6,7 +6,8 @@ import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { NodeToolbar, Position } from '@xyflow/react';
 
 /** React Flow follows the selected bounds; only collision correction reads the DOM. */
-export function SelectionAnchor({ ids, canvas, children }: { ids: string[]; canvas: RefObject<HTMLElement | null>; children: ReactNode }) {
+/** `offset` lifts the toolbar clear of handles drawn above the selection (the top "+" on notes and shapes). */
+export function SelectionAnchor({ ids, canvas, children, offset = 14 }: { ids: string[]; canvas: RefObject<HTMLElement | null>; children: ReactNode; offset?: number }) {
 	const content = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const element = content.current; const parent = element?.parentElement; const surface = canvas.current;
@@ -38,5 +39,5 @@ export function SelectionAnchor({ ids, canvas, children }: { ids: string[]; canv
 		measure();
 		return () => { cancelAnimationFrame(frame); resize.disconnect(); movement.disconnect(); };
 	}, [ids, canvas]);
-	return <NodeToolbar nodeId={ids} isVisible={!!ids.length} position={Position.Top} offset={14} className="selection-anchor" style={{ zIndex: 30 }}><div ref={content} className="selection-anchor-content">{children}</div></NodeToolbar>;
+	return <NodeToolbar nodeId={ids} isVisible={!!ids.length} position={Position.Top} offset={offset} className="selection-anchor" style={{ zIndex: 30 }}><div ref={content} className="selection-anchor-content">{children}</div></NodeToolbar>;
 }

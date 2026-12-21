@@ -30,7 +30,8 @@ const fillSwatches = [
 	{ hex: '#ffffff', label: 'White' },
 ] as const;
 
-export function ElementAppearance({ item, ids, dispatch }: { item: BoardItem; ids: string[]; dispatch: Dispatch<Action> }) {
+/** `extrasOnly`: just the settings the one-line appearance strip does not show (size, rotation, opacity, vertical alignment). */
+export function ElementAppearance({ item, ids, dispatch, extrasOnly = false }: { item: BoardItem; ids: string[]; dispatch: Dispatch<Action>; extrasOnly?: boolean }) {
 	const style = (patch: Partial<TextAppearance>) => dispatch({ type:'canvas',command:{kind:'style',ids,patch} });
 	const single = ids.length === 1;
 	const dimensions = single && (['width', 'height'] as const).map(dimension => {
@@ -57,6 +58,17 @@ export function ElementAppearance({ item, ids, dispatch }: { item: BoardItem; id
 			<div className="appearance-wide appearance-toggle-row" role="group" aria-label="Text style"><button aria-label="Bold element text" aria-pressed={!!item.bold} onClick={()=>style({bold:!item.bold})}><Bold size={16}/></button><button aria-label="Italic element text" aria-pressed={!!item.italic} onClick={()=>style({italic:!item.italic})}><Italic size={16}/></button></div>
 			{opacity}{rotation}{dimensions}{resizeHelp}
 			{!single && <p className="appearance-wide field-help">Applies to all selected drawings. Controls show the first drawing’s values.</p>}
+		</div>;
+	}
+	const opacitySelect = <label>Opacity<select aria-label="Element opacity" value={item.opacity??1} onChange={event=>style({opacity:Number(event.target.value)})}>{[1,.75,.5,.25].map(value=><option key={value} value={value}>{value*100}%</option>)}</select></label>;
+	const multiHelp = !single && <p className="appearance-wide field-help">Applies to all selected drawings. Controls show the first drawing’s values.</p>;
+	if (extrasOnly) {
+		return <div className="element-appearance-grid">
+			{single && item.kind === 'note' && <div className="appearance-wide appearance-toggle-row" role="group" aria-label="Sticky note size presets">
+				{noteSizePresets.map(preset => <button key={preset.label} type="button" title={preset.title} aria-label={preset.title} aria-pressed={Math.round(item.width) === preset.width && Math.round(item.height) === preset.height} onClick={() => dispatch({ type: 'updateItem', id: item.id, patch: { width: preset.width, height: preset.height } })}>{preset.label}</button>)}
+			</div>}
+			{item.kind !== 'ink' && <label>Vertical alignment<select aria-label="Element vertical alignment" value={item.verticalAlign??(item.kind==='shape'?'middle':'top')} onChange={event=>style({verticalAlign:event.target.value as BoardItem['verticalAlign']})}><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>}
+			{opacitySelect}{rotation}{dimensions}{resizeHelp}{multiHelp}
 		</div>;
 	}
 	if (item.kind === 'ink') {

@@ -1,0 +1,97 @@
+import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban } from 'lucide-react';
+import type { Action, BoardItem } from './model.ts';
+import type { TextAppearance } from './canvasOperations.ts';
+import { shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
+import { inkDefaults } from './ink.ts';
+import { ElementAppearance } from './ElementAppearance.tsx';
+
+const fillSwatches = ['#fff0b5', '#ffd43b', '#d3f9d8', '#69db7c', '#d0ebff', '#74c0fc', '#e5dbff', '#b197fc', '#ffe3c4', '#ffa94d', '#ffd6e7', '#f783ac', '#f3ead8', '#e9ecef', '#ffffff', '#343a40'];
+const inkSwatches = ['#1d2233', '#495057', '#7565bd', '#1f6feb', '#0f9d8a', '#2e7d32', '#e3a008', '#e8590c', '#d6336c', '#ffffff'];
+const sizes = [10, 12, 14, 16, 18, 20, 24, 32, 40, 64, 96, 128];
+const alignIcons = { left: AlignLeft, center: AlignCenter, right: AlignRight } as const;
+const nextAlign = { left: 'center', center: 'right', right: 'left' } as const;
+
+/** A strip button that opens a small panel below; closes on outside click, Escape or a second click. */
+function StripMenu({ label, tip, trigger, children, wide }: { label: string; tip: string; trigger: ReactNode; children: ReactNode; wide?: boolean }) {
+	const [open, setOpen] = useState(false);
+	const root = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!open) { return; }
+		const close = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) { setOpen(false); } };
+		document.addEventListener('pointerdown', close, true);
+		return () => document.removeEventListener('pointerdown', close, true);
+	}, [open]);
+	return <div ref={root} className="strip-menu" data-open={open || undefined} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); root.current?.querySelector<HTMLButtonElement>('button')?.focus(); } }}>
+		<button type="button" className="strip-button" aria-label={label} aria-haspopup="true" aria-expanded={open} data-tip={open ? undefined : tip} onClick={() => setOpen(value => !value)}>{trigger}</button>
+		{open && <div className={'strip-panel' + (wide ? ' is-wide' : '')} role="group" aria-label={label}>{children}</div>}
+	</div>;
+}
+
+function Swatches({ colours, value, label, onPick, custom }: { colours: readonly string[]; value: string; label: string; onPick: (hex: string) => void; custom: string }) {
+	return <div className="strip-swatches">
+		{colours.map(hex => <button key={hex} type="button" className="strip-swatch" aria-label={label + ' ' + hex} aria-pressed={value.toLowerCase() === hex} style={{ background: hex }} onClick={() => onPick(hex)}/>)}
+		<label className="strip-custom" data-tip="Custom colour"><input aria-label={custom} type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#7565bd'} onChange={event => onPick(event.target.value)}/></label>
+	</div>;
+}
+
+function Divider() { return <span className="strip-divider" aria-hidden="true"/>; }
+
+/**
+ * Miro-style one-line edit bar for drawings: type, font, size, B/I/U, alignment, text colour,
+ * fill and border sit on the strip; rarer settings stay behind the sliders button.
+ */
+export function AppearanceStrip({ item, ids, dispatch }: { item: BoardItem; ids: string[]; dispatch: Dispatch<Action> }) {
+	const style = (patch: Partial<TextAppearance>) => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch } });
+	const more = <StripMenu label="More style options" tip="More: size, rotation, opacity" trigger={<SlidersHorizontal size={16}/>} wide={item.kind === 'icon'}><ElementAppearance item={item} ids={ids} dispatch={dispatch} extrasOnly/></StripMenu>;
+	if (item.kind === 'ink') {
+		const colour = item.strokeColor ?? inkDefaults.strokeColor;
+		return <div className="appearance-strip" role="group" aria-label="Drawing appearance">
+			<StripMenu label="Pen colour" tip="Colour" trigger={<span className="strip-dot" style={{ background: colour }}/>}><Swatches colours={inkSwatches} value={colour} label="Pen colour" custom="Custom pen colour" onPick={hex => style({ strokeColor: hex })}/></StripMenu>
+			<select className="strip-select" aria-label="Pen weight" data-tip="Thickness" value={item.strokeWidth ?? inkDefaults.strokeWidth} onChange={event => style({ strokeWidth: Number(event.target.value) })}>{[1, 2, 3, 4, 6, 8].map(width => <option key={width} value={width}>{width} px</option>)}</select>
+			<select className="strip-select" aria-label="Pen line style" value={item.strokeStyle ?? 'solid'} onChange={event => style({ strokeStyle: event.target.value as BoardItem['strokeStyle'] })}><option value="solid">━ Solid</option><option value="dashed">╍ Dashed</option><option value="dotted">┄ Dotted</option></select>
+			<Divider/>{more}
+		</div>;
+	}
+	if (item.kind === 'icon') { return <div className="appearance-strip" role="group" aria-label="Icon appearance">{more}</div>; }
+	const convertible = item.kind === 'note' || item.kind === 'shape' || item.kind === 'text';
+	const defaultFill = item.kind === 'note' ? '#fff0b5' : '#eef2ff';
+	const fill = item.fill ?? (item.kind === 'text' || item.kind === 'frame' ? 'transparent' : defaultFill);
+	const textColour = item.textColor ?? (fill === 'transparent' ? '#203049' : shapeTextColor(fill));
+	const align = item.textAlign ?? (item.kind === 'shape' ? 'center' : 'left');
+	const AlignIcon = alignIcons[align];
+	const border = item.strokeColor ?? '#7565bd';
+	return <div className="appearance-strip" role="group" aria-label="Drawing appearance">
+		{convertible && <select className="strip-select" aria-label="Switch element type" data-tip="Type" value={item.kind === 'shape' ? 'shape:' + (item.shape ?? 'rectangle') : item.kind} onChange={event => {
+			const value = event.target.value;
+			if (value.startsWith('shape:')) { dispatch({ type: 'canvas', command: { kind: 'convertItem', ids, targetKind: 'shape', shape: value.slice(6) as ShapeId } }); }
+			else if (value === 'note' || value === 'text') { dispatch({ type: 'canvas', command: { kind: 'convertItem', ids, targetKind: value } }); }
+		}}><option value="note">Sticky note</option><option value="text">Text</option>{shapeDefinitions.map(shape => <option key={shape.id} value={'shape:' + shape.id}>{shape.label}</option>)}</select>}
+		{convertible && <Divider/>}
+		<select className="strip-select" aria-label="Element font family" value={item.fontFamily ?? 'sans'} onChange={event => style({ fontFamily: event.target.value as BoardItem['fontFamily'] })}><option value="sans">Mona Sans</option><option value="serif">Georgia</option><option value="mono">Mono</option></select>
+		<select className="strip-select strip-size" aria-label="Element font size" value={item.fontSize === undefined ? (item.kind === 'note' ? 'auto' : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16) : item.fontSize} onChange={event => style({ fontSize: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
+			{item.kind === 'note' && <option value="auto">Auto</option>}{sizes.map(size => <option key={size} value={size}>{size}</option>)}
+		</select>
+		<Divider/>
+		<button type="button" className="strip-button" aria-label="Bold element text" aria-pressed={!!item.bold} data-tip="Bold" onClick={() => style({ bold: !item.bold })}><Bold size={16}/></button>
+		<button type="button" className="strip-button" aria-label="Italic element text" aria-pressed={!!item.italic} data-tip="Italic" onClick={() => style({ italic: !item.italic })}><Italic size={16}/></button>
+		<button type="button" className="strip-button" aria-label="Underline element text" aria-pressed={!!item.underline} data-tip="Underline" onClick={() => style({ underline: !item.underline })}><Underline size={16}/></button>
+		<button type="button" className="strip-button" aria-label={'Text alignment: ' + align} data-tip="Alignment" onClick={() => style({ textAlign: nextAlign[align] })}><AlignIcon size={16}/></button>
+		<StripMenu label="Text colour" tip="Text colour" trigger={<span className="strip-text-colour"><Baseline size={16}/><span style={{ background: textColour }}/></span>}>
+			<Swatches colours={inkSwatches} value={textColour} label="Text colour" custom="Custom text colour" onPick={hex => style({ textColor: hex })}/>
+		</StripMenu>
+		<Divider/>
+		<StripMenu label="Fill colour" tip="Fill" trigger={<span className={'strip-dot' + (fill === 'transparent' ? ' is-empty' : '')} style={fill === 'transparent' ? undefined : { background: fill }}/>}>
+			<Swatches colours={fillSwatches} value={fill} label="Fill" custom="Custom fill colour" onPick={hex => style({ fill: hex })}/>
+			<button type="button" className="strip-wide-button" aria-pressed={fill === 'transparent'} onClick={() => style({ fill: fill === 'transparent' ? defaultFill : 'transparent' })}><Ban size={14}/>No fill</button>
+		</StripMenu>
+		{item.kind !== 'text' && <StripMenu label="Border" tip="Border" trigger={<span className="strip-ring" style={{ borderColor: border, borderStyle: item.strokeStyle === 'dashed' ? 'dashed' : item.strokeStyle === 'dotted' ? 'dotted' : 'solid' }}/>}>
+			<Swatches colours={inkSwatches} value={border} label="Border colour" custom="Shape border colour" onPick={hex => style({ strokeColor: hex })}/>
+			<div className="strip-row">
+				<select aria-label="Shape border weight" value={item.strokeWidth ?? 1.5} onChange={event => style({ strokeWidth: Number(event.target.value) })}>{[1, 1.5, 2, 3, 4, 6].map(width => <option key={width} value={width}>{width} px</option>)}</select>
+				<select aria-label="Shape border style" value={item.strokeStyle ?? 'solid'} onChange={event => style({ strokeStyle: event.target.value as BoardItem['strokeStyle'] })}><option value="solid">━ Solid</option><option value="dashed">╍ Dashed</option><option value="dotted">┄ Dotted</option></select>
+			</div>
+		</StripMenu>}
+		<Divider/>{more}
+	</div>;
+}

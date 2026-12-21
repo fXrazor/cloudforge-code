@@ -2603,19 +2603,21 @@ export function Studio() {
 	} : undefined;
 
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string) => {
-		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return; }
-		if (kind === 'icon' && !isLibraryIconPath(icon)) { return; }
+		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
+		if (kind === 'icon' && !isLibraryIconPath(icon)) { return undefined; }
 		const id = crypto.randomUUID();
-		const text = { frame: 'New section', note: 'Add an architecture note', text: 'Architecture annotation', shape: 'Label', ink: '', icon: '' }[kind];
+		// Notes, text and shapes start empty like Miro; the canvas opens the text editor on notes and text.
+		const text = { frame: 'New section', note: '', text: '', shape: '', ink: '', icon: '' }[kind];
 		// Icons sit centred on the drop point like resource nodes, at resource-icon size.
 		const size = kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : { width: 220, height: 140 };
 		const at = kind === 'icon' ? { x: position.x - size.width / 2, y: position.y - size.height / 2 } : position;
 		dispatch({ type: 'addItem', item: {
-			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text:caption??text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
+			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text: kind === 'shape' ? text : caption ?? text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
 			...size, members: []
 		} });
 		setSelectedId(id);
 		setOverview(false); setInspectorCategory('resources'); setDetailTab('form');
+		return id;
 	}, []);
 
 	function importModule(reference: ModuleReference) {
