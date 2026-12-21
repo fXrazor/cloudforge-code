@@ -28,7 +28,7 @@ export function providerFormEvidence(typeName: string): ProviderFormEvidence | u
 /** Use the existing lazy recursive catalogue in both a preview and the packaged Webview. */
 export function configureProviderCatalogue(): void {
 	setCatalogReader(async relativePath => {
-		if (!/^(azurerm|aws|google)\/(index|resources)\.json$/.test(relativePath)) {
+		if (!/^(azurerm|aws|google)\/(index|resources|shards\/[a-z0-9-]+)\.json$/.test(relativePath)) {
 			throw new Error('Unsupported bundled provider catalogue path.');
 		}
 		const response = await fetch('./assets/provider-forms/' + relativePath);

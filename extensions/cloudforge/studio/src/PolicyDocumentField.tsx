@@ -2,12 +2,13 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useState, type Dispatch } from 'react';
+import { lazy, Suspense, useState, type Dispatch } from 'react';
 import { BookOpen, CircleX, Code2, Network, Pencil, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { Action, Architecture, Resource } from './model.ts';
 import { applyPolicy, policyFindings, parameterMismatch, readPolicy, type Json, type PolicyKind } from './policyDocuments.ts';
-import { PolicyEditor } from './PolicyEditor.tsx';
 import { templatesFor, type PolicyTemplate } from './policyTemplates.ts';
+
+const PolicyEditor = lazy(() => import('./PolicyEditor.tsx').then(module => ({ default: module.PolicyEditor })));
 
 type JsonObject = { [key: string]: Json };
 const isObject = (value: Json | undefined): value is JsonObject => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -52,9 +53,9 @@ export function PolicyDocumentField({ resource, attribute, kind, architecture, d
 				{visualize && <button type="button" className="quiet-button" onClick={visualize} title="Open as a graph in JSON Crack"><Network size={13} />JSON Crack</button>}
 				{read.state === 'expression' && onConfigureTerraform && <button type="button" className="quiet-button" onClick={() => onConfigureTerraform(attribute)}><Code2 size={13} />Terraform</button>}
 			</div>
-			{editing && <PolicyEditor resource={resource} attribute={attribute} kind={kind} architecture={architecture} initial={value} startOn={editing}
+			<Suspense fallback={null}>{editing && <PolicyEditor resource={resource} attribute={attribute} kind={kind} architecture={architecture} initial={value} startOn={editing}
 				companion={companion?.state === 'json' ? { attribute: 'parameters', value: companion.value } : undefined}
-				onApply={apply} onVisualize={onVisualize ? next => onVisualize(kind.label + ' · ' + resource.name, next, attribute) : undefined} onClose={() => setEditing(undefined)} />}
+				onApply={apply} onVisualize={onVisualize ? next => onVisualize(kind.label + ' · ' + resource.name, next, attribute) : undefined} onClose={() => setEditing(undefined)} />}</Suspense>
 		</div>
 	);
 }

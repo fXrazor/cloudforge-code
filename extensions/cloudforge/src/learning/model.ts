@@ -1374,7 +1374,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 	.status-banner {
 		margin-bottom: 16px;
 		padding: 10px 12px;
-		border-left: 3px solid var(--vscode-focusBorder, #0078D4);
+		border-left: 3px solid var(--vscode-focusBorder, #8b5cf6);
 		background: var(--vscode-textBlockQuote-background);
 		border-radius: 4px;
 	}

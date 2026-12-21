@@ -13,7 +13,7 @@ import { VariablePanel } from './VariablePanel.tsx';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { exportableArchitecture } from './variables.ts';
 import type { ShapeId } from './shapes.ts';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { additionalBlocks, requiredBlockInstances } from './formDefinition.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
@@ -38,7 +38,6 @@ import { ResourceWorkspace } from './ResourceWorkspace.tsx';
 import { StudioRestoreDialog } from './StudioRestoreDialog.tsx';
 import { ResourceCatalogue } from './ResourceCatalogue.tsx';
 import { DesignCanvas } from './DesignCanvas.tsx';
-import { TechnicalGraph } from './TechnicalGraph.tsx';
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { estateArchitecture } from './estateFixture.ts';
 import { globeSampleArchitecture } from './globe/globeFixture.ts';
@@ -67,7 +66,6 @@ import { pinStep, sessionStepRows, type SessionPin } from './stepLabels.ts';
 import { nextFreeRange, subnetRangeFieldBinding, subnetSeedSettings } from './networkAddressing.ts';
 import { bindingKey } from './fieldBindings.ts';
 import { DeployPanel } from './DeployPanel.tsx';
-import { DeploymentCentre } from './DeploymentCentre.tsx';
 import { visualDescendants, visualResourcePlacement } from './resourceHierarchy.ts';
 import { scopeForCaption } from './frameScope.ts';
 import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
@@ -99,6 +97,10 @@ import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
+
+// Loaded on first use so they stay out of the code the Studio parses when it opens.
+const TechnicalGraph = lazy(() => import('./TechnicalGraph.tsx').then(module => ({ default: module.TechnicalGraph })));
+const DeploymentCentre = lazy(() => import('./DeploymentCentre.tsx').then(module => ({ default: module.DeploymentCentre })));
 
 /** A template layout from the host, waiting for the resources the template added. */
 interface PendingTemplateLayout {
@@ -2722,7 +2724,7 @@ export function Studio() {
 								<div><button type="button" className="primary-button" onClick={() => openOrganise()}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
 							</aside>
 						)}
-						{centreShown && deployment ? <DeploymentCentre deployment={deployment} architecture={architecture} theme={theme} onClose={() => setDeploymentOpen(false)}
+						<Suspense fallback={null}>{centreShown && deployment ? <DeploymentCentre deployment={deployment} architecture={architecture} theme={theme} onClose={() => setDeploymentOpen(false)}
 							onPlanAgain={deployment.destroy ? runHostDestroy : runHostDeploy}
 							onShowInDesign={id => { setDeploymentOpen(false); openResource(id); void flow?.fitView({ nodes: [{ id }], padding: 0.5, maxZoom: 1.2 }); }} /> :
 						mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
@@ -2740,7 +2742,7 @@ export function Studio() {
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
-       }} />}
+       }} />}</Suspense>
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{

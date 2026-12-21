@@ -33,6 +33,31 @@ Dale (21 Dec): continue refining the UI and workflow gaps. Quick add was first o
 - Checklist: project files `quick-add/TEST-CHECKLIST.md`.
 - Next gap: cloud-neutral blocks or free connector ends.
 
+## Speed pass: .terraform exclusions, provider forms per service, lazy Studio panels — 20 December 2026
+
+- Asked by Dale (20 Dec 22:29): speed up Electron and the application. Same branch and PR as the upstream sync (`claude/project-thread-3agrld`, code#95).
+- What was measured (cloud, headless Chromium, Studio production preview): the Studio fetched and parsed a whole provider's `provider-forms/<provider>/resources.json` the first time a form was used (azurerm 7.9 MB, google 12.5 MB, aws 23.6 MB) and kept every definition in memory. The main `studio.js` was 2.17 MB.
+- Changes:
+  - `studio/providerFormShards.ts` (run by `build.ts` for `--stage-media` and `--production`): the shipped webview gets one file per documentation service (`provider-forms/<p>/shards/<service>.json`) and an index that points each type at it; the staged `resources.json` is removed. The catalogue's existing shard loader then reads only the services in use. The Azure sample now loads about 1.1 MB instead of 7.75 MB. Source assets are unchanged, so tests and scripts still read `resources.json`. `providerCatalogue.ts` accepts `shards/<slug>.json` paths. Test: `providerFormShards.test.ts` (every resource lands in exactly the shard its index entry names).
+  - Configuration view (`TechnicalGraph`), Deployment Centre and the policy editor load on first use (`React.lazy`). Main `studio.js` 2.17 MB to 1.43 MB (about 160 KB less code parsed in total on open).
+  - `extensions/cloudforge/package.json` `configurationDefaults`: `files.watcherExclude` and `search.exclude` for `**/.terraform` and `**/.terragrunt-cache` (provider binaries are hundreds of MB). `extension.ts` `isTerraformUri` ignores those folders, so `terraform init` no longer triggers canvas refreshes.
+- Looked at and left alone: CloudForge extension load (36 ms to require the 1.4 MB bundle) and `onStartupFinished` (runs after the window is up); the Agent Host only starts when AI features are on (CloudForge turns them off); Copilot is not packaged. The service SHA-256 check runs for every window; caching it would weaken a security check, so it stays.
+- Checks: studio tsc clean, extension tsc clean, `node --test providerFormShards.test.ts` 3 pass, catalogue/providerForms/policyDocuments/technicalGraph/deploymentCentre tests 68 pass. Playwright: the preview opens, a form shows the same 29 fields as before, Configuration view loads its chunk with no errors.
+- Next: Dale to run Help > "Developer: Startup Performance" on Windows with this build and share it, to pick the next target from real timings.
+
+## Upstream VS Code sync (1.148 to 1.152) and violet workbench accents — 20 December 2026
+
+- Asked by Dale (20 Dec 20:33): pull upstream VS Code into the fork, check for breaking changes, improve the workbench and replace the default blue buttons with CloudForge branding.
+- Branch `claude/project-thread-3agrld`. Upstream `microsoft/vscode` main `7c72ad73f` (20 Dec 2026, version 1.152.0) merged over our baseline `a3cabfed1` (1.148.0): 2,355 upstream commits. AGENTS.md records the new pinned baseline.
+- Conflicts (3): `.gitattributes` (kept both rules), `AGENTS.md` (kept our sections), `src/vs/sessions/browser/workbench.ts` (upstream's new session activity bar layout plus our `workbenchGrid` startup guard).
+- Breaking changes to know about:
+  - Electron 43.8.9 to 45.8.2, Node 24.22.1 to 24.23.0, pnpm 12.16 to 12.26. The Windows build needs `corepack pnpm install --frozen-lockfile` again on a clean `E:\CFStage\code-<sha>` checkout (new native modules for Electron 45).
+  - JavaScript Debugger is pinned to 1.151.0 upstream. Our `product.json` vsix path, `build/cloudforge/package-win32-x64.ps1` (version check and download) and the docs now say 1.151.0. SHA-256 `d2192e1d…a4a1` checked against the GitHub release.
+  - Upstream dropped `@anthropic-ai/sdk` and `@github/copilot-sdk` from the root package (now `@microsoft/copilot-sdk`). Only upstream agent-host code used them; the CloudForge extensions do not.
+  - Stable `vscode.d.ts` only gained APIs; the CloudForge extensions use no proposed APIs.
+- Branding: the default themes (Tokyo Night, Storm, Light) now use the CloudForge violet instead of Tokyo blue for buttons, extension buttons, badges, progress bar, active tab/panel/activity bar borders, focus ring, input toggles, links, remote status item, checkboxes and settings headers. Dark: button `#6d4aff` (hover `#7c5cff`), accents `#8b5cf6`, links `#a48bff`. Light: button `#5937d5` (hover `#4a2bbd`), accents `#6d4aff`. Editor, git, terminal and syntax colours are unchanged. `COLOR_THEME_*_INITIAL_COLORS` match, so the first paint is violet too. Template Library CSS fallbacks moved from `#005fb8` to violet.
+- Checks (cloud, Node 24.23.0): `tsc -p src/tsconfig.json --noEmit --skipLibCheck` clean after the merge (with `.build/typings/electron.d.ts` for Electron 45); `extensions/cloudforge` and `extensions/cloudforge/studio` tsc clean. `build/tsconfig.json` only reports the generated `policyDto.ts` that `copyPolicyDto` writes (same as before). Theme JSON parses. No Windows build or Playwright run.
+- Next: build an installer from this branch on `E:\CFStage` and run the test checklist (project files `upstream-sync/TEST-CHECKLIST.md`).
 ## Studio pickers, version picker and Deploy layout — 20 December 2026 (evening)
 
 Dale (20:56, screenshots): fix the Deploy panel layout, the provider version chip that "never worked", the Value/Variable pill alignment, and the VM size picker (no repeated Browse sizes list; an enlarge icon opening a modal with Select on the right), and use the same method for other resources. Branch `claude/project-thread-6thiaz` (from main 5ef67df3).

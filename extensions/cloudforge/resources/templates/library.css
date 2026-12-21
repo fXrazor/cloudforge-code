@@ -16,7 +16,7 @@
 	--border-strong: var(--vscode-input-border, var(--vscode-dropdown-border, #cecece));
 	--hover: var(--vscode-list-hoverBackground, rgba(0, 0, 0, .05));
 	--select: var(--vscode-list-inactiveSelectionBackground, #e4e6f1);
-	--accent: var(--vscode-button-background, #005fb8);
+	--accent: var(--vscode-button-background, #5937d5);
 	--accent-hover: var(--vscode-button-hoverBackground, #0258a8);
 	--accent-fg: var(--vscode-button-foreground, #ffffff);
 	--accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -25,8 +25,8 @@
 	--secondary-hover: var(--vscode-button-secondaryHoverBackground, #f2f2f2);
 	--input: var(--vscode-input-background, #ffffff);
 	--input-fg: var(--vscode-input-foreground, #3b3b3b);
-	--link: var(--vscode-textLink-foreground, #005fb8);
-	--focus: var(--vscode-focusBorder, #005fb8);
+	--link: var(--vscode-textLink-foreground, #5937d5);
+	--focus: var(--vscode-focusBorder, #5937d5);
 	--ok: var(--vscode-testing-iconPassed, #2c7a2c);
 	--warn: var(--vscode-editorWarning-foreground, #8a5a00);
 	--err: var(--vscode-errorForeground, #b42318);
