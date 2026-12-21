@@ -1,3 +1,4 @@
+import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
 import { IdentityReviewDialog } from './IdentityReviewDialog.tsx';
 import { patternResources, type IdentityPattern } from './identityPatterns.ts';
 import { directoryLookup } from './identityCatalogue.ts';
@@ -606,14 +607,18 @@ export function Studio() {
 		() => [...hostFindings, ...architectureDiagnostics(architecture, liveSchemas)],
 		[hostFindings, architecture, liveSchemas]
 	);
-	const availableEngine = useMemo(
-		() => detectedEngines.find(item => item.status === 'available')?.engine,
-		[detectedEngines]
-	);
 	const installedEngines = useMemo(
 		() => detectedEngines.filter(item => item.status === 'available').map(item => item.engine),
 		[detectedEngines]
 	);
+	// The Deploy tab's engine choice: a fixed engine runs only when installed; Auto lets the service read the lock file.
+	const [engineChoice, setEngineChoiceState] = useState<DeployEngineChoice>('auto');
+	const availableEngine = useMemo(() => engineForChoice(engineChoice, installedEngines), [engineChoice, installedEngines]);
+	const requestEngine = engineChoice === 'auto' ? undefined : availableEngine;
+	const chooseEngine = useCallback((choice: DeployEngineChoice) => {
+		setEngineChoiceState(choice);
+		hostBridge.post({ type: 'setEngineChoice', choice });
+	}, [hostBridge]);
 
 	useEffect(() => {
 		if (!hostBridge.isHosted) {
@@ -1239,6 +1244,9 @@ export function Studio() {
 					setDeployTargetSummary(incoming.targetSummary);
 					setDeployStateSummary(incoming.stateSummary);
 					setIsLinkedRepository(incoming.isLinkedRepository);
+					if (incoming.engineChoice) {
+						setEngineChoiceState(incoming.engineChoice);
+					}
 					if ('selectedVarFile' in incoming) {
 						setSelectedVarFile(incoming.selectedVarFile && incoming.varFiles.includes(incoming.selectedVarFile) ? incoming.selectedVarFile : undefined);
 					} else {
@@ -1686,8 +1694,8 @@ export function Studio() {
 			return;
 		}
 		setValidating(true);
-		hostBridge.post(availableEngine ? { type: 'requestEngineValidate', engine: availableEngine } : { type: 'requestEngineValidate' });
-	}, [hostBridge, availableEngine]);
+		hostBridge.post(requestEngine ? { type: 'requestEngineValidate', engine: requestEngine } : { type: 'requestEngineValidate' });
+	}, [hostBridge, requestEngine]);
 
 	const runHostEnginePlan = useCallback(() => {
 		if (!hostBridge.isHosted) {
@@ -1696,26 +1704,26 @@ export function Studio() {
 		setPlanning(true);
 		hostBridge.post({
 			type: 'requestEnginePlan',
-			...(availableEngine ? { engine: availableEngine } : {}),
+			...(requestEngine ? { engine: requestEngine } : {}),
 			...(selectedVarFile ? { varFile: selectedVarFile } : {}),
 		});
-	}, [hostBridge, availableEngine, selectedVarFile]);
+	}, [hostBridge, requestEngine, selectedVarFile]);
 
 	const runHostEngineInit = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
 		setInitializingProviders(true);
-		hostBridge.post(availableEngine ? { type: 'requestEngineInit', engine: availableEngine } : { type: 'requestEngineInit' });
-	}, [hostBridge, availableEngine]);
+		hostBridge.post(requestEngine ? { type: 'requestEngineInit', engine: requestEngine } : { type: 'requestEngineInit' });
+	}, [hostBridge, requestEngine]);
 
 	const runHostEngineInitOffline = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
 		setInitializingOffline(true);
-		hostBridge.post(availableEngine ? { type: 'requestEngineInitOffline', engine: availableEngine } : { type: 'requestEngineInitOffline' });
-	}, [hostBridge, availableEngine]);
+		hostBridge.post(requestEngine ? { type: 'requestEngineInitOffline', engine: requestEngine } : { type: 'requestEngineInitOffline' });
+	}, [hostBridge, requestEngine]);
 
 	const runHostFormatArchitecture = useCallback(() => {
 		if (!hostBridge.isHosted) {
@@ -2785,7 +2793,7 @@ export function Studio() {
 						<div className="form-action-row"><span className="form-action-spacer" />{hostBridge.isHosted && hasSourceById[selected.id] && <button aria-label="Open Terraform source" title="Open Terraform source in editor" onClick={() => hostBridge.post({ type: 'openSource', nodeId: selected.id })}><FileCode2 /></button>}<button aria-label="Open focused resource workspace" title="Open focused resource workspace" onClick={() => openDetails(selected.id)}><PanelsTopLeft /></button><button aria-label="Focus selected resource" title="Focus selected resource" onClick={() => { void flow?.fitView({ nodes: [{ id: selected.id }], padding: 0.5, maxZoom: 1.5 }); }}><Scan /></button></div>
      </>}
      <div className={'inspector-content'+(detailTab==='code'&&inspectorCategory==='resources'?' inspector-content-code':'')+(detailTab==='history'?' inspector-content-history':'')}>
-     {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => { if (/^[0-9a-f]{32}$/.test(stepId)) { setStudioRestore({ revisionId: stepId, scopeKey: autoSaveScopeKey(hostSnapshot) }); } else { hostBridge.post({ type: 'revertHistoryStep', stepId }); } }} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : detailTab === 'deploy' ? <DeployPanel deployment={deployment ? { stage: deployment.stage, destroy: deployment.destroy } : undefined} onOpenDeploymentCentre={() => setDeploymentOpen(true)} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, initializingProviders, isLinkedRepository, varFiles: deployVarFiles, autoVarFiles: deployAutoVarFiles, selectedVarFile, deployEnvironment, deployTargetSummary, deployStateSummary, onSelectVarFile: selectDeployVarFile, onOpenSourceFile: openDeploySourceFile, onOpenCloudAccounts: openDeployCloudAccounts, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInit: runHostEngineInit, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
+     {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => { if (/^[0-9a-f]{32}$/.test(stepId)) { setStudioRestore({ revisionId: stepId, scopeKey: autoSaveScopeKey(hostSnapshot) }); } else { hostBridge.post({ type: 'revertHistoryStep', stepId }); } }} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : detailTab === 'deploy' ? <DeployPanel deployment={deployment ? { stage: deployment.stage, destroy: deployment.destroy } : undefined} onOpenDeploymentCentre={() => setDeploymentOpen(true)} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, engineChoice, onSetEngineChoice: chooseEngine, validating, planning, initializingOffline, initializingProviders, isLinkedRepository, varFiles: deployVarFiles, autoVarFiles: deployAutoVarFiles, selectedVarFile, deployEnvironment, deployTargetSummary, deployStateSummary, onSelectVarFile: selectDeployVarFile, onOpenSourceFile: openDeploySourceFile, onOpenCloudAccounts: openDeployCloudAccounts, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInit: runHostEngineInit, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
 
 					{detailTab === 'code' && !selected ? null : overview ? (
 						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} onUpdateSetting={(id, name, value) => { const resource = architecture.resources.find(item => item.id === id); if (resource) { dispatch({ type: 'update', id, patch: { settings: { ...resource.settings, [name]: value } } }); } }} />

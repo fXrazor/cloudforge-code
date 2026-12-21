@@ -1410,7 +1410,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			if (value.expectedSourceRevision !== undefined && (typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision))) {
 				return undefined;
 			}
-			if (value.engine !== undefined && value.engine !== 'opentofu' && value.engine !== 'terraform') {
+			// The service's engine names are camelCase (`openTofu`), like every other engine-aware method.
+			if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
 				return undefined;
 			}
 			return {

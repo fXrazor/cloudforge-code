@@ -2526,6 +2526,10 @@ export function parseOfflineMirrorReadiness(value: unknown): CanvasOfflineMirror
 }
 
 export function parseEngineInitOfflineReport(value: unknown): CanvasEngineInitOfflineReport | undefined {
+	// Online `runEngineInit` from older services reports `ok` instead of `status`.
+	if (isRecord(value) && value.status === undefined && typeof value.ok === 'boolean') {
+		value = { ...value, status: value.ok ? 'initialized' : 'failed' };
+	}
 	if (
 		!isRecord(value) ||
 		!isSha256(value.sourceRevision) ||

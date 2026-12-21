@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { Activity, AlertTriangle, CheckCircle2, CloudDownload, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
-import { deployIntro, deployPreflightStatus, engineLabel, isPlanStale, planSummaryLabel, type DeployTone } from './deployCopy.ts';
+import { deployIntro, deployPreflightStatus, engineLabel, isPlanStale, planSummaryLabel, type DeployEngineChoice, type DeployTone } from './deployCopy.ts';
 import type { IssuesHostContext } from './IssuesPanel.tsx';
 import type { HostDeployStateSummary, HostDeploymentStage } from './webviewBridge.ts';
 
@@ -64,6 +64,9 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 	}
 	const hostBusy = !!(host.validating || host.planning || host.initializingOffline || host.initializingProviders);
 	const engineName = host.availableEngine ? engineLabel(host.availableEngine) : undefined;
+	const installed = host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []);
+	const engineChoice: DeployEngineChoice = host.engineChoice ?? 'auto';
+	const chosenMissing = engineChoice !== 'auto' && !installed.includes(engineChoice);
 	const cliValidateFailed = !!(host.engineReport && !host.engineReport.valid);
 	const deployBlockedByLinkedRepo = !!host.isLinkedRepository;
 	const targetSummary = host.deployTargetSummary;
@@ -102,7 +105,7 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 				<span>{preflight.label}</span>
 			</span>
 		</div>
-		<p className="field-help">{deployIntro(host.availableEngine, host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []))}</p>
+		<p className="field-help">{deployIntro(host.availableEngine, installed, engineChoice)}</p>
 		{deployBlockedByLinkedRepo && (
 			<div className="deploy-callout is-warn" role="status">
 				<AlertTriangle size={14} aria-hidden="true" />
@@ -112,7 +115,9 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 		{!host.availableEngine && (
 			<div className="deploy-callout is-err" role="status">
 				<XCircle size={14} aria-hidden="true" />
-				<span><strong>No engine detected:</strong> Install OpenTofu or Terraform on your PATH, then reopen or refresh this architecture to plan and deploy.</span>
+				{chosenMissing
+					? <span><strong>{engineLabel(engineChoice as 'openTofu' | 'terraform')} not installed:</strong> Install it on your PATH, or pick another engine below.</span>
+					: <span><strong>No engine detected:</strong> Install OpenTofu or Terraform on your PATH, then reopen or refresh this architecture to plan and deploy.</span>}
 			</div>
 		)}
 		<details className="workspace-readiness-card" open>
@@ -189,6 +194,22 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 		)}
 		{autoVarFiles.length > 0 && (
 			<p className="field-help">Auto-loaded inputs: <code>{autoVarFiles.join(', ')}</code></p>
+		)}
+		{host.onSetEngineChoice && (installed.length > 0 || engineChoice !== 'auto') && (
+			<label className="deploy-varfile-picker">
+				<span>Engine</span>
+				<select
+					aria-label="Engine"
+					value={engineChoice}
+					disabled={hostBusy}
+					title="Which CLI plans and deploys this architecture. Switching may need Init Providers for the new engine."
+					onChange={event => host.onSetEngineChoice?.(event.target.value as DeployEngineChoice)}
+				>
+					<option value="auto">Auto (lock file, OpenTofu by default)</option>
+					<option value="openTofu">OpenTofu{installed.includes('openTofu') ? '' : ' (not installed)'}</option>
+					<option value="terraform">Terraform{installed.includes('terraform') ? '' : ' (not installed)'}</option>
+				</select>
+			</label>
 		)}
 		{selectableVarFiles.length > 0 && host.onSelectVarFile && (
 			<label className="deploy-varfile-picker">

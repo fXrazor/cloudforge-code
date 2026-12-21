@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deployIntro, deployPreflightStatus, isPlanStale, planSummaryLabel } from './deployCopy.ts';
+import { deployIntro, deployPreflightStatus, engineForChoice, isPlanStale, planSummaryLabel } from './deployCopy.ts';
 
 test('deploy copy names every installed engine and the one this plan uses', () => {
 	assert.equal(deployIntro(undefined, []), 'Install OpenTofu or Terraform to deploy.');
@@ -8,6 +8,15 @@ test('deploy copy names every installed engine and the one this plan uses', () =
 	assert.match(deployIntro('openTofu', ['openTofu', 'terraform']), /This plan uses OpenTofu/);
 	assert.match(deployIntro('terraform', ['terraform']), /This plan uses Terraform/);
 	assert.doesNotMatch(deployIntro('terraform', ['terraform']), /OpenTofu and Terraform are installed/);
+});
+
+test('engine picker: a fixed engine runs only when installed; Auto says the lock file decides', () => {
+	assert.equal(engineForChoice('auto', ['openTofu', 'terraform']), 'openTofu');
+	assert.equal(engineForChoice('terraform', ['openTofu', 'terraform']), 'terraform');
+	assert.equal(engineForChoice('terraform', ['openTofu']), undefined);
+	assert.match(deployIntro('openTofu', ['openTofu', 'terraform'], 'auto'), /Engine: Auto \(from the lock file, OpenTofu by default\)/);
+	assert.match(deployIntro('terraform', ['openTofu', 'terraform'], 'terraform'), /This plan uses Terraform/);
+	assert.match(deployIntro(undefined, ['openTofu'], 'terraform'), /Terraform is chosen for this architecture but is not installed/);
 });
 
 test('deployPreflightStatus reports clear priority from blocking states down to ready', () => {

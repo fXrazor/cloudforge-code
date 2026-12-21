@@ -11,15 +11,27 @@ export function engineLabel(engine: DeployEngine): string {
 	return engine === 'openTofu' ? 'OpenTofu' : 'Terraform';
 }
 
+export type DeployEngineChoice = 'auto' | DeployEngine;
+
+/** The engine the Studio runs for a choice: a fixed engine only when installed, else the first installed on Auto. */
+export function engineForChoice(choice: DeployEngineChoice, installed: readonly DeployEngine[]): DeployEngine | undefined {
+	return choice === 'auto' ? installed[0] : installed.includes(choice) ? choice : undefined;
+}
+
 /** Says which engines are installed and which one this plan will run. */
-export function deployIntro(selected: DeployEngine | undefined, installed: readonly DeployEngine[]): string {
+export function deployIntro(selected: DeployEngine | undefined, installed: readonly DeployEngine[], choice?: DeployEngineChoice): string {
+	if (choice && choice !== 'auto' && !installed.includes(choice)) {
+		return `${engineLabel(choice)} is chosen for this architecture but is not installed. Install it on your PATH, or choose another engine.`;
+	}
 	if (!selected) {
 		return 'Install OpenTofu or Terraform to deploy.';
 	}
 	const present = installed.length > 0 ? installed : [selected];
 	const names = [...new Set(present.map(engineLabel))];
 	const which = names.length > 1
-		? `${names.join(' and ')} are installed. This plan uses ${engineLabel(selected)}.`
+		? choice === 'auto'
+			? `${names.join(' and ')} are installed. Engine: Auto (from the lock file, OpenTofu by default).`
+			: `${names.join(' and ')} are installed. This plan uses ${engineLabel(selected)}.`
 		: `This plan uses ${engineLabel(selected)}.`;
 	return `Deploys the saved configuration. ${which} You review the plan and confirm in a dialog that names the account first. Saving never deploys.`;
 }

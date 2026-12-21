@@ -107,7 +107,7 @@ function stateSummaryHtml(stateSummary: StateSummary | undefined, engineLabel: s
 		`<dt>Workspace</dt><dd>${escapeHtml(stateSummary.workspace)} <span class="note">Actual engine workspace — Studio environment label has no authority.</span></dd>`,
 	];
 	if (engineLabel) {
-		details.push(`<dt>Engine</dt><dd>${escapeHtml(engineLabel)}</dd>`);
+		details.push(`<dt>Engine</dt><dd>${escapeHtml(engineLabel)} <button type="button" class="inline-btn" data-action="chooseEngine" aria-label="Change engine">Change</button></dd>`);
 	}
 	if (stateSummary.ownershipStatus === 'owned' && !isStateSummaryBlocked(stateSummary)) {
 		details.push(`<dt>State reuse</dt><dd>Reuses existing local state. Changing .tfvars updates this deployment rather than creating an isolated deployment.</dd>`);

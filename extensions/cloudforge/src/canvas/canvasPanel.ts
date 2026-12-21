@@ -240,6 +240,7 @@ export interface CanvasPanelHost {
 		architectureId: string
 	): Promise<CanvasDeployContext>;
 	onSelectVarFile?(architectureId: string, varFile: string | undefined): void;
+	onSetEngineChoice?(architectureId: string, choice: 'auto' | 'openTofu' | 'terraform'): void;
 	onOpenCloudAccounts?(provider?: 'azure' | 'aws' | 'google'): Promise<void>;
 	onExportArtifact?(
 		format: ExportFormat,
@@ -1893,6 +1894,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'selectVarFile': {
 				if (this.graph) {
 					this.host.onSelectVarFile?.(this.graph.architectureId, message.varFile);
+				}
+				return;
+			}
+			case 'setEngineChoice': {
+				if (this.graph) {
+					this.host.onSetEngineChoice?.(this.graph.architectureId, message.choice);
 				}
 				return;
 			}

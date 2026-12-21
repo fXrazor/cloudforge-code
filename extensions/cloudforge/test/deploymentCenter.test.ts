@@ -584,6 +584,7 @@ test('parseDeploymentCenterMessage validates all 6 coordinator actions and rejec
 	const digest = 'c'.repeat(64);
 	assert.equal(parseDeploymentCenterMessage({ type: 'startSharedRun' }), 'startSharedRun');
 	assert.equal(parseDeploymentCenterMessage({ type: 'refreshSharedRuns' }), 'refreshSharedRuns');
+	assert.equal(parseDeploymentCenterMessage({ type: 'chooseEngine' }), 'chooseEngine');
 	assert.deepEqual(parseDeploymentCenterMessage({ type: 'selectSharedRun', runId: 'deployment-run-1' }), { type: 'selectSharedRun', runId: 'deployment-run-1' });
 	assert.deepEqual(parseDeploymentCenterMessage({ type: 'loadMoreSharedOps', runId: 'deployment-run-1', cursor: 'operation-cursor-1' }), { type: 'loadMoreSharedOps', runId: 'deployment-run-1', cursor: 'operation-cursor-1' });
 	assert.deepEqual(parseDeploymentCenterMessage({ type: 'approveSharedRun', runId: 'deployment-run-1', planDigest: digest }), { type: 'approveSharedRun', runId: 'deployment-run-1', planDigest: digest });
