@@ -8,6 +8,7 @@ Dale (20:56, screenshots): fix the Deploy panel layout, the provider version chi
 - Provider version chip (`ProviderVersionPicker.tsx`): lists downloaded schema versions and the bundled catalogue; picking one posts `selectPaletteVersion` and the host (`extension.ts`, workspace state `cloudforge.paletteVersions`, `paletteSnapshots` in `serviceAdapters.ts`) lists that version's types. Also "Change this architecture's version…" (existing `cloudforge.upgradeProvider`) and "Download another version…" (new host action `openProviderLibrary`). Forms still follow the lock file.
 - Deploy: pre-flight rows are a two-column grid (labels never wrap); targets show name, detail and action buttons on separate rows. Value/Variable pill segments share one box height.
 - Checks: studio tsc, 631/631 tests, build; extension tsc; `test/serviceAdapters.test.ts` 18/18 (palette version + message parsing). Checklist: project files `studio-pickers/TEST-CHECKLIST.md`.
+- 21 Dec follow-up (Dale: "too much space here"): the picker row now sits 4px under its field with no divider, and the dropdown/enlarge/refresh row is 28px high (`editor-refinement.css`, end of file).
 
 ## Identity: role library and "Grant access" on services — 20 December 2026
 
