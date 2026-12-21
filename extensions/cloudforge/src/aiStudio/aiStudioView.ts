@@ -221,6 +221,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .top .row + .row, #header + .row { flex-wrap:wrap; }
 [hidden] { display:none !important; }
 .guide { padding: 12px 3px; overflow-wrap:anywhere; }
+.guide .reply { white-space:pre-wrap; }
 .guide progress { width:100%; height:5px; display:block; accent-color:var(--violet); margin:8px 0 18px; }
 .guide small { color:var(--vscode-descriptionForeground); letter-spacing:.07em; }
 .guide h2 { font-size:17px; line-height:1.3; }
@@ -311,12 +312,13 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		targetState = {scope, modelKey:m.modelKey, session:m.sessionId};
 		canSend = m.canSend;
 		input.disabled = !canSend || (busy && guiding);
-		input.placeholder = guiding ? 'Describe your idea or answer here' : 'Ask a question or describe a change';
+		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask a question or describe a change';
 		send.textContent = busy && !guiding ? 'Queue' : 'Send';
 		document.getElementById('stop').hidden = !busy;
 		document.getElementById('guide').hidden = guiding || busy;
 		document.getElementById('history').hidden = guiding || busy;
 		document.getElementById('branch').hidden = document.getElementById('rewind').hidden = guiding || busy || !m.session;
+		document.getElementById('new').hidden = guiding;
 		agent.hidden = guiding;
 		model.disabled = busy;
 		agent.disabled = busy;
@@ -338,7 +340,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		}
 		fill(agent, m.agents, m.agentId, 'No agents');
 		fill(model, guiding && !m.modelKey ? [{ value: '', label: 'Choose a provider' }, ...m.models] : m.models, m.modelKey, 'No model connected');
-		if (guiding) { thread.scrollTop = 0; } else if (stick) { thread.scrollTop = thread.scrollHeight; }
+		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (stick) { thread.scrollTop = thread.scrollHeight; }
 	});
 	vscode.postMessage({ ...targetState, type: 'ready' });
 }());

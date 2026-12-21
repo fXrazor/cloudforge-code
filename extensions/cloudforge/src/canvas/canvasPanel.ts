@@ -84,6 +84,7 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
 	/** A comment pin on the canvas was used (AI Studio shows, resolves or asks about it). */
+	onStudioRequest?(message: import('./studioAi.ts').StudioRequest): void;
 	onCanvasComment?(action: CanvasCommentAction, id: string): Promise<void> | void;
 	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
 	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
@@ -900,6 +901,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (this.ready) {
 			this.post({ type: 'costBadges', data });
 		}
+	}
+
+	showStudioState(message: import('./studioAi.ts').StudioState): void {
+		if (this.ready) { this.post(message); }
 	}
 
 	private guidedPreview?: import('./protocol.ts').GuidedPreview | null;
@@ -1903,6 +1908,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onOpenCloudAccounts?.(message.provider);
 				return;
 			}
+			case 'studioRequest':
+				if (this.graph && message.scope === JSON.stringify([this.graph.workspaceId, this.graph.architectureId, this.graph.sourceRevision])) {
+					this.host.onStudioRequest?.(message);
+				}
+				return;
 			case 'canvasComment':
 				await this.host.onCanvasComment?.(message.action, message.id);
 				return;
@@ -2328,6 +2338,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 		const tab = this.tabs.get(this.key(graph));
 		if (tab?.panel.isOpen) { tab.panel.reveal(true); }
 		else { this.show(graph, true); }
+	}
+
+	showStudioState(scope: ArchitectureScope, message: import('./studioAi.ts').StudioState): void {
+		this.tabs.get(this.key(scope))?.panel.showStudioState(message);
 	}
 
 	setGuidedPreview(scope: ArchitectureScope, data: import('./protocol.ts').GuidedPreview | null): void {

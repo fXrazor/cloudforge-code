@@ -35,3 +35,10 @@ test('cancellation before dispatch starts neither CLI', async () => {
 		await assert.rejects(requestNative(model, 'unused', AbortSignal.abort()), { name: 'AbortError' });
 	}
 });
+
+test('explicit smaller Codex models use one fixed argument and reject flags', () => {
+	const args = nativeArgs({ ...codex, modelId: 'gpt-6-luna' });
+	assert.equal(args[args.indexOf('--model') + 1], 'gpt-6-luna');
+	assert.throws(() => nativeArgs({ ...codex, modelId: '--sandbox' }));
+	assert.ok(!nativeArgs(codex).includes('--model'));
+});

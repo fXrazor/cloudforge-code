@@ -91,6 +91,23 @@ export function parseQuestion(text: string): Question | undefined {
 	return undefined;
 }
 
+export function parseBlueprint(text: string): string[] | undefined {
+	const plan = decode(text);
+	if (!object(plan) || !list(plan.addresses, 32) || !plan.addresses.length ||
+		!plan.addresses.every(a => /^[a-z][a-z0-9_]{1,127}\.[a-zA-Z_][a-zA-Z0-9_-]{0,127}$/.test(a)) ||
+		new Set(plan.addresses).size !== plan.addresses.length) { return; }
+	return plan.addresses;
+}
+
+export function parseAssessment(text: string): string {
+	const review = decode(text);
+	if (!object(review) || !short(review.reason) || typeof review.complete !== 'boolean') {
+		throw new Error('The reviewer did not return a clear assessment. Retry the team review.');
+	}
+	if (!review.complete) { throw new Error('Incomplete design. ' + review.reason); }
+	return review.reason;
+}
+
 export function parseDesign(text: string, existing: readonly string[]): Design | undefined {
 	const data = decode(text);
 	const change = parseProposedChangeSet(data);

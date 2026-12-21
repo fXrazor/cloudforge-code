@@ -69,6 +69,7 @@ import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
 import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
+import { StudioAssistant } from './StudioAssistant.tsx';
 import { GuidedPreview, type Preview } from './GuidedPreview.tsx';
 import { createHostBridge, type HostDeployStateSummary, type HostDeployTargetSummary, type HostDeploymentView, type HostCostBadges, type HostCanvasComments, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import { schemaKey, type LiveSchemaMap } from './liveSchema.ts';
@@ -162,7 +163,15 @@ export function Studio() {
  const [detailsWidth, setDetailsWidth] = useState(INSPECTOR_MIN_WIDTH);
 	const [pendingField,setPendingField]=useState<Diagnostic>();
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
+	const [assistantOpen, setAssistantOpen] = useState(false);
+	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
+	const closeAssistant = () => {
+		setAssistantOpen(false);
+		document.querySelector<HTMLButtonElement>('.sa-trigger')?.focus();
+	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
+	const assistantScope = hostSnapshot ? JSON.stringify([hostSnapshot.workspaceId, hostSnapshot.architectureId, hostSnapshot.sourceRevision]) : '';
+	useEffect(() => { setAssistant(undefined); }, [assistantScope]);
 	const [studioRestore, setStudioRestore] = useState<{ revisionId: string; scopeKey?: string }>();
 	const closeStudioRestore = useCallback(() => setStudioRestore(undefined), []);
 	const [sessionPins, setSessionPins] = useState<readonly SessionPin[]>([]);
@@ -1124,6 +1133,9 @@ export function Studio() {
 					break;
 				case 'costBadges':
 					setCostBadges(incoming.data);
+					break;
+				case 'studioState':
+					setAssistant(incoming);
 					break;
 				case 'guidedPreview':
 					setGuided(incoming.data);
@@ -2671,6 +2683,7 @@ export function Studio() {
 		<InputContext.Provider value={studioInputs}>
 		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
+			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
 				setIdentityReviewAction(undefined);
@@ -2698,6 +2711,8 @@ export function Studio() {
 					onRefresh: () => hostBridge.post({ type: 'refresh' }),
 					onValidate: runHostValidation,
 					onSaveDraft: openSave,
+					assistantOpen,
+					onAssistant: () => setAssistantOpen(current => !current),
 					onToggleFocusMode: () => hostBridge.post({ type: 'toggleFocusMode' }),
 					onExportArtifact: exportHostArtifact,
 					onExportPortableBundle: runHostExportPortableBundle,

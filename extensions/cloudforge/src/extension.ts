@@ -2742,6 +2742,7 @@ export function activate(context: ExtensionContext): void {
 			default: return l10n.t('CloudForge could not save this sketch on this computer.');
 		}
 	};
+	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		sketches: {
 			async list() {
@@ -3448,6 +3449,7 @@ export function activate(context: ExtensionContext): void {
 				void commands.executeCommand('cloudforge.aiStudio.refreshComments');
 			}
 		},
+		onStudioRequest: message => studioRequest?.(message),
 		async onCanvasComment(action, id) {
 			await commands.executeCommand('cloudforge.aiStudio.canvasComment', action, id);
 		},
@@ -8555,6 +8557,8 @@ export function activate(context: ExtensionContext): void {
 
 	// Phase C: CloudForge AI Studio, the chat panel on CloudForge's own agent engine (Ctrl+Alt+I, chat icon).
 	context.subscriptions.push(activateAiStudio(context, {
+		bindStudio: handler => { studioRequest = handler; },
+		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,
 		getGraph: () => provider.getGraph(),
 		onDidChangeGraph: provider.onDidChangeTreeData,

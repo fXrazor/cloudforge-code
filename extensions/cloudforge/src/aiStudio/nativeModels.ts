@@ -12,14 +12,22 @@ export const nativeModels = [
 	{ value: 'native:claude', label: 'Claude Code', command: 'claude' },
 	{ value: 'native:codex', label: 'Codex', command: 'codex' },
 ] as const;
-export type NativeModel = typeof nativeModels[number];
+export type NativeModel = typeof nativeModels[number] & { readonly modelId?: string };
+
+export function codexModelId(value: unknown): string | undefined {
+	if (value === undefined || value === '') { return undefined; }
+	if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(value)) {
+		throw new Error('Check the Codex model ID in Studio AI settings.');
+	}
+	return value;
+}
 
 export function nativeArgs(model: NativeModel): string[] {
 	return model.command === 'claude'
 		? ['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence', '--disable-slash-commands',
 			'--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', 'user',
 			'--system-prompt', 'Answer the cloud architecture request directly. Return only the requested text or JSON. Never use tools.']
-		: ['exec', '--ephemeral', '--ignore-user-config', '--sandbox', 'read-only', '--skip-git-repo-check',
+		: ['exec', '--ephemeral', '--ignore-user-config', '--sandbox', 'read-only', '--skip-git-repo-check', ...(model.modelId ? ['--model', codexModelId(model.modelId)!] : []),
 			'--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'plugins', '--disable', 'hooks', '-c', 'web_search="disabled"', '-'];
 }
 
