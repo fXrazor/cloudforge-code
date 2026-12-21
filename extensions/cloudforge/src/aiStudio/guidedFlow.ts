@@ -91,7 +91,7 @@ export class GuidedFlow {
 		if (this.step === 'connect') {
 			return this.reconnectBrief;
 		}
-		if (this.step !== 'confirm' || !this.brief || !this.answers.length) {
+		if (this.step === 'receipt' || !this.brief || !this.answers.length) {
 			return;
 		}
 		return JSON.stringify({ expires: Date.now() + 30 * 60 * 1000, brief: this.brief, answers: this.answers });
@@ -219,10 +219,11 @@ export class GuidedFlow {
 			await this.run(async (signal) => {
 				const answer = await this.request('Reply with OK.', signal);
 				signal.throwIfAborted();
-				if (!answer.trim()) {
-					throw new Error('No response. Check your provider and retry.');
+				if (!/^ok[.!]?$/i.test(answer.trim())) {
+					throw new Error('Expected OK. Check the selected provider and retry.');
 				}
 				if (!this.reconnectBrief || !this.restoreBrief(this.reconnectBrief)) {
+					if (this.reconnectBrief) { this.error = 'The previous brief has expired.'; }
 					this.step = 'describe';
 				}
 				this.reconnectBrief = undefined;
@@ -480,10 +481,10 @@ export class GuidedFlow {
 		switch (this.step) {
 			case 'connect':
 				content =
-					'<h2>Connect your AI</h2><p>Choose a local model or a cloud provider in Models. Keep credentials out of chat.</p>' +
+					'<h2>Connect your AI</h2><p>Choose an installed CLI or use the model list above. Each CLI uses its existing sign-in and configured provider. Keep credentials out of chat.</p><button data-action="guide-provider" data-id="native:claude">Claude Code</button><button data-action="guide-provider" data-id="native:codex">Codex</button>' +
 					(model
 						? `<p>Test ${h(model)} with “Reply with OK.” No project data is sent.</p>${button('test', 'Test connection', true)}`
-						: '<button class="primary" data-action="configureModels">Connect a model</button>');
+						: '<button class="primary" data-action="configureModels">More models…</button>');
 				break;
 			case 'describe':
 				content = `<h2>What do you want to build?</h2><p>Describe who will use it and what they need to do. Only your answers go to ${h(model ?? '')}.</p><button class="chip" data-action="suggest" data-text="${h(this.brief || 'I need a booking site where customers can reserve appointments and upload documents.')}">${this.brief ? 'Edit previous idea' : 'Try a booking website'}</button>`;

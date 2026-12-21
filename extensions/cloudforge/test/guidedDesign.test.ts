@@ -293,3 +293,20 @@ test('a pending proposal must match the current draft, its revision and all six 
 	assert.deepEqual(calls.slice(-2), ['agentVerifyChangeSet', 'submitProposal']);
 	assert.match(flow.html(), /pending-1/);
 });
+
+test('guided connection names both CLIs and refuses a nonempty error as a successful probe', async () => {
+	const flow = new GuidedFlow(
+		{ architectureName: () => undefined } as never,
+		() => 'Claude Code',
+		async prompt => {
+			assert.equal(prompt, 'Reply with OK.');
+			return 'Authentication failed';
+		},
+		() => {}
+	);
+	assert.match(flow.html(), /native:claude/);
+	assert.match(flow.html(), /native:codex/);
+	await flow.action('test');
+	assert.match(flow.html(), /Expected OK/);
+	assert.equal(flow.acceptsText, false);
+});

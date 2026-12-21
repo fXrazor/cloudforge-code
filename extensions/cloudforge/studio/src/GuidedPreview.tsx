@@ -79,12 +79,15 @@ export function GuidedPreview({
 	dirty: boolean;
 }) {
 	const ref = useRef<HTMLDialogElement>(null);
+	const [visible, setVisible] = useState(false);
 	const [selected, select] = useState(preview.nodes[0]?.address);
 	const graph = useMemo(() => projection(preview), [preview]);
 	const node = preview.nodes.find((n) => n.address === selected) ?? preview.nodes[0];
 	useEffect(() => {
 		const dialog = ref.current!;
 		dialog.showModal();
+		// Mount the graph only once its dialog has real dimensions for fitView.
+		setVisible(true);
 		return () => dialog.close();
 	}, []);
 	return (
@@ -111,18 +114,21 @@ export function GuidedPreview({
 						Return to canvas
 					</button>
 				</div>
-				<ReactFlow
-					{...graph}
-					className={theme}
-					fitView
-					nodesDraggable={false}
-					nodesConnectable={false}
-					deleteKeyCode={null}
-					onNodeClick={(_, n) => select(n.id)}
-				>
-					<Background gap={24} />
-					<Controls showInteractive={false} />
-				</ReactFlow>
+				{visible && (
+					<ReactFlow
+						{...graph}
+						className={theme}
+						fitView
+						fitViewOptions={{ maxZoom: 1.35 }}
+						nodesDraggable={false}
+						nodesConnectable={false}
+						deleteKeyCode={null}
+						onNodeClick={(_, n) => select(n.id)}
+					>
+						<Background gap={24} />
+						<Controls showInteractive={false} />
+					</ReactFlow>
+				)}
 				<div style={{ padding: 16, overflowWrap: 'anywhere', maxHeight: '32vh', overflow: 'auto' }} aria-live="polite">
 					{dirty && <p>Based on saved files. Unsaved changes are excluded.</p>}
 					<select

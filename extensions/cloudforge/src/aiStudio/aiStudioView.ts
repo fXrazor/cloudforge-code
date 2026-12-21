@@ -337,7 +337,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 			comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
 		}
 		fill(agent, m.agents, m.agentId, 'No agents');
-		fill(model, m.models, m.modelKey, 'No model connected');
+		fill(model, guiding && !m.modelKey ? [{ value: '', label: 'Choose a provider' }, ...m.models] : m.models, m.modelKey, 'No model connected');
 		if (guiding) { thread.scrollTop = 0; } else if (stick) { thread.scrollTop = thread.scrollHeight; }
 	});
 	vscode.postMessage({ ...targetState, type: 'ready' });

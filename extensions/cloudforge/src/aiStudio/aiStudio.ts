@@ -57,6 +57,7 @@ import { addComment, canvasComments, commentsFileFor, nodeAddress, readComments,
 import type { CanvasCommentAction, CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
+import { nativeModels, requestNative, type NativeModel } from './nativeModels.ts';
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
 import { matchesTarget, sameModels, scopeKey, editQueue, type Scope } from './guidedDesign.ts';
 import { escapeHtml } from '../agent/agentModel.ts';
@@ -64,6 +65,7 @@ import { escapeHtml } from '../agent/agentModel.ts';
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
 const AI_STUDIO_PANEL_TYPE = 'cloudforge.aiStudioPanel';
 const AGENT_STATE_KEY = 'cloudforge.aiStudio.agent';
+const NATIVE_STATE_KEY = 'cloudforge.aiStudio.guidedNative';
 const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const GRANT_LABEL = 'cloudforge-ai-studio';
@@ -155,6 +157,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private model: string | undefined;
 	private renderTimer: ReturnType<typeof setTimeout> | undefined;
 	private guide?: GuidedFlow;
+	private native?: NativeModel;
+	private choseBridge = false;
+
 	private generation = 0;
 	private chatGeneration = 0;
 	private dead = false;
@@ -164,7 +169,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private consent?: string;
 	private approvedModel?: string;
 	private currentScope = '';
-	private chatMode = false;
 	private hasBrief = false;
 	private unscopedToolsDisabled = false;
 	private readonly contextChange = new EventEmitter<void>();
@@ -245,8 +249,21 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
+	private get activeModelKey(): string | undefined {
+		if (!this.guide) { return this.model; }
+		return this.native?.value ?? (this.choseBridge && this.selectedModel() ? this.model : undefined);
+	}
+
+	private chooseNative(model: NativeModel): void {
+		if (!this.guide || this.guide.busy || this.transcript.busy) { return; }
+		this.native = model;
+		void this.context.globalState.update(NATIVE_STATE_KEY, model.value);
+		this.startGuide(this.guide.saveBrief());
+	}
+
 	private async guidedRequest(prompt: string, signal: AbortSignal): Promise<string> {
-		const model = this.selectedModel();
+		if (this.native) { return requestNative(this.native, prompt, signal); }
+		const model = this.choseBridge && this.selectedModel();
 		const chat = model && (await (await this.bridge)?.models())?.chats.get(model.id);
 		signal.throwIfAborted();
 		if (!chat) { throw new Error('Select a connected model and retry.'); }
@@ -273,7 +290,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private startGuide(reconnectBrief?: string): void {
 		if (this.transcript.busy || this.guide?.busy) { return; }
 		this.guide?.clear();
-		this.guide = new GuidedFlow(this.host, () => this.selectedModel()?.name, (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render(), reconnectBrief);
+		this.guide = new GuidedFlow(this.host, () => this.native?.label ?? (this.choseBridge ? this.selectedModel()?.name : undefined), (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render(), reconnectBrief);
 		this.render();
 	}
 
@@ -285,8 +302,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (!sameModels(available.map(m => m.key), this.models.map(m => m.id))) {
 			this.paused = true;
 			this.queue = [];
-			this.guide?.clear();
-			this.guide = undefined;
+			if (this.guide && !this.native) { this.startGuide(this.guide.saveBrief()); }
 			this.consent = undefined;
 			await this.restart();
 		}
@@ -296,6 +312,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	constructor(private readonly context: ExtensionContext, private readonly host: AiStudioHost) {
 		this.agentId = context.globalState.get<string>(AGENT_STATE_KEY);
 		this.model = context.globalState.get<string>(MODEL_STATE_KEY);
+		this.native = nativeModels.find(m => m.value === context.globalState.get(NATIVE_STATE_KEY));
+		this.choseBridge = !!this.model;
+		if (!context.globalState.get('cloudforge.aiStudio.onboarded')) { this.startGuide(); }
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
 		this.currentScope = scopeKey(host.getGraph());
 		this.disposables.push(lm.onDidChangeChatModels(() => { queueMicrotask(() => { void this.refreshModels().catch(() => this.notice('Could not refresh models.', 'warning')); }); }));
@@ -569,7 +588,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.engine = { state: 'ready' };
 			await this.loadChoices(live);
 			if (this.live !== live) { return; }
-			if (!this.chatMode && !this.guide && !this.context.globalState.get('cloudforge.aiStudio.onboarded')) { this.startGuide(); }
 			this.render();
 			return live;
 		} catch (error) {
@@ -720,7 +738,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const m = message as { scope?: unknown; modelKey?: unknown; session?: unknown; type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown };
 		const live = this.live;
 		const sessionID = this.transcript.sessionID;
-		if (m.type !== 'ready' && !matchesTarget(m, {scope:this.currentScope, modelKey:this.model, session:sessionID})) {
+		if (m.type !== 'ready' && !matchesTarget(m, {scope:this.currentScope, modelKey:this.activeModelKey, session:sessionID})) {
 			this.render();
 			return;
 		}
@@ -753,13 +771,20 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				}
 				return;
 			case 'model': {
+				const native = nativeModels.find(x => x.value === m.key);
+				if (native) { this.chooseNative(native); return; }
 				const model = this.models.find(x => modelKey(x) === m.key);
 				if (model && !this.transcript.busy && !this.guide?.busy) {
 					this.paused = true;
 					this.queue = [];
 					this.consent = undefined;
-					if (this.guide) { this.startGuide(this.guide.saveBrief()); }
 					this.model = modelKey(model);
+					if (this.guide) {
+						this.native = undefined;
+						this.choseBridge = true;
+						void this.context.globalState.update(NATIVE_STATE_KEY, undefined);
+						this.startGuide(this.guide.saveBrief());
+					}
 					void this.context.globalState.update(MODEL_STATE_KEY, this.model);
 					if (live && sessionID) { await this.restart(); } else { this.render(); }
 				}
@@ -831,8 +856,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private async onAction(action: string, id: string | undefined, answer: unknown): Promise<void> {
 		if (action === 'resumeBrief' && !this.transcript.busy && !this.guide?.busy) {
 			const saved = await this.context.secrets.get(BRIEF_KEY);
-			this.startGuide();
-			if (!saved || !this.guide?.restoreBrief(saved)) { void window.showInformationMessage('The previous brief has expired.'); }
+			this.startGuide(saved);
+			if (!saved) { void window.showInformationMessage('The previous brief has expired.'); }
 			await this.context.secrets.delete(BRIEF_KEY);
 			this.hasBrief = false;
 			this.render();
@@ -841,10 +866,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (action === 'guide') { this.startGuide(); return; }
 		if (action.startsWith('guide-') && this.guide) {
 			switch (action) {
+				case 'guide-provider': {
+					const native = nativeModels.find(m => m.value === id);
+					if (native) { this.chooseNative(native); }
+					return;
+				}
 				case 'guide-exit':
 					this.guide.clear();
 					this.guide = undefined;
-					this.chatMode = true;
 					void this.context.globalState.update('cloudforge.aiStudio.onboarded', true);
 					this.render();
 					return;
@@ -959,7 +988,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	async newChat(): Promise<void> {
 		this.chatGeneration++;
-		this.chatMode = true;
 		this.guide?.clear();
 		this.guide = undefined;
 		this.queue = [];
@@ -1033,7 +1061,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const state = renderEngineState(this.engine, this.models.length > 0);
 		const comments = architecture && !state ? renderComments(this.comments.filter(c => !c.resolved), this.focusedComment) : '';
 		const queue = this.queue.map((text,i) => '<div class="note">' + escapeHtml(text) + ' <button data-action="up" data-id="' + i + '">Move up</button> <button data-action="remove" data-id="' + i + '">Remove</button></div>').join('');
-		const thread = state || this.guide?.html() || comments + (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture));
+		const thread = this.guide?.html() || state || comments + (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture));
 		const message = {
 			type: 'render',
 			busy: this.guide?.busy ?? this.transcript.busy,
@@ -1041,13 +1069,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			session: !!this.transcript.sessionID,
 			sessionId: this.transcript.sessionID,
 			scope: this.currentScope,
-			canSend: this.engine.state === 'ready' && this.models.length > 0 && (this.guide?.acceptsText ?? this.queue.length < 20),
+			canSend: this.guide?.acceptsText ?? (this.engine.state === 'ready' && this.models.length > 0 && this.queue.length < 20),
 			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [], sharing: this.lease?.sharing }),
 			threadHtml: (this.hasBrief && !this.transcript.busy && !this.guide?.busy ? '<button data-action="resumeBrief">Resume saved brief</button>' : '') + thread + (!this.guide && queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : ''),
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,
-			models: this.models.map(m => ({ value: modelKey(m), label: m.name })),
-			modelKey: this.model,
+			models: [...(this.guide ? nativeModels : []), ...this.models.map(m => ({ value: modelKey(m), label: m.name }))],
+			modelKey: this.activeModelKey,
 			detached: !!this.panel
 		};
 		for (const webview of webviews) {

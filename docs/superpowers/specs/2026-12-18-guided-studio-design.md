@@ -41,3 +41,7 @@ Exercise a clean Windows profile and an existing architecture. Cover local and r
 ## Limits and builder discretion
 
 No copied chat shell, silent cloud writes, invented prices, fabricated model responses or automatic infrastructure changes. Installer signing and third-party licence decisions remain release dependencies. The builder chooses internal event names, layout breakpoints and test fixtures within these constraints.
+
+## Native guided providers
+
+Claude Code and Codex are direct choices in guided design. Use the installed CLI and its configured account, a fresh empty directory, ephemeral prompts over stdin and no architecture tools. Test the selected destination before sharing. Changing providers retains the brief and clears the draft. Keep regular chat independent. Never fall back to another model on failure.
