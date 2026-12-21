@@ -35,8 +35,7 @@ export type CanvasCommand =
 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
 	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: 'right' | 'left' | 'up' | 'down'; mode: DesignMode }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
-	| { kind: 'addItems'; items: BoardItem[] }
-	/** Arrange diagram: containers fitted to their contents, contents in dependency columns (one undo step). */;
+	| { kind: 'addItems'; items: BoardItem[] };
 
 const pasteNotePalette = ['#fff0b5', '#d3f9d8', '#d0ebff', '#e5dbff', '#ffe3c4', '#ffd6e7'] as const;
 

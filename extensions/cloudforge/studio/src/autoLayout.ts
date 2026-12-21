@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 /**
  * Automatic diagram layout for Design mode, used when an architecture is opened for the first time
- * (a template, an imported project) and by the Arrange diagram action.
+ * (a template, an imported project). Nothing re-arranges a saved canvas.
  *
  * It follows the usual rules for readable infrastructure diagrams (layered layouts as in dagre and
  * ELK, the Azure and AWS reference diagrams):
