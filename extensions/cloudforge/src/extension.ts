@@ -566,6 +566,7 @@ function errorMessage(code: string): string {
 		case 'STALE_SOURCE': return l10n.t(staleUserMessage(false));
 		case 'UNSUPPORTED_FORMAT': return l10n.t('This workspace format is not supported.');
 		case 'WORKSPACE_UNAVAILABLE': return l10n.t('The selected workspace is not available.');
+		case 'SERVICE_SESSION_LOST': return l10n.t('The CloudForge service disconnected. Refresh the project or reopen the CloudForge workspace, and check whether any interrupted changes were saved.');
 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
 		case 'SCOPE_DENIED': return l10n.t('This workspace is no longer active in this window.');
 		case 'REGISTRY_UNAVAILABLE': return l10n.t('The provider registry could not be reached, or it has no release for that version and platform.');
