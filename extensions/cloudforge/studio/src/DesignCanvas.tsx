@@ -47,7 +47,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -949,7 +949,6 @@ export const DesignCanvas = memo(function DesignCanvas({
 				</select>
 				<button aria-label="Zoom in" title="Zoom in" onClick={() => { autoFit.current = { at: 0 }; void flow?.zoomIn(); }}><Plus /></button>
 				<button aria-label="Fit architecture to view" title="Fit architecture to view" onClick={() => { autoFit.current = { at: 0 }; fitConnectionsAndNodes(); }}><Scan /></button>
-				{mode === 'visual' && architecture.resources.length > 1 && <button aria-label="Arrange diagram" title="Arrange diagram: resources into the subnets and containers they attach to, containers sized to fit, and what each resource uses to its left. Undo puts everything back." onClick={() => { dispatch({ type: 'canvas', command: { kind: 'layout' } }); autoFit.current = { at: 0 }; window.setTimeout(() => void flow?.fitView({ padding: canvasFitPadding, maxZoom: 1, duration: 240 }), 60); }}><LayoutDashboard /></button>}
 			</div>
 		</main>
 		</CanvasActionMenu>

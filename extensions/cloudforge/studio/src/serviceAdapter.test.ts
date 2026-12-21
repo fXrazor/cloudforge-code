@@ -1116,7 +1116,7 @@ test('a subnet nested by its Terraform parent stays in its VNet after reopen wit
 	assert.equal(visualAncestors(restored, byName.get('vnet')!)[0]?.id, 'node-1');
 });
 
-test('reopening a template-origin layout repairs broken VNet and subnet containment once', () => {
+test('reopening a saved layout never rearranges it, even a template-origin one', () => {
 	const snapshot: HostGraphSnapshot = {
 		workspaceId: 'ws-layout', architectureId: 'arch-layout', architectureName: 'Legacy layout', sourceRevision: '8'.repeat(64), status: 'complete', diagnostics: [],
 		nodes: [
@@ -1146,12 +1146,8 @@ test('reopening a template-origin layout repairs broken VNet and subnet containm
 	};
 	const viewState = buildHostViewState({ architecture: stale, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
 	const restored = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
-	assert.equal(restored.resources.find(resource => resource.id === 'vm')?.visualParentId, 'subnet');
-	assert.ok(restored.resources.find(resource => resource.id === 'subnet')!.containerSize!.height > 160, 'subnet container is resized around its repaired workload');
-	assert.ok(restored.resources.find(resource => resource.id === 'vnet')!.containerSize!.height > 160, 'VNet container is resized around its repaired subnet');
-	const repairedState = buildHostViewState({ architecture: restored, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
-	const reopened = projectGraphSnapshotToArchitecture(snapshot, { viewState: repairedState }).architecture;
-	assert.deepEqual(reopened.resources.map(resource => resource.positions), restored.resources.map(resource => resource.positions), 'a repaired layout stays stable on the next reopen');
+	assert.equal(restored.resources.find(resource => resource.id === 'vm')?.visualParentId, 'rg');
+	assert.deepEqual(restored.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3]);
 	for (const savedDrawing of [
 		{ frames: [{ id: 'frame', title: 'Workload', x: 800, y: 600, width: 400, height: 300 }] },
 		{ annotations: [{ id: 'note', text: 'Review this workload', x: 900, y: 800 }] },

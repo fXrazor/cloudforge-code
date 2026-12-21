@@ -5,7 +5,6 @@
 import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
 import type { ShapeId } from './shapes.ts';
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
-import { arrangeArchitecture } from './autoLayout.ts';
 import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, containedDescendants } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type EndpointPort } from './connectionEndpoints.ts';
@@ -37,8 +36,7 @@ export type CanvasCommand =
 	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: 'right' | 'left' | 'up' | 'down'; mode: DesignMode }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
 	| { kind: 'addItems'; items: BoardItem[] }
-	/** Arrange diagram: containers fitted to their contents, contents in dependency columns (one undo step). */
-	| { kind: 'layout' };
+	/** Arrange diagram: containers fitted to their contents, contents in dependency columns (one undo step). */;
 
 const pasteNotePalette = ['#fff0b5', '#d3f9d8', '#d0ebff', '#e5dbff', '#ffe3c4', '#ffd6e7'] as const;
 
@@ -236,7 +234,6 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const groups = (architecture.groups ?? []).filter(group => !group.members.some(id => editable.has(id)));
 			return groups.length !== (architecture.groups ?? []).length ? { ...architecture, groups } : architecture;
 		}
-		case 'layout': return arrangeArchitecture(architecture, { refineContainers: true });
 		case 'arrange': {
 			const order = sceneOrder(architecture); const frames = new Set([...architecture.items.filter(item => item.kind === 'frame').map(item => item.id),...architecture.resources.filter(isResourceContainer).map(item=>item.id)]);
 			const selected = new Set([...editable].filter(id => !frames.has(id))); const before = order.join('|');

@@ -14,7 +14,7 @@ import type { Architecture, BoardItem, DesignConnection, Position, Resource } fr
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
-import { arrangeArchitecture, hasLayoutViolations, LAYOUT } from './autoLayout.ts';
+import { LAYOUT } from './autoLayout.ts';
 import { isResourceContainer, visualResourcePlacement } from './resourceHierarchy.ts';
 
 export const TEMPLATE_LAYOUT_VERSION = '1.0.0';
@@ -330,16 +330,6 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 		? { ...resource, visualParentId: current.resources[index].visualParentId }
 		: resource);
 
-	// Authored drawings can deliberately overlap resources. Keep their relative coordinates.
-	const template = { ...current, resources: resources.filter(resource => placedIds.has(resource.id)), items: [] };
-	if (!layout.items?.length && hasLayoutViolations(template)) {
-		const arranged = arrangeArchitecture(template, { origin: visualOffset });
-		const positions = new Map(arranged.resources.map(resource => [resource.id, resource]));
-		resources = resources.map(resource => {
-			const placed = positions.get(resource.id);
-			return placed ? { ...resource, containerSize: placed.containerSize, positions: { ...resource.positions, visual: placed.positions.visual } } : resource;
-		});
-	}
 
 	const itemIds = new Map<string, string>();
 	const taken = new Set([...current.resources.map(resource => resource.id), ...current.items.map(item => item.id)]);

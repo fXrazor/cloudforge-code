@@ -102,16 +102,8 @@ test('adding a subnet workload refines its visual parent even when the canvas al
 	assertTidy(architecture);
 });
 
-test('Arrange diagram tidies a messy canvas in one undoable step and keeps locked resources still', () => {
+test('arranging new resources keeps locked resources still', () => {
 	const { architecture } = projectGraphSnapshotToArchitecture(hubSpoke());
-	// Scatter everything on top of each other, then arrange.
-	const messy: Architecture = { ...architecture, resources: architecture.resources.map((resource, index) => ({ ...resource, positions: { visual: { x: 100 + index, y: 100 }, technical: { x: 100 + index, y: 100 } }, containerSize: undefined, ...(resource.id === 'azurerm_firewall.hub' ? { visualParentId: 'azurerm_resource_group.hub' } : {}) })) };
-	let history = createHistory(messy);
-	history = historyReducer(history, { type: 'canvas', command: { kind: 'layout' } });
-	assertTidy(history.present);
-	assert.equal(visualParentId(history.present.resources.find(resource => resource.id === 'azurerm_firewall.hub')!), 'azurerm_subnet.firewall');
-	history = historyReducer(history, { type: 'undo' });
-	assert.equal(history.present, messy);
 	const locked: Architecture = { ...architecture, resources: architecture.resources.map(resource => resource.id === 'azurerm_resource_group.spoke' ? { ...resource, canvasLocked: true } : resource) };
 	const arranged = arrangeArchitecture(locked);
 	const spoke = (value: Architecture) => value.resources.find(resource => resource.id === 'azurerm_resource_group.spoke')!.positions.visual;

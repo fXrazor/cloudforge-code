@@ -92,7 +92,7 @@ test('an authored box contains its children even without a Terraform container t
 		schemaVersion: '1.0.0',
 		resources: {
 			[NIC]: { position: { x: 0, y: 0 }, visualParent: null },
-			[VM]: { position: { x: 0, y: 0 }, visualParent: NIC },
+			[VM]: { position: { x: 40, y: 60 }, visualParent: NIC },
 		},
 	}, { placement: 'asIs' }).architecture;
 	const parent = byAddress(result, NIC);
