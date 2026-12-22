@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Guided Studio integrated, 22 December 2026
+
+Codex integrated CloudForge Code in E:/CFStage/guided-studio-design on codex/integrate-studio-main. Merge 5af818acafa joins main 8eb3e3f530d and guided work 8fcabb43028. Resolved HANDOFF.md and the aiStudio.ts and aiStudioView.ts conflicts. Preserved account sign-in and subscription labels in advanced tools and restricted guided model choices to compatible native and bridge connections. The matching agent merge 64ee6b6a39 on codex/integrate-studio-dev in E:/CFStage/agent-guided joins 5a0aa2cecb and 932b2f4516. It covers the context package, engine, Studio sessions and tests. Both merges were pushed and checked against GitHub main and agent dev. No backend changes.
+
+Merged checks passed for 537 extension tests, extension type checking, 651 Studio tests, 13 context tests and all 38 agent pre-push type checks. The agent engine suite had 8 passes and 4 startup timeouts on repeated attempts. See E:/CFStage/agent-recheck.log. Studio type checking was interrupted without a confirmed exit. Next, investigate engine startup in isolation and repeat Studio type checking and desktop verification before packaging. The earlier desktop walkthrough predates integration. No build or installer requested for this integration.
+
 ## Local Orca coordination verified, 21 December 2026
 
 Codex owns E:/CFStage/guided-studio-design on codex/guided-studio. Implementation 3d2aab464ca follows 12701300065. Files under extensions/cloudforge include src/aiStudio/{orca,aiStudio,guidedFlow,nativeModels}.ts and test/orca.test.ts, plus spec/SPEC-studio-orca.md and the Studio capability map at the repository root. No backend or agent source changes in this phase. Staged GuidedCheck.exe uses Workbench b0b124d570f, service 57859b0451ba31bbb97c11b14910c601782ed2e2 protocol 1 and the rebuilt extension.
