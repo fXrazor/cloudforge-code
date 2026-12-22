@@ -81,6 +81,8 @@ export class ShareController implements Disposable {
 	private owners: readonly string[] = [];
 	private repositories: readonly GitHubRepo[] | undefined;
 	private setup: ShareSetupView | undefined;
+	/** The project folder the page last looked at. */
+	private prepared: string | undefined;
 	/** The project was shared (or came from a shared copy): layouts are written beside its Terraform. */
 	private shared = false;
 
@@ -118,6 +120,7 @@ export class ShareController implements Disposable {
 			this.follow(undefined);
 			this.shared = false;
 			this.setup = undefined;
+			this.prepared = undefined;
 			this.post();
 			return;
 		}
@@ -126,6 +129,10 @@ export class ShareController implements Disposable {
 		const found = git && await this.findRepository(git, folder);
 		this.follow(found ? new ProjectRepository(found, folder.fsPath) : undefined);
 		this.post();
+		// The page can be open before the project has loaded, or stay open while another one is opened.
+		if (this.panel && this.prepared !== folder.toString()) {
+			await this.prepare();
+		}
 	}
 
 	private async findRepository(git: GitApi, folder: Uri): Promise<GitApi['repositories'][number] | undefined> {
@@ -856,8 +863,9 @@ export class ShareController implements Disposable {
 		const folder = this.host.projectFolder();
 		switch (message.type) {
 			case 'ready':
+				this.prepared = undefined;
 				await this.projectChanged();
-				await this.prepare();
+				if (!this.prepared) { await this.prepare(); }
 				break;
 			case 'rescan':
 				this.setup = undefined;
@@ -929,6 +937,7 @@ export class ShareController implements Disposable {
 		if (!folder || !this.host.project() || !await this.git()) {
 			return;
 		}
+		this.prepared = folder.toString();
 		if (this.repository?.remote()) {
 			await this.run(l10n.t('Checking for newer versions…'), async () => { await this.repository!.check(); this.checked = Date.now(); });
 		} else {
