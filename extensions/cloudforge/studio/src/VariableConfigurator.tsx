@@ -22,7 +22,7 @@ function ValueControl({id,label,text,type,sensitive,onChange,issue,helpId,onBlur
 }
 
 /** Presentation only. VariablePanel retains the draft across code/context view changes. */
-export function VariableConfigurator({fileName,variable,saved,variables,isNew,usedBy,onChange,defaultSet,valueSet,defaultText,valueText,onDefaultSet,onValueSet,onDefaultText,onValueText,error,onSave,onCancel,onDelete}:{
+export function VariableConfigurator({fileName,variable,saved,variables,isNew,usedBy,onChange,defaultSet,valueSet,defaultText,valueText,onDefaultSet,onValueSet,onDefaultText,onValueText,error,onSave,onCancel,onDelete, declared, autoStore, onSetSecret, onAutoStored }:{ declared: boolean; autoStore: boolean; onSetSecret: () => void; onAutoStored: () => void;
 	fileName:string;variable:VariableDefinition;saved?:VariableDefinition;variables:VariableDefinition[];isNew:boolean;usedBy: readonly { id: string; label: string }[];onChange:(variable:VariableDefinition)=>void;
 	defaultSet:boolean;valueSet:boolean;defaultText:string;valueText:string;onDefaultSet:(value:boolean)=>void;onValueSet:(value:boolean)=>void;onDefaultText:(value:string)=>void;onValueText:(value:string)=>void;
 	error:string;onSave:()=>void;onCancel:()=>void;onDelete:()=>void;
@@ -52,6 +52,7 @@ export function VariableConfigurator({fileName,variable,saved,variables,isNew,us
 	const setRules=(next:ValidationRule[])=>onChange({...variable,validations:next.length?next:undefined});
 	const kinds=validationKindsFor(variable.type);
 	const required=!defaultSet;
+	const unsaved=!!saved&&(saved.name!==variable.name.trim()||saved.sensitive!==variable.sensitive||!!saved.ephemeral!==!!variable.ephemeral||saved.type!==variable.type||saved.defaultValue!==undefined);
 	return <form ref={form} className="variables-panel variable-configurator" noValidate onSubmit={event=>{event.preventDefault();onSave();}}>
 		<header className="configurator-heading"><button type="button" className="configurator-back" aria-label="Back to variables" title="Back to variables" onClick={onCancel}><ArrowLeft size={17}/></button><div><h2>{isNew?'New variable':'Edit variable'}</h2><p><code>{reference}</code> · {fileName}</p></div>{!isNew && <button type="button" className="configurator-delete" aria-label="Delete variable" disabled={useCount > 0} title={useCount ? 'Use "Replace uses & delete" on the variable card' : 'Delete variable · Undo restores it'} onClick={onDelete}><Trash2 size={16}/></button>}</header>
 		<div className="configurator-body">
@@ -68,7 +69,9 @@ export function VariableConfigurator({fileName,variable,saved,variables,isNew,us
 				<label className={required?'is-on':''}><input type="radio" name={id+'-req'} checked={required} onChange={()=>onDefaultSet(false)}/><span><strong>Required</strong><small>Must be set when deploying (.tfvars, prompt or TF_VAR_).</small></span></label>
 				<label className={!required?'is-on':''}><input type="radio" name={id+'-req'} checked={!required} disabled={variable.sensitive||variable.ephemeral} onChange={()=>onDefaultSet(true)}/><span><strong>Optional</strong><small>{variable.sensitive||variable.ephemeral?'Not for secrets: a default would sit in code.':'Uses a default unless one is given.'}</small></span></label>
 			</div>
-			{required && <div className="configurator-field"><label>Value when deploying</label>{saved&&!isNew?(saved.name!==variable.name.trim()||saved.sensitive!==variable.sensitive||!!saved.ephemeral!==!!variable.ephemeral||saved.type!==variable.type||saved.defaultValue!==undefined?<p className="configurator-help">Save your changes first, then set the value here.</p>:<DeployValueField variable={saved} ephemeral={saved.ephemeral}/>):<p className="configurator-help">{variable.ephemeral?'An ephemeral value is never stored. Enter it when you deploy.':variable.sensitive&&variable.type!=='string'?'A secret that is not text is entered when you deploy.':variable.sensitive?'Press Create variable, then Set secret appears here. It is typed into a protected box, never into a file.':'Press Create variable, then enter the value here.'}</p>}</div>}
+			{required && <div className="configurator-field"><label>Value when deploying</label>{saved&&!isNew&&!unsaved?<DeployValueField variable={saved} ephemeral={saved.ephemeral} pending={saved.sensitive&&!declared} autoStore={autoStore} onAutoStore={onAutoStored}/>
+				:variable.sensitive&&!variable.ephemeral&&variable.type==='string'?<><div className="deploy-value-actions"><button type="button" onClick={onSetSecret}>Set secret</button></div><p className="configurator-help">Saves the variable, then opens a protected box. The secret is never written to a file.</p></>
+				:<p className="configurator-help">{variable.ephemeral?'An ephemeral value is never stored. Enter it when you deploy.':variable.sensitive?'A secret that is not text is entered when you deploy.':(isNew?'Press Create variable':'Press Save')+', then enter the value here.'}</p>}</div>}
 			{!required && <div className="configurator-field"><label htmlFor={id+'-default'}>Default value</label><ValueControl id={id+'-default'} label="Variable default value" text={defaultText} type={variable.type} sensitive={false} onChange={onDefaultText} issue={showIssue('default',defaultIssue)} helpId={id+'-default-help'} onBlur={()=>setTouched(value=>({...value,default:true}))}/>{(showIssue('default',defaultIssue)||ruleFailure)&&<p id={id+'-default-help'} className="configurator-error">{showIssue('default',defaultIssue)??ruleFailure}</p>}</div>}
 			</fieldset>
 

@@ -4910,3 +4910,8 @@ Dale removed a VM, brought it back, and `network_interface_ids` was gone. Cause:
 
 - Save and Save All (`changedFilePayloads`) never carried `variable` changes; only the live auto-save did, and it silently skipped them when the file declarations had not loaded (e.g. after `SCOPE_DENIED`).
 - Both fixed on `claude/project-thread-dun4ng`; not merged or installed.
+
+## Set a secret without leaving the variable form (22 Dec)
+
+- "Set secret" now shows for an unsaved sensitive string variable: it saves the declaration, keeps the form open and opens the protected box once the `.tf` file declares it.
+- The protected box was not exercised in the desktop app. Not merged or installed.

@@ -137,7 +137,8 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
  * Public values go to the auto-loaded variable file that already assigns the input (terraform.tfvars
  * otherwise); a sensitive string is kept in Windows Credential Manager, never in a file.
  */
-export function DeployValueField({ variable, ephemeral }: { variable: VariableDefinition; ephemeral?: boolean }) {
+export function DeployValueField({ variable, ephemeral, pending, autoStore, onAutoStore }: { variable: VariableDefinition; ephemeral?: boolean;
+	/** The declaration is not in the file yet, so a secret cannot be stored for it. */ pending?: boolean; /** Ask for the secret as soon as it can be. */ autoStore?: boolean; onAutoStore?: () => void }) {
 	const context = useContext(InputContext);
 	const name = variable.name;
 	const files = context?.inventory.files ?? [];
@@ -161,6 +162,11 @@ export function DeployValueField({ variable, ephemeral }: { variable: VariableDe
 		});
 		return () => { current = false; };
 	}, [request, name, file, revision, protectedInput]);
+	useEffect(() => {
+		if (!autoStore || pending || !request || context?.inventory.projectBindings?.includes(name)) { return; }
+		onAutoStore?.();
+		void run('store');
+	}, [autoStore, pending, request]);
 	if (!context) { return <p className="configurator-help">Open the architecture in CloudForge to set the value Terraform uses when deploying.</p>; }
 	if (context.inventory.projectBindings?.includes(name) && !stored) { return <p className="configurator-help">Set in Project Secrets.</p>; }
 	async function run(action: 'set' | 'clear' | 'store' | 'forget', value?: VariableValue) {
@@ -176,8 +182,8 @@ export function DeployValueField({ variable, ephemeral }: { variable: VariableDe
 		const canStore = !ephemeral && variable.sensitive && variable.type === 'string' && variable.defaultValue === undefined;
 		return <div className="deploy-value">
 			<p className="configurator-help">{stored ? 'A secret is stored for this input. ' : ''}Secrets are never written to files. {canStore ? 'Set one here and CloudForge passes it to Terraform when you deploy' + (context.environmentFile ? ' ' + environmentName(context.environmentFile) : '') + '.' : ephemeral ? 'Enter it when you deploy, or set TF_VAR_' + name + '.' : 'Enter it when you deploy, or set TF_VAR_' + name + '.'}</p>
-			{canStore && <div className="deploy-value-actions"><button type="button" disabled={busy} onClick={() => run('store')}>{stored ? 'Replace secret' : 'Set secret'}</button>{stored && <button type="button" disabled={busy} onClick={() => run('forget')}>Forget secret</button>}</div>}
-			<span role="status" className="configurator-help">{busy ? 'Working…' : status}</span>
+			{canStore && <div className="deploy-value-actions"><button type="button" disabled={busy || pending} onClick={() => run('store')}>{pending ? 'Saving the declaration…' : stored ? 'Replace secret' : 'Set secret'}</button>{stored && <button type="button" disabled={busy} onClick={() => run('forget')}>Forget secret</button>}</div>}
+			<span role="status" className="configurator-help">{busy ? 'Working…' : pending ? 'The secret box opens once the declaration is in the .tf file.' : status}</span>
 		</div>;
 	}
 	if (variable.type === 'object' || variable.type === 'any') {

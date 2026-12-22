@@ -17,6 +17,7 @@ import { providerRegions } from './fixture.ts';
 import { acceptsAzureRegionInput } from './fieldBindings.ts';
 import type { HostCloudRegionsPayload } from './webviewBridge.ts';
 import type { VariableProvenanceSummary } from './variableProvenance.ts';
+import type { FileVariable } from './resourceValues.ts';
 
 const displayValue = (value: VariableValue | undefined) => value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
 
@@ -73,13 +74,16 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 	</form>;
 }
 
-export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, dispatch, code, azureRegions, selectedIds = [], provenance, onOpenTerraform }: {
+export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, dispatch, code, azureRegions, selectedIds = [], provenance, onOpenTerraform, fileVariables }: {
 	planFile?: string; onPlanFile?: (file: string | undefined) => void;
 	architecture: Architecture; dispatch: Dispatch<Action>; code: boolean; azureRegions?: HostCloudRegionsPayload; selectedIds?: readonly string[]; provenance?: VariableProvenanceSummary;
+	/** Declarations as the files have them now. */
+	fileVariables?: readonly FileVariable[];
 	onNavigate?: (id: string) => void;
 	onOpenTerraform?: (fileName: string) => void;
 }) {
 	const inputs = useContext(InputContext);
+	const [secretFor, setSecretFor] = useState<string>();
 	const provenanceByName = new Map((provenance?.entries ?? []).map(entry => [entry.name, entry]));
 	const variables = architecture.variables ?? [];
 	const uses = variableUses(architecture);
@@ -126,8 +130,9 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		setEditing(variable); setError(''); setDefaultSet(variable.defaultValue !== undefined); setValueSet(variable.value !== undefined);
 		setDefaultText(displayValue(variable.defaultValue)); setValueText(displayValue(variable.value));
 	}
-	function save() {
-		if (!editing) { return; }
+	/** Saves the declaration; true when it was accepted. */
+	function save(): boolean {
+		if (!editing) { return false; }
 		try {
 			const parse = (text: string): VariableValue => parseVariableInput(text,editing.type);
 			const variable = { ...editing, updatedAt: new Date().toISOString(), name: editing.name.trim(), defaultValue: defaultSet ? parse(defaultText) : undefined, value: valueSet ? parse(valueText) : undefined };
@@ -142,9 +147,11 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			if (previous && previous.name !== variable.name && onOpenTerraform && provenanceByName.get(previous.name)?.file) { throw new Error('Rename this Terraform declaration in its source file.'); }
 			if (previous && previous.name !== variable.name && uses.has(previous.name)) { throw new Error('Update the resource references before renaming this variable.'); }
 			dispatch({ type: 'saveVariable', variable });
-			// A new required variable stays open: its value, or secret, can only be set once it exists.
-			setEditing(!previous && variable.defaultValue === undefined ? variable : undefined); setError('');
-		} catch (error) { setError(error instanceof SyntaxError ? 'Enter valid JSON for number, bool, list, map or any values.' : error instanceof Error ? error.message : 'Check the variable values.'); }
+			// Stay open while the value, or secret, could only be set after this save.
+			const stay = variable.defaultValue === undefined && (!previous || previous.defaultValue !== undefined || previous.name !== variable.name || previous.type !== variable.type || previous.sensitive !== variable.sensitive || !!previous.ephemeral !== !!variable.ephemeral);
+			setEditing(stay ? variable : undefined); setError('');
+			return true;
+		} catch (error) { setError(error instanceof SyntaxError ? 'Enter valid JSON for number, bool, list, map or any values.' : error instanceof Error ? error.message : 'Check the variable values.'); return false; }
 	}
 	if (code) { return <section className="variables-panel"><h2>Terraform declarations</h2><p className="muted">Preview of the project variables. Source files are linked in the variable list. Sensitive defaults and Studio-only overrides are omitted.</p><pre className="variable-code">{variableDeclarations(variables) || '# No variables declared.'}</pre></section>; }
 	if (importing) { return <VariableImport variables={variables} dispatch={dispatch} onClose={() => setImporting(false)} />; }
@@ -159,7 +166,8 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		return <VariableConfigurator fileName={provenanceByName.get(editing.name)?.file ?? 'variables.tf'} variable={editing} saved={variables.find(variable => variable.id === editing.id)} variables={variables} isNew={!variables.some(variable => variable.id === editing.id)} usedBy={architecture.resources.filter(resource => useIds?.has(resource.id)).map(resource => ({ id: resource.id, label: resource.label || resource.name }))}
 		defaultSet={defaultSet} valueSet={valueSet} defaultText={defaultText} valueText={valueText} error={error}
 		onChange={value=>{setEditing(value);setError('');}} onDefaultSet={value=>{setDefaultSet(value);setError('');}} onValueSet={value=>{setValueSet(value);setError('');}}
-		onDefaultText={value=>{setDefaultText(value);setError('');}} onValueText={value=>{setValueText(value);setError('');}} onSave={save} onCancel={()=>setEditing(undefined)} onDelete={()=>{if(!uses.has(variables.find(variable=>variable.id===editing.id)?.name??editing.name)){dispatch({type:'deleteVariable',id:editing.id});setEditing(undefined);}}}/>;
+		onDefaultText={value=>{setDefaultText(value);setError('');}} onValueText={value=>{setValueText(value);setError('');}} onSave={save} declared={!!fileVariables?.some(item => item.name === editing.name.trim() && item.sensitive === editing.sensitive)} autoStore={secretFor === editing.id}
+		onSetSecret={()=>{if(save()){setSecretFor(editing.id);}}} onAutoStored={()=>setSecretFor(undefined)} onCancel={()=>{setSecretFor(undefined);setEditing(undefined);}} onDelete={()=>{if(!uses.has(variables.find(variable=>variable.id===editing.id)?.name??editing.name)){dispatch({type:'deleteVariable',id:editing.id});setEditing(undefined);}}}/>;
 	}
 	return <section ref={list} className="variables-panel">
 		<header><h2>Variables <span className="faint">{variables.length}</span></h2><span className="spacer"/><button aria-label="Import variables" title="Import .tf or .tfvars variables" onClick={() => setImporting(true)}><Download size={16}/></button><button aria-label="Create variable" title="Create variable" onClick={() => edit({ id: crypto.randomUUID(), name: '', type: 'string', description: '', sensitive: false })}><Plus size={16} /></button></header>
