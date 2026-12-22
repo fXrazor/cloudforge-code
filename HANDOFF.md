@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Miro-style editing, slides, PowerPoint and components, 22 December 2026
+
+Claude, branch claude/project-thread-4k12dp, pull request open against main. Studio and extension only; no service, agent or installer change. No installer built.
+
+New in extensions/cloudforge/studio/src:
+- Notes: noteTags.ts, NoteTags.tsx (tags and duplicate on the edit bar). Corner handles sit on the outline with a larger grab zone.
+- Lines: lineTools.ts, LineCapture.tsx, arrowHeads.ts, connectionGeometry.ts (several bends in `points`, nine line ends). Lines without a colour are black on light and light on dark.
+- Pen: ink.ts (curve fitting), smartDrawing.ts, penSettings.ts, PenOptions.tsx. Shapes: shapes.ts (about 85), ShapeMenu.tsx, ShapeLibrary.tsx, shapeLook.ts.
+- Containers and frames as an icon only: `containerStyle: 'icon'`, per element and for all in the View panel. Boxes are the default.
+- Slides: `slide: true` on a frame, slideFrames.ts (order, 16:9), powerPoint.ts (hand-written OOXML, no dependency), powerPointFile.ts (icons to PNG in the browser). Export format `pptx` added to the canvas protocol and the save dialog.
+- Components: components.ts, ComponentLibrary.tsx. Stored by SketchStore in globalStorage/components, one file each. Secret values, source locations and links outside the selection are left out.
+
+Fixed: the host's sanitizeViewState dropped every Studio drawing, so notes, lines, groups and layers were lost when a project architecture was closed and reopened. They now travel whole in the view state as `board` (studio/src/boardState.ts, sanitizeBoard in src/canvas/protocol.ts, 1 MB cap).
+
+Checks on Linux: Studio type check, 692 Studio tests and 539 extension tests pass. The browser preview was driven in light and dark. PowerPoint files were opened with LibreOffice and python-pptx only. Not tested: the Windows desktop, real PowerPoint. The extension type check could not run in full here because @types/node is not installed; run it on Windows.
+
 ## Guided Studio, PR #100 and backend #44 merged; installer on hold, 22 December 2026
 
 Dale asked to finish Codex's worktree, merge, build and install, then said "don't build yet" (10:25). No installer was packaged and nothing was installed. The installed app is still 8eb3e3f530d.
