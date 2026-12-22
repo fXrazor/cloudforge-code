@@ -42,6 +42,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 		case 'applyResourceCode': return action.resources.length === 1 ? `Edited code of ${nameOf(before, action.resources[0].id)}` : `Edited code of ${action.resources.length} resources`;
 		case 'connect': case 'connectEndpoints': return 'Connected two items';
 		case 'updateConnection': case 'styleDependency': return 'Styled a connector';
+		case 'setViews': return 'Changed saved views';
 		case 'reverseConnection': return 'Reversed a connector';
 		case 'reconnectConnection': return 'Reconnected a connector';
 		case 'deleteConnection': return 'Deleted a connector';

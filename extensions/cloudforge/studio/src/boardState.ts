@@ -9,17 +9,18 @@
 // Zero React/DOM imports; tested directly in Node.
 
 import { restoreDrawingItems } from './drawingItems.ts';
+import { parseSavedViews } from './savedViews.ts';
 import type { Architecture, DependencyStyle, DesignConnection } from './model.ts';
 
-export type Board = Pick<Architecture, 'items' | 'connections' | 'groups' | 'layerOrder' | 'dependencyStyles'>;
+export type Board = Pick<Architecture, 'items' | 'connections' | 'groups' | 'layerOrder' | 'dependencyStyles' | 'views'>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const isPoint = (value: unknown) => isRecord(value) && Number.isFinite(value.x) && Number.isFinite(value.y);
 
 /** The board as plain data, or undefined when nothing was drawn. */
 export function serializeBoard(architecture: Architecture): Board | undefined {
-	const { items, connections, groups, layerOrder, dependencyStyles } = architecture;
-	if (!items.length && !connections.length && !groups?.length && !layerOrder?.length && !dependencyStyles) {
+	const { items, connections, groups, layerOrder, dependencyStyles, views } = architecture;
+	if (!items.length && !connections.length && !groups?.length && !layerOrder?.length && !dependencyStyles && !views?.length) {
 		return undefined;
 	}
 	return structuredClone({
@@ -27,6 +28,7 @@ export function serializeBoard(architecture: Architecture): Board | undefined {
 		...(groups?.length ? { groups } : {}),
 		...(layerOrder?.length ? { layerOrder } : {}),
 		...(dependencyStyles ? { dependencyStyles } : {}),
+		...(views?.length ? { views } : {}),
 	});
 }
 
@@ -67,10 +69,12 @@ export function restoreBoard(value: unknown, resolve: (id: string) => string | u
 			dependencyStyles[key.startsWith('dependency:') ? 'dependency:' + followPair(key.slice(11), ':') : key] = { ...style };
 		}
 	}
+	const views = parseSavedViews(value.views, follow);
 	return {
 		items, connections,
 		...(groups.length ? { groups } : {}),
 		...(layerOrder.length ? { layerOrder } : {}),
 		...(Object.keys(dependencyStyles).length ? { dependencyStyles } : {}),
+		...(views ? { views } : {}),
 	};
 }

@@ -138,7 +138,7 @@ class Editor {
 	call(id: string, as: unknown, text?: string): void { for (const name of [as, text && firstLine(text)]) { if (typeof name === 'string' && name.trim() && !this.names.has(name.trim().toLowerCase())) { this.names.set(name.trim().toLowerCase(), id); } } this.touched.add(id); }
 	/** Puts a ready drawing on the canvas. */
 	place(drawing: Pick<Architecture, 'items' | 'connections'>, near?: string): void {
-		const part: Architecture = { ...this.architecture, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, ...drawing };
+		const part: Architecture = { ...this.architecture, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, views: undefined, ...drawing };
 		const size = componentBounds(part); const corner = this.spot(size, near); const at = clearSpot(part, this.architecture, { x: corner.x + size.width / 2, y: corner.y + size.height / 2 });
 		const { ids, command } = placeComponent(part, this.architecture, at, () => this.id()); this.canvas(command, 'The drawing could not be added.'); ids.forEach(id => this.touched.add(id));
 	}

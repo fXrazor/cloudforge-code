@@ -850,6 +850,7 @@ export function projectGraphSnapshotToArchitecture(
 		...(groups.length ? { groups } : {}),
 		...(layerOrder ? { layerOrder } : {}),
 		...(dependencyStyles ? { dependencyStyles } : {}),
+		...(drawnBefore?.views ? { views: drawnBefore.views.map(view => ({ ...view, shown: [...new Set(view.shown.map(id => oldIdToNewId.get(id) ?? id))] })) } : {}),
 	};
 	// Opened for the first time (a template, an imported project): lay the whole diagram out.
 	// Otherwise only resources new since the last refresh are placed, beside what the user arranged.

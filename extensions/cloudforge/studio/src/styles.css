@@ -187,6 +187,28 @@ label.view-row:hover { background: var(--hover); }
 .view-segments label:hover { color: var(--text); }
 .view-segments label:has(:checked) { color: var(--accent); background: var(--panel-solid); box-shadow: 0 1px 2px #0003; }
 .canvas-view-panel .view-segments label > input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.canvas-options { gap: 8px; }
+.view-switcher > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-switcher.is-filtered { color: var(--accent); border-color: var(--accent); }
+.saved-views > ul { list-style: none; margin: 0; padding: 0; }
+.saved-views li { display: flex; align-items: center; gap: 2px; min-height: 34px; border-radius: 6px; }
+.saved-views li:hover, .saved-view-new:hover:not(:disabled) { background: var(--hover); }
+.saved-views li > button, .saved-view-new { display: flex; align-items: center; justify-content: center; min-width: 28px; min-height: 30px; padding: 0 6px; color: var(--muted); border: 0; border-radius: 6px; background: transparent; }
+.saved-views li > button:hover { color: var(--text); }
+.saved-views li > .saved-view { flex: 1; min-width: 0; justify-content: flex-start; gap: 8px; padding: 0 8px; color: var(--text); font-size: 13px; text-align: left; }
+.saved-view > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-view > svg { flex: none; visibility: hidden; color: var(--accent); }
+.saved-view[aria-pressed="true"] > svg { visibility: visible; }
+.saved-view[aria-pressed="true"] { font-weight: 600; }
+.saved-views small { color: var(--muted); font-size: 11px; font-weight: 400; }
+.saved-views li > input { flex: 1; min-width: 0; min-height: 30px; margin: 2px 4px; padding: 0 8px; }
+.saved-view-new { justify-content: flex-start; gap: 8px; width: 100%; margin-top: 4px; padding: 0 8px; color: var(--accent); font-size: 13px; font-weight: 600; }
+.saved-view-new:disabled { color: var(--muted); }
+.saved-views > p { margin: 4px 8px 6px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.saved-views > h3 { margin: 6px 8px 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.saved-view-suggestions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 6px; }
+.saved-view-suggestions button { display: inline-flex; gap: 6px; align-items: center; min-height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 14px; background: transparent; color: var(--text); font-size: 12px; }
+.saved-view-suggestions button:hover { background: var(--hover); }
 .canvas-grid { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; background: var(--canvas); pointer-events: none; }
 .canvas-grid path { fill: none; stroke: var(--grid-line); stroke-width: 1; }
 .canvas-grid circle { fill: var(--grid-dot); }

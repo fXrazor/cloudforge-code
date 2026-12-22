@@ -29,7 +29,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  onAddPolicy?: (template: PolicyTemplate) => void;
  /** The components panel, when it is open in place of the resources. */
  componentPanel?: ReactNode; onComponentsOpen: () => void;
- onReady: (id: string) => void; onPatterns: () => void; onLanes: (direction: 'rows' | 'columns') => void; onDrawing: (text: string) => string | undefined; shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void; onShapesClose: () => void;
+ onReady: (id: string) => void; onPatterns: () => void; onLanes: (direction: 'rows' | 'columns') => void; onDrawing: (text: string) => string | undefined | Promise<string | undefined>; shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void; onShapesClose: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
  search: string; onSearch: (value: string) => void; onImportModule: (provider: Provider) => void; visible: boolean; onClose: () => void;
  onDesignAdd: (kind: BoardItem['kind'],caption?:string, shape?:ShapeId, icon?: string) => void; resizeHandle: ReactNode;

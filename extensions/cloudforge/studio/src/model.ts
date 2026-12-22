@@ -13,6 +13,7 @@ import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
 import { settleMindMaps, type MindNode } from './mindMap.ts';
+import type { SavedView } from './savedViews.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import type { Swimlanes } from './swimlanes.ts';
 import type { NoteTag } from './noteTags.ts';
@@ -133,6 +134,8 @@ export interface Architecture {
 	connections: DesignConnection[];
 	/** Appearance of derived dependency lines, keyed by dependency id or '*' for all. Never Terraform. */
 	dependencyStyles?: Record<string, DependencyStyle>;
+	/** Named views that show part of this design. Never Terraform. */
+	views?: readonly SavedView[];
 }
 
 export type DependencyStyle = Partial<Pick<DesignConnection, 'routing' | 'pattern' | 'width' | 'stroke'>>;
@@ -262,6 +265,8 @@ export type Edit =
 	| { type: 'reverseConnection'; id: string }
 	/** Move a line whose ends are both on the bare canvas. */
 	| { type: 'moveConnection'; id: string; dx: number; dy: number }
+	/** The whole list of saved views. */
+	| { type: 'setViews'; views: readonly SavedView[] }
 	| { type: 'styleDependency'; key: string; patch: DependencyStyle | null }
 	| { type: 'deleteConnection'; id: string }
 	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width' | 'points' | 'waypoint'> }
@@ -468,6 +473,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				}),
 			};
 		}
+		case 'setViews': { const { views: _views, ...rest } = architecture; return action.views.length ? { ...rest, views: action.views } : rest; }
 		case 'styleDependency': {
 			const styles = { ...architecture.dependencyStyles };
 			if (action.patch === null) {

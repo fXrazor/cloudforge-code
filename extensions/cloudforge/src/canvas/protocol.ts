@@ -944,6 +944,7 @@ export interface CanvasBoard {
 	readonly groups?: readonly unknown[];
 	readonly layerOrder?: readonly unknown[];
 	readonly dependencyStyles?: Readonly<Record<string, unknown>>;
+	readonly views?: readonly unknown[];
 }
 
 /** One page of documentation, and all the pages on the resources of one architecture. */
@@ -963,6 +964,7 @@ function sanitizeBoard(value: unknown): CanvasBoard | undefined {
 			...(Array.isArray(value.groups) ? { groups: value.groups.filter(isRecord) } : {}),
 			...(Array.isArray(value.layerOrder) ? { layerOrder: value.layerOrder.filter(id => typeof id === 'string') } : {}),
 			...(isRecord(value.dependencyStyles) ? { dependencyStyles: value.dependencyStyles } : {}),
+			...(Array.isArray(value.views) ? { views: value.views.filter(isRecord).slice(0, 40) } : {}),
 		});
 		return text.length <= MAX_BOARD_CHARS ? JSON.parse(text) as CanvasBoard : undefined;
 	} catch {

@@ -10,7 +10,7 @@ import { rememberShapeLook, storedShapeLook } from './shapeLook.ts';
 import { isOpenShape, shapeCategories, shapeDefinitions, shapeLooks, type ShapeId } from './shapes.ts';
 
 /** The full shapes panel behind "More shapes": search, colours for new shapes, and collapsible groups. */
-export function ShapeLibrary({ onBack, onClose, onAdd, onWorkflow, onIcons, onLanes, onDrawing, provider, onReady, onResource, onIcon, onProvider, onPatterns }: { provider: Provider; /** Adds something ready made: `card:adr`, `pattern:zero-trust`. */ onReady: (id: string) => void; onResource: (entry: CatalogueEntry, provider: Provider) => void; onIcon: (slug: string) => void; onProvider: (provider: Provider) => void; onPatterns: () => void; onLanes: (direction: 'rows' | 'columns') => void; /** Adds Mermaid or SVG text; says what is wrong when it cannot. */ onDrawing: (text: string) => string | undefined; onBack: () => void; onClose: () => void; onAdd: (shape: ShapeId, label: string) => void; onWorkflow: () => void; onIcons: () => void }) {
+export function ShapeLibrary({ onBack, onClose, onAdd, onWorkflow, onIcons, onLanes, onDrawing, provider, onReady, onResource, onIcon, onProvider, onPatterns }: { provider: Provider; /** Adds something ready made: `card:adr`, `pattern:zero-trust`. */ onReady: (id: string) => void; onResource: (entry: CatalogueEntry, provider: Provider) => void; onIcon: (slug: string) => void; onProvider: (provider: Provider) => void; onPatterns: () => void; onLanes: (direction: 'rows' | 'columns') => void; /** Adds Mermaid or SVG text; says what is wrong when it cannot. */ onDrawing: (text: string) => string | undefined | Promise<string | undefined>; onBack: () => void; onClose: () => void; onAdd: (shape: ShapeId, label: string) => void; onWorkflow: () => void; onIcons: () => void }) {
 	const [query, setQuery] = useState('');
 	const [look, setLook] = useState(storedShapeLook);
 	const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -48,11 +48,11 @@ export function ShapeLibrary({ onBack, onClose, onAdd, onWorkflow, onIcons, onLa
 		</div>
 		<footer className="shape-library-footer"><p>Drag to place · click to add</p>
 			<button type="button" onClick={onPatterns}><LayoutTemplate size={14}/>Templates</button>
-			<button type="button" onClick={() => file.current?.click()}><Upload size={14}/>Upload your own SVG shapes</button>
-			<input ref={file} type="file" accept=".svg,image/svg+xml" multiple hidden aria-hidden="true" tabIndex={-1} onChange={event => { const files = [...event.target.files ?? []]; event.target.value = ''; setProblem(''); void (async () => { for (const entry of files) { const wrong = onDrawing(await entry.text()); if (wrong) { setProblem(entry.name + ': ' + wrong); } } })(); }}/>
+			<button type="button" onClick={() => file.current?.click()}><Upload size={14}/>Upload draw.io or SVG</button>
+			<input ref={file} type="file" accept=".svg,.drawio,.dio,image/svg+xml" multiple hidden aria-hidden="true" tabIndex={-1} onChange={event => { const files = [...event.target.files ?? []]; event.target.value = ''; setProblem(''); void (async () => { for (const entry of files) { const wrong = await onDrawing(await entry.text()); if (wrong) { setProblem(entry.name + ': ' + wrong); } } })(); }}/>
 			<details className="shape-mermaid"><summary><Code size={14}/>Diagram from Mermaid text</summary>
 				<textarea aria-label="Mermaid text" rows={6} spellCheck={false} placeholder={'flowchart LR\n  User --> Gateway{Allowed?}\n  Gateway -->|yes| App'} value={mermaid} onChange={event => { setMermaid(event.target.value); setProblem(''); }}/>
-				<button type="button" disabled={!mermaid.trim()} onClick={() => { const wrong = onDrawing(mermaid); if (wrong) { setProblem(wrong); } else { setMermaid(''); } }}>Draw it</button></details>
+				<button type="button" disabled={!mermaid.trim()} onClick={() => { void Promise.resolve(onDrawing(mermaid)).then(wrong => { if (wrong) { setProblem(wrong); } else { setMermaid(''); } }); }}>Draw it</button></details>
 			{problem && <p role="alert" className="shape-problem">{problem}</p>}
 			<button type="button" onClick={onIcons}><Images size={14}/>Cloud icons and logos</button>
 			<button type="button" onClick={onWorkflow}>Add deployment review flowchart</button></footer>

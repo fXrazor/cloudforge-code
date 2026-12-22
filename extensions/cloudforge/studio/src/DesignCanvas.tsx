@@ -17,6 +17,8 @@ import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroup
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
+import { ViewSwitcher } from './ViewSwitcher.tsx';
+import type { SavedView } from './savedViews.ts';
 import { InkCapture } from './InkCapture.tsx';
 import { PenOptions } from './PenOptions.tsx';
 import { cutInk } from './ink.ts';
@@ -149,9 +151,12 @@ const canvasShortcuts = [
 const canvasFitInsets = { top: 76, right: 28, bottom: 92, left: 84 };
 const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	canvasComments, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
+	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
+	/** The whole design. Checks run on it, so a hidden resource never looks like a missing one. */
+	design: Architecture; activeView?: SavedView; onOpenView: (id: string) => void;
 	mode: DesignMode;
 	theme: 'light' | 'dark';
 	onThemeChange: (theme: 'light' | 'dark') => void;
@@ -322,7 +327,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}, [findMatches, findIndex, focusMatch]);
 	// Provider rules load after the project opens; check again when they arrive, or badges stay low until an edit.
 	const providerRulesRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
-	const diagnostics = useMemo(() => architectureDiagnostics(architecture), [architecture, providerRulesRevision]);
+	const diagnostics = useMemo(() => architectureDiagnostics(design), [design, providerRulesRevision]);
 	const dependencies = useMemo(() => {
 		const types = new Map(architecture.resources.map(r => [r.id,resourceDefinition(r).type]));
 		return inheritedDependencies(architecture).map(edge => {
@@ -890,7 +895,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
 			onDrop={event => {
 				event.preventDefault(); if (mode !== 'visual') { return; }
-    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.svg$/i.test(entry.name));
+    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio)$/i.test(entry.name));
     if (file && flow) { const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }); void file.text().then(text => onPlaceDrawing(text, point)); return; }
     const ready = event.dataTransfer.getData('application/x-cloudforge-ready');
     if (ready && ready.length < 80 && flow) { onAddReady(ready, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }
@@ -1107,6 +1112,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<button type="button" aria-label="Close find" onClick={() => { setFindOpen(false); bounds.current?.focus(); }}><X size={14} /></button>
 			</div>}
 			<div className="canvas-options">
+				{mode === 'visual' && <ViewSwitcher design={design} active={activeView} selectedIds={selectedIds} onOpen={onOpenView} onChange={views => dispatch({ type: 'setViews', views })}/>}
 				<Dialog.Root modal={false} open={viewOpen} onOpenChange={setViewOpen}>
 					<Dialog.Trigger type="button" className="canvas-view-trigger"><SlidersHorizontal size={15} aria-hidden="true" />View<ChevronDown size={13} aria-hidden="true" /></Dialog.Trigger>
 					<Dialog.Content className="canvas-view-panel" aria-describedby={undefined} onPaste={event => event.stopPropagation()} onCloseAutoFocus={event => {

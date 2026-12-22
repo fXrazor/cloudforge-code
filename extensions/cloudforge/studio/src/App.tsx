@@ -17,10 +17,12 @@ import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { exportableArchitecture } from './variables.ts';
 import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
 import { storedShapeLook } from './shapeLook.ts';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
 import type { ReactFlowInstance, Viewport } from '@xyflow/react';
+import { canvasElements } from './canvasOperations.ts';
+import { architectureInView, withView } from './savedViews.ts';
 import {
 	createHistory, historyReducer, type Resource, type BoardItem, type DesignMode,
 	type Position, type Provider, type ResourceKind, type CatalogueEntry, type Architecture, type Action
@@ -120,6 +122,8 @@ import { patternDrawing } from './designPatterns.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
 import { mindMapItems, mindTemplates } from './mindMap.ts';
 import { quickAddDefaultProvider } from './quickAdd.ts';
+import { loadIconLibrary } from './iconLibrary.ts';
+import { drawingFromDrawio, iconMatcher, isDrawio } from './drawio.ts';
 import { isOwnShape, ownShape, ownShapesLimit } from './ownShapes.ts';
 import { diagramFromMermaid, isMermaid } from './mermaid.ts';
 import { newSwimlanes } from './swimlanes.ts';
@@ -554,6 +558,23 @@ export function Studio() {
 	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	// The saved view that is open. Only the canvas, the document and pictures follow it: checks, files and deployment always use the whole design.
+	const [viewId, setViewId] = useState('');
+	const activeView = architecture.views?.find(view => view.id === viewId);
+	const shownDesign = useMemo(() => architectureInView(architecture, activeView), [architecture, activeView]);
+	const exported = useMemo(() => activeView ? { ...shownDesign, name: architecture.name + ' ' + activeView.name } : architecture, [architecture, shownDesign, activeView]);
+	const openView = useCallback((id: string) => { setViewId(id); requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18, maxZoom: 1.2 }); })); }, [flow]);
+	const knownElements = useRef<ReadonlySet<string>>(new Set());
+	useLayoutEffect(() => {
+		const known = knownElements.current; const ids = canvasElements(architecture).map(item => item.id); knownElements.current = new Set(ids);
+		if (!activeView) { return; }
+		// What is added while a view is open belongs in it. A refresh that only gives elements new ids adds nothing.
+		const added = ids.length > known.size ? ids.filter(id => !known.has(id) && !activeView.shown.includes(id)) : [];
+		if (added.length) { dispatch({ type: 'rebase', architecture: { ...architecture, views: withView(architecture.views ?? [], { ...activeView, shown: [...activeView.shown, ...added] }) } }); return; }
+		// An issue, a search result or a link can point at something the view leaves out: show it all rather than nothing.
+		const visible = new Set(canvasElements(shownDesign).map(item => item.id)); const hidden = (id: string) => !visible.has(id) && knownElements.current.has(id);
+		if (selectedId && hidden(selectedId)) { openView(''); } else if (selectedIds.some(hidden)) { setSelectedIds(selectedIds.filter(id => !hidden(id))); }
+	}, [architecture, activeView, shownDesign, selectedId, selectedIds, openView]);
 	const postSketchSave = useCallback((close = false) => {
 		const state = sketchSaveRef.current;
 		const open = sketchRef.current;
@@ -2438,24 +2459,24 @@ export function Studio() {
 			try {
 				if (format === 'pptx') {
 					const { powerPointFile } = await import('./powerPointFile.ts');
-					const content = toBase64(await powerPointFile(architecture));
+					const content = toBase64(await powerPointFile(exported));
 					// The extension host refuses anything larger, without a message of its own.
 					if (content.length > 8 * 1024 * 1024) { throw new Error('This design has too many different icons for one PowerPoint file. Split it across fewer slides and export again.'); }
 					hostBridge.post({
 						type: 'exportArtifact',
 						format: 'pptx',
-						suggestedFileName: sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.pptx'),
+						suggestedFileName: sanitizeDraftTfFileName((prepared ? architecture : exported).name).replace(/\.tf$/, '.pptx'),
 						content,
 						encoding: 'base64',
 					});
 					return;
 				}
-				const svg = prepared ?? await presentationSvg(architecture);
+				const svg = prepared ?? await presentationSvg(exported);
 				if (format === 'svg') {
 					hostBridge.post({
 						type: 'exportArtifact',
 						format: 'svg',
-						suggestedFileName: sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, suffix + '.svg'),
+						suggestedFileName: sanitizeDraftTfFileName((prepared ? architecture : exported).name).replace(/\.tf$/, suffix + '.svg'),
 						content: svg,
 						encoding: 'utf8',
 					});
@@ -2481,7 +2502,7 @@ export function Studio() {
 					hostBridge.post({
 						type: 'exportArtifact',
 						format: 'png',
-						suggestedFileName: sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, suffix + '.png'),
+						suggestedFileName: sanitizeDraftTfFileName((prepared ? architecture : exported).name).replace(/\.tf$/, suffix + '.png'),
 						content: base64,
 						encoding: 'base64',
 					});
@@ -2492,7 +2513,7 @@ export function Studio() {
 				setMessage(err instanceof Error ? err.message : 'Export failed');
 			}
 		})();
-	}, [hostBridge, architecture]);
+	}, [hostBridge, architecture, exported]);
 
 	const exportProjectBundle = useCallback(() => {
 		void (async () => {
@@ -2755,15 +2776,27 @@ export function Studio() {
 	/** Puts a ready-made drawing in the middle of the view, or at a point. */
 	const placeDrawing = (drawing: Partial<Pick<Architecture, 'items' | 'connections'>>, position?: Position) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return false; }
-		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [] };
+		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, views: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [] };
 		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect(); const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
 		const at = position ?? (middle && clearSpot(part, architectureRef.current, middle)); if (!at) { return false; }
 		const { ids, command } = placeComponent(part, architectureRef.current, at, () => crypto.randomUUID()); dispatch({ type: 'canvas', command }); setSelectedIds(ids);
 		const { width, height } = componentBounds(part); if (!position || width > 700 || height > 500) { const wide = Math.max(width * 1.3, 900); const tall = Math.max(height * 1.3, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 240 }); }
 		return true;
 	};
-	/** Draws Mermaid or SVG text. Returns what is wrong with it, or nothing when it was added. */
-	const addDrawingText = (text: string, position?: Position): string | undefined => {
+	/** Draws a draw.io file. Returns what is wrong with it, or nothing when it was added. */
+	const addDrawio = async (text: string, position?: Position): Promise<string | undefined> => {
+		if (modeRef.current !== 'visual') { return 'Switch to Architecture to add a drawing.'; }
+		const icons = await loadIconLibrary().then(index => index.icons, () => []);
+		const read = await drawingFromDrawio(text, () => crypto.randomUUID(), iconMatcher(icons)); if ('problem' in read) { return read.problem; }
+		const pictures = (items: readonly BoardItem[]) => items.reduce((total, item) => total + (isOwnShape(item.icon) ? item.icon.length : 0), 0);
+		if (pictures(architectureRef.current.items) + pictures(read.drawing.items) > ownShapesLimit) { return 'The pictures in that draw.io file are too large for this design.'; }
+		if (!placeDrawing(read.drawing, position)) { return 'Switch to Architecture to add a drawing.'; }
+		setMessage(`Added ${read.drawing.items.length} elements and ${read.drawing.connections.length} lines from draw.io${read.pages > 1 ? `, ${read.pages} pages side by side` : ''}. This is a drawing, so Terraform does not change.${read.plain ? ` ${read.plain} ${read.plain === 1 ? 'picture has' : 'pictures have'} no match here and ${read.plain === 1 ? 'is' : 'are'} shown as ${read.plain === 1 ? 'a plain shape' : 'plain shapes'}.` : ''}`);
+		return undefined;
+	};
+	/** Draws draw.io, Mermaid or SVG text. Returns what is wrong with it, or nothing when it was added. */
+	const addDrawingText = (text: string, position?: Position): string | undefined | Promise<string | undefined> => {
+		if (isDrawio(text)) { return addDrawio(text, position); }
 		if (/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) {
 			const shape = ownShape(text); if ('problem' in shape) { return shape.problem; }
 			if (architectureRef.current.items.reduce((total, item) => total + (isOwnShape(item.icon) ? item.icon.length : 0), shape.icon.length) > ownShapesLimit) { return 'This design already holds as many uploaded shapes as it can.'; }
@@ -2878,12 +2911,12 @@ export function Studio() {
 				setIdentityReviewAction(undefined);
 				if (accepted) hostBridge.post({type:'runHostAction',action:identityReviewAction,...(selectedVarFile?{varFile:selectedVarFile}:{})});
 			}}/>}
-			<VisualTopbar architecture={architecture} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
+			<VisualTopbar architecture={architecture} exported={exported} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
      libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount} onIssues={showIssues} onDeployPanel={showDeploy}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
 				onRename={renameArchitecture}
-				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle}
+				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle} onImportDrawing={file => { void file.text().then(text => isDrawio(text) ? addDrawio(text) : 'That is not a draw.io file.').then(wrong => { if (wrong) { setMessage(wrong); } }); }}
 				canPresent={canvasShown} onPresent={() => { setDocumentOpen(false); setPresenting(true); }} documentOpen={documentOpen} onDocument={() => { if (mode !== 'visual') { switchMode('visual'); } setDocumentOpen(value => !value); }} onToggleLibrary={() => { setPatternsOpen(false); setLibraryOpen(value => !value); }} onToggleInspector={() => setInspectorOpen(value => !value)}
 				host={hostBridge.isHosted ? {
 					isHosted: true,
@@ -2942,16 +2975,16 @@ export function Studio() {
 							moduleInspections={hostBridge.isHosted && hostSnapshot ? moduleInspections : undefined}
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
-						<DesignCanvas onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+						<DesignCanvas onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onPlaceDrawing={(text, at) => { if (!isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } const wrong = addDrawingText(text, at); if (wrong) { setMessage(wrong); } return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
+							onPlaceDrawing={(text, at) => { if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
 						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
 							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
-						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={architecture} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
+						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={shownDesign} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}
 							onAct={(action, id) => hostBridge.post({ type: 'canvasComment', action, id })} onChooseModel={() => hostBridge.post({ type: 'canvasModel' })} onApply={applyModelEdits} onClose={() => { setCommentId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => showOnCanvas(discussed.id)}/>}
