@@ -173,6 +173,18 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		<header><h2>Variables <span className="faint">{variables.length}</span></h2><span className="spacer"/><button aria-label="Import variables" title="Import .tf or .tfvars variables" onClick={() => setImporting(true)}><Download size={16}/></button><button aria-label="Create variable" title="Create variable" onClick={() => edit({ id: crypto.randomUUID(), name: '', type: 'string', description: '', sensitive: false })}><Plus size={16} /></button></header>
 				{variables.length>0&&<label className="lab-search"><Search size={14} /><input aria-label="Search variables" placeholder="Search variables" value={query} onChange={event => setQuery(event.target.value)} /></label>}
   {variables.length>0&&<div className="variable-list-options"><select aria-label="Sort variables" value={sort} onChange={event => setSort(event.target.value)}><option value="name-asc">Name asc</option><option value="name-desc">Name desc</option><option value="updated-asc">Last updated asc</option><option value="updated-desc">Last updated desc</option></select><select aria-label="Filter variables" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All variables</option><option value="sensitive">Sensitive</option><option value="required">Required inputs</option><option value="referenced">Referenced</option></select></div>}
+		<details className="variable-provenance-guide" open={!variables.length || undefined}>
+			<summary><span>How variables work</span></summary>
+			<div className="variable-provenance-body">
+				<ol className="provenance-tiers">
+					<li><strong>Create</strong> a variable with + and give it a name, such as <code>deployment_region</code>.</li>
+					<li><strong>Say if it is a secret.</strong> Secrets go to Windows Credential Manager, never into a file.</li>
+					<li><strong>Give it a value.</strong> Set a default in the code, or a value used when deploying (.tfvars file).</li>
+					<li><strong>Use it:</strong> choose Variable beside a resource field, or write <code>var.name</code>.</li>
+				</ol>
+				<small>Deleting a variable removes its block from the .tf file when the project saves. A variable in use has to be replaced first.</small>
+			</div>
+		</details>
 		<button type="button" className="quiet-button" data-region-input onClick={() => { returnFocus.current = 'azure-region'; setAddingRegion(true); }}><MapPin size={14} aria-hidden="true" />Add Azure region</button>
 		<EnvironmentTable variables={variables} planFile={planFile} onPlanFile={onPlanFile}/>
 		{provenance && (

@@ -4915,3 +4915,7 @@ Dale removed a VM, brought it back, and `network_interface_ids` was gone. Cause:
 
 - "Set secret" now shows for an unsaved sensitive string variable: it saves the declaration, keeps the form open and opens the protected box once the `.tf` file declares it.
 - The protected box was not exercised in the desktop app. Not merged or installed.
+
+## Explained variable workflow (22 Dec)
+
+- The variable list has "How variables work"; the form is numbered (name and type, is it a secret, value) and says where each value is kept. Not merged or installed.
