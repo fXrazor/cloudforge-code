@@ -223,6 +223,8 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			const originLabel = meta?.origin === 'source-declared' && meta.file ? meta.file + (provenance?.freshness === 'provisional-buffer' ? ' · unsaved' : '') : meta ? 'Studio draft' : 'Architecture';
 			const secret = variable.sensitive || meta?.ephemeral;
 			const useCount = uses.get(variable.name)?.size ?? 0;
+			// Deleting removes the whole block, which is safe for a protected one. Putting a secret's value back into resources is not.
+			const blocked = meta?.file && !/^[A-Za-z0-9._-]+\.tf$/i.test(meta.file) ? 'Delete this declaration in Terraform' : useCount && (secret || meta?.defaultStatus === 'expression-default') ? 'Remove its uses first' : undefined;
 			const canSecret = variable.sensitive && !meta?.ephemeral && variable.type === 'string' && variable.defaultValue === undefined && !!meta?.file && !meta.duplicate && !!inputs;
 			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : !canSecret ? 'Sensitive' : inputs?.inventory.stored?.includes(variable.name) ? 'Sensitive · secret stored' : 'Sensitive · click to set the secret') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
 			return <article className={'variable-card' + (meta?.duplicate ? ' is-duplicate' : '')} key={variable.id}>
@@ -253,7 +255,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 					{onNavigate && useCount > 0 && <div className="input-destination"><span>Used by</span>
 						{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{item.label || item.name}</button>)}
 					</div>}
-					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={!!sourceOnly(variable)} title={sourceOnly(variable) ? 'Edit this declaration in Terraform' : useCount ? 'Replace its ' + useCount + ' use' + (useCount === 1 ? '' : 's') + ' with the value, then delete' : 'Delete variable'} onClick={() => { if (useCount && confirmDelete !== variable.id) { setConfirmDelete(variable.id); return; } setConfirmDelete(undefined); dispatch({ type: 'deleteVariable', id: variable.id, inline: useCount > 0 }); }}>{!useCount ? 'Delete' : confirmDelete === variable.id ? 'Confirm: inline ' + useCount + ' & delete' : 'Replace uses & delete'}</button></footer>
+					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={!!blocked} title={blocked ?? (useCount ? 'Replace its ' + useCount + ' use' + (useCount === 1 ? '' : 's') + ' with the value, then delete' : 'Delete variable')} onClick={() => { if (useCount && confirmDelete !== variable.id) { setConfirmDelete(variable.id); return; } setConfirmDelete(undefined); dispatch({ type: 'deleteVariable', id: variable.id, inline: useCount > 0 }); }}>{!useCount ? 'Delete' : confirmDelete === variable.id ? 'Confirm: inline ' + useCount + ' & delete' : 'Replace uses & delete'}</button></footer>
 				</details> : null}
 			</article>;
 		})}
