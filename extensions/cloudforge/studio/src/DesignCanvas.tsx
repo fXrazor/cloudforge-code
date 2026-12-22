@@ -46,7 +46,7 @@ import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
 import { MindMapMenu } from './MindMapMenu.tsx';
 import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, type MindCommand, type MindDrop, type MindTemplate } from './mindMap.ts';
-import { OpenDoc } from './DocCard.tsx';
+import { DrawingPins, OpenDoc } from './DocCard.tsx';
 import { lineCrossings } from './lineJumps.ts';
 import { ShapeMenu } from './ShapeMenu.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
@@ -61,7 +61,7 @@ import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
 import { costBadgeViews } from './costBadges.ts';
-import { commentPinViews } from './canvasComments.ts';
+import { commentPinViews, drawingPins } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2 } from 'lucide-react';
@@ -338,6 +338,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// Per-resource prices are no longer drawn on the canvas (Dale, 14 Dec); costs live in the FinOps view.
 	const costs = useMemo(() => new Map<string, ReturnType<typeof costBadgeViews> extends ReadonlyMap<string, infer V> ? V : never>(), []);
 	void costBadges; void costRevision;
+	const pins = useMemo(() => drawingPins(view.comments ? canvasComments : null), [canvasComments, view.comments]);
 	const comments = useMemo(() => commentPinViews(architecture, view.comments ? canvasComments : null), [architecture, canvasComments, view.comments]);
 	/** The latest canvas, for handlers that must not change with every edit. */
 	const live = useRef({ onSelectionChange, flow }); live.current = { onSelectionChange, flow };
@@ -828,7 +829,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 	return (
 		<CanvasActionMenu addHere={addHere} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
-		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={event => {
+		<DrawingPins.Provider value={pins}><main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={event => {
 			if (!presenting) { handleKeys(event); return; }
 			const by = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[event.key];
 			if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).closest('button')) { return; }
@@ -1171,7 +1172,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<button aria-label="Zoom in" title="Zoom in" onClick={() => { autoFit.current = { at: 0 }; void flow?.zoomIn(); }}><Plus /></button>
 				<button aria-label="Fit architecture to view" title="Fit architecture to view" onClick={() => { autoFit.current = { at: 0 }; fitConnectionsAndNodes(); }}><Scan /></button>
 			</div>
-		</main>
+		</main></DrawingPins.Provider>
 		</CanvasActionMenu>
 	);
 });

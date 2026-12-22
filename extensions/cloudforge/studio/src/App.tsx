@@ -1,7 +1,6 @@
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
 import { knownArmType, type AzureExistingResourceInfo, type AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
-import { quickStartSettings } from './quickStartDefaults.ts';
 import { IdentityReviewDialog } from './IdentityReviewDialog.tsx';
 import { patternResources, type IdentityPattern } from './identityPatterns.ts';
 import { directoryLookup } from './identityCatalogue.ts';
@@ -20,7 +19,6 @@ import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
 import { storedShapeLook } from './shapeLook.ts';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
-import { additionalBlocks, requiredBlockInstances } from './formDefinition.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
 import type { ReactFlowInstance, Viewport } from '@xyflow/react';
 import {
@@ -50,6 +48,7 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
 import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
+import { catalogueResource } from './newResource.ts';
 import { loadCatalogue, paletteEntries, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
@@ -107,7 +106,10 @@ import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { CommandBar } from './CommandBar.tsx';
-import { OpenDoc } from './DocCard.tsx';
+import { OpenComments, OpenDoc } from './DocCard.tsx';
+import { CommentPanel, type CanvasAnswered, type CanvasAsking } from './CommentPanel.tsx';
+import { commentTarget } from './canvasAsk.ts';
+import type { EditResult } from './canvasEdits.ts';
 import { DocPanel } from './DocPanel.tsx';
 import { DocumentView } from './DocumentView.tsx';
 import { findElement, pageElements } from './pageLinks.ts';
@@ -273,8 +275,14 @@ export function Studio() {
 	const [azureVmSizesByLocation, setAzureVmSizesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmSizesPayload | null }>>({});
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [guided, setGuided] = useState<Preview | null>(null);
-	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null);
-	const openCanvasComment = useCallback((id: string) => { hostBridge.post({ type: 'canvasComment', action: 'open', id }); }, [hostBridge]);
+	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null); const canvasCommentsRef = useRef(canvasComments); canvasCommentsRef.current = canvasComments;
+	const [commentId, setCommentId] = useState(''); const [asking, setAsking] = useState<CanvasAsking>(); const [answered, setAnswered] = useState<CanvasAnswered>(); const askingRef = useRef(asking); askingRef.current = asking; const askCount = useRef(0);
+	const openComments = useCallback((id: string) => { setDocId(''); setCommentId(id); }, []);
+	/** A pin opens the comments of its element here; a comment on something that is gone opens in AI Studio. */
+	const openCanvasComment = useCallback((id: string) => {
+		const target = canvasCommentsRef.current?.items.find(item => item.id === id)?.target; const design = architectureRef.current; const element = target && [...design.resources, ...design.items].find(item => commentTarget(design, item.id) === target);
+		if (element) { openComments(element.id); } else { hostBridge.post({ type: 'canvasComment', action: 'open', id }); }
+	}, [hostBridge, openComments]);
 	const [azureVmPricesByLocation, setAzureVmPricesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmPricesPayload | null }>>({});
 	const [costByAddress, setCostByAddress] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [azureAksVersionsByLocation, setAzureAksVersionsByLocation] = useState<Record<string, { loading: boolean; data: HostAzureAksVersionsPayload | null }>>({});
@@ -1195,6 +1203,9 @@ export function Studio() {
 					break;
 				case 'canvasComments':
 					setCanvasComments(incoming.data && Array.isArray(incoming.data.items) ? incoming.data : null);
+					break;
+				case 'canvasAnswer':
+					if (askingRef.current?.requestId === incoming.requestId) { setAnswered({ ...askingRef.current, id: incoming.id, problem: incoming.problem }); setAsking(undefined); }
 					break;
 				case 'azureVmPrices':
 					setAzureVmPricesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
@@ -2602,12 +2613,9 @@ export function Studio() {
   const id = crypto.randomUUID();
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
-  const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]).concat(Object.entries(entry.blockKind === 'data' ? {} : quickStartSettings(entry.type))).concat(Object.entries(initialSettings ?? {})));
-  const directory = entry.type.startsWith('azuread_');
-  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, ...(entry.blockKind==='data'?{blockKind:'data' as const}:{}), name:initialName?.trim() || (entry.type.replace(/^(azurerm|azuread|aws|google)_/,'')+'_'+id.slice(0,4)), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:directory || /^(aws_iam_|google_service_account|google_project_iam_|azurerm_role_)/.test(entry.type) ? '' : availableRegion(placementRegionFor(architecture, provider, parentId), cloudRegions[provider === 'gcp' ? 'google' : provider]), settings, blocks:[], ...(initialResourceRefs ? { resourceRefs: initialResourceRefs } : {}), ...(initialFieldBindings ? { fieldBindings: initialFieldBindings } : {}), positions:{visual:placed,technical:placed} };
-  resource.blocks=requiredBlockInstances(additionalBlocks(resource,liveSchemasRef.current));
-  if(directory) parentId=undefined;
-  const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
+  const resource = catalogueResource(architecture, { id, entry, provider, position: placed, parentId, name: initialName, settings: initialSettings, resourceRefs: initialResourceRefs, fieldBindings: initialFieldBindings, hosted: !!hostSnapshot, regions: cloudRegions[provider === 'gcp' ? 'google' : provider], schemas: liveSchemasRef.current });
+  if ('problem' in resource) { setMessage(resource.problem); return; }
+  dispatch({ type: 'add', resource });
   afterAdd?.onAdded(id);
   if (afterAdd?.keepSelection) { return; }
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
@@ -2771,11 +2779,28 @@ export function Studio() {
 		else if (mind) { placeDrawing({ items: mindMapItems(mind, { x: 0, y: 0 }, makeId) }, position); }
 		else if (group === 'pattern') { const drawing = patternDrawing(id, makeId); if (drawing) { placeDrawing(drawing, position); } }
 	};
+	const openPage = useCallback((id: string) => { setCommentId(''); setDocId(id); }, []);
 	const openPatterns = useCallback(() => { setShapesOpen(false); setComponentsOpen(false); setLibraryOpen(true); setPatternsOpen(true); }, []);
 	const showOnCanvas = (id: string) => { setSelectedIds([id]); void flow?.fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.2, duration: 240 }); };
-	const linkable = useMemo(() => docId ? pageElements(architecture) : [], [architecture, docId]);
+	const linkable = useMemo(() => docId || commentId ? pageElements(architecture) : [], [architecture, docId, commentId]);
 	const openElement = (ref: string) => { const id = findElement(architecture, ref); if (!id) { setMessage('That element is no longer in this design.'); return; } setDocumentOpen(false); showOnCanvas(id); };
 	const documented = docId ? architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId) : undefined;
+	const discussed = commentId && hostBridge.isHosted ? architecture.resources.find(item => item.id === commentId) ?? architecture.items.find(item => item.id === commentId) : undefined;
+	// The panel does not hide the element it is about: the canvas slides aside when it would.
+	useEffect(() => {
+		const panel = document.querySelector('.comment-panel')?.getBoundingClientRect(); const node = commentId && document.querySelector(`.react-flow__node[data-id="${CSS.escape(commentId)}"]`)?.getBoundingClientRect(); if (!panel || !node || !flow) { return; }
+		const over = Math.min(node.right, node.left + 200) + 40 - panel.left; if (over > 0) { const view = flow.getViewport(); void flow.setViewport({ ...view, x: view.x - over }, { duration: 200 }); }
+	}, [commentId, flow]);
+	const editSetup = useMemo(() => ({ makeId: () => crypto.randomUUID(), hosted: !!hostSnapshot, schemas: liveSchemas, regions: (provider: Provider) => { const source = cloudRegions[provider === 'gcp' ? 'google' : provider]; return { names: source?.regions.length ? source.regions.map(region => region.name) : providerRegions[provider], source }; } }), [hostSnapshot, liveSchemas, cloudRegions]);
+	const askModel = (ask: { target: string; text: string; prompt?: string; id?: string; again?: boolean }) => {
+		if (asking) { return; }
+		const requestId = ++askCount.current; const { again, ...sent } = ask; setAnswered(undefined);
+		setAsking({ requestId, target: ask.target, text: ask.text || answered?.text || '', again: !!again, question: !!ask.prompt }); hostBridge.post({ type: 'canvasAsk', requestId, ...sent });
+	};
+	const applyModelEdits = (result: EditResult, id: string) => {
+		dispatchLiveCanvasEdit({ type: 'applyContent', architecture: result.architecture, label: 'AI: ' + (result.lines.length === 1 ? result.lines[0].text.slice(0, 80) : result.lines.length + ' changes') });
+		setSelectedIds([...result.touched]); hostBridge.post({ type: 'canvasComment', action: 'applied', id }); setMessage(result.lines.length + (result.lines.length === 1 ? ' change' : ' changes') + ' applied. Ctrl+Z takes it back.');
+	};
 	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
 	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
 
@@ -2843,7 +2868,7 @@ export function Studio() {
 	</ul>;
 	return (
 		<InputContext.Provider value={studioInputs}>
-		<OpenDoc.Provider value={setDocId}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
@@ -2926,6 +2951,8 @@ export function Studio() {
 							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
 						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={architecture} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}
+							onAct={(action, id) => hostBridge.post({ type: 'canvasComment', action, id })} onChooseModel={() => hostBridge.post({ type: 'canvasModel' })} onApply={applyModelEdits} onClose={() => { setCommentId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => showOnCanvas(discussed.id)}/>}
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{
@@ -3022,7 +3049,7 @@ export function Studio() {
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
-		</div></OpenDoc.Provider>
+		</div></OpenDoc.Provider></OpenComments.Provider>
 		</InputContext.Provider>
 	);
 }

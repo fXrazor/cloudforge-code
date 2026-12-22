@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { ArrowDownToLine, ArrowUpToLine, BookmarkPlus, BoxSelect, BringToFront, ChevronRight, ClipboardPaste, Copy, CopyPlus, Focus, Frame, Group, Layers, LayoutGrid, Lock, LockKeyhole, LockOpen, Maximize2, Network, Paintbrush, SendToBack, Sparkles, Trash2, Ungroup, X, type LucideIcon, SquareDashed, SquareX, Presentation, Component as ComponentIcon, BookOpenText } from 'lucide-react';
-import { OpenDoc } from './DocCard.tsx';
+import { OpenComments, OpenDoc } from './DocCard.tsx';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, useContext, type Dispatch, type ReactNode } from 'react';
 import type { Action, Architecture } from './model.ts';
@@ -11,7 +11,7 @@ import { canvasElements, resizeTargets } from './canvasOperations.ts';
 import { MindTools } from './MindTools.tsx';
 import { AppearanceStrip } from './AppearanceStrip.tsx';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MoreHorizontal, Pencil, PanelRight } from 'lucide-react';
+import { MessageSquarePlus, MoreHorizontal, Pencil, PanelRight } from 'lucide-react';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
@@ -103,7 +103,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  architecture: Architecture; ids: string[]; dispatch: Dispatch<Action>; run: (action: SelectionAction) => void; hasClipboard: boolean; hasStyleClipboard?: boolean; canSaveTemplate?: boolean;
  mode: DesignMode; onInspect: (id: string) => void; container: HTMLElement | null;
 }) {
- const openDoc = useContext(OpenDoc);
+ const openDoc = useContext(OpenDoc); const openComments = useContext(OpenComments);
  const selected = canvasElements(architecture).filter(item => ids.includes(item.id));
  if (!selected.length) { return null; }
  const drawings = architecture.items.filter(item => ids.includes(item.id)); const first = drawings[0];
@@ -133,6 +133,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
    {selected.length > 1 && !locked && <button onClick={() => run(grouped?'ungroup':'group')}>{grouped?<Ungroup size={14}/>:<Group size={14}/>} {grouped?'Ungroup':'Group'}</button>}
    {(selected.length > 1 || resource) && mode === 'visual' && <button className="strip-button" aria-label="Save as component" data-tip="Save as a reusable component" onClick={() => run('saveAsComponent')}><ComponentIcon size={16}/></button>}
    {selected.length === 1 && mode === 'visual' && !(first?.kind === 'ink') && <button className="strip-button" aria-label="Documentation" data-tip={selected[0].doc ? 'Open its page' : 'Write documentation'} aria-pressed={!!selected[0].doc} onClick={() => openDoc(selected[0].id)}><BookOpenText size={16}/></button>}
+   {selected.length === 1 && mode === 'visual' && openComments && <button className="strip-button" aria-label="Comment or ask AI" data-tip="Comment, or ask the AI to change it" onClick={() => openComments(selected[0].id)}><MessageSquarePlus size={16}/></button>}
    {locked && <button aria-label="Unlock selection" onClick={() => run('unlock')}><LockKeyhole size={14}/>Unlock</button>}
    <DropdownMenu.Root modal={false}><DropdownMenu.Trigger aria-label="More selection actions" title="More actions"><MoreHorizontal size={17}/></DropdownMenu.Trigger><DropdownMenu.Portal container={container}>
     <DropdownMenu.Content className="canvas-context-menu" aria-label="Selection menu" sideOffset={8} collisionPadding={12}>

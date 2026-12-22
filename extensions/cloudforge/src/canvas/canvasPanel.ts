@@ -73,6 +73,8 @@ import {
 	type ExportFormat,
 	type CanvasCostBadges,
 	type CanvasComments,
+	type CanvasAnswer,
+	type CanvasAsk,
 	type CanvasCommentAction,
 	type ExtensionToWebviewMessage,
 	type WebviewToExtensionMessage
@@ -89,6 +91,9 @@ export interface CanvasPanelHost {
 	/** A comment pin on the canvas was used (AI Studio shows, resolves or asks about it). */
 	onStudioRequest?(message: import('./studioAi.ts').StudioRequest): void;
 	onCanvasComment?(action: CanvasCommentAction, id: string): Promise<void> | void;
+	/** A comment on the canvas, perhaps with a question for the model. */
+	onCanvasAsk?(ask: CanvasAsk): Promise<CanvasAnswer>;
+	onCanvasModel?(): Promise<void> | void;
 	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
 	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
 	/** The canvas step list changed (for the Timeline's session view). */
@@ -2013,6 +2018,15 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'canvasComment':
 				await this.host.onCanvasComment?.(message.action, message.id);
 				return;
+			case 'canvasModel':
+				await this.host.onCanvasModel?.();
+				return;
+			case 'canvasAsk': {
+				const { type: _type, ...ask } = message;
+				// A model can take minutes, so the canvas keeps handling other messages meanwhile.
+				void (this.host.onCanvasAsk?.(ask) ?? Promise.resolve({ requestId: ask.requestId, problem: 'AI Studio is not available.' })).then(answer => this.post({ type: 'canvasAnswer', ...answer }));
+				return;
+			}
 			case 'templateLayout': {
 				const request = this.layoutRequests.get(message.requestId);
 				if (request) {

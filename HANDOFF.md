@@ -1,5 +1,27 @@
 # CloudForge Code OSS handoff
 
+## Pages written as blocks, and comments the AI acts on, 22 December 2026
+
+Claude, same branch and pull request (#101) as the two entries below, plus branch `claude/project-thread-4k12dp` in cloudforge-agent (pull request to `dev`). No installer built.
+
+Page editor (studio/src/pageEditor, markdownBlocks.ts, codeTokens.ts, pageLinks.ts):
+- The features follow AFFiNE's editor; the code is our own, on ProseMirror (exact versions in package.json). NOTICES.md says so.
+- `/` menu, `@` links to elements, formatting strip, block handle, tables with sort, align and colours, a table shown as a board, callouts, foldable headings, code colours, paste from spreadsheets.
+- A page is still plain Markdown. markdownBlocks.ts is the only reader and writer. Colours and board settings sit in an HTML comment above the table.
+- Not included: images, equations, footnotes, calendar view, typed columns, merged cells.
+
+Comments that the linked model answers:
+- canvasAbilities.ts is the map of every canvas edit (39), as a graph with inputs and examples. canvasEdits.ts carries them out. canvasEdits.test.ts runs every example, and fails to compile when a new canvas command or action has no ability and no reason to be left out.
+- After changing the map, run `pnpm abilities <cloudforge-agent>/packages/cloudforge-context/src/canvas-abilities.json`.
+- CommentPanel.tsx asks through `canvasAsk`; aiStudio.ts `askOnCanvas` keeps the comment and calls the linked Claude, Codex or bridge model. canvasAsk.ts writes the question: names, types, lines, setting names and the page of that element, never setting values.
+- A model only proposes. The Studio checks the edits against the design, sends mistakes back once, lists the changes, and applies them as one undo step when the person presses Apply. Names are never guessed. Secrets, expressions, and values from variables or containers are refused.
+- Drawings are commented under `canvas:<id>`; resources under their Terraform address, as before.
+- newResource.ts now holds what App.tsx did when a catalogue resource is added.
+
+Checks on Linux: 752 Studio tests, 541 extension tests, 14 context tests, both type checks. The whole comment flow was driven in a browser against the real host code with a stand-in for the model. Not tested: a real Claude or Codex answer, the Windows desktop, the cloudforge-plugin tests (their packages are not installed here).
+
+Pull request #102 (plus handles) conflicts with this one in six small places. Its author left `/mnt/project-files/plus-handles/resolve-with-101.py` for whoever merges second.
+
 ## Floating canvas, documentation on every element, templates and prompt bar, 22 December 2026
 
 Claude, same branch and pull request (#101) as the entry below. Studio and extension only. No installer built: Dale has it on hold. Plan and component breakdown: https://claude.ai/artifact/2ySrTD8YJQKDEYNQ3NzvTh

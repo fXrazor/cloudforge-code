@@ -43,13 +43,40 @@ export interface CanvasComment {
 	readonly createdAt: string;
 	readonly replies: number;
 	readonly lastReply?: string;
+	/** The newest replies, oldest first. */
+	readonly thread?: readonly { readonly author: string; readonly text: string }[];
+	/** Edits of the canvas a model proposes. The Studio checks them, and only a person applies them. */
+	readonly edits?: readonly unknown[];
 }
 
 export interface CanvasComments {
 	readonly items: readonly CanvasComment[];
+	/** The model that answers a comment, when one is chosen. */
+	readonly model?: string;
 }
 
-export type CanvasCommentAction = 'open' | 'resolve' | 'ask';
+/** A comment written on the canvas, and what to ask the model about it. */
+export interface CanvasAsk {
+	readonly requestId: number;
+	/** A Terraform address, or `canvas:` and the id of a drawing. */
+	readonly target: string;
+	/** What the person wrote; empty when the model is asked to put its own edits right. */
+	readonly text: string;
+	/** The whole question; absent to only keep the comment. */
+	readonly prompt?: string;
+	/** Continues this comment. */
+	readonly id?: string;
+}
+
+export interface CanvasAnswer {
+	readonly requestId: number;
+	readonly id?: string;
+	readonly problem?: string;
+}
+
+export const MAX_CANVAS_ASK = 60_000;
+export const canvasCommentActions = ['open', 'resolve', 'ask', 'applied', 'dismiss', 'stop'] as const;
+export type CanvasCommentAction = typeof canvasCommentActions[number];
 
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
@@ -1279,6 +1306,7 @@ export type ExtensionToWebviewMessage =
 	| import('./studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
+	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1574,6 +1602,8 @@ export type WebviewToExtensionMessage =
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
 	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
+	| ({ readonly type: 'canvasAsk' } & CanvasAsk)
+	| { readonly type: 'canvasModel' }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
@@ -2720,9 +2750,19 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'studioRequest', scope, action, value: payload, version };
 		}
 		case 'canvasComment':
-			return (value.action === 'open' || value.action === 'resolve' || value.action === 'ask') && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
-				? { type: 'canvasComment', action: value.action, id: value.id }
+			return canvasCommentActions.includes(value.action as CanvasCommentAction) && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
+				? { type: 'canvasComment', action: value.action as CanvasCommentAction, id: value.id }
 				: undefined;
+		case 'canvasModel':
+			return { type: 'canvasModel' };
+		case 'canvasAsk': {
+			const { requestId, target, text, prompt, id } = value;
+			if (typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || typeof target !== 'string' || !/^[\w.:"\[\]/-]{1,300}$/.test(target) || typeof text !== 'string' || text.length > 2000
+				|| (prompt !== undefined && (typeof prompt !== 'string' || !prompt || prompt.length > MAX_CANVAS_ASK)) || (id !== undefined && (typeof id !== 'string' || !/^c[a-z0-9]{1,40}$/.test(id))) || (!text.trim() && !(id && prompt))) {
+				return undefined;
+			}
+			return { type: 'canvasAsk', requestId, target, text: text.trim(), ...(prompt ? { prompt } : {}), ...(id ? { id } : {}) };
+		}
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }

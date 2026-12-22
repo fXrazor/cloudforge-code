@@ -10,7 +10,7 @@ import { ContainerStyleSwitch } from './ContainerStyleSwitch.tsx';
 import { DrawingText } from './DrawingText.tsx';
 import { frameScopeIcon } from './frameScope.ts';
 import { drawingIcon, iconUrl } from './ownShapes.ts';
-import { DocBadge, DocCard } from './DocCard.tsx';
+import { DocBadge, DocCard, DrawingPin } from './DocCard.tsx';
 import { SwimlaneLayer } from './SwimlaneLayer.tsx';
 import { memo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
@@ -149,6 +149,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? 'var(--text)'} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.card && item.doc && <DocCard id={item.id} title={item.text} doc={item.doc}/>}
    {!item.card && <DocBadge id={item.id} doc={item.doc}/>}
+   <DrawingPin id={item.id}/>
 {item.kind !== 'ink' && !item.card && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} onDraft={item.mind ? setDraft : undefined} keepEmpty={!!data.mind?.below || data.mind?.centre} onAdd={item.mind && data.onMindAdd ? as => data.onMindAdd!(item.id, as) : undefined} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
    {data.mode === 'visual' && !!data.mind?.below && !data.mind.centre && !item.canvasLocked && <button type="button" className={'mind-fold nodrag nopan is-' + data.mind.side} data-folded={item.mind?.collapsed || undefined} aria-expanded={!item.mind?.collapsed}
 		aria-label={(item.mind?.collapsed ? 'Unfold ' : 'Fold ') + data.mind.below + ' below ' + (item.text || 'node')} title={item.mind?.collapsed ? 'Show ' + data.mind.below + ' hidden' : 'Fold this branch'} style={{ '--mind-colour': item.strokeColor ?? 'var(--text)' } as CSSProperties}

@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { addComment, canvasComments, commentsFileFor, nodeAddress, readComments, replyToComment, resolveComment } from '../src/aiStudio/canvasComments.ts';
+import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, parseAnswer, parseEdits, readComments, replyToComment, resolveComment } from '../src/aiStudio/canvasComments.ts';
 import { renderComments } from '../src/aiStudio/aiStudioView.ts';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
 
@@ -76,4 +76,41 @@ test('subscriptions: only connected, problem-free accounts add models; env provi
 	assert.match(html, /account ok/);
 	assert.match(html, /data-action="signInChatGPT"/);
 	assert.match(renderEngineState({ state: 'ready' }, false, html), /Use your Claude or ChatGPT subscription/);
+});
+
+test('canvas comments: a question keeps the comment and the proposed edits, and says when it fails', async () => {
+	const dir = mkdtempSync(path.join(tmpdir(), 'cf-comments-'));
+	const file = commentsFileFor(dir, 'arch');
+	let changes = 0;
+	const changed = () => { changes++; };
+	const edits = [{ do: 'rename', on: 'this', to: 'web' }];
+	const model = { label: 'Codex', request: async (prompt: string) => prompt === 'fail' ? Promise.reject(new Error('No access.')) : 'Sure:\n```json\n' + JSON.stringify({ say: 'I would rename it.', edits }) + '\n```' };
+	const first = await askAboutCanvas(file, { requestId: 1, target: 'canvas:note-1', text: 'Rename this to web', prompt: 'question' }, {}, model, changed);
+	assert.ok(first.id && !first.problem && changes === 2);
+	const drawn = canvasComments(readComments(file), 'Codex');
+	assert.equal(drawn.model, 'Codex');
+	assert.deepEqual(drawn.items[0].edits, edits);
+	assert.deepEqual(drawn.items[0].thread, [{ author: 'Codex', text: 'I would rename it.' }]);
+	await askAboutCanvas(file, { requestId: 2, target: 'canvas:note-1', text: '', id: first.id, prompt: 'question' }, {}, model, changed);
+	assert.equal(readComments(file)[0].replies.length, 1, 'an answer put right replaces the first one');
+	const again = await askAboutCanvas(file, { requestId: 2, target: 'canvas:note-1', text: '', id: first.id, prompt: 'fail' }, {}, model, changed);
+	assert.deepEqual(again, { requestId: 2, id: first.id, problem: 'No access.' });
+	assert.equal((await askAboutCanvas(file, { requestId: 3, target: 'canvas:note-1', text: 'x', prompt: 'question' }, {}, undefined, changed)).problem, 'Choose a model first. The comment is saved.');
+	assert.equal((await askAboutCanvas(file, { requestId: 4, target: 'canvas:note-1', text: 'x', id: 'cgone' }, {}, model, changed)).problem, 'That comment is no longer there.');
+	dropEdits(file, first.id);
+	assert.equal(readComments(file)[0].edits, undefined);
+	assert.deepEqual(parseAnswer('It holds {the} logs.'), { say: 'It holds {the} logs.' });
+	assert.deepEqual(parseAnswer('{"say":"ok","edits":["x"]}'), { say: 'ok' });
+	assert.equal(parseEdits(Array.from({ length: 61 }, () => ({}))), undefined);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test('canvas comments: what the canvas may ask is checked', () => {
+	const ask = { type: 'canvasAsk', requestId: 1, target: 'azurerm_subnet.app', text: ' Rename this ', prompt: 'q' };
+	assert.deepEqual(parseWebviewMessage(ask), { ...ask, text: 'Rename this' });
+	assert.ok(parseWebviewMessage({ ...ask, target: 'canvas:3f0c-11', prompt: undefined }));
+	assert.ok(parseWebviewMessage({ ...ask, text: '', id: 'c1' }));
+	for (const wrong of [{ text: '' }, { text: 'x'.repeat(2001) }, { prompt: 'x'.repeat(60_001) }, { id: '../x' }, { target: 'a b' }, { requestId: 1.5 }]) { assert.equal(parseWebviewMessage({ ...ask, ...wrong }), undefined, JSON.stringify(wrong).slice(0, 60)); }
+	assert.ok(parseWebviewMessage({ type: 'canvasComment', action: 'applied', id: 'c1' }));
+	assert.equal(parseWebviewMessage({ type: 'canvasComment', action: 'delete', id: 'c1' }), undefined);
 });

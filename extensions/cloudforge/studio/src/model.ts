@@ -304,7 +304,8 @@ export function createHistory(architecture: ArchitectureInput): History {
 	return { past: [], present: normaliseArchitectureConnections(architecture), future: [] };
 }
 
-function editArchitecture(architecture: Architecture, action: Edit): Architecture {
+/** One edit, without history. */
+export function editArchitecture(architecture: Architecture, action: Edit): Architecture {
 	const next = editArchitectureOnce(architecture, action);
 	// Switching a resource's resource group / network / VPC to another container on the canvas moves it there.
 	return next !== architecture && (action.type === 'bindResourceRef' || action.type === 'update') ? followContainerField(next, action.id) : next;

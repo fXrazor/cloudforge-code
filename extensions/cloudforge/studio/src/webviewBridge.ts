@@ -850,10 +850,15 @@ export interface HostCanvasComment {
 	readonly createdAt: string;
 	readonly replies: number;
 	readonly lastReply?: string;
+	readonly thread?: readonly { readonly author: string; readonly text: string }[];
+	/** Edits a model proposes; checked by canvasEdits.ts and applied only by a person. */
+	readonly edits?: readonly unknown[];
 }
 
 export interface HostCanvasComments {
 	readonly items: readonly HostCanvasComment[];
+	/** The model that answers comments, when one is chosen. */
+	readonly model?: string;
 }
 
 export interface HostDeployTargetBlocker {
@@ -934,6 +939,7 @@ export type HostInboundMessage =
 	| import('../../src/canvas/studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
+	| { readonly type: 'canvasAnswer'; readonly requestId: number; readonly id?: string; readonly problem?: string }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
 	| { readonly type: 'resourceCosts'; readonly badges: readonly { readonly address: string; readonly label: string }[] }
@@ -1109,7 +1115,9 @@ export type HostOutboundMessage =
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */
 	| import('../../src/canvas/studioAi.ts').StudioRequest
-	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask'; readonly id: string }
+	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask' | 'applied' | 'dismiss' | 'stop'; readonly id: string }
+	| { readonly type: 'canvasAsk'; readonly requestId: number; readonly target: string; readonly text: string; readonly prompt?: string; readonly id?: string }
+	| { readonly type: 'canvasModel' }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
 
