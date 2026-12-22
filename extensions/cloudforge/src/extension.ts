@@ -4149,7 +4149,7 @@ export function activate(context: ExtensionContext): void {
 		if (deployPlacementsLoading !== key) {
 			deployPlacementsLoading = key;
 			void (async () => {
-				const result = await callService<unknown>('readResourceValues', { workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision });
+				const { result } = await callWritable({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, target => callService<unknown>('readResourceValues', { ...target, expectedSourceRevision: graph.sourceRevision }));
 				const parsed = result.ok ? parseCostInputs(result.value) : undefined;
 				if (deployPlacementsLoading !== key) { return; }
 				deployPlacementsLoading = undefined;
@@ -5788,7 +5788,7 @@ export function activate(context: ExtensionContext): void {
 			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId, sourceRevision: graph.sourceRevision, name: currentArchitectureName } : undefined;
 		},
 		async readResourceValues(workspaceId, architectureId, sourceRevision) {
-			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
+			const { result } = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('readResourceValues', { ...target, expectedSourceRevision: sourceRevision }));
 			return result.ok ? result.value : undefined;
 		},
 		async awsProfile(workspaceId) {

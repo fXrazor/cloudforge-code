@@ -28,8 +28,11 @@ export function StripMenu({ label, tip, trigger, children, wide }: { label: stri
 		const anchor = root.current.getBoundingClientRect();
 		const above = anchor.bottom + panel.current.offsetHeight + 16 > area.bottom && anchor.top - area.top > area.bottom - anchor.bottom;
 		panel.current.classList.toggle('is-above', above);
+		const room = (above ? anchor.top - area.top : area.bottom - anchor.bottom) - 16;
+		// A list scrolls inside its panel; a panel without one scrolls itself.
 		const list = panel.current.querySelector<HTMLElement>('.strip-list');
-		if (list) { list.style.maxHeight = Math.min(260, (above ? anchor.top - area.top : area.bottom - anchor.bottom) - 36) + 'px'; }
+		if (list) { list.style.maxHeight = Math.min(260, room - 20) + 'px'; }
+		else if (panel.current.offsetHeight > room) { panel.current.style.maxHeight = room + 'px'; panel.current.style.overflowY = 'auto'; }
 	}, [open]);
 	useEffect(() => {
 		if (!open) { return; }
