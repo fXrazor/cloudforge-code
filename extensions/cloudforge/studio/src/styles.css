@@ -406,7 +406,9 @@ label.view-row:hover { background: var(--hover); }
 .dependency-tools-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .connection-tools .dependency-tools-actions button { gap: 5px; padding: 5px 9px; font-size: 11.5px; cursor: pointer; }
 .dependency-tools .field-help { margin: 10px 0 0; font-size: 11px; color: var(--muted); }
-.selection-controls summary:focus-visible, .canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.selection-controls summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.canvas:focus-visible { outline: none; }
+.canvas:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 9; border: 1px solid var(--focus); pointer-events: none; }
 @media (max-width: 600px) {
  .selection-controls { left: 52px; right: 8px; max-width: calc(100% - 60px); max-height: 45dvh; overflow: auto; }
  .selection-controls > header > span { display: none; }
