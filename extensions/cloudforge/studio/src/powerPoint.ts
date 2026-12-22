@@ -15,7 +15,9 @@ import { connectionEnds } from './designConnections.ts';
 import { DRAWING_LINE_HEIGHT, captionsBelow, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
 import { resourceDefinition } from './fixture.ts';
 import { frameScopeIcon } from './frameScope.ts';
-import { isLibraryIconPath } from './iconLibrary.ts';
+import { drawingIcon } from './ownShapes.ts';
+import { laneBoxes, laneTitleSize } from './swimlanes.ts';
+import { lineCrossings, withJumps } from './lineJumps.ts';
 import { inkDefaults } from './ink.ts';
 import type { Architecture, BoardItem, DesignConnection, Resource } from './model.ts';
 import { NOTE_TAG_FONT, NOTE_TAG_TEXT, chipText, noteTagLayout } from './noteTags.ts';
@@ -216,7 +218,7 @@ function turned(box: Box, around: Box, rotation: number): Box {
 	return { ...box, x: cx + dx * Math.cos(angle) - dy * Math.sin(angle) - box.width / 2, y: cy + dx * Math.sin(angle) + dy * Math.cos(angle) - box.height / 2 };
 }
 
-const itemIcon = (item: BoardItem) => item.kind === 'icon' ? (isLibraryIconPath(item.icon) ? item.icon : undefined) : frameScopeIcon(item);
+const itemIcon = (item: BoardItem) => item.kind === 'icon' ? drawingIcon(item) : frameScopeIcon(item);
 
 function writeItem(slide: SlideWriter, item: BoardItem) {
 	const box: Box = { ...item.positions.visual, width: item.width, height: item.height }; const turn = item.rotation ?? 0; const opacity = item.opacity ?? 1;
@@ -242,6 +244,14 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 	};
 	if (item.kind === 'frame') {
 		if (item.containerStyle !== 'icon') { slide.shape(item.text || 'Frame', box, { fill: colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? 1, dash: item.strokeStyle ?? 'dashed', corner: 8 }); }
+		for (const lane of (item.containerStyle === 'icon' ? [] : laneBoxes(item))) {
+			const rows = item.lanes!.direction === 'rows'; const at = { x: box.x + lane.x, y: box.y + lane.y, width: lane.width, height: lane.height }; const line = colourXml(item.strokeColor, '#b8c6dc', opacity);
+			slide.shape(lane.title || 'Lane', at, { fill: '', stroke: line, width: item.strokeWidth ?? 1 });
+			slide.shape(lane.title + ' heading', rows ? { ...at, width: laneTitleSize } : { ...at, height: laneTitleSize }, { fill: colourXml('#eef0f6', '#eef0f6', opacity), stroke: line, width: item.strokeWidth ?? 1 });
+			// A box turned about its middle: as long as the lane is high, as high as the heading is wide.
+			const heading = rows ? { x: at.x + (laneTitleSize - at.height) / 2, y: at.y + (at.height - laneTitleSize) / 2, width: at.height, height: laneTitleSize } : { ...at, height: laneTitleSize };
+			if (lane.title) { slide.text(lane.title, lane.title, heading, { size: 13, colour: TEXT, bold: true, align: 'center', anchor: 'middle', opacity }, rows ? 270 : 0); }
+		}
 		const height = style.size * 1.6; const y = box.y - height - 4;
 		if (icon) { slide.picture(item.text || 'Subscription', icon, { x: box.x, y: y + (height - 20) / 2, width: 20, height: 20 }); }
 		if (item.text) { slide.text(item.text, item.text, { x: box.x + (icon ? 26 : 0), y, width: Math.max(160, box.width - (icon ? 26 : 0)), height }, { ...style, anchor: 'middle' }); }
@@ -297,11 +307,11 @@ function elementBox(architecture: Architecture, id: string): Box | undefined {
 
 const middleInside = (box: Box, view: Box) => { const x = box.x + box.width / 2; const y = box.y + box.height / 2; return x >= view.x && x <= view.x + view.width && y >= view.y && y <= view.y + view.height; };
 
-function lineRoute(architecture: Architecture, connection: DesignConnection) {
+function lineRoute(architecture: Architecture, connection: DesignConnection, jumps?: ReadonlyMap<string, readonly Point[]>) {
 	const ends = connectionEnds(architecture, connection, 'visual');
 	if (!ends) { return undefined; }
 	const [path, labelX, labelY] = connectionPath(connection, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides);
-	const segments = readPath(path);
+	const segments = readPath(withJumps(path, jumps?.get(connection.id)));
 	return { segments, label: { x: labelX, y: labelY }, points: alongPath(segments) };
 }
 
@@ -314,10 +324,10 @@ function writeSlide(architecture: Architecture, view: Box, frame?: BoardItem): {
 	const behind = (id: string) => items.get(id)?.kind === 'frame' || (resources.has(id) && isResourceContainer(resources.get(id)!));
 	const write = (id: string) => { const item = items.get(id); const resource = resources.get(id); if (item) { writeItem(slide, item); } else if (resource) { writeResource(slide, architecture, resource); } };
 	shown.filter(behind).forEach(write);
-	const labels: (() => void)[] = [];
+	const jumps = lineCrossings(architecture); const labels: (() => void)[] = [];
 	for (const connection of architecture.connections) {
 		// Terraform dependencies are hidden on the design until selected, so they stay out here too.
-		const route = connection.origin?.kind === 'service' ? undefined : lineRoute(architecture, connection);
+		const route = connection.origin?.kind === 'service' ? undefined : lineRoute(architecture, connection, jumps);
 		if (!route || (frame && !route.points.some(point => middleInside({ ...point, width: 0, height: 0 }, view)))) { continue; }
 		slide.connection(connection, route.segments);
 		if (connection.label) {

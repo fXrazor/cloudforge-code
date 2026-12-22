@@ -1,3 +1,4 @@
+import { withJumps } from './lineJumps.ts';
 import { memo } from 'react';
 import { BaseEdge, useInternalNode, type Edge, type EdgeProps, type InternalNode } from '@xyflow/react';
 import type { DesignConnection } from './model.ts';
@@ -10,6 +11,8 @@ export type DesignEdgeType = Edge<{
 	floating?: boolean;
 	/** Draw as marching dots: the dependency belongs to the selected resource. */
 	flowing?: boolean;
+	/** Where the line hops over others. */
+	jumps?: readonly { readonly x: number; readonly y: number }[];
 }, 'design'>;
 
 function nodeBox(node: InternalNode | undefined): ElementBox | undefined {
@@ -23,9 +26,10 @@ export const DesignEdge = memo(function DesignEdge(props: EdgeProps<DesignEdgeTy
 	const sourceBox = nodeBox(useInternalNode(props.source));
 	const targetBox = nodeBox(useInternalNode(props.target));
 	const floating = props.data?.floating && sourceBox && targetBox ? floatingAnchors(sourceBox, targetBox) : undefined;
-	const [path, labelX, labelY] = floating
+	const [route, labelX, labelY] = floating
 		? connectionPath(connection, floating.sourceX, floating.sourceY, floating.targetX, floating.targetY, { source: floating.sourcePosition, target: floating.targetPosition })
 		: connectionPath(connection, props.sourceX, props.sourceY, props.targetX, props.targetY);
+	const path = withJumps(route, props.data?.jumps);
 	const dependency = props.data?.dependency;
 	// A Terraform dependency nobody has selected is a thin, light, solid line unless its style was chosen.
 	const quiet = dependency && !props.data?.flowing && !props.selected;

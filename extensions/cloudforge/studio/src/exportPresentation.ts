@@ -9,7 +9,9 @@ import { headScale, lineHead } from './arrowHeads.ts';
 import { mindBorder, mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
 import { sceneOrder } from './canvasOperations.ts';
 import { frameScopeIcon } from './frameScope.ts';
-import { isLibraryIconPath } from './iconLibrary.ts';
+import { drawingIcon, iconUrl } from './ownShapes.ts';
+import { laneBoxes, laneTitleSize } from './swimlanes.ts';
+import { lineCrossings, withJumps } from './lineJumps.ts';
 import { containerIconSize, resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isIconContainer, isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
@@ -58,11 +60,13 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const textEl = `<text x="${textX}" y="${textY}" text-anchor="${alignment === 'center' ? 'middle' : alignment === 'right' ? 'end' : 'start'}" fill="${escape(colour)}" font-family="${family}" font-size="${fontSize}" font-weight="${item.bold ? 700 : 400}" font-style="${item.italic ? 'italic' : 'normal'}" text-decoration="${item.underline ? 'underline' : 'none'}"${clipId ? ` clip-path="url(#${clipId})"` : ''}>${lines.map((line, index) => `<tspan x="${textX}" dy="${index ? lineHeight : 0}">${escape(line)}</tspan>`).join('')}</text>`;
 	const scope = scopeIcon ? `<image href="${scopeIcon}" x="0" y="${textY - fontSize - 4}" width="20" height="20"/>` : '';
 	const tags = noteTagLayout(item).chips.map(chip => `<rect x="${chip.x}" y="${chip.y}" width="${chip.width}" height="${chip.height}" rx="4" fill="${escape(chip.color ?? '#ffffff')}"/><text x="${chip.x + 7}" y="${chip.y + 13}" fill="${NOTE_TAG_TEXT}" font-size="${NOTE_TAG_FONT}">${escape(chipText(chip))}</text>`).join('');
+	const lanes = (item.containerStyle === 'icon' ? [] : laneBoxes(item)).map(lane => { const rows = item.lanes!.direction === 'rows'; const cx = rows ? lane.x + laneTitleSize / 2 : lane.x + lane.width / 2; const cy = rows ? lane.y + lane.height / 2 : lane.y + laneTitleSize / 2; return `<rect x="${lane.x}" y="${lane.y}" width="${lane.width}" height="${lane.height}" fill="none" stroke="${border}"/><rect x="${lane.x}" y="${lane.y}" width="${rows ? laneTitleSize : lane.width}" height="${rows ? lane.height : laneTitleSize}" fill="#eef0f6" stroke="${border}"/><text x="${cx}" y="${cy + 4.5}" text-anchor="middle" font-size="13" font-weight="600" fill="#203049"${rows ? ` transform="rotate(-90 ${cx} ${cy})"` : ''}>${escape(lane.title)}</text>`; }).join('');
 	const label = scopeIcon ? `<g transform="translate(26,0)">${textEl}</g>` : textEl;
-	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${scope}${label}${tags}</g>`;
+	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${lanes}${scope}${label}${tags}</g>`;
 }
 
 export async function dataUrl(url: string): Promise<string> {
+ if (url.startsWith('data:')) { return url; }
  const response = await fetch(url);
  if (!response.ok) { throw new Error('Unable to load export icon'); }
  const blob = await response.blob();
@@ -84,13 +88,15 @@ export async function presentationSvg(whole: Architecture): Promise<string> {
  const width = Math.max(400, ...points.map(point => point.x + point.width)) - x + 40;
  const height = Math.max(300, ...points.map(point => point.y + point.height)) - y + 40;
  const icons = await Promise.all(architecture.resources.map(resource => dataUrl('./assets/' + resourceGraphic(resource).icon)));
- const itemIcon = (item: BoardItem) => item.kind === 'icon' ? (isLibraryIconPath(item.icon) ? item.icon : undefined) : frameScopeIcon(item);
- const scopeIcons = new Map(await Promise.all([...new Set(architecture.items.map(itemIcon).filter((icon): icon is string => !!icon))].map(async icon => [icon, await dataUrl('./assets/' + icon)] as const)));
+ const itemIcon = (item: BoardItem) => item.kind === 'icon' ? drawingIcon(item) : frameScopeIcon(item);
+ const scopeIcons = new Map(await Promise.all([...new Set(architecture.items.map(itemIcon).filter((icon): icon is string => !!icon))].map(async icon => [icon, await dataUrl(iconUrl(icon))] as const)));
  const drawings = new Map(architecture.items.map(item => { const icon = itemIcon(item); return [item.id, drawingMarkup(item, icon ? scopeIcons.get(icon) : undefined)]; }));
+ const jumps = lineCrossings(architecture);
  const edges = drawn.map((edge, index) => {
   const ends = connectionEnds(architecture, edge, 'visual');
   if (!ends) { return ''; }
-  const [path, labelX, labelY] = connectionPath(edge, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides);
+  const [route, labelX, labelY] = connectionPath(edge, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides);
+  const path = withJumps(route, jumps.get(edge.id));
   const colour = escape(edge.stroke ?? LINE_INK); const dash = connectionDash(edge);
   const markers = (['start', 'end'] as const).map(end => { const head = lineHead(edge, end); const size = headScale(edge.width ?? 1.5); return head ? `<marker id="connection-arrow-${index}-${end}" viewBox="-1 -1 12 12" refX="${head.refX}" refY="5" markerWidth="${size}" markerHeight="${size}" orient="auto-start-reverse"><path d="${head.d}" fill="${head.filled ? colour : head.hollow ? '#ffffff' : 'none'}" stroke="${head.filled ? 'none' : colour}" stroke-width="1.4"/></marker>` : ''; });
   return `<g><defs>${markers.join('')}</defs><path d="${path}" stroke="${colour}" stroke-width="${edge.width ?? 1.5}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round" fill="none" ${markers[0] && `marker-start="url(#connection-arrow-${index}-start)"`} ${markers[1] && `marker-end="url(#connection-arrow-${index}-end)"`}/>${edge.label ? `<text x="${labelX}" y="${labelY + (edge.labelPosition === 'above' ? -18 : edge.labelPosition === 'below' ? 18 : 0)}" text-anchor="middle" dominant-baseline="middle" font-size="${edge.labelFontSize ?? 11}" fill="${escape(edge.labelColor ?? '#203049')}">${escape(edge.label)}</text>` : ''}</g>`;

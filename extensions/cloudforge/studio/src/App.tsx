@@ -106,6 +106,9 @@ import { clearSpot, componentBounds, componentName, makeComponent, parseComponen
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
+import { isOwnShape, ownShape, ownShapesLimit } from './ownShapes.ts';
+import { diagramFromMermaid, isMermaid } from './mermaid.ts';
+import { newSwimlanes } from './swimlanes.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
 
 // Loaded on first use so they stay out of the code the Studio parses when it opens.
@@ -2726,6 +2729,30 @@ export function Studio() {
 		if (!position && at !== middle) { const { width, height } = componentBounds(component.architecture); const wide = Math.max(width * 1.8, 900); const tall = Math.max(height * 1.8, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 300 }); }
 	};
 
+	/** Puts a ready-made drawing in the middle of the view, or at a point. */
+	const placeDrawing = (drawing: Partial<Pick<Architecture, 'items' | 'connections'>>, position?: Position) => {
+		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return false; }
+		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [] };
+		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect(); const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
+		const at = position ?? (middle && clearSpot(part, architectureRef.current, middle)); if (!at) { return false; }
+		const { ids, command } = placeComponent(part, architectureRef.current, at, () => crypto.randomUUID()); dispatch({ type: 'canvas', command }); setSelectedIds(ids);
+		const { width, height } = componentBounds(part); if (!position || width > 700 || height > 500) { const wide = Math.max(width * 1.3, 900); const tall = Math.max(height * 1.3, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 240 }); }
+		return true;
+	};
+	/** Draws Mermaid or SVG text. Returns what is wrong with it, or nothing when it was added. */
+	const addDrawingText = (text: string, position?: Position): string | undefined => {
+		if (/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) {
+			const shape = ownShape(text); if ('problem' in shape) { return shape.problem; }
+			if (architectureRef.current.items.reduce((total, item) => total + (isOwnShape(item.icon) ? item.icon.length : 0), shape.icon.length) > ownShapesLimit) { return 'This design already holds as many uploaded shapes as it can.'; }
+			const at = { x: 0, y: 0 }; const { icon, width, height } = shape;
+			return placeDrawing({ items: [{ id: 'shape', kind: 'icon', icon, text: '', width, height, positions: { visual: at, technical: at }, members: [] }] }, position) ? undefined : 'Switch to Architecture to add a drawing.';
+		}
+		const drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => crypto.randomUUID()) : undefined;
+		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph) and mindmaps can be drawn.'; }
+		return placeDrawing(drawing, position) ? undefined : 'Switch to Architecture to add a drawing.';
+	};
+	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
+
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string, slide?: boolean) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
 		if (kind === 'icon' && !isLibraryIconPath(icon)) { return undefined; }
@@ -2835,7 +2862,7 @@ export function Studio() {
 						onRename={(componentId, name) => hostBridge.isHosted ? hostBridge.post({ type: 'componentRename', componentId, name }) : changeLocalComponents(list => list.map(item => item.id === componentId ? { ...item, name } : item))}
 						onDelete={componentId => hostBridge.isHosted ? hostBridge.post({ type: 'componentDelete', componentId }) : changeLocalComponents(list => list.filter(item => item.id !== componentId))}
 						onSaveSelection={selectedIds.length ? () => saveComponent(selectedIds) : undefined}/>}
-					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)} onShapesClose={() => { setShapesOpen(false); if (shapesOnly.current) { setLibraryOpen(false); } }}
+					onLanes={addLanes} onDrawing={text => addDrawingText(text)} shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)} onShapesClose={() => { setShapesOpen(false); if (shapesOnly.current) { setLibraryOpen(false); } }}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen && !centreShown} onClose={() => setLibraryOpen(false)}
 					onDesignAdd={(kind,caption,shape,icon) => {
@@ -2864,7 +2891,7 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
 						<DesignCanvas canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
+							onPlaceDrawing={(text, at) => { if (!isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } const wrong = addDrawingText(text, at); if (wrong) { setMessage(wrong); } return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));

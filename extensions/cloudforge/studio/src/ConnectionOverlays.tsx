@@ -2,7 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useLayoutEffect, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { lineCrossings, withJumps } from './lineJumps.ts';
+import { newShapeColours, shapeSize } from './shapes.ts';
+import { storedShapeLook } from './shapeLook.ts';
+import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
 import type { Action, Architecture, DesignConnection, DesignEndpoint, DesignMode, Position } from './model.ts';
 import { connectionElementIds, elementEndpoint, endpointPorts, type EndpointPort, endpointElementId, needsConnectionOverlay, pointEndpoint, projectPerimeterAnchor } from './connectionEndpoints.ts';
@@ -21,6 +24,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 	canvas: RefObject<HTMLElement | null>; flow: Projector; dispatch: Dispatch<Action>; onSelect: (id: string) => void; onClose: () => void;
 }) {
 	const viewport = useViewport(); const { zoom } = viewport;
+	const jumps = useMemo(() => lineCrossings(architecture), [architecture]);
 	const selected = architecture.connections.find(link => link.id === selectedId);
 	const overlays = architecture.connections.filter(link => needsConnectionOverlay(link) || link.id === selectedId);
 	const nodes = useInternalNodes([...new Set([...overlays, ...(selected ? [selected] : [])].flatMap(connectionElementIds))]);
@@ -129,7 +133,8 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 			{overlays.map(link => {
 				const start = anchor(link, 'source'); const end = anchor(link, 'target'); if (!start || !end) { return null; }
 				const activeLink = link.id === selectedId && bending ? { ...link, ...bendPatch(bending.bends) } : link;
-				const [path, labelX, labelY] = connectionPath(activeLink, start.x, start.y, end.x, end.y, sidesOf(link));
+				const [route, labelX, labelY] = connectionPath(activeLink, start.x, start.y, end.x, end.y, sidesOf(link));
+				const path = withJumps(route, jumps.get(link.id));
 				const marker = 'loose-arrow-' + encodeURIComponent(link.id); const active = link.id === selectedId;
 				const heads = (['start', 'end'] as const).flatMap(end => { const head = lineHead(link, end); return head ? [{ end, head }] : []; });
 				const colour = link.stroke ?? 'var(--text)'; const font = link.labelFontSize ?? 11;
@@ -183,7 +188,11 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		})}
 		{preview && selected && <span className="connection-drop-feedback" role="status" style={{ transform: `translate(${anchor(selected, preview.side)?.x ?? 0}px,${anchor(selected, preview.side)?.y ?? 0}px) scale(${1 / zoom})` }} data-valid={preview.valid}>{preview.label}</span>}
 		{selected && source && target && !sliding && <div ref={toolbar} className="selection-anchor connection-overlay-tools" style={{ transform: `translate(${world.x}px,${world.y}px) scale(${1 / zoom})`, width: toolWidth, '--selection-max-width': toolWidth + 'px' } as React.CSSProperties}>
-			<ConnectionTools connection={selected} dispatch={dispatch} onDuplicate={onDuplicate} onClose={onClose}>
+			<ConnectionTools connection={selected} dispatch={dispatch} onInsert={shape => {
+				const id = crypto.randomUUID(); const size = shapeSize(shape);
+				dispatch({ type: 'canvas', command: { kind: 'insertOnLine', connectionId: selected.id, newConnectionId: crypto.randomUUID(), item: { id, kind: 'shape', shape, text: '', ...newShapeColours(shape, storedShapeLook()), ...size, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, members: [] } } });
+				onClose();
+			}} onDuplicate={onDuplicate} onClose={onClose}>
 				{!selected.id.includes('->') && <div className="endpoint-field-list">
 					{(['source', 'target'] as const).map(side => <EndpointField key={side} architecture={architecture} connection={selected} side={side} point={side === 'source' ? source : target} onChange={endpoint => update(side, endpoint)}/>)}
 				</div>}

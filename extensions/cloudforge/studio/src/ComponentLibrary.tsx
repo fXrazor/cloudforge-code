@@ -6,7 +6,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Component as ComponentIcon, Pencil, Search, Trash2, X } from 'lucide-react';
 import { componentBounds, componentBoxes, type Component } from './components.ts';
 import { frameScopeIcon } from './frameScope.ts';
-import { isLibraryIconPath } from './iconLibrary.ts';
+import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import { mindBranches, withoutHiddenNodes } from './mindMap.ts';
@@ -23,8 +23,8 @@ const Thumbnail = memo(function Thumbnail({ component }: { component: Component 
 			: <image key={resource.id} {...position(boxes.get(resource.id)!)} href={'./assets/' + resourceGraphic(resource).icon}/>)}
 		{mindBranches(part.items, item => boxes.get(item.id)).map(branch => <path key={'branch-' + branch.id} d={branch.path} fill="none" stroke={branch.colour ?? 'var(--muted)'} strokeWidth={branch.width}/>)}
 		{part.items.filter(item => item.kind !== 'frame').map(item => {
-			const box = boxes.get(item.id)!; const icon = item.kind === 'icon' && isLibraryIconPath(item.icon) ? item.icon : frameScopeIcon(item);
-			if (icon) { return <image key={item.id} {...position(box)} href={'./assets/' + icon}/>; }
+			const box = boxes.get(item.id)!; const icon = drawingIcon(item) ?? frameScopeIcon(item);
+			if (icon) { return <image key={item.id} {...position(box)} href={iconUrl(icon)}/>; }
 			const path = item.kind === 'ink' ? item.path : item.kind === 'shape' ? shapeDefinition(item.shape).path : 'M0 0H100V100H0Z';
 			return <svg key={item.id} {...position(box)} viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><path d={path} vectorEffect="non-scaling-stroke" fill={item.kind === 'ink' ? 'none' : item.fill ?? (item.kind === 'note' ? '#fff0b5' : 'none')} stroke={item.kind === 'text' ? 'none' : item.strokeColor ?? 'currentColor'}/></svg>;
 		})}

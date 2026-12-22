@@ -9,7 +9,8 @@ import { NoteTagChips } from './NoteTags.tsx';
 import { ContainerStyleSwitch } from './ContainerStyleSwitch.tsx';
 import { DrawingText } from './DrawingText.tsx';
 import { frameScopeIcon } from './frameScope.ts';
-import { isLibraryIconPath } from './iconLibrary.ts';
+import { drawingIcon, iconUrl } from './ownShapes.ts';
+import { SwimlaneLayer } from './SwimlaneLayer.tsx';
 import { memo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
 import { mindBorder, mindCorner, mindNodeSize } from './mindMap.ts';
@@ -137,11 +138,12 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.slide ? ' is-slide' : '') + (item.mind ? ' is-mind mind-' + (item.mind.shape ?? 'none') : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}), ...mindStyle }}>
    {item.kind === 'frame' && <ContainerBorderHit />}
+   {item.lanes && item.containerStyle !== 'icon' && <SwimlaneLayer item={item} selected={!!selected} editable={data.mode === 'visual' && !item.canvasLocked} dispatch={dispatch}/>}
    {data.slide !== undefined && <span className="slide-number" title={'Slide ' + data.slide + ' in the PowerPoint export. Slides run left to right, then down.'}>{data.slide}</span>}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}
    {scopeIcon && <img className="frame-scope-icon" src={'./assets/' + scopeIcon} alt="" title="Subscription" draggable={false}/>}
 			{item.kind === 'shape' && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} style={{ fill: item.fill ?? shapeDefaults(item.shape, 'var(--text)').fill, stroke: item.strokeColor ?? shapeDefaults(item.shape, 'var(--text)').stroke }} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
-{item.kind === 'icon' && isLibraryIconPath(item.icon) && <img className="board-icon-graphic" src={'./assets/' + item.icon} alt="" draggable={false}/>}
+{drawingIcon(item) && <img className="board-icon-graphic" src={iconUrl(drawingIcon(item)!)} alt="" draggable={false}/>}
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? 'var(--text)'} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} onDraft={item.mind ? setDraft : undefined} keepEmpty={!!data.mind?.below || data.mind?.centre} onAdd={item.mind && data.onMindAdd ? as => data.onMindAdd!(item.id, as) : undefined} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
    {data.mode === 'visual' && !!data.mind?.below && !data.mind.centre && !item.canvasLocked && <button type="button" className={'mind-fold nodrag nopan is-' + data.mind.side} data-folded={item.mind?.collapsed || undefined} aria-expanded={!item.mind?.collapsed}

@@ -13,6 +13,7 @@ import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
 import { settleMindMaps, type MindNode } from './mindMap.ts';
+import type { Swimlanes } from './swimlanes.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
@@ -154,6 +155,8 @@ export interface DesignConnection {
 	/** Which head an end has while its arrow is on; absent = a filled arrow. */
 	startHead?: ArrowHeadId;
 	endHead?: ArrowHeadId;
+	/** Hop over the lines it crosses; straight and elbow lines only. */
+	jumps?: boolean;
 }
 
 export interface BoardItem {
@@ -189,6 +192,8 @@ export interface BoardItem {
 	width: number;
 	height: number;
 	members: string[];
+	/** Frames only: split into titled lanes. */
+	lanes?: Swimlanes;
 	/** Text drawings only: a node of a mind map. */
 	mind?: MindNode;
 	/** Frames only: a 16:9 presentation slide, exported to PowerPoint in reading order. */
@@ -450,6 +455,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 						else { delete updated.waypoint; }
 					}
 					for (const key of ['points', 'startHead', 'endHead', 'stroke'] as const) { if (updated[key] === undefined) { delete updated[key]; } }
+					if (!updated.jumps) { delete updated.jumps; }
 					return updated;
 				}),
 			};

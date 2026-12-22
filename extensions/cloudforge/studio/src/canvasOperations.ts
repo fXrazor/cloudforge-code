@@ -2,6 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { editLanes, type LaneEdit } from './swimlanes.ts';
+import { connectionPath } from './connectionGeometry.ts';
 import { applyMindCommand, MindIndex, spreadMindStyle, type MindCommand, type MindNode } from './mindMap.ts';
 import type { VariableDefinition } from './variables.ts';
 import { slideBox } from './slideFrames.ts';
@@ -12,7 +14,7 @@ import { bindingKey, bindingTarget } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, containedDescendants } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type EndpointPort } from './connectionEndpoints.ts';
-import { connectionAnchor } from './designConnections.ts';
+import { connectionAnchor, connectionEnds } from './designConnections.ts';
 import { projectResize, resizeAnchors, resizeLimits, type ResizeAnchor, type ResizeBox } from './resizeGeometry.ts';
 export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } from './resizeGeometry.ts';
 
@@ -47,6 +49,10 @@ export type CanvasCommand =
 	| { kind: 'containerStyle'; ids?: string[]; icon: boolean }
 	/** Precision eraser: each rubbed stroke becomes the pieces that are left of it (1 undo step). */
 	| { kind: 'cutInk'; pieces: Record<string, BoardItem[]> }
+	/** Add, remove, move, resize or rename a lane; what lies in the lanes moves with them. */
+	| { kind: 'lanes'; id: string; edit: LaneEdit }
+	/** Put a new shape in the middle of a line, which becomes two lines. */
+	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
 	/** Mind-map edits; the map lays itself out again afterwards. */
 	| { kind: 'mind'; edit: MindCommand }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
@@ -179,7 +185,7 @@ function onSlide(architecture: Architecture, frame: BoardItem, mode: DesignMode)
 
 export function selectionFragment(architecture: Architecture, ids: string[], connectionIds: string[] = [], mode: DesignMode = 'visual'): Architecture {
 	const selected = new Set(expandGroups(architecture, ids));
-	for (const frame of architecture.items.filter(item => item.kind === 'frame' && selected.has(item.id))) { frame.members.forEach(id => selected.add(id)); }
+	for (const frame of architecture.items.filter(item => item.kind === 'frame' && selected.has(item.id))) { frame.members.forEach(id => selected.add(id)); if (frame.lanes) { onSlide(architecture, frame, mode).forEach(id => selected.add(id)); } }
 	for (const resource of architecture.resources.filter(item=>selected.has(item.id))) { visualDescendants(architecture,resource.id).forEach(item=>selected.add(item.id)); }
 	const mind = new MindIndex(architecture.items); for (const id of [...selected]) { mind.descendants(id).forEach(item => selected.add(item.id)); }
 	const connections = architecture.connections.flatMap(link => {
@@ -208,7 +214,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			for (const frame of architecture.items.filter(item => item.kind === 'frame' && destinations.has(item.id))) {
 				const next = destinations.get(frame.id)!; const before = frame.positions[command.mode];
 				if (command.alone) { continue; }
-				for (const id of frame.slide ? new Set([...frame.members, ...onSlide(architecture, frame, command.mode)]) : frame.members) { const child = byId.get(id); if (child && !child.canvasLocked && !pinnedContainers.has(id)) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
+				for (const id of frame.slide || frame.lanes ? new Set([...frame.members, ...onSlide(architecture, frame, command.mode)]) : frame.members) { const child = byId.get(id); if (child && !child.canvasLocked && !pinnedContainers.has(id)) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
 			}
 			for (const container of architecture.resources.filter(item=>destinations.has(item.id)&&isResourceContainer(item)).sort((a,b)=>visualAncestors(architecture,a).length-visualAncestors(architecture,b).length)) {
 				const next = destinations.get(container.id)!; const before = container.positions[command.mode];
@@ -449,7 +455,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const minX = Math.min(...boxes.map(box => box.x)); const minY = Math.min(...boxes.map(box => box.y));
 			const maxX = Math.max(...boxes.map(box => box.x + box.width)); const maxY = Math.max(...boxes.map(box => box.y + box.height));
 			const tight = { x: Math.round(minX - 36), y: Math.round(minY - 40), width: Math.max(200, Math.round(maxX - minX + 72)), height: Math.max(140, Math.round(maxY - minY + 76)) };
-			const { x, y, width, height } = frame.slide ? slideBox(tight) : tight; const pos = { x, y };
+			const { x, y, width, height } = frame.lanes ? { ...frame.positions[command.mode], width: frame.width, height: frame.height } : frame.slide ? slideBox(tight) : tight; const pos = { x, y };
 			const unchanged = frame.positions[command.mode].x === pos.x && frame.positions[command.mode].y === pos.y && frame.width === width && frame.height === height && frame.members.length === members.length && frame.members.every((id, index) => id === members[index]);
 			if (unchanged) { return architecture; }
 			const memberSet = new Set(members);
@@ -521,6 +527,31 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				items: base.items.flatMap(item => strokes.includes(item) ? command.pieces[item.id] : item.members.length ? [{ ...item, members: joined(item.members) }] : [item]),
 				groups: base.groups?.map(group => ({ ...group, members: joined(group.members) })),
 				layerOrder: base.layerOrder && joined(base.layerOrder) };
+		}
+		case 'lanes': {
+			const frame = architecture.items.find(item => item.id === command.id && item.lanes && !item.canvasLocked); const edit = frame && editLanes(frame, command.edit);
+			if (!frame || !edit) { return architecture; }
+			const at = frame.positions.visual; const moves = new Map(onSlide(architecture, frame, 'visual').flatMap(id => {
+				const element = byId.get(id)!; const size = 'width' in element ? { width: element.width, height: element.height } : isResourceContainer(element) ? resourceDimensions(architecture, element, 'visual') : { width: resourceIconSize(element), height: resourceIconSize(element) };
+				const { x, y } = element.positions.visual; const by = edit.shift({ x: x + size.width / 2 - at.x, y: y + size.height / 2 - at.y });
+				return (by.x || by.y) && !element.canvasLocked ? [[id, { x: x + by.x, y: y + by.y }] as const] : [];
+			}));
+			const next = { ...architecture, items: architecture.items.map(item => item === frame ? edit.item : item) };
+			return moves.size ? applyCanvasCommand(next, { kind: 'move', mode: 'visual', positions: Object.fromEntries(moves), fit: false }) : next;
+		}
+		case 'insertOnLine': {
+			const line = architecture.connections.find(item => item.id === command.connectionId); const ends = line && !line.origin && connectionEnds(architecture, line, 'visual');
+			if (!line || !ends || byId.has(command.item.id) || architecture.connections.some(item => item.id === command.newConnectionId)) { return architecture; }
+			const [, x, y] = connectionPath(line, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides); const dx = ends.target.x - ends.source.x; const dy = ends.target.y - ends.source.y; const across = Math.abs(dx) >= Math.abs(dy);
+			// Leave room for both lines when the ends are close together.
+			const room = Math.max(48, Math.max(Math.abs(dx), Math.abs(dy)) - 64); const scale = Math.min(1, room / (across ? command.item.width : command.item.height));
+			const width = Math.round(command.item.width * scale); const height = Math.round(command.item.height * scale); const position = { x: x - width / 2, y: y - height / 2 };
+			const [into, out] = across ? dx >= 0 ? ['input', 'output'] as const : ['output', 'input'] as const : dy >= 0 ? ['top', 'bottom'] as const : ['bottom', 'top'] as const;
+			const { waypoint: _waypoint, points: _points, ...plain } = line; const { label: _label, startArrow: _start, startHead: _head, ...rest } = plain;
+			return {
+				...architecture, items: [...architecture.items, { ...command.item, width, height, positions: { visual: position, technical: position } }],
+				connections: architecture.connections.flatMap(item => item === line ? [{ ...plain, target: elementEndpoint(command.item.id, into) }, { ...rest, id: command.newConnectionId, source: elementEndpoint(command.item.id, out) }] : [item]),
+			};
 		}
 		case 'mind': {
 			const items = applyMindCommand(architecture.items, command.edit);

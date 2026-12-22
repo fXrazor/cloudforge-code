@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
-import { ArrowRightLeft, CopyPlus, MoreHorizontal, RotateCcw, Trash2, Type, X } from 'lucide-react';
+import { ArrowRightLeft, CopyPlus, MoreHorizontal, RotateCcw, Shapes, Trash2, Type, X } from 'lucide-react';
 import type { Action, DesignConnection } from './model.ts';
+import { shapeDefinition, type ShapeId } from './shapes.ts';
 import { arrowHeads, lineHead, type ArrowHeadId } from './arrowHeads.ts';
 
 /** Miro-style single edit bar for a line: type, colour, style, weight, arrows, label, then less common options behind menus. */
-export function ConnectionTools({ connection, dispatch, onDuplicate, onClose, children }: { connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
+export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, onClose, children }: { /** Put a shape in the middle of the line. */ onInsert?: (shape: ShapeId) => void; connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
 	const update = (patch: Partial<DesignConnection>) => dispatch({ type: 'updateConnection', id: connection.id, patch });
 	const service = !!connection.origin;
 	return <section className="connection-tools line-bar nodrag nopan" role="toolbar" aria-label="Edit design connection" title={service ? 'Source graph connection · ' + connection.origin!.edgeKind + ' · appearance only' : 'Design connection · visual link, no Terraform dependency'}
@@ -20,6 +21,8 @@ export function ConnectionTools({ connection, dispatch, onDuplicate, onClose, ch
 			<label>Text colour<input aria-label="Connection label colour" type="color" value={connection.labelColor ?? '#1d2233'} onChange={event => update({ labelColor: event.target.value })}/></label>
 		</div></details>
 		<span className="line-bar-divider" aria-hidden="true"/>
+		{connection.routing !== 'curve' && !service && <button type="button" className="line-bar-icon" aria-label="Line jumps" aria-pressed={!!connection.jumps} data-tip="Hop over crossing lines" onClick={() => update({ jumps: !connection.jumps })}><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12H6A4 4 0 0 1 14 12H18M10 3V6M10 11V17"/></svg></button>}
+		{!service && onInsert && <LineMenu label="Insert a shape" trigger={<Shapes size={15} aria-hidden="true"/>}><div className="line-bar-panel line-insert-panel">{insertable.map(id => { const shape = shapeDefinition(id); return <button key={id} type="button" aria-label={'Insert ' + shape.label.toLowerCase()} title={shape.label} onClick={() => onInsert(id)}><svg viewBox="-6 -6 112 112" width="22" height="22" aria-hidden="true"><path d={shape.path} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke"/></svg></button>; })}</div></LineMenu>}
 		{!service && <button type="button" className="line-bar-icon" aria-label="Reverse connection direction" data-tip="Reverse direction" onClick={() => dispatch({ type: 'reverseConnection', id: connection.id })}><ArrowRightLeft size={15}/></button>}
 		{(connection.waypoint || connection.points) && <button type="button" className="line-bar-icon" aria-label="Reset connection bend" data-tip="Reset bend" onClick={() => update({ waypoint: undefined, points: undefined })}><RotateCcw size={15}/></button>}
 		{children && <details className="line-bar-menu connection-endpoint-fields"><summary aria-label="Endpoints" data-tip="Endpoints and ports"><MoreHorizontal size={16}/></summary><div className="line-bar-panel">{children}</div></details>}
@@ -28,6 +31,8 @@ export function ConnectionTools({ connection, dispatch, onDuplicate, onClose, ch
 		<button type="button" className="line-bar-icon" aria-label="Close connection tools" data-tip="Close (Esc)" onClick={onClose}><X size={15}/></button>
 	</section>;
 }
+
+const insertable: readonly ShapeId[] = ['rectangle', 'rounded', 'diamond', 'ellipse', 'terminator', 'document', 'database', 'hexagon'];
 
 const paths: { value: NonNullable<DesignConnection['routing']>; label: string; d: string }[] = [
 	{ value: 'straight', label: 'Straight', d: 'M3 15L17 5' },

@@ -1779,3 +1779,34 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .canvas-tools .mind-templates > button:hover { border-color: var(--accent); }
 .canvas-tools .mind-templates svg { width: 100%; height: 100%; }
 .mind-choices { display: flex; gap: 2px; }
+
+/* Swimlanes */
+.swimlanes { position: absolute; inset: 0; pointer-events: none; }
+.swimlane { position: absolute; border: 1px solid var(--lane-line); }
+.swimlane-title { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 6px; height: var(--lane-title); padding: 0 8px; background: color-mix(in srgb, var(--muted) 12%, var(--panel-solid)); font-size: 13px; font-weight: 600; pointer-events: auto; cursor: grab; overflow: hidden; }
+.is-rows > .swimlane > .swimlane-title { inset: 0 auto 0 0; width: var(--lane-title); height: auto; padding: 8px 0; writing-mode: vertical-rl; rotate: 180deg; }
+.swimlane-title > span:first-child { min-width: 0; min-height: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.swimlane-title > input { width: 100%; min-height: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: center; outline: none; }
+.is-rows > .swimlane > .swimlane-title > input { width: auto; height: 100%; writing-mode: inherit; }
+.swimlane-tools { display: flex; gap: 2px; }
+.is-rows .swimlane-tools { flex-direction: row-reverse; }
+.is-rows .swimlane-tools svg { rotate: 180deg; }
+.swimlane-tools > button, .swimlane-add { display: grid; place-items: center; width: 18px; height: 18px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.swimlane-tools > button:hover { background: var(--hover); color: var(--text); }
+.swimlane-edge { position: absolute; pointer-events: auto; background: var(--accent); opacity: 0; transition: opacity .12s ease; }
+.is-rows .swimlane-edge { inset: auto 0 -3px; height: 5px; cursor: ns-resize; }
+.is-columns .swimlane-edge { inset: 0 -3px 0 auto; width: 5px; cursor: ew-resize; }
+.swimlane-edge:hover { opacity: .7; }
+.swimlane-add { position: absolute; width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 50%; background: var(--panel-solid); pointer-events: auto; }
+.swimlane-add:hover { background: var(--accent); color: #fff; }
+.is-rows > .swimlane-add { left: 6px; top: calc(100% + 10px); }
+.is-columns > .swimlane-add { left: calc(100% + 10px); top: 6px; }
+.board-item.frame:has(> .swimlanes) > .frame-label { inset: auto auto calc(100% + 6px) 0; }
+.shape-group > h3:not(:has(button)) { padding: 6px 4px; font-size: 12px; font-weight: 600; }
+.shape-mermaid > summary { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 12px; }
+.shape-mermaid > textarea { width: 100%; margin: 4px 0; padding: 8px; font: 12px/1.45 var(--font-code, monospace); resize: vertical; }
+.shape-problem { color: var(--danger); }
+.line-insert-panel { display: grid; grid-template-columns: repeat(4, 34px); gap: 2px; }
+.line-insert-panel > button { display: grid; place-items: center; width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; }
+.line-insert-panel > button:hover { background: var(--hover); }
+.line-bar-icon[aria-pressed="true"] { background: var(--selection); color: var(--accent); }

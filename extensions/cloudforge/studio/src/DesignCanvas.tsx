@@ -46,6 +46,7 @@ import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
 import { MindMapMenu } from './MindMapMenu.tsx';
 import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, type MindCommand, type MindDrop, type MindTemplate } from './mindMap.ts';
+import { lineCrossings } from './lineJumps.ts';
 import { ShapeMenu } from './ShapeMenu.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
@@ -118,6 +119,7 @@ const canvasShortcuts = [
 	['Fit all / selection / 100%', 'Shift + 1 / 2 / 0'],
 	['Zoom in / out', '+ / −'],
 	['Paste text lines as sticky notes', 'Ctrl / Cmd + V'],
+	['Paste Mermaid or SVG as a drawing', 'Ctrl / Cmd + V'],
 	['Extend selection', 'Ctrl / Cmd + click'],
 	['Select an area / clone', 'Shift / Alt + drag'],
 	['Duplicate and repeat last move', 'Ctrl / Cmd + D'],
@@ -145,7 +147,7 @@ const canvasShortcuts = [
 const canvasFitInsets = { top: 64, right: 28, bottom: 84, left: 84 };
 const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, onCanvasComment, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	canvasComments, onCanvasComment, onPlaceDrawing, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	architecture: Architecture;
 	mode: DesignMode;
@@ -176,6 +178,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	/** AI Studio comment pins (presentation only), and what a click on one does. */
 	canvasComments?: HostCanvasComments | null;
 	onCanvasComment?: (commentId: string) => void;
+	/** Draws pasted or dropped Mermaid or SVG text; false when it is neither. */
+	onPlaceDrawing: (text: string, at: Position) => boolean;
 }) {
 	const dispatch = useCallback((action: Action) => dispatchCanvasAction(mode, editArchitecture, action), [mode, editArchitecture]);
 	const [nodes, setNodes] = useNodesState<CanvasNode>([]);
@@ -397,6 +401,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const isContainer = (id: string) => { const item = byId.get(id); return !!item && isResourceContainer(item); };
 		return designEdgePresentation(architecture, dependencies, { selectedIds, showConnections, allDependencies, selectedDependencyId: selectedDependency?.id, nested, fieldFor, isContainer });
 	}, [architecture, dependencies, selectedIds, showConnections, allDependencies, selectedDependency]);
+	const jumps = useMemo(() => lineCrossings(architecture), [architecture]);
 	const edges = useMemo<DesignEdgeType[]>(() => [...architecture.connections.filter(connection => !needsConnectionOverlay(connection) && connection.id !== selectedConnectionId).map(connection => {
 		const look = edgePresentation.connections.get(connection.id);
 		const arrow = (show: boolean) => show ? { type: MarkerType.ArrowClosed, color: connection.stroke ?? (look?.dependency ? (theme === 'dark' ? '#d3d7e2' : '#4b5468') : theme === 'dark' ? '#f3f1fa' : '#212529'), width: 15, height: 15 } : undefined;
@@ -409,7 +414,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			markerEnd: arrow(connection.endArrow !== false && (!look?.dependency || !!look.flowing)),
 			data: {
 				connection: look?.dependency ? { ...connection, label: look.label, routing: connection.routing ?? 'curve' } : connection,
-				showLabel: showLabels || labelIsAuthored(connection) || !!look?.flowing, dependency: look?.dependency, floating: look?.floating, flowing: look?.flowing,
+				showLabel: showLabels || labelIsAuthored(connection) || !!look?.flowing, dependency: look?.dependency, floating: look?.floating, flowing: look?.flowing, jumps: jumps.get(connection.id),
 			},
 			ariaLabel: (look?.dependency ? 'Terraform dependency: ' : 'Design connection: ') + (connection.label || look?.label || endpointElementId(connection.source) + ' to ' + endpointElementId(connection.target)),
 		};
@@ -418,7 +423,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		if (!look || (dependency.relationship && !showIdentityLinks)) { return []; }
 		const label = (dependency.relationship ? dependency.relationship + ' · ' : '') + dependency.fields.join(', ');
 		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),routing:'curve' as const,...dependencyStyle(architecture,dependency.id),...(dependency.relationship ? {pattern:'dashed' as const}:{}),label,endArrow:!!dependency.relationship},showLabel:!!dependency.relationship||showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:dependency.relationship ? label : 'Inherited dependency: '+label}];
-		})], [architecture, selectedConnectionId, showLabels, showIdentityLinks, dependencies, edgePresentation, selectedDependency, theme]);
+		})], [architecture, selectedConnectionId, showLabels, showIdentityLinks, dependencies, edgePresentation, selectedDependency, theme, jumps]);
 
 	/** One entry per container or frame: does it show its box? */
 	const containerBoxes = [...architecture.resources.filter(isResourceContainer), ...architecture.items.filter(item => item.kind === 'frame')].map(item => item.containerStyle !== 'icon');
@@ -833,6 +838,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				const rectangle = bounds.current?.getBoundingClientRect();
 				if (!text?.trim() || !flow || !rectangle) { return; }
 				const origin = flow.screenToFlowPosition({ x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 });
+				if (onPlaceDrawing(text, origin)) { event.preventDefault(); return; }
 				const node = selectedIds.length === 1 ? architecture.items.find(item => item.id === selectedIds[0] && item.mind) : undefined;
 				if (node) {
 					event.preventDefault(); const lines = outlineFromText(text, () => crypto.randomUUID());
@@ -854,6 +860,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
 			onDrop={event => {
 				event.preventDefault(); if (mode !== 'visual') { return; }
+    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.svg$/i.test(entry.name));
+    if (file && flow) { const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }); void file.text().then(text => onPlaceDrawing(text, point)); return; }
     const template = mindTemplates.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-mind'));
     if (template && flow) { addMindMap(template, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }
     const shape = shapeDefinitions.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-shape'));
