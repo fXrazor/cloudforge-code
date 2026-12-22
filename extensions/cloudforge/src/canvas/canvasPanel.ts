@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import type { AzureExistingResourcesPayload } from './existingCloudResources';
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { SaveReview } from './saveReview';
@@ -189,6 +190,7 @@ export interface CanvasPanelHost {
 	onLoadAwsAvailabilityZones?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsAvailabilityZonesPayload>;
 	onLoadGcpZones?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpZonesPayload>;
 	onLoadAzureResourceGroups?(workspaceId: string, refresh?: boolean): Promise<CanvasAzureResourceGroupsPayload>;
+	onLoadAzureExistingResources?(workspaceId: string, resourceType: string, refresh?: boolean): Promise<AzureExistingResourcesPayload>;
 	onLoadAwsVpcs?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsVpcsPayload>;
 	onLoadGcpNetworks?(workspaceId: string, refresh?: boolean): Promise<CanvasGcpNetworksPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<{ readonly ok: true; readonly report: CanvasDependencyReport } | { readonly ok: false; readonly code: string }>;
@@ -1676,6 +1678,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const payload = await this.host.onLoadAzureResourceGroups(graph.workspaceId, message.refresh);
 				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureResourceGroups', data: payload });
+				}
+				return;
+			}
+			case 'requestAzureExistingResources': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzureExistingResources) {
+					this.post({
+						type: 'azureExistingResources',
+						data: { status: 'failed', detail: l10n.t('Existing Azure resources cannot be listed in this window.'), resourceType: message.resourceType, refreshedAt: new Date().toISOString(), resources: [], truncated: false },
+					});
+					return;
+				}
+				const generation = this.offeringGeneration.azure;
+				const payload = await this.host.onLoadAzureExistingResources(graph.workspaceId, message.resourceType, message.refresh);
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+					this.post({ type: 'azureExistingResources', data: payload });
 				}
 				return;
 			}

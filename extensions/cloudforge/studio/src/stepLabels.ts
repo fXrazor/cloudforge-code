@@ -68,7 +68,6 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'convertItem': return many(before, command.ids, 'Changed type of');
 				case 'spawnConnected': return 'Added a connected item';
 				case 'addItems': return `Added ${command.items.length} items`;
-				case 'layout': return 'Arranged the diagram';
 			}
 		}
 	}

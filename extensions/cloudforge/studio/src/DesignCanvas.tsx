@@ -12,7 +12,7 @@ import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
+import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
@@ -36,7 +36,7 @@ import { AlignmentGuides } from './AlignmentGuides.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
 import { quickAddDefaultProvider, rememberQuickAdd, type QuickAddChoice } from './quickAdd.ts';
 import {
-	Background, BackgroundVariant, ConnectionMode, MarkerType, MiniMap, ReactFlow, SelectionMode,
+	Background, BackgroundVariant, ConnectionMode, getViewportForBounds, MarkerType, MiniMap, ReactFlow, SelectionMode,
 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
@@ -47,7 +47,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -124,7 +124,8 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 /** Fit inside the floating chrome: tool rail (left), View options (top) and zoom controls (bottom). */
-const canvasFitPadding = { top: '64px', right: '28px', bottom: '84px', left: '84px' } as const;
+const canvasFitInsets = { top: 64, right: 28, bottom: 84, left: 84 };
+const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 export const DesignCanvas = memo(function DesignCanvas({
 	canvasComments, onCanvasComment, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, ink, onInkChange: setInk, onSaveSelectionAsTemplate
 }: {
@@ -414,6 +415,32 @@ export const DesignCanvas = memo(function DesignCanvas({
 		requestAnimationFrame(() => bounds.current?.focus({ preventScroll: true }));
 	}
 
+	/** Ctrl+Arrow or a + handle: add a connected copy, open it for typing, and pan just enough to keep both in view. */
+	function spawnConnected(source: BoardItem, direction: ConnectedCopyDirection) {
+		const id = crypto.randomUUID();
+		dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: source.id, id, connectionId: crypto.randomUUID(), direction, mode } });
+		editNew(id, source.kind);
+		onSelectionChange([id]);
+		setShowConnections(true);
+		if (!flow || !bounds.current) { return; }
+		const { clientWidth, clientHeight } = bounds.current;
+		const size = { width: source.width, height: source.height };
+		const pair = resizeBounds([{ ...source.positions[mode], ...size }, { ...connectedCopyPosition(source, direction, mode), ...size }]);
+		if (!pair) { return; }
+		const viewport = flow.getViewport();
+		const minX = canvasFitInsets.left - pair.x * viewport.zoom;
+		const maxX = clientWidth - canvasFitInsets.right - (pair.x + pair.width) * viewport.zoom;
+		const minY = canvasFitInsets.top - pair.y * viewport.zoom;
+		const maxY = clientHeight - canvasFitInsets.bottom - (pair.y + pair.height) * viewport.zoom;
+		if (minX > maxX || minY > maxY) {
+			void flow.setViewport(getViewportForBounds(pair, clientWidth, clientHeight, 0.1, viewport.zoom, canvasFitPadding), { duration: 180 });
+			return;
+		}
+		const x = Math.max(minX, Math.min(maxX, viewport.x));
+		const y = Math.max(minY, Math.min(maxY, viewport.y));
+		if (x !== viewport.x || y !== viewport.y) { void flow.setViewport({ x, y, zoom: viewport.zoom }, { duration: 180 }); }
+	}
+
 	/** A new sticky note or text box opens straight into typing, as in Miro. */
 	function editNew(id: string | undefined, kind: BoardItem['kind']) {
 		if (!id || (kind !== 'note' && kind !== 'text')) { return; }
@@ -622,12 +649,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				const source = architecture.items.find(item => item.id === selectedIds[0] && !item.canvasLocked && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 				if (source) {
 					event.preventDefault(); event.stopPropagation();
-					const id = crypto.randomUUID(); const connectionId = crypto.randomUUID();
-					const direction = key === 'arrowright' ? 'right' : key === 'arrowleft' ? 'left' : key === 'arrowdown' ? 'down' : 'up';
-					dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: source.id, id, connectionId, direction, mode } });
-					editNew(id, source.kind);
-					onSelectionChange([id]);
-					setShowConnections(true);
+					spawnConnected(source, key === 'arrowright' ? 'right' : key === 'arrowleft' ? 'left' : key === 'arrowdown' ? 'down' : 'up');
 					return;
 				}
 			}
@@ -852,11 +874,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
 				{copyHandles && <ConnectedCopyHandles id={selectedIds[0]} onSpawn={direction => {
-					const id = crypto.randomUUID(); const connectionId = crypto.randomUUID();
-					dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: selectedIds[0], id, connectionId, direction, mode } });
-					editNew(id, architecture.items.find(item => item.id === selectedIds[0])?.kind ?? 'shape');
-					onSelectionChange([id]);
-					setShowConnections(true);
+					const source = architecture.items.find(item => item.id === selectedIds[0]);
+					if (source) { spawnConnected(source, direction); }
 				}}/>}
 				{minimap && <MiniMap<CanvasNode> pannable zoomable ariaLabel="Canvas minimap" style={{ width: 176, height: 112 }} nodeComponent={CanvasMinimapNode}
 					nodeClassName={minimapNodeClass} maskColor="color-mix(in srgb, var(--canvas) 45%, transparent)" maskStrokeColor="var(--muted)" />}
@@ -949,7 +968,6 @@ export const DesignCanvas = memo(function DesignCanvas({
 				</select>
 				<button aria-label="Zoom in" title="Zoom in" onClick={() => { autoFit.current = { at: 0 }; void flow?.zoomIn(); }}><Plus /></button>
 				<button aria-label="Fit architecture to view" title="Fit architecture to view" onClick={() => { autoFit.current = { at: 0 }; fitConnectionsAndNodes(); }}><Scan /></button>
-				{mode === 'visual' && architecture.resources.length > 1 && <button aria-label="Arrange diagram" title="Arrange diagram: resources into the subnets and containers they attach to, containers sized to fit, and what each resource uses to its left. Undo puts everything back." onClick={() => { dispatch({ type: 'canvas', command: { kind: 'layout' } }); autoFit.current = { at: 0 }; window.setTimeout(() => void flow?.fitView({ padding: canvasFitPadding, maxZoom: 1, duration: 240 }), 60); }}><LayoutDashboard /></button>}
 			</div>
 		</main>
 		</CanvasActionMenu>

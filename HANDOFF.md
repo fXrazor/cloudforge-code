@@ -103,6 +103,35 @@ Desktop commit 5c04c0885ae updates the built-in extension's aiStudio.ts, aiStudi
 Codex owns integration on codex/guided-studio at E:/CFStage/guided-studio-design from desktop e3127bf00bb. Only HANDOFF.md and [the design and capability map](docs/superpowers/specs/2026-12-18-guided-studio-design.md) changed. No product, protocol, dependency or installer changes. Agent remote HEAD 5c10587588 includes the comment and rule pack merges. Its Studio adapter lacks explicit history search, rewind and fork methods. Local backend HEAD 57859b0 was unchanged.
 
 Browser checks on a standalone simulated Azure example covered setup, brief, refinement, SQL rationale, global routing increasing the service count from four to five and a simulated review receipt. No live model, desktop or service run. Builder review identified context disclosure and submission thresholds, now addressed as proposed safeguards. Next action is user review of the design and capability map before implementation planning.
+
+## Test VM with fewer inputs; use existing Azure resources — 21 December 2026
+
+Follow-up (same day, 15:45):
+- `referenceInference.ts`: provider-form fields that list `refTypes` without `refAttr` defaulted to `.id`, so Studio wrote `resource_group_name = azurerm_resource_group.main.id` and `virtual_network_name = azurerm_virtual_network.main.id` (seen in Dale's project). AzureRM `*_name` string fields now reference `.name`. Test in `existingCloud.test.ts`. Existing projects keep the wrong `.id` until the field is re-picked or edited in main.tf.
+- `styles.css` (end): the inspector ends 8px above the window edge, level with the library pane's footer.
+- Checks: studio `pnpm test` 657/657, tsc clean, preview layout checked (both panes end at y=992).
+
+Follow-up (16:10) — required variables get a value box:
+- Dale: after adding a template, its required inputs had no values, and the variable editor showed no input for Required (switching to Optional was the only way to type; Sensitive flipped it back and the box vanished).
+- `StudioInputs.tsx` `DeployValueField`: under Required, "Value when deploying" reads the auto-loaded .tfvars that assigns the input (terraform.tfvars otherwise) and saves with the existing `studioInput` read/set/clear (backend `inputs.rs` creates the file if missing; host still asks for one confirmation). Sensitive strings without a default get Set/Replace/Forget secret (Windows Credential Manager via `store`). Unsaved changes to name/type/sensitive/default show "Save your changes first".
+- `VariablePanel.tsx`: "N inputs need a value before deploying" list (required, used, not in any auto-loaded .tfvars, not stored, not a project secret) with Set value buttons; cards say "Needs a value".
+- Template add path (`libraryPanel.buildAddPlan`) leaves blank required parameters unset by design; the list above now surfaces them. Next idea (not done): give template name inputs automatic defaults from the prefix so templates work without typing.
+
+Follow-up (17:05) — automatic layout removed (Dale: "remove the layout auto… it's messing things up rather than fixing it"):
+- Removed the canvas "Arrange diagram" button and the `layout` canvas command (+ its step label), the reopen-time repair of template-origin layouts (`serviceAdapter` canRepairSavedLayout), the template-import re-arrange when an authored layout overlapped (`templateLayout.ts`), and `hasLayoutViolations`. A saved canvas or an authored template layout is never moved now.
+- Kept: `arrangeArchitecture` only places resources that have no position yet (first open of code with no saved canvas, resources new since the last refresh). Ask Dale before removing that too: without it new resources would stack at one point.
+- Tests: Arrange test replaced by a locked-resource test; the template-origin repair test now asserts nothing moves; one template test gets an authored child position. studio `pnpm test` 657/657, tsc clean.
+
+Dale (15:03): a test VM stopped on os_disk "Storage account type" (empty, flagged required). It is the disk SKU, not a storage account; it is required unless `os_managed_disk_id` boots from an existing OS disk (pick-one rule, which is why the schema says optional but the form shows a red dot). Dale also wanted existing cloud resources (disks, storage…) selectable through the SDK and referenced from Terraform. Branch `claude/project-thread-b12d8r` (code + backend).
+
+- `studio/src/quickStartDefaults.ts` (+test): quick-start values per type/path (VM: size Standard_B2s, admin user, `os_disk.caching` ReadWrite, `os_disk.storage_account_type` StandardSSD_LRS with the provider's list and a note, Ubuntu 24.04 / Windows Server 2022 image; VMSS, managed disk, NIC ip_configuration, public IP, storage account, AKS pool, service plan, key vault, Log Analytics, ACR, aws_instance, google_compute_instance). Folded in by the provider-rules enhancer and by `liveSchemaAttributes`/`liveSchemaBlocks` (`default` seeds new resources/blocks, `options` makes a dropdown, `riskGuidance` shows the note). `App.addCatalogueResource` seeds top-level ones. Empty fields with a value show "Suggested for a test deployment. Use X"; a block with 2+ shows "Use suggested values".
+- Existing resources: backend `listAzureExistingResources` (`az resource list --resource-type`, 14 allow-listed ARM types, 200 cap, read-only) → `src/canvas/existingCloudResources.ts` (shared allow-list + payload parser) → `requestAzureExistingResources` / `azureExistingResources` messages → `ExistingCloudResourcePicker.tsx` under any azurerm field whose reference type is listed (`existingCloud.ts`). Choosing one adds `data "<type>" { name, resource_group_name }` once (reused if already there) and binds the field to `data.<type>.<label>.id` (or `.name`). Attached disks / other regions are listed but marked restricted.
+- `os_managed_disk_id`: azurerm 4.x/5.x CAN boot a Linux/Windows VM from an existing OS disk. Choosing one clears admin user/password, source image, admin_ssh_key, `os_disk.storage_account_type`/name/size (`existingOsDiskPatch`). Existing data disks still go through `azurerm_virtual_machine_data_disk_attachment`.
+- `referenceInference.ts`: `os_managed_disk_id` → azurerm_managed_disk, `source_image_id` → azurerm_image. `formBuildTerraform.ts`: the fill pass skips a pick-one member that clashes with a value the form starts with.
+- Checks (cloud): studio tsc clean, 656/656; extension `node --test test/*.test.ts` 499 pass; extension esbuild bundle ok; backend new parser/allow-list test passes standalone (crate is Windows-only, `cargo test` not run here). Not run: Windows app, live `az` listing.
+- Needs a backend build with this commit for the picker to list anything (older service answers "method not found" → the picker shows a failure line).
+- Checklist: project files `test-vm-quick-start/TEST-CHECKLIST.md`.
+
 ## Status checkpoint: everything merged — 21 December 2026, 13:00
 
 Dale (12:43): "merge all work and hand off and build installer". All open work is now on `main`:
@@ -4653,3 +4682,23 @@ Branch codex/app-audit-dec10 in the canvas-code-sync worktree, based on Desktop 
 - Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 540/540; server render of a hydrated-style NSG reference field confirmed head/summary/actions order, both code actions inside the actions row, and the builder hidden by default.
 - Type/target sizes follow the existing form scale (12px form text, 28–30px controls/buttons); the height saving comes from co-locating rows and the card grid, not smaller text. The raw-expression chip wraps in full rather than truncating.
 - Remaining gap: packaged-build visual check at narrow inspector widths.
+
+### 21 Dec 19:30 — Recovered local work (claude/project-thread-uucbc7) reviewed
+
+The Remote Control sweep committed old local worktree edits (cf-studio-next, murex, 1682, snipefish, cf-issues, cf-recovery) to `claude/project-thread-uucbc7`. Reviewed against main:
+
+- Brought onto this branch (19627fba): `rekeyArchitecture` now rekeys `meta.dependsOn` + test; Technical Graph scope-lane styling (tinted lane, uppercase type label).
+- Left out on purpose: `VmSkuPicker.tsx` + `scripts/verify-vm-sku.ts` (replaced by LiveOfferingPicker in #96); `templates/index.ts` `applyNewArchitectureFiles(target, …)` (breaks the extension host, which still passes sourceRevision); a second `invalidateOfferings` case in App.tsx (main already handles it); `unifiedDiagnostics.ts` (does not compile, nothing imports it); extension.ts running validate + a validation run on every side-panel load (slow, nothing reads the counts); `connectedCopyPosition` refactor (no behaviour change).
+- Orphan tests left out: `describeInputConflicts` (sidePanel.test.ts) and list-entry format checks (templateLibraryUi.test.ts) have no source on any branch; their source may be in the patches at `E:\CFStage\recovered`.
+
+### 21 Dec 20:45 — Recovered patches merged where they still fit
+
+Went through every patch in `recovered-patches/` (branch claude/project-thread-uucbc7, copies in `E:\CFStage\recovered`) hunk by hunk against this branch.
+
+- Merged: template wizard checks every entry of a list input (regions, naming prefixes, address ranges), from cf-issues.patch, with its test; Ctrl+Arrow / + handle connected copies now pan the canvas just enough to keep the source and the new copy in view (`spawnConnected` in DesignCanvas, `connectedCopyPosition` in canvasOperations), from cf-studio-next.patch.
+- Already on main in a newer form: snipefish (input conflict labels now come from `conflictDetails`, alias providers, per-architecture var file), 1682 (offering caches already drop stale loads via TimedCache generation; VM SKU picker replaced by LiveOfferingPicker), d3f9 (coordinator Deployment Centre), canvas-code-sync, cf-recovery, yellowtail rename stash.
+- Left out on purpose: murex (8 Dec): unified diagnostics replaced by the diagnostic-counts work, its selection bar replaced by the #97 line bar, and its inspector badges/inline help/field filter predate the tiered form and the compact layout Dale asked for. cf-issues template-target check: main already checks workspace and architecture before writing.
+
+### 22 Dec 08:45 — A removed resource came back without its references
+
+Dale removed a VM, brought it back, and `network_interface_ids` was gone. Cause: `hydrateResourceValues` read a reference or `var.x` from the files into `resourceRefs`/`fieldBindings` but left no entry in `settings`, and the generator only writes fields that have one. Saved files kept the line, but a block rebuilt from the canvas (undo of a saved delete, a jump in Steps this session) was written without it. Bound fields now keep a blank entry, as `bindResourceRef` already did. Test: `boundFieldRestore.test.ts`. Restore Center restores whole files and was not the failing path in the reproduction. Not yet tried in the Windows app.

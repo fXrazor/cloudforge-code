@@ -12,6 +12,7 @@ import { providerRuleData } from './providerRules.data.ts';
 import { bindingKey } from './fieldBindings.ts';
 import { extraFieldValue } from './additionalTerraform.ts';
 import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { applyQuickStart } from './quickStartDefaults.ts';
 
 /** Members are argument or block paths from the resource root, without list indexes (e.g. `site_config.application_stack`). */
 /** `together`: the provider's RequiredWith ("all of … must be specified"): once one member is set, all must be. A one-member group is simply required. */
@@ -195,7 +196,7 @@ const requiredByRule = (type: string, attributes: AttrDef[]): AttrDef[] => {
 	const names = new Set(oneOfRules(type).filter(rule => rule.members.length === 1 && !rule.together && !rule.members[0].includes('.')).map(rule => rule.members[0]));
 	return names.size ? attributes.map(attribute => names.has(attribute.name) && !attribute.required && !attribute.readOnly ? { ...attribute, required: true } : attribute) : attributes;
 };
-setAttributeEnhancer((type, attributes) => { const rules = valueRules(type); return requiredByRule(type, conventions(type, Object.keys(rules).length ? enhance(attributes, rules, '') : attributes)); });
+setAttributeEnhancer((type, attributes) => { const rules = valueRules(type); return applyQuickStart(type, requiredByRule(type, conventions(type, Object.keys(rules).length ? enhance(attributes, rules, '') : attributes))); });
 
 const looksLikeExpression = (value: string) => /^(var|local|data|module)\.|^[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_]|\$\{/.test(value.trim());
 

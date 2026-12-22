@@ -12,6 +12,7 @@
  * preview (`pnpm dev`), `acquireVsCodeApi` is absent and Studio stays in in-memory sample mode.
  */
 
+import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
 import type { ResourceDraft } from './resourceDraft.ts';
 import type { HostFormSchema } from './liveSchema.ts';
 
@@ -944,6 +945,7 @@ export type HostInboundMessage =
 	| { readonly type: 'awsAvailabilityZones'; readonly data: HostAwsAvailabilityZonesPayload }
 	| { readonly type: 'gcpZones'; readonly data: HostGcpZonesPayload }
 	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
+	| { readonly type: 'azureExistingResources'; readonly data: AzureExistingResourcesPayload }
 	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
@@ -1081,6 +1083,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureResourceGroups'; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureExistingResources'; readonly resourceType: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }

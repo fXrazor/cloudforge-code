@@ -7,6 +7,8 @@ import type { AttrDef } from './cloudlab-core/catalog/index.ts';
 /** Provider names that differ from the argument stem (`public_ip_address_id` points at `azurerm_public_ip`). */
 const aliases: Record<string, string> = {
 	azurerm_public_ip_address: 'azurerm_public_ip',
+	azurerm_os_managed_disk: 'azurerm_managed_disk',
+	azurerm_source_image: 'azurerm_image',
 	aws_vpc_security_group: 'aws_security_group',
 };
 /**
@@ -39,7 +41,14 @@ const ignored = new Set(['tenant', 'subscription', 'client', 'object', 'principa
  * type from the name. The Reference control for an inferred type only appears once a matching resource is on the board.
  */
 export function withInferredReferenceTypes(resourceType: string, definition: AttrDef | undefined): AttrDef | undefined {
-	if (!definition || definition.refTypes?.length || definition.sensitive) { return definition; }
+	if (!definition || definition.sensitive) { return definition; }
+	if (definition.refTypes?.length) {
+		// Provider forms list the target type without the attribute. An AzureRM `*_name` argument
+		// (`resource_group_name`, `virtual_network_name`) takes the target's name, never its id.
+		return !definition.refAttr && definition.type === 'string' && resourceType.startsWith('azurerm_') && /_name$/.test(definition.name)
+			? { ...definition, refAttr: 'name' }
+			: definition;
+	}
 	const listed = known[resourceType]?.[definition.name];
 	if (listed && definition.type === 'string') { return { ...definition, refTypes: [listed[0]], refAttr: listed[1], refInferred: true }; }
 	const prefix = resourceType.slice(0, resourceType.indexOf('_'));

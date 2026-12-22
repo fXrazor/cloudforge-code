@@ -130,3 +130,75 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 		</fieldset>
 	</details>;
 }
+
+/**
+ * The value Terraform uses when deploying a required input, typed straight into the variable editor.
+ * Public values go to the auto-loaded variable file that already assigns the input (terraform.tfvars
+ * otherwise); a sensitive string is kept in Windows Credential Manager, never in a file.
+ */
+export function DeployValueField({ variable, ephemeral }: { variable: VariableDefinition; ephemeral?: boolean }) {
+	const context = useContext(InputContext);
+	const name = variable.name;
+	const files = context?.inventory.files ?? [];
+	const file = files.find(item => item.autoLoaded && !item.file.endsWith('.json') && item.names.includes(name))?.file ?? 'terraform.tfvars';
+	const revision = files.find(item => item.file === file)?.revision ?? 'missing';
+	const stored = !!context?.inventory.stored?.includes(name);
+	const protectedInput = variable.sensitive || ephemeral || stored || isSensitiveProperty(name);
+	const [read, setRead] = useState<InputReply>();
+	const [text, setText] = useState('');
+	const [status, setStatus] = useState('');
+	const [busy, setBusy] = useState(false);
+	const request = context?.request;
+	useEffect(() => {
+		if (!request || !name || protectedInput) { return; }
+		let current = true;
+		void request({ action: 'read', file, name }).then(reply => {
+			if (!current) { return; }
+			if (reply.error) { setStatus(reply.error); return; }
+			setRead(reply);
+			setText(!reply.assigned ? '' : typeof reply.value === 'string' ? reply.value : JSON.stringify(reply.value));
+		});
+		return () => { current = false; };
+	}, [request, name, file, revision, protectedInput]);
+	if (!context) { return <p className="configurator-help">Open the architecture in CloudForge to set the value Terraform uses when deploying.</p>; }
+	if (context.inventory.projectBindings?.includes(name) && !stored) { return <p className="configurator-help">Set in Project Secrets.</p>; }
+	async function run(action: 'set' | 'clear' | 'store' | 'forget', value?: VariableValue) {
+		setBusy(true);
+		const reply = await request!({ action, name, file: action === 'store' || action === 'forget' ? undefined : file, revision: read?.revision, value });
+		setBusy(false);
+		if (reply.error) { setStatus(reply.error); return; }
+		if (reply.revision) { setRead(reply); }
+		setStatus(action === 'set' ? 'Saved to ' + file + '.' : action === 'clear' ? 'Removed from ' + file + '.' : action === 'store' ? 'Secret stored for this architecture.' : 'Secret forgotten.');
+		context!.refresh();
+	}
+	if (protectedInput) {
+		const canStore = !ephemeral && variable.sensitive && variable.type === 'string' && variable.defaultValue === undefined;
+		return <div className="deploy-value">
+			<p className="configurator-help">{stored ? 'A secret is stored for this input. ' : ''}Secrets are never written to files. {canStore ? 'Set one here and CloudForge passes it to Terraform when you deploy.' : ephemeral ? 'Enter it when you deploy, or set TF_VAR_' + name + '.' : 'Enter it when you deploy, or set TF_VAR_' + name + '.'}</p>
+			{canStore && <div className="deploy-value-actions"><button type="button" disabled={busy} onClick={() => run('store')}>{stored ? 'Replace secret' : 'Set secret'}</button>{stored && <button type="button" disabled={busy} onClick={() => run('forget')}>Forget secret</button>}</div>}
+			<span role="status" className="configurator-help">{busy ? 'Working…' : status}</span>
+		</div>;
+	}
+	if (variable.type === 'object' || variable.type === 'any') {
+		return <p className="configurator-help">Set complex values in {file} in code.</p>;
+	}
+	const save = () => {
+		try {
+			if (/PRIVATE KEY|-----BEGIN/i.test(text)) { throw new Error('Private keys cannot be used here.'); }
+			const value = parseVariableInput(text, variable.type);
+			if (value === null) { throw new Error('Enter a value, or choose Remove.'); }
+			void run('set', value);
+		} catch (error) { setStatus((error as Error).message); }
+	};
+	return <div className="deploy-value">
+		<label className="sr-only" htmlFor={'deploy-value-' + name}>Value for {name}</label>
+		{variable.type === 'bool'
+			? <select id={'deploy-value-' + name} value={text} disabled={!read || busy} onChange={event => setText(event.target.value)}><option value="">Choose a value…</option><option value="true">True</option><option value="false">False</option></select>
+			: <input id={'deploy-value-' + name} value={text} disabled={!read || busy} spellCheck={false} placeholder={read ? 'Value used when deploying' : 'Loading…'} onChange={event => { setText(event.target.value); setStatus(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }} />}
+		<div className="deploy-value-actions">
+			<button type="button" className="primary-button" disabled={!read || busy || !text.trim()} onClick={save}>Save to {file}</button>
+			{read?.assigned && <button type="button" disabled={busy} onClick={() => run('clear')}>Remove</button>}
+		</div>
+		<span role="status" className="configurator-help">{busy ? 'Working…' : status || (read ? (read.assigned ? 'Set in ' + file + '. Terraform loads it automatically.' : 'Not set yet. Terraform loads ' + file + ' automatically.') : '')}</span>
+	</div>;
+}

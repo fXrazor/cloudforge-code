@@ -238,16 +238,16 @@ export function validateParameter(field: ParameterField, text: string): string |
 			return value === 'true' || value === 'false' ? undefined : field.title + ' must be true or false.';
 		case 'map':
 			return mapEntries(value) ? undefined : 'Write one key=value pair per line.';
-		case 'list':
-			return field.format === 'cidr' && !listItems(value).every(validCidr) ? 'Each address range must look like 10.0.0.0/16.' : undefined;
 	}
-	if (field.format === 'cidr' && !validCidr(value)) {
-		return 'Use an address range like 10.0.0.0/16.';
+	// A list checks every entry with the same rule as a single value.
+	const items = field.kind === 'list' ? listItems(value) : [value];
+	if (field.format === 'cidr' && !items.every(validCidr)) {
+		return field.kind === 'list' ? 'Each address range must look like 10.0.0.0/16.' : 'Use an address range like 10.0.0.0/16.';
 	}
-	if (field.format === 'naming-prefix' && !/^[a-z][a-z0-9-]{0,23}$/.test(value)) {
+	if (field.format === 'naming-prefix' && !items.every(item => /^[a-z][a-z0-9-]{0,23}$/.test(item))) {
 		return 'Use up to 24 lowercase letters, digits and hyphens, starting with a letter.';
 	}
-	if (field.format === 'region' && !/^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){1,40}$/.test(value)) {
+	if (field.format === 'region' && !items.every(item => /^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){1,40}$/.test(item))) {
 		return 'Use a region name such as uksouth, eu-west-2 or europe-west2.';
 	}
 	return undefined;

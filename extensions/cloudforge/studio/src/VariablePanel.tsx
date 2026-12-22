@@ -103,6 +103,9 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 	const [error, setError] = useState('');
 	const filtered = variables.filter(variable => (variable.name + ' ' + variable.description).toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'sensitive' && variable.sensitive || filter === 'required' && variable.defaultValue === undefined && !inputs?.inventory.stored?.includes(variable.name) && !inputs?.inventory.projectBindings?.includes(variable.name) && !inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name)) || filter === 'referenced' && uses.has(variable.name))).sort((a,b) => { const order = sort.startsWith('name') ? a.name.localeCompare(b.name) : (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''); return (sort.endsWith('desc') ? -order : order) || a.name.localeCompare(b.name); });
 	const missing = [...uses.keys()].filter(name => !variables.some(variable => variable.name === name));
+	const hasValue = (variable: VariableDefinition) => variable.defaultValue !== undefined || !!inputs?.inventory.stored?.includes(variable.name) || !!inputs?.inventory.projectBindings?.includes(variable.name) || !!inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name));
+	// Inputs a deploy would stop and ask for: required, used, and set nowhere Terraform loads by itself.
+	const needsValue = inputs?.inventory.files ? variables.filter(variable => !hasValue(variable) && uses.has(variable.name)) : [];
 	const sourceOnly = (variable: VariableDefinition) => {
 		const entry = provenanceByName.get(variable.name);
 		return entry?.file && (entry.duplicate || entry.sensitive || entry.ephemeral || (entry.typeLabel !== variable.type && entry.typeLabel !== 'any') || entry.defaultStatus === 'expression-default' || !/^[A-Za-z0-9._-]+\.tf$/i.test(entry.file)) ? entry.file : undefined;
@@ -142,7 +145,7 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 		}} />; }
 	if (editing) {
 		const useIds = uses.get(variables.find(variable => variable.id === editing.id)?.name ?? editing.name);
-		return <VariableConfigurator fileName={provenanceByName.get(editing.name)?.file ?? 'variables.tf'} variable={editing} variables={variables} isNew={!variables.some(variable => variable.id === editing.id)} usedBy={architecture.resources.filter(resource => useIds?.has(resource.id)).map(resource => ({ id: resource.id, label: resource.label || resource.name }))}
+		return <VariableConfigurator fileName={provenanceByName.get(editing.name)?.file ?? 'variables.tf'} variable={editing} saved={variables.find(variable => variable.id === editing.id)} variables={variables} isNew={!variables.some(variable => variable.id === editing.id)} usedBy={architecture.resources.filter(resource => useIds?.has(resource.id)).map(resource => ({ id: resource.id, label: resource.label || resource.name }))}
 		defaultSet={defaultSet} valueSet={valueSet} defaultText={defaultText} valueText={valueText} error={error}
 		onChange={value=>{setEditing(value);setError('');}} onDefaultSet={value=>{setDefaultSet(value);setError('');}} onValueSet={value=>{setValueSet(value);setError('');}}
 		onDefaultText={value=>{setDefaultText(value);setError('');}} onValueText={value=>{setValueText(value);setError('');}} onSave={save} onCancel={()=>setEditing(undefined)} onDelete={()=>{if(!uses.has(variables.find(variable=>variable.id===editing.id)?.name??editing.name)){dispatch({type:'deleteVariable',id:editing.id});setEditing(undefined);}}}/>;
@@ -193,6 +196,10 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 			const unknown = file.names.filter(name => !variables.some(item => item.name === name));
 			return unknown.length ? <p key={file.file} className="field-help">{file.file} · undeclared inputs {unknown.join(', ')}</p> : null;
 		})}
+		{needsValue.length > 0 && <div className="variable-discovery variable-needs-value" role="group" aria-label="Inputs that need a value">
+			<p><strong>{needsValue.length} input{needsValue.length === 1 ? ' needs' : 's need'} a value before deploying.</strong> Open one to type its value; it is saved to terraform.tfvars, or kept as a secret.</p>
+			<ul>{needsValue.map(variable => <li key={variable.id}><code title={'var.' + variable.name}>{variable.name}</code><button onClick={() => edit(variable)}>Set value</button></li>)}</ul>
+		</div>}
 		{missing.length > 0 && <div className="variable-discovery" role="group" aria-label="Undeclared inputs">
 			<p><strong>{[...new Set(missing)].length} input{[...new Set(missing)].length === 1 ? '' : 's'} used but not declared.</strong> Declare each one to choose its type.</p>
 			<ul>{[...new Set(missing)].map(name => <li key={name}><code title={'var.' + name}>{name}</code><button onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button></li>)}</ul>
@@ -204,7 +211,7 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 			const originLabel = meta?.origin === 'source-declared' && meta.file ? meta.file + (provenance?.freshness === 'provisional-buffer' ? ' · unsaved' : '') : meta ? 'Studio draft' : 'Architecture';
 			const secret = variable.sensitive || meta?.ephemeral;
 			const useCount = uses.get(variable.name)?.size ?? 0;
-			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : 'Sensitive') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? 'Required, no default' : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
+			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : 'Sensitive') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
 			return <article className={'variable-card' + (meta?.duplicate ? ' is-duplicate' : '')} key={variable.id}>
 				<div className="variable-row">
 					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={() => edit(variable)}>

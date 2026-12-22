@@ -247,6 +247,9 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .schema-field-error::before { content: 'Review: '; font-weight: 600; }
 /* Issue marker: a dot after the label of a field (or block heading) that has an open check issue. */
 .field-issue-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; vertical-align: middle; background: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent); }
+.field-issue-marker { display: inline-flex; align-items: center; }
+.field-issue-marker .field-help-trigger { padding: 4px; margin: -4px 0; cursor: pointer; }
+.field-issue-marker .field-help-trigger .field-issue-dot { margin-left: 2px; }
 .field-issue-dot.is-warning { background: var(--warning); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 22%, transparent); }
 .schema-field.is-issue-target, .nested-block.is-issue-target, .required-block-notice.is-issue-target { outline: 2px solid var(--danger); outline-offset: 3px; border-radius: 4px; animation: field-issue-flash 2.4s ease-out forwards; }
 @keyframes field-issue-flash { 0%, 70% { outline-color: var(--danger); } 100% { outline-color: transparent; } }
@@ -1607,3 +1610,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .strip-size { width: 60px; }
 .board-item-inspector > h2 { margin: 0 0 14px; font-size: 14px; }
 .board-item-inspector .element-appearance-grid { margin-top: 4px; }
+/* The inspector ends on the same line as the library pane's footer (8px above the window edge). */
+.studio .inspector { margin-bottom: 8px; border-bottom: 1px solid var(--border); border-bottom-left-radius: 10px; }
+/* Variable editor: the value a required input gets when deploying. */
+.deploy-value { display: grid; gap: 6px; }
+.deploy-value-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.variable-needs-value { border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border)); }

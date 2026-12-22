@@ -8,6 +8,7 @@ import { validationCondition, validationFailure, validationKinds, validationKind
 import { variableError, variableTypes, type VariableDefinition } from './variables.ts';
 import { variableInputIssue, variableInputTypes } from './variableInputs.ts';
 import { VariableCollectionInput } from './VariableCollectionInput.tsx';
+import { DeployValueField } from './StudioInputs.tsx';
 
 function ValueControl({id,label,text,type,sensitive,onChange,issue,helpId,onBlur}:{
 	id:string;label:string;text:string;type:VariableDefinition['type'];sensitive:boolean;onChange:(value:string)=>void;issue?:string;helpId:string;onBlur:()=>void;
@@ -21,8 +22,8 @@ function ValueControl({id,label,text,type,sensitive,onChange,issue,helpId,onBlur
 }
 
 /** Presentation only. VariablePanel retains the draft across code/context view changes. */
-export function VariableConfigurator({fileName,variable,variables,isNew,usedBy,onChange,defaultSet,valueSet,defaultText,valueText,onDefaultSet,onValueSet,onDefaultText,onValueText,error,onSave,onCancel,onDelete}:{
-	fileName:string;variable:VariableDefinition;variables:VariableDefinition[];isNew:boolean;usedBy: readonly { id: string; label: string }[];onChange:(variable:VariableDefinition)=>void;
+export function VariableConfigurator({fileName,variable,saved,variables,isNew,usedBy,onChange,defaultSet,valueSet,defaultText,valueText,onDefaultSet,onValueSet,onDefaultText,onValueText,error,onSave,onCancel,onDelete}:{
+	fileName:string;variable:VariableDefinition;saved?:VariableDefinition;variables:VariableDefinition[];isNew:boolean;usedBy: readonly { id: string; label: string }[];onChange:(variable:VariableDefinition)=>void;
 	defaultSet:boolean;valueSet:boolean;defaultText:string;valueText:string;onDefaultSet:(value:boolean)=>void;onValueSet:(value:boolean)=>void;onDefaultText:(value:string)=>void;onValueText:(value:string)=>void;
 	error:string;onSave:()=>void;onCancel:()=>void;onDelete:()=>void;
 }) {
@@ -65,8 +66,9 @@ export function VariableConfigurator({fileName,variable,variables,isNew,usedBy,o
 			<fieldset className="variable-section"><legend>Value</legend>
 			<div className="variable-choice" role="radiogroup" aria-label="Is a value required">
 				<label className={required?'is-on':''}><input type="radio" name={id+'-req'} checked={required} onChange={()=>onDefaultSet(false)}/><span><strong>Required</strong><small>Must be set when deploying (.tfvars, prompt or TF_VAR_).</small></span></label>
-				<label className={!required?'is-on':''}><input type="radio" name={id+'-req'} checked={!required} disabled={variable.sensitive||variable.ephemeral} onChange={()=>onDefaultSet(true)}/><span><strong>Optional</strong><small>{variable.sensitive||variable.ephemeral?'Secrets cannot have a default in code.':'Uses a default unless one is given.'}</small></span></label>
+				<label className={!required?'is-on':''}><input type="radio" name={id+'-req'} checked={!required} disabled={variable.sensitive||variable.ephemeral} onChange={()=>onDefaultSet(true)}/><span><strong>Optional</strong><small>{variable.sensitive||variable.ephemeral?'Not for secrets: a default would sit in code.':'Uses a default unless one is given.'}</small></span></label>
 			</div>
+			{required && <div className="configurator-field"><label>Value when deploying</label>{saved&&!isNew?(saved.name!==variable.name.trim()||saved.sensitive!==variable.sensitive||!!saved.ephemeral!==!!variable.ephemeral||saved.type!==variable.type||saved.defaultValue!==undefined?<p className="configurator-help">Save your changes first, then set the value here.</p>:<DeployValueField variable={saved} ephemeral={saved.ephemeral}/>):<p className="configurator-help">Create the variable first, then set the value Terraform uses when deploying.</p>}</div>}
 			{!required && <div className="configurator-field"><label htmlFor={id+'-default'}>Default value</label><ValueControl id={id+'-default'} label="Variable default value" text={defaultText} type={variable.type} sensitive={false} onChange={onDefaultText} issue={showIssue('default',defaultIssue)} helpId={id+'-default-help'} onBlur={()=>setTouched(value=>({...value,default:true}))}/>{(showIssue('default',defaultIssue)||ruleFailure)&&<p id={id+'-default-help'} className="configurator-error">{showIssue('default',defaultIssue)??ruleFailure}</p>}</div>}
 			</fieldset>
 
