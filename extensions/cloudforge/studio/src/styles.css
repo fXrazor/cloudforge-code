@@ -176,7 +176,7 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .board-item.shape { position: relative; border: 0; border-radius: 0; padding: 0; background: transparent; }
 .rotate-handle { position: absolute; left: 50%; top: calc(100% + 16px); width: 14px; height: 14px; margin-left: -7px; padding: 0; border-radius: 50%; border: 1.5px solid var(--accent-ink); background: var(--surface); cursor: grab; touch-action: none; z-index: 2; }
 .rotate-handle::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
-.rotate-handle::after { content: ''; position: absolute; left: 50%; bottom: 100%; width: 1px; height: 16px; background: var(--accent-ink); }
+.rotate-handle::after { content: ''; position: absolute; left: 50%; bottom: 100%; width: 1px; height: 16px; background: var(--accent-ink); pointer-events: none; }
 .rotate-handle:hover, .rotate-handle:active { background: var(--accent); cursor: grabbing; }
 .rotate-readout { position: absolute; top: 20px; left: 50%; translate: -50% 0; padding: 1px 6px; border-radius: 4px; background: var(--accent-ink); color: var(--surface); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
 .board-item.ink { position: relative; border: 0; padding: 0; background: transparent; }
@@ -857,6 +857,8 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .studio .resource-node.visual > strong { position: absolute; top: calc(100% + 8px); left: 50%; width: 140px; transform: translateX(-50%); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.4; text-align: center; }
 .studio .resource-node.visual.is-selected { outline: none; }
 .resource-node.visual .node-form-review, .resource-node.visual .resource-node-heading > svg { position: absolute; right: -7px; top: -7px; }
+/* Beside the corner while selected, where the resize handle would cover it. */
+.resource-node.visual.is-selected .node-form-review { right: auto; left: calc(100% + 8px); }
 .studio .react-flow__resize-control.handle { z-index: 6; }
 .studio .react-flow__resize-control.handle { width: 8px; height: 8px; border: 1.5px solid var(--accent); background: #ffffff; border-radius: 2px; box-shadow: 0 0 0 1px #ffffffcc, 0 1px 2px #00000033; transition: background-color .12s ease, scale .12s cubic-bezier(.2, .8, .3, 1); }
 .studio .react-flow__resize-control.handle::after { content: ''; position: absolute; inset: -5px; }
@@ -1591,6 +1593,8 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .connected-copy-handle { transition: background-color .14s ease, color .14s ease, border-color .14s ease, scale .14s cubic-bezier(.2, .8, .3, 1), opacity .14s ease; animation: cf-fade .18s ease; }
 .connected-copy-handle:hover, .connected-copy-handle:focus-visible { scale: 1.25; }
 .connected-copy-handle:active { scale: 1.05; }
+/* `scale` also multiplies a `transform: translate(...)`, so a control placed on the canvas that way would jump away when pressed. Place it with `translate` instead, or leave it unscaled. */
+.canvas button.connection-endpoint:active, .canvas button.connection-midpoint:active, .canvas button.rotate-handle:active { scale: none; }
 .board-item, .resource-node { transition: box-shadow .16s ease, filter .16s ease; }
 .react-flow__node:not(.selected) .board-item.note:hover { filter: brightness(.985); box-shadow: 0 8px 18px -10px #00000059; }
 .react-flow__node:not(.selected) .resource-node:hover img { filter: drop-shadow(0 4px 8px #00000033); }

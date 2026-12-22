@@ -40,15 +40,28 @@ export type CanvasCommand =
 
 const pasteNotePalette = ['#fff0b5', '#d3f9d8', '#d0ebff', '#e5dbff', '#ffe3c4', '#ffd6e7'] as const;
 
-/** Where a Ctrl+Arrow / + handle copy lands: one gap beyond the source in that direction. */
-export function connectedCopyPosition(source: BoardItem, direction: ConnectedCopyDirection, mode: DesignMode): Position {
+/** The first spot from `from`, moving along `axis`, where a drawing of this size covers no other drawing. Frames hold drawings, so they never block. */
+export function freeDrawingSpot(items: readonly BoardItem[], from: Position, size: { width: number; height: number }, axis: 'x' | 'y', mode: DesignMode): Position {
+	const gap = 24; const spot = { ...from };
+	const covers = (item: BoardItem) => { const at = item.positions[mode]; return at.x < spot.x + size.width && spot.x < at.x + item.width && at.y < spot.y + size.height && spot.y < at.y + item.height; };
+	const others = items.filter(item => item.kind !== 'frame');
+	// Each pass moves past the drawing in the way, so it ends once every drawing has been passed.
+	for (let blocked = others.find(covers); blocked; blocked = others.find(covers)) {
+		if (axis === 'x') { spot.x = blocked.positions[mode].x + blocked.width + gap; } else { spot.y = blocked.positions[mode].y + blocked.height + gap; }
+	}
+	return spot;
+}
+
+/** Where a Ctrl+Arrow / + handle copy lands: one gap beyond the source in that direction, beside any copy already there. */
+export function connectedCopyPosition(source: BoardItem, direction: ConnectedCopyDirection, mode: DesignMode, items: readonly BoardItem[] = []): Position {
 	const { x, y } = source.positions[mode];
 	const gap = 72;
+	const spot = (position: Position, axis: 'x' | 'y') => freeDrawingSpot(items.filter(item => item.id !== source.id), position, source, axis, mode);
 	switch (direction) {
-		case 'right': return { x: x + source.width + gap, y };
-		case 'left': return { x: x - source.width - gap, y };
-		case 'down': return { x, y: y + source.height + gap };
-		case 'up': return { x, y: y - source.height - gap };
+		case 'right': return spot({ x: x + source.width + gap, y }, 'y');
+		case 'left': return spot({ x: x - source.width - gap, y }, 'y');
+		case 'down': return spot({ x, y: y + source.height + gap }, 'x');
+		case 'up': return spot({ x, y: y - source.height - gap }, 'x');
 	}
 }
 
@@ -422,7 +435,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			if (!command.id || !command.connectionId || byId.has(command.id) || architecture.connections.some(link => link.id === command.connectionId)) { return architecture; }
 			const source = architecture.items.find(item => item.id === command.sourceId && !item.canvasLocked && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 			if (!source) { return architecture; }
-			const pos = connectedCopyPosition(source, command.direction, command.mode);
+			const pos = connectedCopyPosition(source, command.direction, command.mode, architecture.items);
 			const ports: Record<ConnectedCopyDirection, [EndpointPort, EndpointPort]> = {
 				right: ['output', 'input'],
 				left: ['input', 'output'],

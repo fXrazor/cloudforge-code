@@ -11,7 +11,7 @@ import { isLibraryIconPath } from './iconLibrary.ts';
 import { memo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
 import { LockKeyhole, MessageSquare, TriangleAlert, Variable } from 'lucide-react';
-import { Handle, Position, NodeResizer, type Node, type NodeProps } from '@xyflow/react';
+import { Handle, Position, NodeResizer, useViewport, type Node, type NodeProps } from '@xyflow/react';
 import type { DesignMode, Resource, BoardItem, Action } from './model.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
@@ -127,12 +127,15 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 
 /** Turn handle above a drawing: drag to rotate about the centre, Shift snaps to 15°, right angles are sticky. */
 function RotateHandle({ angle, onTurn, onCommit }: { angle: number; onTurn: (angle: number) => void; onCommit: (angle: number) => void }) {
+	// Screen-sized at every zoom; scaled with the canvas it would slide under the bottom + handle when zoomed in.
+	const { zoom } = useViewport();
 	const drag = useRef<{ centre: { x: number; y: number }; from: { x: number; y: number }; start: number }>(undefined); const last = useRef(angle);
 	const turn = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		const state = drag.current; if (!state) { return; }
 		last.current = dragRotation(state.start, state.centre, state.from, { x: event.clientX, y: event.clientY }, event.shiftKey); onTurn(last.current);
 	};
 	return <button type="button" className="rotate-handle nodrag nopan" aria-label={'Rotate drawing, ' + Math.round(angle) + ' degrees'} title="Drag to rotate · Shift snaps to 15° · [ and ] turn by 15°"
+		style={{ top: `calc(100% + ${16 / zoom}px)`, transform: `scale(${1 / zoom})`, transformOrigin: '50% 0' }}
 		onPointerDown={event => {
 			event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId);
 			const box = event.currentTarget.parentElement!.getBoundingClientRect();

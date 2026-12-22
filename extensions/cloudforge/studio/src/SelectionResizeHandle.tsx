@@ -127,17 +127,17 @@ export function SelectionResizeHandle({
 	const tidySize = 24 / zoom;
 
 	return <ViewportPortal>
-		{shown && shown.width > 0 && shown.height > 0 && <div className="selection-resize nodrag nopan" aria-hidden="true" style={{ transform: `translate(${shown.x}px, ${shown.y}px)`, width: shown.width, height: shown.height, borderWidth: 1 / zoom }} data-active={scale !== undefined || undefined}>
+		{shown && shown.width > 0 && shown.height > 0 && <div className="selection-resize nodrag nopan" aria-hidden="true" style={{ translate: `${shown.x}px ${shown.y}px`, width: shown.width, height: shown.height, borderWidth: 1 / zoom }} data-active={scale !== undefined || undefined}>
 			{scale !== undefined && <span className="selection-resize-label" style={{ fontSize: 11 / zoom, padding: `${2 / zoom}px ${6 / zoom}px`, top: -22 / zoom, borderRadius: 4 / zoom }}>{Math.round(scale * 100)}%</span>}
 			{resizeAnchors.map(corner => <div key={corner} className="selection-resize-handle" data-corner={corner} title={'Drag ' + corner + ' corner to resize the selection'} style={{ width: size, height: size, [corner.endsWith('right') ? 'right' : 'left']: -size / 2, [corner.startsWith('bottom') ? 'bottom' : 'top']: -size / 2, borderWidth: 1.5 / zoom, borderRadius: 3 / zoom }}
 				onPointerDown={event => down(event, corner)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = undefined; setScale(undefined); }} onLostPointerCapture={() => { drag.current = undefined; setScale(undefined); }}/>) }
 		</div>}
 		{unitBoundsBox && scale === undefined && !activeGap && <button type="button" className="selection-tidy-button nodrag nopan" aria-label="Tidy up selection" title="Tidy up spacing and alignment"
-			style={{ transform: `translate(${unitBoundsBox.x + unitBoundsBox.width + 8 / zoom}px, ${unitBoundsBox.y}px)`, width: tidySize, height: tidySize, borderRadius: 6 / zoom, borderWidth: 1.5 / zoom }}
+			style={{ translate: `${unitBoundsBox.x + unitBoundsBox.width + 8 / zoom}px ${unitBoundsBox.y}px`, width: tidySize, height: tidySize, borderRadius: 6 / zoom, borderWidth: 1.5 / zoom }}
 			onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onTidy(); }}>
 			<LayoutGrid size={13 / zoom} aria-hidden="true" />
 		</button>}
-		{ghostBoxes.map((box, index) => <div key={index} className="selection-spacing-ghost" aria-hidden="true" style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.width, height: box.height, borderWidth: 1.5 / zoom }} />)}
+		{ghostBoxes.map((box, index) => <div key={index} className="selection-spacing-ghost" aria-hidden="true" style={{ translate: `${box.x}px ${box.y}px`, width: box.width, height: box.height, borderWidth: 1.5 / zoom }} />)}
 		{allHandles.map(({ handle, bands, baseGap }) => {
 			const isActive = activeGap?.handle.id === handle.id;
 			const w = handle.axis === 'x' ? thickness : handle.length;
@@ -145,7 +145,7 @@ export function SelectionResizeHandle({
 			return <div key={handle.id} className="selection-spacing-handle nodrag nopan" data-axis={handle.axis} data-active={isActive || undefined}
 				role="slider" tabIndex={0} aria-label={handle.axis === 'x' ? 'Adjust horizontal spacing' : 'Adjust vertical spacing'} aria-valuenow={isActive ? activeGap.gap : baseGap} aria-valuemin={0} aria-valuemax={320}
 				title={handle.axis === 'x' ? `Horizontal gap: ${baseGap} px · drag to adjust spacing` : `Vertical gap: ${baseGap} px · drag to adjust spacing`}
-				style={{ transform: `translate(${handle.x - w / 2}px, ${handle.y - h / 2}px)`, width: w, height: h, borderWidth: 1.5 / zoom }}
+				style={{ translate: `${handle.x - w / 2}px ${handle.y - h / 2}px`, width: w, height: h, borderWidth: 1.5 / zoom }}
 				onPointerDown={event => gapDown(event, handle, bands, baseGap)}
 				onPointerMove={gapMove}
 				onPointerUp={gapUp}
@@ -190,7 +190,7 @@ export function ConnectedCopyHandles({ id, onSpawn }: { id: string; onSpawn: (di
 			const cy = y + h * item.oy + item.dy / zoom;
 			return <button key={dir} type="button" className="connected-copy-handle nodrag nopan" data-dir={dir}
 				aria-label={item.label} title={item.label}
-				style={{ transform: `translate(${cx - size / 2}px, ${cy - size / 2}px)`, width: size, height: size, borderWidth: 1.5 / zoom }}
+				style={{ translate: `${cx - size / 2}px ${cy - size / 2}px`, width: size, height: size, borderWidth: 1.5 / zoom }}
 				onPointerDown={event => event.stopPropagation()}
 				onClick={event => { event.stopPropagation(); onSpawn(dir); }}>
 				<Plus size={11 / zoom} strokeWidth={2.5} aria-hidden="true" />

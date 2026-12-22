@@ -12,7 +12,7 @@ import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
+import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
@@ -40,7 +40,7 @@ import {
 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
-import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
+import { CanvasNodeCache, designCanvasNodes, keepMeasured } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
 import { costBadgeViews } from './costBadges.ts';
@@ -306,7 +306,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const pushed = pushedNodes.current;
 		setNodes(current => {
 			const live = new Map(current.map(node => [node.id, node]));
-			return displayNodes.map(node => pushed.get(node.id) === node ? live.get(node.id) ?? node : node);
+			return displayNodes.map(node => pushed.get(node.id) === node ? live.get(node.id) ?? node : keepMeasured(node, live.get(node.id)));
 		});
 		pushedNodes.current = new Map(displayNodes.map(node => [node.id, node]));
 	}, [displayNodes, setNodes]);
@@ -425,7 +425,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		if (!flow || !bounds.current) { return; }
 		const { clientWidth, clientHeight } = bounds.current;
 		const size = { width: source.width, height: source.height };
-		const pair = resizeBounds([{ ...source.positions[mode], ...size }, { ...connectedCopyPosition(source, direction, mode), ...size }]);
+		const pair = resizeBounds([{ ...source.positions[mode], ...size }, { ...connectedCopyPosition(source, direction, mode, architecture.items), ...size }]);
 		if (!pair) { return; }
 		const viewport = flow.getViewport();
 		const minX = canvasFitInsets.left - pair.x * viewport.zoom;
@@ -660,7 +660,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 				// Miro rapid sticky-note cluster authoring: Tab adds a matching note to the right, Shift+Tab below.
 				event.preventDefault(); event.stopPropagation();
 				const nextId = crypto.randomUUID();
-				const pos = event.shiftKey ? { x: note.positions[mode].x, y: note.positions[mode].y + note.height + 24 } : { x: note.positions[mode].x + note.width + 24, y: note.positions[mode].y };
+				const { x, y } = note.positions[mode];
+				const pos = freeDrawingSpot(architecture.items, event.shiftKey ? { x, y: y + note.height + 24 } : { x: x + note.width + 24, y }, note, event.shiftKey ? 'x' : 'y', mode);
 				dispatch({ type: 'addItem', item: { ...note, id: nextId, text: '', positions: { visual: pos, technical: pos }, members: [], canvasLocked: false } });
 				onSelectionChange([nextId]);
 				return;

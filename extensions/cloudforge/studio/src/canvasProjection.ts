@@ -154,3 +154,14 @@ function sameNode(a: CanvasNode, b: CanvasNode): boolean {
 	return a.type === b.type && a.parentId === b.parentId && a.position.x === b.position.x && a.position.y === b.position.y && sameStyle(a.style, b.style)
 		&& a.selected === b.selected && a.draggable === b.draggable && a.connectable === b.connectable && a.deletable === b.deletable && a.zIndex === b.zIndex && a.ariaLabel === b.ariaLabel && sameData(a, b);
 }
+
+/**
+ * An edited node keeps the size React Flow measured for it. Without one the node is hidden until it is
+ * measured again, and everything anchored to it (the + handles, the selection bar) unmounts between
+ * pointer down and up, so the first click after typing is lost. A node whose size was edited is measured again.
+ */
+export function keepMeasured(node: CanvasNode, current: CanvasNode | undefined): CanvasNode {
+	return current?.measured && current.type === node.type && current.data.mode === node.data.mode
+		&& current.style?.width === node.style?.width && current.style?.height === node.style?.height
+		? { ...node, measured: current.measured } : node;
+}
