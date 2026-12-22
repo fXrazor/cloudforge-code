@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Guided Studio, PR #100 and backend #44 merged; installer on hold, 22 December 2026
+
+Dale asked to finish Codex's worktree, merge, build and install, then said "don't build yet" (10:25). No installer was packaged and nothing was installed. The installed app is still 8eb3e3f530d.
+
+- Desktop main f77e511a3fb: Codex's last uncommitted change from E:/CFStage/guided-studio-design (a plain message when Orca is not running, extensions/cloudforge/src/aiStudio/orca.ts and test/orca.test.ts) and PR #100. Only HANDOFF.md conflicted. That worktree still holds the same two files uncommitted; they are already on main.
+- Backend main 2db290edc61c5c87de670a301fc4c3d2072abb04: PR #44, which did not compile as pushed, repaired, plus an updated rename fixture. See the backend HANDOFF.md.
+- Agent dev 1d2af85c78f: already merged by Codex. The engine built at 09:29 from that commit is in E:/CFStage/agent-guided/packages/cloudforge/dist.
+- Checks: Studio type check and 659 tests, extension type check and 539 tests, all 20 Windows Rust test binaries. Codex's last desktop walkthrough stopped at the preview, before submitting the proposal. Not run: the packaged app, a live `az` listing.
+- Next, when Dale says go: update E:/CFStage/code-f77e511a (dependencies installed) to main, build the release service from E:/CFStage/svc-merge44 with CLOUDFORGE_SERVICE_COMMIT set, run build/cloudforge/package-win32-x64.ps1 with -AgentEngineDir on Node 24.23.0, replace E:/CFStage/CloudForgeSetup-x64.exe, install per user. E:/CFStage/VSCode-win32-x64 is a partial payload from the stopped build; do not use it.
+
 ## Engine startup and Studio verification complete, 22 December 2026
 
 Codex verified the merged desktop at 2a9c9496da5 in E:/CFStage/guided-studio-design on codex/integrate-studio-main. The agent fix is 1d2af85c78 on cloudforge-agent dev, from E:/CFStage/agent-guided on codex/integrate-studio-dev. Only packages/cloudforge/test/{sourceEngine,engine.test,studio.test}.ts changed there. The shared source launch options disable Bun transpiler cache writes in disposable child processes. No production options, isolation, assertions or timeouts changed.
