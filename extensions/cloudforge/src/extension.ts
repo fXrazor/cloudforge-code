@@ -41,6 +41,7 @@ import {
 	type TextDocument,
 	WorkspaceEdit,
 } from 'vscode';
+import { askSecret } from './secretInput';
 import { activateProjects } from './project/index';
 import { activateSharing, type Sharing } from './sharing/index';
 import { buildStartScreenContext, isPathComponent } from './project/model';
@@ -1352,9 +1353,17 @@ export function activate(context: ExtensionContext): void {
 		scheduleLiveBufferProjection(graph, false);
 	}
 
+	/** A canvas opened before the project reconnected holds old ids: recover them once, as saving does. */
+	async function openInScope(target: WritableTarget, open: (at: WritableTarget) => Thenable<unknown>): Promise<unknown> {
+		const result = await open(target);
+		if (!isRecord(result) || result.ok !== false || !isRecord(result.error) || result.error.code !== 'SCOPE_DENIED') { return result; }
+		const recovered = await recoverWritableTarget(target);
+		return recovered ? open(recovered) : result;
+	}
+
 	async function openNodeSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined> {
 		try {
-			const result = await commands.executeCommand<unknown>('_cloudforge.openSource', workspaceId, architectureId, sourceRevision, nodeId);
+			const result = await openInScope({ workspaceId, architectureId }, at => commands.executeCommand<unknown>('_cloudforge.openSource', at.workspaceId, at.architectureId, sourceRevision, nodeId));
 			if (isRecord(result) && result.ok === false) {
 				const code = isRecord(result.error) && typeof result.error.code === 'string' ? result.error.code : 'SERVICE_ERROR';
 				if (code !== 'STALE_SOURCE' && code !== 'DIRTY_EDITOR_BUFFER') {
@@ -1371,7 +1380,7 @@ export function activate(context: ExtensionContext): void {
 
 	async function openSourceLocation(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined> {
 		try {
-			const result = await commands.executeCommand<unknown>('_cloudforge.openSourceLocation', workspaceId, architectureId, sourceRevision, fileName, line, column);
+			const result = await openInScope({ workspaceId, architectureId }, at => commands.executeCommand<unknown>('_cloudforge.openSourceLocation', at.workspaceId, at.architectureId, sourceRevision, fileName, line, column));
 			if (isRecord(result) && result.ok === false) {
 				const code = isRecord(result.error) && typeof result.error.code === 'string' ? result.error.code : 'SERVICE_ERROR';
 				if (code !== 'STALE_SOURCE') {
@@ -3367,7 +3376,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			const environment = environmentOfVarFile(file);
 			if (action === 'store') {
-				value = await window.showInputBox({ title: environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), password: true, prompt: l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.') });
+				value = await askSecret(environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.'));
 				if (!value) { return { error: l10n.t('No change made.') }; }
 			} else if (action === 'setMany') {
 				const count = Object.keys(request.values).length;

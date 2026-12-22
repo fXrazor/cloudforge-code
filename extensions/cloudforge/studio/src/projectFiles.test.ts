@@ -25,6 +25,16 @@ test('live variable saves use the declaring file and preserve source-only and pr
 	assert.doesNotMatch(edits.get('variables.tf')!.contents.join(''), /preview only/);
 });
 
+test('deleting a sensitive variable removes its block, and editing one still writes nothing', () => {
+	const secret = { id: 'token', name: 'token', type: 'string' as const, description: '', sensitive: true };
+	const before = { ...sampleArchitecture(), variables: [secret] };
+	const source = [{ name: 'token', file: 'variables.tf', sensitive: true }];
+	assert.deepStrictEqual([
+		variableTerraformEdits(before, { ...before, variables: [] }, source).get('variables.tf')?.removeAddresses,
+		variableTerraformEdits(before, { ...before, variables: [{ ...secret, description: 'changed' }] }, source).size,
+	], [['variable.token'], 0]);
+});
+
 test('a project with only resources is offered versions, providers, variables and outputs', () => {
 	const architecture: Architecture = { ...sampleArchitecture(), variables: [{ id: 'v1', name: 'space', type: 'list(string)', description: 'Ranges', sensitive: false, defaultValue: ['10.0.0.0/16'] }] };
 	const files = missingProjectFiles(architecture, blank);

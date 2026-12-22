@@ -141,7 +141,9 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			const previous = variables.find(item => item.id === variable.id);
 			if (previous && previous.name !== variable.name && onOpenTerraform && provenanceByName.get(previous.name)?.file) { throw new Error('Rename this Terraform declaration in its source file.'); }
 			if (previous && previous.name !== variable.name && uses.has(previous.name)) { throw new Error('Update the resource references before renaming this variable.'); }
-			dispatch({ type: 'saveVariable', variable }); setEditing(undefined);
+			dispatch({ type: 'saveVariable', variable });
+			// A new required variable stays open: its value, or secret, can only be set once it exists.
+			setEditing(!previous && variable.defaultValue === undefined ? variable : undefined); setError('');
 		} catch (error) { setError(error instanceof SyntaxError ? 'Enter valid JSON for number, bool, list, map or any values.' : error instanceof Error ? error.message : 'Check the variable values.'); }
 	}
 	if (code) { return <section className="variables-panel"><h2>Terraform declarations</h2><p className="muted">Preview of the project variables. Source files are linked in the variable list. Sensitive defaults and Studio-only overrides are omitted.</p><pre className="variable-code">{variableDeclarations(variables) || '# No variables declared.'}</pre></section>; }
@@ -221,10 +223,19 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			const originLabel = meta?.origin === 'source-declared' && meta.file ? meta.file + (provenance?.freshness === 'provisional-buffer' ? ' · unsaved' : '') : meta ? 'Studio draft' : 'Architecture';
 			const secret = variable.sensitive || meta?.ephemeral;
 			const useCount = uses.get(variable.name)?.size ?? 0;
-			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : 'Sensitive') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
+			// Deleting removes the whole block, which is safe for a protected one. Putting a secret's value back into resources is not.
+			const blocked = meta?.file && !/^[A-Za-z0-9._-]+\.tf$/i.test(meta.file) ? 'Delete this declaration in Terraform' : useCount && (secret || meta?.defaultStatus === 'expression-default') ? 'Remove its uses first' : undefined;
+			const canSecret = variable.sensitive && !meta?.ephemeral && variable.type === 'string' && variable.defaultValue === undefined && !!meta?.file && !meta.duplicate && !!inputs;
+			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : !canSecret ? 'Sensitive' : inputs?.inventory.stored?.includes(variable.name) ? 'Sensitive · secret stored' : 'Sensitive · click to set the secret') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
 			return <article className={'variable-card' + (meta?.duplicate ? ' is-duplicate' : '')} key={variable.id}>
 				<div className="variable-row">
-					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={() => edit(variable)}>
+					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={event => {
+						// Its declaration is edited in code, so opening the file would not help set the secret.
+						if (!canSecret) { edit(variable); return; }
+						const card = event.currentTarget.closest('article')!;
+						card.querySelectorAll('details').forEach(item => { item.open = true; });
+						requestAnimationFrame(() => card.querySelector<HTMLButtonElement>('fieldset button')?.focus());
+					}}>
 						<span className="variable-name">{secret && <LockKeyhole size={12} aria-label="Sensitive" />}{variable.name}</span>
 						<span className="variable-preview">{preview}</span>
 					</button>
@@ -244,7 +255,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 					{onNavigate && useCount > 0 && <div className="input-destination"><span>Used by</span>
 						{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{item.label || item.name}</button>)}
 					</div>}
-					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={!!sourceOnly(variable)} title={sourceOnly(variable) ? 'Edit this declaration in Terraform' : useCount ? 'Replace its ' + useCount + ' use' + (useCount === 1 ? '' : 's') + ' with the value, then delete' : 'Delete variable'} onClick={() => { if (useCount && confirmDelete !== variable.id) { setConfirmDelete(variable.id); return; } setConfirmDelete(undefined); dispatch({ type: 'deleteVariable', id: variable.id, inline: useCount > 0 }); }}>{!useCount ? 'Delete' : confirmDelete === variable.id ? 'Confirm: inline ' + useCount + ' & delete' : 'Replace uses & delete'}</button></footer>
+					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={!!blocked} title={blocked ?? (useCount ? 'Replace its ' + useCount + ' use' + (useCount === 1 ? '' : 's') + ' with the value, then delete' : 'Delete variable')} onClick={() => { if (useCount && confirmDelete !== variable.id) { setConfirmDelete(variable.id); return; } setConfirmDelete(undefined); dispatch({ type: 'deleteVariable', id: variable.id, inline: useCount > 0 }); }}>{!useCount ? 'Delete' : confirmDelete === variable.id ? 'Confirm: inline ' + useCount + ' & delete' : 'Replace uses & delete'}</button></footer>
 				</details> : null}
 			</article>;
 		})}

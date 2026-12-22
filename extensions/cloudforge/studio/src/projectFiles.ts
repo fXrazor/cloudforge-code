@@ -157,7 +157,8 @@ export function variableTerraformEdits(before: Architecture, after: Architecture
 		const previous = old.get(id);
 		const current = next.get(id);
 		const owner = fileByName.get(previous?.name ?? current!.name);
-		if (owner?.sensitive || owner?.ephemeral || (owner?.default && owner.default.kind !== 'literal') || previous?.sensitive || (current?.sensitive && current.defaultValue !== undefined)) { continue; }
+		// Protected declarations are never rewritten, but deleting one removes the whole block.
+		if (current && (owner?.sensitive || owner?.ephemeral || (owner?.default && owner.default.kind !== 'literal') || previous?.sensitive || (current.sensitive && current.defaultValue !== undefined))) { continue; }
 		const fileName = owner?.file ?? 'variables.tf';
 		if (!TF_FILE.test(fileName) || fileName.startsWith('.') || (current && owner && (!previous || current.name !== previous.name))) { continue; }
 		const base = previous ? variableDeclarations([previous]) : '';
