@@ -81,16 +81,20 @@ export function followContainerField(architecture: Architecture, id: string): Ar
 		const shownIn = visualParentId(resource);
 		// Already there: the reference repeats what the container gives, or the drawing already shows it.
 		if (chosen.viaReference ? current?.id === target.id : shownIn === target.id) { continue; }
+		// Drawn outside every container: the person put it there, so picking a field never moves it.
+		const outside = !shownIn;
+		if (outside && !chosen.viaReference) { continue; }
 		if (chosen.viaReference) {
 			const placement = resourcePlacement(architecture, resource, target.id);
 			if (!placement.ok || placement.parentId !== target.id) { continue; }
-			if (rule.keep) { return place(architecture, { ...resource, parentId: target.id, visualParentId: undefined }, target); }
+			const put = (next: Resource) => outside ? { ...architecture, resources: architecture.resources.map(item => item.id === next.id ? { ...next, visualParentId: null } : item) } : place(architecture, next, target);
+			if (rule.keep) { return put({ ...resource, parentId: target.id, visualParentId: undefined }); }
 			const resourceRefs = { ...resource.resourceRefs }; delete resourceRefs[bindingKey(field!)];
 			const settings = { ...resource.settings }; if (field!.kind === 'setting') { delete settings[rule.attr]; }
 			const blocks = field!.kind === 'block' ? resource.blocks.map(block => block.id === (field as { blockId: string }).blockId ? { ...block, values: Object.fromEntries(Object.entries(block.values).filter(([name]) => name !== (field as { name: string }).name)) } : block) : resource.blocks;
 			// Overrides are stored by field path, without list indexes.
 			const moved: Resource = { ...resource, parentId: placement.parentId, visualParentId: undefined, resourceRefs, settings, blocks, inheritanceOverrides: (resource.inheritanceOverrides ?? []).filter(item => item.replace(/\.\d+(?=\.|$)/g, '') !== rule.attr) };
-			return place(architecture, moved, target);
+			return put(moved);
 		}
 		return place(architecture, { ...resource, visualParentId: resource.parentId === target.id ? undefined : target.id }, target);
 	}

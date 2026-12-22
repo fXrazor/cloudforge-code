@@ -69,7 +69,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews, drawingPins } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2 } from 'lucide-react';
+import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2, BookOpen, TriangleAlert } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -741,6 +741,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 		}).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)[0];
 		const resource=architecture.resources.find(item=>item.id===node.id)??node.data.resource;
 		const into=containerAfterDrag(architecture,resource,target?.id);const from=visualAncestors(architecture,resource)[0];
+		// Referenced from outside its container: moving it about must not drop the reference.
+		if(!into&&resource.parentId&&resource.visualParentId===null){return undefined;}
 		const placement=visualResourcePlacement(architecture,resource,into);const leaves=!into&&from?from.id:undefined;
 		const reason=!placement.ok?placement.reason:from&&into===from.id?'Stays in '+(from.label||from.name):leaves?'Leaves '+(from!.label||from!.name):placement.reason;
 		return {...placement,reason,target:into,leaves,visualParentId:into??null};
@@ -913,7 +915,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// The <main> must stay the direct child of the menu: its right-click handler goes to that child.
 	return (
 		<DrawingPins.Provider value={pins}><CanvasActionMenu addHere={addHere} under={underPointer} onPick={id => { setSelectedConnectionId(''); pick(id, false, false); }} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
-		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={event => {
+		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" data-doc-icons={view.docIcons ? undefined : 'off'} data-counters={view.counters ? undefined : 'off'} onKeyDownCapture={event => {
 			if (!presenting) { handleKeys(event); return; }
 			const by = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[event.key];
 			if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).closest('button')) { return; }
@@ -1226,6 +1228,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 							{mode === 'visual' && containerBoxes.length > 0 && <ViewChoice icon={Boxes} label="All containers" value={containerBoxes.every(Boolean) ? 'box' : containerBoxes.some(Boolean) ? undefined : 'icon'} options={[{ value: 'box', label: 'All as boxes', icon: Square }, { value: 'icon', label: 'All as just icons', icon: SquareDashed }]} onChange={next => dispatch({ type: 'canvas', command: { kind: 'containerStyle', icon: next === 'icon' } })}/>}
 							<ViewToggle icon={Ruler} label="Object dimensions" checked={dimensions} onChange={next => changeView({ dimensions: next })}/>
 							<ViewToggle icon={MessageSquare} label="Comments" checked={view.comments} onChange={next => changeView({ comments: next })}/>
+							<ViewToggle icon={BookOpen} label="Page icons" hint="The page badge on resources and drawings." checked={view.docIcons} onChange={next => changeView({ docIcons: next })}/>
+							<ViewToggle icon={TriangleAlert} label="Issue counters" hint="The warning counts on resources. Checks still run." checked={view.counters} onChange={next => changeView({ counters: next })}/>
 							<ViewToggle icon={MapIcon} label="Minimap" checked={minimap} onChange={next => changeView({ minimap: next })}/>
 						</ViewSection>
 						<details className="canvas-shortcuts">

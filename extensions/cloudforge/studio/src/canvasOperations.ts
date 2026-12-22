@@ -12,7 +12,7 @@ import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceB
 import type { ShapeId } from './shapes.ts';
 import { normaliseTagLabel, noteTagLimits, sameTag, type NoteTag } from './noteTags.ts';
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
-import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, visualParentId, containedDescendants } from './resourceHierarchy.ts';
+import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, visualParentId, containedDescendants, isIconContainer, openedBox } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type EndpointPort } from './connectionEndpoints.ts';
 import { connectionAnchor, connectionEnds } from './designConnections.ts';
@@ -308,6 +308,14 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			if (!changed) { return architecture; }
 			const move = <T extends typeof elements[number]>(element: T): T => destinations.has(element.id) ? { ...element, positions: { visual:destinations.get(element.id)!,technical:destinations.get(element.id)! } } : element;
 			const next = { ...architecture, resources: architecture.resources.map(move), items: architecture.items.map(move) };
+			// Moving things inside a closed container resizes it, so it opens at the size its outline shows.
+			const resized = next.resources.filter(item => isIconContainer(item) && !destinations.has(item.id) && visualDescendants(architecture, item.id).some(child => destinations.has(child.id)))
+				.sort((a, b) => visualAncestors(architecture, b).length - visualAncestors(architecture, a).length);
+			for (const { id } of resized) {
+				const index = next.resources.findIndex(item => item.id === id); const container = next.resources[index];
+				const box = openedBox({ ...next, resources: [...next.resources] }, container, false);
+				if (box) { next.resources[index] = { ...container, containerSize: { width: Math.max(280, box.x + box.width - container.positions.visual.x), height: Math.max(180, box.y + box.height - container.positions.visual.y) } }; }
+			}
 			// Q21: a person moved the canvas, so a template-origin layout is downgraded to user-arranged
 			// and a later reopen must never auto-reorder it. An unmarked canvas stays unmarked here.
 			const arranged = (command.fit===false?next:fitResourceContainers(next)) as Architecture;

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sampleArchitecture } from './fixture.ts';
-import { lineHead } from './arrowHeads.ts';
+import { arrowHead, headFit, lineHead, trimPath } from './arrowHeads.ts';
 import { bendHandles, bendPatch, connectionPath } from './connectionGeometry.ts';
 import { blockArrowBox, lineToolStyle } from './lineTools.ts';
 import { createHistory, historyReducer } from './model.ts';
@@ -52,4 +52,10 @@ test('moving a loose line takes its bends along; line ends reject unknown heads'
 	assert.equal(historyReducer(h, { type: 'updateConnection', id: 'l', patch: { endHead: 'bogus' as never } }).present, h.present);
 	h = historyReducer(h, { type: 'updateConnection', id: 'l', patch: bendPatch([]) });
 	assert.ok(!('points' in h.present.connections[0]) && !('waypoint' in h.present.connections[0]));
+});
+
+test('a thick line stops inside its arrowhead and the tip stays on the end point', () => {
+	const fit = headFit(arrowHead('triangle'), 8);
+	assert.equal(trimPath('M0,0 L100,0', 0, fit.trim), `M0,0 L${100 - fit.trim},0`);
+	assert.equal(trimPath('M0,0 C0,0 100,0 100,0', 10, 10), 'M10,0 C0,0 100,0 90,0');
 });

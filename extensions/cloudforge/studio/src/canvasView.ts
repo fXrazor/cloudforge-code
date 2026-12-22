@@ -12,9 +12,11 @@ export interface CanvasViewPreferences {
 	readonly minimap: boolean;
 	readonly dimensions: boolean;
 	readonly comments: boolean;
+	readonly docIcons: boolean;
+	readonly counters: boolean;
 }
 
-export const defaultCanvasView: CanvasViewPreferences = { grid: 'lines', snap: false, guides: true, minimap: false, dimensions: false, comments: true };
+export const defaultCanvasView: CanvasViewPreferences = { grid: 'lines', snap: false, guides: true, minimap: false, dimensions: false, comments: true, docIcons: true, counters: true };
 
 const key = 'cloudforge.canvasView';
 
@@ -22,11 +24,11 @@ const key = 'cloudforge.canvasView';
 export function storedCanvasView(storage?: Pick<Storage, 'getItem'>): CanvasViewPreferences {
 	try {
 		const value = JSON.parse((storage ?? globalThis.localStorage)?.getItem(key) ?? 'null') as Partial<Record<keyof CanvasViewPreferences, unknown>> | null;
-		const flag = (name: 'snap' | 'guides' | 'minimap' | 'dimensions' | 'comments') => typeof value?.[name] === 'boolean' ? value[name] as boolean : defaultCanvasView[name];
+		const flag = (name: 'snap' | 'guides' | 'minimap' | 'dimensions' | 'comments' | 'docIcons' | 'counters') => typeof value?.[name] === 'boolean' ? value[name] as boolean : defaultCanvasView[name];
 		const grid = value?.grid;
 		return {
 			grid: grid === 'dots' || grid === 'lines' || grid === 'none' ? grid : defaultCanvasView.grid,
-			snap: flag('snap'), guides: flag('guides'), minimap: flag('minimap'), dimensions: flag('dimensions'), comments: flag('comments'),
+			snap: flag('snap'), guides: flag('guides'), minimap: flag('minimap'), dimensions: flag('dimensions'), comments: flag('comments'), docIcons: flag('docIcons'), counters: flag('counters'),
 		};
 	} catch { return defaultCanvasView; }
 }
