@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeArgs, nativeModels, nativeReply, requestNative } from '../src/aiStudio/nativeModels.ts';
+import { nativeArgs, nativeFailure, nativeModels, nativeReply, requestNative } from '../src/aiStudio/nativeModels.ts';
 
 const [claude, codex] = nativeModels;
 
@@ -28,6 +28,18 @@ test('Claude errors cannot masquerade as answers, and Codex preserves design JSO
 	assert.equal(nativeReply(claude, JSON.stringify({ ...result, is_error: true })), '');
 	assert.equal(nativeReply(claude, 'unexpected diagnostic'), '');
 	assert.equal(nativeReply(codex, '  {"question":"Where?"}  '), '{"question":"Where?"}');
+});
+
+test('a refused request says why without repeating CLI output', () => {
+	assert.deepEqual([
+		nativeFailure(claude, JSON.stringify({ is_error: true, result: 'Failed to authenticate. API Error: 401 Invalid bearer token' }), ''),
+		nativeFailure(codex, '', 'ERROR: You’ve hit your usage limit. Upgrade or try again at Dec 27th, 2026 9:23 AM.'),
+		nativeFailure(codex, '', 'something secret'),
+	], [
+		'Claude Code was refused sign-in (401). Check the gateway token in your Claude Code settings, or run claude auth login.',
+		'Codex has reached its usage limit. It resets Dec 27th, 2026 9:23 AM.',
+		undefined,
+	]);
 });
 
 test('cancellation before dispatch starts neither CLI', async () => {

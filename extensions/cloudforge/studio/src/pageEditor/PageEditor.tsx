@@ -145,6 +145,13 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const current = state && currentBlock(state); const kind = current && kindOf(current.node);
 
 	return <div className="page-editor" ref={place} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip')) { setOpen(null); } }}>
+		{state && <div className="page-toolbar" role="toolbar" aria-label="Formatting" onMouseDown={event => { if (!(event.target as HTMLElement).closest('select')) { event.preventDefault(); } }}>
+			<select aria-label="Block type" value={kind ?? 'text'} disabled={inTable} onChange={event => { if (current) { run(turnBlock(now(), current.index, event.target.value as BlockKind)); } }}>{turns.map(item => <option key={item.kind} value={item.kind}>{item.label}</option>)}{kind && !turns.some(item => item.kind === kind) && <option value={kind}>Callout</option>}</select>
+			{([['Bold', marks.bold, <Bold/>], ['Italic', marks.italic, <Italic/>], ['Code', marks.code, <CodeXml/>]] as const).map(([name, type, icon]) => <button key={name} type="button" aria-label={name} title={name} aria-pressed={has(type)} onClick={() => toggle(type)}>{icon}</button>)}
+			{turns.filter(item => item.kind === 'bullets' || item.kind === 'numbers' || item.kind === 'tasks').map(item => <button key={item.kind} type="button" aria-label={item.label} title={item.label} aria-pressed={kind === item.kind} disabled={inTable} onClick={() => { if (current) { run(turnBlock(now(), current.index, kind === item.kind ? 'text' : item.kind)); } }}>{item.icon}</button>)}
+			<button type="button" aria-label="Table" title="Insert a table" disabled={inTable} onClick={() => run(insertBlocks(now(), [newTable()]))}><Table/></button>
+			<button type="button" aria-label="Add link" title="Link the selected text (Ctrl+K)" disabled={state.selection.empty} onClick={startLink}><Link/></button>
+		</div>}
 		<div ref={host} onClick={event => { if (event.target === event.currentTarget) { view.current?.focus(); } }}/>
 		{over && !drop && state && over.index < state.doc.childCount && <div className="page-handle" style={{ top: over.top, left: over.left }}>
 			<button type="button" tabIndex={-1} aria-label="Add a block below" title="Add a block below" onMouseDown={event => event.preventDefault()} onClick={() => { const block = blockAt(now().doc, over.index)!; const at = block.pos + block.node.nodeSize; const tr = now().tr.insert(at, nodes.paragraph.create()); tr.setSelection(TextSelection.create(tr.doc, at + 1)).insertText('/'); run(tr); }}><Plus size={14}/></button>

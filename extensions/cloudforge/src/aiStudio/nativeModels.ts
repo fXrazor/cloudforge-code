@@ -42,6 +42,24 @@ export function nativeReply(model: NativeModel, stdout: string): string {
 	return '';
 }
 
+/** Why a CLI refused, as a fixed sentence. Raw CLI output is never shown: it can carry credentials. */
+export function nativeFailure(model: NativeModel, stdout: string, stderr: string): string | undefined {
+	let text = stderr;
+	if (model.command === 'claude') {
+		try { const value = JSON.parse(stdout); text = value?.is_error && typeof value.result === 'string' ? value.result : ''; } catch { return undefined; }
+	}
+	if (/usage limit|rate limit|\b429\b/i.test(text)) {
+		const until = /try again at ([A-Z][a-z]{2} \d{1,2}(?:st|nd|rd|th)?, \d{4} \d{1,2}:\d{2} [AP]M)/.exec(text)?.[1];
+		return model.label + ' has reached its usage limit.' + (until ? ' It resets ' + until + '.' : ' Try again later.');
+	}
+	if (/\b401\b|failed to authenticate|invalid (bearer token|api key)/i.test(text)) {
+		return model.label + ' was refused sign-in (401). ' + (model.command === 'claude'
+			? 'Check the gateway token in your Claude Code settings, or run claude auth login.'
+			: 'Run codex login in a terminal.');
+	}
+	return undefined;
+}
+
 export async function requestNative(model: NativeModel, prompt: string, signal: AbortSignal): Promise<string> {
 	signal.throwIfAborted();
 	const cwd = await mkdtemp(join(tmpdir(), 'cloudforge-guide-'));
@@ -50,7 +68,7 @@ export async function requestNative(model: NativeModel, prompt: string, signal: 
 		return await new Promise<string>((resolve, reject) => {
 			const child = execFile(model.command, nativeArgs(model), {
 				cwd, windowsHide: true, timeout: 150_000, maxBuffer: 1024 * 1024, encoding: 'utf8',
-			}, (error, stdout) => {
+			}, (error, stdout, stderr) => {
 				signal.removeEventListener('abort', cancel);
 				if (signal.aborted) { reject(signal.reason); return; }
 				const answer = !error && nativeReply(model, stdout);
@@ -60,6 +78,8 @@ export async function requestNative(model: NativeModel, prompt: string, signal: 
 					return;
 				}
 				const login = model.command === 'claude' ? 'claude auth login' : 'codex login';
+				const reason = nativeFailure(model, stdout, stderr);
+				if (reason) { reject(new Error(reason)); return; }
 				reject(new Error(model.label + (error?.killed ? ' timed out.' : ' did not respond successfully.') +
 					' Check your configured provider or gateway, or sign in with ' + login + ' in a terminal and retry.'));
 			});
