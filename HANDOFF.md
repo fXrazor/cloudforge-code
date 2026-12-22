@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Installer built and installed from f4528efc, 22 December 2026
+
+Dale: "merge all and hand off build an installer". Merged cloudforge-backend#45, cloudforge-code#102, #101, #104, #103 and cloudforge-agent#9 (and the rest of agent dev). Built desktop f4528efc1cf, service 7dbccf4cf99e, agent engine dev 0e048e7bde.
+
+- Installer: E:/CFStage/CloudForgeSetup-x64.exe, SHA-256 c85c2d4022ff4a5cf2798744134d4e7e960a105a28b9ba10790f5cc0f10033c5, unsigned. Installed silently per user; installed commit, service and engine hashes match.
+- Service SHA-256 310998ee7c16147621e56a362dbdfa4b3dafc009b4cf9b1a4ede5ba6146ddd04, engine SHA-256 8f9b71e6cce8a8bf8fa64012ee21c6dec729455db621cd1d8c6673cd505c6a6c.
+- Not run after the final merges: Studio, extension, service and agent tests, `cargo fmt --check` (failed earlier), and the app itself.
+- The Rulesets workflow (copied from VS Code) is disabled in cloudforge-code.
+- Next: Dale works through the f4528efc test checklist.
+
 ## Project sharing through GitHub and Git, built-in Git history, 22 December 2026
 
 Branch claude/project-thread-thfyp7 from main, desktop only, no backend change. Not merged.
