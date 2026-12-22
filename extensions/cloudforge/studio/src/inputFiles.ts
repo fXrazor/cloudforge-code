@@ -45,6 +45,20 @@ export function requestInput(bridge: StudioHostBridge, sourceRevision: string, r
 	});
 }
 
+/** Hands pasted Terraform to the host, which plans it, asks the person, and writes it to the .tf files. */
+export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: string, text: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }> {
+	const requestId = crypto.randomUUID();
+	return new Promise(resolve => {
+		// The host waits for a person to confirm, so there is no time limit on this one.
+		const unsubscribe = bridge.subscribe(message => {
+			if (message.type !== 'addTerraformResult' || message.requestId !== requestId) { return; }
+			unsubscribe();
+			resolve(message);
+		});
+		bridge.post({ type: 'addTerraform', requestId, sourceRevision, text });
+	});
+}
+
 export async function publicKeyFingerprint(text: string): Promise<string> {
 	const invalid = new Error('Paste one OpenSSH Ed25519 or RSA public key.');
 	const match = /^(ssh-ed25519|ssh-rsa)[ \t]+([A-Za-z0-9+/]{12,16384}={0,2})(?:[ \t]+[^\r\n]*)?$/.exec(text.trim());

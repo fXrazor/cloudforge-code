@@ -6,13 +6,21 @@
 // What the command bar understands without any AI: names of patterns, documentation cards, mind maps,
 // Mermaid, Terraform, CloudFormation, and plain lists of services ("users to load balancer to app").
 
+import { readPastedTerraform } from '../../src/templates/pastedTerraform.ts';
 import type { Architecture, CatalogueEntry, Provider } from './model.ts';
 import { cardGrid, designPatterns, patternDrawing } from './designPatterns.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
 import { diagramFromMermaid, drawFlowchart, isMermaid, type Flowchart } from './mermaid.ts';
 import { quickAddMatches } from './quickAdd.ts';
 
-export interface CommandChoice { readonly id: string; readonly title: string; readonly detail: string; readonly icon: 'pattern' | 'card' | 'mind' | 'code' | 'diagram'; readonly draw: () => Pick<Architecture, 'items' | 'connections'> | undefined }
+export interface CommandChoice {
+	readonly id: string; readonly title: string; readonly detail: string; readonly icon: 'pattern' | 'card' | 'mind' | 'code' | 'diagram' | 'real';
+	readonly draw?: () => Pick<Architecture, 'items' | 'connections'> | undefined;
+	/** Terraform to add to the .tf files as real resources. */
+	readonly terraform?: string;
+	/** Says why something is not offered; it cannot be picked. */
+	readonly blocked?: true;
+}
 export type Catalogues = Partial<Record<Provider, readonly CatalogueEntry[]>>;
 
 const flow = (): Flowchart => ({ direction: 'LR', nodes: new Map(), edges: [], groups: [] });
@@ -22,11 +30,16 @@ const plural = (count: number, one: string) => count + ' ' + one + (count === 1 
 const named = (name: string) => { const text = name.replace(/\b(?:aks|eks|gke|ecs|ecr|acr|ec2|rds|s3|sqs|sns|iam|vpc|vnet|nsg|vm|sql|dns|cdn|waf|api|nat|vpn|kv|lb|alb|nlb|efs|emr|kms)\b/gi, word => word.toLowerCase() === 'vnet' ? 'VNet' : word.toUpperCase()); return text[0].toUpperCase() + text.slice(1); };
 
 /** Everything the text can become, most likely first. */
-export function commandChoices(text: string, catalogues: Catalogues, provider: Provider | undefined, makeId: () => string): CommandChoice[] {
+export function commandChoices(text: string, catalogues: Catalogues, provider: Provider | undefined, makeId: () => string, /** The architecture has files that Terraform can be added to. */ canAddTerraform = false): CommandChoice[] {
 	const query = text.trim(); if (!query) { return []; }
 	if (isMermaid(query)) { return [{ id: 'mermaid', title: 'Draw this Mermaid diagram', detail: 'Mermaid', icon: 'code', draw: () => diagramFromMermaid(query, { x: 0, y: 0 }, makeId) }]; }
+	const real = canAddTerraform ? readPastedTerraform(text) : undefined;
 	const code = readTerraform(query) ?? readCloudFormation(query);
-	if (code) { return code.resources.length ? [{ id: 'code', title: `Draw ${plural(code.resources.length, 'resource')} from this ${code.language}`, detail: 'Diagram with an overview card · nothing is deployed', icon: 'code', draw: () => drawCode(code, catalogues, makeId) }] : []; }
+	if (code || real) {
+		const draw: CommandChoice[] = code?.resources.length ? [{ id: 'code', title: `Draw ${plural(code.resources.length, 'resource')} from this ${code.language}`, detail: 'Diagram with an overview card · nothing is deployed', icon: 'code', draw: () => drawCode(code, catalogues, makeId) }] : [];
+		return !real ? draw : 'problem' in real ? [...draw, { id: 'terraform', title: 'This Terraform cannot be added yet', detail: real.problem, icon: 'real', blocked: true }]
+			: [{ id: 'terraform', title: `Add ${real.resources ? plural(real.resources, 'real resource') : 'this Terraform'} to this architecture`, detail: 'Written to your .tf files and editable here · you confirm first · nothing is deployed', icon: 'real', terraform: text }, ...draw];
+	}
 	const out: CommandChoice[] = []; const lower = query.toLowerCase(); const words = lower.split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 1 && !/^(?:the|an|for|and|with|of|to|create|make|add|draw|diagram|template|new|me)$/.test(word));
 	for (const pattern of designPatterns) { const known = (pattern.title + ' ' + pattern.words).toLowerCase().split(/[^\p{L}\p{N}]+/u); if (words.length && words.every(word => known.some(entry => entry.startsWith(word)))) { out.push({ id: pattern.id, title: pattern.title, detail: 'Template · ' + pattern.detail, icon: 'pattern', draw: () => patternDrawing(pattern.id, makeId) }); } }
 	const card = /^(?:(?:create|make|add|write|new|an?)\s+)*(runbook|adr|decision(?: record)?|api(?: spec(?:ification)?)?|slo|policy|note)\b\s*(?:for|about|on|:|-)?\s*([^\n]{0,160})$/i.exec(query);

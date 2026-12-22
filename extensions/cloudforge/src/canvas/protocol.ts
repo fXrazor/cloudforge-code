@@ -7,6 +7,7 @@
 // Canvas Webview. Pure TypeScript with zero runtime `vscode` or DOM imports.
 // Trust boundary: Webviews never receive or send filesystem paths or process commands.
 
+import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
@@ -1191,6 +1192,8 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 }
 
 export type ExtensionToWebviewMessage =
+	/** What became of pasted Terraform. `addresses` are the resources that are now in the architecture. */
+	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
@@ -1525,6 +1528,8 @@ export type ExtensionToWebviewMessage =
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
+	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
+	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
 	/** Several public values for one variables file, confirmed once. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
 	/** Whose resources are the ones deployed before each environment had its own state? The host asks the person. */
@@ -2326,6 +2331,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'renderResourceDraft', resourceId: value.resourceId, draft: draft as Record<string, unknown> };
 		}
+		case 'addTerraform':
+			return typeof value.requestId === 'string' && /^[\w-]{1,64}$/.test(value.requestId) && typeof value.sourceRevision === 'string' && /^[a-f0-9]{64}$/.test(value.sourceRevision)
+				&& typeof value.text === 'string' && value.text.trim().length > 0 && value.text.length <= MAX_PASTED_TERRAFORM
+				? { type: 'addTerraform', requestId: value.requestId, sourceRevision: value.sourceRevision, text: value.text }
+				: undefined;
 		case 'studioInput': {
 			const { requestId, sourceRevision, name, file, action, revision } = value;
 			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||

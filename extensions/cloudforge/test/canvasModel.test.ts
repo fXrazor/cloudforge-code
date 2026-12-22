@@ -249,3 +249,9 @@ test('only bounded provider region names survive the architecture view state bou
 	assert.deepEqual(state.defaultRegions, { azure: 'Sweden Central', gcp: 'europe-north1' });
 	assert.equal(sanitizeViewState({ defaultRegions: { azure: 'x'.repeat(150) } }).defaultRegions, undefined);
 });
+
+test('pasted Terraform crosses the webview boundary only with a revision and a bounded size', () => {
+	const request = { type: 'addTerraform', requestId: '1234', sourceRevision: 'a'.repeat(64), text: 'resource "a" "b" {}' };
+	assert.deepEqual(parseWebviewMessage({ ...request, files: ['main.tf'] }), request);
+	for (const wrong of [{ text: ' ' }, { text: 'x'.repeat(200_001) }, { text: 1 }, { sourceRevision: 'old' }, { requestId: '../1' }]) { assert.equal(parseWebviewMessage({ ...request, ...wrong }), undefined); }
+});

@@ -192,6 +192,7 @@ import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, pr
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { deployedText, environmentOfVarFile, isEnvironmentUndecided, type EnvironmentStates } from './deploy/environmentState';
 import { varFileChoices } from './deploy/varFileChoice';
+import { planPastedTerraform } from './templates/pastedTerraform';
 import { ENGINE_CHOICES, effectiveEngine, engineChoiceKey, engineChoiceProblem, engineName, parseEngineChoice, type EngineChoice, type EngineName } from './deploy/engineChoice';
 import {
 	createCoordinatorRequestKey,
@@ -2441,6 +2442,8 @@ export function activate(context: ExtensionContext): void {
 
 	/** Unified per-architecture `-var-file` selection shared across Studio, Deployment Center, Deployment Studio and Command Palette. */
 	const selectedVarFileByArch = new Map<string, string | undefined>();
+	/** Set once the project controller is ready: pasted Terraform joins the files the way a template does. */
+	let addPastedTerraform: ((graph: CanvasGraphSnapshot, text: string) => Promise<{ ok: boolean; message: string; addresses?: readonly string[] }>) | undefined;
 	let deployTargetGeneration = 0;
 	let deployTargetInventory: StudioInputInventory | undefined;
 	let deployFocusRowId: string | undefined;
@@ -3328,6 +3331,9 @@ export function activate(context: ExtensionContext): void {
 			});
 		},
 		onLoadResourceSchema: loadResourceSchema,
+		async onAddTerraform(graph, text) {
+			return addPastedTerraform ? addPastedTerraform(graph, text) : { ok: false, message: l10n.t('Open an architecture of a CloudForge project first.') };
+		},
 		async onStudioInput(graph, request) {
 			const { action, name, file, revision, sourceRevision } = request;
 			const { workspaceId, architectureId } = graph;
@@ -8323,27 +8329,28 @@ export function activate(context: ExtensionContext): void {
 		}
 		return { ok: true as const, architectureId: architecture.architectureId, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
 	};
-	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string; readonly change?: 'create' | 'update' }[]) => {
+	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string; readonly change?: 'create' | 'update' }[], pasted = false) => {
 		const project = templatesController.current;
 		const graph = provider.getGraph();
 		if (!project || !graph || graph.workspaceId !== project.workspaceId || graph.architectureId !== templatesController.activeArchitectureId) {
-			return { ok: false as const, message: l10n.t('Open the architecture again before adding this template.') };
+			return { ok: false as const, message: pasted ? l10n.t('Open the architecture again before adding this Terraform.') : l10n.t('Open the architecture again before adding this template.') };
 		}
 		if (graph.sourceRevision !== sourceRevision) {
-			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
+			return { ok: false as const, message: pasted ? l10n.t('The architecture changed. Try again.') : l10n.t('The architecture changed. Review the plan again.') };
 		}
 		if (!files.length || files.length > 16 || files.some(file => !isArchitectureSourceName(file.fileName))) {
-			return { ok: false as const, message: l10n.t('CloudForge could not add this template. Review the plan again.') };
+			return { ok: false as const, message: pasted ? l10n.t('CloudForge could not add this Terraform.') : l10n.t('CloudForge could not add this template. Review the plan again.') };
 		}
 		// The project view can stay open while the service has a different architecture selected,
 		// or has minted new ids after a reconnect. The same recovery a canvas save uses selects
 		// this architecture and retries once.
 		const requested = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		// `additionsOnly`: written as planned. A merge would drop comments and `locals` between the blocks.
 		const previewed = await callWritable(requested, target => callService<unknown>('previewFocusedSaveBatch', {
 			workspaceId: target.workspaceId,
 			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
-			files: files.map(file => ({ fileName: file.fileName, contents: file.contents })),
+			files: files.map(file => ({ fileName: file.fileName, contents: file.contents, additionsOnly: true })),
 		}));
 		if (!previewed.result.ok) {
 			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
@@ -8355,11 +8362,11 @@ export function activate(context: ExtensionContext): void {
 			const change = planned.get(file.fileName.toLowerCase());
 			return !change || (change === 'create' ? !file.created : file.created || file.removedLines > 0);
 		})) {
-			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
+			return { ok: false as const, message: pasted ? l10n.t('The architecture changed. Try again.') : l10n.t('The architecture changed. Review the plan again.') };
 		}
 		// Restore Center: checkpoint first, so the whole import can be reversed as one step.
-		await checkpointBeforeChange(previewed.target, l10n.t('Before adding a template'));
-		noteHistoryIntent(previewed.target, { origin: 'import', operation: 'template-import', authoring: 'generated', label: l10n.t('Added a template to {0}', currentArchitectureName), subsystems: ['files'] });
+		await checkpointBeforeChange(previewed.target, pasted ? l10n.t('Before adding pasted Terraform') : l10n.t('Before adding a template'));
+		noteHistoryIntent(previewed.target, { origin: 'import', operation: pasted ? 'terraform-paste' : 'template-import', authoring: 'generated', label: pasted ? l10n.t('Added pasted Terraform to {0}', currentArchitectureName) : l10n.t('Added a template to {0}', currentArchitectureName), subsystems: ['files'] });
 		const applied = await callWritable(previewed.target, target => callService<unknown>('applyFocusedSaveBatch', {
 			workspaceId: target.workspaceId,
 			architectureId: target.architectureId,
@@ -8375,7 +8382,7 @@ export function activate(context: ExtensionContext): void {
 		}
 		await forgeHistory?.recordOperation({
 			architectureName: currentArchitectureName,
-			label: l10n.t('Added a template'),
+			label: pasted ? l10n.t('Added pasted Terraform') : l10n.t('Added a template'),
 			createdFiles: appliedSave.files.filter(file => file.created).map(file => file.fileName),
 			snapshotIds: [],
 		});
@@ -8388,6 +8395,42 @@ export function activate(context: ExtensionContext): void {
 			canvas.show(toCanvasSnapshot(refreshed, currentArchitectureName), false);
 		}
 		return { ok: true as const };
+	};
+	addPastedTerraform = async (graph, text) => {
+		if (canvas.hasSaveInFlight(graph)) {
+			return { ok: false, message: l10n.t('Wait for the save to finish, then add the Terraform.') };
+		}
+		if (canvas.hasUnsavedChangesFor(graph) || dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+			return { ok: false, message: l10n.t('Save or undo your open changes first. The pasted Terraform joins the saved files.') };
+		}
+		if (templatesController.activeArchitectureId !== graph.architectureId) {
+			return { ok: false, message: l10n.t('Open this architecture in the project first.') };
+		}
+		const architecture = await readActiveArchitecture();
+		if (!architecture.ok) {
+			return { ok: false, message: l10n.t('Terraform can be added only to an open architecture of this project. Copy a linked repository into the project first.') };
+		}
+		if (architecture.sourceRevision !== graph.sourceRevision) {
+			return { ok: false, message: l10n.t('The architecture changed. Try again.') };
+		}
+		const planned = planPastedTerraform({ architectureName: architecture.architectureName, existing: architecture.files, text });
+		if ('problem' in planned) {
+			return { ok: false, message: planned.problem };
+		}
+		const add = l10n.t('Add to {0}', architecture.architectureName);
+		const listed = planned.addresses.slice(0, 12).join(', ') + (planned.addresses.length > 12 ? l10n.t(' and {0} more', planned.addresses.length - 12) : '');
+		const picked = await window.showInformationMessage(
+			l10n.t('Add this Terraform to {0}?', architecture.architectureName),
+			{ modal: true, detail: [...(listed ? [listed, ''] : []), l10n.t('Writes to {0}. Nothing is deployed.', planned.plan.files.map(file => file.fileName).join(', ')), ...(planned.notes.length ? ['', ...planned.notes.slice(0, 14).map(note => '• ' + note), ...(planned.notes.length > 14 ? [l10n.t('• and {0} more changes', planned.notes.length - 14)] : [])] : [])].join('\n') },
+			add,
+		);
+		if (picked !== add) {
+			return { ok: false, message: l10n.t('Nothing was added.') };
+		}
+		const applied = await applyNewArchitectureFiles(architecture.sourceRevision, planned.plan.files, true);
+		return applied.ok
+			? { ok: true, message: l10n.t('Added {0}.', planned.plan.summary) + (planned.secrets.length ? ' ' + l10n.t('Set {0} under Variables before you deploy.', planned.secrets.join(', ')) : ''), addresses: planned.addresses }
+			: { ok: false, message: applied.message };
 	};
 	activateTemplates(context, {
 		callService,

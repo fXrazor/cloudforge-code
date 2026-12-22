@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Separate state per environment, and pasted Terraform becomes real, 22 December 2026
+
+Claude, branch `claude/project-thread-efijuz`, stacked on PR #102. Needs cloudforge-backend#45 in the same release: without it the Studio keeps using one shared state, and pasted Terraform and templates are merged as before.
+
+- Environments: every `<name>.tfvars` that Terraform does not load by itself is an environment with its own workspace of the same name. The service sets `TF_WORKSPACE` for plan and apply. Counts and labels are in src/deploy/environmentState.ts, the table in studio/src/EnvironmentTable.tsx, the picker in deploymentCenterHtml.ts.
+- An older deployment in the shared state is never guessed. Plan, deploy and secrets stop until the person says whose it is (`decideEnvironment` in extension.ts, `claimState` in the protocol). The answer is in `cloudforge.environments.json`. No state file is moved.
+- Secrets are kept per environment, so they are entered once for each.
+- Pasted Terraform: src/templates/pastedTerraform.ts plans it with the template import planner (`pasted: true`), a native dialog shows the result, and it is written into the .tf files. Clashing names are renamed with their references, a literal secret becomes a sensitive variable without its value, missing providers are added, and backend, moved, import and removed blocks are left out with a note.
+- `applyNewArchitectureFiles` now sends `additionsOnly`. The service's block merge dropped comments and `locals`, so templates with locals lost them too.
+- CloudFormation still becomes a drawing only. Unsaved canvas changes must be saved before pasting.
+- The `add_resource` text in canvasAbilities.ts changed. Run `pnpm abilities` again for cloudforge-agent.
+- Checks: 791 Studio tests, 560 extension tests, both type checks, a browser check of both features, and plans, applies and saves against the real service with OpenTofu and Terraform under Wine. Not run: the packaged Windows app, a real cloud.
+
 ## Closed containers keep their contents, and Shift while dragging, 22 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, on top of the entry below. Studio only, paths under extensions/cloudforge/studio/src.
