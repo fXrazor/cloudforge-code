@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Engine startup and Studio verification complete, 22 December 2026
+
+Codex verified the merged desktop at 2a9c9496da5 in E:/CFStage/guided-studio-design on codex/integrate-studio-main. The agent fix is 1d2af85c78 on cloudforge-agent dev, from E:/CFStage/agent-guided on codex/integrate-studio-dev. Only packages/cloudforge/test/{sourceEngine,engine.test,studio.test}.ts changed there. The shared source launch options disable Bun transpiler cache writes in disposable child processes. No production options, isolation, assertions or timeouts changed.
+
+The original agent suite took 227.22 seconds on the successful baseline rerun. The fixed suite passed twice in 34.09 and 24.96 seconds, including all four previously timing out tests. Agent and context type checks and 38 agent pre-push tasks passed. Node 24.23.0 Studio check and extension no-emit check passed. Totals are 12 engine, 13 context, 537 extension and 651 Studio tests, all passing. Logs under E:/CFStage include engine-confirm.log, studio-final-check.log, final-ctx.log, final-ext.log and final-studio.log. This closes the verification gaps in the entry below. No new desktop walkthrough or installer build. Repeat desktop acceptance on the next release candidate.
+
 ## Guided Studio integrated, 22 December 2026
 
 Codex integrated CloudForge Code in E:/CFStage/guided-studio-design on codex/integrate-studio-main. Merge 5af818acafa joins main 8eb3e3f530d and guided work 8fcabb43028. Resolved HANDOFF.md and the aiStudio.ts and aiStudioView.ts conflicts. Preserved account sign-in and subscription labels in advanced tools and restricted guided model choices to compatible native and bridge connections. The matching agent merge 64ee6b6a39 on codex/integrate-studio-dev in E:/CFStage/agent-guided joins 5a0aa2cecb and 932b2f4516. It covers the context package, engine, Studio sessions and tests. Both merges were pushed and checked against GitHub main and agent dev. No backend changes.
