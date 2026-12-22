@@ -1,3 +1,4 @@
+import { slideFrameSize, slideFrames } from './slideFrames.ts';
 import { identityPort } from './identityPorts.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -54,7 +55,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -150,7 +151,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onInit: (instance: ReactFlowInstance<CanvasNode, DesignEdgeType>) => void;
 	viewports: RefObject<Partial<Record<DesignMode, Viewport>>>;
  onOpenShapes: () => void;
-	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string) => string | undefined;
+	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string, slide?: boolean) => string | undefined;
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
  onAddCatalogue: (type:string, provider:Provider, position:Position, parentId?: string) => void;
 	/** Pen preset lives in App so it survives the Configuration view unmounting this canvas. */
@@ -402,6 +403,17 @@ export const DesignCanvas = memo(function DesignCanvas({
 			const id = onAddItem(kind, flow.screenToFlowPosition({ x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 }), def?.label, shape);
 			editNew(id, kind);
 		}
+	}
+
+	/** A 16:9 slide: the first one in the middle of the view, later ones to the right of the last. */
+	function createSlide() {
+		const rectangle = bounds.current?.getBoundingClientRect();
+		if (mode !== 'visual' || !flow || !rectangle) { return; }
+		const last = slideFrames(architecture).at(-1);
+		const middle = flow.screenToFlowPosition({ x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 });
+		const at = last ? { x: last.positions.visual.x + last.width + 80, y: last.positions.visual.y } : { x: middle.x - slideFrameSize.width / 2, y: middle.y - slideFrameSize.height / 2 };
+		const id = onAddItem('frame', at, 'Slide ' + (slideFrames(architecture).length + 1), undefined, undefined, true);
+		if (id) { void flow.fitBounds({ ...at, ...slideFrameSize }, { padding: 0.15, duration: 250 }); }
 	}
 
 	/** Opens Quick add at a screen point inside the canvas, or at the centre when the point is outside it. */
@@ -807,6 +819,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<button aria-label="Add sticky note" title="Add sticky note" onClick={() => createItem('note')}><StickyNote /></button>
 				<ShapeMenu active={lineTool} onLine={tool => { setHand(false); setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(''); setPenOn(false); setLineTool(tool); }} onShape={shape => createItem('shape', shape)} onMore={onOpenShapes}/>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
+				<button aria-label="Add presentation slide" title="Add a presentation slide (16:9). Export ▸ PowerPoint turns each one into a slide" onClick={createSlide}><Presentation /></button>
 				<button aria-label="Quick add" title="Quick add a resource or drawing (/ or double-click the canvas)" aria-expanded={!!quickAdd} onClick={() => openQuickAdd()}><Plus /></button>
 				<button aria-label="Connect elements" title="Connect elements" aria-expanded={creatingConnection} onClick={() => { setSelectedConnectionId(''); if (!creatingConnection) { setConnectionSourceId(selectedId); onSelect(''); } setCreatingConnection(value => !value); }}><Cable /></button>
 				</>}
@@ -1012,12 +1025,13 @@ export const DesignCanvas = memo(function DesignCanvas({
 							{frames.map((frame, index) => <li key={frame.id}>
 								<button type="button" aria-current={selectedIds.includes(frame.id) ? 'true' : undefined} onClick={() => jumpToFrame(frame, index)}>
 									<span className="canvas-frame-name">{frame.text.trim() || 'Frame ' + (index + 1)}</span>
-									<small>{frame.members.length > 0 ? frame.members.length + ' item' + (frame.members.length === 1 ? '' : 's') : 'frame'}</small>
+									<small>{frame.slide ? 'slide' : frame.members.length > 0 ? frame.members.length + ' item' + (frame.members.length === 1 ? '' : 's') : 'frame'}</small>
 									{frame.canvasLocked && <Lock size={11} aria-label="Locked" />}
 								</button>
 							</li>)}
 						</ul>
 						{mode === 'visual' && <button type="button" className="canvas-frames-add" onClick={() => createItem('frame')}><Plus size={13} />New frame</button>}
+						{mode === 'visual' && <button type="button" className="canvas-frames-add" onClick={createSlide}><Presentation size={13} />New slide</button>}
 					</div>
 				</details>}
 				<button aria-label="Zoom out" title="Zoom out" onClick={() => { autoFit.current = { at: 0 }; void flow?.zoomOut(); }}><Minus /></button>

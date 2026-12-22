@@ -101,6 +101,7 @@ import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAc
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
+import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
@@ -2390,12 +2391,26 @@ export function Studio() {
 		}
 	}, [hostBridge, openSave]);
 
-	const exportHostArtifact = useCallback((format: 'svg' | 'png', prepared?: string, suffix = '') => {
+	const exportHostArtifact = useCallback((format: 'svg' | 'png' | 'pptx', prepared?: string, suffix = '') => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
 		void (async () => {
 			try {
+				if (format === 'pptx') {
+					const { powerPointFile } = await import('./powerPointFile.ts');
+					const content = toBase64(await powerPointFile(architecture));
+					// The extension host refuses anything larger, without a message of its own.
+					if (content.length > 8 * 1024 * 1024) { throw new Error('This design has too many different icons for one PowerPoint file. Split it across fewer slides and export again.'); }
+					hostBridge.post({
+						type: 'exportArtifact',
+						format: 'pptx',
+						suggestedFileName: sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.pptx'),
+						content,
+						encoding: 'base64',
+					});
+					return;
+				}
 				const svg = prepared ?? await presentationSvg(architecture);
 				if (format === 'svg') {
 					hostBridge.post({
@@ -2668,17 +2683,17 @@ export function Studio() {
 		setMessage('Opened ' + attribute + ' in JSON Crack. Save the JSON file to bring edits back.');
 	} : undefined;
 
-	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string) => {
+	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string, slide?: boolean) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
 		if (kind === 'icon' && !isLibraryIconPath(icon)) { return undefined; }
 		const id = crypto.randomUUID();
 		// Notes, text and shapes start empty like Miro; the canvas opens the text editor on notes and text.
 		const text = { frame: 'New section', note: '', text: '', shape: '', ink: '', icon: '' }[kind];
 		// Icons sit centred on the drop point like resource nodes, at resource-icon size.
-		const size = kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : kind === 'shape' ? shapeSize(shape) : { width: 220, height: 140 };
+		const size = slide ? slideFrameSize : kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : kind === 'shape' ? shapeSize(shape) : { width: 220, height: 140 };
 		const at = kind === 'icon' ? { x: position.x - size.width / 2, y: position.y - size.height / 2 } : position;
 		dispatch({ type: 'addItem', item: {
-			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text: kind === 'shape' ? text : caption ?? text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
+			id, kind, shape, ...(slide ? { slide: true as const } : {}), ...(kind === 'icon' ? { icon } : {}), text: kind === 'shape' ? text : caption ?? text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
 			...(kind === 'shape' ? newShapeColours(shape, storedShapeLook()) : {}), ...size, members: []
 		} });
 		setSelectedId(id);

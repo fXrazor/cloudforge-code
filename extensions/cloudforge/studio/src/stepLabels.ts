@@ -68,6 +68,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'fitFrame': return `Fitted ${nameOf(before, command.id)}`;
 				case 'convertItem': return many(before, command.ids, 'Changed type of');
 				case 'spawnConnected': return 'Added a connected item';
+				case 'slide': return command.on ? 'Made a presentation slide' : 'Turned a slide into a frame';
 				case 'containerStyle': return command.icon ? 'Showed containers as icons' : 'Showed container boxes';
 				case 'cutInk': return 'Erased part of a drawing';
 				case 'addItems': return `Added ${command.items.length} items`;

@@ -1093,7 +1093,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
+	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'pptx' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }

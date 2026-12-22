@@ -42,7 +42,7 @@ export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; disp
 	cost?: CostBadgeView;
 	/** AI Studio comments pinned to this resource, and what a click on the pin does. */
 	comment?: CommentPinView; onComment?: (commentId: string) => void }, 'resource'>;
-export type BoardNodeType = Node<{ item: BoardItem; mode: DesignMode; dispatch: Dispatch<Action>; editToken?: number }, 'board'>;
+export type BoardNodeType = Node<{ item: BoardItem; mode: DesignMode; dispatch: Dispatch<Action>; editToken?: number; /** Its number in the presentation, for a slide. */ slide?: number }, 'board'>;
 export type CanvasNode = ResourceNodeType | BoardNodeType;
 
 export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeProps<ResourceNodeType>) {
@@ -122,11 +122,12 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const rotation = turning ?? item.rotation ?? 0;
 	const scopeIcon = frameScopeIcon(item);
 	return (<>
-		<NodeResizer isVisible={data.mode === 'visual' && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
+		<NodeResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
-		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (selected ? ' is-selected' : '')}
+		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.slide ? ' is-slide' : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}) }}>
    {item.kind === 'frame' && <ContainerBorderHit />}
+   {data.slide !== undefined && <span className="slide-number" title={'Slide ' + data.slide + ' in the PowerPoint export. Slides run left to right, then down.'}>{data.slide}</span>}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}
    {scopeIcon && <img className="frame-scope-icon" src={'./assets/' + scopeIcon} alt="" title="Subscription" draggable={false}/>}
 			{item.kind === 'shape' && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} style={{ fill: item.fill ?? shapeDefaults(item.shape, 'var(--text)').fill, stroke: item.strokeColor ?? shapeDefaults(item.shape, 'var(--text)').stroke }} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}

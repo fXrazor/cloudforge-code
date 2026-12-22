@@ -1706,3 +1706,7 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .resource-icon-container > .node-form-review { position: absolute; right: -10px; top: -8px; }
 .board-item.frame.is-plain { border-color: transparent !important; background: transparent !important; }
 .board-item.frame.is-plain.is-selected { border-color: var(--accent) !important; }
+
+/* Presentation slides: a frame with a solid edge and its number in the PowerPoint export. */
+.board-item.frame.is-slide { border-style: solid; border-radius: 4px; box-shadow: 0 2px 14px rgb(0 0 0 / 8%); }
+.slide-number { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; pointer-events: auto; }

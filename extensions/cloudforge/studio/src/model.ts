@@ -188,6 +188,8 @@ export interface BoardItem {
 	width: number;
 	height: number;
 	members: string[];
+	/** Frames only: a 16:9 presentation slide, exported to PowerPoint in reading order. */
+	slide?: true;
 	/** Frames only: show the title without the outline and background. */
 	containerStyle?: 'icon';
 }
@@ -594,7 +596,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 		case 'resizeItem':
 			if (architecture.items.find(item => item.id === action.id)?.canvasLocked) { return architecture; }
 			if (![action.width, action.height, action.position.x, action.position.y].every(Number.isFinite) || action.width <= 0 || action.height <= 0) { return architecture; }
-			return editArchitecture(editArchitecture(architecture, { type: 'moveItem', id: action.id, mode: action.mode, position: action.position }), { type: 'updateItem', id: action.id, patch: { width: action.width, height: action.height } });
+			return editArchitecture(applyCanvasCommand(architecture, { kind: 'move', mode: action.mode, positions: { [action.id]: action.position }, alone: true }), { type: 'updateItem', id: action.id, patch: { width: action.width, height: action.height } });
 		case 'deleteItem':
 			return applyCanvasCommand(architecture, { kind: 'delete', ids: [action.id] });
 		case 'moveItem': {

@@ -61,7 +61,7 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${scope}${label}${tags}</g>`;
 }
 
-async function dataUrl(url: string): Promise<string> {
+export async function dataUrl(url: string): Promise<string> {
  const response = await fetch(url);
  if (!response.ok) { throw new Error('Unable to load export icon'); }
  const blob = await response.blob();
@@ -101,10 +101,15 @@ export async function presentationSvg(architecture: Architecture): Promise<strin
  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}" font-family="Segoe UI, sans-serif" fill="#203049"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7565bd"/></marker></defs><rect x="${x}" y="${y}" width="${width}" height="${height}" fill="white"/><text x="${x + 20}" y="${y + 30}" font-size="20">${escape(architecture.name)}</text>${items}${edges}${nodes}</svg>`;
 }
 
-export async function exportPresentation(architecture: Architecture, format: 'svg' | 'png' | 'pdf') {
+export async function exportPresentation(architecture: Architecture, format: 'svg' | 'png' | 'pdf' | 'pptx') {
  // Open print window during the user gesture, before awaiting icon loading.
  const printWindow = format === 'pdf' ? window.open('', '_blank') : null;
  try {
+  if (format === 'pptx') {
+   const { powerPointFile } = await import('./powerPointFile.ts');
+   const url = URL.createObjectURL(new Blob([await powerPointFile(architecture) as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })); const link = document.createElement('a');
+   link.href = url; link.download = 'cloudforge-architecture.pptx'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); return;
+  }
   const svg = await presentationSvg(architecture);
   if (format === 'pdf') {
    if (!printWindow) { throw new Error('Allow the print window to save a PDF.'); }

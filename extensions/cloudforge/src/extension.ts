@@ -3352,6 +3352,8 @@ export function activate(context: ExtensionContext): void {
 				? { 'CloudForge Project Bundle': ['zip'] }
 				: format === 'svg'
 				? { 'SVG Diagram': ['svg'] }
+				: format === 'pptx'
+				? { [l10n.t('PowerPoint Presentation')]: ['pptx'] }
 				: format === 'png'
 					? { 'PNG Image': ['png'] }
 					: format === 'bicep'

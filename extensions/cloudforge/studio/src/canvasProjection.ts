@@ -8,6 +8,7 @@
  * node and went cubic on large diagrams), and the node cache hands back the previous node object
  * when nothing it shows changed, so React Flow and the memoised node components skip it.
  */
+import { slideFrames } from './slideFrames.ts';
 import type { Dispatch } from 'react';
 import type { Action, Architecture, BoardItem, DesignMode, Resource } from './model.ts';
 import type { CanvasNode, ResourceNodeType } from './ResourceNode.tsx';
@@ -79,11 +80,12 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 	const reuse = (node: CanvasNode) => inputs.cache ? inputs.cache.reuse(node) : node;
 	const parentOf = new Map<string, string | undefined>();
 
+	const slides = new Map(slideFrames(architecture).map((item, index) => [item.id, index + 1]));
 	const boardNodes: CanvasNode[] = architecture.items.map(item => {
 		parentOf.set(item.id, undefined);
 		return {
 			id: item.id, type: 'board' as const, position: item.positions[mode],
-			data: { item, mode, dispatch, editToken: inputs.editRequest?.id === item.id ? inputs.editRequest.token : 0 },
+			data: { item, mode, dispatch, slide: slides.get(item.id), editToken: inputs.editRequest?.id === item.id ? inputs.editRequest.token : 0 },
 			style: { width: item.width, height: item.height },
 			ariaLabel: item.kind === 'ink' ? 'Freehand drawing' : item.kind + ', ' + item.text,
 			selected: selected.has(item.id), draggable: mode === 'visual' && !item.canvasLocked, connectable: mode === 'visual', deletable: mode === 'visual',

@@ -57,7 +57,7 @@ export type CanvasGridMode = 'lines' | 'dots' | 'none';
 export type ArchitectureLayer = 'infrastructure' | 'platforms' | 'applications' | 'security' | 'operations';
 export type CanvasFrameColor = 'blue' | 'emerald' | 'amber' | 'violet' | 'slate';
 export type CanvasAnnotationColor = 'amber' | 'blue' | 'emerald' | 'rose';
-export type ExportFormat = 'svg' | 'png' | 'markdown' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
+export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
 
 export const ARCHITECTURE_LAYERS: readonly ArchitectureLayer[] = [
 	'infrastructure',
@@ -1741,6 +1741,7 @@ export function isValidExportFileName(value: unknown, format: ExportFormat): val
 	switch (format) {
 		case 'svg': return lower.endsWith('.svg');
 		case 'png': return lower.endsWith('.png');
+		case 'pptx': return lower.endsWith('.pptx');
 		case 'markdown': return lower.endsWith('.md');
 		case 'bundle': return lower.endsWith('.zip');
 		case 'bicep': return lower.endsWith('.bicep');
@@ -2541,6 +2542,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (
 				value.format !== 'svg'
 				&& value.format !== 'png'
+				&& value.format !== 'pptx'
 				&& value.format !== 'markdown'
 				&& value.format !== 'bicep'
 				&& value.format !== 'arm'
@@ -2556,7 +2558,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (value.encoding !== 'utf8' && value.encoding !== 'base64') {
 				return undefined;
 			}
-			if ((value.format === 'png' || value.format === 'bundle') && value.encoding !== 'base64') {
+			if ((value.format === 'png' || value.format === 'pptx' || value.format === 'bundle') && value.encoding !== 'base64') {
 				return undefined;
 			}
 			if (typeof value.content !== 'string' || value.content.length === 0 || value.content.length > MAX_EXPORT_CHARS) {

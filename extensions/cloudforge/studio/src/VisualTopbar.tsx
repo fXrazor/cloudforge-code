@@ -26,7 +26,7 @@ export interface TopbarHostProps {
 	readonly onAssistant?: () => void;
 	readonly onSaveDraft: () => void;
 	readonly onToggleFocusMode?: () => void;
-	readonly onExportArtifact?: (format: 'svg' | 'png') => void;
+	readonly onExportArtifact?: (format: 'svg' | 'png' | 'pptx') => void;
 	readonly onExportPortableBundle?: () => void;
 	/** Organise files: split a large file into files by purpose. */
 	readonly onOrganiseFiles?: () => void;
@@ -101,6 +101,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
     <button onClick={onExport}>Graph JSON</button>
     <button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('svg'); } else { void exportPresentation(architecture, 'svg'); } }}>SVG image</button>
     <button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('png'); } else { void exportPresentation(architecture, 'png'); } }}>PNG image</button>
+    <button title="Each presentation slide on the canvas becomes a PowerPoint slide you can edit; without slides, the whole design goes on one" onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('pptx'); } else { void exportPresentation(architecture, 'pptx'); } }}>PowerPoint (.pptx)</button>
     <button onClick={() => { void exportPresentation(architecture, 'pdf'); }}>Print / Save PDF</button>
    </div></details>
   </div>
@@ -117,7 +118,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
    {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button onClick={host.onExportPortableBundle}>Export portable Terraform bundle…</button>}
    {onExportBundle && <button onClick={onExportBundle}>Export project bundle (.zip)</button>}{onImportBundle && <button onClick={() => bundleInput.current?.click()}>Import project bundle…</button>}
    <button onClick={onExport}>Export graph JSON</button><button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('svg'); } else { void exportPresentation(architecture, 'svg'); } }}>Export SVG</button>
-   <button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('png'); } else { void exportPresentation(architecture, 'png'); } }}>Export PNG</button><button onClick={() => { void exportPresentation(architecture, 'pdf'); }}>Print / Save PDF</button>
+   <button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('png'); } else { void exportPresentation(architecture, 'png'); } }}>Export PNG</button><button title="Each presentation slide on the canvas becomes a PowerPoint slide you can edit; without slides, the whole design goes on one" onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('pptx'); } else { void exportPresentation(architecture, 'pptx'); } }}>Export PowerPoint</button><button onClick={() => { void exportPresentation(architecture, 'pdf'); }}>Print / Save PDF</button>
   </div></details>
   {onImportBundle && <input ref={bundleInput} type="file" accept=".zip,application/zip" hidden aria-hidden="true" tabIndex={-1} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) { onImportBundle(file); } }} />}
  </header>;

@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { slideBox } from './slideFrames.ts';
 import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
 import type { ShapeId } from './shapes.ts';
 import { normaliseTagLabel, noteTagLimits, sameTag, type NoteTag } from './noteTags.ts';
@@ -16,7 +17,7 @@ export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } fro
 export type TextAppearance = Pick<BoardItem, 'fontSize' | 'bold' | 'italic' | 'underline' | 'textColor' | 'fontFamily' | 'textAlign' | 'verticalAlign' | 'fill' | 'opacity' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>;
 export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
 export type CanvasCommand =
-	| { kind: 'move'; mode: DesignMode; positions: Record<string, Position>; fit?: boolean }
+	| { kind: 'move'; mode: DesignMode; positions: Record<string, Position>; fit?: boolean; alone?: boolean }
 	| { kind: 'style'; ids: string[]; patch: Partial<TextAppearance> }
 	/** Put one tag on, or take it off, every selected sticky note (1 undo step). */
 	| { kind: 'tag'; ids: string[]; tag: NoteTag; on: boolean }
@@ -38,6 +39,8 @@ export type CanvasCommand =
 	| { kind: 'convertItem'; ids: string[]; targetKind: 'note' | 'shape' | 'text'; shape?: ShapeId }
 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
 	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: ConnectedCopyDirection; mode: DesignMode }
+	/** Turn frames into 16:9 presentation slides, growing them about their centre, or back into plain frames. */
+	| { kind: 'slide'; ids: string[]; on: boolean }
 	/** Show containers and frames as just their icon and name, or with their box; without `ids`, all of them. */
 	| { kind: 'containerStyle'; ids?: string[]; icon: boolean }
 	/** Precision eraser: each rubbed stroke becomes the pieces that are left of it (1 undo step). */
@@ -153,6 +156,23 @@ export function sceneOrder(architecture: Architecture): string[] {
 	return [...frames,...containers,...new Set([...(architecture.layerOrder ?? []).filter(id => known.has(id)&&!containers.includes(id)), ...defaultOrder.filter(id=>!containers.includes(id))])];
 }
 
+/** What sits on a slide: elements with their middle on it, leaving out resources that travel with a container. */
+function onSlide(architecture: Architecture, frame: BoardItem, mode: DesignMode): string[] {
+	const at = frame.positions[mode];
+	const inside = (position: Position, width: number, height: number) => {
+		const x = position.x + width / 2 - at.x; const y = position.y + height / 2 - at.y;
+		return x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
+	};
+	return [
+		...architecture.items.filter(item => item.id !== frame.id && !item.slide && inside(item.positions[mode], item.width, item.height)),
+		...architecture.resources.filter(resource => {
+			if (visualAncestors(architecture, resource).length) { return false; }
+			const size = isResourceContainer(resource) ? resourceDimensions(architecture, resource, mode) : { width: resourceIconSize(resource), height: resourceIconSize(resource) };
+			return inside(resource.positions[mode], size.width, size.height);
+		}),
+	].map(element => element.id);
+}
+
 export function selectionFragment(architecture: Architecture, ids: string[], connectionIds: string[] = [], mode: DesignMode = 'visual'): Architecture {
 	const selected = new Set(expandGroups(architecture, ids));
 	for (const frame of architecture.items.filter(item => item.kind === 'frame' && selected.has(item.id))) { frame.members.forEach(id => selected.add(id)); }
@@ -182,7 +202,8 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			// A moved frame owns the delta for its children, even if a child was also selected.
 			for (const frame of architecture.items.filter(item => item.kind === 'frame' && destinations.has(item.id))) {
 				const next = destinations.get(frame.id)!; const before = frame.positions[command.mode];
-				for (const id of frame.members) { const child = byId.get(id); if (child && !child.canvasLocked && !pinnedContainers.has(id)) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
+				if (command.alone) { continue; }
+				for (const id of frame.slide ? new Set([...frame.members, ...onSlide(architecture, frame, command.mode)]) : frame.members) { const child = byId.get(id); if (child && !child.canvasLocked && !pinnedContainers.has(id)) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
 			}
 			for (const container of architecture.resources.filter(item=>destinations.has(item.id)&&isResourceContainer(item)).sort((a,b)=>visualAncestors(architecture,a).length-visualAncestors(architecture,b).length)) {
 				const next = destinations.get(container.id)!; const before = container.positions[command.mode];
@@ -415,9 +436,8 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const boxes = members.map(boxOf);
 			const minX = Math.min(...boxes.map(box => box.x)); const minY = Math.min(...boxes.map(box => box.y));
 			const maxX = Math.max(...boxes.map(box => box.x + box.width)); const maxY = Math.max(...boxes.map(box => box.y + box.height));
-			const pos = { x: Math.round(minX - 36), y: Math.round(minY - 40) };
-			const width = Math.max(200, Math.round(maxX - minX + 72));
-			const height = Math.max(140, Math.round(maxY - minY + 76));
+			const tight = { x: Math.round(minX - 36), y: Math.round(minY - 40), width: Math.max(200, Math.round(maxX - minX + 72)), height: Math.max(140, Math.round(maxY - minY + 76)) };
+			const { x, y, width, height } = frame.slide ? slideBox(tight) : tight; const pos = { x, y };
 			const unchanged = frame.positions[command.mode].x === pos.x && frame.positions[command.mode].y === pos.y && frame.width === width && frame.height === height && frame.members.length === members.length && frame.members.every((id, index) => id === members[index]);
 			if (unchanged) { return architecture; }
 			const memberSet = new Set(members);
@@ -456,6 +476,17 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			delete spawned.tags;
 			const link = { id: command.connectionId, source: elementEndpoint(source.id, fromPort), target: elementEndpoint(command.id, toPort), routing: 'elbow' as const };
 			return { ...architecture, items: [...architecture.items, spawned], connections: [...architecture.connections, link], layerOrder: [...sceneOrder(architecture), command.id] };
+		}
+		case 'slide': {
+			let changed = false;
+			const items = architecture.items.map(item => {
+				if (item.kind !== 'frame' || !editable.has(item.id) || !!item.slide === command.on) { return item; }
+				changed = true;
+				if (!command.on) { const plain = { ...item }; delete plain.slide; return plain; }
+				const { x, y, width, height } = slideBox({ ...item.positions.visual, width: item.width, height: item.height });
+				return { ...item, slide: true as const, width, height, positions: { visual: { x, y }, technical: { x, y } } };
+			});
+			return changed ? { ...architecture, items } : architecture;
 		}
 		case 'containerStyle': {
 			const chosen = command.ids && new Set(command.ids); let changed = false;
