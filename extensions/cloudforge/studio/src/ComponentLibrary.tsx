@@ -38,9 +38,11 @@ function contents({ architecture }: Component): string {
 	return [...count(architecture.resources.length, 'resource', 'resources'), ...count(architecture.items.length, 'drawing', 'drawings')].join(', ');
 }
 
-/** Saved selections, ready to be placed on any architecture. */
-export function ComponentLibrary({ components, currentArchitecture, naming, onNamed, onBack, onClose, onAdd, onRename, onDelete, onSaveSelection }: {
+/** Saved selections of this project, ready to be placed on any of its architectures. */
+export function ComponentLibrary({ components, project, loose = 0, onMoveIn, currentArchitecture, naming, onNamed, onBack, onClose, onAdd, onRename, onDelete, onSaveSelection }: {
 	components: readonly Component[]; currentArchitecture: string;
+	/** The project they belong to; absent when none is open. */
+	project?: string; /** How many wait outside any project. */ loose?: number; onMoveIn?: () => void;
 	/** A component just saved, whose name is offered for editing. */
 	naming?: string; onNamed: () => void;
 	onBack: () => void; onClose: () => void; onAdd: (component: Component) => void; onRename: (id: string, name: string) => void; onDelete: (id: string) => void;
@@ -69,9 +71,11 @@ export function ComponentLibrary({ components, currentArchitecture, naming, onNa
 		<header className="shape-library-heading"><button aria-label="Back to resources" title="Back to resources" onClick={onBack}><ArrowLeft size={16}/></button><h2>Components</h2><button aria-label="Close components" title="Close" onClick={onClose}><X size={16}/></button></header>
 		{components.length > 0 && <label className="lab-search"><Search size={14}/><input aria-label="Search components" placeholder="Search components" value={query} onChange={event => setQuery(event.target.value)}/></label>}
 		<div className="shape-library-body">
+			<p className="component-home">{project ? <>Shared by every architecture in <strong>{project}</strong>. Other projects don’t see them.</> : 'No project is open. These stay on this computer until you move them into a project.'}</p>
+			{!!project && loose > 0 && <div className="component-loose"><span>{loose === 1 ? '1 component was' : loose + ' components were'} saved while no project was open.</span><button type="button" onClick={onMoveIn}>Move into this project</button></div>}
 			{here.length > 0 && <><h3 className="component-heading">From this architecture</h3><ul>{here.map(card)}</ul></>}
-			{elsewhere.length > 0 && <><h3 className="component-heading">From other architectures</h3><ul>{elsewhere.map(card)}</ul></>}
-			{!components.length && <p className="component-empty">Select something on the canvas, such as a VM with its network and disks, and save it here. You can then add it to any architecture with its settings.</p>}
+			{elsewhere.length > 0 && <><h3 className="component-heading">From other architectures in this project</h3><ul>{elsewhere.map(card)}</ul></>}
+			{!components.length && <p className="component-empty">Select something on the canvas, such as a VM with its network and disks, and save it here. You can then add it to any architecture in this project, with its settings.</p>}
 			{components.length > 0 && !matches.length && <p role="status">No components match “{query}”.</p>}
 		</div>
 		<footer className="shape-library-footer"><button type="button" disabled={!onSaveSelection} title={onSaveSelection ? undefined : 'Select something on the canvas first'} onClick={onSaveSelection}><ComponentIcon size={14}/>Save selection as component</button></footer>

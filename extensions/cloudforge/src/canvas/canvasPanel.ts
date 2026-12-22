@@ -69,7 +69,7 @@ import {
 	type SaveAllApplyResult,
 	type SaveAllFile,
 	type SaveAllPreviewResult,
-	type CanvasComponent,
+	type CanvasComponentList,
 	type ExportFormat,
 	type CanvasCostBadges,
 	type CanvasComments,
@@ -264,7 +264,7 @@ export interface CanvasPanelHost {
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
 	/** Quick sketches kept on this computer (see sketches/sketchStore.ts). */
 	sketches?: CanvasSketchHost;
-	/** Reusable components, shared by every project on this computer. */
+	/** Reusable components of the open project, shared by its architectures. */
 	components?: CanvasComponentHost;
 	/** The New project setup page pressed Create. */
 	onCreateProjectFromSetup?(setup: CanvasProjectSetup): Promise<{ readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }>;
@@ -286,10 +286,12 @@ export interface CanvasPanelHost {
 
 /** What the start canvas can do with quick sketches. Every call names a sketch only by its id. */
 export interface CanvasComponentHost {
-	list(): Promise<readonly CanvasComponent[]>;
+	list(): Promise<CanvasComponentList>;
 	save(name: string, architecture: Readonly<Record<string, unknown>>): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly message: string }>;
 	rename(componentId: string, name: string): Promise<void>;
 	delete(componentId: string): Promise<void>;
+	/** Moves components kept outside any project into the open one; resolves with what to tell the person. */
+	moveIn(): Promise<string>;
 }
 
 export interface CanvasSketchHost {
@@ -740,10 +742,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
-	private async postComponents(saved?: { readonly ok: true; readonly id: string } | { readonly ok: false; readonly message: string }): Promise<void> {
-		const components = await this.host.components?.list() ?? [];
+	private async postComponents(saved?: { readonly ok: true; readonly id: string } | { readonly ok: false; readonly message: string }, message?: string): Promise<void> {
+		const list = await this.host.components?.list() ?? { components: [] };
 		if (this.panel && this.ready) {
-			this.post({ type: 'componentList', components, ...(saved ? saved.ok ? { saved: saved.id } : { message: saved.message } : {}) });
+			this.post({ type: 'componentList', ...list, ...(saved ? saved.ok ? { saved: saved.id } : { message: saved.message } : message ? { message } : {}) });
 		}
 	}
 
@@ -1947,6 +1949,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'componentDelete':
 				await this.host.components?.delete(message.componentId);
 				await this.postComponents();
+				return;
+			case 'componentsMoveIn':
+				await this.postComponents(undefined, await this.host.components?.moveIn());
 				return;
 			case 'sketchOpen': {
 				const opened = this.graph ? undefined : await this.host.sketches?.open(message.sketchId);

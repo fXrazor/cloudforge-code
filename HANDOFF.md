@@ -35,6 +35,16 @@ Added later the same day, all in studio/src unless a path is given:
 - Checks: 775 Studio tests, 544 extension tests (543 passed, 1 skipped), both type checks, and browser checks against a stand-in for the host. Not run: the packaged Windows app, the real Rust service, a real deployment. scripts/hosted-refresh-verify.mjs stops at a caption that #101 removed and needs updating.
 - Next: Dale tests from the checklists, then merge #102. The installer is still on hold. Needs Dale: live sharing, and pasted Terraform as editable resources.
 
+## Mind maps out of Templates, components per project, 22 December 2026
+
+Claude, same branch and pull request (#101) as the three entries below. No installer built.
+
+- Mind maps are only on the creation toolbar (and M), as in Miro. The Templates drawer now holds cloud patterns and documents. The toolbar button has its own mind map icon.
+- Components belong to the open project and are shared by its architectures (Dale's decision). src/sketches/componentShelf.ts keeps them in `<project>/.cloudforge/components/<id>.json`, so they travel with the project folder and its Git repository. They are not yet part of an exported project bundle.
+- With no project open, such as in a quick sketch, they stay in globalStorage/components. The Components panel of a project then offers "Move into this project"; one that cannot be written stays where it was.
+
+Checks on Linux: 752 Studio tests, 544 extension tests, both type checks. Not tested: the Windows desktop.
+
 ## Pages written as blocks, and comments the AI acts on, 22 December 2026
 
 Claude, same branch and pull request (#101) as the two entries below, plus branch `claude/project-thread-4k12dp` in cloudforge-agent (pull request to `dev`). No installer built.
@@ -85,7 +95,7 @@ New in extensions/cloudforge/studio/src:
 - Pen: ink.ts (curve fitting), smartDrawing.ts, penSettings.ts, PenOptions.tsx. Shapes: shapes.ts (about 85), ShapeMenu.tsx, ShapeLibrary.tsx, shapeLook.ts.
 - Containers and frames as an icon only: `containerStyle: 'icon'`, per element and for all in the View panel. Boxes are the default.
 - Slides: `slide: true` on a frame, slideFrames.ts (order, 16:9), powerPoint.ts (hand-written OOXML, no dependency), powerPointFile.ts (icons to PNG in the browser). Export format `pptx` added to the canvas protocol and the save dialog.
-- Components: components.ts, ComponentLibrary.tsx. Stored by SketchStore in globalStorage/components, one file each. Secret values, source locations and links outside the selection are left out.
+- Components: components.ts, ComponentLibrary.tsx. Stored by SketchStore, one file each (since moved into the project, see the top entry). Secret values, source locations and links outside the selection are left out.
 
 Fixed: the host's sanitizeViewState dropped every Studio drawing, so notes, lines, groups and layers were lost when a project architecture was closed and reopened. They now travel whole in the view state as `board` (studio/src/boardState.ts, sanitizeBoard in src/canvas/protocol.ts, 1 MB cap).
 

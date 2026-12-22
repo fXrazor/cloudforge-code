@@ -122,7 +122,6 @@ import { OpenElement } from './Markdown.tsx';
 import { PatternLibrary } from './PatternLibrary.tsx';
 import { patternDrawing } from './designPatterns.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
-import { mindMapItems, mindTemplates } from './mindMap.ts';
 import { quickAddDefaultProvider } from './quickAdd.ts';
 import { loadIconLibrary } from './iconLibrary.ts';
 import { drawingFromDrawio, iconMatcher, isDrawio } from './drawio.ts';
@@ -187,6 +186,7 @@ export function Studio() {
 	const [codeReveal, setCodeReveal] = useState<RevealCode>();
  const [shapesOpen, setShapesOpen] = useState(false);
 	const [componentsOpen, setComponentsOpen] = useState(false);
+	const [componentHome, setComponentHome] = useState<{ project?: string; loose?: number }>({});
 	const [components, setComponents] = useState<readonly Component[]>(() => hostBridge.isHosted ? [] : readLocalComponents());
 	const [namingComponent, setNamingComponent] = useState<string>();
   const shapesOnly = useRef(false);
@@ -960,6 +960,7 @@ export function Studio() {
 					break;
 				case 'componentList':
 					setComponents(incoming.components.map(parseComponent).filter((item): item is Component => !!item));
+					setComponentHome({ project: incoming.project, loose: incoming.loose });
 					if (incoming.saved) { setNamingComponent(incoming.saved); }
 					if (incoming.message) { setMessage(incoming.message); }
 					break;
@@ -2823,12 +2824,11 @@ export function Studio() {
 			setMessage((resources.length ? `${resources.length === 1 ? resources[0].name + ' is' : resources.length + ' blocks are'} now real in ${providerNames[provider]}. Check the settings before you deploy.` : 'Nothing was changed.') + (left.length ? ' Could not be made real: ' + left.join(', ') + '.' : ''));
 		}).catch(() => setMessage('Unable to load the provider catalogue.'));
 	};
-	/** Something ready made from the drawers: `card:adr`, `pattern:zero-trust` or `mind:curve-both`. */
+	/** Something ready made from the drawers: `card:adr`, `block:network` or `pattern:zero-trust`. */
 	const addReady = (ready: string, position?: Position) => {
-		const [group, id] = ready.split(':'); const makeId = () => crypto.randomUUID(); const mind = group === 'mind' ? mindTemplates.find(item => item.id === id) : undefined;
+		const [group, id] = ready.split(':'); const makeId = () => crypto.randomUUID();
 		if (group === 'card' && Object.hasOwn(docKinds, id)) { placeDrawing({ items: [docCard(id as DocKind, makeId(), { x: 0, y: 0 })] }, position); }
 		else if (group === 'block' && isBlockId(id)) { placeDrawing({ items: [blockItem(id, makeId(), { x: 0, y: 0 })] }, position); }
-		else if (mind) { placeDrawing({ items: mindMapItems(mind, { x: 0, y: 0 }, makeId) }, position); }
 		else if (group === 'pattern') { const drawing = patternDrawing(id, makeId); if (drawing) { placeDrawing(drawing, position); } }
 	};
 	const openPage = useCallback((id: string) => { setCommentId(''); setDocId(id); }, []);
@@ -2960,7 +2960,7 @@ export function Studio() {
 				} : undefined} />
 			<div className="studio-body">
 				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onPaletteVersion={hostSnapshot ? (provider, version) => hostBridge.post({ type: 'selectPaletteVersion', provider, version }) : undefined} onUpgradeProvider={hostSnapshot ? runHostUpgradeProvider : undefined} onOpenProviderLibrary={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openProviderLibrary' }) : undefined} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
-					onComponentsOpen={openComponents} onReady={id => addReady(id)} onPatterns={openPatterns} componentPanel={patternsOpen ? <PatternLibrary onAdd={id => addReady(id)} onClose={() => { setPatternsOpen(false); setLibraryOpen(false); }} onDeployable={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined}/> : componentsOpen && <ComponentLibrary components={components} currentArchitecture={architecture.name} naming={namingComponent} onNamed={() => setNamingComponent(undefined)}
+					onComponentsOpen={openComponents} onReady={id => addReady(id)} onPatterns={openPatterns} componentPanel={patternsOpen ? <PatternLibrary onAdd={id => addReady(id)} onClose={() => { setPatternsOpen(false); setLibraryOpen(false); }} onDeployable={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined}/> : componentsOpen && <ComponentLibrary components={components} project={hostBridge.isHosted ? componentHome.project : 'this project'} loose={componentHome.loose} onMoveIn={() => hostBridge.post({ type: 'componentsMoveIn' })} currentArchitecture={architecture.name} naming={namingComponent} onNamed={() => setNamingComponent(undefined)}
 						onBack={() => setComponentsOpen(false)} onClose={() => { setComponentsOpen(false); setLibraryOpen(false); }} onAdd={item => insertComponent(item.id)}
 						onRename={(componentId, name) => hostBridge.isHosted ? hostBridge.post({ type: 'componentRename', componentId, name }) : changeLocalComponents(list => list.map(item => item.id === componentId ? { ...item, name } : item))}
 						onDelete={componentId => hostBridge.isHosted ? hostBridge.post({ type: 'componentDelete', componentId }) : changeLocalComponents(list => list.filter(item => item.id !== componentId))}

@@ -994,9 +994,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<MindMapMenu onAdd={template => addMindMap(template)}/>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
 				<button aria-label="Add presentation slide" title="Add a presentation slide (16:9). Export ▸ PowerPoint turns each one into a slide" onClick={createSlide}><Presentation /></button>
-				<button aria-label="Templates" title="Templates · cloud patterns, documents and mind maps" onClick={onOpenPatterns}><LayoutTemplate /></button>
+				<button aria-label="Templates" title="Templates · cloud patterns and documents" onClick={onOpenPatterns}><LayoutTemplate /></button>
 				<button aria-label="Add documentation card" title="Add a Markdown note card" onClick={() => onAddReady('card:note')}><NotebookPen /></button>
-				<button aria-label="Components" title="Components · your saved selections" onClick={onOpenComponents}><ComponentIcon /></button>
+				<button aria-label="Components" title="Components · this project’s saved selections" onClick={onOpenComponents}><ComponentIcon /></button>
 				<button aria-label="Quick add" title="Quick add a resource or drawing (/ or double-click the canvas)" aria-expanded={!!quickAdd} onClick={() => openQuickAdd()}><Plus /></button>
 				<button aria-label="Connect elements" title="Connect elements" aria-expanded={creatingConnection} onClick={() => { setSelectedConnectionId(''); if (!creatingConnection) { setConnectionSourceId(selectedId); onSelect(''); } setCreatingConnection(value => !value); }}><Cable /></button>
 				<span className="tool-divider" />
