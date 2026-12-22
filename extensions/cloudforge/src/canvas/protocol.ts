@@ -1510,6 +1510,8 @@ export type ExtensionToWebviewMessage =
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
+	/** Several public values for one variables file, confirmed once. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
@@ -2310,6 +2312,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (action === 'read') { return { ...base, action, file }; }
 			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }
 			if (action === 'clear') { return { ...base, action, file, revision }; }
+			if (action === 'setMany') {
+				const { values } = value; if (!isRecord(values)) { return undefined; }
+				const entries = Object.entries(values);
+				if (!entries.length || entries.length > 200 || entries.some(([key, item]) => !/^[a-zA-Z_][\w-]{0,127}$/.test(key) || item === undefined || item === null) || JSON.stringify(values).length > 65536) { return undefined; }
+				return { ...base, action, file, revision, values };
+			}
 			if (action !== 'set' || value.value == null || JSON.stringify(value.value).length > 65536) { return undefined; }
 			return { ...base, action, file, revision, value: value.value };
 		}

@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { EnvironmentTable } from './EnvironmentTable.tsx';
 import { validationFailure, validationRuleIssue } from './variableValidation.ts';
 import { VariableImport } from './VariableImport.tsx';
 import { InputContext, InputEditor } from './StudioInputs.tsx';
@@ -72,7 +73,8 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 	</form>;
 }
 
-export function VariablePanel({ onNavigate, architecture, dispatch, code, azureRegions, selectedIds = [], provenance, onOpenTerraform }: {
+export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, dispatch, code, azureRegions, selectedIds = [], provenance, onOpenTerraform }: {
+	planFile?: string; onPlanFile?: (file: string | undefined) => void;
 	architecture: Architecture; dispatch: Dispatch<Action>; code: boolean; azureRegions?: HostCloudRegionsPayload; selectedIds?: readonly string[]; provenance?: VariableProvenanceSummary;
 	onNavigate?: (id: string) => void;
 	onOpenTerraform?: (fileName: string) => void;
@@ -162,6 +164,7 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 				{variables.length>0&&<label className="lab-search"><Search size={14} /><input aria-label="Search variables" placeholder="Search variables" value={query} onChange={event => setQuery(event.target.value)} /></label>}
   {variables.length>0&&<div className="variable-list-options"><select aria-label="Sort variables" value={sort} onChange={event => setSort(event.target.value)}><option value="name-asc">Name asc</option><option value="name-desc">Name desc</option><option value="updated-asc">Last updated asc</option><option value="updated-desc">Last updated desc</option></select><select aria-label="Filter variables" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All variables</option><option value="sensitive">Sensitive</option><option value="required">Required inputs</option><option value="referenced">Referenced</option></select></div>}
 		<button type="button" className="quiet-button" data-region-input onClick={() => { returnFocus.current = 'azure-region'; setAddingRegion(true); }}><MapPin size={14} aria-hidden="true" />Add Azure region</button>
+		<EnvironmentTable variables={variables} planFile={planFile} onPlanFile={onPlanFile}/>
 		{provenance && (
 			<details className="variable-provenance-guide">
 				<summary>

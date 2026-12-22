@@ -3253,6 +3253,9 @@ export function activate(context: ExtensionContext): void {
 			if (action === 'store') {
 				value = await window.showInputBox({ title: l10n.t('Protect {0} for this architecture', name), password: true, prompt: l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.') });
 				if (!value) { return { error: l10n.t('No change made.') }; }
+			} else if (action === 'setMany') {
+				const count = Object.keys(request.values).length;
+				if (!await window.showWarningMessage(count === 1 ? l10n.t('Save 1 value to {0}?', file!) : l10n.t('Save {0} values to {1}?', count, file!), { modal: true, detail: Object.keys(request.values).join(', ') }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
 			} else if (action === 'forget' || action === 'set' || action === 'clear') {
 				const title = action === 'forget' ? l10n.t('Forget the protected value for {0}?', name) : l10n.t('Save the reviewed change to {0} in {1}?', name, file!);
 				if (!await window.showWarningMessage(title, { modal: true }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
@@ -3264,6 +3267,17 @@ export function activate(context: ExtensionContext): void {
 			const snapshot = captureActiveBuffers(current);
 			if (action !== 'inventory' && (!snapshot || snapshot.incomplete || snapshot.entries.some(entry => entry.dirty && (entry.kind === 'hcl' || entry.relativePath.toLowerCase() === file?.toLowerCase())))) {
 				return { error: l10n.t('Save or revert pending Terraform edits before changing this input.') };
+			}
+			if (action === 'setMany') {
+				// The service writes one input at a time and returns the new revision of the file for the next one.
+				const saved: string[] = []; let at = revision;
+				for (const [input, next] of Object.entries(request.values)) {
+					const written = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action: 'set', name: input, file, revision: at, value: next });
+					const reply = written.ok ? written.value as { revision?: unknown } | undefined : undefined;
+					if (typeof reply?.revision !== 'string') { return { saved, revision: at, error: !written.ok && written.error.code === 'STALE_SOURCE' ? l10n.t('{0} changed while saving. Open the table again to continue.', file!) : l10n.t('{0} could not be saved to {1}. Check its declaration and the file.', input, file!) }; }
+					at = reply.revision; saved.push(input);
+				}
+				return { saved, revision: at };
 			}
 			const result = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action, name, file, revision, value });
 			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };

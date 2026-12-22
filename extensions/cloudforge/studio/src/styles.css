@@ -193,6 +193,38 @@ label.view-row:hover { background: var(--hover); }
 .shape-group .shape-grid.block-grid > button > svg { flex: none; width: 26px; height: 26px; }
 .canvas-context-item .menu-label > small { display: block; color: var(--muted); font-size: 11px; }
 .selection-quick-actions .make-real { color: var(--accent); font-weight: 600; }
+.environment-overlay { position: fixed; inset: 0; z-index: 60; background: #0006; }
+.environment-dialog { position: fixed; z-index: 61; inset: 50% auto auto 50%; translate: -50% -50%; display: flex; flex-direction: column; width: min(1040px, calc(100vw - 48px)); max-height: calc(100dvh - 64px); color: var(--text); background: var(--panel-solid); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 24px 60px -16px #0006; }
+.environment-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 18px 8px; }
+.environment-dialog h2 { margin: 0; font-size: 16px; }
+.environment-dialog header p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.environment-dialog > header > button { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 0; background: transparent; color: var(--muted); }
+.environment-bar, .environment-bar form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.environment-bar { min-height: 44px; padding: 4px 18px; font-size: 13px; }
+.environment-bar input:not([type="checkbox"]), .environment-bar select { min-height: 32px; }
+.environment-bar form label, .environment-filter { display: inline-flex; align-items: center; gap: 6px; }
+.environment-filter { margin-left: auto; color: var(--muted); }
+.environment-note { margin: 4px 18px 12px; color: var(--muted); font-size: 13px; }
+.environment-scroll { overflow: auto; border-block: 1px solid var(--border); }
+.environment-dialog table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.environment-dialog th, .environment-dialog td { padding: 5px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; font-weight: 400; }
+.environment-dialog thead th { position: sticky; top: 0; z-index: 2; min-width: 150px; background: var(--panel-solid); }
+.environment-dialog th:first-child { position: sticky; left: 0; z-index: 1; max-width: 260px; background: var(--panel-solid); }
+.environment-dialog thead th:first-child { z-index: 3; }
+.environment-dialog th small { display: block; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.environment-dialog thead label { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px; }
+.environment-dialog tr.differs > th code { font-weight: 700; }
+.environment-value { display: flex; align-items: center; gap: 2px; }
+.environment-value > button { min-height: 28px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
+.environment-value > button:first-child { flex: 1; min-width: 0; max-width: 240px; padding: 3px 6px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+.environment-value > button:hover:not(:disabled) { background: var(--hover); }
+.environment-value > button.is-own { color: var(--text); font-weight: 600; }
+.environment-value > button.is-missing, .environment-dialog th small.is-missing { color: var(--danger); }
+.environment-dialog td input, .environment-dialog td select { width: 100%; min-height: 28px; font-size: 12px; }
+.environment-secret { display: inline-flex; align-items: center; gap: 5px; padding: 5px 6px; color: var(--muted); font-size: 12px; }
+.environment-dialog > footer { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 18px 14px; font-size: 12px; }
+.environment-dialog > footer p { margin: 0; color: var(--muted); line-height: 1.45; }
+.environment-dialog > footer p[role="status"]:not(:empty) { color: var(--text); }
 .canvas-options { gap: 8px; }
 .view-switcher > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-switcher.is-filtered { color: var(--accent); border-color: var(--accent); }
