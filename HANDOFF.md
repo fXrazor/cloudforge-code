@@ -9,7 +9,7 @@ Branch claude/project-thread-iwqh8c on fXrazor/vscode, from main 6aa4ebe3. PR #1
 - An AzureRM `*_name` field reading `.id` is an error with a "Use the name" button; an undeclared variable offers the one similar declared variable. studio/src/referenceRepairs.ts, diagnostics.ts, IssuesPanel.tsx, VariablePanel.tsx.
 - Saved deployment history kept error text unmasked in workspace storage. src/deploy/deploymentCenterModel.ts masks it when a run is recorded and when old runs are read. An old record on disk is only replaced the next time history is saved.
 - Checks: 665 Studio tests, 540 extension tests (539 passed, 1 skipped), both type checks, and mouse-driven checks of the browser preview. Not run: the packaged Windows app or a real deployment.
-- PR #101 touches the same canvas files. Whichever merges second keeps #101's `label` line and this branch's `translate` line in SelectionResizeHandle.tsx.
+- PR #101 touches the same files. A trial merge conflicts in HANDOFF.md, studio/package.json, DesignCanvas.tsx (imports), ResourceNode.tsx (imports), SelectionResizeHandle.tsx (one line) and styles.css (resize handles). Keep both sides' imports and tests, #101's `label` line and handle styles, and this branch's `translate` line and badge rule. Resolved that way, 734 Studio tests, the type check and the browser checks pass.
 - Next: Dale tests from the checklist, then merge #101 and #102. The installer is still on hold.
 
 ## Guided Studio, PR #100 and backend #44 merged; installer on hold, 22 December 2026

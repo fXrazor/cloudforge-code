@@ -858,7 +858,7 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .studio .resource-node.visual.is-selected { outline: none; }
 .resource-node.visual .node-form-review, .resource-node.visual .resource-node-heading > svg { position: absolute; right: -7px; top: -7px; }
 /* Beside the corner while selected, where the resize handle would cover it. */
-.resource-node.visual.is-selected .node-form-review { right: auto; left: calc(100% + 8px); }
+.resource-node.visual.is-selected .node-form-review { right: auto; left: calc(100% + 8px); z-index: 7; }
 .studio .react-flow__resize-control.handle { z-index: 6; }
 .studio .react-flow__resize-control.handle { width: 8px; height: 8px; border: 1.5px solid var(--accent); background: #ffffff; border-radius: 2px; box-shadow: 0 0 0 1px #ffffffcc, 0 1px 2px #00000033; transition: background-color .12s ease, scale .12s cubic-bezier(.2, .8, .3, 1); }
 .studio .react-flow__resize-control.handle::after { content: ''; position: absolute; inset: -5px; }
