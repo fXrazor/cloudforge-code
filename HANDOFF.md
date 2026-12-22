@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Project sharing through GitHub and Git, built-in Git history, 22 December 2026
+
+Branch claude/project-thread-thfyp7 from main, desktop only, no backend change. Not merged.
+
+- Sharing: extensions/cloudforge/src/sharing (shareModel and sharedLayoutModel are the pure rules, projectRepository drives the Git extension, gitHubApi the REST calls, sharePage and shareController the page). Small hooks in extension.ts and project/controller.ts. A project counts as shared once its .gitignore has the CloudForge block. Canvas layouts are then written to <architecture>/.cloudforge/canvas.json with Terraform addresses as ids. Drawings join them once #102 lets the board through sanitizeViewState.
+- Git history: extensions/cloudforge-git-history is GitLens 11.7.0, the last fully MIT release. Read its README before changing it: never copy code from 12.0.0 or later, and keep the es2019 target. It is a pnpm workspace member, so run pnpm install after pulling.
+- Checks: extension type check and tests, sharing against real Git, and the share, get latest, clash and history flow in VS Code 1.151.1 on Linux with a stand-in for the Rust service. The Git history extension type checks with tsgo and bundles.
+- Bug pass (same day): merges are detected and read through MERGE_HEAD (worktrees and larger repositories included), files keep their bytes when a side is chosen, Share version finishes a merge done by hand first, a suggestion that saves nothing leaves no branch, unlinked branches still get newer versions, and personal technical graph settings no longer mark a layout as changed. Opening, suggesting, going back, combining by hand, keeping mine and layouts between two copies now pass in VS Code on Linux.
+- Not run: the CloudForge build and packaged app, Windows, a real GitHub account (so also Share architecture), layouts on the live Studio canvas.
+- Next: Dale tests from the checklist (project files, project-sharing/TEST-CHECKLIST.md), then merge. User guide: docs/cloudforge/user-guide/sharing-projects.md.
 ## Separate state per environment, and pasted Terraform becomes real, 22 December 2026
 
 Claude, branch `claude/project-thread-efijuz`, stacked on PR #102. Needs cloudforge-backend#45 in the same release: without it every environment keeps using one shared state, and saving a template or pasted Terraform is refused, because the old service rejects the new `additionsOnly` field. Merge the backend first.

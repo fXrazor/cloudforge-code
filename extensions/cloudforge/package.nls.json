@@ -73,7 +73,7 @@
 	"view.projects": "CloudForge Project",
 	"view.panel.projects": "Project",
 	"view.panel.resources": "Active Architecture Graph",
-	"view.projects.welcome": "[New Project](command:cloudforge.createProject)\n[Open Project](command:cloudforge.openWorkspace)\nOr clone a repository into a CloudForge project:\n[GitHub](command:cloudforge.cloneRepository?%5B%22github%22%5D)\n[GitLab](command:cloudforge.cloneRepository?%5B%22gitlab%22%5D)\n[Bitbucket](command:cloudforge.cloneRepository?%5B%22bitbucket%22%5D)\n[Any Git URL](command:cloudforge.cloneRepository?%5B%22url%22%5D)",
+	"view.projects.welcome": "[New Project](command:cloudforge.createProject)\n[Open Project](command:cloudforge.openWorkspace)\n[Open from GitHub or Git](command:cloudforge.openFromGit)\nOr clone a repository into a CloudForge project:\n[GitHub](command:cloudforge.cloneRepository?%5B%22github%22%5D)\n[GitLab](command:cloudforge.cloneRepository?%5B%22gitlab%22%5D)\n[Bitbucket](command:cloudforge.cloneRepository?%5B%22bitbucket%22%5D)\n[Any Git URL](command:cloudforge.cloneRepository?%5B%22url%22%5D)",
 	"view.projects.emptyProject": "This project has no architectures yet.\n[Add Architecture](command:cloudforge.addArchitecture)\nStart blank or from a template, bring a folder or repo, clone one, or open a .cloudforge.zip bundle.",
 	"viewContainer.cloudforge": "CloudForge",
 	"viewContainer.cloudOps": "CloudForge Cloud",
@@ -216,5 +216,9 @@
 	"command.aiStudio.useClaude": "AI Studio: Use My Claude Subscription",
 	"command.aiStudio.signInChatGPT": "AI Studio: Sign In with ChatGPT (Codex)",
 	"config.aiStudio.subscriptions": "Offer Claude (your Claude Code login) and ChatGPT (Sign in with ChatGPT, Codex models) in AI Studio. They run with the same CloudForge agents, tools and edit guard as other models; Claude Code's own tools stay off.",
-	"config.aiStudio.titleBar": "Show the AI Studio button in the command center (title bar), also when GitHub Copilot chat is on."
+	"config.aiStudio.titleBar": "Show the AI Studio button in the command center (title bar), also when GitHub Copilot chat is on.",
+	"command.shareProject": "Share Project…",
+	"command.openFromGit": "Open from GitHub or Git…",
+	"command.shareArchitecture": "Share Architecture on GitHub…",
+	"command.showGitHistory": "Show Git History"
 }

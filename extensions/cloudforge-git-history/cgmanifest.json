@@ -1,0 +1,17 @@
+{
+	"registrations": [
+		{
+			"component": {
+				"type": "git",
+				"git": {
+					"name": "gitkraken/vscode-gitlens",
+					"repositoryUrl": "https://github.com/gitkraken/vscode-gitlens",
+					"commitHash": "2d3dd058e21bedeffe9ff9e1209c1aec616a5971"
+				}
+			},
+			"license": "MIT",
+			"version": "11.7.0"
+		}
+	],
+	"version": 1
+}

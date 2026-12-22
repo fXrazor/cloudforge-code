@@ -71,6 +71,12 @@ export const unicodeFilter = Object.freeze<string[]>([
 	// extensions/copilot has its own code style
 	'!extensions/copilot/**',
 
+	// Taken from GitLens 11.7, which has its own code style and notices
+	'!extensions/cloudforge-git-history/src/**',
+	'!extensions/cloudforge-git-history/resources/**',
+	'!extensions/cloudforge-git-history/images/**',
+	'!extensions/cloudforge-git-history/*.txt',
+
 	'!src/vs/base/browser/dompurify/**',
 	'!src/vs/workbench/services/keybinding/browser/keyboardLayouts/**',
 	'!src/vs/workbench/contrib/terminal/common/scripts/psreadline/**',
@@ -144,6 +150,12 @@ export const indentationFilter = Object.freeze<string[]>([
 
 	// extensions/copilot has its own code style
 	'!extensions/copilot/**',
+
+	// Taken from GitLens 11.7, which has its own code style and notices
+	'!extensions/cloudforge-git-history/src/**',
+	'!extensions/cloudforge-git-history/resources/**',
+	'!extensions/cloudforge-git-history/images/**',
+	'!extensions/cloudforge-git-history/*.txt',
 
 	// except specific file types
 	'!src/vs/*/**/*.d.ts',
@@ -230,6 +242,12 @@ export const copyrightFilter = Object.freeze<string[]>([
 
 	// extensions/copilot has its own code style
 	'!extensions/copilot/**',
+
+	// Taken from GitLens 11.7, which has its own code style and notices
+	'!extensions/cloudforge-git-history/src/**',
+	'!extensions/cloudforge-git-history/resources/**',
+	'!extensions/cloudforge-git-history/images/**',
+	'!extensions/cloudforge-git-history/*.txt',
 ]);
 
 export const tsFormattingFilter = Object.freeze<string[]>([
@@ -253,6 +271,12 @@ export const tsFormattingFilter = Object.freeze<string[]>([
 
 	// extensions/copilot has its own code style
 	'!extensions/copilot/**',
+
+	// Taken from GitLens 11.7, which has its own code style and notices
+	'!extensions/cloudforge-git-history/src/**',
+	'!extensions/cloudforge-git-history/resources/**',
+	'!extensions/cloudforge-git-history/images/**',
+	'!extensions/cloudforge-git-history/*.txt',
 ]);
 
 export const lintFilter = Object.freeze<string[]>([

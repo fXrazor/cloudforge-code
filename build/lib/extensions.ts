@@ -740,6 +740,7 @@ const esbuildMediaScripts: { script: string; tsconfig: string }[] = [
 	{ script: 'pdf-preview/esbuild.webview.mts', tsconfig: 'pdf-preview/preview-src/tsconfig.json' },
 	{ script: 'simple-browser/esbuild.webview.mts', tsconfig: 'simple-browser/preview-src/tsconfig.json' },
 	{ script: 'cloudforge/esbuild.webview.mts', tsconfig: 'cloudforge/studio/tsconfig.json' },
+	{ script: 'cloudforge-git-history/esbuild.webview.mts', tsconfig: 'cloudforge-git-history/src/webviews/apps/tsconfig.json' },
 ];
 
 export function buildExtensionMedia(isWatch: boolean, outputRoot?: string): Promise<void> {
