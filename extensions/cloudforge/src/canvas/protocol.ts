@@ -1840,6 +1840,8 @@ export interface CanvasCheckFinding {
 	readonly message: string;
 	/** The form field the check is about (`address_prefixes`, `security_rule.priority`), when it names one. */
 	readonly path?: string;
+	/** The resource is only on the canvas so far: its Terraform type and name, and the file it will be saved to. */
+	readonly draft?: { readonly type: string; readonly name: string; readonly file?: string };
 }
 
 function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | undefined {
@@ -1855,9 +1857,16 @@ function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | unde
 		if (item.path !== undefined && (typeof item.path !== 'string' || !item.path || item.path.length > 256)) {
 			return undefined;
 		}
-		findings.push(typeof item.path === 'string'
-			? { resourceId: item.resourceId, severity: item.severity, message: item.message, path: item.path }
-			: { resourceId: item.resourceId, severity: item.severity, message: item.message });
+		const draft = item.draft;
+		if (draft !== undefined && (!isRecord(draft) || typeof draft.type !== 'string' || !/^[a-z][a-z0-9_]{1,127}$/.test(draft.type) || typeof draft.name !== 'string' || !draft.name || draft.name.length > 256
+			|| (draft.file !== undefined && !isValidTfFileName(draft.file)))) {
+			return undefined;
+		}
+		findings.push({
+			resourceId: item.resourceId, severity: item.severity, message: item.message,
+			...(typeof item.path === 'string' ? { path: item.path } : {}),
+			...(isRecord(draft) ? { draft: { type: draft.type as string, name: draft.name as string, ...(draft.file !== undefined ? { file: draft.file as string } : {}) } } : {}),
+		});
 	}
 	return findings;
 }

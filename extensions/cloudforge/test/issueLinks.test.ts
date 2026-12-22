@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND } from '../src/canvas/issueLinks.ts';
+import { draftIssueFile, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND } from '../src/canvas/issueLinks.ts';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
 
 const nodes = [
@@ -48,4 +48,16 @@ test('canvas checks carry the field path to the host', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'canvasChecks', findings: [finding] }), { type: 'canvasChecks', findings: [finding] });
 	assert.equal(parseWebviewMessage({ type: 'canvasChecks', findings: [{ ...finding, path: 3 }] }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'canvasChecks', findings: [{ ...finding, path: '' }] }), undefined);
+});
+
+test('a resource that is not saved yet still gets a row, in a file that is there', () => {
+	const files = nodes.map(node => node.sourceFile);
+	assert.equal(draftIssueFile('Compute.tf', files), 'compute.tf');
+	assert.equal(draftIssueFile('storage.tf', [...files, 'main.tf']), 'main.tf');
+	assert.equal(draftIssueFile('storage.tf', files), 'compute.tf');
+	assert.equal(draftIssueFile(undefined, []), 'main.tf');
+	const finding = { resourceId: 'new-1', severity: 'error', message: 'Enter a name.', draft: { type: 'azurerm_storage_account', name: 'data', file: 'storage.tf' } };
+	assert.deepEqual(parseWebviewMessage({ type: 'canvasChecks', findings: [finding] }), { type: 'canvasChecks', findings: [finding] });
+	assert.equal(parseWebviewMessage({ type: 'canvasChecks', findings: [{ ...finding, draft: { type: '../x', name: 'a' } }] }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'canvasChecks', findings: [{ ...finding, draft: { ...finding.draft, file: '../main.tf' } }] }), undefined);
 });

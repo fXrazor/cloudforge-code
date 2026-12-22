@@ -7,7 +7,7 @@ import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload 
 import { randomBytes } from 'node:crypto';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
-import { issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND } from './canvas/issueLinks';
+import { draftIssueFile, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
 import {
 	CodeAction,
 	CodeActionKind,
@@ -903,7 +903,7 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	/** The Problems code for a row about one resource: its address (and field), a link that opens the Studio form there. */
-	function issueCode(architectureId: string, node: GraphNode, fieldPath: string | undefined, fallback?: string): Diagnostic['code'] {
+	function issueCode(architectureId: string, node: IssueNode, fieldPath: string | undefined, fallback?: string): Diagnostic['code'] {
 		return {
 			value: fallback ? `${fallback} · ${issueCodeLabel(node, fieldPath)}` : issueCodeLabel(node, fieldPath),
 			target: Uri.parse(issueCommandLink({ architectureId, resourceId: node.id, fieldPath })),
@@ -1021,8 +1021,9 @@ export function activate(context: ExtensionContext): void {
 
 	/**
 	 * Publishes the canvas's own checks for one architecture: on the resource's file and line when the
-	 * resource has an existing source file. Draft findings remain in Studio and the architecture count.
+	 * resource has an existing source file. A resource that is not saved yet gets its row in the file it will go to.
 	 */
+	const draftIssueIds = new Map<string, ReadonlySet<string>>();
 	function syncCanvasChecks(workspaceId: string, architectureId: string, findings: readonly CanvasCheckFinding[]): void {
 		for (const uri of canvasCheckUrisByArchId.get(architectureId) ?? []) {
 			canvasProblems.delete(uri);
@@ -1041,18 +1042,25 @@ export function activate(context: ExtensionContext): void {
 		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
 		let errors = 0;
 		let warnings = 0;
+		const drafts = new Set<string>();
+		draftIssueIds.set(architectureId, drafts);
 		for (const finding of findings) {
 			const node = nodes.get(finding.resourceId);
 			if (finding.severity === 'error') { errors++; } else { warnings++; }
-			const rel = node?.sourceFile;
+			// A resource that is only on the canvas has no line of its own yet; its row says so and still opens its form.
+			const draft = node ? undefined : finding.draft;
+			if (draft) { drafts.add(finding.resourceId); }
+			const rel = draft ? draftIssueFile(draft.file, [...nodes.values()].map(item => item.sourceFile)) : node?.sourceFile;
 			if (!folder || !rel || !isValidTfFileName(rel)) { continue; }
 			const uri = Uri.joinPath(folder, rel);
 			const line = node?.sourceLine && node.sourceLine > 0 ? node.sourceLine - 1 : 0;
 			// The code names the resource and field; clicking it opens the Studio form on that field.
-			const diag = new Diagnostic(new Range(line, 0, line, 0), finding.message, finding.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
+			const diag = new Diagnostic(new Range(line, 0, line, 0), draft ? l10n.t('Not saved to Terraform yet: {0}', finding.message) : finding.message, finding.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
 			diag.source = 'CloudForge canvas';
 			if (node) {
 				diag.code = issueCode(architectureId, node, finding.path);
+			} else if (draft) {
+				diag.code = issueCode(architectureId, { id: finding.resourceId, resourceType: draft.type, name: draft.name }, finding.path);
 			}
 			const bucket = byUri.get(uri.toString()) ?? { uri, list: [] };
 			bucket.list.push(diag);
@@ -3689,17 +3697,22 @@ export function activate(context: ExtensionContext): void {
 		canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
 	}));
 	// A Problems row's code link (and the quick fix below) open the Studio form on the issue's field.
-	context.subscriptions.push(commands.registerCommand(SHOW_ISSUE_COMMAND, (...args: unknown[]) => {
+	context.subscriptions.push(commands.registerCommand(SHOW_ISSUE_COMMAND, async (...args: unknown[]) => {
 		const target = parseIssueTarget(args);
-		const graph = provider.getGraph();
 		if (!target) {
 			return;
 		}
+		// A row of another architecture in this project opens that architecture first.
+		const controller = projectControllerRef.current;
+		if (provider.getGraph()?.architectureId !== target.architectureId && controller?.current?.architectures.some(item => item.architectureId === target.architectureId)) {
+			await controller.openArchitecture(target.architectureId, false);
+		}
+		const graph = provider.getGraph();
 		if (!graph || graph.architectureId !== target.architectureId) {
 			void window.showInformationMessage(l10n.t('Open this architecture in CloudForge to see the issue in the Studio form.'));
 			return;
 		}
-		if (!graph.nodes.some(node => node.id === target.resourceId)) {
+		if (!graph.nodes.some(node => node.id === target.resourceId) && !draftIssueIds.get(target.architectureId)?.has(target.resourceId)) {
 			void window.showInformationMessage(l10n.t('This resource is no longer in the architecture. Run the checks again.'));
 			return;
 		}

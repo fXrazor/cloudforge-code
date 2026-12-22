@@ -2354,7 +2354,10 @@ export function Studio() {
 			return;
 		}
 		const timer = setTimeout(() => {
-			const local = findings.filter(item => item.source === 'local').map(item => item.path ? { resourceId: item.resourceId, severity: item.severity, message: item.message, path: item.path } : { resourceId: item.resourceId, severity: item.severity, message: item.message });
+			const saved = new Set(hostSnapshot.nodes.map(item => item.id)); const resources = new Map(architecture.resources.map(item => [item.id, item]));
+			// A resource that is not in a file yet says what it is, so that its Problems row can name it.
+			const draft = (id: string) => { const item = resources.get(id); const type = item && resourceDefinition(item).type; return item && !saved.has(id) && type && /^[a-z][a-z0-9_]{1,127}$/.test(type) ? { draft: { type, name: (item.name || 'resource').slice(0, 256), ...(item.sourceFile && /^[A-Za-z0-9._-]+\.tf$/i.test(item.sourceFile) ? { file: item.sourceFile } : {}) } } : {}; };
+			const local = findings.filter(item => item.source === 'local').map(item => ({ resourceId: item.resourceId, severity: item.severity, message: item.message, ...(item.path ? { path: item.path } : {}), ...draft(item.resourceId) }));
 			const key = hostSnapshot.architectureId + '\n' + JSON.stringify(local);
 			if (key !== postedChecks.current) {
 				postedChecks.current = key;
@@ -2362,7 +2365,7 @@ export function Studio() {
 			}
 		}, 300);
 		return () => clearTimeout(timer);
-	}, [findings, hostSnapshot]);
+	}, [findings, hostSnapshot, architecture.resources]);
 	const warningCount = useMemo(() => findings.filter(item => item.severity === 'warning').length, [findings]);
 
 	const architectureGuidance = useMemo(() => {

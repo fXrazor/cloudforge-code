@@ -64,7 +64,9 @@ export function realBlocks(architecture: Architecture, ids: readonly string[], p
 			return middle.x >= at.x && middle.y >= at.y && middle.x <= at.x + size.width && middle.y <= at.y + size.height;
 		}).sort((a, b) => visualAncestors(working, b).length - visualAncestors(working, a).length)[0];
 		// The words on a block become its name in the cloud, which rarely allows spaces or capitals.
-		const base = (item.text.split('\n')[0].toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 40).replace(/-+$/, '')) || item.block!; let name = base; for (let count = 2; taken.has(name); count++) { name = base + '-' + count; } taken.add(name);
+		const words = (item.text.split('\n')[0].toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 40).replace(/-+$/, '')) || item.block!;
+		// Azure takes no dashes in these two names, which are at most 24 and 50 characters long.
+		const joined = /^azurerm_(?:storage_account|container_registry)$/.test(entry.type); const base = joined ? words.replace(/-/g, '').slice(0, 22) : words; let name = base; for (let count = 2; taken.has(name); count++) { name = base + (joined ? '' : '-') + count; } taken.add(name);
 		const wanted = { id: item.id, entry, provider, name, position: { x, y }, hosted: setup.hosted, regions: setup.regions, schemas: setup.schemas };
 		const placed = around ? catalogueResource(working, { ...wanted, parentId: around.id }) : undefined; const made = placed && !('problem' in placed) ? placed : catalogueResource(working, wanted); if ('problem' in made) { left.push(item.text); continue; }
 		const half = resourceIconSize(made) / 2; const at = item.kind === 'frame' && isResourceContainer(made) ? { x, y } : { x: Math.round(middle.x - half), y: Math.round(middle.y - half) };

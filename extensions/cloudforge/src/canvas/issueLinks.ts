@@ -89,3 +89,13 @@ export function nodeForLocation<T extends IssueNode>(nodes: readonly T[], file: 
 	}
 	return best;
 }
+
+/**
+ * The file that carries the Problems row of a resource which is not saved yet: the file it will be saved to when that
+ * is there already, else `main.tf`, else the first file of the architecture.
+ */
+export function draftIssueFile(wanted: string | undefined, files: Iterable<string | undefined>): string {
+	const known = [...new Set([...files].filter((file): file is string => !!file))].sort();
+	const find = (name: string | undefined) => name === undefined ? undefined : known.find(file => file.toLowerCase() === name.toLowerCase());
+	return find(wanted) ?? find('main.tf') ?? known[0] ?? 'main.tf';
+}

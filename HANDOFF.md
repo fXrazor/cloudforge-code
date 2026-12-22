@@ -9,8 +9,18 @@ Branch claude/project-thread-iwqh8c on fXrazor/vscode, from main 6aa4ebe3. PR #1
 - An AzureRM `*_name` field reading `.id` is an error with a "Use the name" button; an undeclared variable offers the one similar declared variable. studio/src/referenceRepairs.ts, diagnostics.ts, IssuesPanel.tsx, VariablePanel.tsx.
 - Saved deployment history kept error text unmasked in workspace storage. src/deploy/deploymentCenterModel.ts masks it when a run is recorded and when old runs are read. An old record on disk is only replaced the next time history is saved.
 - Checks: 665 Studio tests, 540 extension tests (539 passed, 1 skipped), both type checks, and mouse-driven checks of the browser preview. Not run: the packaged Windows app or a real deployment.
-- PR #101 touches the same files. A trial merge conflicts in HANDOFF.md, studio/package.json, DesignCanvas.tsx (imports), ResourceNode.tsx (imports), SelectionResizeHandle.tsx (one line) and styles.css (resize handles). Keep both sides' imports and tests, #101's `label` line and handle styles, and this branch's `translate` line and badge rule. Resolved that way, 734 Studio tests, the type check and the browser checks pass.
-- Next: Dale tests from the checklist, then merge #101 and #102. The installer is still on hold.
+
+PR #101 (`claude/project-thread-4k12dp`, 94bd5b6c) is merged into this branch, with its six small conflicts resolved. Merging #102 therefore brings #101 along.
+
+Added later the same day, all in studio/src unless a path is given:
+- draw.io import: drawio.ts reads .drawio, .dio and exported SVGs (first page) into ordinary shapes, frames and lines. Icons are matched by name and never guessed. Menu: Export, "Import draw.io…"; also drop, paste and the shapes drawer.
+- Saved views: savedViews.ts, ViewSwitcher.tsx, `Architecture.views`, action `setViews`. The canvas, document view and picture exports follow the open view (`shownDesign` in App.tsx). Checks, files and deployment always use the whole design. Kept with the board in the view state.
+- Cloud-neutral blocks: blocks.ts, BlockTools.tsx, `BoardItem.block`, action `makeReal`. The resource takes over the id of the block, so lines, frames and views keep it.
+- Environments: environments.ts, EnvironmentTable.tsx, opened from the Variables panel. Each environment is a `<name>.tfvars` file. `studioInput` has a new host-side action `setMany` (src/extension.ts) that confirms once and then calls the service's `set` for each value; the service did not change. All environments of an architecture share one Terraform state unless the workspace is switched. The table says so.
+- Issue links: a resource that is not saved yet has a Problems row in the file it will go to ("Not saved to Terraform yet"), and a row of another architecture opens that architecture. issueLinks.ts `draftIssueFile`, `draft` on `canvasChecks`.
+- The ability map has two new entries, `add_block` and `make_real`. Run `pnpm abilities` again for the copy in cloudforge-agent.
+- Checks: 775 Studio tests, 544 extension tests (543 passed, 1 skipped), both type checks, and browser checks against a stand-in for the host. Not run: the packaged Windows app, the real Rust service, a real deployment. scripts/hosted-refresh-verify.mjs stops at a caption that #101 removed and needs updating.
+- Next: Dale tests from the checklists, then merge #102. The installer is still on hold. Needs Dale: live sharing, and pasted Terraform as editable resources.
 
 ## Pages written as blocks, and comments the AI acts on, 22 December 2026
 

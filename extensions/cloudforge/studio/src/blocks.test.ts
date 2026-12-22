@@ -36,6 +36,7 @@ test('each cloud works, names do not clash, and a locked block or another drawin
 	for (const provider of ['aws', 'gcp'] as const) { assert.equal(realBlocks(design(), ['net', 'sub', 'vm', 'db'], provider, catalogue(provider)).resources.length, 4, provider); }
 	const twin = { ...design(), items: [blockItem('vm', 'a', { x: 0, y: 0 }), blockItem('vm', 'b', { x: 300, y: 0 }), { ...blockItem('vm', 'c', { x: 600, y: 0 }), canvasLocked: true }], connections: [] };
 	assert.deepEqual(realBlocks(twin, ['a', 'b', 'c'], 'aws', catalogue('aws')).resources.map(item => item.name), ['virtual-machine', 'virtual-machine-2']);
+	assert.equal(realBlocks({ ...twin, items: [blockItem('storage', 's', { x: 0, y: 0 }, 'Customer Uploads')] }, ['s'], 'azure', catalogue('azure')).resources[0].name, 'customeruploads');
 	const plain = { ...twin, items: twin.items.map(({ block: _block, ...item }) => item) }; const { resources } = realBlocks(twin, ['a'], 'aws', catalogue('aws')); assert.equal(editArchitecture(plain, { type: 'makeReal', resources }), plain);
 });
 
