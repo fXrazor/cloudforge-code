@@ -289,7 +289,7 @@ test('drawings connect by stable IDs and delete with attached links in one undo 
 test('drawing connectors retain geometry and escaped labels in presentation export', async () => {
 	const item = (id: string, x: number): BoardItem => ({ id, kind: 'note', text: id, width: 200, height: 100, members: [], positions: { visual: { x, y: 100 }, technical: { x, y: 200 } } });
 	const svg = await presentationSvg({ name: 'Drawing flow', resources: [], items: [item('a', 50), item('b', 400)], connections: [{ id: 'a-b', source: elementEndpoint('a'), target: elementEndpoint('b'), routing: 'straight', label: '<Review>' }] });
-	assert.ok(svg.includes('M 250,150L 400,150') || svg.includes('M250,150L400,150') || svg.includes('M 250 150L 400 150'), svg);
+	assert.ok(svg.includes('M 250,150L 395.75,150') || svg.includes('M250,150L400,150') || svg.includes('M 250 150L 400 150'), svg);
 	assert.ok(svg.includes('&lt;Review&gt;'));
 });
 

@@ -19,6 +19,11 @@ export const arrowHeads = [
 export type ArrowHeadId = typeof arrowHeads[number]['id'];
 type Head = { id: ArrowHeadId; label: string; d: string; refX: number; filled?: boolean; hollow?: boolean };
 
+/** Solid-bodied heads hide the line end: the stroke stops at `stop`, so it never pokes past the `tip`. */
+const inset: Partial<Record<ArrowHeadId, { stop: number; tip: number }>> = {
+	triangle: { stop: 6, tip: 10 }, 'triangle-hollow': { stop: 1, tip: 9 }, circle: { stop: 5, tip: 9 }, 'circle-hollow': { stop: 1, tip: 9 }, diamond: { stop: 5, tip: 10 }, 'diamond-hollow': { stop: 1, tip: 9 },
+};
+
 export const arrowHead = (id?: ArrowHeadId): Head => arrowHeads.find(head => head.id === id) ?? arrowHeads[0];
 export const isArrowHead = (value: unknown): value is ArrowHeadId => arrowHeads.some(head => head.id === value);
 
@@ -30,3 +35,30 @@ export function lineHead(connection: Pick<DesignConnection, 'startArrow' | 'endA
 
 /** Head size in line widths: thin lines get readable heads, thick lines do not get enormous ones. */
 export const headScale = (width: number) => Math.max(3.4, 8.5 * Math.pow(1.5 / Math.max(1, width), 0.45));
+
+/** Marker anchor for a head, and how far to shorten the line so its tip still lands on the end point. */
+export function headFit(head: Head, width: number): { refX: number; trim: number } {
+	const fit = inset[head.id];
+	// The marker box is 12 units wide and `headScale` line widths across.
+	return fit ? { refX: fit.stop, trim: (fit.tip - fit.stop) * headScale(width) * width / 12 } : { refX: head.refX, trim: 0 };
+}
+
+/** Pulls both ends of an SVG path back along their tangents. At most 45% of an end segment is removed. */
+export function trimPath(path: string, start: number, end: number): string {
+	if (!start && !end) { return path; }
+	const parts = path.split(/(-?\d*\.?\d+(?:e[-+]?\d+)?)/i);
+	const at = parts.flatMap((_, index) => index % 2 ? [index] : []);
+	if (at.length < 4) { return path; }
+	const pull = (x: number, y: number, towardsX: number, towardsY: number, by: number) => {
+		const dx = Number(parts[towardsX]) - Number(parts[x]); const dy = Number(parts[towardsY]) - Number(parts[y]); const length = Math.hypot(dx, dy);
+		if (!by || !length) { return; }
+		const share = Math.min(by / length, 0.45);
+		parts[x] = String(Number(parts[x]) + dx * share); parts[y] = String(Number(parts[y]) + dy * share);
+	};
+	// The neighbouring point is the next different one, so a doubled control point still gives a direction.
+	const neighbour = (from: number, step: 2 | -2) => { let i = from + step; while (i + step >= 0 && i + step < at.length && parts[at[i]] === parts[at[from]] && parts[at[i + 1]] === parts[at[from + 1]]) { i += step; } return i; };
+	const first = neighbour(0, 2); const last = neighbour(at.length - 2, -2);
+	pull(at[0], at[1], at[first], at[first + 1], start);
+	pull(at.at(-2)!, at.at(-1)!, at[last], at[last + 1], end);
+	return parts.join('');
+}

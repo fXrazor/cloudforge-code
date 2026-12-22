@@ -12,7 +12,7 @@ import { connectionElementIds, elementEndpoint, endpointPorts, type EndpointPort
 import { canConnectEndpoints, connectableElements, connectionAnchor } from './designConnections.ts';
 import { bendHandles, bendPatch, connectionBends, connectionDash, connectionPath, floatingAnchors } from './connectionGeometry.ts';
 import { isFloating } from './designEdgePresentation.ts';
-import { headScale, lineHead } from './arrowHeads.ts';
+import { headFit, headScale, lineHead, trimPath } from './arrowHeads.ts';
 import { ConnectionTools } from './ConnectionTools.tsx';
 
 type Projector = { screenToFlowPosition: (point: Position) => Position };
@@ -137,7 +137,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 				const path = withJumps(route, jumps.get(link.id));
 				const marker = 'loose-arrow-' + encodeURIComponent(link.id); const active = link.id === selectedId;
 				const heads = (['start', 'end'] as const).flatMap(end => { const head = lineHead(link, end); return head ? [{ end, head }] : []; });
-				const colour = link.stroke ?? 'var(--text)'; const font = link.labelFontSize ?? 11;
+				const colour = link.stroke ?? 'var(--text)'; const lineWidth = link.width ?? 1.5; const font = link.labelFontSize ?? 11;
 				const textY = labelY + (link.labelPosition === 'above' ? -18 : link.labelPosition === 'below' ? 18 : 0);
 				return <g key={link.id} className="react-flow__edge loose-connection" data-id={link.id} role="group" aria-roledescription="design connection" tabIndex={0} data-loose={link.source.kind === 'point' && link.target.kind === 'point' || undefined} transform={sliding?.id === link.id ? `translate(${sliding.dx} ${sliding.dy})` : undefined} aria-label={'Design connection: ' + (link.label || 'canvas link')}
 					onPointerDown={event => {
@@ -148,9 +148,9 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 					onPointerUp={event => { if (slide.current?.id !== link.id) { return; } const next = slideBy(event); const moved = !!sliding; endSlide(); if (moved) { dispatch({ type: 'moveConnection', ...next }); } }}
 					onPointerCancel={endSlide}
 					onClick={event => { event.stopPropagation(); onSelect(link.id); }}>
-					<defs>{heads.map(({ end, head }) => <marker key={end} id={marker + '-' + end} viewBox="-1 -1 12 12" refX={head.refX} refY="5" markerWidth={headScale(link.width ?? 1.5)} markerHeight={headScale(link.width ?? 1.5)} orient="auto-start-reverse"><path d={head.d} fill={head.filled ? colour : head.hollow ? 'var(--canvas)' : 'none'} stroke={head.filled ? 'none' : colour} strokeWidth={1.4} strokeLinejoin="round" strokeLinecap="round"/></marker>)}</defs>
+					<defs>{heads.map(({ end, head }) => <marker key={end} id={marker + '-' + end} viewBox="-1 -1 12 12" refX={headFit(head, lineWidth).refX} refY="5" markerWidth={headScale(link.width ?? 1.5)} markerHeight={headScale(link.width ?? 1.5)} orient="auto-start-reverse"><path d={head.d} fill={head.filled ? colour : head.hollow ? 'var(--canvas)' : 'none'} stroke={head.filled ? 'none' : colour} strokeWidth={1.4} strokeLinejoin="round" strokeLinecap="round"/></marker>)}</defs>
 					{active && <path className="connection-selection-halo" d={path} fill="none" stroke={colour} strokeOpacity={0.22} strokeWidth={(link.width ?? 1.5) + 8} strokeLinecap="round" pointerEvents="none"/>}
-						<path className="react-flow__edge-path" d={path} fill="none" style={{ stroke: colour, strokeWidth: link.width ?? 1.5 }} strokeDasharray={connectionDash(link)} strokeLinecap="round" markerStart={lineHead(link, 'start') ? `url(#${marker}-start)` : undefined} markerEnd={lineHead(link, 'end') ? `url(#${marker}-end)` : undefined}/>
+						<path className="react-flow__edge-path" d={trimPath(path, ...((['start', 'end'] as const).map(end => { const head = lineHead(link, end); return head ? headFit(head, lineWidth).trim : 0; }) as [number, number]))} fill="none" style={{ stroke: colour, strokeWidth: link.width ?? 1.5 }} strokeDasharray={connectionDash(link)} strokeLinecap="round" markerStart={lineHead(link, 'start') ? `url(#${marker}-start)` : undefined} markerEnd={lineHead(link, 'end') ? `url(#${marker}-end)` : undefined}/>
 					<path className="loose-connection-hit" d={path} fill="none" stroke="transparent" strokeWidth={20 / zoom}/>
 					{link.label && (showLabels || active || labelIsAuthored(link)) && <g className="loose-connection-label"><rect x={labelX - (link.label.length * font * 0.6 + 12) / 2} y={textY - font * 0.7} width={link.label.length * font * 0.6 + 12} height={font * 1.4} rx={3} fill="var(--panel-solid)"/><text x={labelX} y={textY} textAnchor="middle" dominantBaseline="middle" fill={link.labelColor ?? 'var(--text)'} fontSize={font}>{link.label}</text></g>}
 				</g>;

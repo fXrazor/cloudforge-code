@@ -216,8 +216,19 @@ function footprint(architecture: Architecture, resource: Resource, mode: DesignM
 }
 /** The border of a closed container, measured from its icon: hidden until the container is selected or something is dragged in it. */
 export function closedExtent(architecture: Architecture, resource: Resource): { x: number; y: number; width: number; height: number } {
-	const area = footprint(architecture, resource, 'visual'); const at = resource.positions.visual; const pad = 24;
+	const at = resource.positions.visual; const box = openedBox(architecture, resource);
+	if (box) { return { ...box, x: box.x - at.x, y: box.y - at.y }; }
+	const area = footprint(architecture, resource, 'visual'); const pad = 24;
 	return { x: area.x - at.x - pad, y: area.y - at.y - pad, width: area.width + pad * 2, height: area.height + pad * 2 + 24 };
+}
+/** The box a closed container with contents opens to. It is also the outline shown while closed, so the two always match. */
+export function openedBox(architecture: Architecture, resource: Resource, keepSize = true): { x: number; y: number; width: number; height: number } | undefined {
+	const children = visualChildren(architecture, resource.id).map(item => footprint(architecture, item, 'visual'));
+	if (!children.length) { return undefined; }
+	const at = resource.positions.visual;
+	const x = Math.min(at.x, ...children.map(item => item.x - 32)); const y = Math.min(at.y, ...children.map(item => item.y - 68));
+	const size = keepSize ? resource.containerSize ?? { width: 440, height: 300 } : { width: 280, height: 180 };
+	return { x, y, width: Math.max(size.width, at.x + containerIconSize - x, ...children.map(item => item.x + item.width + 32 - x)), height: Math.max(size.height, at.y + containerIconSize - y, ...children.map(item => item.y + item.height + 64 - y)) };
 }
 /**
  * The container a dragged resource ends up in, from the one under the pointer. A closed container has no

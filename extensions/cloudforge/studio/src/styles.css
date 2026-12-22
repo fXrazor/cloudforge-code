@@ -165,7 +165,7 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .canvas-view-trigger, .canvas-view-panel { pointer-events: auto; color: var(--text); background: var(--panel-solid); }
 .canvas-view-trigger { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; font-weight: 600; }
 .canvas-view-trigger:hover { background: var(--hover); }
-.canvas-view-trigger[data-state="open"] { background: var(--selection); color: var(--accent); }
+.canvas-view-trigger[data-state="open"] { background: color-mix(in srgb, var(--accent) 14%, var(--panel-solid)); color: var(--accent); }
 .canvas-view-trigger > svg:last-child, .canvas-shortcuts summary > svg:last-child { color: var(--muted); }
 .canvas-view-trigger[data-state="open"] > svg:last-child, .canvas-shortcuts[open] summary > svg:last-child { transform: rotate(180deg); }
 .canvas-view-panel { position: absolute; inset: calc(100% + 6px) 0 auto auto; width: min(292px, 100%); max-height: min(640px, calc(100dvh - 120px)); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px -8px #0004; padding: 6px; }
@@ -438,10 +438,13 @@ label.view-row:hover { background: var(--hover); }
 .canvas-shortcuts > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .canvas-shortcuts > summary svg:first-child { color: var(--muted); }
 .canvas-shortcuts > summary svg:last-child { margin-left: auto; }
-.canvas-shortcuts dl { margin: 3px 10px 6px; }
-.canvas-shortcuts dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 0; font-size: 11px; }
-.canvas-shortcuts dd { margin: 0; color: var(--muted); text-align: right; }
-.canvas-shortcuts kbd { font: inherit; }
+.canvas-view-panel:has(.canvas-shortcuts[open]) { width: min(440px, 100%); max-height: calc(100dvh - 120px); }
+.canvas-shortcuts dl { margin: 3px 6px 6px; }
+.canvas-shortcuts dl > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 6px; border-radius: 6px; font-size: 12px; line-height: 1.35; }
+.canvas-shortcuts dl > div:nth-child(odd) { background: var(--panel-2); }
+.canvas-shortcuts dd { flex: none; max-width: 52%; margin: 0; text-align: right; }
+.canvas-shortcuts kbd { display: inline-block; padding: 2px 7px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--panel-solid); color: var(--text); font: 600 11px/1.4 ui-monospace, Consolas, monospace; }
+.canvas[data-doc-icons="off"] .doc-badge, .canvas[data-counters="off"] .node-form-review { display: none; }
 /* Canvas menus (right-click and More): grouped sections with real separators, a leading icon per action, key hints right-aligned, Arrange as a submenu and Delete set apart. */
 .canvas-context-menu { z-index: 100; min-width: 236px; max-width: calc(100vw - 16px); max-height: var(--radix-context-menu-content-available-height, var(--radix-dropdown-menu-content-available-height, 80vh)); overflow: auto; padding: 6px; background: var(--panel-solid); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 1px 2px #0000000f, 0 12px 32px -8px #00000038; font-size: 12.5px; animation: canvas-menu-in .12s ease-out; transform-origin: var(--radix-context-menu-content-transform-origin, var(--radix-dropdown-menu-content-transform-origin)); }
 @keyframes canvas-menu-in { from { opacity: 0; transform: scale(.97); } }

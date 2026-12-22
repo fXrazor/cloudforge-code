@@ -80,3 +80,11 @@ test('catalogue resources that hold their resource group as a reference move too
 	assert.deepEqual(moved.resourceRefs?.['["setting","resource_group_name"]']?.refs, [{ resourceId: 'rg-b', attribute: 'name' }]);
 	assert.ok(inside(history.present, 'kv', 'rg-b'));
 });
+
+test('a resource drawn outside every container stays where it was put', () => {
+	let history = createHistory(withSecondGroup());
+	history = historyReducer(history, { type: 'placeResource', id: 'storage', parentId: undefined, mode: 'visual', positions: { storage: { x: 2400, y: 900 } } });
+	history = historyReducer(history, { type: 'bindResourceRef', id: 'storage', target: { kind: 'setting', name: 'resource_group_name' }, refs: [{ resourceId: 'rg-b', attribute: 'name' }] });
+	const storage = history.present.resources.find(item => item.id === 'storage')!;
+	assert.deepEqual([storage.parentId, storage.visualParentId, storage.positions.visual], ['rg-b', null, { x: 2400, y: 900 }]);
+});

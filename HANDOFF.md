@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Canvas view options, container sizing and line ends, 22 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Studio only, under extensions/cloudforge/studio. Not merged, not installed.
+
+- View panel: new "Page icons" and "Issue counters" switches (Comments already existed). Keyboard shortcuts are wider and boxed; the open View button is no longer see-through.
+- A closed container opens to the outline it shows. Moving something inside it resizes the stored box (`openedBox` in resourceHierarchy.ts).
+- A resource drawn outside every container stays there when its container field is picked in the form, and moving it keeps the reference. This changes the earlier "resource follows the field" behaviour for top-level resources.
+- Thick lines stop inside their arrowheads, on the canvas and in exports (`headFit`, `trimPath` in arrowHeads.ts).
+- Checks: Studio type check, 794 Studio and 590 extension tests. View panel and line ends seen in the browser preview; containers checked by tests only.
+
 ## Installer built and installed from f4528efc, 22 December 2026
 
 Dale: "merge all and hand off build an installer". Merged cloudforge-backend#45, cloudforge-code#102, #101, #104, #103 and cloudforge-agent#9 (and the rest of agent dev). Built desktop f4528efc1cf, service 7dbccf4cf99e, agent engine dev 0e048e7bde.

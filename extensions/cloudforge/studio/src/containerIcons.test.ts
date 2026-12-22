@@ -9,7 +9,7 @@ import { connectionAnchor, elementBox } from './designConnections.ts';
 import { presentationSvg } from './exportPresentation.ts';
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer } from './model.ts';
-import { isResourceContainer, visualParentId } from './resourceHierarchy.ts';
+import { closedExtent, isResourceContainer, visualParentId } from './resourceHierarchy.ts';
 import { sanitizeResourceAppearance } from '../../src/canvas/protocol.ts';
 
 const show = (icon: boolean, ids?: string[]) => ({ type: 'canvas' as const, command: { kind: 'containerStyle' as const, icon, ...(ids ? { ids } : {}) } });
@@ -49,4 +49,15 @@ test('the export draws the icon without a box, and the choice is kept with the p
 	const boxed = await presentationSvg(sampleArchitecture()); const plain = await presentationSvg(historyReducer(createHistory(sampleArchitecture()), show(true)).present);
 	assert.ok(boxed.includes('fill="#f8faff"') && !plain.includes('fill="#f8faff"'));
 	assert.deepEqual(sanitizeResourceAppearance({ a: { containerStyle: 'icon' }, b: { containerStyle: 'none' } }), { a: { containerStyle: 'icon' } });
+});
+
+test('a container opens to the outline it showed while closed', () => {
+	const id = sampleArchitecture().resources.find(isResourceContainer)!.id;
+	let history = historyReducer(createHistory(sampleArchitecture()), show(true, [id]));
+	const child = history.present.resources.find(item => item.parentId === id)!;
+	history = historyReducer(history, { type: 'move', id: child.id, mode: 'visual', position: { x: child.positions.visual.x + 900, y: child.positions.visual.y + 700 } });
+	const container = () => history.present.resources.find(item => item.id === id)!;
+	const outline = closedExtent(history.present, container()); const at = container().positions.visual;
+	history = historyReducer(history, show(false, [id]));
+	assert.deepEqual({ ...container().positions.visual, ...container().containerSize }, { x: at.x + outline.x, y: at.y + outline.y, width: outline.width, height: outline.height });
 });
