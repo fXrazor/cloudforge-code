@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Brand colours, container layering and the libraries, PR #102, 22 December 2026
+
+Claude, same branch and pull request as the entry below. Studio and extension only.
+
+- Colours: page buttons use the theme's main button colours. The guard in extensions/cloudforge/test/brandColours.test.ts refuses the grey secondary button variables in src and resources, and checks 4.5:1 text contrast in the three Tokyo Night themes. In the libraries and the Studio, a second-choice button is a violet tint and only the main action is solid. `--accent-solid` is for fills behind white text.
+- The canvas right-click menu had not opened since #101: a context provider sat between the menu and `<main>`, which dropped the handler. `<main>` must stay the direct child of `CanvasActionMenu` (DesignCanvas.tsx); a test guards it.
+- Layering: `sceneOrder` in studio/src/canvasOperations.ts now orders frames and container boxes too, as siblings per parent, always below lines and other elements. One step forward or backward passes the nearest overlapping element. Known limit: an icon in a lower frame still shows above an overlapping upper frame.
+- Selecting: studio/src/canvasHit.ts finds what is under a point. A filled frame or container is solid; clicking inside an empty one selects the innermost box; Alt+click goes one deeper; "Select here" lists everything. Shift and Space let the pointer through (`data-through`).
+- Real containers take a fill and a border: `containerFill` and `containerBorder` on Resource, saved with the canvas appearance and never in .tf.
+- Provider Library: logos in resources/providers/logos (NOTICE.md there), documentation links from `providerDocLinks` in src/providers/model.ts.
+- The `style` and `layer` entries of the ability map changed. Run `pnpm abilities` again for cloudforge-agent.
+- Checks: 784 Studio tests, 547 extension tests (1 skipped), both type checks, mouse-driven browser checks and dark and light renders. Not run: the packaged Windows app.
+
 ## + handles, similar canvas bugs and unfinished items, PR #102, 22 December 2026
 
 Branch claude/project-thread-iwqh8c on fXrazor/vscode, from main 6aa4ebe3. PR #102 is open and not merged. Studio and extension only; no backend, agent or installer change. All paths are under extensions/cloudforge.

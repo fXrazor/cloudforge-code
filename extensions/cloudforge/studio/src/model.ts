@@ -48,6 +48,9 @@ export interface Resource {
 	containerSize?: { width: number; height: number };
 	/** `'icon'` draws a container as its icon and name only: no box, contents and nesting unchanged. */
 	containerStyle?: 'icon';
+	/** The colours chosen for a container box (`#rrggbb`). Drawing only, never Terraform. */
+	containerFill?: string;
+	containerBorder?: string;
 	/** Its page of documentation. Never Terraform. */
 	doc?: ElementDoc;
 	inheritanceOverrides?: string[];

@@ -153,6 +153,9 @@ export interface HostResourceAppearance {
 	readonly visualParent?: string | null;
 	readonly containerSize?: { readonly width: number; readonly height: number };
 	readonly containerStyle?: 'icon';
+	/** The colours chosen for a container box. */
+	readonly containerFill?: string;
+	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
 }

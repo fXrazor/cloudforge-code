@@ -265,6 +265,8 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.iconSize ? { iconSize: preserved.iconSize } : {}),
 		...(preserved?.doc ? { doc: preserved.doc } : {}),
 		...(preserved?.containerStyle ? { containerStyle: preserved.containerStyle } : {}),
+		...(preserved?.containerFill ? { containerFill: preserved.containerFill } : {}),
+		...(preserved?.containerBorder ? { containerBorder: preserved.containerBorder } : {}),
 		...(preserved?.iconKind ? { iconKind: preserved.iconKind } : {}),
 		...(preserved?.iconOverride ? { iconOverride: { ...preserved.iconOverride } } : {}),
 		...(preserved?.visualParentId !== undefined ? { visualParentId: preserved.visualParentId } : {}),
@@ -1307,6 +1309,8 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 			...(visualParent !== undefined ? { visualParent } : {}),
 			...(resource.containerSize ? { containerSize: { ...resource.containerSize } } : {}),
 			...(resource.containerStyle ? { containerStyle: resource.containerStyle } : {}),
+			...(resource.containerFill ? { containerFill: resource.containerFill } : {}),
+			...(resource.containerBorder ? { containerBorder: resource.containerBorder } : {}),
 			...(resource.doc ? { doc: { ...resource.doc } } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
@@ -1326,6 +1330,8 @@ function withAppearance(resource: Resource, look: HostResourceAppearance, idByAd
 		...(visualParentId !== undefined ? { visualParentId } : {}),
 		...(look.containerSize ? { containerSize: { ...look.containerSize } } : {}),
 		...(look.containerStyle === 'icon' ? { containerStyle: 'icon' as const } : {}),
+		...(look.containerFill ? { containerFill: look.containerFill } : {}),
+		...(look.containerBorder ? { containerBorder: look.containerBorder } : {}),
 		...(parseDoc(look.doc) ? { doc: parseDoc(look.doc) } : {}),
 	};
 }

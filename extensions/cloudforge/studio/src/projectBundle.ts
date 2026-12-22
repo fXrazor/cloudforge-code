@@ -375,6 +375,8 @@ export function applyBundleLayout(current: Architecture, bundled: Architecture):
 			...(source.iconSize ? { iconSize: source.iconSize } : {}),
 			...(source.doc ? { doc: source.doc } : {}),
 			...(source.containerStyle ? { containerStyle: source.containerStyle } : {}),
+			...(source.containerFill ? { containerFill: source.containerFill } : {}),
+			...(source.containerBorder ? { containerBorder: source.containerBorder } : {}),
 			...(source.label ? { label: source.label } : {}),
 			...(source.iconOverride ? { iconOverride: source.iconOverride } : {}),
 			...(visualParentId !== undefined ? { visualParentId } : {}),

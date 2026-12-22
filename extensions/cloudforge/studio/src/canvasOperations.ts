@@ -12,7 +12,7 @@ import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceB
 import type { ShapeId } from './shapes.ts';
 import { normaliseTagLabel, noteTagLimits, sameTag, type NoteTag } from './noteTags.ts';
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
-import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, containedDescendants } from './resourceHierarchy.ts';
+import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, visualParentId, containedDescendants } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type EndpointPort } from './connectionEndpoints.ts';
 import { connectionAnchor, connectionEnds } from './designConnections.ts';
@@ -174,12 +174,74 @@ export function resizeSelectionBoxes(architecture: Architecture, ids: string[], 
 	];
 }
 
+/** A frame with a colour you can see: it hides the canvas, so it is clicked and read like a solid shape. */
+export const filledFrame = (item: BoardItem) => item.kind === 'frame' && item.containerStyle !== 'icon' && !!item.fill && item.fill !== 'transparent' && (item.opacity ?? 1) >= 0.5;
+
+/** Frames and container boxes: drawn below the lines and everything else, so they never hide what is in them. */
+function backdropIds(architecture: Architecture): Set<string> {
+	return new Set([...architecture.items.filter(item => item.kind === 'frame').map(item => item.id), ...architecture.resources.filter(isResourceContainer).map(item => item.id)]);
+}
+
+/**
+ * Backdrops as siblings per parent, bottom first. A nested backdrop is always above the one it is in and
+ * moves with it. Ones that are not in `layerOrder` yet: frames go below, containers on top.
+ */
+function backdropTree(architecture: Architecture): Map<string | undefined, string[]> {
+	const backdrops = backdropIds(architecture);
+	const byId = new Map(architecture.resources.map(item => [item.id, item]));
+	const frameOf = new Map<string, string>();
+	for (const item of architecture.items) { if (item.kind === 'frame') { for (const member of item.members) { if (!frameOf.has(member)) { frameOf.set(member, item.id); } } } }
+	const parentOf = (id: string) => {
+		const resource = byId.get(id); const container = resource && visualParentId(resource);
+		return container && backdrops.has(container) ? container : frameOf.get(id);
+	};
+	const placed = new Set((architecture.layerOrder ?? []).filter(id => backdrops.has(id)));
+	const sequence = [...[...backdrops].filter(id => !placed.has(id) && !byId.has(id)), ...placed, ...[...backdrops].filter(id => !placed.has(id) && byId.has(id))];
+	const children = new Map<string | undefined, string[]>();
+	for (const id of sequence) {
+		// A ring of parents (only from damaged data) is cut, so nothing drops out of the order.
+		let parent = parentOf(id); const seen = new Set([id]); let at = parent;
+		while (at) { if (seen.has(at)) { parent = undefined; break; } seen.add(at); at = parentOf(at); }
+		const list = children.get(parent); if (list) { list.push(id); } else { children.set(parent, [id]); }
+	}
+	return children;
+}
+function flattenBackdrops(children: ReadonlyMap<string | undefined, readonly string[]>, parent?: string): string[] {
+	return (children.get(parent) ?? []).flatMap(id => [id, ...flattenBackdrops(children, id)]);
+}
+
+/** Everything from the bottom to the top: first the backdrops, then the other elements. */
 export function sceneOrder(architecture: Architecture): string[] {
-	const frames = architecture.items.filter(item => item.kind === 'frame').map(item => item.id);
-	const defaultOrder = [...architecture.resources.map(item => item.id), ...architecture.items.filter(item => item.kind !== 'frame').map(item => item.id)];
+	const backdrops = backdropIds(architecture);
+	const defaultOrder = [...architecture.resources.map(item => item.id), ...architecture.items.map(item => item.id)].filter(id => !backdrops.has(id));
 	const known = new Set(defaultOrder);
-	const containers = architecture.resources.filter(isResourceContainer).sort((a,b)=>visualAncestors(architecture,a).length-visualAncestors(architecture,b).length).map(item=>item.id);
-	return [...frames,...containers,...new Set([...(architecture.layerOrder ?? []).filter(id => known.has(id)&&!containers.includes(id)), ...defaultOrder.filter(id=>!containers.includes(id))])];
+	return [...flattenBackdrops(backdropTree(architecture)), ...new Set([...(architecture.layerOrder ?? []).filter(id => known.has(id)), ...defaultOrder])];
+}
+
+/**
+ * Moves the selected ones in a bottom-to-top list, keeping their order among themselves. A single step goes past
+ * the nearest one that overlaps, so it can always be seen; where nothing overlaps it is one place in the list.
+ */
+function relayer(order: readonly string[], selected: ReadonlySet<string>, direction: 'front' | 'forward' | 'backward' | 'back', overlaps: (a: string, b: string) => boolean): string[] {
+	const moving = order.filter(id => selected.has(id)); const others = order.filter(id => !selected.has(id));
+	if (direction === 'front') { return [...others, ...moving]; }
+	if (direction === 'back') { return [...moving, ...others]; }
+	const up = direction === 'forward';
+	// Upwards, the topmost one moves first, and downwards the lowest, so two selected ones never pass each other.
+	const next = up ? [...order] : [...order].reverse();
+	for (const id of up ? [...moving].reverse() : moving) {
+		const from = next.indexOf(id); const wall = next.findIndex((other, index) => index > from && selected.has(other)); const end = wall < 0 ? next.length : wall;
+		let to = next.findIndex((other, index) => index > from && index < end && overlaps(id, other)); if (to < 0) { to = Math.min(from + 1, end - 1); }
+		if (to > from) { next.splice(from, 1); next.splice(to, 0, id); }
+	}
+	return up ? next : next.reverse();
+}
+/** Whether two elements cover each other on the visual canvas. */
+function overlapTest(architecture: Architecture): (a: string, b: string) => boolean {
+	const boxes = new Map<string, { x: number; y: number; width: number; height: number }>();
+	for (const item of architecture.items) { boxes.set(item.id, { ...item.positions.visual, width: item.width, height: item.height }); }
+	for (const item of architecture.resources) { const size = resourceIconSize(item); boxes.set(item.id, { ...item.positions.visual, ...(isResourceContainer(item) ? resourceDimensions(architecture, item, 'visual') : { width: size, height: size }) }); }
+	return (a, b) => { const one = boxes.get(a); const two = boxes.get(b); return !!one && !!two && one.x < two.x + two.width && two.x < one.x + one.width && one.y < two.y + two.height && two.y < one.y + one.height; };
 }
 
 /** What sits on a slide: elements with their middle on it, leaving out resources that travel with a container. */
@@ -270,7 +332,16 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (Object.hasOwn(patch, 'fontSize') && patch.fontSize === undefined) { delete next.fontSize; }
 				return next;
 			});
-			return changed ? { ...architecture, items: [...spreadMindStyle(architecture.items, items, editable, patch)] } : architecture;
+			// Of a real container only the box takes colours; its icon and name keep their official look.
+			const colours = ([['fill', 'containerFill'], ['strokeColor', 'containerBorder']] as const).filter(([key]) => Object.hasOwn(patch, key));
+			const resources = !colours.length ? architecture.resources : architecture.resources.map(resource => {
+				if (!editable.has(resource.id) || !isResourceContainer(resource)) { return resource; }
+				const next = { ...resource };
+				for (const [key, field] of colours) { const value = patch[key]; if (value && value !== 'transparent') { next[field] = value; } else { delete next[field]; } }
+				if (next.containerFill === resource.containerFill && next.containerBorder === resource.containerBorder) { return resource; }
+				changed = true; return next;
+			});
+			return changed ? { ...architecture, resources, items: [...spreadMindStyle(architecture.items, items, editable, patch)] } : architecture;
 		}
 		case 'tag': {
 			const label = normaliseTagLabel(command.tag.label);
@@ -324,14 +395,11 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			return groups.length !== (architecture.groups ?? []).length ? { ...architecture, groups } : architecture;
 		}
 		case 'arrange': {
-			const order = sceneOrder(architecture); const frames = new Set([...architecture.items.filter(item => item.kind === 'frame').map(item => item.id),...architecture.resources.filter(isResourceContainer).map(item=>item.id)]);
-			const selected = new Set([...editable].filter(id => !frames.has(id))); const before = order.join('|');
-			let next = [...order];
-			if (command.direction === 'front') { next = [...order.filter(id => !selected.has(id)), ...order.filter(id => selected.has(id))]; }
-			else if (command.direction === 'back') { next = [...order.filter(id => frames.has(id)), ...order.filter(id => selected.has(id)), ...order.filter(id => !frames.has(id) && !selected.has(id))]; }
-			else if (command.direction === 'forward') { for (let index = next.length - 2; index >= 0; index--) { if (selected.has(next[index]) && !selected.has(next[index + 1])) { [next[index], next[index + 1]] = [next[index + 1], next[index]]; } } }
-			else { for (let index = 1; index < next.length; index++) { if (selected.has(next[index]) && !selected.has(next[index - 1]) && !frames.has(next[index - 1])) { [next[index], next[index - 1]] = [next[index - 1], next[index]]; } } }
-			return before === next.join('|') ? architecture : { ...architecture, layerOrder: next };
+			const order = sceneOrder(architecture); const backdrops = backdropIds(architecture); const overlaps = overlapTest(architecture);
+			// A frame or container changes places with its neighbours in the same parent, and takes its contents along.
+			const tree = new Map([...backdropTree(architecture)].map(([parent, siblings]) => [parent, relayer(siblings, editable, command.direction, overlaps)]));
+			const next = [...flattenBackdrops(tree), ...relayer(order.filter(id => !backdrops.has(id)), editable, command.direction, overlaps)];
+			return next.every((id, index) => id === order[index]) ? architecture : { ...architecture, layerOrder: next };
 		}
 		case 'resize': {
 			const scale = command.scale;

@@ -23,7 +23,7 @@
 .dc-back, .dc-ghost, .dc-primary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 9px; white-space: nowrap; }
 .dc-back, .dc-ghost { border: 1px solid var(--border); background: var(--surface); color: var(--text); }
 .dc-back:hover, .dc-ghost:hover { background: var(--hover); }
-.dc-primary { border: 1px solid var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+.dc-primary { border: 1px solid var(--accent-solid); background: var(--accent-solid); color: #fff; font-weight: 600; }
 .dc-primary:hover { filter: brightness(1.08); }
 .dc-wide { width: 100%; }
 .dc-icon-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; color: var(--muted); background: transparent; }

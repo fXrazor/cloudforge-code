@@ -923,6 +923,9 @@ export interface CanvasResourceAppearance {
 	readonly containerSize?: { readonly width: number; readonly height: number };
 	/** A container shown as just its icon and name. */
 	readonly containerStyle?: 'icon';
+	/** The colours chosen for a container box. */
+	readonly containerFill?: string;
+	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
 }
@@ -1021,8 +1024,11 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body } : undefined;
 		documentation += doc?.body.length ?? 0;
 		const containerStyle = raw.containerStyle === 'icon' ? raw.containerStyle : undefined;
-		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || doc) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(doc ? { doc } : {}) };
+		const colour = (hex: unknown) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined;
+		const containerFill = colour(raw.containerFill);
+		const containerBorder = colour(raw.containerBorder);
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}) };
 			count++;
 		}
 	}

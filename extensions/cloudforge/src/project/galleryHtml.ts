@@ -53,10 +53,8 @@ h1 { font-size: 22px; line-height: 30px; font-weight: 600; margin: 0 0 20px; }
 .toolbar input { flex: 1 1 240px; min-width: 0; }
 .spacer { flex: 1 1 0; }
 button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer; border-radius: 6px; }
-.secondary { height: 32px; padding: 0 12px; color: var(--vscode-foreground); background: transparent; border: 1px solid var(--cf-border); }
-.primary { height: 32px; padding: 0 14px; color: var(--vscode-button-foreground, #FFFFFF); background: var(--vscode-button-background, #5E3AD2); border: 1px solid transparent; }
-.primary:hover { background: var(--vscode-button-hoverBackground, #5131BF); }
-.secondary:hover { background: var(--vscode-toolbar-hoverBackground); }
+.primary, .secondary { height: 32px; padding: 0 14px; color: var(--vscode-button-foreground, #FFFFFF); background: var(--vscode-button-background, #5E3AD2); border: 1px solid transparent; }
+.primary:hover, .secondary:hover { background: var(--vscode-button-hoverBackground, #5131BF); }
 :focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--cf-accent-text)); outline-offset: 2px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
 .grid > li { position: relative; min-width: 0; }

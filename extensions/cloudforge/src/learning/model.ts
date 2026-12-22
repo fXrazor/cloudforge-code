@@ -1225,7 +1225,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 						<strong>${escapeHtml(m.name)}</strong> (<code>${escapeHtml(m.id)}</code>)
 						<div class="meta">${escapeHtml(m.providerId)}${m.baseUrl ? ` · <code>${escapeHtml(m.baseUrl)}</code>` : ''} · ${m.maxInputTokens.toLocaleString()} ctx${m.toolCalling ? ' · tool calling' : ''}</div>
 					</div>
-					<button type="button" class="ghost-btn" data-action="removeCustomModel" data-provider="${escapeHtml(m.providerId)}" data-id="${escapeHtml(m.id)}">Remove</button>
+					<button type="button" class="ghost-btn danger" data-action="removeCustomModel" data-provider="${escapeHtml(m.providerId)}" data-id="${escapeHtml(m.id)}">Remove</button>
 				</div>`).join('');
 		bodyHtml = `
 			<section class="entry">
@@ -1285,7 +1285,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 						<code>${escapeHtml(g.grantIdPreview)}</code> · ${escapeHtml(g.clientLabel)} (${escapeHtml(g.displayName)})
 						${g.readOnly ? '<span class="muted">read-only</span>' : ''}
 					</div>
-					<button type="button" class="ghost-btn" data-action="revokeGrant" data-id="${escapeHtml(g.grantIdPreview)}">Revoke access</button>
+					<button type="button" class="ghost-btn danger" data-action="revokeGrant" data-id="${escapeHtml(g.grantIdPreview)}">Revoke access</button>
 				</div>`).join('')}</div>`;
 		bodyHtml = `${agentStatus}${cliActions}${grantsHtml}`;
 	}
@@ -1426,7 +1426,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		padding: 2px 8px;
 		border-radius: 999px;
 		border: 1px solid var(--badge-color);
-		color: var(--badge-color);
+		color: color-mix(in srgb, var(--badge-color) 45%, var(--vscode-foreground));
 	}
 	.warning-strip {
 		margin: 10px 0;
@@ -1446,12 +1446,12 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		padding: 2px 8px;
 		font-size: 11px;
 		border-radius: 4px;
-		border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35));
-		background: transparent;
-		color: var(--vscode-foreground);
+		border: 1px solid transparent;
+		background: var(--vscode-button-background);
+		color: var(--vscode-button-foreground);
 		cursor: pointer;
 	}
-	.mini-btn:hover { background: var(--vscode-list-hoverBackground); }
+	.mini-btn:hover { background: var(--vscode-button-hoverBackground); }
 	.file-preview pre {
 		margin: 8px 0 2px;
 		padding: 10px;
@@ -1476,11 +1476,14 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 	.primary-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 	.primary-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 	.ghost-btn {
-		border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35));
-		background: transparent;
-		color: var(--vscode-foreground);
+		border: 1px solid transparent;
+		background: var(--vscode-button-background);
+		color: var(--vscode-button-foreground);
 	}
-	.ghost-btn:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+	.ghost-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+	.ghost-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+	.ghost-btn.danger { border-color: var(--vscode-errorForeground); background: transparent; color: var(--vscode-errorForeground); }
+	.ghost-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 14%, transparent); }
 	.grant-row {
 		display: flex;
 		justify-content: space-between;

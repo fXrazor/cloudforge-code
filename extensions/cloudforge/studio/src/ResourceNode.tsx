@@ -8,6 +8,7 @@ import { inkDefaults } from './ink.ts';
 import { NoteTagChips } from './NoteTags.tsx';
 import { ContainerStyleSwitch } from './ContainerStyleSwitch.tsx';
 import { DrawingText } from './DrawingText.tsx';
+import { filledFrame } from './canvasOperations.ts';
 import { frameScopeIcon } from './frameScope.ts';
 import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { DocBadge, DocCard, DrawingPin } from './DocCard.tsx';
@@ -75,8 +76,9 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 		</div>;
 	}
 	if(isResourceContainer(data.resource)){
-		return <div className={'resource-container '+data.mode+(selected?' is-selected':'')}>
-			<ContainerBorderHit />
+		const { containerFill, containerBorder } = data.resource;
+		return <div className={'resource-container '+data.mode+(selected?' is-selected':'')+(containerFill?' has-fill':'')} style={{ ...(containerFill ? { '--container-fill': containerFill } : {}), ...(containerBorder ? { borderColor: containerBorder } : {}) } as CSSProperties}>
+			<ContainerBorderHit filled={!!containerFill && !technical && !data.resource.canvasLocked} />
 			<NodeResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
 			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
@@ -111,9 +113,12 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	);
 });
 
-/** The outline is a hit target while the empty interior belongs to the canvas pane. */
-function ContainerBorderHit() {
-	return <svg className="container-border-hit" width="100%" height="100%" aria-hidden="true">
+/**
+ * The outline is a hit target. An empty interior belongs to the canvas pane, which selects the container on a
+ * click and still starts a selection box or a pan on a drag. A filled one is solid: it is also dragged by its colour.
+ */
+function ContainerBorderHit({ filled = false }: { filled?: boolean }) {
+	return <svg className={'container-border-hit' + (filled ? ' is-filled' : '')} width="100%" height="100%" aria-hidden="true">
 		<rect width="100%" height="100%" rx="8" fill="none" stroke="transparent" strokeWidth="8" vectorEffect="non-scaling-stroke" />
 	</svg>;
 }
@@ -139,7 +144,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
 		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.card ? ' is-card' : '') + (item.slide ? ' is-slide' : '') + (item.mind ? ' is-mind mind-' + (item.mind.shape ?? 'none') : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}), ...mindStyle }}>
-   {item.kind === 'frame' && <ContainerBorderHit />}
+   {item.kind === 'frame' && <ContainerBorderHit filled={filledFrame(item) && !item.canvasLocked && data.mode === 'visual'} />}
    {item.lanes && item.containerStyle !== 'icon' && <SwimlaneLayer item={item} selected={!!selected} editable={data.mode === 'visual' && !item.canvasLocked} dispatch={dispatch}/>}
    {data.slide !== undefined && <span className="slide-number" title={'Slide ' + data.slide + ' in the PowerPoint export. Slides run left to right, then down.'}>{data.slide}</span>}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}

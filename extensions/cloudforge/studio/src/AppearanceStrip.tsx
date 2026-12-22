@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban, Tag } from 'lucide-react';
-import type { Action, BoardItem } from './model.ts';
+import type { Action, BoardItem, Resource } from './model.ts';
 import type { TextAppearance } from './canvasOperations.ts';
 import { shapeCategories, shapeDefaults, shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
@@ -33,6 +33,22 @@ function Swatches({ colours, value, label, onPick, custom }: { colours: readonly
 	return <div className="strip-swatches">
 		{colours.map(hex => <button key={hex} type="button" className="strip-swatch" aria-label={label + ' ' + hex} aria-pressed={value.toLowerCase() === hex} style={{ background: hex }} onClick={() => onPick(hex)}/>)}
 		<label className="strip-custom" data-tip="Custom colour"><input aria-label={custom} type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#7565bd'} onChange={event => onPick(event.target.value)}/></label>
+	</div>;
+}
+
+/** Fill and border of real container boxes, such as a network. The colours are for the canvas only, never for Terraform. */
+export function ContainerColours({ boxes, dispatch }: { boxes: readonly Resource[]; dispatch: Dispatch<Action> }) {
+	const { containerFill: fill, containerBorder: border } = boxes[0]; const ids = boxes.map(box => box.id);
+	const style = (patch: Partial<TextAppearance>) => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch } });
+	return <div className="appearance-strip" role="group" aria-label="Container colours">
+		<StripMenu label="Container fill" tip="Fill" trigger={<span className={'strip-dot' + (fill ? '' : ' is-empty')} style={fill ? { background: fill } : undefined}/>}>
+			<Swatches colours={fillSwatches} value={fill ?? ''} label="Container fill" custom="Custom container fill" onPick={hex => style({ fill: hex })}/>
+			<button type="button" className="strip-wide-button" aria-pressed={!fill} disabled={!fill} onClick={() => style({ fill: 'transparent' })}><Ban size={14}/>No fill</button>
+		</StripMenu>
+		<StripMenu label="Container border" tip="Border" trigger={<span className="strip-ring" style={{ borderColor: border ?? 'var(--muted)' }}/>}>
+			<Swatches colours={inkSwatches} value={border ?? ''} label="Container border" custom="Custom container border" onPick={hex => style({ strokeColor: hex })}/>
+			<button type="button" className="strip-wide-button" disabled={!border} onClick={() => style({ strokeColor: 'transparent' })}><Ban size={14}/>Standard border</button>
+		</StripMenu>
 	</div>;
 }
 

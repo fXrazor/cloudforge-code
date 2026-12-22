@@ -14,6 +14,7 @@ import { canConnect, canConnectEndpoints, connectionAnchor } from './designConne
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
+import { boxAt, elementsAt, nextBeneath } from './canvasHit.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
@@ -114,6 +115,9 @@ function CanvasDetail({ target }: { target: RefObject<HTMLElement | null> }) {
 	const { zoom } = useViewport();
 	const detail = canvasDetail(zoom);
 	useEffect(() => { const element = target.current; if (element && element.dataset.detail !== detail) { element.dataset.detail = detail; } }, [detail, target]);
+	// Names of frames and containers grow against the zoom, so they can still be read on an overview.
+	const scale = Math.round(Math.max(1, Math.min(2.2, 0.9 / zoom)) * 20) / 20;
+	useEffect(() => { target.current?.style.setProperty('--label-scale', String(scale)); }, [scale, target]);
 	return null;
 }
 const zoomPresets = [0.1, 0.25, 0.5, 0.7, 1, 2, 4, 12, 20];
@@ -125,6 +129,9 @@ const canvasShortcuts = [
 	['Paste text lines as sticky notes', 'Ctrl / Cmd + V'],
 	['Paste Mermaid or SVG as a drawing', 'Ctrl / Cmd + V'],
 	['Extend selection', 'Ctrl / Cmd + click'],
+	['Select what is underneath', 'Alt + click'],
+	['Bring forward / send backward', 'Ctrl / Cmd + ] / ['],
+	['Bring to front / send to back', 'Ctrl / Cmd + Shift + ] / ['],
 	['Select an area / clone', 'Shift / Alt + drag'],
 	['Duplicate and repeat last move', 'Ctrl / Cmd + D'],
 	['Add a connected shape or note', 'Ctrl / Cmd + arrows'],
@@ -253,6 +260,20 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const lastPointer = useRef<{ x: number; y: number } | undefined>(undefined);
 	const rightPress = useRef<{ x: number; y: number } | undefined>(undefined);
 	const contextPoint = useRef<{ x: number; y: number } | undefined>(undefined);
+	const [underPointer, setUnderPointer] = useState<readonly string[]>([]);
+	useEffect(() => {
+		// While Shift (select an area) or Space (pan) is held, a filled container lets the pointer through to the canvas.
+		const held = new Set<string>();
+		const show = () => { const element = bounds.current; if (element) { if (held.size) { element.dataset.through = ''; } else { delete element.dataset.through; } } };
+		const track = (event: KeyboardEvent) => {
+			const typing = event.target instanceof Element && !!event.target.closest('input, textarea, select, [contenteditable="true"]');
+			for (const [key, on] of [['Shift', event.shiftKey], ['Space', event.code === 'Space' ? event.type === 'keydown' : held.has('Space')]] as const) { if (on && !typing) { held.add(key); } else { held.delete(key); } }
+			show();
+		};
+		const release = () => { held.clear(); show(); };
+		window.addEventListener('keydown', track, true); window.addEventListener('keyup', track, true); window.addEventListener('blur', release);
+		return () => { window.removeEventListener('keydown', track, true); window.removeEventListener('keyup', track, true); window.removeEventListener('blur', release); };
+	}, []);
 	const [quickAdd, setQuickAdd] = useState<{ left: number; top: number; point: Position; containerId?: string }>();
 	useEffect(() => {
 		const track = (event: KeyboardEvent | PointerEvent) => { freeDrop.current = event.ctrlKey || event.metaKey; if ('clientX' in event) { lastPointer.current = { x: event.clientX, y: event.clientY }; } };
@@ -660,6 +681,38 @@ export const DesignCanvas = memo(function DesignCanvas({
 		while(parent&&!seen.has(parent)){seen.add(parent);const ancestor=current.get(parent);if(!ancestor){break;}x+=ancestor.position.x;y+=ancestor.position.y;parent=ancestor.parentId;}
 		return {x,y};
 	}
+	/**
+	 * React Flow pans by right-drag from the pane only. A filled container covers much of the pane, so it pans too;
+	 * a right click that does not move still opens the menu.
+	 */
+	function panByRightDrag(press: { clientX: number; clientY: number }) {
+		if (!flow) { return; }
+		const from = flow.getViewport(); let moved = false;
+		const move = (event: PointerEvent) => {
+			const dx = event.clientX - press.clientX; const dy = event.clientY - press.clientY; moved ||= Math.hypot(dx, dy) > 4;
+			if (moved) { autoFit.current = { at: 0 }; void flow.setViewport({ x: from.x + dx, y: from.y + dy, zoom: from.zoom }); }
+		};
+		const noMenu = (event: Event) => { if (moved) { event.preventDefault(); event.stopPropagation(); } };
+		const end = () => {
+			window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+			// On Windows the menu event follows the release.
+			setTimeout(() => window.removeEventListener('contextmenu', noMenu, true), 50);
+		};
+		window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end); window.addEventListener('contextmenu', noMenu, true);
+	}
+	/** What is drawn under a screen point, topmost first. */
+	function underScreenPoint(client: { x: number; y: number }): string[] {
+		if (!flow) { return []; }
+		const current = new Map(nodes.map(node => [node.id, node]));
+		const boxes = new Map(nodes.map(node => [node.id, { ...absolutePosition(node, current), width: node.measured?.width ?? (Number(node.style?.width) || 48), height: node.measured?.height ?? (Number(node.style?.height) || 48) }]));
+		return elementsAt(architecture, boxes, flow.screenToFlowPosition(client, { snapToGrid: false }));
+	}
+	/** Selects by click, as the click on a node does: with its group, added to the selection when asked. */
+	function pick(id: string, extend: boolean, open: boolean) {
+		const group = expandGroups(architecture, [id]);
+		if (extend) { onSelectionChange(selectedIds.includes(id) ? selectedIds.filter(entry => !group.includes(entry)) : [...new Set([...selectedIds, ...group])]); return; }
+		onSelectionChange(group); if (open && group.length === 1 && architecture.resources.some(item => item.id === id)) { onOpen(id); }
+	}
 	function containerAt(point:Position, movingId?:string) {
 		const excluded=new Set(movingId?[movingId,...visualDescendants(architecture,movingId).map(item=>item.id)]:[]);
 		return architecture.resources.filter(item=>isResourceContainer(item)&&!excluded.has(item.id)).filter(item=>{const pos=resourcePosition(item.id);const size=resourceDimensions(architecture,item,mode);return point.x>=pos.x&&point.y>=pos.y&&point.x<=pos.x+size.width&&point.y<=pos.y+size.height;}).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)[0];
@@ -755,6 +808,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				// When no internal canvas copy is buffered, let native onPaste turn external text lines into Miro sticky notes!
 			}
 			else if (key === '0') { event.preventDefault(); event.stopPropagation(); autoFit.current = { at: 0 }; void flow?.zoomTo(1, { duration: 180 }); return; }
+			else if (event.code === 'BracketRight' || event.code === 'BracketLeft' || key === ']' || key === '[') { const up = event.code === 'BracketRight' || key === ']'; action = event.shiftKey ? up ? 'front' : 'back' : up ? 'forward' : 'backward'; }
 			else if (key === 'd') { action = 'duplicate'; } else if (key === 'g') { action = event.shiftKey ? 'ungroup' : 'group'; }
 			else if (key === 'f' && event.altKey) { action = 'frameSelection'; }
 			else if (key === 'f' && !event.altKey) {
@@ -836,9 +890,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 	];
 	// Miro-style "+" handles on every side of one selected note, shape or text box.
 	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
+	// The <main> must stay the direct child of the menu: its right-click handler goes to that child.
 	return (
-		<CanvasActionMenu addHere={addHere} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
-		<DrawingPins.Provider value={pins}><main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={event => {
+		<DrawingPins.Provider value={pins}><CanvasActionMenu addHere={addHere} under={underPointer} onPick={id => { setSelectedConnectionId(''); pick(id, false, false); }} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
+		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={event => {
 			if (!presenting) { handleKeys(event); return; }
 			const by = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[event.key];
 			if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).closest('button')) { return; }
@@ -853,6 +908,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				setTimeout(() => surface?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY, button: 2 })), 0);
 			}}
 			onPointerDownCapture={event => {
+				if (event.button === 2 && (event.target as Element).closest?.('.container-border-hit.is-filled')) { panByRightDrag(event); }
 				rightPress.current = event.button === 2 && (event.target as Element).classList?.contains('react-flow__pane') ? { x: event.clientX, y: event.clientY } : undefined;
 				// The canvas handles touch gestures directly and may suppress the click used for dismissal.
 				marqueeOrigin.current = event.isPrimary && event.button === 0 ? flow?.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false }) : undefined;
@@ -863,7 +919,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}}
 			onDoubleClick={event => {
 				// Double-click on empty canvas opens Quick add there (instead of zooming in).
-				if (mode !== 'visual' || pen || hand || !(event.target instanceof Element) || !event.target.classList.contains('react-flow__pane')) { return; }
+				if (mode !== 'visual' || pen || hand || !(event.target instanceof Element) || !event.target.closest('.react-flow__pane, .container-border-hit.is-filled') || event.target.closest('.react-flow__node') && !event.target.closest('.container-border-hit.is-filled')) { return; }
 				openQuickAdd({ x: event.clientX, y: event.clientY });
 			}}
 			onPaste={event => {
@@ -889,7 +945,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 				const node = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node');
 				// Right-click on empty canvas: the menu offers things to add at that point (Miro).
 				contextPoint.current = { x: event.clientX, y: event.clientY };
-				if (!node && (event.target === bounds.current || (event.target as Element).classList?.contains('react-flow__pane')) && selectedIds.length) { onSelectionChange([]); }
+				const under = mode === 'visual' ? underScreenPoint(contextPoint.current) : []; setUnderPointer(under);
+				if (!node && (event.target === bounds.current || (event.target as Element).classList?.contains('react-flow__pane')) && selectedIds.length && !under.some(id => selectedIds.includes(id))) { onSelectionChange([]); }
 				if (node?.dataset.id && !selectedIds.includes(node.dataset.id)) { onSelectionChange(expandGroups(architecture, [node.dataset.id])); }
 			}}
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
@@ -971,7 +1028,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 						const id = crypto.randomUUID(); dispatch({ type: 'connectEndpoints', id, source: elementEndpoint(state.fromNode.id, sourcePort), target: pointEndpoint(flow.screenToFlowPosition({ x: client.clientX, y: client.clientY })) });
 						onSelectionChange([]); setSelectedConnectionId(id); setShowConnections(true); return;
 					}
-					if (mode !== 'visual' || state.isValid || state.toNode || !state.fromNode || state.fromHandle?.type !== 'source' || !flow || !area || !(client && (event.target as Element | null)?.closest?.('.react-flow__pane'))) { return; }
+					if (mode !== 'visual' || state.isValid || state.toNode || !state.fromNode || state.fromHandle?.type !== 'source' || !flow || !area || !(client && (event.target as Element | null)?.closest?.('.react-flow__pane, .container-border-hit.is-filled'))) { return; }
 					setConnectorDrop({ source: state.fromNode.id, sourcePort, point: flow.screenToFlowPosition({ x: client.clientX, y: client.clientY }), left: Math.min(client.clientX - area.left + 8, area.width - 196), top: Math.min(client.clientY - area.top - 12, area.height - 236) });
 				}}
 				isValidConnection={connection => mode === 'visual' && !freeDrop.current && canConnect(architecture, connection.source, connection.target)}
@@ -996,13 +1053,20 @@ export const DesignCanvas = memo(function DesignCanvas({
 				onNodeClick={(event, node) => {
 					if (!creatingConnection) {
 						setSelectedConnectionId('');
-						const group = expandGroups(architecture, [node.id]);
-						if (additiveSelection || event.ctrlKey || event.metaKey || event.shiftKey) {
-							onSelectionChange(selectedIds.includes(node.id) ? selectedIds.filter(id => !group.includes(id)) : [...new Set([...selectedIds, ...group])]);
-						} else { onSelectionChange(group); if(node.type==='resource'&&group.length===1){onOpen(node.id);} }
+						const extend = additiveSelection || event.ctrlKey || event.metaKey || event.shiftKey;
+						// Alt+click goes one deeper each time, to reach what another element covers.
+						const beneath = event.altKey && !extend ? nextBeneath(underScreenPoint({ x: event.clientX, y: event.clientY }), selectedIds[0]) : undefined;
+						pick(beneath ?? node.id, extend, true);
 					}
 				}}
-				onPaneClick={() => { setSelectedConnectionId(''); setDependencyPick(undefined); onSelect(''); }}
+				onPaneClick={event => {
+					setSelectedConnectionId(''); setDependencyPick(undefined);
+					// Clicking inside a container or frame selects it, whether it has a colour or not.
+					const under = mode === 'visual' && !hand && !creatingConnection ? underScreenPoint({ x: event.clientX, y: event.clientY }) : [];
+					const extend = additiveSelection || event.ctrlKey || event.metaKey || event.shiftKey;
+					const box = event.altKey && !extend ? nextBeneath(under, selectedIds[0]) : boxAt(architecture, under);
+					if (box) { pick(box, extend, true); } else if (!extend) { onSelect(''); }
+				}}
 				onEdgeClick={(event, edge) => { setCreatingConnection(false); if(edge.data?.dependency){
 					// A dependency line is selected for its appearance tools; Enter or the tools open its target.
 					const area = bounds.current?.getBoundingClientRect(); if (!area) { return; }
@@ -1182,7 +1246,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<button aria-label="Zoom in" title="Zoom in" onClick={() => { autoFit.current = { at: 0 }; void flow?.zoomIn(); }}><Plus /></button>
 				<button aria-label="Fit architecture to view" title="Fit architecture to view" onClick={() => { autoFit.current = { at: 0 }; fitConnectionsAndNodes(); }}><Scan /></button>
 			</div>
-		</main></DrawingPins.Provider>
-		</CanvasActionMenu>
+		</main>
+		</CanvasActionMenu></DrawingPins.Provider>
 	);
 });

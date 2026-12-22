@@ -3,8 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { test } from 'node:test';
-import { BROWSE_GROUPS, OPENTOFU_REGISTRY_HOST, PROVIDER_ARTIFACT_TAXONOMY, TERRAFORM_REGISTRY_HOST, browseGroupsForRegistry, buildProvidersModel, classifyVersionConstraintFit, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderLibraryMessage, parseProviderVersions, projectNextAction, providerGuidance, registryDisplayName, registryHostOf, registryPageUrl, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
+import { BROWSE_GROUPS, OPENTOFU_REGISTRY_HOST, PROVIDER_ARTIFACT_TAXONOMY, TERRAFORM_REGISTRY_HOST, browseGroupsForRegistry, buildProvidersModel, classifyVersionConstraintFit, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderLibraryMessage, parseProviderVersions, projectNextAction, providerDocLinks, providerDocsUrl, providerGuidance, providerLogo, registryDisplayName, registryHostOf, registryPageUrl, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
 import type { CanvasDependencyReport } from '../src/canvas/protocol.ts';
 
 const AZ = 'registry.terraform.io/hashicorp/azurerm';
@@ -200,4 +201,20 @@ test('registryPageUrl maps Terraform and OpenTofu providers to their official pu
 	assert.equal(registryPageUrl('registry.opentofu.org/hashicorp/azurerm'), 'https://search.opentofu.org/provider/hashicorp/azurerm');
 	assert.equal(registryPageUrl('registry.opentofu.org/hashicorp/azurerm', '../bad'), 'https://search.opentofu.org/provider/hashicorp/azurerm');
 	assert.equal(registryPageUrl('registry.example.internal/acme/widget', '1.0.0'), undefined);
+});
+
+test('every provider has documentation links, and a listed logo is a file that ships', () => {
+	assert.equal(providerDocsUrl(AZ), 'https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs');
+	assert.equal(providerDocsUrl(AZ, '5.15.0'), 'https://registry.terraform.io/providers/hashicorp/azurerm/5.15.0/docs');
+	assert.equal(providerDocsUrl(OPENTOFU_REGISTRY_HOST + '/hashicorp/aws'), 'https://search.opentofu.org/provider/hashicorp/aws/latest');
+	assert.equal(providerDocsUrl(OPENTOFU_REGISTRY_HOST + '/hashicorp/aws', '6.27.0'), 'https://search.opentofu.org/provider/hashicorp/aws/v6.27.0');
+	assert.deepEqual(providerDocLinks('registry.example.com/acme/widgets'), []);
+	for (const host of [TERRAFORM_REGISTRY_HOST, OPENTOFU_REGISTRY_HOST] as const) {
+		for (const provider of browseGroupsForRegistry(host).flatMap(group => group.providers)) {
+			assert.ok(provider.docs?.length, provider.address);
+			assert.ok(provider.docs.every(doc => doc.url.startsWith('https://')));
+			const logo = providerLogo(provider.address);
+			assert.ok(!logo || existsSync(new URL(`../resources/providers/logos/${logo}.svg`, import.meta.url)), logo);
+		}
+	}
 });

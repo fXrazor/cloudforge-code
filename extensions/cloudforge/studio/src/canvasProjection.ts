@@ -13,9 +13,10 @@ import { hiddenMindIds, MindIndex } from './mindMap.ts';
 import type { Dispatch } from 'react';
 import type { Action, Architecture, BoardItem, DesignMode, Resource } from './model.ts';
 import type { CanvasNode, MindNodeView, ResourceNodeType } from './ResourceNode.tsx';
-import { sceneOrder } from './canvasOperations.ts';
+import { filledFrame, sceneOrder } from './canvasOperations.ts';
+import { shapeTextColor } from './shapes.ts';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
-import { drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, resourceById, resourceDimensions, visualAncestors, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
+import { drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, resourceById, resourceDimensions, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
 import { infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -61,6 +62,9 @@ function settingText(resource: Resource, name: string, value: string, architectu
 	return isSensitiveProperty(name, fieldDefinition(resource, { kind: 'setting', name })?.sensitive) ? 'Sensitive value' : fieldExpression(resource, { kind: 'setting', name }, architecture.variables, architecture) ?? value;
 }
 
+type FillStyle = { '--on-fill'?: string };
+const onFill = (colour: string | undefined): FillStyle => colour ? { '--on-fill': colour } : {};
+
 export function designCanvasNodes(architecture: Architecture, mode: DesignMode, selectedIds: readonly string[], inputs: CanvasProjectionInputs = {}): CanvasNode[] {
 	const dependencies = inputs.dependencies ?? inheritedDependencies(architecture);
 	const diagnostics = inputs.diagnostics ?? architectureDiagnostics(architecture);
@@ -69,6 +73,10 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 	const technical = mode === 'technical';
 	const order = new Map<string, number>(); sceneOrder(architecture).forEach((id, index) => { if (!order.has(id)) { order.set(id, index); } });
 	const selected = new Set(selectedIds);
+	// Below zero, so lines and elements stay above every frame and container box.
+	const backdropLayer = (id: string) => (order.get(id) ?? 0) - order.size - 1;
+	/** Dark or light text for what lies on a frame with its own colour; undefined on the bare canvas. */
+	const textOn = (frame: BoardItem | undefined) => frame && filledFrame(frame) ? shapeTextColor(frame.fill!) : undefined;
 	const frameOf = new Map<string, BoardItem>();
 	for (const item of architecture.items) { if (item.kind === 'frame') { for (const member of item.members) { if (!frameOf.has(member)) { frameOf.set(member, item); } } } }
 	const findingsFor = new Map<string, Diagnostic[]>();
@@ -90,10 +98,10 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 		return {
 			id: item.id, type: 'board' as const, position: item.positions[mode],
 			data: { item, mode, dispatch, slide: slides.get(item.id), ...(item.mind ? { mind: mindView(mind, item), onMindAdd: inputs.onMindAdd } : {}), editToken: inputs.editRequest?.id === item.id ? inputs.editRequest.token : 0 },
-			style: { width: item.width, height: item.height },
+			style: { width: item.width, height: item.height, ...onFill(textOn(item.kind === 'frame' ? item : frameOf.get(item.id))) },
 			ariaLabel: item.kind === 'ink' ? 'Freehand drawing' : item.kind + ', ' + item.text,
 			selected: selected.has(item.id), draggable: mode === 'visual' && !item.canvasLocked, connectable: mode === 'visual', deletable: mode === 'visual',
-			zIndex: item.kind === 'frame' ? -100 : (order.get(item.id) ?? -1) + 1,
+			zIndex: item.kind === 'frame' ? backdropLayer(item.id) : (order.get(item.id) ?? -1) + 1,
 		};
 	});
 	const resourceNodes: CanvasNode[] = architecture.resources.map(resource => {
@@ -118,13 +126,13 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 		};
 		return {
 			id: resource.id, type: 'resource' as const, parentId: parent?.id,
-			style: container ? drawnDimensions(architecture, resource, mode) : mode === 'visual' ? { width: resourceIconSize(resource), height: resourceIconSize(resource) } : undefined,
+			style: container ? drawnDimensions(architecture, resource, mode) : mode === 'visual' ? { width: resourceIconSize(resource), height: resourceIconSize(resource), ...onFill(visualParentId(resource) ? undefined : textOn(frameOf.get(resource.id))) } : undefined,
 			position: { x: position.x - parentPosition.x, y: position.y - parentPosition.y },
 			data, ariaLabel: resource.name + ', ' + resourceDefinition(resource).label,
 			selected: selected.has(resource.id),
 			draggable: mode === 'visual' && !(resource.canvasLocked || container && visualDescendants(architecture, resource.id).some(child => child.canvasLocked)),
 			connectable: mode === 'visual', deletable: mode === 'visual',
-			zIndex: container && !isIconContainer(resource, mode) ? -80 + visualAncestors(architecture, resource).length : (order.get(resource.id) ?? -1) + 1,
+			zIndex: container && !isIconContainer(resource, mode) ? backdropLayer(resource.id) : (order.get(resource.id) ?? -1) + 1,
 		};
 	});
 	// React Flow needs parents before children: a stable sort by nesting depth, counted once per node.
@@ -149,7 +157,7 @@ function mindView(index: MindIndex, item: BoardItem): MindNodeView {
 }
 
 const sameArray = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean = Object.is) => a === b || a.length === b.length && a.every((item, index) => same(item, b[index]));
-const sameStyle = (a: CanvasNode['style'], b: CanvasNode['style']) => a === b || !!a && !!b && a.width === b.width && a.height === b.height;
+const sameStyle = (a: CanvasNode['style'], b: CanvasNode['style']) => a === b || !!a && !!b && a.width === b.width && a.height === b.height && (a as FillStyle)['--on-fill'] === (b as FillStyle)['--on-fill'];
 function sameData(a: CanvasNode, b: CanvasNode): boolean {
 	if (a.type === 'board' && b.type === 'board') { return a.data.item === b.data.item && a.data.mode === b.data.mode && a.data.dispatch === b.data.dispatch && a.data.editToken === b.data.editToken && a.data.onMindAdd === b.data.onMindAdd && a.data.mind?.below === b.data.mind?.below && a.data.mind?.side === b.data.mind?.side && a.data.mind?.centre === b.data.mind?.centre; }
 	if (a.type !== 'resource' || b.type !== 'resource') { return false; }

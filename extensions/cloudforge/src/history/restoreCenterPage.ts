@@ -101,8 +101,8 @@ button, select, input { font: inherit; color: inherit; }
 .toolbar input { width: 100%; }
 .toolbar input:focus, .toolbar select:focus, button:focus-visible, .viewport:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .chips { display: flex; gap: 4px; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.chip { flex: 0 0 auto; white-space: nowrap; border: 1px solid var(--vscode-button-secondaryBackground, var(--vscode-widget-border)); background: transparent; border-radius: 10px; padding: 1px 9px; cursor: pointer; font-size: 11px; }
-.chip[aria-pressed="true"] { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.chip { flex: 0 0 auto; white-space: nowrap; border: 1px solid var(--vscode-button-background, var(--vscode-widget-border)); background: transparent; border-radius: 10px; padding: 1px 9px; cursor: pointer; font-size: 11px; }
+.chip[aria-pressed="true"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .spacer { flex: 1; }
 .divider { width: 1px; align-self: stretch; margin: 2px 2px; background: var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
 .toolbar .action, .toolbar select, .toolbar input, .toolbar .icon { height: 26px; flex: 0 0 auto; }
@@ -118,7 +118,7 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .minimap-range { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; line-height: 1; padding-bottom: 2px; }
 .action { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; border-radius: 2px; padding: 4px 10px; cursor: pointer; }
 .action:hover { background: var(--vscode-button-hoverBackground); }
-.action.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.action.secondary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .action.danger { background: var(--vscode-inputValidation-errorBorder, #be1100); color: #fff; }
 .action:disabled { opacity: .5; cursor: default; }
 .icon { background: transparent; border: none; cursor: pointer; font-size: 15px; padding: 2px 6px; border-radius: 3px; }
@@ -228,7 +228,7 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .mark { font-family: var(--vscode-editor-font-family); font-size: 11px; width: 12px; text-align: center; font-weight: 700; }
 .mark.added, .mark.create { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); }
 .mark.modified, .mark.replace, .mark.moved { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--vscode-charts-yellow)); }
-.mark.deleted, .mark.removed, .mark.delete { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); }
+.mark.deleted, .mark.removed, .mark.delete { color: var(--vscode-errorForeground, var(--vscode-charts-red)); }
 .mark.renamed { color: var(--vscode-gitDecoration-renamedResourceForeground, var(--vscode-charts-blue)); }
 .inspector .revision-summary { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 8px 14px 12px; }
 .revision-summary span { color: var(--vscode-descriptionForeground); }
@@ -240,7 +240,7 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .attr code { font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; white-space: pre-wrap; }
 .attr .attribute-value { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 5px; }
 .attr .attribute-value > span { color: var(--vscode-descriptionForeground); }
-.attr .before { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); }
+.attr .before { color: var(--vscode-errorForeground, var(--vscode-charts-red)); }
 .attr .after { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); }
 .lines { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
 .actions.inline { border-top: none; padding: 2px 14px 10px; }

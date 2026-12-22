@@ -285,8 +285,8 @@ function writeResource(slide: SlideWriter, architecture: Architecture, resource:
 	}
 	if (isResourceContainer(resource)) {
 		const { width, height } = resourceDimensions(architecture, resource, 'visual');
-		slide.shape(name, { x, y, width, height }, { fill: colourXml('#f8faff', '#f8faff', 0.3), stroke: colourXml('#b8c6dc', '#b8c6dc'), width: 1, corner: 8 });
-		slide.shape(name + ' heading', { x, y, width, height: 44 }, { fill: colourXml('#ffffff', '#ffffff'), stroke: colourXml('#b8c6dc', '#b8c6dc'), width: 1, corner: 8 }, 0,
+		slide.shape(name, { x, y, width, height }, { fill: colourXml(resource.containerFill, '#f8faff', 0.3), stroke: colourXml(resource.containerBorder, '#b8c6dc'), width: 1, corner: 8 });
+		slide.shape(name + ' heading', { x, y, width, height: 44 }, { fill: colourXml('#ffffff', '#ffffff'), stroke: colourXml(resource.containerBorder, '#b8c6dc'), width: 1, corner: 8 }, 0,
 			{ value: name + ' · ' + kind, style: { size: 12, colour: TEXT, anchor: 'middle', insets: [0, 8, 0, 42] } });
 		slide.picture(name, icon, { x: x + 12, y: y + 11, width: 22, height: 22 });
 		return;
