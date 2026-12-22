@@ -61,7 +61,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'group': return many(before, command.ids, 'Grouped');
 				case 'ungroup': return many(before, command.ids, 'Ungrouped');
 				case 'arrange': return many(before, command.ids, command.direction === 'front' || command.direction === 'forward' ? 'Brought forward' : 'Sent back');
-				case 'duplicate': return `Duplicated ${command.fragment.resources.length + command.fragment.items.length} items`;
+				case 'duplicate': return command.keepNames ? 'Added a component' : `Duplicated ${command.fragment.resources.length + command.fragment.items.length} items`;
 				case 'resize': return many(before, command.ids, 'Resized');
 				case 'rotate': return many(before, command.ids, 'Rotated');
 				case 'frameSelection': return `Framed ${command.ids.length} items`;

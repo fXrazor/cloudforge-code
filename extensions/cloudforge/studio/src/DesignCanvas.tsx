@@ -55,7 +55,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -135,7 +135,7 @@ const canvasShortcuts = [
 const canvasFitInsets = { top: 64, right: 28, bottom: 84, left: 84 };
 const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, onCanvasComment, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	canvasComments, onCanvasComment, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	architecture: Architecture;
 	mode: DesignMode;
@@ -151,6 +151,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onInit: (instance: ReactFlowInstance<CanvasNode, DesignEdgeType>) => void;
 	viewports: RefObject<Partial<Record<DesignMode, Viewport>>>;
  onOpenShapes: () => void;
+	onSaveComponent: (ids: string[]) => void; onOpenComponents: () => void; onPlaceComponent: (id: string, position: { x: number; y: number }) => void;
 	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string, slide?: boolean) => string | undefined;
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
  onAddCatalogue: (type:string, provider:Provider, position:Position, parentId?: string) => void;
@@ -502,7 +503,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}
 	function run(action: SelectionAction) {
 		const ids = expandGroups(architecture, selectedIds);
-		if (action === 'saveAsTemplate') { onSaveSelectionAsTemplate?.(ids); }
+		if (action === 'saveAsComponent') { onSaveComponent(ids); }
+		else if (action === 'saveAsTemplate') { onSaveSelectionAsTemplate?.(ids); }
 		else if (action === 'clear') { repeatStep.current = null; onSelectionChange([]); setSelectedConnectionId(''); setDependencyPick(undefined); setCreatingConnection(false); setAdditiveSelection(false); bounds.current?.focus(); }
 		else if (action === 'selectAll') { repeatStep.current = null; onSelectionChange(canvasElements(architecture).map(item => item.id)); }
 		else if (action === 'selectConnected') {
@@ -789,6 +791,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 				event.preventDefault(); if (mode !== 'visual') { return; }
     const shape = shapeDefinitions.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-shape'));
     if (shape && flow) { onAddItem('shape', flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }), shape.label, shape.id); return; }
+    const component = event.dataTransfer.getData('application/x-cloudforge-component');
+    if (component && flow) { onPlaceComponent(component, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }
     const libraryIcon = event.dataTransfer.getData('application/x-cloudforge-icon');
     if (libraryIcon && libraryIcon.length < 512 && flow) {
      try { const data = JSON.parse(libraryIcon); const path = typeof data.slug === 'string' ? libraryIconPath(data.slug) : ''; if (isLibraryIconPath(path)) { onAddItem('icon', flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }), typeof data.title === 'string' ? data.title.slice(0, 120) : '', undefined, path); } } catch { /* Foreign payload. */ }
@@ -820,6 +824,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<ShapeMenu active={lineTool} onLine={tool => { setHand(false); setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(''); setPenOn(false); setLineTool(tool); }} onShape={shape => createItem('shape', shape)} onMore={onOpenShapes}/>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
 				<button aria-label="Add presentation slide" title="Add a presentation slide (16:9). Export ▸ PowerPoint turns each one into a slide" onClick={createSlide}><Presentation /></button>
+				<button aria-label="Components" title="Components · your saved selections" onClick={onOpenComponents}><ComponentIcon /></button>
 				<button aria-label="Quick add" title="Quick add a resource or drawing (/ or double-click the canvas)" aria-expanded={!!quickAdd} onClick={() => openQuickAdd()}><Plus /></button>
 				<button aria-label="Connect elements" title="Connect elements" aria-expanded={creatingConnection} onClick={() => { setSelectedConnectionId(''); if (!creatingConnection) { setConnectionSourceId(selectedId); onSelect(''); } setCreatingConnection(value => !value); }}><Cable /></button>
 				</>}

@@ -69,6 +69,7 @@ import {
 	type SaveAllApplyResult,
 	type SaveAllFile,
 	type SaveAllPreviewResult,
+	type CanvasComponent,
 	type ExportFormat,
 	type CanvasCostBadges,
 	type CanvasComments,
@@ -258,6 +259,8 @@ export interface CanvasPanelHost {
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
 	/** Quick sketches kept on this computer (see sketches/sketchStore.ts). */
 	sketches?: CanvasSketchHost;
+	/** Reusable components, shared by every project on this computer. */
+	components?: CanvasComponentHost;
 	/** The New project setup page pressed Create. */
 	onCreateProjectFromSetup?(setup: CanvasProjectSetup): Promise<{ readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }>;
 	/** `fromArchitecture` is true when the tab shows a saved architecture, not an unsaved drawing. */
@@ -277,6 +280,13 @@ export interface CanvasPanelHost {
 }
 
 /** What the start canvas can do with quick sketches. Every call names a sketch only by its id. */
+export interface CanvasComponentHost {
+	list(): Promise<readonly CanvasComponent[]>;
+	save(name: string, architecture: Readonly<Record<string, unknown>>): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly message: string }>;
+	rename(componentId: string, name: string): Promise<void>;
+	delete(componentId: string): Promise<void>;
+}
+
 export interface CanvasSketchHost {
 	list(): Promise<{ readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }>;
 	save(sketchId: string | undefined, architecture: Readonly<Record<string, unknown>>, options?: { readonly name?: string; readonly close?: boolean }): Promise<{ readonly ok: true; readonly sketch: CanvasSketchSummary } | { readonly ok: false; readonly message: string }>;
@@ -722,6 +732,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 			this.post({ type: 'startIntent', intent });
 		} else {
 			this.pendingStartIntent = intent;
+		}
+	}
+
+	private async postComponents(saved?: { readonly ok: true; readonly id: string } | { readonly ok: false; readonly message: string }): Promise<void> {
+		const components = await this.host.components?.list() ?? [];
+		if (this.panel && this.ready) {
+			this.post({ type: 'componentList', components, ...(saved ? saved.ok ? { saved: saved.id } : { message: saved.message } : {}) });
 		}
 	}
 
@@ -1910,6 +1927,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'requestComponents':
+				await this.postComponents();
+				return;
+			case 'componentSave': {
+				const saved = await this.host.components?.save(message.name, message.architecture);
+				await this.postComponents(saved ?? { ok: false, message: l10n.t('Components are not available in this window.') });
+				return;
+			}
+			case 'componentRename':
+				await this.host.components?.rename(message.componentId, message.name);
+				await this.postComponents();
+				return;
+			case 'componentDelete':
+				await this.host.components?.delete(message.componentId);
+				await this.postComponents();
+				return;
 			case 'sketchOpen': {
 				const opened = this.graph ? undefined : await this.host.sketches?.open(message.sketchId);
 				if (opened && this.panel && this.ready && !this.graph) {

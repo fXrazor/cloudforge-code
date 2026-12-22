@@ -1710,3 +1710,24 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 /* Presentation slides: a frame with a solid edge and its number in the PowerPoint export. */
 .board-item.frame.is-slide { border-style: solid; border-radius: 4px; box-shadow: 0 2px 14px rgb(0 0 0 / 8%); }
 .slide-number { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; pointer-events: auto; }
+
+/* Components panel: saved selections. */
+.component-library ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.component-heading { margin: 8px 0; font-size: 12px; font-weight: 600; }
+.component-card { position: relative; display: grid; gap: 2px; min-width: 0; align-content: start; }
+.component-place { height: 96px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--muted); cursor: grab; }
+.component-place:hover { border-color: var(--accent); background: var(--hover); }
+.component-thumbnail { width: 100%; height: 100%; display: block; }
+.component-thumbnail .thumbnail-container { fill: color-mix(in srgb, var(--accent) 5%, transparent); stroke: var(--muted); vector-effect: non-scaling-stroke; }
+.component-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; margin-top: 4px; }
+input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--text); }
+.component-card small, .component-empty { color: var(--muted); font-size: 11px; }
+.component-empty { line-height: 1.5; }
+.component-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; opacity: 0; transition: opacity .12s; }
+.component-card:hover .component-actions, .component-card:focus-within .component-actions { opacity: 1; }
+.component-actions button { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer; }
+.component-actions button:hover { background: var(--hover); }
+.component-confirm { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.component-confirm button { padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 11px; cursor: pointer; }
+.component-confirm button:first-of-type { border-color: var(--danger); color: var(--danger); }
+.shape-library-footer button:disabled { opacity: .5; cursor: default; }

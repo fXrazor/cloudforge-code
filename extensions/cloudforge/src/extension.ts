@@ -2813,6 +2813,9 @@ export function activate(context: ExtensionContext): void {
 	const canvasReadyForBadges: { current?: () => void } = {};
 	// Quick sketches live in global storage, one file each; the one open when the canvas closed reopens.
 	const sketchStore = new SketchStore(context.globalStorageUri.fsPath);
+	// Reusable components are kept the same way: a named canvas part per file.
+	const componentStore = new SketchStore(context.globalStorageUri.fsPath, Date.now, 'components');
+	void componentStore.purgeDeleted();
 	void sketchStore.purgeDeleted().catch(() => undefined);
 	const OPEN_SKETCH_KEY = 'cloudforge.openSketchId';
 	const rememberOpenSketch = (sketchId: string | undefined) => context.globalState.update(OPEN_SKETCH_KEY, sketchId);
@@ -2872,6 +2875,23 @@ export function activate(context: ExtensionContext): void {
 			async close() {
 				await rememberOpenSketch(undefined);
 			},
+		},
+		components: {
+			async list() {
+				const records = await Promise.all((await componentStore.list()).map(summary => componentStore.load(summary.id)));
+				return records.flatMap(record => record ? [{ id: record.id, name: record.name, createdAt: record.createdAt, architecture: record.architecture }] : []);
+			},
+			async save(name, architecture) {
+				const result = await componentStore.save(undefined, architecture, name);
+				if (result.ok) { return { ok: true, id: result.sketch.id }; }
+				return {
+					ok: false, message: result.reason === 'full' ? l10n.t('The component library is full. Delete a component you no longer use.')
+						: result.reason === 'tooLarge' ? l10n.t('This selection is too large to keep as a component.')
+							: l10n.t('The component could not be saved.')
+				};
+			},
+			async rename(componentId, name) { await componentStore.rename(componentId, name); },
+			async delete(componentId) { await componentStore.delete(componentId); },
 		},
 		async onCreateProjectFromSetup(setup) {
 			const controller = projectControllerRef.current;

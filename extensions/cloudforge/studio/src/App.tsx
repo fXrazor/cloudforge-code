@@ -101,6 +101,8 @@ import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAc
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
+import { ComponentLibrary } from './ComponentLibrary.tsx';
+import { clearSpot, componentBounds, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
@@ -161,8 +163,11 @@ export function Studio() {
 	/** Line to show in the Code tab when a field's Edit in Terraform is chosen. */
 	const [codeReveal, setCodeReveal] = useState<RevealCode>();
  const [shapesOpen, setShapesOpen] = useState(false);
+	const [componentsOpen, setComponentsOpen] = useState(false);
+	const [components, setComponents] = useState<readonly Component[]>(() => hostBridge.isHosted ? [] : readLocalComponents());
+	const [namingComponent, setNamingComponent] = useState<string>();
   const shapesOnly = useRef(false);
- function openShapes() { if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
+ function openShapes() { setComponentsOpen(false); if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [libraryWidth, setLibraryWidth] = useState(346);
 	const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_MIN_WIDTH);
@@ -903,6 +908,11 @@ export function Studio() {
 						}
 						setStartContext(incoming.start);
 					}
+					break;
+				case 'componentList':
+					setComponents(incoming.components.map(parseComponent).filter((item): item is Component => !!item));
+					if (incoming.saved) { setNamingComponent(incoming.saved); }
+					if (incoming.message) { setMessage(incoming.message); }
 					break;
 				case 'sketchList':
 					setSketchLists({ recent: incoming.sketches, deleted: incoming.deleted });
@@ -2683,6 +2693,39 @@ export function Studio() {
 		setMessage('Opened ' + attribute + ' in JSON Crack. Save the JSON file to bring edits back.');
 	} : undefined;
 
+	/** Opens the components panel, asking the host for the list each time as another window may have changed it. */
+	const openComponents = useCallback(() => {
+		if (hostBridge.isHosted) { hostBridge.post({ type: 'requestComponents' }); }
+		setShapesOpen(false); setDetailTab('form'); setOverview(true); setLibraryOpen(true); setComponentsOpen(true);
+	}, [hostBridge]);
+	const changeLocalComponents = useCallback((change: (list: readonly Component[]) => readonly Component[]) => setComponents(previous => {
+		const next = change(previous);
+		if (!writeLocalComponents(next)) { setMessage('This browser has no room to keep the component.'); }
+		return next;
+	}), []);
+	const saveComponent = useCallback((ids: string[]) => {
+		const part = makeComponent(architectureRef.current, ids);
+		if (!part) { setMessage('Select something to save as a component.'); return; }
+		const name = componentName(part);
+		openComponents();
+		if (hostBridge.isHosted) { hostBridge.post({ type: 'componentSave', name, architecture: part }); } else {
+			const id = crypto.randomUUID();
+			changeLocalComponents(list => [...list, { id, name, createdAt: Date.now(), architecture: part }]); setNamingComponent(id);
+		}
+		setMessage('Saved as a component. Secret values and links to anything outside the selection are left out.');
+	}, [hostBridge, openComponents, changeLocalComponents]);
+	const insertComponent = (id: string, position?: Position) => {
+		const component = components.find(item => item.id === id);
+		if (!component || modeRef.current !== 'visual') { if (component) { setMessage('Switch to Architecture to add a component.'); } return; }
+		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect();
+		const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
+		const at = position ?? (middle && clearSpot(component.architecture, architectureRef.current, middle));
+		if (!at) { return; }
+		const { ids, command } = placeComponent(component.architecture, architectureRef.current, at, () => crypto.randomUUID());
+		dispatch({ type: 'canvas', command }); setSelectedIds(ids);
+		if (!position && at !== middle) { const { width, height } = componentBounds(component.architecture); const wide = Math.max(width * 1.8, 900); const tall = Math.max(height * 1.8, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 300 }); }
+	};
+
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string, slide?: boolean) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
 		if (kind === 'icon' && !isLibraryIconPath(icon)) { return undefined; }
@@ -2787,6 +2830,11 @@ export function Studio() {
 				} : undefined} />
 			<div className="studio-body">
 				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onPaletteVersion={hostSnapshot ? (provider, version) => hostBridge.post({ type: 'selectPaletteVersion', provider, version }) : undefined} onUpgradeProvider={hostSnapshot ? runHostUpgradeProvider : undefined} onOpenProviderLibrary={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openProviderLibrary' }) : undefined} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
+					onComponentsOpen={openComponents} componentPanel={componentsOpen && <ComponentLibrary components={components} currentArchitecture={architecture.name} naming={namingComponent} onNamed={() => setNamingComponent(undefined)}
+						onBack={() => setComponentsOpen(false)} onClose={() => { setComponentsOpen(false); setLibraryOpen(false); }} onAdd={item => insertComponent(item.id)}
+						onRename={(componentId, name) => hostBridge.isHosted ? hostBridge.post({ type: 'componentRename', componentId, name }) : changeLocalComponents(list => list.map(item => item.id === componentId ? { ...item, name } : item))}
+						onDelete={componentId => hostBridge.isHosted ? hostBridge.post({ type: 'componentDelete', componentId }) : changeLocalComponents(list => list.filter(item => item.id !== componentId))}
+						onSaveSelection={selectedIds.length ? () => saveComponent(selectedIds) : undefined}/>}
 					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)} onShapesClose={() => { setShapesOpen(false); if (shapesOnly.current) { setLibraryOpen(false); } }}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen && !centreShown} onClose={() => setLibraryOpen(false)}
@@ -2816,7 +2864,7 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
 						<DesignCanvas canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
+							onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));

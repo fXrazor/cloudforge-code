@@ -906,6 +906,7 @@ export type HostInboundMessage =
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
 	| { readonly type: 'empty'; readonly message: string; readonly start?: HostStartContext; readonly clear?: boolean }
 	| { readonly type: 'sketchList'; readonly sketches: readonly HostSketchSummary[]; readonly deleted: readonly HostSketchSummary[] }
+	| { readonly type: 'componentList'; readonly components: readonly unknown[]; /** Set after a save, to offer its name for editing. */ readonly saved?: string; readonly message?: string }
 	| { readonly type: 'sketchSaved'; readonly sketch: HostSketchSummary }
 	| { readonly type: 'sketchSaveFailed'; readonly message: string }
 	| { readonly type: 'sketchLoaded'; readonly sketch: HostSketchSummary; readonly architecture: unknown }
@@ -1041,6 +1042,10 @@ export type HostOutboundMessage =
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly close?: true; readonly architecture: unknown }
+	| { readonly type: 'requestComponents' }
+	| { readonly type: 'componentSave'; readonly name: string; readonly architecture: unknown }
+	| { readonly type: 'componentRename'; readonly componentId: string; readonly name: string }
+	| { readonly type: 'componentDelete'; readonly componentId: string }
 	| { readonly type: 'sketchOpen'; readonly sketchId: string }
 	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
 	| { readonly type: 'sketchDelete'; readonly sketchId: string }
