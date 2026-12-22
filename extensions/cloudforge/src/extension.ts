@@ -192,7 +192,9 @@ import { normalizeLintFindings } from './lint/tflintScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStudioInputInventory, stripSignedInFromVerification, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress, type StudioInputInventory, type TargetVerification } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { deployedText, environmentOfVarFile, isEnvironmentUndecided, type EnvironmentStates } from './deploy/environmentState';
 import { varFileChoices } from './deploy/varFileChoice';
+import { planPastedTerraform } from './templates/pastedTerraform';
 import { ENGINE_CHOICES, effectiveEngine, engineChoiceKey, engineChoiceProblem, engineName, parseEngineChoice, type EngineChoice, type EngineName } from './deploy/engineChoice';
 import {
 	createCoordinatorRequestKey,
@@ -2221,6 +2223,64 @@ export function activate(context: ExtensionContext): void {
 		return { ok: true as const, report };
 	}
 
+	/** The input, target and state review of one architecture with one environment. */
+	async function readDeployInventory(scope: { readonly workspaceId: string; readonly architectureId: string; readonly sourceRevision: string }, varFile: string | undefined): Promise<StudioInputInventory | undefined> {
+		const reply = await callService<unknown>('studioInput', {
+			workspaceId: scope.workspaceId, architectureId: scope.architectureId, expectedSourceRevision: scope.sourceRevision, action: 'inventory', name: 'inputs',
+			...(varFile ? { file: varFile } : {}),
+		});
+		return reply.ok ? parseStudioInputInventory(reply.value) : undefined;
+	}
+
+	/**
+	 * An architecture deployed before each environment had its own state has one state, and only the
+	 * person knows whose resources it holds. Asks once and stores the answer beside the Terraform
+	 * files; no state is moved. `clear` means there was nothing to ask.
+	 */
+	async function decideEnvironment(
+		scope: { readonly workspaceId: string; readonly architectureId: string; readonly sourceRevision: string },
+		varFile: string,
+		known?: StudioInputInventory,
+	): Promise<'decided' | 'dismissed' | 'clear' | 'failed'> {
+		const inventory = known ?? await readDeployInventory(scope, varFile);
+		if (!isEnvironmentUndecided(inventory?.stateSummary)) {
+			return 'clear';
+		}
+		const name = environmentOfVarFile(varFile) ?? varFile;
+		const count = inventory?.environments?.shared.resources ?? 0;
+		const same = l10n.t('Yes, they are {0}', name);
+		const separate = l10n.t('No, start {0} separately', name);
+		const picked = await window.showWarningMessage(
+			count === 1 ? l10n.t('Is the deployed resource {0}?', name) : l10n.t('Are the {0} deployed resources {1}?', count, name),
+			{
+				modal: true,
+				detail: l10n.t('This architecture was deployed before each environment had its own state. If they are {0}, plans of {0} change those resources. If not, {0} gets a new, empty state and the deployed resources stay as they are. CloudForge asks this once and keeps the answer in cloudforge.environments.json.', name),
+			},
+			same, separate,
+		);
+		if (picked !== same && picked !== separate) {
+			return 'dismissed';
+		}
+		const stored = await callService<unknown>('studioInput', {
+			workspaceId: scope.workspaceId, architectureId: scope.architectureId, expectedSourceRevision: scope.sourceRevision, action: 'claimState', name: 'inputs', file: varFile, value: picked === same,
+		});
+		if (!stored.ok) {
+			void window.showErrorMessage(l10n.t('The answer for {0} could not be saved ({1}). Refresh the architecture and try again.', name, stored.error.code));
+			return 'failed';
+		}
+		void loadDeployAccounts();
+		return 'decided';
+	}
+
+	/** Reads the review for a shared run, asking first whose resources are deployed when that is still open. */
+	async function readDecidedInventory(scope: { readonly workspaceId: string; readonly architectureId: string; readonly sourceRevision: string }, varFile: string | undefined): Promise<StudioInputInventory | 'stopped' | undefined> {
+		const inventory = await readDeployInventory(scope, varFile);
+		if (!varFile || !isEnvironmentUndecided(inventory?.stateSummary)) {
+			return inventory;
+		}
+		return await decideEnvironment(scope, varFile, inventory) === 'decided' ? readDeployInventory(scope, varFile) : 'stopped';
+	}
+
 	async function runArchitectureEnginePlan(
 		workspaceId: string,
 		architectureId: string,
@@ -2229,7 +2289,7 @@ export function activate(context: ExtensionContext): void {
 		varFile?: string,
 		cloud: 'linked' | 'off' = 'linked',
 		retryInit = true
-	) {
+	): Promise<{ ok: true; report: CanvasEnginePlanReport } | { ok: false; message: string; code?: string; cloudProviders?: CloudProvider[] }> {
 		engine = effectiveEngine(engineChoiceFor(architectureId), engine);
 		const cloudProviders = cloud === 'linked' ? await linkedPlanProviders(workspaceId) : [];
 		// A canvas opened before the service reconnected holds old ids: recover them the way saves do.
@@ -2243,6 +2303,15 @@ export function activate(context: ExtensionContext): void {
 		workspaceId = target.workspaceId;
 		architectureId = target.architectureId;
 		if (!result.ok) {
+			if (result.error.code === 'DEPLOYMENT_UNSAFE' && varFile) {
+				const decision = await decideEnvironment({ workspaceId, architectureId, sourceRevision }, varFile);
+				if (decision === 'decided') {
+					return runArchitectureEnginePlan(workspaceId, architectureId, sourceRevision, engine, varFile, cloud, retryInit);
+				}
+				if (decision === 'dismissed') {
+					return { ok: false as const, message: l10n.t('No plan was made. First say whether the deployed resources are {0}.', environmentOfVarFile(varFile) ?? varFile) };
+				}
+			}
 			if (result.error.code === 'INVALID_STATE' && cloudProviders.length) {
 				return {
 					ok: false as const,
@@ -2383,6 +2452,8 @@ export function activate(context: ExtensionContext): void {
 
 	/** Unified per-architecture `-var-file` selection shared across Studio, Deployment Center, Deployment Studio and Command Palette. */
 	const selectedVarFileByArch = new Map<string, string | undefined>();
+	/** Set once the project controller is ready: pasted Terraform joins the files the way a template does. */
+	let addPastedTerraform: ((graph: CanvasGraphSnapshot, text: string) => Promise<{ ok: boolean; message: string; addresses?: readonly string[] }>) | undefined;
 	let deployTargetGeneration = 0;
 	let deployTargetInventory: StudioInputInventory | undefined;
 	let deployFocusRowId: string | undefined;
@@ -2530,7 +2601,7 @@ export function activate(context: ExtensionContext): void {
 					: l10n.t('CloudForge: Running credential-free local plan for {0}…', currentArchitectureName),
 				cancellable: false,
 			},
-			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision, undefined, undefined, cloud)
+			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision, undefined, selectedVarFileByArch.get(graph.architectureId), cloud)
 		);
 		if (!outcome.ok) {
 			if (outcome.code === 'STALE_SOURCE') {
@@ -3275,18 +3346,31 @@ export function activate(context: ExtensionContext): void {
 			});
 		},
 		onLoadResourceSchema: loadResourceSchema,
+		async onAddTerraform(graph, text) {
+			return addPastedTerraform ? addPastedTerraform(graph, text) : { ok: false, message: l10n.t('Open an architecture of a CloudForge project first.') };
+		},
 		async onStudioInput(graph, request) {
 			const { action, name, file, revision, sourceRevision } = request;
 			const { workspaceId, architectureId } = graph;
 			let value = request.value;
+			if (action === 'claimState') {
+				const decision = await decideEnvironment({ workspaceId, architectureId, sourceRevision }, file!);
+				return decision === 'decided' || decision === 'clear' ? { stored: true } : { error: decision === 'dismissed' ? l10n.t('No change made.') : l10n.t('The answer could not be saved. Reload and try again.') };
+			}
+			if (action === 'store' && file) {
+				// A secret belongs to one environment, so it must be clear which state that environment has.
+				const decision = await decideEnvironment({ workspaceId, architectureId, sourceRevision }, file);
+				if (decision === 'dismissed' || decision === 'failed') { return { error: l10n.t('No change made.') }; }
+			}
+			const environment = environmentOfVarFile(file);
 			if (action === 'store') {
-				value = await window.showInputBox({ title: l10n.t('Protect {0} for this architecture', name), password: true, prompt: l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.') });
+				value = await window.showInputBox({ title: environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), password: true, prompt: l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.') });
 				if (!value) { return { error: l10n.t('No change made.') }; }
 			} else if (action === 'setMany') {
 				const count = Object.keys(request.values).length;
 				if (!await window.showWarningMessage(count === 1 ? l10n.t('Save 1 value to {0}?', file!) : l10n.t('Save {0} values to {1}?', count, file!), { modal: true, detail: Object.keys(request.values).join(', ') }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
 			} else if (action === 'forget' || action === 'set' || action === 'clear') {
-				const title = action === 'forget' ? l10n.t('Forget the protected value for {0}?', name) : l10n.t('Save the reviewed change to {0} in {1}?', name, file!);
+				const title = action === 'forget' ? environment ? l10n.t('Forget the protected value for {0} in {1}?', name, environment) : l10n.t('Forget the protected value for {0}?', name) : l10n.t('Save the reviewed change to {0} in {1}?', name, file!);
 				if (!await window.showWarningMessage(title, { modal: true }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
 			}
 			const current = provider.getGraph();
@@ -4141,6 +4225,7 @@ export function activate(context: ExtensionContext): void {
 			...(engineLabelFor(graph?.architectureId) ? { engineLabel: engineLabelFor(graph?.architectureId) } : {}),
 			...(inputSummary ? { inputSummary } : {}),
 			...(varFiles ? { varFiles } : {}),
+			...(deployTargetInventory?.environments !== undefined ? { environments: deployTargetInventory.environments } : {}),
 			...(selectedVarFile ? { selectedVarFile } : {}),
 			...(deployFocusRowId ? { focusRowId: deployFocusRowId } : {}),
 			coordinator: {
@@ -4547,10 +4632,14 @@ export function activate(context: ExtensionContext): void {
 			}
 			activeGraph = refreshed;
 		}
-		const effectiveState = deployReviewed?.stateSummary ?? deployReviewed?.plan.stateSummary ?? deployTargetInventory?.stateSummary;
-		const effectiveVerification = deployReviewed?.targetVerification ?? deployReviewed?.plan.targetVerification ?? deployTargetInventory?.targetSummary;
-		const terraformWorkspace = (effectiveState?.workspace && effectiveState.workspace !== 'unresolved' ? effectiveState.workspace : undefined) ?? 'default';
 		const selectedVarFile = selectedVarFileByArch.get(activeGraph.architectureId);
+		const runInventory = await readDecidedInventory(activeGraph, selectedVarFile);
+		if (runInventory === 'stopped') {
+			return;
+		}
+		const effectiveState = runInventory?.stateSummary;
+		const effectiveVerification = runInventory?.targetSummary;
+		const terraformWorkspace = (effectiveState?.workspace && effectiveState.workspace !== 'unresolved' ? effectiveState.workspace : undefined) ?? 'default';
 		const variableFiles = selectedVarFile ? [selectedVarFile] : [];
 		const cloudProviders = await buildCoordinatorCloudProviders(activeGraph.workspaceId, effectiveVerification);
 		const engine = effectiveEngine(engineChoiceFor(activeGraph.architectureId), detectedEngineLabel?.startsWith('OpenTofu')
@@ -4906,20 +4995,9 @@ export function activate(context: ExtensionContext): void {
 				return;
 			}
 			const selectedVarFile = selectedVarFileByArch.get(item.architectureId);
-			let archInventory: StudioInputInventory | undefined =
-				activeGraph && activeGraph.architectureId === item.architectureId && activeGraph.sourceRevision === archGraph.sourceRevision
-					? deployTargetInventory
-					: undefined;
-			if (!archInventory) {
-				const inputsRes = await callService<unknown>('studioInput', {
-					workspaceId: project.workspaceId,
-					architectureId: item.architectureId,
-					expectedSourceRevision: archGraph.sourceRevision,
-					action: 'inventory',
-					name: 'inputs',
-					...(selectedVarFile ? { file: selectedVarFile } : {}),
-				});
-				archInventory = inputsRes.ok ? parseStudioInputInventory(inputsRes.value) : undefined;
+			const archInventory = await readDecidedInventory({ workspaceId: project.workspaceId, architectureId: item.architectureId, sourceRevision: archGraph.sourceRevision }, selectedVarFile);
+			if (archInventory === 'stopped') {
+				return;
 			}
 			const terraformWorkspace = (archInventory?.stateSummary?.workspace && archInventory.stateSummary.workspace !== 'unresolved'
 				? archInventory.stateSummary.workspace
@@ -5293,6 +5371,14 @@ export function activate(context: ExtensionContext): void {
 		if (linkedAccountsDisabled && targetSummary?.status !== 'localOnly') {
 			return refuse(l10n.t('Linked cloud accounts are disabled in settings. Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.'));
 		}
+		if (effectiveVarFile && isEnvironmentUndecided(stateSummary)) {
+			const decision = await decideEnvironment(graph, effectiveVarFile, inventory);
+			if (decision === 'decided') {
+				return planDeployment(graph, destroy, options);
+			}
+			setDeployPhase('idle', { tone: 'info', text: l10n.t('No plan was made. First say whether the deployed resources are {0}.', environmentOfVarFile(effectiveVarFile) ?? effectiveVarFile) });
+			return undefined;
+		}
 		if (stateSummary && isStateSummaryBlocked(stateSummary)) {
 			const firstBlocker = stateSummary.blockers[0]?.message ?? l10n.t('Local state safety verification failed.');
 			const text = l10n.t('Local state safety check blocked planning: {0}', firstBlocker);
@@ -5324,9 +5410,9 @@ export function activate(context: ExtensionContext): void {
 		if (review.rows.length || options.standaloneCommand) {
 			const sectionLines: string[] = [];
 			if (effectiveVarFile) {
-				sectionLines.push(l10n.t('Selected variable file: {0}', effectiveVarFile));
+				sectionLines.push(l10n.t('Environment: {0} ({1})', environmentOfVarFile(effectiveVarFile) ?? effectiveVarFile, effectiveVarFile));
 			} else if (options.standaloneCommand) {
-				sectionLines.push(l10n.t('Selected variable file: none (using automatic sources only)'));
+				sectionLines.push(l10n.t('Environment: none (automatic variable files only)'));
 			}
 			sectionLines.push(autoFiles.length
 				? l10n.t('Automatic variable files: {0}', autoFiles.join(', '))
@@ -5339,7 +5425,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			if (stateSummary) {
 				const reuseNote = stateSummary.ownershipStatus === 'owned'
-					? l10n.t(' (reuses existing state; changing .tfvars updates this deployment rather than creating an isolated deployment)')
+					? l10n.t(' (updates what is already deployed there; other environments are not touched)')
 					: l10n.t(' (new local state)');
 				sectionLines.push(l10n.t('Local state: {0}{1}', stateSummary.stateLabel, reuseNote));
 			}
@@ -5775,27 +5861,29 @@ export function activate(context: ExtensionContext): void {
 	let reviewedProviders: readonly CloudProvider[] = [];
 
 	/**
-	 * Asks which extra variables file the plan should use when the architecture folder has any
+	 * Asks which environment (an extra variables file with its own state) the plan is for when the architecture folder has any
 	 * besides the auto-loaded ones (terraform.tfvars, *.auto.tfvars). The last choice is remembered
 	 * per architecture name. Resolves `false` when the picker is dismissed.
 	 */
 	async function chooseDeployVarFile(graph: ArchitectureGraph, destroy: boolean): Promise<string | undefined | false> {
 		const key = 'cloudforge.deploy.varFile.' + currentArchitectureName;
-		const { varFiles } = await loadArchitectureDeployContext(graph.workspaceId, graph.architectureId);
+		const [{ varFiles }, inventory] = await Promise.all([loadArchitectureDeployContext(graph.workspaceId, graph.architectureId), readDeployInventory(graph, undefined)]);
+		const states: EnvironmentStates | null | undefined = inventory?.environments;
 		const choices = varFileChoices(varFiles, context.workspaceState.get<string>(key));
 		if (!choices.length) {
 			return undefined;
 		}
-		const none = l10n.t('No extra variables file');
+		const none = l10n.t('No environment');
 		const items = choices.map(choice => ({
-			label: choice.file ?? none,
-			description: choice.file ? undefined : l10n.t('terraform.tfvars and *.auto.tfvars still load'),
+			label: environmentOfVarFile(choice.file) ?? choice.file ?? none,
+			description: deployedText(states, choice.file) ?? (choice.file ? undefined : l10n.t('terraform.tfvars and *.auto.tfvars still load')),
+			detail: choice.file,
 			file: choice.file,
 			picked: choice.picked,
 		}));
 		const quickPick = window.createQuickPick<typeof items[number]>();
-		quickPick.title = destroy ? l10n.t('Variables for the destroy plan') : l10n.t('Variables for the deployment plan');
-		quickPick.placeholder = l10n.t('Choose a variables file for {0}', currentArchitectureName);
+		quickPick.title = destroy ? l10n.t('Which environment should be destroyed?') : l10n.t('Which environment should be deployed?');
+		quickPick.placeholder = l10n.t('Choose an environment of {0}. Each one has its own state.', currentArchitectureName);
 		quickPick.items = items;
 		quickPick.activeItems = items.filter(item => item.picked);
 		const picked = await new Promise<typeof items[number] | undefined>(resolve => {
@@ -8291,27 +8379,28 @@ export function activate(context: ExtensionContext): void {
 		}
 		return { ok: true as const, architectureId: architecture.architectureId, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
 	};
-	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string; readonly change?: 'create' | 'update' }[]) => {
+	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string; readonly change?: 'create' | 'update' }[], pasted = false) => {
 		const project = templatesController.current;
 		const graph = provider.getGraph();
 		if (!project || !graph || graph.workspaceId !== project.workspaceId || graph.architectureId !== templatesController.activeArchitectureId) {
-			return { ok: false as const, message: l10n.t('Open the architecture again before adding this template.') };
+			return { ok: false as const, message: pasted ? l10n.t('Open the architecture again before adding this Terraform.') : l10n.t('Open the architecture again before adding this template.') };
 		}
 		if (graph.sourceRevision !== sourceRevision) {
-			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
+			return { ok: false as const, message: pasted ? l10n.t('The architecture changed. Try again.') : l10n.t('The architecture changed. Review the plan again.') };
 		}
 		if (!files.length || files.length > 16 || files.some(file => !isArchitectureSourceName(file.fileName))) {
-			return { ok: false as const, message: l10n.t('CloudForge could not add this template. Review the plan again.') };
+			return { ok: false as const, message: pasted ? l10n.t('CloudForge could not add this Terraform.') : l10n.t('CloudForge could not add this template. Review the plan again.') };
 		}
 		// The project view can stay open while the service has a different architecture selected,
 		// or has minted new ids after a reconnect. The same recovery a canvas save uses selects
 		// this architecture and retries once.
 		const requested = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		// `additionsOnly`: written as planned. A merge would drop comments and `locals` between the blocks.
 		const previewed = await callWritable(requested, target => callService<unknown>('previewFocusedSaveBatch', {
 			workspaceId: target.workspaceId,
 			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
-			files: files.map(file => ({ fileName: file.fileName, contents: file.contents })),
+			files: files.map(file => ({ fileName: file.fileName, contents: file.contents, additionsOnly: true })),
 		}));
 		if (!previewed.result.ok) {
 			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
@@ -8323,11 +8412,11 @@ export function activate(context: ExtensionContext): void {
 			const change = planned.get(file.fileName.toLowerCase());
 			return !change || (change === 'create' ? !file.created : file.created || file.removedLines > 0);
 		})) {
-			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
+			return { ok: false as const, message: pasted ? l10n.t('The architecture changed. Try again.') : l10n.t('The architecture changed. Review the plan again.') };
 		}
 		// Restore Center: checkpoint first, so the whole import can be reversed as one step.
-		await checkpointBeforeChange(previewed.target, l10n.t('Before adding a template'));
-		noteHistoryIntent(previewed.target, { origin: 'import', operation: 'template-import', authoring: 'generated', label: l10n.t('Added a template to {0}', currentArchitectureName), subsystems: ['files'] });
+		await checkpointBeforeChange(previewed.target, pasted ? l10n.t('Before adding pasted Terraform') : l10n.t('Before adding a template'));
+		noteHistoryIntent(previewed.target, { origin: 'import', operation: pasted ? 'terraform-paste' : 'template-import', authoring: 'generated', label: pasted ? l10n.t('Added pasted Terraform to {0}', currentArchitectureName) : l10n.t('Added a template to {0}', currentArchitectureName), subsystems: ['files'] });
 		const applied = await callWritable(previewed.target, target => callService<unknown>('applyFocusedSaveBatch', {
 			workspaceId: target.workspaceId,
 			architectureId: target.architectureId,
@@ -8343,7 +8432,7 @@ export function activate(context: ExtensionContext): void {
 		}
 		await forgeHistory?.recordOperation({
 			architectureName: currentArchitectureName,
-			label: l10n.t('Added a template'),
+			label: pasted ? l10n.t('Added pasted Terraform') : l10n.t('Added a template'),
 			createdFiles: appliedSave.files.filter(file => file.created).map(file => file.fileName),
 			snapshotIds: [],
 		});
@@ -8356,6 +8445,42 @@ export function activate(context: ExtensionContext): void {
 			canvas.show(toCanvasSnapshot(refreshed, currentArchitectureName), false);
 		}
 		return { ok: true as const };
+	};
+	addPastedTerraform = async (graph, text) => {
+		if (canvas.hasSaveInFlight(graph)) {
+			return { ok: false, message: l10n.t('Wait for the save to finish, then add the Terraform.') };
+		}
+		if (canvas.hasUnsavedChangesFor(graph) || dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+			return { ok: false, message: l10n.t('Save or undo your open changes first. The pasted Terraform joins the saved files.') };
+		}
+		if (templatesController.activeArchitectureId !== graph.architectureId) {
+			return { ok: false, message: l10n.t('Open this architecture in the project first.') };
+		}
+		const architecture = await readActiveArchitecture();
+		if (!architecture.ok) {
+			return { ok: false, message: l10n.t('Terraform can be added only to an open architecture of this project. Copy a linked repository into the project first.') };
+		}
+		if (architecture.sourceRevision !== graph.sourceRevision) {
+			return { ok: false, message: l10n.t('The architecture changed. Try again.') };
+		}
+		const planned = planPastedTerraform({ architectureName: architecture.architectureName, existing: architecture.files, text });
+		if ('problem' in planned) {
+			return { ok: false, message: planned.problem };
+		}
+		const add = l10n.t('Add to {0}', architecture.architectureName);
+		const listed = planned.addresses.slice(0, 12).join(', ') + (planned.addresses.length > 12 ? l10n.t(' and {0} more', planned.addresses.length - 12) : '');
+		const picked = await window.showInformationMessage(
+			l10n.t('Add this Terraform to {0}?', architecture.architectureName),
+			{ modal: true, detail: [...(listed ? [listed, ''] : []), l10n.t('Writes to {0}. Nothing is deployed.', planned.plan.files.map(file => file.fileName).join(', ')), ...(planned.notes.length ? ['', ...planned.notes.slice(0, 14).map(note => '• ' + note), ...(planned.notes.length > 14 ? [l10n.t('• and {0} more changes', planned.notes.length - 14)] : [])] : [])].join('\n') },
+			add,
+		);
+		if (picked !== add) {
+			return { ok: false, message: l10n.t('Nothing was added.') };
+		}
+		const applied = await applyNewArchitectureFiles(architecture.sourceRevision, planned.plan.files, true);
+		return applied.ok
+			? { ok: true, message: l10n.t('Added {0}.', planned.plan.summary) + (planned.secrets.length ? ' ' + l10n.t('Set {0} under Variables before you deploy.', planned.secrets.join(', ')) : ''), addresses: planned.addresses }
+			: { ok: false, message: applied.message };
 	};
 	activateTemplates(context, {
 		callService,

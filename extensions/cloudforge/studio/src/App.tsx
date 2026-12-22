@@ -1,5 +1,6 @@
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
+import { looksLikeTerraform } from '../../src/templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourceInfo, type AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
 import { IdentityReviewDialog } from './IdentityReviewDialog.tsx';
 import { patternResources, type IdentityPattern } from './identityPatterns.ts';
@@ -14,6 +15,7 @@ import { readPenSettings, rememberPenSettings, type PenSettings } from './penSet
 import { endpointElementId, remapEndpoint } from './connectionEndpoints.ts';
 import { VariablePanel } from './VariablePanel.tsx';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
+import { requestAddTerraform } from './inputFiles.ts';
 import { exportableArchitecture } from './variables.ts';
 import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
 import { storedShapeLook } from './shapeLook.ts';
@@ -657,6 +659,15 @@ export function Studio() {
 			return () => clearTimeout(timer);
 		}
 		return undefined;
+	}, [history.present, pendingLayoutTick, flow]);
+	// Pasted Terraform: select what was added and bring it into view once the graph has it.
+	const pendingAdded = useRef<{ readonly architectureId: string; readonly addresses: ReadonlySet<string>; readonly since: number } | null>(null);
+	useEffect(() => {
+		const added = pendingAdded.current; if (!added) { return; }
+		if (added.architectureId !== hostGraphRef.current?.architectureId || Date.now() - added.since > TEMPLATE_LAYOUT_WAIT_MS) { pendingAdded.current = null; return; }
+		const ids = history.present.resources.filter(resource => added.addresses.has(resourceIdentity(resource))).map(resource => resource.id); if (!ids.length) { return; }
+		pendingAdded.current = null; setSelectedIds(ids);
+		requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ nodes: ids.map(id => ({ id })), padding: 0.3, maxZoom: 1, duration: 300 }); }));
 	}, [history.present, pendingLayoutTick, flow]);
 	// Provider definitions are metadata. Loading them never enters semantic project history.
 	const providerMetadataRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
@@ -2410,7 +2421,7 @@ export function Studio() {
 		});
 	}, [workspaceOpen, workspaceResource, architecture, hostSnapshot?.sourceRevision, liveProjection, pendingConflicts, findings, liveSchemas, hostBridge.isHosted, hasSourceById]);
 
-	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, workspaceOpen || (inspectorOpen && inspectorCategory === 'variables'));
+	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, workspaceOpen || (inspectorOpen && inspectorCategory === 'variables'), selectedVarFile);
 	const variableProvenance = useMemo(() => {
 		if (!inspectorOpen && !workspaceOpen) {
 			return undefined;
@@ -2819,6 +2830,16 @@ export function Studio() {
 		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph) and mindmaps can be drawn.'; }
 		return placeDrawing(drawing, position) ? undefined : 'Switch to Architecture to add a drawing.';
 	};
+	/** Pasted Terraform joins the saved .tf files; the host shows what changes and asks first. */
+	const canAddTerraform = hostBridge.isHosted && !!hostSnapshot && !isLinkedRepository;
+	const addTerraform = async (text: string): Promise<boolean> => {
+		const snapshot = hostGraphRef.current; if (!snapshot) { return false; }
+		setMessage('Checking the Terraform…');
+		const result = await requestAddTerraform(hostBridge, snapshot.sourceRevision, text);
+		setMessage(result.message);
+		if (result.ok && result.addresses?.length) { pendingAdded.current = { architectureId: snapshot.architectureId, addresses: new Set(result.addresses), since: Date.now() }; setPendingLayoutTick(tick => tick + 1); }
+		return result.ok;
+	};
 	/** Turns cloud-neutral blocks into resources of one cloud, in one step. */
 	const makeReal = (ids: string[], provider: Provider) => {
 		const target = hostGraphRef.current?.architectureId; const found = blocksIn(architectureRef.current, ids);
@@ -3000,12 +3021,12 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
 						<DesignCanvas onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onPlaceDrawing={(text, at) => { if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
+							onPlaceDrawing={(text, at) => { if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
-						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
+						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} onAddTerraform={canAddTerraform ? addTerraform : undefined} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
 							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
 						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={shownDesign} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}

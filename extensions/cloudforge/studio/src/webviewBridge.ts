@@ -908,6 +908,7 @@ export interface HostDeployStateSummary {
 
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
+	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
@@ -1040,7 +1041,8 @@ export interface HostProjectSetup {
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
-	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
+	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'requestRecoveryHistory' }

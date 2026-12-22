@@ -169,6 +169,8 @@ export interface CanvasPanelHost {
 	onLoadCatalogueTypes?(): Promise<readonly CanvasCatalogueTypes[]>;
 	onLoadResourceSchema?(kind: 'resource' | 'dataSource', typeName: string): Promise<FormSchema | null>;
 	/** Attribute values written in the architecture's files (Rust `readResourceValues`). */
+	/** Adds pasted Terraform to the saved files after the person confirms. */
+	onAddTerraform?(graph: CanvasGraphSnapshot, text: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }>;
 	onStudioInput?(graph: CanvasGraphSnapshot, request: Extract<WebviewToExtensionMessage, { type: 'studioInput' }>): Promise<unknown>;
 	onReadResourceValues?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<unknown>;
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
@@ -2133,6 +2135,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				await this.host.onRestoreRecoverySnapshot(message.snapshotId);
 				await this.postRecoveryHistory();
+				return;
+			}
+			case 'addTerraform': {
+				const graph = this.graph;
+				const result = graph && graph.sourceRevision === message.sourceRevision && this.host.onAddTerraform
+					? await this.host.onAddTerraform(graph, message.text)
+					: { ok: false, message: l10n.t('The architecture changed. Try again.') };
+				if (graph && this.isSameArchitecture(graph)) {
+					this.post({ type: 'addTerraformResult', requestId: message.requestId, ...result });
+				}
 				return;
 			}
 			case 'studioInput': {

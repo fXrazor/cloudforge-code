@@ -224,6 +224,13 @@ test('openJsonGraph accepts JSON for a resource argument and rejects anything el
 });
 
 test('Studio input requests reject paths, unreviewed writes and secret bytes from a webview', () => {
+	const environment = { type: 'studioInput', requestId: '1234', sourceRevision: 'a'.repeat(64), name: 'inputs' };
+	for (const action of ['inventory', 'store', 'forget', 'claimState']) {
+		assert.deepEqual(parseWebviewMessage({ ...environment, action, file: 'dev.tfvars' }), { ...environment, action, file: 'dev.tfvars' }, action + ' names the environment');
+		assert.equal(parseWebviewMessage({ ...environment, action, file: '../dev.tfvars' }), undefined);
+		assert.equal(parseWebviewMessage({ ...environment, action, file: 'dev.tfvars', value: true }), undefined, 'the host asks, so the canvas never sends an answer or a secret');
+	}
+	assert.equal(parseWebviewMessage({ ...environment, action: 'claimState' }), undefined);
 	const request = { type: 'studioInput', requestId: '1234', sourceRevision: 'a'.repeat(64), action: 'read', name: 'region', file: 'terraform.tfvars' };
 	assert.deepEqual(parseWebviewMessage(request), request);
 	assert.equal(parseWebviewMessage({ ...request, file: '../other.tfvars' }), undefined);
@@ -241,4 +248,10 @@ test('only bounded provider region names survive the architecture view state bou
 	assert.equal(sanitizeViewState({ libraryProvider: 'unknown' }).libraryProvider, undefined);
 	assert.deepEqual(state.defaultRegions, { azure: 'Sweden Central', gcp: 'europe-north1' });
 	assert.equal(sanitizeViewState({ defaultRegions: { azure: 'x'.repeat(150) } }).defaultRegions, undefined);
+});
+
+test('pasted Terraform crosses the webview boundary only with a revision and a bounded size', () => {
+	const request = { type: 'addTerraform', requestId: '1234', sourceRevision: 'a'.repeat(64), text: 'resource "a" "b" {}' };
+	assert.deepEqual(parseWebviewMessage({ ...request, files: ['main.tf'] }), request);
+	for (const wrong of [{ text: ' ' }, { text: 'x'.repeat(200_001) }, { text: 1 }, { sourceRevision: 'old' }, { requestId: '../1' }]) { assert.equal(parseWebviewMessage({ ...request, ...wrong }), undefined); }
 });

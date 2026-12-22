@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { Activity, AlertTriangle, CheckCircle2, CloudDownload, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
 import { deployIntro, deployPreflightStatus, engineLabel, isPlanStale, planSummaryLabel, type DeployEngineChoice, type DeployTone } from './deployCopy.ts';
+import { isEnvironmentUndecided } from '../../src/deploy/environmentState.ts';
+import { environmentName } from './environments.ts';
 import type { IssuesHostContext } from './IssuesPanel.tsx';
 import type { HostDeployStateSummary, HostDeploymentStage } from './webviewBridge.ts';
 
@@ -28,7 +30,7 @@ function targetStatusLabel(status: 'verified' | 'localOnly' | 'unresolved'): str
 }
 
 function isStateBlocked(summary: HostDeployStateSummary | undefined): boolean {
-	if (!summary) { return false; }
+	if (!summary || isEnvironmentUndecided(summary)) { return false; }
 	return summary.blockers.length > 0
 		|| (summary.ownershipStatus !== 'new' && summary.ownershipStatus !== 'owned')
 		|| summary.stateLabel === 'unavailable'
@@ -36,6 +38,7 @@ function isStateBlocked(summary: HostDeployStateSummary | undefined): boolean {
 }
 
 function stateStatusLabel(summary: HostDeployStateSummary): string {
+	if (isEnvironmentUndecided(summary)) { return 'Asks whose resources are deployed when you plan'; }
 	if (isStateBlocked(summary)) {
 		if (summary.ownershipStatus === 'reconciliationRequired') { return 'Reconciliation required'; }
 		if (summary.ownershipStatus === 'conflict') { return 'Ownership conflict'; }
@@ -92,7 +95,7 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 	});
 	const workspaceTone: DeployTone = deployBlockedByLinkedRepo || !host.hasWorkspace ? 'warn' : 'ok';
 	const engineTone: DeployTone = host.availableEngine ? 'ok' : 'err';
-	const stateTone: DeployTone = stateBlocked ? 'err' : stateSummary?.ownershipStatus === 'owned' ? 'warn' : 'ok';
+	const stateTone: DeployTone = stateBlocked ? 'err' : isEnvironmentUndecided(stateSummary) || stateSummary?.ownershipStatus === 'owned' ? 'warn' : 'ok';
 	const targetsTone: DeployTone = targetUnresolved ? 'err' : 'ok';
 	const checksTone: DeployTone = cliValidateFailed ? 'err' : localErrors > 0 || localWarnings > 0 ? 'warn' : 'ok';
 	const planStale = isPlanStale(host.enginePlanReport?.sourceRevision, host.sourceRevision);
@@ -124,9 +127,9 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 			<summary>Pre-flight<span className={`deploy-status-text is-${preflight.tone}`}>{preflight.label}</span></summary>
 			<div className="workspace-readiness-body">
 				<ul className="readiness-list deploy-preflight-list">
-					<li className={`is-${workspaceTone}`}><code>Workspace</code><span>{deployBlockedByLinkedRepo ? 'Linked repo — copy to project' : host.hasWorkspace ? (effectiveWorkspace ? `Linked · ${effectiveWorkspace} (engine workspace; Studio environment label has no authority)` : 'Linked') : 'Not linked'}</span></li>
+					<li className={`is-${workspaceTone}`}><code>Workspace</code><span>{deployBlockedByLinkedRepo ? 'Linked repo — copy to project' : host.hasWorkspace ? (effectiveWorkspace ? `Linked · ${effectiveWorkspace}` : 'Linked') : 'Not linked'}</span></li>
 					<li className={`is-${engineTone}`}><code>Engine</code><span>{host.availableEngine ? engineLabel(host.availableEngine) + ' ready' : 'Not detected'}</span></li>
-					<li className={`is-${stateTone}`}><code>State</code><span>{stateSummary ? `${stateSummary.stateLabel} · ${stateStatusLabel(stateSummary)}${stateSummary.ownershipStatus === 'owned' && !stateBlocked ? ' — changing .tfvars updates this deployment rather than creating an isolated deployment' : ''}` : 'Local state check runs before plan'}</span></li>
+					<li className={`is-${stateTone}`}><code>State</code><span>{stateSummary ? `${stateSummary.stateLabel} · ${stateStatusLabel(stateSummary)}${stateSummary.ownershipStatus === 'owned' && !stateBlocked && !isEnvironmentUndecided(stateSummary) ? ', other environments are not touched' : ''}` : 'Local state check runs before plan'}</span></li>
 					<li className={`is-${targetsTone}`}><code>Targets</code><span>{targetSummary ? targetStatusLabel(targetSummary.status) + (targetSummary.status === 'localOnly' ? ' (no cloud providers)' : targetSummary.blockers.length ? ` · ${targetSummary.blockers.length} blocker${targetSummary.blockers.length === 1 ? '' : 's'}` : ` · ${targetSummary.destinations.length} destination${targetSummary.destinations.length === 1 ? '' : 's'}`) : 'Verification runs before plan'}</span></li>
 					<li className={`is-${checksTone}`}><code>Checks</code><span>{cliValidateFailed ? 'CLI validate failed' : localErrors > 0 ? `${localErrors} advisory` : localWarnings > 0 ? `${localWarnings} ${localWarnings === 1 ? 'warning' : 'warnings'}` : 'Clear'}</span></li>
 				</ul>
@@ -213,15 +216,15 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 		)}
 		{selectableVarFiles.length > 0 && host.onSelectVarFile && (
 			<label className="deploy-varfile-picker">
-				<span>Variable file (-var-file)</span>
+				<span>Environment</span>
 				<select
-					aria-label="Variable file (-var-file)"
+					aria-label="Environment"
 					value={host.selectedVarFile ?? ''}
 					disabled={hostBusy}
 					onChange={event => host.onSelectVarFile?.(event.target.value || undefined)}
 				>
-					<option value="">None (automatic inputs only)</option>
-					{selectableVarFiles.map(file => <option key={file} value={file}>{file}</option>)}
+					<option value="">No environment</option>
+					{selectableVarFiles.map(file => <option key={file} value={file}>{environmentName(file)}</option>)}
 				</select>
 			</label>
 		)}

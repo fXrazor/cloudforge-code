@@ -14,6 +14,7 @@ import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, 
 import { hasNewerWorkspaceEdits, isCoordinatorBatchActive, isCoordinatorBatchTerminal, isCoordinatorRunActive, isCoordinatorRunTerminal, type CoordinatorBatchStatus, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorOperationStatus, type CoordinatorRunSnapshot, type CoordinatorRunStatus } from './coordinatorClient.ts';
 import { describeTargets, isStateSummaryBlocked, type DeploymentInputSummary, type StateSummary, type TargetBlocker, type TargetVerification } from './deployment.ts';
 import { deploySteps } from './deployPlanModel.ts';
+import { deployedText, environmentOfVarFile, isEnvironmentUndecided } from './environmentState.ts';
 
 export function escapeHtml(value: string): string {
 	return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' })[character] ?? character);
@@ -85,6 +86,7 @@ function blockerActionsHtml(blocker: TargetBlocker, rowId: string, fallbackProvi
 }
 
 function stateBadgeFor(summary: StateSummary): { readonly label: string; readonly className: 'verified' | 'local' | 'warn' | 'unresolved' } {
+	if (isEnvironmentUndecided(summary)) { return { label: 'Asks when you plan', className: 'warn' }; }
 	if (isStateSummaryBlocked(summary)) {
 		if (summary.ownershipStatus === 'reconciliationRequired') { return { label: 'Reconciliation required', className: 'unresolved' }; }
 		if (summary.ownershipStatus === 'conflict') { return { label: 'Ownership conflict', className: 'unresolved' }; }
@@ -104,13 +106,13 @@ function stateSummaryHtml(stateSummary: StateSummary | undefined, engineLabel: s
 	const badge = stateBadgeFor(stateSummary);
 	const details: string[] = [
 		`<dt>State</dt><dd class="mono">${escapeHtml(stateSummary.stateLabel)}</dd>`,
-		`<dt>Workspace</dt><dd>${escapeHtml(stateSummary.workspace)} <span class="note">Actual engine workspace — Studio environment label has no authority.</span></dd>`,
+		`<dt>Workspace</dt><dd>${escapeHtml(stateSummary.workspace)}</dd>`,
 	];
 	if (engineLabel) {
 		details.push(`<dt>Engine</dt><dd>${escapeHtml(engineLabel)} <button type="button" class="inline-btn" data-action="chooseEngine" aria-label="Change engine">Change</button></dd>`);
 	}
 	if (stateSummary.ownershipStatus === 'owned' && !isStateSummaryBlocked(stateSummary)) {
-		details.push(`<dt>State reuse</dt><dd>Reuses existing local state. Changing .tfvars updates this deployment rather than creating an isolated deployment.</dd>`);
+		details.push(`<dt>State reuse</dt><dd>Updates what is already deployed here. Other environments have their own state and are not touched.</dd>`);
 	}
 	const blockersHtml = stateSummary.blockers.length
 		? `<ul class="blockers">${stateSummary.blockers.map(b => `<li class="blocker"><span class="blocker-msg">${escapeHtml(b.message)}</span><span class="note mono">${escapeHtml(b.code)}</span></li>`).join('')}</ul>`
@@ -196,8 +198,12 @@ function inputSelectorHtml(state: DeploymentCenterState, busy: boolean): string 
 		parts.push(`<p class="note">Auto-loaded inputs: <span class="mono">${escapeHtml(autoFiles.join(', '))}</span></p>`);
 	}
 	if (selectable.length) {
-		const options = [`<option value="">None (automatic inputs only)</option>`, ...selectable.map(file => `<option value="${escapeHtml(file)}"${state.selectedVarFile === file ? ' selected' : ''}>${escapeHtml(file)}</option>`)].join('');
-		parts.push(`<label class="varfile-picker"><span>Variable file (-var-file)</span><select aria-label="Variable file (-var-file)" data-action="selectVarFile"${busy ? ' disabled' : ''}>${options}</select></label>`);
+		const label = (name: string, file: string | undefined) => {
+			const deployed = deployedText(state.environments, file);
+			return deployed ? `${name} · ${deployed}` : name;
+		};
+		const options = [`<option value="">${escapeHtml(label('No environment', undefined))}</option>`, ...selectable.map(file => `<option value="${escapeHtml(file)}"${state.selectedVarFile === file ? ' selected' : ''}>${escapeHtml(label(environmentOfVarFile(file) ?? file, file))}</option>`)].join('');
+		parts.push(`<label class="varfile-picker"><span>Environment</span><select aria-label="Environment" data-action="selectVarFile"${busy ? ' disabled' : ''}>${options}</select></label>`);
 	}
 	return parts.join('');
 }
@@ -554,7 +560,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		const stateNotice = planState && isStateSummaryBlocked(planState)
 			? `<ul class="blockers">${planState.blockers.map(b => `<li class="blocker"><span class="blocker-msg">${escapeHtml(b.message)}</span><span class="note mono">${escapeHtml(b.code)}</span></li>`).join('')}</ul>`
 			: planState?.ownershipStatus === 'owned'
-				? `<p class="note">Reuses existing local state (<span class="mono">${escapeHtml(planState.stateLabel)}</span>). Changing .tfvars updates this deployment rather than creating an isolated deployment. Studio environment label has no authority.</p>`
+				? `<p class="note">Reuses existing local state (<span class="mono">${escapeHtml(planState.stateLabel)}</span>). Other environments have their own state and are not touched.</p>`
 				: '';
 		const acked = new Set(state.acknowledged ?? []);
 		const gate = reviewGate(plan, acked);
