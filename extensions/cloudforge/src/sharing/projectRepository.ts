@@ -44,6 +44,7 @@ export interface GitRepository {
 	revert(paths: string[]): Promise<void>;
 	commit(message: string, options?: { postCommitCommand?: string | null }): Promise<void>;
 	createBranch(name: string, checkout: boolean, ref?: string): Promise<void>;
+	deleteBranch(name: string, force?: boolean): Promise<void>;
 	checkout(ref: string): Promise<void>;
 	addRemote(name: string, url: string): Promise<void>;
 	removeRemote(name: string): Promise<void>;
@@ -51,7 +52,8 @@ export interface GitRepository {
 	merge(ref: string): Promise<void>;
 	mergeAbort(): Promise<void>;
 	push(remote?: string, branch?: string, setUpstream?: boolean): Promise<void>;
-	show(ref: string, path: string): Promise<string>;
+	buffer(ref: string, path: string): Promise<Uint8Array>;
+	getCommit(ref: string): Promise<{ readonly hash: string }>;
 	log(options?: { maxEntries?: number; path?: string }): Promise<GitCommitInfo[]>;
 }
 
@@ -140,6 +142,10 @@ export class ProjectRepository {
 	/** Saves the shareable changes as one version. Returns false when there was nothing to save. */
 	async saveVersion(note: string): Promise<boolean> {
 		await this.git.status();
+		if (this.git.state.mergeChanges.length) {
+			// Staging these would save Git's conflict markers as if they were the chosen text.
+			throw new Error('Choose which version to keep for each file first.');
+		}
 		// Something staged by hand that must stay here (state, variable values) is taken out again.
 		const mustStay = this.git.state.indexChanges
 			.map(change => change.uri.fsPath)
@@ -183,12 +189,14 @@ export class ProjectRepository {
 	 */
 	async getLatest(): Promise<'upToDate' | 'updated' | 'conflicts'> {
 		await this.check();
-		const upstream = this.git.state.HEAD?.upstream;
-		if (!upstream || !this.git.state.HEAD?.behind) {
+		const head = this.git.state.HEAD;
+		const shared = await this.sharedBranch();
+		// A branch that is not linked yet has no count of newer versions, so Git is asked to look.
+		if (!shared || (head?.upstream && !head.behind)) {
 			return 'upToDate';
 		}
 		try {
-			await this.git.merge(`${upstream.remote}/${upstream.name}`);
+			await this.git.merge(shared);
 		} catch (error) {
 			await this.git.status();
 			if (this.git.state.mergeChanges.length) {
@@ -197,14 +205,33 @@ export class ProjectRepository {
 			throw error;
 		}
 		await this.git.status();
-		return 'updated';
+		return this.git.state.HEAD?.commit === head?.commit ? 'upToDate' : 'updated';
 	}
 
-	/** Both sides of a conflicted file. A side that deleted the file has no text. */
-	async sides(change: ProjectChange): Promise<{ readonly mine?: string; readonly theirs?: string }> {
-		const upstream = this.git.state.HEAD?.upstream;
-		const read = (ref: string) => this.git.show(ref, change.fsPath).then(text => text, () => undefined);
-		return { mine: await read('HEAD'), theirs: upstream ? await read(`${upstream.remote}/${upstream.name}`) : undefined };
+	/** The branch on the host that this one follows, or one there with the same name. */
+	private async sharedBranch(): Promise<string | undefined> {
+		const { HEAD } = this.git.state;
+		if (HEAD?.upstream) {
+			return `${HEAD.upstream.remote}/${HEAD.upstream.name}`;
+		}
+		const ref = `${this.remote()?.name}/${HEAD?.name}`;
+		return await this.git.getCommit(ref).then(() => true, () => false) ? ref : undefined;
+	}
+
+	/** Two versions are being combined. Asking Git also covers worktrees and projects inside a larger repository. */
+	isMerging(): Promise<boolean> {
+		return this.git.getCommit('MERGE_HEAD').then(() => true, () => false);
+	}
+
+	/** Both sides of a conflicted file, byte for byte. A side that deleted the file has no content. */
+	async sides(change: ProjectChange): Promise<{ readonly mine?: Uint8Array; readonly theirs?: Uint8Array }> {
+		const read = (ref: string) => this.git.buffer(ref, change.fsPath).then(bytes => bytes, () => undefined);
+		// MERGE_HEAD, not the shared branch: that one moves on when Git fetches in the background.
+		const sides = { mine: await read('HEAD'), theirs: await read('MERGE_HEAD') };
+		if (!sides.mine && !sides.theirs) {
+			throw new Error(`Git could not read either version of ${change.file}.`);
+		}
+		return sides;
 	}
 
 	/** Finishes combining once every conflict is decided. */

@@ -50,7 +50,9 @@ function repositoryAt(root: string): GitRepository {
 		addRemote: (name, url) => act('remote', 'add', name, url)(), removeRemote: name => act('remote', 'remove', name)(),
 		fetch: options => act('fetch', '-q', options?.remote ?? 'origin')(), merge: ref => act('merge', '-q', '--no-edit', ref)(), mergeAbort: act('merge', '--abort'),
 		push: (remote, branch, setUpstream) => act('push', '-q', ...(setUpstream ? ['-u'] : []), remote!, branch!)(),
-		show: async (ref, path) => run(root, 'show', `${ref}:${relativeTo(root, path)}`), log: async () => [],
+		deleteBranch: name => act('branch', '-q', '-D', name)(),
+		buffer: async (ref, path) => execFileSync('git', ['show', `${ref}:${relativeTo(root, path)}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] }),
+		getCommit: async ref => ({ hash: run(root, 'rev-parse', '--verify', '-q', `${ref}^{commit}`).trim() }), log: async () => [],
 	};
 }
 
@@ -119,13 +121,34 @@ test('a clash shows both sides, and choosing one finishes and shares', () => sha
 	assert.equal(await mine.getLatest(), 'conflicts');
 	const [clash] = mine.changes().filter(change => change.conflict);
 	assert.equal(clash.file, 'architectures/net/main.tf');
-	assert.deepEqual(await mine.sides(clash), { mine: 'mine\n', theirs: 'theirs\n' });
+	assert.equal(await mine.isMerging(), true);
+	await assert.rejects(mine.saveVersion('Too early'));
+	// A newer version fetched in the background is not part of what is being combined.
+	put(theirs.folder, 'architectures/net/main.tf', 'later\n');
+	await theirs.saveVersion('Later');
+	await theirs.send();
+	await mine.check();
+	const sides = await mine.sides(clash);
+	assert.deepEqual([sides.mine, sides.theirs].map(String), ['mine\n', 'theirs\n']);
 	assert.equal(await mine.finishMerge(), false);
 	writeFileSync(clash.fsPath, 'theirs\n');
 	await mine.git.add([clash.fsPath]);
 	assert.equal(await mine.finishMerge(), true);
+	assert.equal(await mine.isMerging(), false);
+	assert.equal(await mine.getLatest(), 'updated');
 	await mine.send();
 	assert.equal(await theirs.getLatest(), 'updated');
+}));
+
+test('a branch that is not linked to the shared one still gets newer versions', () => sharedPair(async (mine, theirs) => {
+	put(theirs.folder, 'architectures/net/new.tf', 'new\n');
+	await theirs.saveVersion('New');
+	await theirs.send();
+	run(mine.folder, 'branch', '--unset-upstream');
+	assert.equal(await mine.getLatest(), 'updated');
+	assert.equal(await mine.getLatest(), 'upToDate');
+	await mine.send();
+	assert.equal(mine.git.state.HEAD?.upstream?.name, 'main');
 }));
 
 test('a suggestion goes to its own branch and leaves the shared one alone', () => sharedPair(async (mine, theirs) => {

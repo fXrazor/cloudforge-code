@@ -9,6 +9,8 @@ import {
 	adoptedArchitectures, architectureOf, defaultVersionNote, describeSync, explainGitError, findSecrets, gitHubRepository, hasLocalPath, hostOfRemote,
 	isRepositoryName, keepLocalReason, mergeGitignore, openLink, outsideModules, projectReadme, proposePage, repositoryFromLink, repositoryName, webPageOf,
 } from '../src/sharing/shareModel.ts';
+import { restoredViewState, sanitizeViewState } from '../src/canvas/protocol.ts';
+import { canvasHistoryDocument } from '../src/history/revisionModel.ts';
 import { layoutAction, layoutFileText, layoutHash, parseLayoutFile } from '../src/sharing/sharedLayoutModel.ts';
 import { GitHubApi, GitHubError } from '../src/sharing/gitHubApi.ts';
 import { buildSharePage, parseSharePageMessage } from '../src/sharing/sharePage.ts';
@@ -99,6 +101,24 @@ test('the layout file names resources by Terraform address and is the same on ev
 	assert.equal(layoutHash(one), layoutHash(parseLayoutFile(layoutFileText(one))!));
 	assert.equal(parseLayoutFile('<<<<<<< HEAD'), undefined);
 	assert.equal(parseLayoutFile(JSON.stringify({ format: 'cloudforge.canvas', formatVersion: 2, layout: {} })), undefined);
+});
+
+test('a layout someone else brings in reads as unchanged, with their own view of the graph kept out', () => {
+	const pins = { 'node-1': { x: 5, y: 6 } };
+	const mine = sanitizeViewState({
+		addresses: { 'node-1': 'azurerm_vnet.a', 'node-2': 'azurerm_subnet.b' }, nodePositions: { visual: { 'node-1': { x: 1, y: 2 }, 'node-2': { x: 3, y: 4 } } },
+		appearance: { 'node-2': { visualParent: 'azurerm_vnet.a', containerSize: { width: 300, height: 200 } } }, frames: [{ id: 'f1', title: 'node-1', color: 'blue', x: 0, y: 0, width: 400, height: 300 }],
+		graph: { lens: 'security', pins }, layoutOrigin: 'user',
+	});
+	const saved = JSON.parse(canvasHistoryDocument(mine as unknown as Record<string, unknown>)!);
+	const file = parseLayoutFile(layoutFileText(saved))!;
+	assert.equal((file.frames as { title: string }[])[0].title, 'node-1');
+	const theirs = JSON.parse(canvasHistoryDocument(restoredViewState({}, file) as unknown as Record<string, unknown>)!);
+	assert.equal(theirs.nodePositions.visual['azurerm_vnet.a'].x, 1);
+	assert.equal(layoutHash(theirs), layoutHash(file));
+	assert.equal(layoutHash({ ...saved, graph: { lens: 'all', pins } }), layoutHash(saved));
+	assert.notEqual(layoutHash({ ...saved, graph: { lens: 'all', pins: {} } }), layoutHash(saved));
+	assert.equal(layoutHash({ ...saved, collapsedGroups: undefined }), layoutHash(saved));
 });
 
 test('a layout is never replaced silently when both sides moved', () => {

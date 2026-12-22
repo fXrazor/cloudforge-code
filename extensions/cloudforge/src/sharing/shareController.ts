@@ -124,9 +124,14 @@ export class ShareController implements Disposable {
 			this.post();
 			return;
 		}
-		this.shared = await readText(Uri.joinPath(folder, '.gitignore')).then(text => !!text?.includes('# >>> CloudForge'));
+		const shared = await readText(Uri.joinPath(folder, '.gitignore')).then(text => !!text?.includes('# >>> CloudForge'));
 		const git = await this.git();
 		const found = git && await this.findRepository(git, folder);
+		if (this.host.projectFolder()?.toString() !== folder.toString()) {
+			// Another project was opened meanwhile, and its own call follows it.
+			return;
+		}
+		this.shared = shared;
 		this.follow(found ? new ProjectRepository(found, folder.fsPath) : undefined);
 		this.post();
 		// The page can be open before the project has loaded, or stay open while another one is opened.
@@ -484,6 +489,9 @@ export class ShareController implements Disposable {
 		}
 		await this.writeLayouts();
 		await repository.git.status();
+		if (repository.sync().conflicts) {
+			throw new ShareError(l10n.t('Choose which version to keep for each file first.'));
+		}
 		const changes = repository.changes();
 		const found: FoundFile[] = [];
 		for (const change of changes) {
@@ -514,18 +522,22 @@ export class ShareController implements Disposable {
 		if (repository.git.state.mergeChanges.length === 0 && !await this.confirmUnsaved(folder)) {
 			return;
 		}
+		if (this.shared && !await repository.isMerging()) {
+			// A move made a moment ago is still waiting to be written; it belongs to this side.
+			await this.writeLayouts();
+		}
 		await repository.git.status();
 		if (repository.sync().conflicts) {
 			throw new ShareError(l10n.t('Choose which version to keep for each file first.'));
 		}
-		if (repository.sync().changes && !await this.isMerging(folder)) {
+		if (repository.sync().changes && !await repository.isMerging()) {
 			const save = l10n.t('Save Mine and Get Latest');
 			const choice = await window.showInformationMessage(l10n.t('You have changes that are not in a version yet.'), { modal: true, detail: l10n.t('CloudForge saves them as a version on this computer first, so nothing is lost. They are not shared until you choose Share version.') }, save);
 			if (choice !== save || await this.saveVersion('') === 'cancelled') {
 				return;
 			}
 		}
-		if (await this.isMerging(folder)) {
+		if (await repository.isMerging()) {
 			if (!await repository.finishMerge()) {
 				throw new ShareError(l10n.t('Choose which version to keep for each file first.'));
 			}
@@ -542,28 +554,33 @@ export class ShareController implements Disposable {
 		return result === 'upToDate' ? l10n.t('You already have the latest version.') : undefined;
 	}
 
-	private async isMerging(folder: Uri): Promise<boolean> {
-		return workspace.fs.stat(Uri.joinPath(folder, '.git', 'MERGE_HEAD')).then(() => true, () => false);
-	}
-
 	private async afterUpdate(): Promise<void> {
 		await this.host.refreshProject();
 		await this.bringInLayouts();
 	}
 
 	private async shareVersion(note: string): Promise<string | void> {
-		const saved = await this.saveVersion(note);
-		if (saved === 'cancelled') {
+		const { repository } = this.requireRepository();
+		await repository.git.status();
+		if (await repository.isMerging()) {
+			// Combined in the merge editor or Source Control: finish that first, whole, as its own version.
+			if (!await repository.finishMerge()) {
+				throw new ShareError(l10n.t('Choose which version to keep for each file first.'));
+			}
+			await this.afterUpdate();
+		}
+		if (await this.saveVersion(note) === 'cancelled') {
 			return;
 		}
-		const { repository } = this.requireRepository();
 		await repository.check();
-		if (repository.sync().behind) {
+		if (repository.sync().behind || !repository.git.state.HEAD?.upstream) {
 			const result = await repository.getLatest();
 			if (result === 'conflicts') {
 				return l10n.t('Your version is saved here. Someone changed the same files, so choose which to keep and then share.');
 			}
-			await this.afterUpdate();
+			if (result === 'updated') {
+				await this.afterUpdate();
+			}
 		}
 		await repository.send();
 		this.checked = Date.now();
@@ -577,26 +594,44 @@ export class ShareController implements Disposable {
 		if (!from) {
 			throw new ShareError(l10n.t('Go back to a named branch in Source Control first.'));
 		}
+		if (await repository.isMerging()) {
+			throw new ShareError(l10n.t('Finish combining the two versions first, then suggest your changes.'));
+		}
+		const target = repository.git.state.HEAD?.upstream?.name ?? from;
+		const unsent = repository.sync().ahead > 0;
 		const title = note.split('\n')[0].trim() || await window.showInputBox({ title: l10n.t('Suggest changes'), prompt: l10n.t('A short title for your suggestion'), ignoreFocusOut: true });
 		if (!title?.trim()) {
 			return;
 		}
 		const branch = `${branchName(title)}-${randomBytes(2).toString('hex')}`;
 		await repository.git.createBranch(branch, true);
-		await this.context.workspaceState.update(SUGGESTION_KEY, { branch, from });
 		await repository.git.status();
-		if (await this.saveVersion(note || title) === 'cancelled') {
-			await repository.git.checkout(from);
-			await repository.git.status();
+		let saved: 'saved' | 'nothing' | 'cancelled' = 'cancelled';
+		try {
+			saved = await this.saveVersion(note || title);
+		} finally {
+			// Nothing to suggest, or it could not be saved: leave no empty branch, and nobody standing on it.
+			if (saved === 'cancelled' || (saved === 'nothing' && !unsent)) {
+				await repository.git.checkout(from);
+				await repository.git.deleteBranch(branch, true).catch(() => undefined);
+				await repository.git.status();
+			}
+		}
+		if (saved === 'cancelled') {
 			return;
 		}
+		if (saved === 'nothing' && !unsent) {
+			throw new ShareError(l10n.t('There are no changes to suggest yet.'));
+		}
+		await this.context.workspaceState.update(SUGGESTION_KEY, { branch, from });
 		await repository.send();
 		void this.panel?.webview.postMessage({ type: 'clear', keys: ['note'] });
-		const page = proposePage(remote.url, branch, from);
-		if (page) {
-			await env.openExternal(Uri.parse(page, true));
-		}
-		return l10n.t('Your suggestion is sent. Finish it in the browser page that opened. You are looking at your suggestion until you go back to {0}.', from);
+		const page = proposePage(remote.url, branch, target);
+		// The suggestion is already sent, so a browser that stays closed is not a failure.
+		const opened = !!page && await env.openExternal(Uri.parse(page, true)).then(value => value, () => false);
+		return opened
+			? l10n.t('Your suggestion is sent. Finish it in the browser page that opened. You are looking at your suggestion until you go back to {0}.', from)
+			: l10n.t('Your suggestion is sent as {0}. Open the repository page to ask for it to be added. You are looking at your suggestion until you go back to {1}.', branch, from);
 	}
 
 	private suggestionFrom(): string | undefined {
@@ -615,14 +650,18 @@ export class ShareController implements Disposable {
 		if (repository.sync().changes) {
 			throw new ShareError(l10n.t('Share the changes in this suggestion first, so they are not lost.'));
 		}
+		const { name: branch, upstream } = repository.git.state.HEAD ?? {};
+		const sent = !!upstream && repository.sync().ahead === 0;
 		await repository.git.checkout(from);
 		await repository.git.status();
 		await this.afterUpdate();
-		return l10n.t('You are back on {0}. Your suggestion is still on the Git host.', from);
+		return sent
+			? l10n.t('You are back on {0}. Your suggestion is still on the Git host.', from)
+			: l10n.t('You are back on {0}. Your suggestion was not sent; it is kept on this computer in the branch {1}.', from, branch ?? '');
 	}
 
 	private async resolve(file: string, choice: 'mine' | 'theirs' | 'editor'): Promise<string | void> {
-		const { repository, folder } = this.requireRepository();
+		const { repository } = this.requireRepository();
 		const change = repository.changes().find(item => item.conflict && item.file === file);
 		if (!change) {
 			return;
@@ -632,15 +671,15 @@ export class ShareController implements Disposable {
 			await commands.executeCommand('git.openMergeEditor', uri);
 			return l10n.t('Combine the two versions in the editor, choose Complete Merge, then come back and choose Continue.');
 		}
-		const text = (await repository.sides(change))[choice];
-		if (text === undefined) {
+		const content = (await repository.sides(change))[choice];
+		if (!content) {
 			await workspace.fs.delete(uri).then(undefined, () => undefined);
 		} else {
-			await writeText(uri, text);
+			await workspace.fs.writeFile(uri, content);
 		}
 		await repository.git.add([change.fsPath]);
 		await repository.git.status();
-		if (!repository.sync().conflicts && await this.isMerging(folder)) {
+		if (!repository.sync().conflicts && await repository.isMerging()) {
 			return this.getLatest();
 		}
 	}
@@ -740,7 +779,9 @@ export class ShareController implements Disposable {
 			if (!await this.confirmUnsaved(root)) {
 				return;
 			}
-			const all = await this.files(folder);
+			// An architecture kept in the project's own folder has the others below it. Those stay out.
+			const siblings = folder.toString() === root.toString() ? await this.architectures(root) : [];
+			const all = (await this.files(folder)).filter(item => !siblings.length || architectureOf(item.file, siblings) === name);
 			const files = all.filter(item => !keepLocalReason(item.file) && item.file !== `${LAYOUT_FOLDER}/${LAYOUT_FILE}`);
 			const warnings = await this.warningsIn(files);
 			const outside = [...new Set((await Promise.all(files.filter(item => /\.(tf|tofu)$/i.test(item.file)).map(async item => outsideModules(await readText(item.uri) ?? '')))).flat())];
@@ -932,12 +973,14 @@ export class ShareController implements Disposable {
 	/** First look when the page opens: sign-in already there, what would be shared, or newer versions. */
 	private async prepare(): Promise<void> {
 		const folder = this.host.projectFolder();
+		// Set before the first wait: a project loads in several steps, and each one would look again.
+		this.prepared = folder?.toString();
 		await this.gitHub(false).catch(() => undefined);
 		this.post();
 		if (!folder || !this.host.project() || !await this.git()) {
+			this.prepared = undefined;
 			return;
 		}
-		this.prepared = folder.toString();
 		if (this.repository?.remote()) {
 			await this.run(l10n.t('Checking for newer versions…'), async () => { await this.repository!.check(); this.checked = Date.now(); });
 		} else {
