@@ -37,7 +37,9 @@ import {
 	type ExtensionContext,
 	type TreeDataProvider,
 	type TreeView,
-	type WebviewView
+	type WebviewView,
+	type TextDocument,
+	WorkspaceEdit,
 } from 'vscode';
 import { activateProjects } from './project/index';
 import { buildStartScreenContext, isPathComponent } from './project/model';
@@ -1111,6 +1113,8 @@ export function activate(context: ExtensionContext): void {
 	}
 	let lastLiveKey = '';
 	const saveAllPreviewTargets = new Map<string, readonly string[] | 'allHcl'>();
+	/** Save previews that delete blocks. */
+	const removalPreviews = new Set<string>();
 
 	const liveProjectionCoordinator = new BufferSnapshotCoordinator<CanvasLiveProjectionPayload>({
 		debounceMs: 250,
@@ -1298,6 +1302,12 @@ export function activate(context: ExtensionContext): void {
 		};
 	}
 
+	function rememberRemoval(token: string): void {
+		removalPreviews.add(token);
+		if (removalPreviews.size > 16) {
+			for (const oldest of removalPreviews) { removalPreviews.delete(oldest); break; }
+		}
+	}
 	function rememberSaveAllTargets(token: string, targets: readonly string[] | 'allHcl'): void {
 		saveAllPreviewTargets.set(token, targets);
 		if (saveAllPreviewTargets.size > 16) {
@@ -3111,6 +3121,7 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
 			}
 			focusedSaveToken = preview.merge ? preview.previewToken : undefined;
+			if (removeAddresses?.length) { rememberRemoval(preview.previewToken); }
 			return { ok: true, preview };
 		},
 		async onApplyDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, previewToken) {
@@ -3121,6 +3132,8 @@ export function activate(context: ExtensionContext): void {
 			// A focused preview holds the merged text in the service; only the token goes back.
 			const focused = focusedSaveToken !== undefined && focusedSaveToken === previewToken;
 			focusedSaveToken = undefined;
+			// Edits saved a moment ago become their own restore point, so going back to before a delete keeps them.
+			if (removalPreviews.delete(previewToken)) { await changeRecorder.flushArchitecture({ workspaceId, architectureId }); }
 			const call = await callWritable({ workspaceId, architectureId }, target => focused
 				? callService<unknown>('applyFocusedSave', { ...target, expectedSourceRevision, fileName, previewToken })
 				: callService<unknown>('applyDraftSave', { ...target, expectedSourceRevision, fileName, contents, previewToken }));
@@ -3176,6 +3189,7 @@ export function activate(context: ExtensionContext): void {
 			const preview = parseSaveAllPreview(result.value);
 			if (preview) {
 				rememberSaveAllTargets(preview.previewToken, targetFiles);
+				if (files.some(file => file.removeAddresses?.length)) { rememberRemoval(preview.previewToken); }
 			}
 			return preview ? { ok: true, preview } : { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
 		},
@@ -3214,6 +3228,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			saveAllPreviewTargets.delete(previewToken);
 			const historyStartedAt = Date.now();
+			if (removalPreviews.delete(previewToken)) { await changeRecorder.flushArchitecture({ workspaceId, architectureId }); }
 			// The merged text of every file stays in the service; only the token goes back.
 			const call = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('applyFocusedSaveBatch', { ...target, expectedSourceRevision, previewToken }));
 			const result = call.result;
@@ -7597,6 +7612,41 @@ export function activate(context: ExtensionContext): void {
 		},
 		openArchitectureId: () => provider.getGraph()?.architectureId,
 		architectureFolder,
+		readFiles: async ref => {
+			const folder = architectureFolder(ref.architectureId);
+			const files = new Map<string, string>();
+			if (folder) {
+				for (const [name, type] of await workspace.fs.readDirectory(folder)) {
+					if (type === FileType.File && /\.tf$/i.test(name)) {
+						files.set(name, new TextDecoder().decode(await workspace.fs.readFile(Uri.joinPath(folder, name))));
+					}
+				}
+			}
+			return files;
+		},
+		writeFiles: async (ref, files) => {
+			const folder = architectureFolder(ref.architectureId);
+			if (!folder) {
+				return false;
+			}
+			// One workspace edit: all files or none, and Ctrl+Z in the editor can take it back.
+			const edit = new WorkspaceEdit();
+			const documents: TextDocument[] = [];
+			for (const file of files) {
+				const uri = Uri.joinPath(folder, file.name);
+				if (file.created) {
+					edit.createFile(uri, { overwrite: false, contents: new TextEncoder().encode(file.text) });
+				} else {
+					const document = await workspace.openTextDocument(uri);
+					documents.push(document);
+					edit.replace(uri, new Range(document.positionAt(0), document.positionAt(document.getText().length)), file.text);
+				}
+			}
+			if (!await workspace.applyEdit(edit)) {
+				return false;
+			}
+			return (await Promise.all(documents.map(document => document.save()))).every(Boolean);
+		},
 		blockReason: architectureId => {
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {

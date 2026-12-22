@@ -7,7 +7,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, window, workspace, type ExtensionContext, type WebviewView, type WebviewViewProvider } from 'vscode';
-import { describeOrigin, groupRevisionsByDay, recentlyModifiedResources, summarizeWorkingState, type ArchitectureHistory, type RevisionSummary, type WorkingState, type WorkingSummary } from './revisionModel.ts';
+import { describeOrigin, groupRevisionsByDay, recentlyModifiedResources, revisionTitle, summarizeWorkingState, type ArchitectureHistory, type RevisionSummary, type WorkingState, type WorkingSummary } from './revisionModel.ts';
 import type { RevisionService } from './revisionService.ts';
 
 export interface HistoryExplorerHost {
@@ -63,14 +63,14 @@ function revisionItem(revision: RevisionSummary, page: ExplorerPage, searchable 
 	].join('');
 	const search = searchable ? ` data-search="${escapeHtml([revision.name, revision.label, revision.description, revision.operation, describeOrigin(revision), ...revision.changes.map(change => change.path), ...revision.resources.map(change => change.address)].join(' ').toLowerCase())}"` : '';
 	return `<li${search}><button type="button" class="rev${selected ? ' selected' : ''}"${selected ? ' aria-current="true"' : ''} data-action="reveal" data-revision="${escapeHtml(revision.id)}" title="${escapeHtml(`${revision.label}\n${describeOrigin(revision)} · ${new Date(revision.createdMs).toLocaleString()}`)}">
-<span class="dot ${escapeHtml(revision.kind)}${revision.origin === 'ai' ? ' ai' : ''}"></span><span class="text">${escapeHtml(revision.label)}</span>${tags}<span class="when">${escapeHtml(ago(revision.createdMs, page.now))}</span></button></li>`;
+<span class="dot ${escapeHtml(revision.kind)}${revision.origin === 'ai' ? ' ai' : ''}"></span><span class="text">${escapeHtml(revisionTitle(revision))}</span>${tags}<span class="when">${escapeHtml(ago(revision.createdMs, page.now))}</span></button></li>`;
 }
 
 function revisionPreview(revision: RevisionSummary): string {
 	const files = revision.changes.slice(0, 4).map(change => `<li class="preview-file"><span class="mark ${change.change}" aria-hidden="true">${change.change[0].toUpperCase()}</span><span>${escapeHtml(change.path)} <small>${escapeHtml(change.change)}</small></span></li>`).join('');
 	const changes = `${revision.changes.length} file${revision.changes.length === 1 ? '' : 's'} · ${revision.resources.length} resource${revision.resources.length === 1 ? '' : 's'} changed`;
 	const remaining = revision.changes.length - 4;
-	return `<p class="preview-title">${escapeHtml(revision.name || revision.label)}</p><p class="note">${escapeHtml(describeOrigin(revision))} · #${revision.sequence} · ${revision.layoutOnly ? 'Layout only' : changes}</p>${files ? `<ul>${files}</ul>` : ''}${remaining > 0 ? `<p class="note">${remaining} more in the revision graph</p>` : ''}
+	return `<p class="preview-title">${escapeHtml(revision.name || revisionTitle(revision))}</p><p class="note">${escapeHtml(describeOrigin(revision))} · #${revision.sequence} · ${revision.layoutOnly ? 'Layout only' : changes}</p>${files ? `<ul>${files}</ul>` : ''}${remaining > 0 ? `<p class="note">${remaining} more in the revision graph</p>` : ''}
 <button type="button" class="link" data-action="reveal" data-revision="${escapeHtml(revision.id)}">View revision details in graph</button>`;
 }
 

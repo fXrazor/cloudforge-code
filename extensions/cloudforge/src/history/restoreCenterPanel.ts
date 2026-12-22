@@ -5,8 +5,9 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, env, l10n, Uri, ViewColumn, window, workspace, type ExtensionContext, type WebviewPanel } from 'vscode';
+import { deletedBlocks, mergeReturningLayout, planBringBack } from './bringBack.ts';
 import { buildRestoreCenterHtml } from './restoreCenterPage.ts';
-import { compareCanvasDocuments, describeHistoryHealth, describeOrigin, describePlan, summarizeWorkingState, type ArchitectureHistory, type RestoreScope, type RevisionSummary, type WorkingState } from './revisionModel.ts';
+import { compareCanvasDocuments, describeHistoryHealth, describeOrigin, describePlan, revisionTitle, summarizeWorkingState, type ArchitectureHistory, type RestoreScope, type RevisionSummary, type WorkingState } from './revisionModel.ts';
 import type { ArchitectureRef, ChangeRecorder, RevisionService } from './revisionService.ts';
 import type { HistoryDiffProvider } from './historyDiff.ts';
 
@@ -15,6 +16,10 @@ export interface RestoreCenterPanelHost {
 	openArchitectureId(): string | undefined;
 	/** Folder of an architecture on disk, for "compare with the current file". */
 	architectureFolder(architectureId: string): Uri | undefined;
+	/** The Terraform files on disk, by name. */
+	readFiles(ref: ArchitectureRef): Promise<ReadonlyMap<string, string>>;
+	/** Writes and saves whole files; false when nothing could be written. */
+	writeFiles(ref: ArchitectureRef, files: readonly { readonly name: string; readonly text: string; readonly created: boolean }[]): Promise<boolean>;
 	/** Unsaved Studio or editor changes that a restore would overwrite; a sentence, or undefined. */
 	blockReason(architectureId: string): string | undefined;
 	/** Puts a restored canvas document into the canvas view state and redraws. */
@@ -43,6 +48,7 @@ type Inbound =
 	| { type: 'apply'; planToken: string }
 	| { type: 'name'; revisionId: string }
 	| { type: 'undoRestore'; revisionId: string }
+	| { type: 'bringBack'; revisionId: string }
 	| { type: 'recover'; mode: 'rollback' | 'complete' };
 
 const REVISION = /^[0-9a-f]{32}$/;
@@ -65,7 +71,7 @@ function parseInbound(value: unknown): Inbound | undefined {
 			return (side('from') || message.from === 'parent') && side('to') ? { type: 'changes', from: message.from as string, to: message.to as string } : undefined;
 		case 'architecture':
 			return typeof message.architectureId === 'string' ? { type: 'architecture', architectureId: message.architectureId } : undefined;
-		case 'select': case 'compareCanvas': case 'name': case 'undoRestore':
+		case 'select': case 'compareCanvas': case 'name': case 'undoRestore': case 'bringBack':
 			return revision('revisionId') ? { type: message.type, revisionId: message.revisionId as string } : undefined;
 		case 'compare':
 			return side('from') && side('to') ? { type: 'compare', from: message.from as string, to: message.to as string } : undefined;
@@ -256,7 +262,7 @@ export class RestoreCenterPanel {
 			type: 'state',
 			architectures,
 			architectureId: this.architectureId,
-			history: { ...result.value, revisions: result.value.revisions.map(withOriginText) },
+			history: { ...result.value, revisions: result.value.revisions.map(item => withOriginText(item, result.value.revisions)) },
 			working: summarizeWorkingState(this.host.workingState(ref), result.value.pendingChanges),
 			...(this.pendingQuery !== undefined ? { query: this.pendingQuery } : {}),
 			...(selectRevisionId ?? this.selectedRevision ? { selectRevisionId: selectRevisionId ?? this.selectedRevision } : {}),
@@ -325,7 +331,7 @@ export class RestoreCenterPanel {
 				this.selectedRevision = message.revisionId;
 				const detail = await this.service.revision(ref, message.revisionId);
 				if (detail.ok) {
-					this.post({ type: 'detail', revision: withOriginText(detail.value) });
+					this.post({ type: 'detail', revision: withOriginText(detail.value, this.history?.revisions) });
 				} else {
 					this.post({ type: 'detailError', revisionId: message.revisionId, message: detail.message });
 				}
@@ -397,6 +403,11 @@ export class RestoreCenterPanel {
 						await this.refresh(restore.parentId);
 						await this.plan(ref, restore.parentId, 'full', []);
 					}
+				}
+				return;
+			case 'bringBack':
+				if (ref) {
+					await this.bringBack(ref, message.revisionId);
 				}
 				return;
 			case 'snapshot':
@@ -665,6 +676,85 @@ export class RestoreCenterPanel {
 		}
 	}
 
+	/** Puts back only what a revision deleted. Everything done since stays, and the result is a new revision. */
+	async bringBack(ref: ArchitectureRef, revisionId: string): Promise<void> {
+		if (this.restoring || !await this.ensureOpen(ref)) {
+			return;
+		}
+		await this.recorder.flushAll();
+		const blocked = this.host.blockReason(ref.architectureId);
+		if (blocked) {
+			void window.showWarningMessage(blocked);
+			return;
+		}
+		const revision = await this.service.revision(ref, revisionId);
+		if (!revision.ok || !revision.value.parentId) {
+			void window.showWarningMessage(revision.ok ? l10n.t('There is no older revision to bring these back from.') : revision.message);
+			return;
+		}
+		const parentId = revision.value.parentId;
+		const before = new Map<string, string>();
+		for (const name of new Set(deletedBlocks(revision.value.resources).map(item => item.file!))) {
+			const text = await this.service.readFile(ref, parentId, name);
+			if (text.ok) {
+				before.set(name, text.value);
+			}
+		}
+		const plan = planBringBack(revision.value.resources, before, await this.host.readFiles(ref));
+		if (!plan.addresses.length) {
+			void window.showInformationMessage(plan.alreadyThere.length
+				? l10n.t('Nothing to bring back: what this change deleted is already in the design.')
+				: l10n.t('CloudForge could not read the deleted blocks from the older files. Use "Go to before this change" instead.'));
+			return;
+		}
+		const confirm = l10n.t('Bring back');
+		const lines = [
+			...plan.files.map(file => file.created ? l10n.t('{0} is created again.', file.name) : l10n.t('Added at the end of {0}.', file.name)),
+			l10n.t('Everything else stays as it is now, including edits made since. Nothing is deployed.'),
+			l10n.t('References to these from other resources, if the delete removed any, do not come back. The Issues list shows what needs them.'),
+			...(plan.alreadyThere.length ? [l10n.t('Already in the design: {0}', plan.alreadyThere.join(', '))] : []),
+			...(plan.notFound.length ? [l10n.t('Could not be read: {0}', plan.notFound.join(', '))] : []),
+		];
+		const shown = plan.addresses.length > 12 ? [...plan.addresses.slice(0, 12), l10n.t('and {0} more', plan.addresses.length - 12)] : plan.addresses;
+		const choice = await window.showInformationMessage(
+			plan.addresses.length === 1 ? l10n.t('Bring back 1 deleted block?') : l10n.t('Bring back {0} deleted blocks?', plan.addresses.length),
+			{ modal: true, detail: [...shown, '', ...lines].join('\n') }, confirm);
+		if (choice !== confirm) {
+			return;
+		}
+		// The dialog can stay open for a while: do not write over something that changed meanwhile.
+		const again = this.host.blockReason(ref.architectureId);
+		const fresh = planBringBack(revision.value.resources, before, await this.host.readFiles(ref));
+		if (again || JSON.stringify(fresh) !== JSON.stringify(plan)) {
+			void window.showWarningMessage(again ?? l10n.t('The files changed while this was open. Try again.'));
+			return;
+		}
+		this.restoring = true;
+		try {
+			const layout = await this.service.readCanvas(ref, parentId);
+			const merged = layout.ok ? mergeReturningLayout(layout.value ?? undefined, this.recorder.currentCanvas(ref), plan.addresses) : undefined;
+			const written = await this.host.writeFiles(ref, plan.files);
+			const names = plan.addresses.slice(0, 2).join(', ') + (plan.addresses.length > 2 ? ` and ${plan.addresses.length - 2} more` : '');
+			this.recorder.noteWrite(ref, { origin: 'user', operation: 'bring-back', authoring: 'unknown', label: `Brought back ${names}` });
+			if (!written) {
+				void window.showErrorMessage(l10n.t('CloudForge could not save every file. Check the open editors, then try again.'));
+				return;
+			}
+			await this.host.refreshArchitecture(ref);
+			if (merged) {
+				this.recorder.rememberCanvas(ref, merged);
+				await this.host.applyCanvas(ref, merged);
+			}
+			await this.recorder.flushArchitecture(ref);
+			this.selectedRevision = undefined;
+			await this.refresh();
+			this.host.onHistoryChanged();
+			void window.showInformationMessage(l10n.t('Brought back {0}. Your other edits were kept.', names));
+		} finally {
+			this.restoring = false;
+		}
+	}
+
 	private async recover(ref: ArchitectureRef, mode: 'rollback' | 'complete'): Promise<void> {
 		if (!await this.ensureOpen(ref)) {
 			return;
@@ -738,6 +828,6 @@ export class RestoreCenterPanel {
 	}
 }
 
-function withOriginText<T extends RevisionSummary>(revision: T): T & { readonly originText: string } {
-	return { ...revision, originText: describeOrigin(revision) };
+function withOriginText<T extends RevisionSummary>(revision: T, all?: readonly RevisionSummary[]): T & { readonly originText: string; readonly title: string; readonly deletedCount: number } {
+	return { ...revision, originText: describeOrigin(revision), title: revisionTitle(revision, all), deletedCount: revision.parentId ? deletedBlocks(revision.resources).length : 0 };
 }
