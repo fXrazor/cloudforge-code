@@ -45,7 +45,7 @@ function runtime() {
 test('only active local contexts are selectable and offline runtime does not fall back', async () => {
 	const local = { ...context, hostId: 'local' };
 	assert.deepEqual(await localContexts(async () => ({ worktrees: [local, { ...local, hostId: 'remote' }, { ...local, isArchived: true }] })), [context]);
-	await assert.rejects(localContexts(async () => { throw new Error('offline'); }), /offline/);
+	await assert.rejects(localContexts(async () => { throw new Error('offline'); }), /Open the Orca desktop app.*No run was started/);
 });
 
 test('Orca releases roles in order, receives no prompts and closes the owned terminal once', async () => {

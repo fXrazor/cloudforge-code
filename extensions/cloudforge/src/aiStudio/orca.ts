@@ -44,7 +44,12 @@ export function localOrca(args: string[]): Promise<Record<string, unknown>> {
 }
 
 export async function localContexts(cli = localOrca): Promise<Coordinator[]> {
-	const { worktrees } = await cli(['worktree', 'list']);
+	let worktrees: unknown;
+	try {
+		({ worktrees } = await cli(['worktree', 'list']));
+	} catch {
+		throw new Error('Could not list local workspaces. Open the Orca desktop app and try Coordinate with Orca again. No run was started.');
+	}
 	if (!Array.isArray(worktrees)) { invalid(); }
 	const choices = worktrees.filter(w => w?.hostId === 'local' && !w.isArchived && !w.isBare &&
 		typeof w.id === 'string' && w.id && typeof w.path === 'string' && w.path).map(w => ({ id: w.id, path: w.path }));
