@@ -82,6 +82,8 @@ export interface GraphHost {
 	openNewSketch?(): void;
 	/** Hands a project bundle's canvas model to the canvas for one architecture. */
 	seedBundleLayout?(architectureId: string, architecture: unknown): void;
+	/** Brings in the canvas layout a cloned repository keeps beside its Terraform, for an architecture copied from it. */
+	bringInSharedLayout?(folder: Uri, workspaceId: string, architectureId: string, name: string): Promise<void>;
 	/** Hands a template's layout.json to the canvas for one architecture. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
 	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
@@ -706,6 +708,15 @@ export class ProjectController implements Disposable {
 				void window.showWarningMessage(outcome.warning);
 			}
 		}
+		if (updated && mode === 'copy') {
+			for (const selection of selections) {
+				const root = choices.find(item => item.candidateId === selection.candidateId);
+				const copied = updated.architectures.find(item => updated.importedArchitectureIds.includes(item.architectureId) && item.displayName === selection.displayName);
+				if (root && copied) {
+					await this.graph.bringInSharedLayout?.(Uri.joinPath(folder.uri, ...root.rootPath), updated.workspaceId, copied.architectureId, copied.displayName);
+				}
+			}
+		}
 		const first = updated?.importedArchitectureIds[0];
 		if (updated && first) {
 			const architecture = updated.architectures.find(item => item.architectureId === first);
@@ -824,6 +835,16 @@ export class ProjectController implements Disposable {
 			}
 		);
 		return picked?.forceNewWindow;
+	}
+
+	/** Opens a project folder or `.code-workspace` file, in this window or a new one as the person prefers. */
+	async openTarget(target: Uri, title: string): Promise<boolean> {
+		const forceNewWindow = await this.chooseForceNewWindow(title);
+		if (forceNewWindow === undefined) {
+			return false;
+		}
+		await commands.executeCommand('vscode.openFolder', target, { forceNewWindow });
+		return true;
 	}
 
 	/** Opens an existing CloudForge project folder or `.code-workspace` file in a new independent window. */
@@ -1306,7 +1327,7 @@ export class ProjectController implements Disposable {
 			{ label: `$(library) ${l10n.t('From a template')}`, description: l10n.t('Azure, AWS and Google Cloud starting points, offline'), choice: 'template' },
 			{ label: l10n.t('Bring existing Terraform'), kind: QuickPickItemKind.Separator },
 			{ label: `$(folder-opened) ${l10n.t('From a folder or repo in this window')}`, description: l10n.t('Read in place; CloudForge does not change its files'), choice: 'folder' },
-			{ label: `$(repo-clone) ${l10n.t('Clone a repository')}`, description: l10n.t('GitHub, GitLab, Bitbucket or a URL'), choice: 'clone' },
+			{ label: `$(repo-clone) ${l10n.t('Clone a repository')}`, description: l10n.t('GitHub, GitLab, Azure DevOps, Bitbucket or any Git address'), choice: 'clone' },
 			{ label: `$(package) ${l10n.t('From a ZIP archive (.zip)')}`, description: l10n.t('CloudForge bundle, Brainboard export, or any Terraform .zip'), choice: 'bundle' },
 		];
 		const picked = await window.showQuickPick(items, {

@@ -40,6 +40,7 @@ import {
 	type WebviewView
 } from 'vscode';
 import { activateProjects } from './project/index';
+import { activateSharing, type Sharing } from './sharing/index';
 import { buildStartScreenContext, isPathComponent } from './project/model';
 import { isArchitectureSourceName } from './templates/importPlan';
 import { ResourceIconIndex } from './resourceIcons';
@@ -830,6 +831,7 @@ export function activate(context: ExtensionContext): void {
 		}
 	};
 	const projectControllerRef: { current?: ReturnType<typeof activateProjects> } = {};
+	const sharingRef: { current?: Sharing } = {};
 	const terraformProvidersRef: { current?: ReturnType<typeof registerTerraformEditorProviders> } = {};
 	const canvasRef: { current?: CloudForgeCanvasTabs } = {};
 	const scheduleTfRefreshRef: { current?: () => void } = {};
@@ -2952,6 +2954,7 @@ export function activate(context: ExtensionContext): void {
 		onViewStateSaved(graph, state) {
 			// Moves, resizes and drawings: one layout revision once the person pauses.
 			changeRecorder.noteLayout({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasHistoryDocument(state as unknown as Record<string, unknown>));
+			sharingRef.current?.layouts.note({ workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: graph.architectureName });
 		},
 		onCanvasChecks(graph, findings) {
 			syncCanvasChecks(graph.workspaceId, graph.architectureId, findings);
@@ -8025,6 +8028,10 @@ export function activate(context: ExtensionContext): void {
 				if (openTab) { canvas.show(toCanvasSnapshot(current, currentArchitectureName), true); }
 				return true;
 			}
+			// A layout someone else shared goes in before the canvas opens, so it never opens on the old one.
+			if (architectureName) {
+				await sharingRef.current?.layouts.bringIn({ workspaceId, architectureId, name: architectureName });
+			}
 			provider.selectScope({ workspaceId, architectureId });
 			updateStatusBar(undefined);
 			syncProblems(undefined);
@@ -8079,6 +8086,9 @@ export function activate(context: ExtensionContext): void {
 		seedTemplateLayout(architectureId, seed) {
 			canvas.seedTemplateLayout(architectureId, seed);
 		},
+		async bringInSharedLayout(folder, workspaceId, architectureId, name) {
+			await sharingRef.current?.layouts.bringInFrom(folder, { workspaceId, architectureId, name });
+		},
 		architectureRenamed(architectureId, name) {
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
@@ -8108,6 +8118,14 @@ export function activate(context: ExtensionContext): void {
 			};
 		},
 		onDidChangeDiagnostics: architectureDiagnosticsChanged.event,
+	});
+	sharingRef.current = activateSharing(context, projectControllerRef.current, {
+		savedLayout: target => {
+			const document = canvasHistoryDocument(canvas.viewStateFor(target.architectureId, target.name));
+			return document ? JSON.parse(document) as Record<string, unknown> : undefined;
+		},
+		replaceLayout: (target, layout) => canvas.restoreLayout(target, target.name, layout),
+		hasUnsaved: target => canvas.hasUnsavedChangesFor(target),
 	});
 	context.subscriptions.push(projectControllerRef.current.onDidChange(() => finopsProjectChanged.fire()));
 

@@ -1160,6 +1160,30 @@
 				"title": "%command.agent.explain%",
 				"category": "%displayName%",
 				"icon": "$(comment-discussion)"
+			},
+			{
+				"command": "cloudforge.shareProject",
+				"title": "%command.shareProject%",
+				"category": "%displayName%",
+				"icon": "$(repo-push)"
+			},
+			{
+				"command": "cloudforge.openFromGit",
+				"title": "%command.openFromGit%",
+				"category": "%displayName%",
+				"icon": "$(repo-pull)"
+			},
+			{
+				"command": "cloudforge.shareArchitecture",
+				"title": "%command.shareArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(repo-push)"
+			},
+			{
+				"command": "cloudforge.showGitHistory",
+				"title": "%command.showGitHistory%",
+				"category": "%displayName%",
+				"icon": "$(history)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -1561,6 +1585,14 @@
 				{
 					"command": "cloudforge.templates.exportPackage",
 					"when": "false"
+				},
+				{
+					"command": "cloudforge.shareProject",
+					"when": "cloudforge.projectOpen"
+				},
+				{
+					"command": "cloudforge.shareArchitecture",
+					"when": "cloudforge.projectOpen"
 				}
 			],
 			"webview/context": [
@@ -1660,6 +1692,21 @@
 					"command": "cloudforge.openTemplateLibrary",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/",
 					"group": "navigation@2"
+				},
+				{
+					"command": "cloudforge.shareProject",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.openFromGit",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/",
+					"group": "share@1"
+				},
+				{
+					"command": "cloudforge.showGitHistory",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "share@2"
 				},
 				{
 					"command": "cloudforge.cloneRepository",
@@ -2117,6 +2164,11 @@
 					"command": "cloudforge.upgradeProvider",
 					"when": "view == cloudforge.providers && viewItem =~ /^providerProject.*\\.registry/",
 					"group": "1_more@2"
+				},
+				{
+					"command": "cloudforge.shareArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.architecture.local.readable",
+					"group": "2_share@1"
 				}
 			],
 			"timeline/title": [
@@ -2274,6 +2326,7 @@
 		"workspaceContains:*.tf",
 		"workspaceContains:*.tf.json",
 		"onWebviewPanel:cloudforge.restoreCenter",
-		"onStartupFinished"
+		"onStartupFinished",
+		"onUri"
 	]
 }
