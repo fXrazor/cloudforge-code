@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Closed containers keep their contents, and Shift while dragging, 22 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, on top of the entry below. Studio only, paths under extensions/cloudforge/studio/src.
+
+- A container shown as its icon keeps what is inside, wherever that is dragged; its hidden border grows round it. Only another container takes the resource. Open the box to drag something out onto the canvas. `containerAfterDrag` and `closedExtent` in resourceHierarchy.ts.
+- While dragging, the container shows its border with a flashing green tick (stays or joins) or red cross (leaves). Resizing a container never detaches anything.
+- Shift: shiftKey.ts holds the key state and `alongOneAxis`; ElementResizer.tsx keeps proportions. React Flow starts an area selection for any Shift press, so DesignCanvas.tsx marks a pressed element `nokey` for that one press. Do not make that class permanent: React Flow then ignores Shift while the element has focus.
+- Shift+click outlined only the last element picked, although all were selected. Fixed in `onNodesChange`.
+- Checks: 789 Studio tests, type check, mouse-driven browser checks. Not run: the Windows app.
+
 ## Sticky note text and the browser version, 22 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, which now starts from PR #102 at a451f205.

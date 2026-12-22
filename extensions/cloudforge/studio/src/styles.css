@@ -1170,6 +1170,10 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .container-empty span { font-size: 11px; }
 .container-drop-valid > .resource-container { outline: 2px solid var(--success); background: color-mix(in srgb, var(--success) 7%, transparent); }
 .container-drop-invalid > .resource-container { outline: 2px solid var(--danger); background: color-mix(in srgb, var(--danger) 7%, transparent); }
+.react-flow__node.container-drop-valid::after, .react-flow__node.container-drop-invalid::after { position: absolute; left: 50%; bottom: calc(100% + 8px); translate: -50% 0; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--success); color: #fff; font-size: 18px; font-weight: 700; line-height: 1; content: '✓'; pointer-events: none; animation: cf-drop-flash .7s ease-in-out infinite alternate; }
+.react-flow__node.container-drop-invalid::after { background: var(--danger); content: '✕'; }
+@keyframes cf-drop-flash { from { opacity: 1; } to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .react-flow__node.container-drop-valid::after, .react-flow__node.container-drop-invalid::after { animation: none; } }
 .container-drop-status { position: absolute; z-index: 15; bottom: 56px; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(500px, calc(100% - 100px)); padding: 9px 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 2px 10px #24283d10; border-radius: 6px; font-size: 12px; pointer-events: none; }
 .container-drop-status.valid { border-color: var(--success); }
 .container-drop-status.invalid { border-color: var(--danger); }

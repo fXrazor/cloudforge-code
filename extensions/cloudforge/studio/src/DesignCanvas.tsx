@@ -33,7 +33,8 @@ import { elementEndpoint, endpointElementId, endpointPorts, needsConnectionOverl
 import { bendPatch, connectionPathBounds } from './connectionGeometry.ts';
 import { resizeBounds } from './resizeGeometry.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
-import { inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId, resourceById } from './resourceHierarchy.ts';
+import { alongOneAxis, shiftHeld } from './shiftKey.ts';
+import { closedExtent, containerAfterDrag, isIconContainer, inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId, resourceById } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { catalogRevision, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { infrastructureRelationships } from './infrastructureRelationships.ts';
@@ -133,6 +134,7 @@ const canvasShortcuts = [
 	['Bring forward / send backward', 'Ctrl / Cmd + ] / ['],
 	['Bring to front / send to back', 'Ctrl / Cmd + Shift + ] / ['],
 	['Select an area / clone', 'Shift / Alt + drag'],
+	['Move in a straight line / keep proportions', 'Shift while dragging / resizing'],
 	['Duplicate and repeat last move', 'Ctrl / Cmd + D'],
 	['Add a connected shape or note', 'Ctrl / Cmd + arrows'],
 	['Copy / paste style', 'Ctrl / Cmd + Alt + C / V'],
@@ -238,7 +240,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const [showConnections, setShowConnections] = useState(true);
 	const [showIdentityLinks,setShowIdentityLinks] = useState(true);
 	const [allDependencies, setAllDependencies] = useState(true);
-	const [dropFeedback, setDropFeedback] = useState<{target?:string;ok:boolean;reason:string}>();
+	const [dropFeedback, setDropFeedback] = useState<{target?:string;/** The container it would drop out of. */leaves?:string;ok:boolean;reason:string}>();
 	const [showLabels, setShowLabels] = useState(false);
 	const [creatingConnection, setCreatingConnection] = useState(false);
 	const [connectionSourceId, setConnectionSourceId] = useState('');
@@ -405,9 +407,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// does not rebuild 1,000 internal nodes on each drag step.
 	const flowNodes = useMemo(() => {
 		const source = nodes[0]?.data.mode === mode ? nodes : displayNodes;
-		const dropClass = dropFeedback?.target ? 'container-drop-' + (dropFeedback.ok ? 'valid' : 'invalid') : undefined;
+		const marked = dropFeedback?.target ?? dropFeedback?.leaves; const dropClass = marked ? 'container-drop-' + (dropFeedback!.ok && !dropFeedback!.leaves ? 'valid' : 'invalid') : undefined;
 		return source.map(node => {
-			const className = node.id === dropFeedback?.target ? dropClass : undefined;
+			const className = node.id === marked ? dropClass : undefined;
 			return node.className === className ? node : { ...node, className };
 		});
 	}, [nodes, displayNodes, mode, dropFeedback]);
@@ -425,16 +427,24 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}
 	const marqueeActive = useRef(false);
 	const marqueeOrigin = useRef<Position | undefined>(undefined);
+	/** Where everything was when a drag began, for Shift to keep it on a straight line. */
+	const dragFrom = useRef<Map<string, Position>>(undefined);
+	const straighten = (next: CanvasNode[], ids: string[]) => shiftHeld() && dragFrom.current && !mindStart.current ? alongOneAxis(next, ids, dragFrom.current) : next;
 	const onNodesChange: OnNodesChange<CanvasNode> = changes => {
 		let next = changes.applyTo(nodes);
 		if (marqueeActive.current) {
 			next = next.map(node => node.selected && isCanvasContainer(node) ? { ...node, selected: false } : node);
+		} else if (shiftHeld()) {
+			// React Flow would outline only the element that was pressed. Shift+click adds to the selection, which `pick` does.
+			const before = new Map(nodes.map(node => [node.id, !!node.selected]));
+			next = next.map(node => before.has(node.id) && !!node.selected !== before.get(node.id) ? { ...node, selected: before.get(node.id) } : node);
 		}
 		const positions = [...changes].filter(change => change.type === 'position' && change.position && change.dragging !== undefined);
 		if (positions.length && guides && !snap) {
 			const result = guidedNodes(next, positions.map(change => change.id)); next = result.nodes;
 			setGuideLines(positions.some(change => change.type === 'position' && change.dragging) ? result.lines : []);
 		}
+		if (positions.length) { next = straighten(next, positions.map(change => change.id)); }
 		setNodes(next);
 	};
 
@@ -715,7 +725,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}
 	function containerAt(point:Position, movingId?:string) {
 		const excluded=new Set(movingId?[movingId,...visualDescendants(architecture,movingId).map(item=>item.id)]:[]);
-		return architecture.resources.filter(item=>isResourceContainer(item)&&!excluded.has(item.id)).filter(item=>{const pos=resourcePosition(item.id);const size=resourceDimensions(architecture,item,mode);return point.x>=pos.x&&point.y>=pos.y&&point.x<=pos.x+size.width&&point.y<=pos.y+size.height;}).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)[0];
+		return architecture.resources.filter(item=>isResourceContainer(item)&&!excluded.has(item.id)).filter(item=>{const pos=resourcePosition(item.id);const size=isIconContainer(item,mode)?closedExtent(architecture,item):{x:0,y:0,...resourceDimensions(architecture,item,mode)};return point.x>=pos.x+size.x&&point.y>=pos.y+size.y&&point.x<=pos.x+size.x+size.width&&point.y<=pos.y+size.y+size.height;}).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)[0];
 	}
 	function placementAt(node:CanvasNode,client:{clientX:number;clientY:number}) {
 		if(node.type!=='resource'||!flow){return undefined;}
@@ -726,10 +736,14 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const rendered=new Map<string,HTMLElement>();bounds.current?.querySelectorAll<HTMLElement>('.react-flow__node[data-id]').forEach(element=>rendered.set(element.dataset.id!,element));
 		const target=architecture.resources.filter(item=>isResourceContainer(item)&&!excluded.has(item.id)).filter(item=>{
 			const rectangle=rendered.get(item.id)?.getBoundingClientRect();
-			return rectangle&&client.clientX>=rectangle.left&&client.clientX<=rectangle.right&&client.clientY>=rectangle.top&&client.clientY<=rectangle.bottom;
+			const near=isIconContainer(item,mode)?12:0;
+			return rectangle&&client.clientX>=rectangle.left-near&&client.clientX<=rectangle.right+near&&client.clientY>=rectangle.top-near&&client.clientY<=rectangle.bottom+near;
 		}).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)[0];
-		const placement=visualResourcePlacement(architecture,node.data.resource,target?.id);
-		return {...placement,target:target?.id,visualParentId:target?.id??null};
+		const resource=architecture.resources.find(item=>item.id===node.id)??node.data.resource;
+		const into=containerAfterDrag(architecture,resource,target?.id);const from=visualAncestors(architecture,resource)[0];
+		const placement=visualResourcePlacement(architecture,resource,into);const leaves=!into&&from?from.id:undefined;
+		const reason=!placement.ok?placement.reason:from&&into===from.id?'Stays in '+(from.label||from.name):leaves?'Leaves '+(from!.label||from!.name):placement.reason;
+		return {...placement,reason,target:into,leaves,visualParentId:into??null};
 	}
 	function commitDrag(moved: CanvasNode[], event?:{clientX:number;clientY:number;altKey?:boolean;ctrlKey?:boolean;metaKey?:boolean}) {
 		const altClone = altCloneDrag.current || !!event?.altKey;
@@ -738,6 +752,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const current = new Map((flow?.getNodes() ?? nodes).map(node => [node.id, node]));
 		moved.forEach(node => current.set(node.id, node));
 		if (guides && !snap) { guidedNodes([...current.values()], moved.map(node=>node.id)).nodes.forEach(node=>current.set(node.id,node)); }
+		const straight = shiftHeld() && !!dragFrom.current && !mindStart.current;
+		if (straight) { straighten([...current.values()], moved.map(node => node.id)).forEach(node => current.set(node.id, node)); }
+		dragFrom.current = undefined;
 		setGuideLines([]); mindStart.current = undefined; setMindDrag(undefined);
 		const positions = Object.fromEntries(moved.map(node => [node.id, absolutePosition(current.get(node.id)!, current)]));
 		setDropFeedback(undefined);
@@ -769,7 +786,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 				repeatStep.current = { ids: repeatStep.current.ids, dx: repeatStep.current.dx + Math.round((nextPos.x - original.positions[mode].x) * 10) / 10, dy: repeatStep.current.dy + Math.round((nextPos.y - original.positions[mode].y) * 10) / 10 };
 			}
 		}
-		const placement=moved.length===1&&event?placementAt(moved[0],event):undefined;
+		// On a straight line the element is not under the pointer, so its own middle decides where it lands.
+		const lead = moved.length === 1 ? current.get(moved[0].id) : undefined; const at = lead && straight ? absolutePosition(lead, current) : undefined;
+		const middle = at && flow?.flowToScreenPosition({ x: at.x + (lead!.measured?.width ?? 48) / 2, y: at.y + (lead!.measured?.height ?? 48) / 2 });
+		const placement=moved.length===1&&event?placementAt(moved[0],middle?{clientX:middle.x,clientY:middle.y}:event):undefined;
 		if(placement&&!placement.ok){setNodes(displayNodes);setDropFeedback(placement);return;}
 		if(placement){dispatch({type:'placeResource',id:moved[0].id,parentId:placement.parentId,visualParentId:placement.visualParentId,mode,positions});}
 		else{dispatch({ type: 'canvas', command: { kind: 'move', mode, positions } });}
@@ -908,6 +928,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 				setTimeout(() => surface?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY, button: 2 })), 0);
 			}}
 			onPointerDownCapture={event => {
+				// React Flow starts an area selection for any Shift press, also on an element. It skips what is marked `nokey`, so
+				// Shift can move and resize the element. Only for this press: a lasting mark also hides Shift from its key tracking.
+				const pressed = event.shiftKey && event.button === 0 ? (event.target as Element).closest?.('.react-flow__node, .react-flow__nodesselection') : undefined;
+				if (pressed) { pressed.classList.add('nokey'); queueMicrotask(() => pressed.classList.remove('nokey')); }
 				if (event.button === 2 && (event.target as Element).closest?.('.container-border-hit.is-filled')) { panByRightDrag(event); }
 				rightPress.current = event.button === 2 && (event.target as Element).classList?.contains('react-flow__pane') ? { x: event.clientX, y: event.clientY } : undefined;
 				// The canvas handles touch gestures directly and may suppress the click used for dismissal.
@@ -1073,7 +1097,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 					setSelectedConnectionId(''); setDependencyPick({ id: edge.id, left: Math.max(12, Math.min(event.clientX - area.left + 12, area.width - 372)), top: Math.max(12, Math.min(event.clientY - area.top + 12, area.height - 236)) });
 				}else{setDependencyPick(undefined); setSelectedConnectionId(edge.id); onSelect('');} }}
 				onNodeDoubleClick={(_, node) => { if (node.type === 'resource') { onOpenDetails(node.id); } }}
-				onNodeDragStart={(event, node, moved) => { autoFit.current = { at: 0 }; altCloneDrag.current = 'altKey' in event && !!event.altKey; onSelectionChange(expandGroups(architecture, (moved.length ? moved : [node]).map(item=>item.id)));
+				onNodeDragStart={(event, node, moved) => { autoFit.current = { at: 0 }; dragFrom.current = new Map(nodes.map(item => [item.id, item.position])); altCloneDrag.current = 'altKey' in event && !!event.altKey; onSelectionChange(expandGroups(architecture, (moved.length ? moved : [node]).map(item=>item.id)));
 					const index = new MindIndex(architecture.items); const own = new Set(moved.map(item => item.id));
 					mindStart.current = index.byId.has(node.id) && !altCloneDrag.current ? { id: node.id, from: { ...node.position }, below: new Map(index.descendants(node.id).filter(item => !own.has(item.id)).map(item => [item.id, item.positions[mode]])) } : undefined; }}
 				onNodeDrag={(event,node,moved)=>{
@@ -1085,9 +1109,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 						const drop = item && !event.ctrlKey && !event.metaKey ? mindDrop(architecture.items, node.id, { ...node.position, width: item.width, height: item.height }) : undefined;
 						setMindDrag(now => now?.id === node.id && now.drop?.to === drop?.to ? now : { id: node.id, drop });
 					}
-					if(!altCloneDrag.current&&moved.length<=1&&'clientX' in event){const next=placementAt(node,event);setDropFeedback(current=>current&&next&&current.target===next.target&&current.ok===next.ok&&current.reason===next.reason?current:next);}}}
+					if(!altCloneDrag.current&&moved.length<=1&&'clientX' in event){const next=placementAt(node,event);setDropFeedback(current=>current&&next&&current.target===next.target&&current.leaves===next.leaves&&current.ok===next.ok&&current.reason===next.reason?current:next);}}}
 				onNodeDragStop={(event, node, moved) => commitDrag(moved.length ? moved : [node], 'clientX' in event ? event : undefined)}
-				onSelectionDragStart={event => { altCloneDrag.current = 'altKey' in event && !!event.altKey; }}
+				onSelectionDragStart={event => { dragFrom.current = new Map(nodes.map(item => [item.id, item.position])); altCloneDrag.current = 'altKey' in event && !!event.altKey; }}
 				onSelectionDragStop={(event, moved) => commitDrag(moved,'clientX' in event?event:undefined)}
 				onMoveEnd={(_, next) => { viewports.current[mode] = next; setZoom(next.zoom); }}
 				onViewportChange={next => { setZoom(next.zoom); }}
@@ -1211,7 +1235,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 					</Dialog.Content>
 				</Dialog.Root>
 			</div>
-			{dropFeedback&&<div className={'container-drop-status '+(dropFeedback.ok?'valid':'invalid')} role="status">{dropFeedback.reason}</div>}
+			{dropFeedback&&<div className={'container-drop-status '+(dropFeedback.ok&&!dropFeedback.leaves?'valid':'invalid')} role="status">{dropFeedback.reason}</div>}
 			{presenting && <div className="present-bar" role="group" aria-label="Presentation"><button type="button" aria-label="Previous" title="Previous (←)" disabled={!slideAt} onClick={() => step(-1)}><ChevronLeft size={17}/></button><span aria-live="polite">{show.length ? `${slideAt + 1} / ${show.length}` : 'Whole canvas'}</span><button type="button" aria-label="Next" title="Next (→)" disabled={slideAt >= show.length - 1} onClick={() => step(1)}><ChevronRight size={17}/></button><button type="button" aria-label="Stop presenting" title="Stop (Esc)" onClick={onStopPresenting}><X size={16}/></button></div>}
 			<div className="canvas-navigation" role="group" aria-label="Zoom and navigation">
 				{frames.length > 0 && <details className="canvas-frames-nav">

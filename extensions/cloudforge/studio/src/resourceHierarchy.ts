@@ -197,11 +197,35 @@ export function resourceDimensions(architecture: Architecture, resource: Resourc
 	const seen = new Set(visited).add(resource.id); const position = resource.positions[mode];
 	let width = resource.containerSize?.width??440; let height = resource.containerSize?.height??300;
 	for (const child of visualChildren(architecture, resource.id)) {
-		const size = resourceDimensions(architecture,child,mode,seen);
-		width = Math.max(width,child.positions[mode].x-position.x+size.width+32);
-		height = Math.max(height,child.positions[mode].y-position.y+size.height+(mode==='visual'&&!isResourceContainer(child)?64:32));
+		const area = footprint(architecture,child,mode,seen);
+		width = Math.max(width,area.x-position.x+area.width+32);
+		height = Math.max(height,area.y-position.y+area.height+(mode==='visual'&&!isResourceContainer(child)?64:32));
 	}
 	return {width,height};
+}
+/** Everything a resource covers. A closed container covers its icon and what is in it, wherever that was moved to. */
+function footprint(architecture: Architecture, resource: Resource, mode: DesignMode, visited = new Set<string>()): { x: number; y: number; width: number; height: number } {
+	const at = resource.positions[mode];
+	if (!isIconContainer(resource, mode) || visited.has(resource.id)) { return { ...at, ...resourceDimensions(architecture, resource, mode, visited) }; }
+	const seen = new Set(visited).add(resource.id); let left = at.x; let top = at.y; let right = at.x + containerIconSize; let bottom = at.y + containerIconSize;
+	for (const child of visualChildren(architecture, resource.id)) {
+		const area = footprint(architecture, child, mode, seen);
+		left = Math.min(left, area.x); top = Math.min(top, area.y); right = Math.max(right, area.x + area.width); bottom = Math.max(bottom, area.y + area.height);
+	}
+	return { x: left, y: top, width: right - left, height: bottom - top };
+}
+/** The border of a closed container, measured from its icon: hidden until the container is selected or something is dragged in it. */
+export function closedExtent(architecture: Architecture, resource: Resource): { x: number; y: number; width: number; height: number } {
+	const area = footprint(architecture, resource, 'visual'); const at = resource.positions.visual; const pad = 24;
+	return { x: area.x - at.x - pad, y: area.y - at.y - pad, width: area.width + pad * 2, height: area.height + pad * 2 + 24 };
+}
+/**
+ * The container a dragged resource ends up in, from the one under the pointer. A closed container has no
+ * edge to cross, so its contents stay in it wherever they are put, unless they are dropped in another container.
+ */
+export function containerAfterDrag(architecture: Architecture, resource: Resource, under?: string): string | undefined {
+	const closed = visualAncestors(architecture, resource).find(item => isIconContainer(item));
+	return closed && (!under || visualAncestors(architecture, closed).some(item => item.id === under)) ? closed.id : under;
 }
 /** A container drawn as its icon and name only; the technical graph always shows the box. */
 export const isIconContainer = (resource: Resource, mode: DesignMode = 'visual') => mode === 'visual' && resource.containerStyle === 'icon' && isResourceContainer(resource);
@@ -216,10 +240,12 @@ export function fitResourceContainers(architecture: Architecture): Architecture 
 	const at = new Map(working.map((resource, index) => [resource.id, index]));
 	let changed = false;
 	for (const container of [...working].filter(isResourceContainer).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)) {
-		const children = visualChildren(current, container.id); if (!children.length) { continue; }
+		// A closed container is only its icon, so that stays put; its box is fitted when it is opened.
+		if (container.containerStyle === 'icon') { continue; }
+		const children = visualChildren(current, container.id).map(item => footprint(current, item, 'visual')); if (!children.length) { continue; }
 		const index = at.get(container.id)!; const original = working[index];
-		const x = Math.min(original.positions.visual.x,...children.map(item=>item.positions.visual.x-32));
-		const y = Math.min(original.positions.visual.y,...children.map(item=>item.positions.visual.y-68));
+		const x = Math.min(original.positions.visual.x,...children.map(item=>item.x-32));
+		const y = Math.min(original.positions.visual.y,...children.map(item=>item.y-68));
 		const shifted = {...original,positions:{visual:{x,y},technical:{x,y}}};
 		replaceIndexed(working, index, shifted);
 		// Design mode draws resources as icons (Technical mode is the Technical Graph, with its own layout),
@@ -230,12 +256,18 @@ export function fitResourceContainers(architecture: Architecture): Architecture 
 	}
 	return changed ? current : architecture;
 }
+/** A resource moved about inside its frame, or out of a frame that is closed, is still in it. */
+function staysInFrame(frame: Architecture['items'][number], resource: Resource, container?: string): boolean {
+	if (container || frame.kind !== 'frame') { return false; }
+	const at = resource.positions.visual; const half = resourceIconSize(resource) / 2; const from = frame.positions.visual;
+	return frame.containerStyle === 'icon' || at.x + half >= from.x && at.x + half <= from.x + frame.width && at.y + half >= from.y && at.y + half <= from.y + frame.height;
+}
 export function reparentResource(architecture: Architecture, id: string, parentId: string|undefined, visualContainerId?: string|null): Architecture {
 	const child = resourceById(architecture, id); if (!child || child.canvasLocked) { return architecture; }
 	const placement = resourcePlacement(architecture,child,parentId); if (!placement.ok) { return architecture; }
 	if (visualContainerId && !visualResourcePlacement(architecture, child, visualContainerId).ok) { return architecture; }
 	const visual = visualContainerId === placement.parentId ? undefined : visualContainerId;
 	if (child.parentId===placement.parentId && child.visualParentId===visual && !architecture.items.some(item=>item.members.includes(id))) { return architecture; }
-	const next = {...architecture,resources:architecture.resources.map(resource=>resource.id===id?{...resource,parentId:placement.parentId,visualParentId:visual}:resource),items:architecture.items.map(item=>({...item,members:item.members.filter(member=>member!==id)}))};
+	const next = {...architecture,resources:architecture.resources.map(resource=>resource.id===id?{...resource,parentId:placement.parentId,visualParentId:visual}:resource),items:architecture.items.map(item=>item.members.includes(id)&&!staysInFrame(item,child,visualContainerId??placement.parentId)?{...item,members:item.members.filter(member=>member!==id)}:item)};
 	return fitResourceContainers(next);
 }

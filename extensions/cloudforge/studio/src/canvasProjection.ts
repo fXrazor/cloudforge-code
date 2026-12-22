@@ -16,7 +16,7 @@ import type { CanvasNode, MindNodeView, ResourceNodeType } from './ResourceNode.
 import { filledFrame, sceneOrder } from './canvasOperations.ts';
 import { shapeTextColor } from './shapes.ts';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
-import { drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, resourceById, resourceDimensions, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
+import { closedExtent, drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, resourceById, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
 import { infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -119,7 +119,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			incomingCount: inputsOf.get(resource.id)?.size ?? 0, outgoingCount: dependentsOf.get(resource.id)?.size ?? 0,
 			boundName: fieldExpression(resource, { kind: 'name' }, architecture.variables, architecture),
 			boundRegion: fieldExpression(resource, { kind: 'region' }, architecture.variables, architecture),
-			settings, extent: isIconContainer(resource, mode) ? resourceDimensions(architecture, resource, mode) : undefined,
+			settings, extent: isIconContainer(resource, mode) ? closedExtent(architecture, resource) : undefined,
 			cost: inputs.costs?.get(resource.id),
 			comment: inputs.comments?.get(resource.id),
 			onComment: inputs.onComment,
@@ -163,7 +163,7 @@ function sameData(a: CanvasNode, b: CanvasNode): boolean {
 	if (a.type !== 'resource' || b.type !== 'resource') { return false; }
 	const x = a.data; const y = b.data;
 	return x.resource === y.resource && x.mode === y.mode && x.dispatch === y.dispatch && x.onConnections === y.onConnections && x.onReview === y.onReview && x.variables === y.variables
-		&& x.origin.x === y.origin.x && x.origin.y === y.origin.y && x.childCount === y.childCount && x.extent?.width === y.extent?.width && x.extent?.height === y.extent?.height && x.incomingCount === y.incomingCount && x.outgoingCount === y.outgoingCount
+		&& x.origin.x === y.origin.x && x.origin.y === y.origin.y && x.childCount === y.childCount && x.extent?.x === y.extent?.x && x.extent?.y === y.extent?.y && x.extent?.width === y.extent?.width && x.extent?.height === y.extent?.height && x.incomingCount === y.incomingCount && x.outgoingCount === y.outgoingCount
 		&& x.boundName === y.boundName && x.boundRegion === y.boundRegion && sameArray(x.dependencies, y.dependencies)
 		&& x.cost?.text === y.cost?.text && x.cost?.title === y.cost?.title
 		&& x.comment?.title === y.comment?.title && x.comment?.count === y.comment?.count && x.comment?.severity === y.comment?.severity && x.onComment === y.onComment

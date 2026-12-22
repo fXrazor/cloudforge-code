@@ -597,7 +597,8 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				changed = true; const next: T = { ...item, containerStyle: 'icon' }; if (!command.icon) { delete next.containerStyle; } return next;
 			};
 			const resources = architecture.resources.map(item => restyle(item, isResourceContainer(item))); const items = architecture.items.map(item => restyle(item, item.kind === 'frame'));
-			return changed ? { ...architecture, resources, items } : architecture;
+			// An opened box is drawn round everything that was moved while it was closed.
+			return changed ? fitResourceContainers({ ...architecture, resources, items }) : architecture;
 		}
 		case 'cutInk': {
 			const strokes = architecture.items.filter(item => item.kind === 'ink' && !item.canvasLocked && command.pieces[item.id]);

@@ -17,9 +17,10 @@ import { memo, useRef, useState, useSyncExternalStore, type CSSProperties, type 
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
 import { mindBorder, mindCorner, mindNodeSize } from './mindMap.ts';
 import { LockKeyhole, Minus, MessageSquare, TriangleAlert, Variable } from 'lucide-react';
-import { Handle, Position, NodeResizer, useViewport, type Node, type NodeProps } from '@xyflow/react';
+import { Handle, Position, useViewport, type Node, type NodeProps } from '@xyflow/react';
 import type { DesignMode, Resource, BoardItem, Action } from './model.ts';
 import type { Diagnostic } from './diagnostics.ts';
+import { ElementResizer } from './ElementResizer.tsx';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import type { Dispatch } from 'react';
 import { resourceDefinition } from './fixture.ts';
@@ -42,7 +43,7 @@ export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; disp
 	/** Technical mode only: the first settings, as shown (expression, value or 'Sensitive value'). */
 	settings: { name: string; text: string }[];
 	/** Set for a container shown as just its icon: the space it still keeps for its contents. */
-	extent?: { width: number; height: number };
+	extent?: { x: number; y: number; width: number; height: number };
 	/** FinOps list-price badge for the saved files, when the host sent an estimate. */
 	cost?: CostBadgeView;
 	/** AI Studio comments pinned to this resource, and what a click on the pin does. */
@@ -68,7 +69,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	if (data.extent) {
 		return <div className={'resource-icon-container' + (selected ? ' is-selected' : '')}>
 			{/* Shown while selected or dropped on, so it is clear what is inside. */}
-			<span className="icon-container-extent" style={data.extent} aria-hidden="true"/>
+			<span className="icon-container-extent" style={{ left: data.extent.x, top: data.extent.y, width: data.extent.width, height: data.extent.height }} aria-hidden="true"/>
 			<Ports label="Infrastructure"/>
 			<img src={'./assets/' + graphic.icon} alt="" draggable={false}/>
 			<span className="icon-container-name"><strong>{data.resource.label || data.resource.name}</strong><small>{metadata.label}</small>{styleSwitch(true)}</span>
@@ -79,7 +80,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 		const { containerFill, containerBorder } = data.resource;
 		return <div className={'resource-container '+data.mode+(selected?' is-selected':'')+(containerFill?' has-fill':'')} style={{ ...(containerFill ? { '--container-fill': containerFill } : {}), ...(containerBorder ? { borderColor: containerBorder } : {}) } as CSSProperties}>
 			<ContainerBorderHit filled={!!containerFill && !technical && !data.resource.canvasLocked} />
-			<NodeResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
+			<ElementResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
 			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
 			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
@@ -88,7 +89,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	}
 	return (
 		<div className={'resource-node ' + data.mode + (selected ? ' is-selected' : '')}>
-			<NodeResizer isVisible={!technical && selected && !data.resource.canvasLocked} keepAspectRatio minWidth={iconSizeLimits.min} minHeight={iconSizeLimits.min} maxWidth={iconSizeLimits.max} maxHeight={iconSizeLimits.max}
+			<ElementResizer isVisible={!technical && selected && !data.resource.canvasLocked} keepAspectRatio minWidth={iconSizeLimits.min} minHeight={iconSizeLimits.min} maxWidth={iconSizeLimits.max} maxHeight={iconSizeLimits.max}
 				onResizeEnd={(_, size) => data.dispatch({type:'resizeResource',id:data.resource.id,iconSize:Math.round(size.width),position:{x:size.x+data.origin.x,y:size.y+data.origin.y}})}/>
 			<Ports label="Design link"/>
 			<div className="resource-node-heading">
@@ -140,7 +141,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const mindStyle: CSSProperties | undefined = item.mind && { ...(live ? { width: live.width, height: live.height, left: data.mind?.side === 'left' ? item.width - live.width : data.mind?.side === 'down' ? (item.width - live.width) / 2 : 0, top: data.mind?.side === 'down' ? 0 : (item.height - live.height) / 2 } : {}),
 		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder, borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
 	return (<>
-		<NodeResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
+		<ElementResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
 		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.card ? ' is-card' : '') + (item.slide ? ' is-slide' : '') + (item.mind ? ' is-mind mind-' + (item.mind.shape ?? 'none') : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}), ...mindStyle }}>
