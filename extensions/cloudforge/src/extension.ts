@@ -2813,6 +2813,9 @@ export function activate(context: ExtensionContext): void {
 	const canvasReadyForBadges: { current?: () => void } = {};
 	// Quick sketches live in global storage, one file each; the one open when the canvas closed reopens.
 	const sketchStore = new SketchStore(context.globalStorageUri.fsPath);
+	// Reusable components are kept the same way: a named canvas part per file.
+	const componentStore = new SketchStore(context.globalStorageUri.fsPath, Date.now, 'components');
+	void componentStore.purgeDeleted();
 	void sketchStore.purgeDeleted().catch(() => undefined);
 	const OPEN_SKETCH_KEY = 'cloudforge.openSketchId';
 	const rememberOpenSketch = (sketchId: string | undefined) => context.globalState.update(OPEN_SKETCH_KEY, sketchId);
@@ -2824,6 +2827,7 @@ export function activate(context: ExtensionContext): void {
 			default: return l10n.t('CloudForge could not save this sketch on this computer.');
 		}
 	};
+	let canvasAsk: ((ask: import('./canvas/protocol').CanvasAsk) => Promise<import('./canvas/protocol').CanvasAnswer>) | undefined;
 	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		sketches: {
@@ -2872,6 +2876,23 @@ export function activate(context: ExtensionContext): void {
 			async close() {
 				await rememberOpenSketch(undefined);
 			},
+		},
+		components: {
+			async list() {
+				const records = await Promise.all((await componentStore.list()).map(summary => componentStore.load(summary.id)));
+				return records.flatMap(record => record ? [{ id: record.id, name: record.name, createdAt: record.createdAt, architecture: record.architecture }] : []);
+			},
+			async save(name, architecture) {
+				const result = await componentStore.save(undefined, architecture, name);
+				if (result.ok) { return { ok: true, id: result.sketch.id }; }
+				return {
+					ok: false, message: result.reason === 'full' ? l10n.t('The component library is full. Delete a component you no longer use.')
+						: result.reason === 'tooLarge' ? l10n.t('This selection is too large to keep as a component.')
+							: l10n.t('The component could not be saved.')
+				};
+			},
+			async rename(componentId, name) { await componentStore.rename(componentId, name); },
+			async delete(componentId) { await componentStore.delete(componentId); },
 		},
 		async onCreateProjectFromSetup(setup) {
 			const controller = projectControllerRef.current;
@@ -3352,6 +3373,8 @@ export function activate(context: ExtensionContext): void {
 				? { 'CloudForge Project Bundle': ['zip'] }
 				: format === 'svg'
 				? { 'SVG Diagram': ['svg'] }
+				: format === 'pptx'
+				? { [l10n.t('PowerPoint Presentation')]: ['pptx'] }
 				: format === 'png'
 					? { 'PNG Image': ['png'] }
 					: format === 'bicep'
@@ -3547,6 +3570,10 @@ export function activate(context: ExtensionContext): void {
 		onStudioRequest: message => studioRequest?.(message),
 		async onCanvasComment(action, id) {
 			await commands.executeCommand('cloudforge.aiStudio.canvasComment', action, id);
+		},
+		onCanvasAsk: ask => canvasAsk ? canvasAsk(ask) : Promise.resolve({ requestId: ask.requestId, problem: 'AI Studio is not available.' }),
+		async onCanvasModel() {
+			await commands.executeCommand('cloudforge.aiStudio.chooseCommentModel');
 		},
 	}, {
 		current: () => provider.getGraph(),
@@ -8681,6 +8708,7 @@ export function activate(context: ExtensionContext): void {
 	// Phase C: CloudForge AI Studio, the chat panel on CloudForge's own agent engine (Ctrl+Alt+I, chat icon).
 	context.subscriptions.push(activateAiStudio(context, {
 		bindStudio: handler => { studioRequest = handler; },
+		bindCanvasAsk: handler => { canvasAsk = handler; },
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,
 		getGraph: () => provider.getGraph(),

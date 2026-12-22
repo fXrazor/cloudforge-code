@@ -2,27 +2,36 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import type { ElementDoc } from './elementDocs.ts';
+import { editLanes, type LaneEdit } from './swimlanes.ts';
+import { connectionPath } from './connectionGeometry.ts';
+import { applyMindCommand, MindIndex, spreadMindStyle, type MindCommand, type MindNode } from './mindMap.ts';
+import type { VariableDefinition } from './variables.ts';
+import { slideBox } from './slideFrames.ts';
 import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
 import type { ShapeId } from './shapes.ts';
+import { normaliseTagLabel, noteTagLimits, sameTag, type NoteTag } from './noteTags.ts';
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, containedDescendants } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type EndpointPort } from './connectionEndpoints.ts';
-import { connectionAnchor } from './designConnections.ts';
+import { connectionAnchor, connectionEnds } from './designConnections.ts';
 import { projectResize, resizeAnchors, resizeLimits, type ResizeAnchor, type ResizeBox } from './resizeGeometry.ts';
 export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } from './resizeGeometry.ts';
 
 export type TextAppearance = Pick<BoardItem, 'fontSize' | 'bold' | 'italic' | 'underline' | 'textColor' | 'fontFamily' | 'textAlign' | 'verticalAlign' | 'fill' | 'opacity' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>;
 export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
 export type CanvasCommand =
-	| { kind: 'move'; mode: DesignMode; positions: Record<string, Position>; fit?: boolean }
+	| { kind: 'move'; mode: DesignMode; positions: Record<string, Position>; fit?: boolean; alone?: boolean }
 	| { kind: 'style'; ids: string[]; patch: Partial<TextAppearance> }
+	/** Put one tag on, or take it off, every selected sticky note (1 undo step). */
+	| { kind: 'tag'; ids: string[]; tag: NoteTag; on: boolean }
 	| { kind: 'lock'; ids: string[]; locked: boolean }
 	| { kind: 'delete'; ids: string[] }
 	| { kind: 'group'; ids: string[]; id: string }
 	| { kind: 'ungroup'; ids: string[] }
 	| { kind: 'arrange'; ids: string[]; direction: 'front' | 'forward' | 'backward' | 'back' }
-	| { kind: 'duplicate'; fragment: Architecture; idMap: Record<string, string>; offset: number; offsetY?: number }
+	| { kind: 'duplicate'; fragment: Architecture; idMap: Record<string, string>; offset: number; offsetY?: number; /** Rename only what clashes (a component placed on another design). */ keepNames?: boolean; /** Variables the copy needs that the design does not have yet. */ variables?: VariableDefinition[] }
 	/** Multi-object resize in one undo step, keeping the chosen corner fixed (top-left by default). */
 	| { kind: 'resize'; ids: string[]; mode: DesignMode; scale?: number; match?: 'width' | 'height' | 'size'; anchor?: ResizeAnchor }
 	/** Rotate drawings about their centres: `angle` sets an absolute angle, `by` turns each one. Resources stay upright. */
@@ -35,6 +44,20 @@ export type CanvasCommand =
 	| { kind: 'convertItem'; ids: string[]; targetKind: 'note' | 'shape' | 'text'; shape?: ShapeId }
 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
 	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: ConnectedCopyDirection; mode: DesignMode }
+	/** Turn frames into 16:9 presentation slides, growing them about their centre, or back into plain frames. */
+	| { kind: 'slide'; ids: string[]; on: boolean }
+	/** Show containers and frames as just their icon and name, or with their box; without `ids`, all of them. */
+	| { kind: 'containerStyle'; ids?: string[]; icon: boolean }
+	/** Precision eraser: each rubbed stroke becomes the pieces that are left of it (1 undo step). */
+	| { kind: 'cutInk'; pieces: Record<string, BoardItem[]> }
+	/** Add, remove, move, resize or rename a lane; what lies in the lanes moves with them. */
+	| { kind: 'lanes'; id: string; edit: LaneEdit }
+	/** Put a new shape in the middle of a line, which becomes two lines. */
+	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
+	/** Write, replace or (without `doc`) remove the page of one element, or retitle a drawing. */
+	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string }
+	/** Mind-map edits; the map lays itself out again afterwards. */
+	| { kind: 'mind'; edit: MindCommand }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
 	| { kind: 'addItems'; items: BoardItem[] };
 
@@ -159,10 +182,28 @@ export function sceneOrder(architecture: Architecture): string[] {
 	return [...frames,...containers,...new Set([...(architecture.layerOrder ?? []).filter(id => known.has(id)&&!containers.includes(id)), ...defaultOrder.filter(id=>!containers.includes(id))])];
 }
 
+/** What sits on a slide: elements with their middle on it, leaving out resources that travel with a container. */
+function onSlide(architecture: Architecture, frame: BoardItem, mode: DesignMode): string[] {
+	const at = frame.positions[mode];
+	const inside = (position: Position, width: number, height: number) => {
+		const x = position.x + width / 2 - at.x; const y = position.y + height / 2 - at.y;
+		return x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
+	};
+	return [
+		...architecture.items.filter(item => item.id !== frame.id && !item.slide && inside(item.positions[mode], item.width, item.height)),
+		...architecture.resources.filter(resource => {
+			if (visualAncestors(architecture, resource).length) { return false; }
+			const size = isResourceContainer(resource) ? resourceDimensions(architecture, resource, mode) : { width: resourceIconSize(resource), height: resourceIconSize(resource) };
+			return inside(resource.positions[mode], size.width, size.height);
+		}),
+	].map(element => element.id);
+}
+
 export function selectionFragment(architecture: Architecture, ids: string[], connectionIds: string[] = [], mode: DesignMode = 'visual'): Architecture {
 	const selected = new Set(expandGroups(architecture, ids));
-	for (const frame of architecture.items.filter(item => item.kind === 'frame' && selected.has(item.id))) { frame.members.forEach(id => selected.add(id)); }
+	for (const frame of architecture.items.filter(item => item.kind === 'frame' && selected.has(item.id))) { frame.members.forEach(id => selected.add(id)); if (frame.lanes) { onSlide(architecture, frame, mode).forEach(id => selected.add(id)); } }
 	for (const resource of architecture.resources.filter(item=>selected.has(item.id))) { visualDescendants(architecture,resource.id).forEach(item=>selected.add(item.id)); }
+	const mind = new MindIndex(architecture.items); for (const id of [...selected]) { mind.descendants(id).forEach(item => selected.add(item.id)); }
 	const connections = architecture.connections.flatMap(link => {
 		// Copy source-derived relationships only through copied field bindings, never as invented service evidence.
 		if (link.origin?.kind === 'service' || link.id.includes('->')) { return []; }
@@ -188,11 +229,18 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			// A moved frame owns the delta for its children, even if a child was also selected.
 			for (const frame of architecture.items.filter(item => item.kind === 'frame' && destinations.has(item.id))) {
 				const next = destinations.get(frame.id)!; const before = frame.positions[command.mode];
-				for (const id of frame.members) { const child = byId.get(id); if (child && !child.canvasLocked && !pinnedContainers.has(id)) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
+				if (command.alone) { continue; }
+				for (const id of frame.slide || frame.lanes ? new Set([...frame.members, ...onSlide(architecture, frame, command.mode)]) : frame.members) { const child = byId.get(id); if (child && !child.canvasLocked && !pinnedContainers.has(id)) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
 			}
 			for (const container of architecture.resources.filter(item=>destinations.has(item.id)&&isResourceContainer(item)).sort((a,b)=>visualAncestors(architecture,a).length-visualAncestors(architecture,b).length)) {
 				const next = destinations.get(container.id)!; const before = container.positions[command.mode];
 				for (const child of visualDescendants(architecture,container.id)) { if (!child.canvasLocked) { destinations.set(child.id,{x:child.positions[command.mode].x+next.x-before.x,y:child.positions[command.mode].y+next.y-before.y}); } }
+			}
+			// A mind-map node takes everything below it along.
+			const mind = new MindIndex(architecture.items);
+			for (const [id, next] of [...destinations]) {
+				const before = byId.get(id)!.positions[command.mode];
+				for (const node of mind.descendants(id)) { if (!destinations.has(node.id)) { destinations.set(node.id, { x: node.positions[command.mode].x + next.x - before.x, y: node.positions[command.mode].y + next.y - before.y }); } }
 			}
 			const changed = [...destinations].some(([id, position]) => { const before = byId.get(id)!.positions[command.mode]; return before.x !== position.x || before.y !== position.y; });
 			if (!changed) { return architecture; }
@@ -207,7 +255,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const patch = command.patch;
 			if (patch.fontSize !== undefined && (!Number.isFinite(patch.fontSize) || patch.fontSize < 10 || patch.fontSize > 128)
 				|| patch.opacity !== undefined && (!Number.isFinite(patch.opacity) || patch.opacity < 0.1 || patch.opacity > 1)
-				|| patch.strokeWidth !== undefined && (!Number.isFinite(patch.strokeWidth) || patch.strokeWidth < 1 || patch.strokeWidth > 8)
+				|| patch.strokeWidth !== undefined && (!Number.isFinite(patch.strokeWidth) || patch.strokeWidth < 1 || patch.strokeWidth > 24)
 				|| patch.fontFamily !== undefined && !['sans', 'serif', 'mono'].includes(patch.fontFamily)
 				|| patch.textAlign !== undefined && !['left', 'center', 'right'].includes(patch.textAlign)
 				|| patch.verticalAlign !== undefined && !['top', 'middle', 'bottom'].includes(patch.verticalAlign)
@@ -220,6 +268,21 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				changed = true;
 				const next = { ...item, ...patch };
 				if (Object.hasOwn(patch, 'fontSize') && patch.fontSize === undefined) { delete next.fontSize; }
+				return next;
+			});
+			return changed ? { ...architecture, items: [...spreadMindStyle(architecture.items, items, editable, patch)] } : architecture;
+		}
+		case 'tag': {
+			const label = normaliseTagLabel(command.tag.label);
+			if (!label || !/^#[0-9a-f]{6}$/i.test(command.tag.color)) { return architecture; }
+			let changed = false;
+			const items = architecture.items.map(item => {
+				if (!editable.has(item.id) || item.kind !== 'note') { return item; }
+				const tags = item.tags ?? [];
+				if (tags.some(tag => sameTag(tag.label, label)) === command.on || (command.on && tags.length >= noteTagLimits.perNote)) { return item; }
+				changed = true;
+				const next: BoardItem = { ...item, tags: command.on ? [...tags, { label, color: command.tag.color }] : tags.filter(tag => !sameTag(tag.label, label)) };
+				if (!next.tags!.length) { delete next.tags; }
 				return next;
 			});
 			return changed ? { ...architecture, items } : architecture;
@@ -247,6 +310,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (descendants.some(item=>item.canvasLocked)) { editable.delete(resource.id); }
 				else { descendants.forEach(item=>editable.add(item.id)); }
 			}
+			const mind = new MindIndex(architecture.items); for (const id of [...editable]) { mind.descendants(id).forEach(item => editable.add(item.id)); }
 			if (!editable.size) { return architecture; }
 			return { ...architecture, resources: architecture.resources.filter(item => !editable.has(item.id)).map(item => item.meta?.dependsOn?.some(id => editable.has(id)) ? { ...item, meta: withoutDependencies(item.meta, editable) } : item), items: architecture.items.filter(item => !editable.has(item.id)).map(item => ({ ...item, members: item.members.filter(id => !editable.has(id)) })), connections: architecture.connections.filter(link => !connectionElementIds(link).some(id => editable.has(id))), groups: (architecture.groups ?? []).map(group => ({ ...group, members: group.members.filter(id => !editable.has(id)) })).filter(group => group.members.length > 1), layerOrder: sceneOrder(architecture).filter(id => !editable.has(id)) };
 		}
@@ -318,9 +382,9 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const names = new Set(architecture.resources.map(resource => resource.name)); const terraformNames = new Set(architecture.resources.map(resource => resource.terraformName ?? resource.name));
 			const offset = (positions: Record<DesignMode, Position>) => Object.fromEntries(Object.entries(positions).map(([mode, position]) => [mode, { x: position.x + dx, y: position.y + dy }])) as Record<DesignMode, Position>;
 			const resources = structuredClone(fragment.resources).map(resource => {
-				let index = 1; let name = resource.name + '-copy'; while (names.has(name)) { name = resource.name + '-copy-' + ++index; } names.add(name);
+				let index = 1; let name = command.keepNames ? resource.name : resource.name + '-copy'; while (names.has(name)) { name = resource.name + (command.keepNames ? '-' : '-copy-') + ++index; } names.add(name);
 				const base = (resource.terraformName ?? resource.name).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[0-9-])/, '_');
-				let terraformName = base + '_copy'; index = 1; while (terraformNames.has(terraformName)) { terraformName = base + '_copy_' + ++index; } terraformNames.add(terraformName);
+				let terraformName = command.keepNames ? base : base + '_copy'; index = 1; while (terraformNames.has(terraformName)) { terraformName = base + (command.keepNames ? '_' : '_copy_') + ++index; } terraformNames.add(terraformName);
 				const cloneBlocks = (blocks: ResourceBlock[]): ResourceBlock[] => blocks.map(block => ({ ...block, id: idMap[resource.id] + ':' + block.id, blocks: cloneBlocks(block.blocks) }));
 				if (resource.terraformExtras) {
 					// Extra Terraform is already deep-cloned with the resource. Retarget its
@@ -340,17 +404,17 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				}
 				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
 			});
-			const items = structuredClone(fragment.items).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean) }));
+			const items = structuredClone(fragment.items).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean), ...(item.mind ? { mind: copiedMind(item.mind, idMap, !!command.keepNames) } : {}) }));
 			const groups = (fragment.groups ?? []).map(group => ({ ...group, id: idMap[group.id], members: group.members.map(id => idMap[id]).filter(Boolean) })).filter(group => group.id && group.members.length > 1);
 			const connections = fragment.connections.flatMap(link => {
 				const source = remapEndpoint(link.source, idMap, dx, dy); const target = remapEndpoint(link.target, idMap, dx, dy);
 				if (!source || !target) { return []; }
 				const sourceId = endpointElementId(source); const targetId = endpointElementId(target);
 				const waypoint = link.waypoint ? { x: link.waypoint.x + dx, y: link.waypoint.y + dy } : undefined;
-				return [{ ...link, id: idMap[link.id] ?? (sourceId && targetId ? sourceId + '-' + targetId : link.id + '-copy'), source, target, ...(waypoint ? { waypoint } : {}) }];
+				return [{ ...link, id: idMap[link.id] ?? (sourceId && targetId ? sourceId + '-' + targetId : link.id + '-copy'), source, target, ...(waypoint ? { waypoint } : {}), ...(link.points ? { points: link.points.map(point => ({ x: point.x + dx, y: point.y + dy })) } : {}) }];
 			});
 			if ((!source.length && !connections.length) || new Set(connections.map(link => link.id)).size !== connections.length || connections.some(link => architecture.connections.some(existing => existing.id === link.id))) { return architecture; }
-			return { ...architecture, resources: [...architecture.resources, ...resources], items: [...architecture.items, ...items], groups: [...(architecture.groups ?? []), ...groups], connections: [...architecture.connections, ...connections], layerOrder: [...sceneOrder(architecture), ...sceneOrder(fragment).map(id => idMap[id])] };
+			return { ...architecture, ...(command.variables?.length ? { variables: [...(architecture.variables ?? []), ...command.variables] } : {}), resources: [...architecture.resources, ...resources], items: [...architecture.items, ...items], groups: [...(architecture.groups ?? []), ...groups], connections: [...architecture.connections, ...connections], layerOrder: [...sceneOrder(architecture), ...sceneOrder(fragment).map(id => idMap[id])] };
 		}
 		case 'frameSelection': {
 			if (!command.id || byId.has(command.id)) { return architecture; }
@@ -406,9 +470,8 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const boxes = members.map(boxOf);
 			const minX = Math.min(...boxes.map(box => box.x)); const minY = Math.min(...boxes.map(box => box.y));
 			const maxX = Math.max(...boxes.map(box => box.x + box.width)); const maxY = Math.max(...boxes.map(box => box.y + box.height));
-			const pos = { x: Math.round(minX - 36), y: Math.round(minY - 40) };
-			const width = Math.max(200, Math.round(maxX - minX + 72));
-			const height = Math.max(140, Math.round(maxY - minY + 76));
+			const tight = { x: Math.round(minX - 36), y: Math.round(minY - 40), width: Math.max(200, Math.round(maxX - minX + 72)), height: Math.max(140, Math.round(maxY - minY + 76)) };
+			const { x, y, width, height } = frame.lanes ? { ...frame.positions[command.mode], width: frame.width, height: frame.height } : frame.slide ? slideBox(tight) : tight; const pos = { x, y };
 			const unchanged = frame.positions[command.mode].x === pos.x && frame.positions[command.mode].y === pos.y && frame.width === width && frame.height === height && frame.members.length === members.length && frame.members.every((id, index) => id === members[index]);
 			if (unchanged) { return architecture; }
 			const memberSet = new Set(members);
@@ -423,7 +486,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				const nextShape = command.targetKind === 'shape' ? (command.shape ?? item.shape ?? 'rectangle') : undefined;
 				if (item.kind === command.targetKind && item.shape === nextShape) { return item; }
 				changed = true;
-				const next: BoardItem = { ...item, kind: command.targetKind };
+				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card;
 				if (nextShape) { next.shape = nextShape; } else { delete next.shape; }
 				if (command.targetKind === 'note' && (!next.fill || next.fill === 'transparent')) { next.fill = '#fff0b5'; }
 				if (command.targetKind === 'text' && next.fill === '#fff0b5') { next.fill = 'transparent'; }
@@ -444,8 +507,79 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			};
 			const [fromPort, toPort] = ports[command.direction];
 			const spawned: BoardItem = { ...source, id: command.id, text: '', positions: { visual: pos, technical: pos }, members: [], canvasLocked: false };
+			delete spawned.tags;
 			const link = { id: command.connectionId, source: elementEndpoint(source.id, fromPort), target: elementEndpoint(command.id, toPort), routing: 'elbow' as const };
 			return { ...architecture, items: [...architecture.items, spawned], connections: [...architecture.connections, link], layerOrder: [...sceneOrder(architecture), command.id] };
+		}
+		case 'slide': {
+			let changed = false;
+			const items = architecture.items.map(item => {
+				if (item.kind !== 'frame' || !editable.has(item.id) || !!item.slide === command.on) { return item; }
+				changed = true;
+				if (!command.on) { const plain = { ...item }; delete plain.slide; return plain; }
+				const { x, y, width, height } = slideBox({ ...item.positions.visual, width: item.width, height: item.height });
+				return { ...item, slide: true as const, width, height, positions: { visual: { x, y }, technical: { x, y } } };
+			});
+			return changed ? { ...architecture, items } : architecture;
+		}
+		case 'containerStyle': {
+			const chosen = command.ids && new Set(command.ids); let changed = false;
+			const restyle = <T extends { id: string; containerStyle?: 'icon' }>(item: T, container: boolean): T => {
+				if (!container || (chosen && !chosen.has(item.id)) || (item.containerStyle === 'icon') === command.icon) { return item; }
+				changed = true; const next: T = { ...item, containerStyle: 'icon' }; if (!command.icon) { delete next.containerStyle; } return next;
+			};
+			const resources = architecture.resources.map(item => restyle(item, isResourceContainer(item))); const items = architecture.items.map(item => restyle(item, item.kind === 'frame'));
+			return changed ? { ...architecture, resources, items } : architecture;
+		}
+		case 'cutInk': {
+			const strokes = architecture.items.filter(item => item.kind === 'ink' && !item.canvasLocked && command.pieces[item.id]);
+			const added = strokes.flatMap(item => command.pieces[item.id].filter(piece => piece.id !== item.id));
+			if (!strokes.length || added.some(piece => byId.has(piece.id))) { return architecture; }
+			const gone = strokes.filter(item => !command.pieces[item.id].length).map(item => item.id);
+			const base = gone.length ? applyCanvasCommand(architecture, { kind: 'delete', ids: gone }) : architecture;
+			// The first piece keeps the stroke's id, so links, groups and frames still find it; the others join it.
+			const joined = (ids: string[]) => ids.flatMap(id => [id, ...(command.pieces[id] ?? []).filter(piece => piece.id !== id).map(piece => piece.id)]);
+			return { ...base,
+				items: base.items.flatMap(item => strokes.includes(item) ? command.pieces[item.id] : item.members.length ? [{ ...item, members: joined(item.members) }] : [item]),
+				groups: base.groups?.map(group => ({ ...group, members: joined(group.members) })),
+				layerOrder: base.layerOrder && joined(base.layerOrder) };
+		}
+		case 'lanes': {
+			const frame = architecture.items.find(item => item.id === command.id && item.lanes && !item.canvasLocked); const edit = frame && editLanes(frame, command.edit);
+			if (!frame || !edit) { return architecture; }
+			const at = frame.positions.visual; const moves = new Map(onSlide(architecture, frame, 'visual').flatMap(id => {
+				const element = byId.get(id)!; const size = 'width' in element ? { width: element.width, height: element.height } : isResourceContainer(element) ? resourceDimensions(architecture, element, 'visual') : { width: resourceIconSize(element), height: resourceIconSize(element) };
+				const { x, y } = element.positions.visual; const by = edit.shift({ x: x + size.width / 2 - at.x, y: y + size.height / 2 - at.y });
+				return (by.x || by.y) && !element.canvasLocked ? [[id, { x: x + by.x, y: y + by.y }] as const] : [];
+			}));
+			const next = { ...architecture, items: architecture.items.map(item => item === frame ? edit.item : item) };
+			return moves.size ? applyCanvasCommand(next, { kind: 'move', mode: 'visual', positions: Object.fromEntries(moves), fit: false }) : next;
+		}
+		case 'doc': {
+			const write = <T extends { id: string; doc?: ElementDoc }>(element: T): T => {
+				if (element.id !== command.id) { return element; }
+				if (command.title !== undefined) { return 'text' in element ? { ...element, text: command.title } : element; }
+				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc }; } else { delete next.doc; } return next;
+			};
+			return byId.has(command.id) ? { ...architecture, resources: architecture.resources.map(write), items: architecture.items.map(write) } : architecture;
+		}
+		case 'insertOnLine': {
+			const line = architecture.connections.find(item => item.id === command.connectionId); const ends = line && !line.origin && connectionEnds(architecture, line, 'visual');
+			if (!line || !ends || byId.has(command.item.id) || architecture.connections.some(item => item.id === command.newConnectionId)) { return architecture; }
+			const [, x, y] = connectionPath(line, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides); const dx = ends.target.x - ends.source.x; const dy = ends.target.y - ends.source.y; const across = Math.abs(dx) >= Math.abs(dy);
+			// Leave room for both lines when the ends are close together.
+			const room = Math.max(48, Math.max(Math.abs(dx), Math.abs(dy)) - 64); const scale = Math.min(1, room / (across ? command.item.width : command.item.height));
+			const width = Math.round(command.item.width * scale); const height = Math.round(command.item.height * scale); const position = { x: x - width / 2, y: y - height / 2 };
+			const [into, out] = across ? dx >= 0 ? ['input', 'output'] as const : ['output', 'input'] as const : dy >= 0 ? ['top', 'bottom'] as const : ['bottom', 'top'] as const;
+			const { waypoint: _waypoint, points: _points, ...plain } = line; const { label: _label, startArrow: _start, startHead: _head, ...rest } = plain;
+			return {
+				...architecture, items: [...architecture.items, { ...command.item, width, height, positions: { visual: position, technical: position } }],
+				connections: architecture.connections.flatMap(item => item === line ? [{ ...plain, target: elementEndpoint(command.item.id, into) }, { ...rest, id: command.newConnectionId, source: elementEndpoint(command.item.id, out) }] : [item]),
+			};
+		}
+		case 'mind': {
+			const items = applyMindCommand(architecture.items, command.edit);
+			return items === architecture.items ? architecture : { ...architecture, items: [...items] };
 		}
 		case 'addItems': {
 			if (!command.items.length || command.items.some(item => !item.id || byId.has(item.id)) || new Set(command.items.map(item => item.id)).size !== command.items.length) { return architecture; }
@@ -455,6 +589,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 }
 
 /** depends_on without the deleted resources; an emptied meta disappears. */
+/** A copied node hangs from the copy of its parent, or beside the original; in a placed component it starts a map of its own. */
+function copiedMind(mind: MindNode, idMap: Record<string, string>, placed: boolean): MindNode {
+	const parent = mind.parent && (idMap[mind.parent] ?? (placed ? undefined : mind.parent)); const { parent: _parent, ...rest } = mind;
+	return parent ? { ...rest, parent } : rest;
+}
+
 function withoutDependencies(meta: NonNullable<Resource['meta']>, deleted: ReadonlySet<string>): Resource['meta'] {
 	const dependsOn = meta.dependsOn?.filter(id => !deleted.has(id));
 	const next = { ...meta, ...(dependsOn?.length ? { dependsOn } : {}) };

@@ -12,6 +12,62 @@ Branch claude/project-thread-iwqh8c on fXrazor/vscode, from main 6aa4ebe3. PR #1
 - PR #101 touches the same files. A trial merge conflicts in HANDOFF.md, studio/package.json, DesignCanvas.tsx (imports), ResourceNode.tsx (imports), SelectionResizeHandle.tsx (one line) and styles.css (resize handles). Keep both sides' imports and tests, #101's `label` line and handle styles, and this branch's `translate` line and badge rule. Resolved that way, 734 Studio tests, the type check and the browser checks pass.
 - Next: Dale tests from the checklist, then merge #101 and #102. The installer is still on hold.
 
+## Pages written as blocks, and comments the AI acts on, 22 December 2026
+
+Claude, same branch and pull request (#101) as the two entries below, plus branch `claude/project-thread-4k12dp` in cloudforge-agent (pull request to `dev`). No installer built.
+
+Page editor (studio/src/pageEditor, markdownBlocks.ts, codeTokens.ts, pageLinks.ts):
+- The features follow AFFiNE's editor; the code is our own, on ProseMirror (exact versions in package.json). NOTICES.md says so.
+- `/` menu, `@` links to elements, formatting strip, block handle, tables with sort, align and colours, a table shown as a board, callouts, foldable headings, code colours, paste from spreadsheets.
+- A page is still plain Markdown. markdownBlocks.ts is the only reader and writer. Colours and board settings sit in an HTML comment above the table.
+- Not included: images, equations, footnotes, calendar view, typed columns, merged cells.
+
+Comments that the linked model answers:
+- canvasAbilities.ts is the map of every canvas edit (39), as a graph with inputs and examples. canvasEdits.ts carries them out. canvasEdits.test.ts runs every example, and fails to compile when a new canvas command or action has no ability and no reason to be left out.
+- After changing the map, run `pnpm abilities <cloudforge-agent>/packages/cloudforge-context/src/canvas-abilities.json`.
+- CommentPanel.tsx asks through `canvasAsk`; aiStudio.ts `askOnCanvas` keeps the comment and calls the linked Claude, Codex or bridge model. canvasAsk.ts writes the question: names, types, lines, setting names and the page of that element, never setting values.
+- A model only proposes. The Studio checks the edits against the design, sends mistakes back once, lists the changes, and applies them as one undo step when the person presses Apply. Names are never guessed. Secrets, expressions, and values from variables or containers are refused.
+- Drawings are commented under `canvas:<id>`; resources under their Terraform address, as before.
+- newResource.ts now holds what App.tsx did when a catalogue resource is added.
+
+Checks on Linux: 752 Studio tests, 541 extension tests, 14 context tests, both type checks. The whole comment flow was driven in a browser against the real host code with a stand-in for the model. Not tested: a real Claude or Codex answer, the Windows desktop, the cloudforge-plugin tests (their packages are not installed here).
+
+Pull request #102 (plus handles) conflicts with this one in six small places. Its author left `/mnt/project-files/plus-handles/resolve-with-101.py` for whoever merges second.
+
+## Floating canvas, documentation on every element, templates and prompt bar, 22 December 2026
+
+Claude, same branch and pull request (#101) as the entry below. Studio and extension only. No installer built: Dale has it on hold. Plan and component breakdown: https://claude.ai/artifact/2ySrTD8YJQKDEYNQ3NzvTh
+
+New in extensions/cloudforge/studio/src:
+- Shell: the Architecture view floats its header, dock, drawers and prompt bar over the canvas (`is-floating` in App.tsx, last block of styles.css). Other views keep the full-width header. Present mode steps through the frames.
+- Documentation: `doc { kind, body }` on resources and drawings (elementDocs.ts, DocPanel.tsx, DocCard.tsx, Markdown.tsx). 20,000 characters per page, 1 MB in total, checked in src/canvas/protocol.ts. Saved with the canvas, never written to Terraform. DocumentView.tsx is worked out from frames and containers and is not stored.
+- Drawers: LibraryPacks.tsx, PatternLibrary.tsx, designPatterns.ts (four patterns) and mind maps (mindMap.ts, MindBranches.tsx).
+- Prompt bar: CommandBar.tsx and canvasCommand.ts read words, Mermaid, Terraform and CloudFormation without AI. The result is a diagram, not deployable resources. "Ask Studio AI" hands the text to the assistant.
+- Swimlanes (swimlanes.ts), Mermaid (mermaid.ts), line jumps (lineJumps.ts), own SVG shapes (ownShapes.ts, 500,000 characters per design), and inserting a shape on a line.
+- Each container has its own box or icon button. The environment label is gone from the header.
+
+Fixed: lines collapsed to a point when something was added while zoomed out, because the handles were `display: none`. They are now `visibility: hidden`; keep it that way.
+
+Checks on Linux: Studio type check, 728 Studio tests and 539 extension tests pass. Browser preview driven in light and dark. SVG and PowerPoint exports opened in Chromium and LibreOffice. Not tested: the Windows desktop, real PowerPoint, the Studio AI handover, the full extension type check.
+
+Not built: presence avatars, follow mode and Share (they need a hosted service), comments placed by people, Cisco and data-flow packs, coloured branches from a real resource, and turning pasted Terraform into editable resources.
+
+## Miro-style editing, slides, PowerPoint and components, 22 December 2026
+
+Claude, branch claude/project-thread-4k12dp, pull request open against main. Studio and extension only; no service, agent or installer change. No installer built.
+
+New in extensions/cloudforge/studio/src:
+- Notes: noteTags.ts, NoteTags.tsx (tags and duplicate on the edit bar). Corner handles sit on the outline with a larger grab zone.
+- Lines: lineTools.ts, LineCapture.tsx, arrowHeads.ts, connectionGeometry.ts (several bends in `points`, nine line ends). Lines without a colour are black on light and light on dark.
+- Pen: ink.ts (curve fitting), smartDrawing.ts, penSettings.ts, PenOptions.tsx. Shapes: shapes.ts (about 85), ShapeMenu.tsx, ShapeLibrary.tsx, shapeLook.ts.
+- Containers and frames as an icon only: `containerStyle: 'icon'`, per element and for all in the View panel. Boxes are the default.
+- Slides: `slide: true` on a frame, slideFrames.ts (order, 16:9), powerPoint.ts (hand-written OOXML, no dependency), powerPointFile.ts (icons to PNG in the browser). Export format `pptx` added to the canvas protocol and the save dialog.
+- Components: components.ts, ComponentLibrary.tsx. Stored by SketchStore in globalStorage/components, one file each. Secret values, source locations and links outside the selection are left out.
+
+Fixed: the host's sanitizeViewState dropped every Studio drawing, so notes, lines, groups and layers were lost when a project architecture was closed and reopened. They now travel whole in the view state as `board` (studio/src/boardState.ts, sanitizeBoard in src/canvas/protocol.ts, 1 MB cap).
+
+Checks on Linux: Studio type check, 692 Studio tests and 539 extension tests pass. The browser preview was driven in light and dark. PowerPoint files were opened with LibreOffice and python-pptx only. Not tested: the Windows desktop, real PowerPoint. The extension type check could not run in full here because @types/node is not installed; run it on Windows.
+
 ## Guided Studio, PR #100 and backend #44 merged; installer on hold, 22 December 2026
 
 Dale asked to finish Codex's worktree, merge, build and install, then said "don't build yet" (10:25). No installer was packaged and nothing was installed. The installed app is still 8eb3e3f530d.

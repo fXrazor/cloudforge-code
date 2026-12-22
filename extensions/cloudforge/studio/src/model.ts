@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { isArrowHead, type ArrowHeadId } from './arrowHeads.ts';
 import { followContainerField } from './containerFollow.ts';
 import { variableError, variableUses, type VariableDefinition } from './variables.ts';
 import { canConnect, canConnectEndpoints } from './designConnections.ts';
@@ -11,6 +12,10 @@ import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvas
 import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
+import { settleMindMaps, type MindNode } from './mindMap.ts';
+import type { ElementDoc } from './elementDocs.ts';
+import type { Swimlanes } from './swimlanes.ts';
+import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
 import { describeEdit } from './stepLabels.ts';
@@ -39,6 +44,10 @@ export interface Resource {
 	visualParentId?: string | null;
 	/** A sized resource can act as a visual container even without Terraform inheritance rules. */
 	containerSize?: { width: number; height: number };
+	/** `'icon'` draws a container as its icon and name only: no box, contents and nesting unchanged. */
+	containerStyle?: 'icon';
+	/** Its page of documentation. Never Terraform. */
+	doc?: ElementDoc;
 	inheritanceOverrides?: string[];
 	canvasLocked?: boolean;
 	iconSize?: number;
@@ -139,11 +148,18 @@ export interface DesignConnection {
 	routing?: 'straight' | 'elbow' | 'curve';
 	/** Optional draggable bend/route point in world coordinates. Never Terraform. */
 	waypoint?: Position;
+	/** Two or more bends, in order from the start; replaces `waypoint` while set. */
+	points?: Position[];
 	stroke?: string;
 	width?: number;
 	pattern?: 'solid' | 'dashed' | 'dotted';
 	startArrow?: boolean;
 	endArrow?: boolean;
+	/** Which head an end has while its arrow is on; absent = a filled arrow. */
+	startHead?: ArrowHeadId;
+	endHead?: ArrowHeadId;
+	/** Hop over the lines it crosses; straight and elbow lines only. */
+	jumps?: boolean;
 }
 
 export interface BoardItem {
@@ -166,6 +182,8 @@ export interface BoardItem {
 	rotation?: number;
 	/** Freehand stroke for `ink` drawings, in a 0–100 viewBox stretched to the element. */
 	path?: string;
+	/** Coloured labels on a sticky note; kept, but not shown, while the note is switched to another type. */
+	tags?: NoteTag[];
 	strokeColor?: string;
 	strokeWidth?: number;
 	strokeStyle?: 'solid' | 'dashed' | 'dotted';
@@ -177,6 +195,18 @@ export interface BoardItem {
 	width: number;
 	height: number;
 	members: string[];
+	/** Its page of documentation. */
+	doc?: ElementDoc;
+	/** Shapes only: a documentation card, which shows its page. */
+	card?: true;
+	/** Frames only: split into titled lanes. */
+	lanes?: Swimlanes;
+	/** Text drawings only: a node of a mind map. */
+	mind?: MindNode;
+	/** Frames only: a 16:9 presentation slide, exported to PowerPoint in reading order. */
+	slide?: true;
+	/** Frames only: show the title without the outline and background. */
+	containerStyle?: 'icon';
 }
 
 export interface History {
@@ -213,6 +243,12 @@ function alignSteps(steps: History['steps'], past: number, future: number): { pa
 	};
 }
 
+/** A container added while every other one is shown as an icon joins them, so turning boxes off stays off. */
+function withoutBox(architecture: Architecture, added: Resource): Resource {
+	const containers = isResourceContainer(added) ? architecture.resources.filter(isResourceContainer) : [];
+	return containers.length && containers.every(item => item.containerStyle === 'icon') ? { ...added, containerStyle: 'icon' } : added;
+}
+
 export type Edit =
 	| { type: 'placeResource'; id: string; parentId?: string; visualParentId?: string | null; mode: DesignMode; positions?: Record<string,Position> }
 	| { type: 'resizeContainer'; id: string; position: Position; width: number; height: number }
@@ -224,9 +260,11 @@ export type Edit =
 	| { type: 'bindResourceRef'; id: string; target: FieldTarget; refs?: ResourceRefEntry[] }
 	| { type: 'updateConnection'; id: string; patch: Partial<Omit<DesignConnection, 'id' | 'source' | 'target'>> }
 	| { type: 'reverseConnection'; id: string }
+	/** Move a line whose ends are both on the bare canvas. */
+	| { type: 'moveConnection'; id: string; dx: number; dy: number }
 	| { type: 'styleDependency'; key: string; patch: DependencyStyle | null }
 	| { type: 'deleteConnection'; id: string }
-	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint }
+	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width' | 'points' | 'waypoint'> }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
 	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
@@ -266,7 +304,8 @@ export function createHistory(architecture: ArchitectureInput): History {
 	return { past: [], present: normaliseArchitectureConnections(architecture), future: [] };
 }
 
-function editArchitecture(architecture: Architecture, action: Edit): Architecture {
+/** One edit, without history. */
+export function editArchitecture(architecture: Architecture, action: Edit): Architecture {
 	const next = editArchitectureOnce(architecture, action);
 	// Switching a resource's resource group / network / VPC to another container on the canvas moves it there.
 	return next !== architecture && (action.type === 'bindResourceRef' || action.type === 'update') ? followContainerField(next, action.id) : next;
@@ -377,7 +416,14 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 		case 'reverseConnection': {
 			const connection = architecture.connections.find(item => item.id === action.id);
 			if (!connection || connection.origin || connection.id.includes('->') || !canConnectEndpoints(architecture, connection.target, connection.source, connection.id)) { return architecture; }
-			return { ...architecture, connections: architecture.connections.map(item => item.id === action.id ? { ...item, source: item.target, target: item.source } : item) };
+			return { ...architecture, connections: architecture.connections.map(item => item.id === action.id ? { ...item, source: item.target, target: item.source, ...(item.points ? { points: [...item.points].reverse() } : {}) } : item) };
+		}
+		case 'moveConnection': {
+			const link = architecture.connections.find(item => item.id === action.id);
+			if (link?.source.kind !== 'point' || link.target.kind !== 'point' || !Number.isFinite(action.dx) || !Number.isFinite(action.dy) || (!action.dx && !action.dy)) { return architecture; }
+			const shift = (point: Position) => ({ x: Math.round((point.x + action.dx) * 10) / 10, y: Math.round((point.y + action.dy) * 10) / 10 });
+			const moved: DesignConnection = { ...link, source: { kind: 'point', position: shift(link.source.position) }, target: { kind: 'point', position: shift(link.target.position) }, ...(link.waypoint ? { waypoint: shift(link.waypoint) } : {}), ...(link.points ? { points: link.points.map(shift) } : {}) };
+			return { ...architecture, connections: architecture.connections.map(item => item.id === link.id ? moved : item) };
 		}
 		case 'updateConnection': {
 			const connection = architecture.connections.find(connection => connection.id === action.id);
@@ -402,6 +448,8 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				|| patch.labelFontSize !== undefined && (!Number.isFinite(patch.labelFontSize) || patch.labelFontSize < 10 || patch.labelFontSize > 32)
 				|| patch.labelColor !== undefined && !/^#[0-9a-f]{6}$/i.test(patch.labelColor)
 				|| patch.labelPosition !== undefined && !['above', 'center', 'below'].includes(patch.labelPosition)
+				|| [patch.startHead, patch.endHead].some(head => head !== undefined && !isArrowHead(head))
+				|| patch.points !== undefined && (!Array.isArray(patch.points) || patch.points.length > 60 || patch.points.some(point => !Number.isFinite(point?.x) || !Number.isFinite(point?.y)))
 				|| patch.label !== undefined && patch.label.length > 200) { return architecture; }
 			const sameWaypoint = (!nextWaypoint && !connection.waypoint) || (!!nextWaypoint && !!connection.waypoint && nextWaypoint.x === connection.waypoint.x && nextWaypoint.y === connection.waypoint.y);
 			if (sameWaypoint && Object.entries(patch).filter(([key]) => key !== 'waypoint').every(([key, value]) => connection[key as keyof DesignConnection] === value)) { return architecture; }
@@ -414,6 +462,8 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 						if (nextWaypoint) { updated.waypoint = nextWaypoint; }
 						else { delete updated.waypoint; }
 					}
+					for (const key of ['points', 'startHead', 'endHead', 'stroke'] as const) { if (updated[key] === undefined) { delete updated[key]; } }
+					if (!updated.jumps) { delete updated.jumps; }
 					return updated;
 				}),
 			};
@@ -441,7 +491,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 			return architecture.connections.some(connection => connection.id === action.id && !connection.origin && !connection.id.includes('->')) ? { ...architecture, connections: architecture.connections.filter(connection => connection.id !== action.id) } : architecture;
 		case 'connectEndpoints': {
 			if (!action.id || action.id.includes('->') || architecture.connections.some(link => link.id === action.id) || !canConnectEndpoints(architecture, action.source, action.target)) { return architecture; }
-			return { ...architecture, connections: [...architecture.connections, { id: action.id, source: action.source, target: action.target }] };
+			return { ...architecture, connections: [...architecture.connections, { id: action.id, source: action.source, target: action.target, ...action.style }] };
 		}
 		case 'reconnectConnection': {
 			const link = architecture.connections.find(item => item.id === action.id);
@@ -542,7 +592,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				...(variables.length ? { variables } : {}), ...(groups.length ? { groups } : {}), ...(layerOrder ? { layerOrder } : {}) });
 		}
   case 'add':
-			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, action.resource] });
+			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, withoutBox(architecture, action.resource)] });
 		case 'delete':
 			return applyCanvasCommand(architecture, { kind: 'delete', ids: [action.id] });
 		case 'addItem':
@@ -563,7 +613,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 		case 'resizeItem':
 			if (architecture.items.find(item => item.id === action.id)?.canvasLocked) { return architecture; }
 			if (![action.width, action.height, action.position.x, action.position.y].every(Number.isFinite) || action.width <= 0 || action.height <= 0) { return architecture; }
-			return editArchitecture(editArchitecture(architecture, { type: 'moveItem', id: action.id, mode: action.mode, position: action.position }), { type: 'updateItem', id: action.id, patch: { width: action.width, height: action.height } });
+			return editArchitecture(applyCanvasCommand(architecture, { kind: 'move', mode: action.mode, positions: { [action.id]: action.position }, alone: true }), { type: 'updateItem', id: action.id, patch: { width: action.width, height: action.height } });
 		case 'deleteItem':
 			return applyCanvasCommand(architecture, { kind: 'delete', ids: [action.id] });
 		case 'moveItem': {
@@ -628,7 +678,7 @@ export function historyReducer(history: History, action: Action): History {
 			steps: { past: [...steps.past, steps.future[0]], future: steps.future.slice(1) },
 		} : history;
 	}
-	const next = followResourceChanges(history.present, editArchitecture(history.present, action));
+	const next = settleMindMaps(history.present, followResourceChanges(history.present, editArchitecture(history.present, action)));
 	if (next === history.present) {
 		return history;
 	}

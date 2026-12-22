@@ -31,7 +31,7 @@ export interface IconLibraryIndex {
 /** Asset path (relative to `./assets/`) of a library icon. */
 export function libraryIconPath(slug: string): string { return 'icon-library/thesvg/' + slug + '.svg'; }
 
-const libraryPathPattern = /^icon-library\/thesvg\/[a-z0-9][a-z0-9-]*\.svg$/;
+const libraryPathPattern = /^(?:icon-library\/thesvg\/[a-z0-9][a-z0-9-]*|catalog-icons\/(?:aws|azure|gcp)\/[A-Za-z0-9][\w-]*)\.svg$/;
 /** True for a path inside the bundled library; anything else is refused (paths are persisted and rendered as `<img src>`). */
 export function isLibraryIconPath(path: unknown): path is string { return typeof path === 'string' && libraryPathPattern.test(path); }
 

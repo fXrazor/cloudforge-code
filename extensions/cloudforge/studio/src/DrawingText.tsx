@@ -2,16 +2,16 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Dispatch } from 'react';
 import type { Action, BoardItem } from './model.ts';
-import { shapeTextColor } from './shapes.ts';
-import { DRAWING_MIN_FONT, drawingTargetFontSize, drawingTextBox, fitDrawingFontSize, shapeTextInsets } from './drawingTextFit.ts';
+import { isOpenShape, shapeDefinition, shapeTextColor } from './shapes.ts';
+import { DRAWING_MIN_FONT, DRAWING_PLACEHOLDER, captionsBelow, drawingTargetFontSize, drawingTextBox, fitDrawingFontSize, mindTextLines, shapeTextInsets } from './drawingTextFit.ts';
 
 export function drawingTextStyle(item: BoardItem, fittedFontSize?: number): CSSProperties {
-	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: item.fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : item.fontFamily === 'serif' ? 'Georgia, serif' : 'inherit', color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' ? 'var(--text)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: item.textAlign ?? (item.kind === 'shape' || item.kind === 'icon' ? 'center' : 'left') };
+	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: item.fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : item.fontFamily === 'serif' ? 'Georgia, serif' : 'inherit', color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? 'var(--text)' : item.kind === 'shape' && !item.fill && 'solid' in shapeDefinition(item.shape) ? 'var(--canvas)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: item.textAlign ?? (item.kind === 'shape' || item.kind === 'icon' ? 'center' : 'left') };
 }
 
-export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem; dispatch: Dispatch<Action>; editToken?: number }) {
+export function DrawingText({ item, dispatch, editToken = 0, after, onDraft, onAdd, keepEmpty }: { /** What has been typed so far; undefined when typing ends. */ onDraft?: (text: string | undefined) => void; /** Mind maps: Enter and Tab finish this node and start the next one. */ onAdd?: (as: 'child' | 'sibling') => void; /** Left empty, the text stays. */ keepEmpty?: boolean; item: BoardItem; dispatch: Dispatch<Action>; editToken?: number; /** Sits beside the text, as a frame's box switch does. */ after?: ReactNode }) {
 	const [editing, setEditing] = useState(false); const [draft, setDraft] = useState(''); const done = useRef(false);
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const container = useRef<HTMLDivElement>(null);
@@ -73,7 +73,7 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 		probe.style.overflowWrap = prevWrap;
 		probe.style.maxHeight = prevMaxHeight;
 		setFittedFont(best);
-	}, [autoFits, activeText, targetFont, estimatedFont, item.fontFamily, item.bold, item.italic, item.width, item.height, editing, boxTick]);
+	}, [autoFits, activeText, targetFont, estimatedFont, item.fontFamily, item.bold, item.italic, item.width, item.height, box.insetBottom, editing, boxTick]);
 
 	const start = () => { if (item.canvasLocked) { return; } done.current = false; setDraft(item.text); setEditing(true); };
 	useEffect(() => { if (editToken) { start(); } }, [editToken]);
@@ -92,20 +92,22 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 		frame = requestAnimationFrame(focus);
 		return () => cancelAnimationFrame(frame);
 	}, [editing]);
+	useEffect(() => { onDraft?.(editing ? draft : undefined); }, [editing, draft]);
 	const finish = (cancel = false, restoreFocus = false) => {
 		if (done.current) { return; } done.current = true;
 		const node = editor.current?.closest<HTMLElement>('.react-flow__node');
 		const surface = editor.current?.closest<HTMLElement>('main.canvas');
 		// Like Miro, a text box left empty is removed; notes and shapes stay as they are.
-		if (!cancel && item.kind === 'text' && !draft.trim() && !item.text.trim()) { dispatch({ type: 'deleteItem', id: item.id }); setEditing(false); if (restoreFocus) { requestAnimationFrame(() => surface?.focus({ preventScroll: true })); } return; }
+		if (!cancel && item.kind === 'text' && !keepEmpty && !draft.trim() && !item.text.trim()) { dispatch({ type: 'deleteItem', id: item.id }); setEditing(false); if (restoreFocus) { requestAnimationFrame(() => surface?.focus({ preventScroll: true })); } return; }
 		if (!cancel && draft !== item.text) { dispatch({ type: 'updateItem', id: item.id, patch: { text: draft } }); }
 		setEditing(false); if (restoreFocus) { requestAnimationFrame(() => { node?.focus({ preventScroll: true }); if (document.activeElement !== node) { surface?.focus({ preventScroll: true }); } }); }
 	};
 	const vertical = item.verticalAlign ?? (item.kind === 'shape' ? 'middle' : 'top');
-	const displayText = activeText || 'Double-click to add text';
+	// A mind-map node is exactly as wide as its lines, so the browser must not break them again.
+	const displayText = item.mind ? mindTextLines(item).join('\n') : activeText || DRAWING_PLACEHOLDER;
 	const shapeInsetStyle: CSSProperties | undefined = item.kind === 'shape'
 		? (() => { const [t, r, b, l] = shapeTextInsets(item.shape); return { inset: `${t * 100}% ${r * 100}% ${b * 100}% ${l * 100}%` }; })()
-		: undefined;
+		: item.kind === 'note' && item.tags?.length ? { bottom: box.insetBottom } : undefined;
 	return <div ref={container} className={'drawing-content' + (item.kind === 'frame' ? ' frame-label' : '')} style={{ ...drawingTextStyle(item, autoFits ? fittedFont : targetFont), ...shapeInsetStyle, ...(item.fill === 'transparent' && !item.textColor ? { color: 'var(--text)' } : {}), justifyContent: vertical === 'top' ? 'flex-start' : vertical === 'bottom' ? 'flex-end' : 'center' }} onDoubleClick={event => { event.stopPropagation(); start(); }}>
 		{autoFits && <span ref={measure} className={'drawing-text-measure' + (editing ? ' is-editing' : '')} aria-hidden="true">{displayText}</span>}
 		{editing ? <textarea ref={editor} className="drawing-inline-editor nodrag nopan" aria-label="Edit drawing text" aria-keyshortcuts="Escape Control+Enter" autoFocus value={draft} placeholder={item.kind === 'note' ? 'Type something' : 'Add text'} rows={1}
@@ -113,8 +115,14 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 			onChange={event => setDraft(event.target.value)} onBlur={() => finish()}
 			onKeyDown={event => {
 				event.stopPropagation();
+				if (onAdd && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) {
+					event.preventDefault(); const next = draft.trim() && !(event.key === 'Tab' && event.shiftKey); finish(false, !next);
+					if (next) { onAdd(event.key === 'Tab' ? 'child' : 'sibling'); }
+					return;
+				}
 				// Miro: Enter starts a new line; Escape or Ctrl/Cmd+Enter keeps the text and leaves editing.
 				if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) { event.preventDefault(); finish(false, true); }
 			}}/> : <span className={item.text ? undefined : 'drawing-placeholder'}>{displayText}</span>}
+		{after}
 	</div>;
 }

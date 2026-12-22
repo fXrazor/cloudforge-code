@@ -69,9 +69,12 @@ import {
 	type SaveAllApplyResult,
 	type SaveAllFile,
 	type SaveAllPreviewResult,
+	type CanvasComponent,
 	type ExportFormat,
 	type CanvasCostBadges,
 	type CanvasComments,
+	type CanvasAnswer,
+	type CanvasAsk,
 	type CanvasCommentAction,
 	type ExtensionToWebviewMessage,
 	type WebviewToExtensionMessage
@@ -88,6 +91,9 @@ export interface CanvasPanelHost {
 	/** A comment pin on the canvas was used (AI Studio shows, resolves or asks about it). */
 	onStudioRequest?(message: import('./studioAi.ts').StudioRequest): void;
 	onCanvasComment?(action: CanvasCommentAction, id: string): Promise<void> | void;
+	/** A comment on the canvas, perhaps with a question for the model. */
+	onCanvasAsk?(ask: CanvasAsk): Promise<CanvasAnswer>;
+	onCanvasModel?(): Promise<void> | void;
 	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
 	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
 	/** The canvas step list changed (for the Timeline's session view). */
@@ -258,6 +264,8 @@ export interface CanvasPanelHost {
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
 	/** Quick sketches kept on this computer (see sketches/sketchStore.ts). */
 	sketches?: CanvasSketchHost;
+	/** Reusable components, shared by every project on this computer. */
+	components?: CanvasComponentHost;
 	/** The New project setup page pressed Create. */
 	onCreateProjectFromSetup?(setup: CanvasProjectSetup): Promise<{ readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }>;
 	/** `fromArchitecture` is true when the tab shows a saved architecture, not an unsaved drawing. */
@@ -277,6 +285,13 @@ export interface CanvasPanelHost {
 }
 
 /** What the start canvas can do with quick sketches. Every call names a sketch only by its id. */
+export interface CanvasComponentHost {
+	list(): Promise<readonly CanvasComponent[]>;
+	save(name: string, architecture: Readonly<Record<string, unknown>>): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly message: string }>;
+	rename(componentId: string, name: string): Promise<void>;
+	delete(componentId: string): Promise<void>;
+}
+
 export interface CanvasSketchHost {
 	list(): Promise<{ readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }>;
 	save(sketchId: string | undefined, architecture: Readonly<Record<string, unknown>>, options?: { readonly name?: string; readonly close?: boolean }): Promise<{ readonly ok: true; readonly sketch: CanvasSketchSummary } | { readonly ok: false; readonly message: string }>;
@@ -722,6 +737,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 			this.post({ type: 'startIntent', intent });
 		} else {
 			this.pendingStartIntent = intent;
+		}
+	}
+
+	private async postComponents(saved?: { readonly ok: true; readonly id: string } | { readonly ok: false; readonly message: string }): Promise<void> {
+		const components = await this.host.components?.list() ?? [];
+		if (this.panel && this.ready) {
+			this.post({ type: 'componentList', components, ...(saved ? saved.ok ? { saved: saved.id } : { message: saved.message } : {}) });
 		}
 	}
 
@@ -1910,6 +1932,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'requestComponents':
+				await this.postComponents();
+				return;
+			case 'componentSave': {
+				const saved = await this.host.components?.save(message.name, message.architecture);
+				await this.postComponents(saved ?? { ok: false, message: l10n.t('Components are not available in this window.') });
+				return;
+			}
+			case 'componentRename':
+				await this.host.components?.rename(message.componentId, message.name);
+				await this.postComponents();
+				return;
+			case 'componentDelete':
+				await this.host.components?.delete(message.componentId);
+				await this.postComponents();
+				return;
 			case 'sketchOpen': {
 				const opened = this.graph ? undefined : await this.host.sketches?.open(message.sketchId);
 				if (opened && this.panel && this.ready && !this.graph) {
@@ -1980,6 +2018,15 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'canvasComment':
 				await this.host.onCanvasComment?.(message.action, message.id);
 				return;
+			case 'canvasModel':
+				await this.host.onCanvasModel?.();
+				return;
+			case 'canvasAsk': {
+				const { type: _type, ...ask } = message;
+				// A model can take minutes, so the canvas keeps handling other messages meanwhile.
+				void (this.host.onCanvasAsk?.(ask) ?? Promise.resolve({ requestId: ask.requestId, problem: 'AI Studio is not available.' })).then(answer => this.post({ type: 'canvasAnswer', ...answer }));
+				return;
+			}
 			case 'templateLayout': {
 				const request = this.layoutRequests.get(message.requestId);
 				if (request) {

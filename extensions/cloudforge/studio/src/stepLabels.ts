@@ -55,18 +55,26 @@ export function describeEdit(action: Edit, before: Architecture): string {
 			switch (command.kind) {
 				case 'move': return many(before, Object.keys(command.positions), 'Moved');
 				case 'style': return many(before, command.ids, 'Styled');
+				case 'tag': return many(before, command.ids, command.on ? 'Tagged' : 'Removed a tag from');
+				case 'lanes': return { add: 'Added a lane', remove: 'Removed a lane', move: 'Moved a lane', title: 'Renamed a lane', size: 'Resized a lane' }[command.edit.op];
+				case 'doc': return command.title !== undefined ? 'Renamed a page' : command.doc ? 'Wrote documentation' : 'Removed documentation';
+				case 'insertOnLine': return 'Put a shape on a connector';
+				case 'mind': return { add: 'Added a mind-map node', reparent: 'Moved a mind-map branch', detach: 'Split a mind map', collapse: 'Folded a mind-map branch', map: 'Changed a mind map', tidy: 'Tidied a mind map', shape: 'Changed mind-map nodes', outline: 'Added mind-map branches' }[command.edit.op];
 				case 'lock': return many(before, command.ids, command.locked ? 'Locked' : 'Unlocked');
 				case 'delete': return many(before, command.ids, 'Deleted');
 				case 'group': return many(before, command.ids, 'Grouped');
 				case 'ungroup': return many(before, command.ids, 'Ungrouped');
 				case 'arrange': return many(before, command.ids, command.direction === 'front' || command.direction === 'forward' ? 'Brought forward' : 'Sent back');
-				case 'duplicate': return `Duplicated ${command.fragment.resources.length + command.fragment.items.length} items`;
+				case 'duplicate': return command.keepNames ? 'Added a component' : `Duplicated ${command.fragment.resources.length + command.fragment.items.length} items`;
 				case 'resize': return many(before, command.ids, 'Resized');
 				case 'rotate': return many(before, command.ids, 'Rotated');
 				case 'frameSelection': return `Framed ${command.ids.length} items`;
 				case 'fitFrame': return `Fitted ${nameOf(before, command.id)}`;
 				case 'convertItem': return many(before, command.ids, 'Changed type of');
 				case 'spawnConnected': return 'Added a connected item';
+				case 'slide': return command.on ? 'Made a presentation slide' : 'Turned a slide into a frame';
+				case 'containerStyle': return command.icon ? 'Showed containers as icons' : 'Showed container boxes';
+				case 'cutInk': return 'Erased part of a drawing';
 				case 'addItems': return `Added ${command.items.length} items`;
 			}
 		}

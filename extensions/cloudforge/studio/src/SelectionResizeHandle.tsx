@@ -6,7 +6,7 @@ import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } fro
 import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
 import { LayoutGrid, Plus } from 'lucide-react';
 import { detectSpacingLayout, dragScale, selectionUnitBoxes, type Bounds, type SelectionUnitBox, type SpacingHandle } from './selectionGeometry.ts';
-import { resizeAnchors, type ResizeAnchor } from './canvasOperations.ts';
+import { resizeAnchors, type ConnectedCopyDirection, type ResizeAnchor } from './canvasOperations.ts';
 import { projectResize, type ResizeBox } from './resizeGeometry.ts';
 import type { Architecture, DesignMode, Position } from './model.ts';
 
@@ -129,7 +129,7 @@ export function SelectionResizeHandle({
 	return <ViewportPortal>
 		{shown && shown.width > 0 && shown.height > 0 && <div className="selection-resize nodrag nopan" aria-hidden="true" style={{ translate: `${shown.x}px ${shown.y}px`, width: shown.width, height: shown.height, borderWidth: 1 / zoom }} data-active={scale !== undefined || undefined}>
 			{scale !== undefined && <span className="selection-resize-label" style={{ fontSize: 11 / zoom, padding: `${2 / zoom}px ${6 / zoom}px`, top: -22 / zoom, borderRadius: 4 / zoom }}>{Math.round(scale * 100)}%</span>}
-			{resizeAnchors.map(corner => <div key={corner} className="selection-resize-handle" data-corner={corner} title={'Drag ' + corner + ' corner to resize the selection'} style={{ width: size, height: size, [corner.endsWith('right') ? 'right' : 'left']: -size / 2, [corner.startsWith('bottom') ? 'bottom' : 'top']: -size / 2, borderWidth: 1.5 / zoom, borderRadius: 3 / zoom }}
+			{resizeAnchors.map(corner => <div key={corner} className="selection-resize-handle" data-corner={corner} title={'Drag ' + corner + ' corner to resize the selection'} style={{ width: size, height: size, [corner.endsWith('right') ? 'right' : 'left']: -size / 2, [corner.startsWith('bottom') ? 'bottom' : 'top']: -size / 2, borderWidth: 2 / zoom }}
 				onPointerDown={event => down(event, corner)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = undefined; setScale(undefined); }} onLostPointerCapture={() => { drag.current = undefined; setScale(undefined); }}/>) }
 		</div>}
 		{unitBoundsBox && scale === undefined && !activeGap && <button type="button" className="selection-tidy-button nodrag nopan" aria-label="Tidy up selection" title="Tidy up spacing and alignment"
@@ -173,7 +173,7 @@ const quickCopyDirs = [
  * Miro-style floating "+" quick-add connected copy dots around a single selected upright drawing.
  * Clicking a dot spawns a matching drawing in that direction linked by a directional arrow (1 undo step).
  */
-export function ConnectedCopyHandles({ id, onSpawn }: { id: string; onSpawn: (direction: 'right' | 'left' | 'up' | 'down') => void }) {
+export function ConnectedCopyHandles({ id, onSpawn, only }: { id: string; /** The sides to offer, and what each one adds; all four when absent. */ only?: Partial<Record<ConnectedCopyDirection, string>>; onSpawn: (direction: 'right' | 'left' | 'up' | 'down') => void }) {
 	const { zoom } = useViewport();
 	const nodes = useInternalNodes([id]);
 	const node = nodes[0];
@@ -186,10 +186,12 @@ export function ConnectedCopyHandles({ id, onSpawn }: { id: string; onSpawn: (di
 	return <ViewportPortal>
 		{quickCopyDirs.map(item => {
 			const dir = ('dirKey' in item ? item.dirKey : item.dir) as 'right' | 'left' | 'down' | 'up';
+			if (only && !only[dir]) { return null; }
+			const label = only?.[dir] ?? item.label;
 			const cx = x + w * item.ox + item.dx / zoom;
 			const cy = y + h * item.oy + item.dy / zoom;
 			return <button key={dir} type="button" className="connected-copy-handle nodrag nopan" data-dir={dir}
-				aria-label={item.label} title={item.label}
+				aria-label={label} title={label}
 				style={{ translate: `${cx - size / 2}px ${cy - size / 2}px`, width: size, height: size, borderWidth: 1.5 / zoom }}
 				onPointerDown={event => event.stopPropagation()}
 				onClick={event => { event.stopPropagation(); onSpawn(dir); }}>

@@ -74,8 +74,8 @@ export function ElementAppearance({ item, ids, dispatch, extrasOnly = false }: {
 	}
 	if (item.kind === 'ink') {
 		return <div className="element-appearance-grid">
-			<label>Pen colour<input aria-label="Pen colour" type="color" value={item.strokeColor ?? inkDefaults.strokeColor} onChange={event=>style({strokeColor:event.target.value})}/></label>
-			<label>Pen weight<select aria-label="Pen weight" value={item.strokeWidth ?? inkDefaults.strokeWidth} onChange={event=>style({strokeWidth:Number(event.target.value)})}>{[1,2,3,4,6,8].map(width=><option key={width}>{width}</option>)}</select></label>
+			<label>Pen colour<input aria-label="Pen colour" type="color" value={item.strokeColor ?? '#1d2233'} onChange={event=>style({strokeColor:event.target.value})}/></label>
+			<label>Pen weight<select aria-label="Pen weight" value={item.strokeWidth ?? inkDefaults.strokeWidth} onChange={event=>style({strokeWidth:Number(event.target.value)})}>{[1,2,3,4,6,8,12,16,24].map(width=><option key={width}>{width}</option>)}</select></label>
 			<label>Line style<select aria-label="Pen line style" value={item.strokeStyle??'solid'} onChange={event=>style({strokeStyle:event.target.value as BoardItem['strokeStyle']})}><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
 			{rotation}{dimensions}{resizeHelp}
 		<label>Opacity<select aria-label="Element opacity" value={item.opacity??1} onChange={event=>style({opacity:Number(event.target.value)})}>{[1,.75,.5,.25].map(value=><option key={value} value={value}>{value*100}%</option>)}</select></label>

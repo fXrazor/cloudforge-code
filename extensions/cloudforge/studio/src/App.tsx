@@ -1,7 +1,6 @@
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
 import { knownArmType, type AzureExistingResourceInfo, type AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
-import { quickStartSettings } from './quickStartDefaults.ts';
 import { IdentityReviewDialog } from './IdentityReviewDialog.tsx';
 import { patternResources, type IdentityPattern } from './identityPatterns.ts';
 import { directoryLookup } from './identityCatalogue.ts';
@@ -11,15 +10,15 @@ import { identityReview } from './identityReview.ts';
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { canvasUndoFromKey } from './canvasUndoKey.ts';
-import { normaliseInkStyle } from './ink.ts';
+import { readPenSettings, rememberPenSettings, type PenSettings } from './penSettings.ts';
 import { endpointElementId, remapEndpoint } from './connectionEndpoints.ts';
 import { VariablePanel } from './VariablePanel.tsx';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { exportableArchitecture } from './variables.ts';
-import type { ShapeId } from './shapes.ts';
+import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
+import { storedShapeLook } from './shapeLook.ts';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
-import { additionalBlocks, requiredBlockInstances } from './formDefinition.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
 import type { ReactFlowInstance, Viewport } from '@xyflow/react';
 import {
@@ -49,6 +48,7 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
 import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
+import { catalogueResource } from './newResource.ts';
 import { loadCatalogue, paletteEntries, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
@@ -101,8 +101,28 @@ import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAc
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
+import { ComponentLibrary } from './ComponentLibrary.tsx';
+import { clearSpot, componentBounds, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
+import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
+import { CommandBar } from './CommandBar.tsx';
+import { OpenComments, OpenDoc } from './DocCard.tsx';
+import { CommentPanel, type CanvasAnswered, type CanvasAsking } from './CommentPanel.tsx';
+import { commentTarget } from './canvasAsk.ts';
+import type { EditResult } from './canvasEdits.ts';
+import { DocPanel } from './DocPanel.tsx';
+import { DocumentView } from './DocumentView.tsx';
+import { findElement, pageElements } from './pageLinks.ts';
+import { OpenElement } from './Markdown.tsx';
+import { PatternLibrary } from './PatternLibrary.tsx';
+import { patternDrawing } from './designPatterns.ts';
+import { docCard, docKinds, type DocKind } from './elementDocs.ts';
+import { mindMapItems, mindTemplates } from './mindMap.ts';
+import { quickAddDefaultProvider } from './quickAdd.ts';
+import { isOwnShape, ownShape, ownShapesLimit } from './ownShapes.ts';
+import { diagramFromMermaid, isMermaid } from './mermaid.ts';
+import { newSwimlanes } from './swimlanes.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
 
 // Loaded on first use so they stay out of the code the Studio parses when it opens.
@@ -139,7 +159,8 @@ export function Studio() {
 	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
 	// Graph presentation (lens, layout, pins, expansion) is never part of architecture history.
 	const [graphPresentation, presentGraph] = useReducer(graphPresentationReducer, defaultGraphPresentation);
-	const [ink, setInk] = useState(() => normaliseInkStyle({}));
+	const [pen, setPenSettings] = useState(readPenSettings);
+	const changePen = useCallback((next: PenSettings) => { setPenSettings(next); rememberPenSettings(next); }, []);
 	const graphEdit = useCallback((action: Action) => { if (graphEditAllowed(action)) { dispatch(action); } }, []);
 	const [mode, setMode] = useState<DesignMode>('visual');
 	const modeRef = useRef(mode); modeRef.current = mode;
@@ -159,7 +180,11 @@ export function Studio() {
 	/** Line to show in the Code tab when a field's Edit in Terraform is chosen. */
 	const [codeReveal, setCodeReveal] = useState<RevealCode>();
  const [shapesOpen, setShapesOpen] = useState(false);
- function openShapes() { setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
+	const [componentsOpen, setComponentsOpen] = useState(false);
+	const [components, setComponents] = useState<readonly Component[]>(() => hostBridge.isHosted ? [] : readLocalComponents());
+	const [namingComponent, setNamingComponent] = useState<string>();
+  const shapesOnly = useRef(false);
+ function openShapes() { setComponentsOpen(false); setPatternsOpen(false); if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [libraryWidth, setLibraryWidth] = useState(346);
 	const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_MIN_WIDTH);
@@ -177,8 +202,10 @@ export function Studio() {
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
+	const [assistantStart, setAssistantStart] = useState('');
+	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [patternsOpen, setPatternsOpen] = useState(false); const [presenting, setPresenting] = useState(false);
 	const closeAssistant = () => {
-		setAssistantOpen(false);
+		setAssistantOpen(false); setAssistantStart('');
 		document.querySelector<HTMLButtonElement>('.sa-trigger')?.focus();
 	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
@@ -249,8 +276,14 @@ export function Studio() {
 	const [azureVmSizesByLocation, setAzureVmSizesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmSizesPayload | null }>>({});
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [guided, setGuided] = useState<Preview | null>(null);
-	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null);
-	const openCanvasComment = useCallback((id: string) => { hostBridge.post({ type: 'canvasComment', action: 'open', id }); }, [hostBridge]);
+	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null); const canvasCommentsRef = useRef(canvasComments); canvasCommentsRef.current = canvasComments;
+	const [commentId, setCommentId] = useState(''); const [asking, setAsking] = useState<CanvasAsking>(); const [answered, setAnswered] = useState<CanvasAnswered>(); const askingRef = useRef(asking); askingRef.current = asking; const askCount = useRef(0);
+	const openComments = useCallback((id: string) => { setDocId(''); setCommentId(id); }, []);
+	/** A pin opens the comments of its element here; a comment on something that is gone opens in AI Studio. */
+	const openCanvasComment = useCallback((id: string) => {
+		const target = canvasCommentsRef.current?.items.find(item => item.id === id)?.target; const design = architectureRef.current; const element = target && [...design.resources, ...design.items].find(item => commentTarget(design, item.id) === target);
+		if (element) { openComments(element.id); } else { hostBridge.post({ type: 'canvasComment', action: 'open', id }); }
+	}, [hostBridge, openComments]);
 	const [azureVmPricesByLocation, setAzureVmPricesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmPricesPayload | null }>>({});
 	const [costByAddress, setCostByAddress] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [azureAksVersionsByLocation, setAzureAksVersionsByLocation] = useState<Record<string, { loading: boolean; data: HostAzureAksVersionsPayload | null }>>({});
@@ -902,6 +935,11 @@ export function Studio() {
 						setStartContext(incoming.start);
 					}
 					break;
+				case 'componentList':
+					setComponents(incoming.components.map(parseComponent).filter((item): item is Component => !!item));
+					if (incoming.saved) { setNamingComponent(incoming.saved); }
+					if (incoming.message) { setMessage(incoming.message); }
+					break;
 				case 'sketchList':
 					setSketchLists({ recent: incoming.sketches, deleted: incoming.deleted });
 					break;
@@ -1167,6 +1205,9 @@ export function Studio() {
 					break;
 				case 'canvasComments':
 					setCanvasComments(incoming.data && Array.isArray(incoming.data.items) ? incoming.data : null);
+					break;
+				case 'canvasAnswer':
+					if (askingRef.current?.requestId === incoming.requestId) { setAnswered({ ...askingRef.current, id: incoming.id, problem: incoming.problem }); setAsking(undefined); }
 					break;
 				case 'azureVmPrices':
 					setAzureVmPricesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
@@ -2389,12 +2430,26 @@ export function Studio() {
 		}
 	}, [hostBridge, openSave]);
 
-	const exportHostArtifact = useCallback((format: 'svg' | 'png', prepared?: string, suffix = '') => {
+	const exportHostArtifact = useCallback((format: 'svg' | 'png' | 'pptx', prepared?: string, suffix = '') => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
 		void (async () => {
 			try {
+				if (format === 'pptx') {
+					const { powerPointFile } = await import('./powerPointFile.ts');
+					const content = toBase64(await powerPointFile(architecture));
+					// The extension host refuses anything larger, without a message of its own.
+					if (content.length > 8 * 1024 * 1024) { throw new Error('This design has too many different icons for one PowerPoint file. Split it across fewer slides and export again.'); }
+					hostBridge.post({
+						type: 'exportArtifact',
+						format: 'pptx',
+						suggestedFileName: sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.pptx'),
+						content,
+						encoding: 'base64',
+					});
+					return;
+				}
 				const svg = prepared ?? await presentationSvg(architecture);
 				if (format === 'svg') {
 					hostBridge.post({
@@ -2560,12 +2615,9 @@ export function Studio() {
   const id = crypto.randomUUID();
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
-  const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]).concat(Object.entries(entry.blockKind === 'data' ? {} : quickStartSettings(entry.type))).concat(Object.entries(initialSettings ?? {})));
-  const directory = entry.type.startsWith('azuread_');
-  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, ...(entry.blockKind==='data'?{blockKind:'data' as const}:{}), name:initialName?.trim() || (entry.type.replace(/^(azurerm|azuread|aws|google)_/,'')+'_'+id.slice(0,4)), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:directory || /^(aws_iam_|google_service_account|google_project_iam_|azurerm_role_)/.test(entry.type) ? '' : availableRegion(placementRegionFor(architecture, provider, parentId), cloudRegions[provider === 'gcp' ? 'google' : provider]), settings, blocks:[], ...(initialResourceRefs ? { resourceRefs: initialResourceRefs } : {}), ...(initialFieldBindings ? { fieldBindings: initialFieldBindings } : {}), positions:{visual:placed,technical:placed} };
-  resource.blocks=requiredBlockInstances(additionalBlocks(resource,liveSchemasRef.current));
-  if(directory) parentId=undefined;
-  const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
+  const resource = catalogueResource(architecture, { id, entry, provider, position: placed, parentId, name: initialName, settings: initialSettings, resourceRefs: initialResourceRefs, fieldBindings: initialFieldBindings, hosted: !!hostSnapshot, regions: cloudRegions[provider === 'gcp' ? 'google' : provider], schemas: liveSchemasRef.current });
+  if ('problem' in resource) { setMessage(resource.problem); return; }
+  dispatch({ type: 'add', resource });
   afterAdd?.onAdded(id);
   if (afterAdd?.keepSelection) { return; }
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
@@ -2667,18 +2719,105 @@ export function Studio() {
 		setMessage('Opened ' + attribute + ' in JSON Crack. Save the JSON file to bring edits back.');
 	} : undefined;
 
-	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string) => {
+	/** Opens the components panel, asking the host for the list each time as another window may have changed it. */
+	const openComponents = useCallback(() => {
+		if (hostBridge.isHosted) { hostBridge.post({ type: 'requestComponents' }); }
+		setShapesOpen(false); setPatternsOpen(false); setDetailTab('form'); setOverview(true); setLibraryOpen(true); setComponentsOpen(true);
+	}, [hostBridge]);
+	const changeLocalComponents = useCallback((change: (list: readonly Component[]) => readonly Component[]) => setComponents(previous => {
+		const next = change(previous);
+		if (!writeLocalComponents(next)) { setMessage('This browser has no room to keep the component.'); }
+		return next;
+	}), []);
+	const saveComponent = useCallback((ids: string[]) => {
+		const part = makeComponent(architectureRef.current, ids);
+		if (!part) { setMessage('Select something to save as a component.'); return; }
+		const name = componentName(part);
+		openComponents();
+		if (hostBridge.isHosted) { hostBridge.post({ type: 'componentSave', name, architecture: part }); } else {
+			const id = crypto.randomUUID();
+			changeLocalComponents(list => [...list, { id, name, createdAt: Date.now(), architecture: part }]); setNamingComponent(id);
+		}
+		setMessage('Saved as a component. Secret values and links to anything outside the selection are left out.');
+	}, [hostBridge, openComponents, changeLocalComponents]);
+	const insertComponent = (id: string, position?: Position) => {
+		const component = components.find(item => item.id === id);
+		if (!component || modeRef.current !== 'visual') { if (component) { setMessage('Switch to Architecture to add a component.'); } return; }
+		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect();
+		const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
+		const at = position ?? (middle && clearSpot(component.architecture, architectureRef.current, middle));
+		if (!at) { return; }
+		const { ids, command } = placeComponent(component.architecture, architectureRef.current, at, () => crypto.randomUUID());
+		dispatch({ type: 'canvas', command }); setSelectedIds(ids);
+		if (!position && at !== middle) { const { width, height } = componentBounds(component.architecture); const wide = Math.max(width * 1.8, 900); const tall = Math.max(height * 1.8, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 300 }); }
+	};
+
+	/** Puts a ready-made drawing in the middle of the view, or at a point. */
+	const placeDrawing = (drawing: Partial<Pick<Architecture, 'items' | 'connections'>>, position?: Position) => {
+		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return false; }
+		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [] };
+		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect(); const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
+		const at = position ?? (middle && clearSpot(part, architectureRef.current, middle)); if (!at) { return false; }
+		const { ids, command } = placeComponent(part, architectureRef.current, at, () => crypto.randomUUID()); dispatch({ type: 'canvas', command }); setSelectedIds(ids);
+		const { width, height } = componentBounds(part); if (!position || width > 700 || height > 500) { const wide = Math.max(width * 1.3, 900); const tall = Math.max(height * 1.3, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 240 }); }
+		return true;
+	};
+	/** Draws Mermaid or SVG text. Returns what is wrong with it, or nothing when it was added. */
+	const addDrawingText = (text: string, position?: Position): string | undefined => {
+		if (/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) {
+			const shape = ownShape(text); if ('problem' in shape) { return shape.problem; }
+			if (architectureRef.current.items.reduce((total, item) => total + (isOwnShape(item.icon) ? item.icon.length : 0), shape.icon.length) > ownShapesLimit) { return 'This design already holds as many uploaded shapes as it can.'; }
+			const at = { x: 0, y: 0 }; const { icon, width, height } = shape;
+			return placeDrawing({ items: [{ id: 'shape', kind: 'icon', icon, text: '', width, height, positions: { visual: at, technical: at }, members: [] }] }, position) ? undefined : 'Switch to Architecture to add a drawing.';
+		}
+		const drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => crypto.randomUUID()) : undefined;
+		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph) and mindmaps can be drawn.'; }
+		return placeDrawing(drawing, position) ? undefined : 'Switch to Architecture to add a drawing.';
+	};
+	/** Something ready made from the drawers: `card:adr`, `pattern:zero-trust` or `mind:curve-both`. */
+	const addReady = (ready: string, position?: Position) => {
+		const [group, id] = ready.split(':'); const makeId = () => crypto.randomUUID(); const mind = group === 'mind' ? mindTemplates.find(item => item.id === id) : undefined;
+		if (group === 'card' && Object.hasOwn(docKinds, id)) { placeDrawing({ items: [docCard(id as DocKind, makeId(), { x: 0, y: 0 })] }, position); }
+		else if (mind) { placeDrawing({ items: mindMapItems(mind, { x: 0, y: 0 }, makeId) }, position); }
+		else if (group === 'pattern') { const drawing = patternDrawing(id, makeId); if (drawing) { placeDrawing(drawing, position); } }
+	};
+	const openPage = useCallback((id: string) => { setCommentId(''); setDocId(id); }, []);
+	const openPatterns = useCallback(() => { setShapesOpen(false); setComponentsOpen(false); setLibraryOpen(true); setPatternsOpen(true); }, []);
+	const showOnCanvas = (id: string) => { setSelectedIds([id]); void flow?.fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.2, duration: 240 }); };
+	const linkable = useMemo(() => docId || commentId ? pageElements(architecture) : [], [architecture, docId, commentId]);
+	const openElement = (ref: string) => { const id = findElement(architecture, ref); if (!id) { setMessage('That element is no longer in this design.'); return; } setDocumentOpen(false); showOnCanvas(id); };
+	const documented = docId ? architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId) : undefined;
+	const discussed = commentId && hostBridge.isHosted ? architecture.resources.find(item => item.id === commentId) ?? architecture.items.find(item => item.id === commentId) : undefined;
+	// The panel does not hide the element it is about: the canvas slides aside when it would.
+	useEffect(() => {
+		const panel = document.querySelector('.comment-panel')?.getBoundingClientRect(); const node = commentId && document.querySelector(`.react-flow__node[data-id="${CSS.escape(commentId)}"]`)?.getBoundingClientRect(); if (!panel || !node || !flow) { return; }
+		const over = Math.min(node.right, node.left + 200) + 40 - panel.left; if (over > 0) { const view = flow.getViewport(); void flow.setViewport({ ...view, x: view.x - over }, { duration: 200 }); }
+	}, [commentId, flow]);
+	const editSetup = useMemo(() => ({ makeId: () => crypto.randomUUID(), hosted: !!hostSnapshot, schemas: liveSchemas, regions: (provider: Provider) => { const source = cloudRegions[provider === 'gcp' ? 'google' : provider]; return { names: source?.regions.length ? source.regions.map(region => region.name) : providerRegions[provider], source }; } }), [hostSnapshot, liveSchemas, cloudRegions]);
+	const askModel = (ask: { target: string; text: string; prompt?: string; id?: string; again?: boolean }) => {
+		if (asking) { return; }
+		const requestId = ++askCount.current; const { again, ...sent } = ask; setAnswered(undefined);
+		setAsking({ requestId, target: ask.target, text: ask.text || answered?.text || '', again: !!again, question: !!ask.prompt }); hostBridge.post({ type: 'canvasAsk', requestId, ...sent });
+	};
+	const applyModelEdits = (result: EditResult, id: string) => {
+		dispatchLiveCanvasEdit({ type: 'applyContent', architecture: result.architecture, label: 'AI: ' + (result.lines.length === 1 ? result.lines[0].text.slice(0, 80) : result.lines.length + ' changes') });
+		setSelectedIds([...result.touched]); hostBridge.post({ type: 'canvasComment', action: 'applied', id }); setMessage(result.lines.length + (result.lines.length === 1 ? ' change' : ' changes') + ' applied. Ctrl+Z takes it back.');
+	};
+	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
+	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
+
+	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string, slide?: boolean) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
 		if (kind === 'icon' && !isLibraryIconPath(icon)) { return undefined; }
 		const id = crypto.randomUUID();
 		// Notes, text and shapes start empty like Miro; the canvas opens the text editor on notes and text.
 		const text = { frame: 'New section', note: '', text: '', shape: '', ink: '', icon: '' }[kind];
 		// Icons sit centred on the drop point like resource nodes, at resource-icon size.
-		const size = kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : { width: 220, height: 140 };
+		const size = slide ? slideFrameSize : kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : kind === 'shape' ? shapeSize(shape) : { width: 220, height: 140 };
 		const at = kind === 'icon' ? { x: position.x - size.width / 2, y: position.y - size.height / 2 } : position;
 		dispatch({ type: 'addItem', item: {
-			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text: kind === 'shape' ? text : caption ?? text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
-			...size, members: []
+			id, kind, shape, ...(slide ? { slide: true as const } : {}), ...(kind === 'icon' ? { icon } : {}), text: kind === 'shape' ? text : caption ?? text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
+			...(kind === 'shape' ? newShapeColours(shape, storedShapeLook()) : {}), ...size, members: []
 		} });
 		setSelectedId(id);
 		setOverview(false); setInspectorCategory('resources'); setDetailTab('form');
@@ -2731,9 +2870,9 @@ export function Studio() {
 	</ul>;
 	return (
 		<InputContext.Provider value={studioInputs}>
-		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
-			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
+			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
 				setIdentityReviewAction(undefined);
@@ -2745,7 +2884,7 @@ export function Studio() {
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
 				onRename={renameArchitecture}
 				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle}
-				onToggleLibrary={() => setLibraryOpen(value => !value)} onToggleInspector={() => setInspectorOpen(value => !value)}
+				canPresent={canvasShown} onPresent={() => { setDocumentOpen(false); setPresenting(true); }} documentOpen={documentOpen} onDocument={() => { if (mode !== 'visual') { switchMode('visual'); } setDocumentOpen(value => !value); }} onToggleLibrary={() => { setPatternsOpen(false); setLibraryOpen(value => !value); }} onToggleInspector={() => setInspectorOpen(value => !value)}
 				host={hostBridge.isHosted ? {
 					isHosted: true,
 					sourceRevision: hostSnapshot?.sourceRevision,
@@ -2771,7 +2910,12 @@ export function Studio() {
 				} : undefined} />
 			<div className="studio-body">
 				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onPaletteVersion={hostSnapshot ? (provider, version) => hostBridge.post({ type: 'selectPaletteVersion', provider, version }) : undefined} onUpgradeProvider={hostSnapshot ? runHostUpgradeProvider : undefined} onOpenProviderLibrary={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openProviderLibrary' }) : undefined} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
-					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
+					onComponentsOpen={openComponents} onReady={id => addReady(id)} onPatterns={openPatterns} componentPanel={patternsOpen ? <PatternLibrary onAdd={id => addReady(id)} onClose={() => { setPatternsOpen(false); setLibraryOpen(false); }} onDeployable={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined}/> : componentsOpen && <ComponentLibrary components={components} currentArchitecture={architecture.name} naming={namingComponent} onNamed={() => setNamingComponent(undefined)}
+						onBack={() => setComponentsOpen(false)} onClose={() => { setComponentsOpen(false); setLibraryOpen(false); }} onAdd={item => insertComponent(item.id)}
+						onRename={(componentId, name) => hostBridge.isHosted ? hostBridge.post({ type: 'componentRename', componentId, name }) : changeLocalComponents(list => list.map(item => item.id === componentId ? { ...item, name } : item))}
+						onDelete={componentId => hostBridge.isHosted ? hostBridge.post({ type: 'componentDelete', componentId }) : changeLocalComponents(list => list.filter(item => item.id !== componentId))}
+						onSaveSelection={selectedIds.length ? () => saveComponent(selectedIds) : undefined}/>}
+					onLanes={addLanes} onDrawing={text => addDrawingText(text)} shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)} onShapesClose={() => { setShapesOpen(false); if (shapesOnly.current) { setLibraryOpen(false); } }}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen && !centreShown} onClose={() => setLibraryOpen(false)}
 					onDesignAdd={(kind,caption,shape,icon) => {
@@ -2798,13 +2942,19 @@ export function Studio() {
 							moduleInspections={hostBridge.isHosted && hostSnapshot ? moduleInspections : undefined}
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
-						<DesignCanvas canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+						<DesignCanvas onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onOpenShapes={openShapes} ink={ink} onInkChange={setInk} onAddItem={addItem} onAddResource={addResource}
+							onPlaceDrawing={(text, at) => { if (!isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } const wrong = addDrawingText(text, at); if (wrong) { setMessage(wrong); } return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
+						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
+							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
+						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={architecture} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
+						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}
+							onAct={(action, id) => hostBridge.post({ type: 'canvasComment', action, id })} onChooseModel={() => hostBridge.post({ type: 'canvasModel' })} onApply={applyModelEdits} onClose={() => { setCommentId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => showOnCanvas(discussed.id)}/>}
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{
@@ -2901,7 +3051,7 @@ export function Studio() {
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
-		</div>
+		</div></OpenDoc.Provider></OpenComments.Provider>
 		</InputContext.Provider>
 	);
 }

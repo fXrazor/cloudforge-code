@@ -8,12 +8,14 @@
  * node and went cubic on large diagrams), and the node cache hands back the previous node object
  * when nothing it shows changed, so React Flow and the memoised node components skip it.
  */
+import { slideFrames } from './slideFrames.ts';
+import { hiddenMindIds, MindIndex } from './mindMap.ts';
 import type { Dispatch } from 'react';
 import type { Action, Architecture, BoardItem, DesignMode, Resource } from './model.ts';
-import type { CanvasNode, ResourceNodeType } from './ResourceNode.tsx';
+import type { CanvasNode, MindNodeView, ResourceNodeType } from './ResourceNode.tsx';
 import { sceneOrder } from './canvasOperations.ts';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
-import { inheritedDependencies, isResourceContainer, resourceById, resourceDimensions, visualAncestors, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
+import { drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, resourceById, resourceDimensions, visualAncestors, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
 import { infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -31,6 +33,8 @@ export interface CanvasProjectionInputs {
 	readonly onOpenDetails?: (id: string) => void;
 	/** Board item id whose text editor should open, and the request token. */
 	readonly editRequest?: { readonly id: string; readonly token: number };
+	/** Adds a node beside or below a mind-map node and opens it for typing. */
+	readonly onMindAdd?: (of: string, as: 'child' | 'sibling') => void;
 	/** FinOps cost badge per resource id (see costBadges.ts). */
 	readonly costs?: ReadonlyMap<string, CostBadgeView>;
 	/** AI Studio comment pin per resource id (see canvasComments.ts). */
@@ -79,11 +83,13 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 	const reuse = (node: CanvasNode) => inputs.cache ? inputs.cache.reuse(node) : node;
 	const parentOf = new Map<string, string | undefined>();
 
-	const boardNodes: CanvasNode[] = architecture.items.map(item => {
+	const slides = new Map(slideFrames(architecture).map((item, index) => [item.id, index + 1]));
+	const mind = new MindIndex(architecture.items); const folded = hiddenMindIds(architecture.items);
+	const boardNodes: CanvasNode[] = architecture.items.filter(item => !folded.has(item.id)).map(item => {
 		parentOf.set(item.id, undefined);
 		return {
 			id: item.id, type: 'board' as const, position: item.positions[mode],
-			data: { item, mode, dispatch, editToken: inputs.editRequest?.id === item.id ? inputs.editRequest.token : 0 },
+			data: { item, mode, dispatch, slide: slides.get(item.id), ...(item.mind ? { mind: mindView(mind, item), onMindAdd: inputs.onMindAdd } : {}), editToken: inputs.editRequest?.id === item.id ? inputs.editRequest.token : 0 },
 			style: { width: item.width, height: item.height },
 			ariaLabel: item.kind === 'ink' ? 'Freehand drawing' : item.kind + ', ' + item.text,
 			selected: selected.has(item.id), draggable: mode === 'visual' && !item.canvasLocked, connectable: mode === 'visual', deletable: mode === 'visual',
@@ -105,20 +111,20 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			incomingCount: inputsOf.get(resource.id)?.size ?? 0, outgoingCount: dependentsOf.get(resource.id)?.size ?? 0,
 			boundName: fieldExpression(resource, { kind: 'name' }, architecture.variables, architecture),
 			boundRegion: fieldExpression(resource, { kind: 'region' }, architecture.variables, architecture),
-			settings,
+			settings, extent: isIconContainer(resource, mode) ? resourceDimensions(architecture, resource, mode) : undefined,
 			cost: inputs.costs?.get(resource.id),
 			comment: inputs.comments?.get(resource.id),
 			onComment: inputs.onComment,
 		};
 		return {
 			id: resource.id, type: 'resource' as const, parentId: parent?.id,
-			style: container ? resourceDimensions(architecture, resource, mode) : mode === 'visual' ? { width: resourceIconSize(resource), height: resourceIconSize(resource) } : undefined,
+			style: container ? drawnDimensions(architecture, resource, mode) : mode === 'visual' ? { width: resourceIconSize(resource), height: resourceIconSize(resource) } : undefined,
 			position: { x: position.x - parentPosition.x, y: position.y - parentPosition.y },
 			data, ariaLabel: resource.name + ', ' + resourceDefinition(resource).label,
 			selected: selected.has(resource.id),
 			draggable: mode === 'visual' && !(resource.canvasLocked || container && visualDescendants(architecture, resource.id).some(child => child.canvasLocked)),
 			connectable: mode === 'visual', deletable: mode === 'visual',
-			zIndex: container ? -80 + visualAncestors(architecture, resource).length : (order.get(resource.id) ?? -1) + 1,
+			zIndex: container && !isIconContainer(resource, mode) ? -80 + visualAncestors(architecture, resource).length : (order.get(resource.id) ?? -1) + 1,
 		};
 	});
 	// React Flow needs parents before children: a stable sort by nesting depth, counted once per node.
@@ -136,14 +142,20 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 		.map(({ node }) => reuse(node));
 }
 
+/** What a node shows about its place in the map: how much hangs from it, and which way. */
+function mindView(index: MindIndex, item: BoardItem): MindNodeView {
+	const root = index.root(item.id)!; const left = item.positions.visual.x + item.width / 2 < root.positions.visual.x + root.width / 2;
+	return { below: index.descendants(item.id).length, side: root.mind?.layout === 'down' ? 'down' : left ? 'left' : 'right', centre: root.id === item.id };
+}
+
 const sameArray = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean = Object.is) => a === b || a.length === b.length && a.every((item, index) => same(item, b[index]));
 const sameStyle = (a: CanvasNode['style'], b: CanvasNode['style']) => a === b || !!a && !!b && a.width === b.width && a.height === b.height;
 function sameData(a: CanvasNode, b: CanvasNode): boolean {
-	if (a.type === 'board' && b.type === 'board') { return a.data.item === b.data.item && a.data.mode === b.data.mode && a.data.dispatch === b.data.dispatch && a.data.editToken === b.data.editToken; }
+	if (a.type === 'board' && b.type === 'board') { return a.data.item === b.data.item && a.data.mode === b.data.mode && a.data.dispatch === b.data.dispatch && a.data.editToken === b.data.editToken && a.data.onMindAdd === b.data.onMindAdd && a.data.mind?.below === b.data.mind?.below && a.data.mind?.side === b.data.mind?.side && a.data.mind?.centre === b.data.mind?.centre; }
 	if (a.type !== 'resource' || b.type !== 'resource') { return false; }
 	const x = a.data; const y = b.data;
 	return x.resource === y.resource && x.mode === y.mode && x.dispatch === y.dispatch && x.onConnections === y.onConnections && x.onReview === y.onReview && x.variables === y.variables
-		&& x.origin.x === y.origin.x && x.origin.y === y.origin.y && x.childCount === y.childCount && x.incomingCount === y.incomingCount && x.outgoingCount === y.outgoingCount
+		&& x.origin.x === y.origin.x && x.origin.y === y.origin.y && x.childCount === y.childCount && x.extent?.width === y.extent?.width && x.extent?.height === y.extent?.height && x.incomingCount === y.incomingCount && x.outgoingCount === y.outgoingCount
 		&& x.boundName === y.boundName && x.boundRegion === y.boundRegion && sameArray(x.dependencies, y.dependencies)
 		&& x.cost?.text === y.cost?.text && x.cost?.title === y.cost?.title
 		&& x.comment?.title === y.comment?.title && x.comment?.count === y.comment?.count && x.comment?.severity === y.comment?.severity && x.onComment === y.onComment

@@ -19,7 +19,7 @@ test('a stroke becomes a padded box with a 0–100 path', () => {
 	assert.deepEqual({ ...ink.position, width: ink.width, height: ink.height }, { x: 96, y: 96, width: 108, height: 108 });
 	const numbers = ink.path.match(/-?[0-9.]+/g)!.map(Number);
 	assert.ok(numbers.every(value => value >= 0 && value <= 100), ink.path);
-	assert.ok(ink.path.startsWith('M') && ink.path.includes('Q'));
+	assert.ok(ink.path.startsWith('M') && ink.path.includes('C'));
 });
 
 test('a dot still gets a minimum box and a drawable path', () => {
@@ -45,7 +45,7 @@ test('pen presets reject invalid colours and keep weight inside drawing style li
 	for (const weight of [-10, 0, 1, 4.5, 8, 99]) {
 		const preset = normaliseInkStyle({ strokeColor: 'url(secret)', strokeWidth: weight });
 		assert.equal(preset.strokeColor, inkDefaults.strokeColor);
-		assert.ok(Number.isInteger(preset.strokeWidth) && preset.strokeWidth >= 1 && preset.strokeWidth <= 8);
+		assert.ok(Number.isInteger(preset.strokeWidth) && preset.strokeWidth >= 1 && preset.strokeWidth <= inkDefaults.maxWidth);
 	}
 	assert.equal(normaliseInkStyle({ strokeWidth: NaN }).strokeWidth, inkDefaults.strokeWidth);
 });

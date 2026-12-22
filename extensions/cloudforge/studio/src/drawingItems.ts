@@ -11,6 +11,10 @@
 // Zero React/DOM imports; tested directly in Node.
 
 import type { BoardItem, DesignMode, Position } from './model.ts';
+import { parseMindNode } from './mindMap.ts';
+import { parseDoc } from './elementDocs.ts';
+import { parseLanes } from './swimlanes.ts';
+import { parseNoteTags } from './noteTags.ts';
 
 const ITEM_KINDS = ['frame', 'note', 'text', 'shape', 'ink', 'icon'] as const;
 const DESIGN_MODES: readonly DesignMode[] = ['visual', 'technical'];
@@ -40,7 +44,7 @@ export function serializeDrawingItems(items: readonly BoardItem[] | undefined): 
  * follows a saved member id to its current resource id; an unresolvable member is dropped, and a
  * member that resolves outside `validMembers` is dropped too.
  */
-function parseItem(value: unknown): BoardItem | undefined {
+export function parseItem(value: unknown): BoardItem | undefined {
 	if (!isRecord(value) || typeof value.id !== 'string' || !value.id || !ITEM_KINDS.includes(value.kind as typeof ITEM_KINDS[number]) || typeof value.text !== 'string') {
 		return undefined;
 	}
@@ -73,6 +77,16 @@ function parseItem(value: unknown): BoardItem | undefined {
 		const field = value[key];
 		if (typeof field === 'boolean') { item[key] = field; }
 	}
+	if (value.slide === true && value.kind === 'frame') { item.slide = true; }
+	if (value.containerStyle === 'icon' && value.kind === 'frame') { item.containerStyle = 'icon'; }
+	const doc = parseDoc(value.doc);
+	if (doc) { item.doc = doc; if (value.card === true && value.kind === 'shape') { item.card = true; } }
+	const lanes = value.kind === 'frame' ? parseLanes(value.lanes) : undefined;
+	if (lanes) { item.lanes = lanes; }
+	const mind = value.kind === 'text' ? parseMindNode(value.mind) : undefined;
+	if (mind) { item.mind = mind; }
+	const tags = parseNoteTags(value.tags);
+	if (tags.length) { item.tags = tags; }
 	return item as unknown as BoardItem;
 }
 
