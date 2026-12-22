@@ -31,6 +31,7 @@ export { isSensitiveProperty };
 const SENSITIVE_EXPR_PATTERN = /^(?:(?:var|local)\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*|(?:data\.[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*|azurerm_key_vault_secret\.[A-Za-z_][A-Za-z0-9_-]*)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+)$/;
 export const isSensitiveExpression = (value: string): boolean => SENSITIVE_EXPR_PATTERN.test(value.trim());
 export function variableError(variable: VariableDefinition, variables: VariableDefinition[]): string | undefined {
+	if (!variable.name) { return 'Enter a name for the variable.'; }
 	if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(variable.name) || reserved.has(variable.name)) { return 'Use a valid, non-reserved Terraform variable name.'; }
 	if (variables.some(item => item.id !== variable.id && item.name === variable.name)) { return 'A variable with this name already exists.'; }
 	if (!variableTypes.includes(variable.type)) { return 'Choose a supported variable type.'; }

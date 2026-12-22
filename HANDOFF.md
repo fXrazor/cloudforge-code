@@ -1,8 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Variable form, 22 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Not merged. A new required variable stays open after Create so its value or secret can be set; an empty name now says so. Studio type check and 794 tests; not seen in the app.
+
 ## Model refusals, compact container names and editor toolbar, 22 December 2026
 
-Claude, branch `claude/project-thread-dun4ng`. Not merged, not installed.
+Claude, branch `claude/project-thread-dun4ng`. Merged as PR 107, not installed.
 
 - AI connectors: on Dale's PC both CLIs refuse the request. Claude Code gets 401 from the gateway in its settings (http://127.0.0.1:31415, not running when checked), Codex is out of usage until 27 December. CloudForge now says which (`nativeFailure`).
 - A compact container's name sits under its icon, on the canvas and in exports.

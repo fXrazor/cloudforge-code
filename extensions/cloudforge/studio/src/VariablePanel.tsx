@@ -141,7 +141,9 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			const previous = variables.find(item => item.id === variable.id);
 			if (previous && previous.name !== variable.name && onOpenTerraform && provenanceByName.get(previous.name)?.file) { throw new Error('Rename this Terraform declaration in its source file.'); }
 			if (previous && previous.name !== variable.name && uses.has(previous.name)) { throw new Error('Update the resource references before renaming this variable.'); }
-			dispatch({ type: 'saveVariable', variable }); setEditing(undefined);
+			dispatch({ type: 'saveVariable', variable });
+			// A new required variable stays open: its value, or secret, can only be set once it exists.
+			setEditing(!previous && variable.defaultValue === undefined ? variable : undefined); setError('');
 		} catch (error) { setError(error instanceof SyntaxError ? 'Enter valid JSON for number, bool, list, map or any values.' : error instanceof Error ? error.message : 'Check the variable values.'); }
 	}
 	if (code) { return <section className="variables-panel"><h2>Terraform declarations</h2><p className="muted">Preview of the project variables. Source files are linked in the variable list. Sensitive defaults and Studio-only overrides are omitted.</p><pre className="variable-code">{variableDeclarations(variables) || '# No variables declared.'}</pre></section>; }
