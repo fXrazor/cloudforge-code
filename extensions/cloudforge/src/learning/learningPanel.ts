@@ -28,7 +28,7 @@ import {
 import { staleUserMessage } from '../canvas/staleRefresh';
 import { registerCloudForgeMcpProvider } from './mcpProvider';
 import { registerCloudForgeChatParticipant } from './chatParticipant';
-import { activateAgentStudio } from '../agent/agentStudio';
+
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
 import { ProposalDiffProvider } from './proposalDiff';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
@@ -881,20 +881,13 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		refreshLearning: () => store.refresh()
 	});
 
-	// Stage 18A: CloudForge Agent Studio (grounded agent view; verified changes go to proposals).
-	const agentDisposable = activateAgentStudio(context, {
-		callService: (method, params) => host.callService(method, params),
-		getGraph: () => host.getGraph(),
-		architectureName: () => host.architectureName(),
-		onDidChangeGraph: host.onDidChangeGraph,
-		refreshLearning: () => store.refresh()
-	});
-
 	context.subscriptions.push(
 		store,
 		mcp.disposable,
 		chatDisposable,
-		agentDisposable,
+		commands.registerCommand('cloudforge.agent.open', () => commands.executeCommand('cloudforge.aiStudio.open')),
+		commands.registerCommand('cloudforge.agent.improve', () => commands.executeCommand('cloudforge.aiStudio.improve')),
+		commands.registerCommand('cloudforge.agent.explain', () => commands.executeCommand('cloudforge.aiStudio.teach')),
 		diffProvider,
 		aiManager,
 		aiManager.onDidChangeState(() => { void refreshAiViewsAndRender(); }),

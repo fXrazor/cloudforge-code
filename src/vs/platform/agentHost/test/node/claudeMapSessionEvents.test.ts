@@ -161,6 +161,7 @@ suite('claudeMapSessionEvents — direct mapper tests', () => {
 
 		const errorSignal = signals.find(s => s.kind === 'action' && s.action.type === ActionType.ChatError);
 		assert.ok(errorSignal && errorSignal.kind === 'action' && errorSignal.action.type === ActionType.ChatError);
+		assert.strictEqual(errorSignal.action.part.error.errorType, 'error_during_execution');
 		const meta = errorSignal.action.part.error._meta as { chatError?: { fetchError?: { type?: string } } } | undefined;
 		assert.strictEqual(meta?.chatError?.fetchError?.type, 'quotaExceeded');
 	});

@@ -5,6 +5,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
+import { SaveReview } from './saveReview';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
 import type { DeploymentView } from '../deploy/deployment';
 import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
@@ -84,6 +85,7 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
 	/** A comment pin on the canvas was used (AI Studio shows, resolves or asks about it). */
+	onStudioRequest?(message: import('./studioAi.ts').StudioRequest): void;
 	onCanvasComment?(action: CanvasCommentAction, id: string): Promise<void> | void;
 	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
 	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
@@ -310,6 +312,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
 	private showSequence = 0;
 	private graph: CanvasGraphSnapshot | undefined;
+	private readonly saveReview = new SaveReview();
 	private historyRequest = 0;
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
@@ -444,14 +447,14 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	/** Brings the Architecture Canvas tab forward without reloading the diagram. */
-	reveal(): void {
+	reveal(preserveFocus = false): void {
 		if (!this.panel) {
 			if (this.graph) {
 				this.show(this.graph, false);
 			}
 			return;
 		}
-		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
+		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, preserveFocus);
 	}
 
 
@@ -865,6 +868,25 @@ export class CloudForgeCanvasPanel implements Disposable {
 			&& this.graph?.sourceRevision === graph.sourceRevision;
 	}
 
+	private async reviewSave(graph: CanvasGraphSnapshot, token: string, target?: string, auto = false): Promise<DraftSaveError | undefined> {
+		const result = await this.saveReview.check(token, graph.sourceRevision, target, auto, async files => {
+			const confirm = l10n.t('Save removals');
+			const choice = await window.showWarningMessage(l10n.t('This save removes content and may leave a file empty.'),
+				{ modal: true, detail: files.join('\n') }, confirm);
+			return choice === confirm;
+		});
+		if (result === 'stale' || !this.isSameArchitecture(graph) || this.graph?.sourceRevision !== graph.sourceRevision) {
+			return { code: 'STALE_SOURCE', message: l10n.t('Preview the current draft again before saving.') };
+		}
+		if (result === 'pause') {
+			return { code: 'REVIEW_REQUIRED', message: l10n.t('Automatic save paused to prevent removal. Use Save to review the draft.') };
+		}
+		if (result === 'cancel') {
+			return { code: 'CANCELLED', message: l10n.t('Save cancelled. Preview the draft again to retry.') };
+		}
+		return undefined;
+	}
+
 	private isSameArchitecture(graph: CanvasGraphSnapshot): boolean {
 		return this.panel !== undefined
 			&& this.ready
@@ -903,6 +925,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (this.ready) {
 			this.post({ type: 'costBadges', data });
 		}
+	}
+
+	showStudioState(message: import('./studioAi.ts').StudioState): void {
+		if (this.ready) { this.post(message); }
+	}
+
+	private guidedPreview?: import('./protocol.ts').GuidedPreview | null;
+
+	setGuidedPreview(data: import('./protocol.ts').GuidedPreview | null): void {
+		this.guidedPreview = data;
+		if (this.ready) { this.post({ type: 'guidedPreview', data }); }
 	}
 
 	private canvasComments: CanvasComments | null | undefined;
@@ -944,6 +977,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.costBadges !== undefined) {
 					this.post({ type: 'costBadges', data: this.costBadges });
 				}
+				if (this.guidedPreview) { this.post({ type: 'guidedPreview', data: this.guidedPreview }); }
 				if (this.canvasComments !== undefined) {
 					this.post({ type: 'canvasComments', data: this.canvasComments });
 				}
@@ -1108,6 +1142,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'draftSavePreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
 					return;
 				}
+				if (result.ok) { this.saveReview.remember(result.preview); }
 				this.post({ type: 'draftSavePreview', result });
 				return;
 			}
@@ -1118,6 +1153,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 						type: 'draftSaveApplied',
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Guarded draft save is not available in this window.') } },
 					});
+					return;
+				}
+				const error = await this.reviewSave(graph, message.previewToken, message.fileName, message.auto);
+				if (error) {
+					this.post({ type: 'draftSaveApplied', result: { ok: false, error } });
 					return;
 				}
 				if (message.auto) {
@@ -1174,6 +1214,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'saveAllPreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
 					return;
 				}
+				if (result.ok) { this.saveReview.remember(result.preview); }
 				this.post({ type: 'saveAllPreview', result });
 				return;
 			}
@@ -1195,6 +1236,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'blockMovePreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
 					return;
 				}
+				if (result.ok) { this.saveReview.remember(result.preview); }
 				this.post({ type: 'blockMovePreview', result });
 				return;
 			}
@@ -1205,6 +1247,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 						type: 'saveAllApplied',
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Saving several files at once is not available in this window.') } },
 					});
+					return;
+				}
+				const error = await this.reviewSave(graph, message.previewToken);
+				if (error) {
+					this.post({ type: 'saveAllApplied', result: { ok: false, error } });
 					return;
 				}
 				const result = await this.host.onApplySaveAll(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.previewToken);
@@ -1907,6 +1954,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onOpenCloudAccounts?.(message.provider);
 				return;
 			}
+			case 'studioRequest':
+				if (this.graph && message.scope === JSON.stringify([this.graph.workspaceId, this.graph.architectureId, this.graph.sourceRevision])) {
+					this.host.onStudioRequest?.(message);
+				}
+				return;
 			case 'canvasComment':
 				await this.host.onCanvasComment?.(message.action, message.id);
 				return;
@@ -2328,6 +2380,20 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	/** Sends AI Studio comment pins to the tab showing this architecture, if one is open. */
+	revealGuided(graph: CanvasGraphSnapshot): void {
+		const tab = this.tabs.get(this.key(graph));
+		if (tab?.panel.isOpen) { tab.panel.reveal(true); }
+		else { this.show(graph, true); }
+	}
+
+	showStudioState(scope: ArchitectureScope, message: import('./studioAi.ts').StudioState): void {
+		this.tabs.get(this.key(scope))?.panel.showStudioState(message);
+	}
+
+	setGuidedPreview(scope: ArchitectureScope, data: import('./protocol.ts').GuidedPreview | null): void {
+		this.tabs.get(this.key(scope))?.panel.setGuidedPreview(data);
+	}
+
 	setCanvasComments(scope: ArchitectureScope, data: CanvasComments | null): void {
 		this.tabs.get(this.key(scope))?.panel.setCanvasComments(data);
 	}

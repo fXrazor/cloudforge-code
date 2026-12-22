@@ -1224,6 +1224,8 @@ export type ExtensionToWebviewMessage =
 	/** FinOps list-price estimate per Terraform address for the saved files; `null` hides the badges. */
 	| { readonly type: 'costBadges'; readonly data: CanvasCostBadges | null }
 	/** Open AI Studio and user comments pinned to resources; `null` hides the pins. Never part of undo history. */
+	| import('./studioAi.ts').StudioState
+	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
 	| {
 		readonly type: 'azureVmSizes';
@@ -1508,6 +1510,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
+	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
@@ -2624,6 +2627,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'openCloudAccounts', ...(provider ? { provider } : {}) };
 		}
+		case 'studioRequest': {
+			const { scope, action, value: payload, version } = value;
+			if (typeof scope !== 'string' || scope.length > 2048 || typeof action !== 'string' || !/^(open|close|selection|model|send|stop|guide-[a-z]+|configureModels)$/.test(action)
+				|| typeof payload !== 'string' || payload.length > 8000 || typeof version !== 'number' || !Number.isSafeInteger(version)) { return undefined; }
+			return { type: 'studioRequest', scope, action, value: payload, version };
+		}
 		case 'canvasComment':
 			return (value.action === 'open' || value.action === 'resolve' || value.action === 'ask') && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
 				? { type: 'canvasComment', action: value.action, id: value.id }
@@ -2658,4 +2667,10 @@ function isValidVarFileName(value: unknown): value is string {
 		&& !value.includes('..')
 		&& !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
 		&& /\.tfvars(\.json)?$/i.test(value);
+}
+
+export interface GuidedPreview {
+	workspaceId: string; architectureId: string; sourceRevision: string;
+	title: string;
+	nodes: {address: string; change: string; why: string; tradeoff: string; dependsOn: string[]}[];
 }

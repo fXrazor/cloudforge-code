@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { Architecture, DesignMode } from './model.ts';
 import { exportPresentation } from './exportPresentation.ts';
-import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2, LayoutTemplate, Rocket } from 'lucide-react';
+import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Brain, Save, Maximize2, Minimize2, LayoutTemplate, Rocket } from 'lucide-react';
 import type { HostNotice } from './webviewBridge.ts';
 import type { LiveProjectionState } from './liveProjectionState.ts';
 import { formatLiveProjectionPillSuffix } from './liveProjectionState.ts';
@@ -22,6 +22,8 @@ export interface TopbarHostProps {
 	readonly focusMode?: boolean;
 	readonly onRefresh: () => void;
 	readonly onValidate: () => void;
+	readonly assistantOpen?: boolean;
+	readonly onAssistant?: () => void;
 	readonly onSaveDraft: () => void;
 	readonly onToggleFocusMode?: () => void;
 	readonly onExportArtifact?: (format: 'svg' | 'png') => void;
@@ -75,7 +77,8 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
   <div className="shell-actions">
    {host?.isHosted && <button aria-label="Refresh from workspace" title="Refresh from workspace" onClick={host.onRefresh}><RefreshCw size={15} /></button>}
    {host?.isHosted && <button aria-label="Validate architecture" title={host.sourceRevision ? 'Validate architecture with CloudForge service' : 'Open an architecture in CloudForge Project to validate'} disabled={host.validating || !host.sourceRevision} onClick={host.onValidate}><ShieldCheck size={15} /></button>}
-   {host?.isHosted && host.sourceRevision && (host.isDirty || !!host.missingProjectFiles) && <button className="shell-save-button" aria-label="Preview and save Terraform draft" title={host.isDirty ? 'Preview and save Terraform draft' : 'Add the missing project files (versions, providers, variables, outputs)'} disabled={host.saving} onClick={host.onSaveDraft}><Save size={14} /><span>{host.saving ? 'Previewing…' : 'Save'}</span></button>}
+   {host?.isHosted && host.sourceRevision && (host.isDirty || !!host.missingProjectFiles) && <button className="shell-save-button" aria-label="Preview and save Terraform draft" title={host.isDirty ? 'Preview and save Terraform draft' : 'Add the missing project files (versions, providers, variables, outputs)'} disabled={host.saving} onClick={host.onSaveDraft}><Save size={16} /></button>}
+   {host?.onAssistant && host.sourceRevision && <button className="sa-trigger" aria-label="Toggle Studio AI" title="Studio AI · Ask or design" aria-pressed={!!host.assistantOpen} onClick={host.onAssistant}><Brain size={17}/></button>}
    {host?.isHosted && host.onToggleFocusMode && <button className={host.focusMode ? 'shell-focus-button is-active' : 'shell-focus-button'} aria-label={host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'} title={host.focusMode ? 'Exit Canvas Focus Mode (Ctrl+Alt+F)' : 'Focus Canvas — full-screen workspace (Ctrl+Alt+F)'} aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? <><Minimize2 size={14} /><span>Exit Focus</span></> : <Maximize2 size={15} />}</button>}
    {host?.isHosted && onDeployPanel && <button aria-label="Deploy" title="Deploy: preview plan, deploy or destroy" onClick={onDeployPanel}><Rocket size={15} /></button>}
    <button aria-label="Undo" disabled={!revisions} onClick={onUndo}><Undo2 /></button>

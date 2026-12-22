@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import {
@@ -27,7 +28,7 @@ import {
 	type StudioEvent,
 	type Transcript
 } from '../src/aiStudio/aiStudioModel.ts';
-import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
+import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
 
 test('engine layout matches what the cloudforge-agent bundle step writes', () => {
 	const win = engineLayout('C:\\CloudForge\\cloudforge-agent', 'win32');
@@ -189,6 +190,7 @@ test('panel HTML escapes model and tool text', () => {
 	assert.ok(permission.includes('run a command') && permission.includes('&lt;x&gt;') && !permission.includes('p"1'));
 	assert.ok(renderEngineState({ state: 'missing', searched: ['<dir>'] }, false).includes('&lt;dir&gt;'));
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
+	assert.match(renderEngineState({ state: 'ready' }, false), /data-action="scanLocalModels"/);
 	const page = buildStudioHtml('NONCE', 'vscode-resource:');
 	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
 });
@@ -201,4 +203,29 @@ test('quick actions show only with an architecture and name real agents', () => 
 	}
 	assert.ok(!renderStudioEmpty(false).includes('data-action="quick"'));
 	assert.equal(toolLabel('cloudforge_review'), 'Ran the CloudForge rule packs');
+});
+
+test('AI Studio is the only architecture conversation view', () => {
+	const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+	const [studio, legacy] = manifest.contributes.views['cloudforge-agent'];
+	assert.equal(studio.id, 'cloudforge.aiStudio');
+	assert.equal(studio.visibility ?? 'visible', 'visible');
+	assert.equal(legacy, undefined);
+});
+
+test('Claude and Codex can launch the scoped context server', () => {
+	const source = readFileSync(new URL('../src/aiStudio/aiStudio.ts', import.meta.url), 'utf8');
+	const share = source.slice(source.indexOf('private async shareContext()'), source.indexOf('private async guidedRequest('));
+	assert.match(share, /new McpStdioServerDefinition\('cloudforge_architecture',/);
+	assert.match(share, /'--root', dir, '--engine', file/);
+	assert.match(share, /'--lease', file/);
+	assert.doesNotMatch(share, /server\.cwd\s*=/);
+});
+
+test('Studio identifies the active sharing scope and clears it on revoke', () => {
+	const header = { engine: { state: 'ready' } as const, architecture: { name: 'Lab', blocks: 1, problems: 0 }, agents: [], models: [] };
+	assert.match(renderStudioHeader(header), /1 block</);
+	assert.doesNotMatch(renderStudioHeader(header), /Sharing|revokeContext/);
+	assert.match(renderStudioHeader({ ...header, sharing: 'graph' }), /Sharing graph only/);
+	assert.match(renderStudioHeader({ ...header, sharing: 'comments' }), /Sharing graph and comments/);
 });

@@ -924,6 +924,8 @@ export type HostInboundMessage =
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'costBadges'; readonly data: HostCostBadges | null }
+	| import('../../src/canvas/studioAi.ts').StudioState
+	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
@@ -1093,6 +1095,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */
+	| import('../../src/canvas/studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask'; readonly id: string }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
