@@ -10,6 +10,7 @@ import type { Architecture, BoardItem, Position, Resource } from './model.ts';
 import { componentBoxes } from './components.ts';
 import { resourceDefinition } from './fixture.ts';
 import { MindIndex } from './mindMap.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
 import { isResourceContainer, visualParentId } from './resourceHierarchy.ts';
 
 export const docKinds = {
@@ -39,8 +40,8 @@ export function docCard(kind: DocKind, id: string, at: Position, title: string =
 
 /** Markdown as plain lines, for places that only show text. */
 export function plainDoc(body: string): string {
-	return body.replace(/^```.*$/gm, '').replace(/^[ \t]*\|?[ \t:|-]*-[ \t:|-]*\|[ \t:|-]*(?:\n|$)/gm, '').replace(/^#{1,6}\s+/gm, '').replace(/^(\s*)[-*]\s+\[x\]\s+/gim, '$1☑ ').replace(/^(\s*)[-*]\s+\[ \]\s+/gm, '$1☐ ').replace(/^(\s*)[-*]\s+/gm, '$1• ')
-		.replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_, row: string) => row.split('|').map(cell => cell.trim()).join('   ')).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|`)/g, '').replace(/\n{3,}/g, '\n\n').trim();
+	return body.replace(/^<!--.*-->$\n?/gm, '').replace(/^>\s?\[!([A-Za-z]+)\]\s*$/gm, (_, kind: string) => kind[0].toUpperCase() + kind.slice(1).toLowerCase() + ':').replace(/^>\s?/gm, '').replace(/<br\s*\/?>/gi, ' ').replace(/<\/?(?:b|strong|i|em|u|s|del|mark)(?: class="[a-z]+")?>/gi, '').replace(/==(?=\S)(.+?)==/g, '$1').replace(/~~(?=\S)(.+?)~~/g, '$1').replace(/^```.*$/gm, '').replace(/^[ \t]*\|?[ \t:|-]*-[ \t:|-]*\|[ \t:|-]*(?:\n|$)/gm, '').replace(/^#{1,6}\s+/gm, '').replace(/^(\s*)[-*]\s+\[x\]\s+/gim, '$1☑ ').replace(/^(\s*)[-*]\s+\[ \]\s+/gm, '$1☐ ').replace(/^(\s*)[-*]\s+/gm, '$1• ')
+		.replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_, row: string) => row.split('|').map(cell => cell.trim()).join('   ')).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|`)/g, '').replace(/(^|[^\\*\w])\*(?=\S)([^*\n]+)\*/g, '$1$2').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** Cards as plain shapes with their text written out, for exports that know nothing of cards. */
@@ -106,15 +107,17 @@ const nested = (body: string, level: number) => { let code = false; return body.
 
 /** The whole document as one Markdown file, with a table of contents. */
 export function documentMarkdown(architecture: Architecture): string {
-	const sections = documentSections(architecture); const used = new Map<string, number>(); const contents: string[] = []; const pages: string[] = [];
+	const refs = new Map(architecture.resources.map(resource => [resource.id, resourceIdentity(resource)])); const sections = documentSections(architecture); const used = new Map<string, number>(); const anchors = new Map<string, string>(); const contents: string[] = []; const pages: string[] = [];
 	const write = (list: readonly DocSection[], level: number) => {
 		for (const item of list) {
-			const title = item.title.replace(/([\\*_`[\]<>#])/g, '\\$1'); const base = item.title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'); const count = used.get(base) ?? 0; used.set(base, count + 1);
+			const title = item.title.replace(/([\\*_`[\]<>#])/g, '\\$1'); const base = item.title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'); const count = used.get(base) ?? 0; used.set(base, count + 1); anchors.set(refs.get(item.id) ?? item.id, base + (count ? '-' + count : ''));
 			contents.push('    '.repeat(level) + `- [${title}](#${base}${count ? '-' + count : ''})`);
 			pages.push('#'.repeat(Math.min(6, level + 2)) + ' ' + title, '*' + item.type + '*'); if (item.doc?.body.trim()) { pages.push(nested(item.doc.body.trim(), level + 2)); }
 			write(item.children, level + 1);
 		}
 	};
 	write(sections, 0);
-	return ['# ' + architecture.name, ...(contents.length ? ['## Contents', contents.join('\n')] : []), ...pages].join('\n\n') + '\n';
+	// A link to an element goes to its section; one to something without a section keeps its words.
+	const linked = (page: string) => page.replace(/\[((?:\\.|[^\]\\])+)\]\(#([^\s()]+)\)/g, (_, words: string, ref: string) => anchors.has(ref) ? `[${words}](#${anchors.get(ref)})` : words);
+	return ['# ' + architecture.name, ...(contents.length ? ['## Contents', contents.join('\n')] : []), ...pages.map(linked)].join('\n\n') + '\n';
 }

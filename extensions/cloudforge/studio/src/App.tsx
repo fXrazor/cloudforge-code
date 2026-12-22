@@ -110,6 +110,8 @@ import { CommandBar } from './CommandBar.tsx';
 import { OpenDoc } from './DocCard.tsx';
 import { DocPanel } from './DocPanel.tsx';
 import { DocumentView } from './DocumentView.tsx';
+import { findElement, pageElements } from './pageLinks.ts';
+import { OpenElement } from './Markdown.tsx';
 import { PatternLibrary } from './PatternLibrary.tsx';
 import { patternDrawing } from './designPatterns.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
@@ -2771,6 +2773,8 @@ export function Studio() {
 	};
 	const openPatterns = useCallback(() => { setShapesOpen(false); setComponentsOpen(false); setLibraryOpen(true); setPatternsOpen(true); }, []);
 	const showOnCanvas = (id: string) => { setSelectedIds([id]); void flow?.fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.2, duration: 240 }); };
+	const linkable = useMemo(() => docId ? pageElements(architecture) : [], [architecture, docId]);
+	const openElement = (ref: string) => { const id = findElement(architecture, ref); if (!id) { setMessage('That element is no longer in this design.'); return; } setDocumentOpen(false); showOnCanvas(id); };
 	const documented = docId ? architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId) : undefined;
 	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
 	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
@@ -2920,8 +2924,8 @@ export function Studio() {
        }} />}</Suspense>
 						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
 							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
-						{documentOpen && canvasShown && <DocumentView architecture={architecture} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/>}
-						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={architecture} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
+						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{
