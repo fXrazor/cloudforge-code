@@ -31,6 +31,18 @@ export function shapeTextInsets(shape?: BoardItem['shape']): readonly [number, n
 			return [0.16, 0.22, 0.16, 0.22];
 		case 'database':
 			return [0.28, 0.14, 0.14, 0.14];
+		case 'star':
+			return [0.38, 0.3, 0.3, 0.3];
+		case 'speech':
+			return [0.1, 0.1, 0.32, 0.1];
+		case 'cloud':
+			return [0.32, 0.18, 0.18, 0.18];
+		case 'arrow-right':
+			return [0.3, 0.2, 0.3, 0.08];
+		case 'arrow-both':
+			return [0.32, 0.18, 0.32, 0.18];
+		case 'chevron':
+			return [0.12, 0.24, 0.12, 0.26];
 		case 'document':
 			return [0.14, 0.14, 0.24, 0.14];
 		case 'rectangle':

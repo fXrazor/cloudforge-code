@@ -9,10 +9,10 @@ import { designEdgePresentation } from './designEdgePresentation.ts';
 import { ConnectionOverlays, labelIsAuthored } from './ConnectionOverlays.tsx';
 import { DependencyTools, dependencyStyle } from './DependencyTools.tsx';
 import { ConnectionCreate } from './ConnectionCreate.tsx';
-import { canConnect, connectionAnchor } from './designConnections.ts';
+import { canConnect, canConnectEndpoints, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
+import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
@@ -32,6 +32,9 @@ import { resourceIntelligence } from './providerKnowledge.ts';
 import { dispatchCanvasAction } from './canvasMutationPolicy.ts';
 import { SelectionAnchor } from './SelectionAnchor.tsx';
 import { alignmentGuides, type GuideLine } from './alignmentGuides.ts';
+import { LineCapture } from './LineCapture.tsx';
+import { blockArrowBox, lineToolStyle, type LineTool } from './lineTools.ts';
+import { ShapeMenu } from './ShapeMenu.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
 import { quickAddDefaultProvider, rememberQuickAdd, type QuickAddChoice } from './quickAdd.ts';
@@ -47,7 +50,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -169,7 +172,11 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const [guideLines, setGuideLines] = useState<GuideLine[]>([]);
 	const altCloneDrag = useRef(false);
 	const [hand, setHand] = useState(false);
-	const [pen, setPen] = useState(false);
+	const [penOn, setPenOn] = useState(false);
+	const [lineTool, setLineTool] = useState<LineTool>();
+	// Pen and the line tools are one mode at a time.
+	const pen = penOn && !lineTool;
+	const setPen = (next: boolean | ((value: boolean) => boolean)) => { setLineTool(undefined); setPenOn(typeof next === 'function' ? next(pen) : next); };
 	const resizeBoxes = resizeSelectionBoxes(architecture, selectedIds, mode);
 	const [connectorDrop, setConnectorDrop] = useState<{ source: string; sourcePort?: EndpointPort; point: Position; left: number; top: number }>();
 	const [additiveSelection, setAdditiveSelection] = useState(false);
@@ -359,7 +366,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}, [architecture, dependencies, selectedIds, showConnections, allDependencies, selectedDependency]);
 	const edges = useMemo<DesignEdgeType[]>(() => [...architecture.connections.filter(connection => !needsConnectionOverlay(connection) && connection.id !== selectedConnectionId).map(connection => {
 		const look = edgePresentation.connections.get(connection.id);
-		const arrow = (show: boolean) => show ? { type: MarkerType.ArrowClosed, color: connection.stroke ?? (look?.dependency ? '#8977b9' : '#7565bd'), width: 15, height: 15 } : undefined;
+		const arrow = (show: boolean) => show ? { type: MarkerType.ArrowClosed, color: connection.stroke ?? (look?.dependency ? (theme === 'dark' ? '#d3d7e2' : '#4b5468') : theme === 'dark' ? '#f3f1fa' : '#212529'), width: 15, height: 15 } : undefined;
 		return {
 			...connection, source: endpointElementId(connection.source)!, target: endpointElementId(connection.target)!,
 			sourceHandle: connection.source.kind === 'element' ? connection.source.port ?? 'output' : 'output', targetHandle: connection.target.kind === 'element' ? connection.target.port ?? 'input' : 'input',
@@ -378,7 +385,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		if (!look || (dependency.relationship && !showIdentityLinks)) { return []; }
 		const label = (dependency.relationship ? dependency.relationship + ' · ' : '') + dependency.fields.join(', ');
 		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),routing:'curve' as const,...dependencyStyle(architecture,dependency.id),...(dependency.relationship ? {pattern:'dashed' as const}:{}),label,endArrow:!!dependency.relationship},showLabel:!!dependency.relationship||showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:dependency.relationship ? label : 'Inherited dependency: '+label}];
-		})], [architecture, selectedConnectionId, showLabels, showIdentityLinks, dependencies, edgePresentation, selectedDependency]);
+		})], [architecture, selectedConnectionId, showLabels, showIdentityLinks, dependencies, edgePresentation, selectedDependency, theme]);
 
 	function createItem(kind: BoardItem['kind'], shape?: ShapeId) {
 		if (mode !== 'visual') { return; }
@@ -613,7 +620,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const mod = event.ctrlKey || event.metaKey; const key = event.key.toLowerCase(); let action: SelectionAction | undefined;
 		if (target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]')) { return; }
 		// Escape leaves pen mode even while focus is still on the Pen button.
-		if (pen && key === 'escape') { event.preventDefault(); event.stopPropagation(); setPen(false); return; }
+		if ((pen || lineTool) && key === 'escape') { event.preventDefault(); event.stopPropagation(); setPen(false); return; }
 		if (!mod && target.closest('button, summary')) { return; }
 		const edgeId = target.closest<SVGElement>('.react-flow__edge')?.dataset.id;
 		const dependency = [...dependencies, ...relationships].find(item=>item.id===edgeId);
@@ -783,7 +790,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				} catch { /* Ignore foreign drag payloads. */ }
 			}}>
 			<div className="canvas-tools" role="toolbar" aria-label={mode === 'visual' ? 'Canvas creation tools' : 'Graph navigation tools'}>
-				<button aria-label="Select tool" title="Select tool" aria-pressed={!hand && !pen} onClick={() => { setHand(false); setPen(false); }}><MousePointer2 /></button>
+				<button aria-label="Select tool" title="Select tool" aria-pressed={!hand && !pen && !lineTool} onClick={() => { setHand(false); setPen(false); }}><MousePointer2 /></button>
 				<button aria-label="Pan tool" title="Pan tool (hold Space)" aria-pressed={hand} onClick={() => { setPen(false); setHand(true); }}><Hand /></button>
 				<button aria-label="Extend selection" title="Select multiple elements (Ctrl / Cmd + click)" aria-pressed={additiveSelection} onClick={() => { setHand(false); setAdditiveSelection(value => !value); }}><SquareDashedMousePointer /></button>
 				{mode === 'visual' && <>
@@ -791,7 +798,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<button aria-label="Add text" title="Add text" onClick={() => createItem('text')}><Type /></button>
 				<div className="pen-tool"><button aria-label="Draw freehand" title="Pen (P) · draw freehand, Escape to stop" aria-pressed={pen} onClick={() => { setHand(false); setPen(value => !value); }}><PenLine /></button>{pen && <PenOptions ink={ink} onChange={setInk} container={bounds.current}/>}</div>
 				<button aria-label="Add sticky note" title="Add sticky note" onClick={() => createItem('note')}><StickyNote /></button>
-				<button aria-label="Add shape" title="Add shape" onClick={onOpenShapes}><Shapes /></button>
+				<ShapeMenu active={lineTool} onLine={tool => { setHand(false); setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(''); setPenOn(false); setLineTool(tool); }} onShape={shape => createItem('shape', shape)} onMore={onOpenShapes}/>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
 				<button aria-label="Quick add" title="Quick add a resource or drawing (/ or double-click the canvas)" aria-expanded={!!quickAdd} onClick={() => openQuickAdd()}><Plus /></button>
 				<button aria-label="Connect elements" title="Connect elements" aria-expanded={creatingConnection} onClick={() => { setSelectedConnectionId(''); if (!creatingConnection) { setConnectionSourceId(selectedId); onSelect(''); } setCreatingConnection(value => !value); }}><Cable /></button>
@@ -874,7 +881,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			>
 				<CanvasDetail target={bounds} /><CanvasBackground grid={grid} />
 				<AlignmentGuides lines={guideLines}/>
-				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
+				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} onDuplicate={() => run('duplicate')} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
 				{copyHandles && <ConnectedCopyHandles id={selectedIds[0]} onSpawn={direction => {
 					const source = architecture.items.find(item => item.id === selectedIds[0]);
@@ -892,6 +899,18 @@ export const DesignCanvas = memo(function DesignCanvas({
 				const id = crypto.randomUUID(); dispatch({ type: 'addConnectedItem', source: connectorDrop.source, sourcePort: connectorDrop.sourcePort, item: droppedItem(choice, id, connectorDrop.point) });
 				setConnectorDrop(undefined); onSelectionChange([id]); bounds.current?.focus();
 			}}/>}
+			{lineTool && flow && mode === 'visual' && <LineCapture tool={lineTool} flow={flow} architecture={architecture} mode={mode} onCancel={() => setLineTool(undefined)}
+				onLine={(source, target) => {
+					const id = crypto.randomUUID(); setLineTool(undefined);
+					if (lineTool === 'block-arrow' || !canConnectEndpoints(architecture, source, target)) { return; }
+					dispatch({ type: 'connectEndpoints', id, source, target, style: lineToolStyle[lineTool] });
+					onSelectionChange([]); setSelectedConnectionId(id); setShowConnections(true);
+				}}
+				onBlockArrow={(from, to) => {
+					const id = crypto.randomUUID(); const { position, width, height, rotation } = blockArrowBox(from, to); setLineTool(undefined);
+					dispatch({ type: 'addItem', item: { id, kind: 'shape', shape: 'block-arrow', text: '', positions: { visual: position, technical: position }, width, height, rotation: normaliseRotation(rotation), members: [] } });
+					onSelectionChange([id]);
+				}}/>}
 			{pen && flow && <InkCapture flow={flow} zoom={zoom} ink={ink} onStroke={(position, size, path, ink) => { const id = crypto.randomUUID(); dispatch({ type: 'addItem', item: { id, kind: 'ink', text: '', path, strokeColor: ink.strokeColor, strokeWidth: ink.strokeWidth, positions: { visual: position, technical: position }, width: size.width, height: size.height, members: [] } }); }}/>}
 			{creatingConnection ? <ConnectionCreate architecture={architecture} selectedId={connectionSourceId} dispatch={dispatch} onClose={() => { setCreatingConnection(false); bounds.current?.querySelector<HTMLButtonElement>('[aria-label="Connect elements"]')?.focus(); }}/> : null}
 			{quickAdd && <QuickAdd at={quickAdd} containerName={architecture.resources.find(item => item.id === quickAdd.containerId)?.name} defaultProvider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onPick={pickQuickAdd} onClose={() => { setQuickAdd(undefined); bounds.current?.focus({ preventScroll: true }); }} />}

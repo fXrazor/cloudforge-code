@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'reac
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban, Tag } from 'lucide-react';
 import type { Action, BoardItem } from './model.ts';
 import type { TextAppearance } from './canvasOperations.ts';
-import { shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
+import { shapeDefaults, shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { ElementAppearance } from './ElementAppearance.tsx';
 import { NoteTagPicker } from './NoteTags.tsx';
@@ -56,12 +56,13 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 	}
 	if (item.kind === 'icon') { return <div className="appearance-strip" role="group" aria-label="Icon appearance">{more}</div>; }
 	const convertible = item.kind === 'note' || item.kind === 'shape' || item.kind === 'text';
-	const defaultFill = item.kind === 'note' ? '#fff0b5' : '#eef2ff';
+	const shapeLook = shapeDefaults(item.shape, '#1d2233');
+	const defaultFill = item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeLook.fill : '#eef2ff';
 	const fill = item.fill ?? (item.kind === 'text' || item.kind === 'frame' ? 'transparent' : defaultFill);
 	const textColour = item.textColor ?? (fill === 'transparent' ? '#203049' : shapeTextColor(fill));
 	const align = item.textAlign ?? (item.kind === 'shape' ? 'center' : 'left');
 	const AlignIcon = alignIcons[align];
-	const border = item.strokeColor ?? '#7565bd';
+	const border = item.strokeColor ?? (item.kind === 'shape' ? shapeLook.stroke : '#7565bd');
 	return <div className="appearance-strip" role="group" aria-label="Drawing appearance">
 		{convertible && <select className="strip-select" aria-label="Switch element type" data-tip="Type" value={item.kind === 'shape' ? 'shape:' + (item.shape ?? 'rectangle') : item.kind} onChange={event => {
 			const value = event.target.value;

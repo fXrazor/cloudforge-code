@@ -1,9 +1,9 @@
-import type { Dispatch, ReactNode } from 'react';
-import { ArrowRightLeft, MoveLeft, MoveRight, MoreHorizontal, RotateCcw, Trash2, Type, X } from 'lucide-react';
+import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
+import { ArrowRightLeft, CopyPlus, MoveLeft, MoveRight, MoreHorizontal, RotateCcw, Trash2, Type, X } from 'lucide-react';
 import type { Action, DesignConnection } from './model.ts';
 
 /** Miro-style single edit bar for a line: type, colour, style, weight, arrows, label, then less common options behind menus. */
-export function ConnectionTools({ connection, dispatch, onClose, children }: { connection: DesignConnection; dispatch: Dispatch<Action>; onClose: () => void; children?: ReactNode }) {
+export function ConnectionTools({ connection, dispatch, onDuplicate, onClose, children }: { connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
 	const update = (patch: Partial<DesignConnection>) => dispatch({ type: 'updateConnection', id: connection.id, patch });
 	const service = !!connection.origin;
 	return <section className="connection-tools line-bar nodrag nopan" role="toolbar" aria-label="Edit design connection" title={service ? 'Source graph connection · ' + connection.origin!.edgeKind + ' · appearance only' : 'Design connection · visual link, no Terraform dependency'}
@@ -17,12 +17,13 @@ export function ConnectionTools({ connection, dispatch, onClose, children }: { c
 		<details className="line-bar-menu connection-label-options"><summary aria-label="Label formatting" data-tip="Label formatting">Aa</summary><div className="line-bar-panel">
 			<label>Size<select aria-label="Connection label size" value={connection.labelFontSize ?? 11} onChange={event => update({ labelFontSize: Number(event.target.value) })}>{[10, 11, 12, 14, 16, 20, 24, 32].map(size => <option key={size}>{size}</option>)}</select></label>
 			<label>Position<select aria-label="Connection label position" value={connection.labelPosition ?? 'center'} onChange={event => update({ labelPosition: event.target.value as DesignConnection['labelPosition'] })}><option value="above">Above line</option><option value="center">On line</option><option value="below">Below line</option></select></label>
-			<label>Text colour<input aria-label="Connection label colour" type="color" value={connection.labelColor ?? '#7565bd'} onChange={event => update({ labelColor: event.target.value })}/></label>
+			<label>Text colour<input aria-label="Connection label colour" type="color" value={connection.labelColor ?? '#1d2233'} onChange={event => update({ labelColor: event.target.value })}/></label>
 		</div></details>
 		<span className="line-bar-divider" aria-hidden="true"/>
 		{!service && <button type="button" className="line-bar-icon" aria-label="Reverse connection direction" data-tip="Reverse direction" onClick={() => dispatch({ type: 'reverseConnection', id: connection.id })}><ArrowRightLeft size={15}/></button>}
 		{connection.waypoint && <button type="button" className="line-bar-icon" aria-label="Reset connection bend" data-tip="Reset bend" onClick={() => update({ waypoint: undefined })}><RotateCcw size={15}/></button>}
 		{children && <details className="line-bar-menu connection-endpoint-fields"><summary aria-label="Endpoints" data-tip="Endpoints and ports"><MoreHorizontal size={16}/></summary><div className="line-bar-panel">{children}</div></details>}
+		{!service && <button type="button" className="line-bar-icon" aria-label="Duplicate line" data-tip="Duplicate (Ctrl+D)" onClick={onDuplicate}><CopyPlus size={15}/></button>}
 		{!service && <button type="button" className="line-bar-icon line-bar-danger" aria-label="Delete design connection" data-tip="Delete (Del)" onClick={() => { dispatch({ type: 'deleteConnection', id: connection.id }); onClose(); }}><Trash2 size={15}/></button>}
 		<button type="button" className="line-bar-icon" aria-label="Close connection tools" data-tip="Close (Esc)" onClick={onClose}><X size={15}/></button>
 	</section>;
@@ -33,32 +34,50 @@ const paths: { value: NonNullable<DesignConnection['routing']>; label: string; d
 	{ value: 'elbow', label: 'Elbow', d: 'M3 15H10V5H17' },
 	{ value: 'curve', label: 'Curve', d: 'M3 15C10 15 10 5 17 5' },
 ];
+const patterns: { value: NonNullable<DesignConnection['pattern']>; label: string; dash?: string }[] = [
+	{ value: 'solid', label: 'Solid' }, { value: 'dashed', label: 'Dashed', dash: '5 3.5' }, { value: 'dotted', label: 'Dotted', dash: '0.1 3.2' },
+];
 
-const swatches = ['#7565bd', '#1f6feb', '#0f9d8a', '#2e7d32', '#e3a008', '#e8590c', '#d6336c', '#6b7285', '#1d2233'];
+const swatches = ['#1d2233', '#6b7285', '#1f6feb', '#0f9d8a', '#2e7d32', '#e3a008', '#e8590c', '#d6336c', '#7565bd', '#ffffff'];
 
-/** Path, colour, stroke style and weight: shared by design connections and dependency lines. */
-export function LineStyleControls({ prefix, value, fallbackColour = '#7565bd', defaultPattern = 'solid', onChange }: {
-	prefix: 'Connection' | 'Dependency'; value: Pick<DesignConnection, 'routing' | 'stroke' | 'pattern' | 'width'>; fallbackColour?: string; defaultPattern?: NonNullable<DesignConnection['pattern']>;
+/** One "Line type" box (thickness, route, stroke style) and the colour menu: shared by design connections and dependency lines. */
+export function LineStyleControls({ prefix, value, fallbackColour, defaultPattern = 'solid', onChange }: {
+	prefix: 'Connection' | 'Dependency'; value: Pick<DesignConnection, 'routing' | 'stroke' | 'pattern' | 'width'>;
+	/** Colour shown while none is chosen. Without it the line follows the theme: black on light, light on dark. */
+	fallbackColour?: string; defaultPattern?: NonNullable<DesignConnection['pattern']>;
 	onChange: (patch: Pick<DesignConnection, 'routing' | 'stroke' | 'pattern' | 'width'>) => void;
 }) {
-	const colour = value.stroke ?? fallbackColour;
+	const colour = value.stroke ?? fallbackColour ?? 'var(--text)';
+	const pattern = value.pattern ?? defaultPattern; const routing = value.routing ?? 'elbow'; const width = value.width ?? 1.5;
+	const [sliding, setSliding] = useState<number>();
+	// The slider previews its number and writes once, on release, so a drag is one undo step.
+	const commit = () => { if (sliding !== undefined && sliding !== width) { onChange({ width: sliding }); } setSliding(undefined); };
 	return <>
-		<PathPicker label={prefix + ' path'} value={value.routing ?? 'elbow'} onChange={routing => onChange({ routing })}/>
-		<span className="line-bar-divider" aria-hidden="true"/>
-		<details className="line-bar-menu"><summary aria-label="Line colour" data-tip="Colour"><span className="line-bar-swatch" style={{ background: colour }}/></summary><div className="line-bar-panel line-bar-swatches">
-			{swatches.map(swatch => <button key={swatch} type="button" aria-label={'Colour ' + swatch} aria-pressed={colour.toLowerCase() === swatch} style={{ background: swatch }} onClick={() => onChange({ stroke: swatch })}/>)}
-			<label className="line-bar-custom" title="Custom colour"><input aria-label={prefix + ' colour'} type="color" value={colour} onChange={event => onChange({ stroke: event.target.value })}/></label>
-		</div></details>
-		<select className="line-bar-select" aria-label={prefix + ' stroke style'} title="Line style" value={value.pattern ?? defaultPattern} onChange={event => onChange({ pattern: event.target.value as DesignConnection['pattern'] })}><option value="solid">━ Solid</option><option value="dashed">╍ Dashed</option><option value="dotted">┄ Dotted</option></select>
-		<select className="line-bar-select" aria-label={prefix + ' weight'} title="Thickness" value={value.width ?? 1.5} onChange={event => onChange({ width: Number(event.target.value) })}>{[1, 1.5, 2, 3, 4, 6, 8].map(width => <option key={width} value={width}>{width} px</option>)}</select>
+		<LineMenu className="line-type-menu" label="Line type" trigger={<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d={paths.find(path => path.value === routing)!.d} fill="none" stroke="currentColor" strokeWidth={Math.min(4, Math.max(1.4, width))} strokeDasharray={patterns.find(item => item.value === pattern)!.dash} strokeLinecap="round" strokeLinejoin="round"/></svg>}>
+			<div className="line-bar-panel line-type-panel">
+				<label className="line-type-width"><input type="range" aria-label={prefix + ' weight'} min={1} max={8} step={0.5} value={sliding ?? width} onChange={event => setSliding(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}/><span>{sliding ?? width} px</span></label>
+				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' path'}>{paths.map(path => <button key={path.value} type="button" role="radio" aria-checked={routing === path.value} aria-label={path.label} title={path.label} onClick={() => onChange({ routing: path.value })}>
+					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={path.d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></button>)}</div>
+				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' stroke style'}>{patterns.map(item => <button key={item.value} type="button" role="radio" aria-checked={pattern === item.value} aria-label={item.label} title={item.label} onClick={() => onChange({ pattern: item.value })}>
+					<svg viewBox="0 0 24 20" width="24" height="20" aria-hidden="true"><path d="M2 10H22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeDasharray={item.dash} strokeLinecap="round"/></svg></button>)}</div>
+			</div>
+		</LineMenu>
+		<LineMenu label="Line colour" tip="Colour" trigger={<span className="line-bar-swatch" style={{ background: colour }}/>}><div className="line-bar-panel line-bar-swatches">
+			{!fallbackColour && <button type="button" className="is-automatic" aria-label="Automatic colour" title="Automatic: black on light, light on dark" aria-pressed={!value.stroke} onClick={() => onChange({ stroke: undefined })}/>}
+			{swatches.map(swatch => <button key={swatch} type="button" aria-label={'Colour ' + swatch} aria-pressed={value.stroke?.toLowerCase() === swatch} style={{ background: swatch }} onClick={() => onChange({ stroke: swatch })}/>)}
+			<label className="line-bar-custom" title="Custom colour"><input aria-label={prefix + ' colour'} type="color" value={value.stroke ?? fallbackColour ?? '#1d2233'} onChange={event => onChange({ stroke: event.target.value })}/></label>
+		</div></LineMenu>
 	</>;
 }
 
-/** Line type as three drawn choices (Miro's Type control), not a text dropdown. */
-export function PathPicker({ label, value, onChange }: { label: string; value: NonNullable<DesignConnection['routing']>; onChange: (routing: NonNullable<DesignConnection['routing']>) => void }) {
-	return <div className="path-picker" role="radiogroup" aria-label={label}>
-		{paths.map(path => <button key={path.value} type="button" role="radio" aria-checked={value === path.value} aria-label={path.label} title={path.label} onClick={() => onChange(path.value)}>
-			<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d={path.d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-		</button>)}
-	</div>;
+/** A menu on the line bar that closes on a click outside or Escape. */
+function LineMenu({ label, tip = label, trigger, className = '', children }: { label: string; tip?: string; trigger: ReactNode; className?: string; children: ReactNode }) {
+	const root = useRef<HTMLDetailsElement>(null);
+	useEffect(() => {
+		const close = (event: PointerEvent) => { if (root.current?.open && !root.current.contains(event.target as Node)) { root.current.open = false; } };
+		document.addEventListener('pointerdown', close, true);
+		return () => document.removeEventListener('pointerdown', close, true);
+	}, []);
+	return <details ref={root} className={('line-bar-menu ' + className).trim()} onKeyDown={event => { if (event.key === 'Escape' && root.current?.open) { event.stopPropagation(); root.current.open = false; root.current.querySelector('summary')?.focus(); } }}>
+		<summary aria-label={label} data-tip={tip}>{trigger}</summary>{children}</details>;
 }

@@ -1,5 +1,5 @@
 import { resourceGraphic } from './resourceGraphic.ts';
-import { shapeDefinition, shapeTextColor, shapeStrokeDash } from './shapes.ts';
+import { shapeDefaults, shapeDefinition, shapeTextColor, shapeStrokeDash } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { rotatedCorners } from './rotation.ts';
 import { connectionPath, connectionDash, connectionPathBounds } from './connectionGeometry.ts';
@@ -13,6 +13,9 @@ import { resourceDefinition } from './fixture.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
 import { NOTE_TAG_FONT, NOTE_TAG_TEXT, chipText, noteTagLayout } from './noteTags.ts';
 import { DRAWING_LINE_HEIGHT, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
+
+/** Lines without a chosen colour are black in exports, which always have a light background. */
+export const LINE_INK = '#1d2233';
 
 const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!);
 
@@ -31,7 +34,7 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 		const width = item.strokeWidth ?? inkDefaults.strokeWidth; const inkDash = shapeStrokeDash(item.strokeStyle ?? 'solid', width);
 		return `<g data-element="${escape(item.id)}" aria-label="Freehand drawing" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}"><svg width="${item.width}" height="${item.height}" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><path d="${path}" fill="none" stroke="${escape(item.strokeColor ?? inkDefaults.strokeColor)}" stroke-width="${width}" ${inkDash ? `stroke-dasharray="${inkDash}"` : ''} stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg></g>`;
 	}
-	const fill = item.fill ?? (item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? '#eef2ff' : 'transparent');
+	const fill = item.fill ?? (item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeDefaults(item.shape, LINE_INK).fill : 'transparent');
 	const { fontSize, lines } = resolveDrawingTypography(item);
 	const { insetTop, insetRight, insetBottom, insetLeft, width: boxWidth, height: boxHeight } = drawingTextBox(item);
 	const alignment = item.textAlign ?? (item.kind === 'shape' ? 'center' : 'left');
@@ -41,7 +44,7 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const textY = item.kind === 'frame' ? -12 : (vertical === 'middle' ? insetTop + (boxHeight - blockHeight) / 2 : vertical === 'bottom' ? item.height - insetBottom - blockHeight : insetTop) + fontSize;
 	const family = item.fontFamily === 'serif' ? 'Georgia, serif' : item.fontFamily === 'mono' ? 'Consolas, monospace' : 'Mona Sans, Segoe UI, sans-serif';
 	const colour = item.textColor ?? (item.kind === 'text' || item.kind === 'frame' ? '#203049' : shapeTextColor(fill));
-	const border = escape(item.strokeColor ?? (item.kind === 'shape' ? '#7565bd' : '#b8c6dc'));
+	const border = escape(item.strokeColor ?? (item.kind === 'shape' ? shapeDefaults(item.shape, LINE_INK).stroke : '#b8c6dc'));
 	const strokeWidth = item.strokeWidth ?? (item.kind === 'shape' ? 1.5 : 1);
 	const dash = shapeStrokeDash(item.strokeStyle ?? (item.kind === 'frame' ? 'dashed' : 'solid'), strokeWidth);
 	const geometry = item.kind === 'shape' ? `<svg width="${item.width}" height="${item.height}" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${shapeDefinition(item.shape).path}" fill="${escape(fill)}" stroke="${border}" stroke-width="${strokeWidth}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` : `<rect width="${item.width}" height="${item.height}" rx="${item.kind === 'frame' ? 8 : 0}" fill="${escape(fill)}" stroke="${item.kind === 'text' ? 'none' : border}" stroke-width="${strokeWidth}" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
@@ -82,7 +85,7 @@ export async function presentationSvg(architecture: Architecture): Promise<strin
   const ends = connectionEnds(architecture, edge, 'visual');
   if (!ends) { return ''; }
   const [path, labelX, labelY] = connectionPath(edge, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides);
-  const colour = escape(edge.stroke ?? '#7565bd'); const dash = connectionDash(edge);
+  const colour = escape(edge.stroke ?? LINE_INK); const dash = connectionDash(edge);
   return `<g><defs><marker id="connection-arrow-${index}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="${colour}"/></marker></defs><path d="${path}" stroke="${colour}" stroke-width="${edge.width ?? 1.5}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round" fill="none" ${edge.startArrow ? `marker-start="url(#connection-arrow-${index})"` : ''} ${edge.endArrow === false ? '' : `marker-end="url(#connection-arrow-${index})"`}/>${edge.label ? `<text x="${labelX}" y="${labelY + (edge.labelPosition === 'above' ? -18 : edge.labelPosition === 'below' ? 18 : 0)}" text-anchor="middle" dominant-baseline="middle" font-size="${edge.labelFontSize ?? 11}" fill="${escape(edge.labelColor ?? '#203049')}">${escape(edge.label)}</text>` : ''}</g>`;
  }).join('');
  const resources = new Map(architecture.resources.map((resource, index) => { const size = resourceIconSize(resource); const bounds=resourceDimensions(architecture,resource,'visual');return [resource.id, `<g data-element="${escape(resource.id)}" transform="translate(${resource.positions.visual.x},${resource.positions.visual.y})">${isResourceContainer(resource)?`<rect width="${bounds.width}" height="${bounds.height}" rx="8" fill="#f8faff" fill-opacity="0.3" stroke="#b8c6dc"/><rect width="${bounds.width}" height="44" rx="8" fill="white" stroke="#b8c6dc"/><image href="${icons[index]}" x="12" y="11" width="22" height="22"/><text x="42" y="27" font-size="12">${escape(resource.label||resource.name)} · ${escape(resourceDefinition(resource).label)}</text>`:`<image href="${icons[index]}" width="${size}" height="${size}"/><text x="${size/2}" y="${size+20}" text-anchor="middle" font-size="11">${escape(resource.label || resource.name)}</text>`}</g>`]; }));

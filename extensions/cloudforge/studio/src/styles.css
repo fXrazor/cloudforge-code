@@ -62,7 +62,7 @@ h3 { font-size: 13px; font-weight: 650; }
 	--success: #24724d;
 	--danger: #ba3545;
 	--warning: #94610b;
-	--dependency: #8977b9;
+	--dependency: #4b5468;
 	/* Unselected Terraform dependency lines: barely there, so the diagram reads first. */
 	--dependency-quiet: #b4bccb;
 	height: 100dvh;
@@ -90,7 +90,7 @@ h3 { font-size: 13px; font-weight: 650; }
 	--success: #9eceb0;
 	--danger: #ff9ca6;
 	--warning: #eac173;
-	--dependency: #b5a4e1;
+	--dependency: #d3d7e2;
 	--dependency-quiet: #596276;
 }
 
@@ -1577,6 +1577,26 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .strip-wide-button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .appearance-strip [data-tip]:hover::after, .selection-quick-actions > [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); translate: -50% 0; z-index: 50; width: max-content; max-width: 220px; padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--panel-solid); font-size: 11px; font-weight: 500; line-height: 1.3; pointer-events: none; animation: cf-fade .12s ease .35s both; }
 .selection-quick-actions > [data-tip] { position: relative; }
+
+/* Line type box (thickness, route, stroke style) */
+.line-type-panel { width: 156px; min-width: 0; }
+.line-type-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.connection-tools.line-bar .line-type-row button { display: grid; place-items: center; height: 34px; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text); cursor: pointer; }
+.connection-tools.line-bar .line-type-row button:hover { background: var(--hover, color-mix(in srgb, var(--text) 7%, transparent)); }
+.connection-tools.line-bar .line-type-row button[aria-checked="true"] { background: var(--selection); color: var(--accent); }
+.line-bar-panel .line-type-width { grid-template-columns: 1fr auto; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.line-bar-panel .line-type-width input[type=range] { width: 100%; min-height: 0; height: 18px; padding: 0; border: 0; background: transparent; accent-color: var(--accent); }
+.connection-tools.line-bar .line-bar-swatches button.is-automatic { background: linear-gradient(135deg, #1d2233 50%, #f3f1fa 50%); }
+
+/* Shapes and lines menu on the tool rail */
+.shape-menu { position: relative; }
+.shape-menu-panel { position: absolute; left: calc(100% + 12px); top: -8px; z-index: 20; display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-solid); box-shadow: 0 12px 32px -10px #0004; animation: cf-pop .14s cubic-bezier(.2, .8, .3, 1); }
+.shape-menu-grid { display: grid; grid-template-columns: repeat(5, 36px); gap: 2px; }
+.shape-menu-grid + .shape-menu-grid { padding-top: 8px; border-top: 1px solid var(--border); }
+.canvas-tools .shape-menu-grid button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 8px; color: var(--text); }
+.shape-menu-grid svg { width: 20px; height: 20px; }
+.shape-menu-grid path { stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.canvas-tools .shape-menu-more { width: 100%; height: 32px; border-radius: 8px; background: var(--input); font-size: 12px; font-weight: 600; }
 
 /* Sticky-note tags */
 .note-tags > span { position: absolute; box-sizing: border-box; padding: 0 7px; border-radius: 4px; line-height: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

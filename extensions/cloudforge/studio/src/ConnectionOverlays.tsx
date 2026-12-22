@@ -15,8 +15,8 @@ type Projector = { screenToFlowPosition: (point: Position) => Position };
 type Preview = { side: 'source' | 'target'; endpoint: DesignEndpoint; valid: boolean; label: string };
 
 /** Bare coordinates are SVG/HTML viewport overlays, never fabricated React Flow nodes. */
-export function ConnectionOverlays({ architecture, mode, selectedId, showLabels, canvas, flow, dispatch, onSelect, onClose }: {
-	architecture: Architecture; mode: DesignMode; selectedId: string; showLabels: boolean;
+export function ConnectionOverlays({ architecture, mode, selectedId, showLabels, onDuplicate, canvas, flow, dispatch, onSelect, onClose }: {
+	architecture: Architecture; mode: DesignMode; selectedId: string; showLabels: boolean; onDuplicate: () => void;
 	canvas: RefObject<HTMLElement | null>; flow: Projector; dispatch: Dispatch<Action>; onSelect: (id: string) => void; onClose: () => void;
 }) {
 	const viewport = useViewport(); const { zoom } = viewport;
@@ -67,38 +67,11 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 
 	/** Ctrl / Cmd drops the end freely without snapping to an element (as in Miro); Shift keeps the line at 45° steps. */
 	function candidate(clientX: number, clientY: number, side: 'source' | 'target', keys: { free?: boolean; straight?: boolean } = {}): Preview {
-		let position = flow.screenToFlowPosition({ x: clientX, y: clientY });
-		const other = selected && anchor(selected, side === 'source' ? 'target' : 'source', false);
-		if (keys.straight && other) { position = constrainAngle(other, position); }
-		let endpoint = pointEndpoint(position);
-		const hit = keys.free || keys.straight ? undefined : document.elementsFromPoint(clientX, clientY).find(element => element.closest('.react-flow__node'));
-		const node = hit?.closest<HTMLElement>('.react-flow__node');
-		const id = node?.dataset.id;
-		const target = connectableElements(architecture).find(item => item.id === id);
-		// Empty infrastructure container space is still canvas, not an invisible connection target.
-		if (target && (!node?.querySelector('.resource-container') || hit?.closest('.resource-container-heading, .react-flow__handle'))) {
-			const port = hit?.closest<HTMLElement>('.react-flow__handle')?.dataset.handleid;
-			if (port && endpointPorts.includes(port as EndpointPort)) {
-				endpoint = elementEndpoint(target.id, port as EndpointPort);
-			} else {
-				const drawing = architecture.items.find(item => item.id === target.id);
-				const rect = node?.getBoundingClientRect();
-				const topLeft = rect ? flow.screenToFlowPosition({ x: rect.left, y: rect.top }) : drawing?.positions[mode];
-				const bottomRight = rect ? flow.screenToFlowPosition({ x: rect.right, y: rect.bottom }) : undefined;
-				const box = drawing
-					? { x: drawing.positions[mode].x, y: drawing.positions[mode].y, width: drawing.width, height: drawing.height }
-					: topLeft && bottomRight ? { x: topLeft.x, y: topLeft.y, width: Math.max(1, bottomRight.x - topLeft.x), height: Math.max(1, bottomRight.y - topLeft.y) } : undefined;
-				if (box) {
-					const projected = projectPerimeterAnchor(box, position, drawing?.rotation ?? 0);
-					endpoint = elementEndpoint(target.id, projected.port, projected.anchor);
-				} else {
-					endpoint = elementEndpoint(target.id, side === 'source' ? 'output' : 'input');
-				}
-			}
-		}
+		const other = keys.straight && selected ? anchor(selected, side === 'source' ? 'target' : 'source', false) : undefined;
+		const endpoint = other ? pointEndpoint(constrainAngle(other, flow.screenToFlowPosition({ x: clientX, y: clientY }))) : endpointAt(architecture, flow, mode, { x: clientX, y: clientY }, side, keys.free || keys.straight);
 		const valid = !!selected && canConnectEndpoints(architecture, side === 'source' ? endpoint : selected.source, side === 'target' ? endpoint : selected.target, selected.id);
 		const perimeterNote = endpoint.kind === 'element' && endpoint.anchor ? ' (perimeter)' : '';
-		return { side, endpoint, valid, label: !valid ? 'Cannot connect here' : endpoint.kind === 'point' ? keys.free ? 'Free point · snapping off' : keys.straight ? 'Straight · 45° steps' : 'Loose point · hold Ctrl to place freely' : 'Attach to ' + target!.label + perimeterNote };
+		return { side, endpoint, valid, label: !valid ? 'Cannot connect here' : endpoint.kind === 'point' ? keys.free ? 'Free point · snapping off' : keys.straight ? 'Straight · 45° steps' : 'Loose point · hold Ctrl to place freely' : 'Attach to ' + connectableElements(architecture).find(item => item.id === endpoint.elementId)?.label + perimeterNote };
 	}
 
 	const cancel = () => { drag.current = undefined; setPreview(undefined); };
@@ -145,7 +118,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 				const activeLink = link.id === selectedId && waypointPreview ? { ...link, waypoint: waypointPreview } : link;
 				const [path, labelX, labelY] = connectionPath(activeLink, start.x, start.y, end.x, end.y, sidesOf(link));
 				const marker = 'loose-arrow-' + encodeURIComponent(link.id); const active = link.id === selectedId;
-				const colour = link.stroke ?? 'var(--accent)'; const font = link.labelFontSize ?? 11;
+				const colour = link.stroke ?? 'var(--text)'; const font = link.labelFontSize ?? 11;
 				const textY = labelY + (link.labelPosition === 'above' ? -18 : link.labelPosition === 'below' ? 18 : 0);
 				return <g key={link.id} className="react-flow__edge loose-connection" data-id={link.id} role="group" aria-roledescription="design connection" tabIndex={0} aria-label={'Design connection: ' + (link.label || 'canvas link')}
 					onClick={event => { event.stopPropagation(); onSelect(link.id); }}>
@@ -187,7 +160,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		{waypointPreview && selected && <span className="connection-drop-feedback" role="status" style={{ transform: `translate(${waypointPreview.x}px,${waypointPreview.y}px) scale(${1 / zoom})` }} data-valid="true">Bend route · double-click to reset</span>}
 		{preview && selected && <span className="connection-drop-feedback" role="status" style={{ transform: `translate(${anchor(selected, preview.side)?.x ?? 0}px,${anchor(selected, preview.side)?.y ?? 0}px) scale(${1 / zoom})` }} data-valid={preview.valid}>{preview.label}</span>}
 		{selected && source && target && <div ref={toolbar} className="selection-anchor connection-overlay-tools" style={{ transform: `translate(${world.x}px,${world.y}px) scale(${1 / zoom})`, width: toolWidth, '--selection-max-width': toolWidth + 'px' } as React.CSSProperties}>
-			<ConnectionTools connection={selected} dispatch={dispatch} onClose={onClose}>
+			<ConnectionTools connection={selected} dispatch={dispatch} onDuplicate={onDuplicate} onClose={onClose}>
 				{!selected.id.includes('->') && <div className="endpoint-field-list">
 					{(['source', 'target'] as const).map(side => <EndpointField key={side} architecture={architecture} connection={selected} side={side} point={side === 'source' ? source : target} onChange={endpoint => update(side, endpoint)}/>)}
 				</div>}
@@ -200,6 +173,38 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 export const labelIsAuthored = (link: DesignConnection) => !!link.label && (!link.origin || link.label !== link.origin.edgeKind);
 
 const modifierKeys = (event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => ({ free: event.ctrlKey || event.metaKey, straight: event.shiftKey });
+
+/** What a line end dropped at a screen point attaches to: a port, the nearest edge point of an element, or the bare canvas. */
+export function endpointAt(architecture: Architecture, flow: Projector, mode: DesignMode, client: Position, side: 'source' | 'target', free = false): DesignEndpoint {
+	const position = flow.screenToFlowPosition(client);
+	let endpoint = pointEndpoint(position);
+	const hit = free ? undefined : document.elementsFromPoint(client.x, client.y).find(element => element.closest('.react-flow__node'));
+	const node = hit?.closest<HTMLElement>('.react-flow__node');
+	const id = node?.dataset.id;
+	const target = connectableElements(architecture).find(item => item.id === id);
+	// Empty infrastructure container space is still canvas, not an invisible connection target.
+	if (target && (!node?.querySelector('.resource-container') || hit?.closest('.resource-container-heading, .react-flow__handle'))) {
+		const port = hit?.closest<HTMLElement>('.react-flow__handle')?.dataset.handleid;
+		if (port && endpointPorts.includes(port as EndpointPort)) {
+			endpoint = elementEndpoint(target.id, port as EndpointPort);
+		} else {
+			const drawing = architecture.items.find(item => item.id === target.id);
+			const rect = node?.getBoundingClientRect();
+			const topLeft = rect ? flow.screenToFlowPosition({ x: rect.left, y: rect.top }) : drawing?.positions[mode];
+			const bottomRight = rect ? flow.screenToFlowPosition({ x: rect.right, y: rect.bottom }) : undefined;
+			const box = drawing
+				? { x: drawing.positions[mode].x, y: drawing.positions[mode].y, width: drawing.width, height: drawing.height }
+				: topLeft && bottomRight ? { x: topLeft.x, y: topLeft.y, width: Math.max(1, bottomRight.x - topLeft.x), height: Math.max(1, bottomRight.y - topLeft.y) } : undefined;
+			if (box) {
+				const projected = projectPerimeterAnchor(box, position, drawing?.rotation ?? 0);
+				endpoint = elementEndpoint(target.id, projected.port, projected.anchor);
+			} else {
+				endpoint = elementEndpoint(target.id, side === 'source' ? 'output' : 'input');
+			}
+		}
+	}
+	return endpoint;
+}
 
 /** Keep a dragged end on the nearest 45° ray from the fixed end. */
 export function constrainAngle(from: Position, to: Position): Position {

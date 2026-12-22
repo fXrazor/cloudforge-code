@@ -229,7 +229,7 @@ export type Edit =
 	| { type: 'reverseConnection'; id: string }
 	| { type: 'styleDependency'; key: string; patch: DependencyStyle | null }
 	| { type: 'deleteConnection'; id: string }
-	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint }
+	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow'> }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
 	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
@@ -444,7 +444,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 			return architecture.connections.some(connection => connection.id === action.id && !connection.origin && !connection.id.includes('->')) ? { ...architecture, connections: architecture.connections.filter(connection => connection.id !== action.id) } : architecture;
 		case 'connectEndpoints': {
 			if (!action.id || action.id.includes('->') || architecture.connections.some(link => link.id === action.id) || !canConnectEndpoints(architecture, action.source, action.target)) { return architecture; }
-			return { ...architecture, connections: [...architecture.connections, { id: action.id, source: action.source, target: action.target }] };
+			return { ...architecture, connections: [...architecture.connections, { id: action.id, source: action.source, target: action.target, ...action.style }] };
 		}
 		case 'reconnectConnection': {
 			const link = architecture.connections.find(item => item.id === action.id);
