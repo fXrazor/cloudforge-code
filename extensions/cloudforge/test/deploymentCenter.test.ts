@@ -924,3 +924,17 @@ test('Shared Runs renders batch list entries, collapsible batch composer, select
 	assert.match(html, /#41 · childStateChanged · deployment-run-application · status=applying/);
 	assert.match(html, /Earlier events were pruned; batch state was resynchronized/);
 });
+
+test('stored runs hold masked error text, including runs saved before masking', () => {
+	const leak = { severity: 'error' as const, summary: 'Login failed: password="hunter2 secret"', detail: 'subscription 11111111-2222-3333-4444-555555555555' };
+	const reviewed: ReviewedPlan = { plan: plan(), architectureId: 'arch', architectureName: 'web', preparedAt: 0 };
+	const progress = parseDeploymentProgress({ deploymentId: id, state: 'failed', durationMs: 5, resources: [], diagnostics: [leak] })!;
+	const event = { seq: 1, atMs: 1, kind: 'diagnostic', diagnostic: leak } as DeploymentEvent;
+	const run = runFromProgress(reviewed, 5, 'azure: EXN-Dev', progress, 99, [event]);
+	const old = parseRunHistory(JSON.parse(JSON.stringify([{ ...run, events: [event], diagnostics: [leak] }])));
+	for (const stored of [run, old[0]]) {
+		assert.doesNotMatch(JSON.stringify(stored), /hunter2|11111111-2222/);
+		assert.match(stored.diagnostics![0].summary, /^Login failed: password=\[redacted\]/);
+		assert.equal(stored.events!.length, 1);
+	}
+});

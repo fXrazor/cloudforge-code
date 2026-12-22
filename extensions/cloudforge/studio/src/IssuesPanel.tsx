@@ -9,6 +9,7 @@ import { isStaleDiagnostic, type Diagnostic } from './diagnostics.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import { fieldLabel } from './fieldLabel.ts';
+import { ID_IN_NAME_FIELD } from './referenceRepairs.ts';
 import type { HostDeployStateSummary, HostDeployTargetSummary, HostDependencyReport, HostEngineInitOfflineReport, HostEnginePlanReport, HostEngineValidateReport, HostExportAuditReport, HostOfflineMirrorReadiness, HostValidationRun } from './webviewBridge.ts';
 
 export type IssueSeverityFilter = 'all' | 'error' | 'warning';
@@ -71,10 +72,12 @@ const sourceBadgeLabel: Record<NonNullable<Diagnostic['source']>, string> = {
 };
 
 /** The inspector owns the sole vertical scroll area; every issue opens its source field. */
-export function IssuesPanel({ architecture, findings, onReveal, host, guidance, onGuidanceAction, severityFilter = 'all', onSeverityFilterChange }: {
+export function IssuesPanel({ architecture, findings, onReveal, onFix, host, guidance, onGuidanceAction, severityFilter = 'all', onSeverityFilterChange }: {
 	architecture: Architecture;
 	findings: Diagnostic[];
 	onReveal: (finding: Diagnostic) => void;
+	/** Applies the one-click fix of a finding that has one. */
+	onFix?: (finding: Diagnostic) => void;
 	host?: IssuesHostContext;
 	guidance?: NextStepGuidance;
 	onGuidanceAction?: (action: GuidanceAction) => void;
@@ -130,7 +133,7 @@ export function IssuesPanel({ architecture, findings, onReveal, host, guidance, 
 			{host.availableEngine && host.onFormatArchitecture && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Format architecture .tf files with ' + (host.availableEngine === 'openTofu' ? 'OpenTofu' : 'Terraform') + ' fmt' : 'Open an architecture in CloudForge Project to format'} onClick={host.onFormatArchitecture}><Sparkles size={14} /><span>Format</span></button>}
 		</div>}
 		{!visibleCount && <p className="issues-clear"><CircleCheck size={16}/>{severityFilter === 'error' ? 'No errors found by current checks.' : severityFilter === 'warning' ? 'No warnings found by current checks.' : host?.engineReport?.valid ? 'CLI validation and local checks passed.' : 'No issues found by current checks.'}</p>}
-		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{byResource(group.items, resourceNameById).map(bucket=><div key={bucket.resourceId || 'architecture'} className="issues-resource" role="group" aria-label={bucket.name + ': ' + bucket.items.length + ' ' + (group.severity === 'error' ? 'error' : 'warning') + (bucket.items.length === 1 ? '' : 's')}><h4 title={bucket.name}><span>{bucket.name}</span><span className="issues-resource-count">{bucket.items.length}</span></h4>{bucket.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} host={host}/>)}</div>)}</div>:null)}
+		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{byResource(group.items, resourceNameById).map(bucket=><div key={bucket.resourceId || 'architecture'} className="issues-resource" role="group" aria-label={bucket.name + ': ' + bucket.items.length + ' ' + (group.severity === 'error' ? 'error' : 'warning') + (bucket.items.length === 1 ? '' : 's')}><h4 title={bucket.name}><span>{bucket.name}</span><span className="issues-resource-count">{bucket.items.length}</span></h4>{bucket.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} onFix={onFix} host={host}/>)}</div>)}</div>:null)}
 	</section>;
 }
 
@@ -151,10 +154,11 @@ function byResource(items: readonly Diagnostic[], resourceNameById: ReadonlyMap<
  * One diagnostic: the card reveals its (first) target; extra actions jump to each target of a
  * multi-resource finding, open the reported source line, or re-run the check when it is stale.
  */
-function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,host}:{item:Diagnostic;architecture:Architecture;resourceNameById:ReadonlyMap<string,string>;hostBusy:boolean;onReveal:(finding:Diagnostic)=>void;host?:IssuesHostContext}) {
+function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,onFix,host}:{onFix?:(finding:Diagnostic)=>void;item:Diagnostic;architecture:Architecture;resourceNameById:ReadonlyMap<string,string>;hostBusy:boolean;onReveal:(finding:Diagnostic)=>void;host?:IssuesHostContext}) {
 	const name=(id:string)=>resourceNameById.get(id);
 	const stale=isStaleDiagnostic(item,architecture,host?.sourceRevision);
 	const rerun=item.source==='cli'?host?.onRunEngineValidate:item.source==='validation'?host?.onRunValidation:undefined;
+	const fixable=!!onFix&&item.code===ID_IN_NAME_FIELD;
 	const targets=item.targets&&item.targets.length>1?item.targets:[];
 	// The resource is the heading above; the card names the field the issue is about.
 	const field=item.path?fieldLabel(item.path.split('.').at(-1)??item.path):undefined;
@@ -162,7 +166,8 @@ function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,host}:
 	const location=item.location?item.location.fileName+(item.location.line?':'+item.location.line:''):undefined;
 	return <div className={'issue-entry'+(stale?' stale':'')}>
 		<button className={'issue-card '+item.severity} onClick={()=>onReveal(item)} aria-describedby={stale?item.id+'-stale':undefined}>{item.severity==='error'?<CircleAlert size={15}/>:<TriangleAlert size={15}/>}<span><strong>{title}{item.source && item.source !== 'local' && <em className={'issue-source-tag source-' + item.source}>{sourceBadgeLabel[item.source]}</em>}{stale&&<em className="issue-source-tag issue-stale-tag" id={item.id+'-stale'}>Stale</em>}</strong><span>{item.message}</span>{item.remediation && <small>{item.remediation}</small>}{item.path&&!targets.length&&<code>{item.path}</code>}</span><ChevronRight size={14}/></button>
-		{(targets.length>0||(location&&host?.onOpenLocation&&!stale)||(stale&&rerun))&&<div className="issue-actions">
+		{(fixable||targets.length>0||(location&&host?.onOpenLocation&&!stale)||(stale&&rerun))&&<div className="issue-actions">
+			{fixable&&<button type="button" className="quiet-button" onClick={()=>onFix(item)}><Sparkles size={13}/><span>Use the name</span></button>}
 			{targets.map(target=><button type="button" className="quiet-button" key={target.resourceId} disabled={!name(target.resourceId)} onClick={()=>onReveal({...item,resourceId:target.resourceId,path:target.path,targets:undefined})}><Crosshair size={13}/><span>{name(target.resourceId)??'Missing resource'}{target.path?' · '+target.path:''}</span></button>)}
 			{location&&host?.onOpenLocation&&!stale&&<button type="button" className="quiet-button" onClick={()=>host.onOpenLocation?.(item)}><FileCode2 size={13}/><span>Open {location}</span></button>}
 			{stale&&rerun&&<button type="button" className="quiet-button" disabled={hostBusy} onClick={rerun}><RotateCw size={13}/><span>Run checks again</span></button>}

@@ -10,7 +10,7 @@ import { ConnectionOverlays, labelIsAuthored } from './ConnectionOverlays.tsx';
 import { DependencyTools, dependencyStyle } from './DependencyTools.tsx';
 import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, connectionAnchor } from './designConnections.ts';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
@@ -27,6 +27,7 @@ import { resizeBounds } from './resizeGeometry.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId, resourceById } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
+import { catalogRevision, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { infrastructureRelationships } from './infrastructureRelationships.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
 import { dispatchCanvasAction } from './canvasMutationPolicy.ts';
@@ -274,7 +275,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 		setFindIndex(next);
 		focusMatch(findMatches[next]);
 	}, [findMatches, findIndex, focusMatch]);
-	const diagnostics = useMemo(() => architectureDiagnostics(architecture), [architecture]);
+	// Provider rules load after the project opens; check again when they arrive, or badges stay low until an edit.
+	const providerRulesRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
+	const diagnostics = useMemo(() => architectureDiagnostics(architecture), [architecture, providerRulesRevision]);
 	const dependencies = useMemo(() => {
 		const types = new Map(architecture.resources.map(r => [r.id,resourceDefinition(r).type]));
 		return inheritedDependencies(architecture).map(edge => {

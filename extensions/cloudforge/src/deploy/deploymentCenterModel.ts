@@ -12,6 +12,7 @@
 
 import { isStateSummaryBlocked, type DeploymentActionKind, type DeploymentDiagnostic, type DeploymentEvent, type DeploymentInputSummary, type DeploymentProgress, type DeploymentState, type PreparedDeployment, type StateSummary, type TargetBlocker, type TargetDestinationOperations, type TargetVerification, type TargetVerificationStatus } from './deployment.ts';
 import { MAX_COORDINATOR_BATCH_CHILDREN, type CoordinatorBatchSnapshot, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorRunSnapshot, type CoordinatorRunSummary } from './coordinatorClient.ts';
+import { redact } from './deployObservability.ts';
 
 export type DeploymentPhase = 'idle' | 'planning' | 'planned' | 'confirming' | 'running' | 'finished';
 
@@ -566,6 +567,15 @@ function storedDiagnostics(value: unknown): DeploymentDiagnostic[] | undefined {
 	});
 }
 
+/** Provider messages can quote a password, key or subscription id, so stored runs hold the masked text only. */
+function maskDiagnostic(diagnostic: DeploymentDiagnostic): DeploymentDiagnostic {
+	return { ...diagnostic, summary: redact(diagnostic.summary), ...(diagnostic.detail ? { detail: redact(diagnostic.detail) } : {}) };
+}
+
+function maskEvent(event: DeploymentEvent): DeploymentEvent {
+	return event.diagnostic ? { ...event, diagnostic: maskDiagnostic(event.diagnostic) } : event;
+}
+
 function storedEvents(value: unknown): DeploymentEvent[] | undefined {
 	if (!Array.isArray(value)) { return undefined; }
 	return value.slice(-MAX_STORED_EVENTS).flatMap(item => {
@@ -619,8 +629,8 @@ export function parseRunHistory(value: unknown): RunRecord[] {
 
 function detailOf(r: Record<string, unknown>): Pick<RunRecord, 'operations' | 'events' | 'diagnostics'> {
 	const operations = storedOperations(r.operations);
-	const events = storedEvents(r.events);
-	const diagnostics = storedDiagnostics(r.diagnostics);
+	const events = storedEvents(r.events)?.map(maskEvent);
+	const diagnostics = storedDiagnostics(r.diagnostics)?.map(maskDiagnostic);
 	return { ...(operations ? { operations } : {}), ...(events ? { events } : {}), ...(diagnostics ? { diagnostics } : {}) };
 }
 
@@ -651,8 +661,8 @@ export function runFromProgress(reviewed: ReviewedPlan, startedAt: number, targe
 		errors: progress ? progress.resources.filter(resource => resource.status === 'errored').length + progress.diagnostics.filter(d => d.severity === 'error').length : 0,
 		target,
 		operations,
-		events: events.slice(-MAX_STORED_EVENTS),
-		diagnostics: (progress?.diagnostics ?? []).slice(0, 20),
+		events: events.slice(-MAX_STORED_EVENTS).map(maskEvent),
+		diagnostics: (progress?.diagnostics ?? []).slice(0, 20).map(maskDiagnostic),
 	};
 }
 

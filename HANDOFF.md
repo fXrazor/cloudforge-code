@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## + handles, similar canvas bugs and unfinished items, PR #102, 22 December 2026
+
+Branch claude/project-thread-iwqh8c on fXrazor/vscode, from main 6aa4ebe3. PR #102 is open and not merged. Studio and extension only; no backend, agent or installer change. All paths are under extensions/cloudforge.
+
+- The + handles: a hover `scale` moved buttons placed with `transform: translate()`, and an edited node lost its `measured` size so React Flow hid it mid-click. Place canvas controls with the `translate` property, and pass replaced nodes through `keepMeasured` (studio/src/canvasProjection.ts). Files: SelectionResizeHandle.tsx, styles.css, canvasProjection.ts, canvasOperations.ts, ResourceNode.tsx, DesignCanvas.tsx.
+- Issue counts were too low until the first edit, because the checks ran before provider rules loaded. App.tsx and DesignCanvas.tsx now check again when the catalogue revision changes.
+- An AzureRM `*_name` field reading `.id` is an error with a "Use the name" button; an undeclared variable offers the one similar declared variable. studio/src/referenceRepairs.ts, diagnostics.ts, IssuesPanel.tsx, VariablePanel.tsx.
+- Saved deployment history kept error text unmasked in workspace storage. src/deploy/deploymentCenterModel.ts masks it when a run is recorded and when old runs are read. An old record on disk is only replaced the next time history is saved.
+- Checks: 665 Studio tests, 540 extension tests (539 passed, 1 skipped), both type checks, and mouse-driven checks of the browser preview. Not run: the packaged Windows app or a real deployment.
+- PR #101 touches the same canvas files. Whichever merges second keeps #101's `label` line and this branch's `translate` line in SelectionResizeHandle.tsx.
+- Next: Dale tests from the checklist, then merge #101 and #102. The installer is still on hold.
+
 ## Guided Studio, PR #100 and backend #44 merged; installer on hold, 22 December 2026
 
 Dale asked to finish Codex's worktree, merge, build and install, then said "don't build yet" (10:25). No installer was packaged and nothing was installed. The installed app is still 8eb3e3f530d.
