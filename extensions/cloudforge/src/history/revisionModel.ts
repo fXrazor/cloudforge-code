@@ -435,6 +435,40 @@ export function describeOrigin(revision: RevisionSummary): string {
 	return ORIGIN_WORDS[revision.origin];
 }
 
+function countOf(count: number, one: string): string {
+	return `${count} ${one}${count === 1 ? '' : 's'}`;
+}
+
+/**
+ * What a revision did, for people: "Deleted 2 resources: azurerm_a.x, azurerm_b.y" instead of the name of the
+ * file that was saved. Names people or agents gave, and imports, keep their own words.
+ */
+export function revisionTitle(revision: RevisionSummary, all?: readonly RevisionSummary[]): string {
+	if (revision.kind === 'restore') {
+		const target = revision.restoredFrom ? all?.find(item => item.id === revision.restoredFrom) : undefined;
+		return target ? `Went back to just after #${target.sequence} (${target.name || revisionTitle(target, all).replace(/^((?:Deleted|Added|Edited|Renamed) \d+ \w+): .*$/, '$1')})` : revision.label;
+	}
+	if (revision.kind === 'checkpoint' && revision.label.startsWith('Before restoring ')) {
+		return 'Safety copy, taken before going back';
+	}
+	if (revision.kind !== 'revision' || revision.agent || !/^(Saved|Edited|Changed) .*/.test(revision.label)) {
+		return revision.label;
+	}
+	const blocks = revision.resources.filter(item => !/^(locals@|terraform)/.test(item.address));
+	const groups = ([['Deleted', 'removed'], ['Added', 'added'], ['Edited', 'modified'], ['Renamed', 'renamed']] as const)
+		.map(([word, change]) => ({ word, items: blocks.filter(item => item.change === change) })).filter(group => group.items.length);
+	if (!groups.length) {
+		return revision.label;
+	}
+	const noun = blocks.every(item => !/^(var|output|provider|data|module)\./.test(item.address)) ? 'resource' : 'block';
+	if (groups.length === 1) {
+		const names = groups[0].items.slice(0, 2).map(item => item.address).join(', ');
+		const rest = groups[0].items.length - 2;
+		return `${groups[0].word} ${countOf(groups[0].items.length, noun)}: ${names}${rest > 0 ? ` and ${rest} more` : ''}`;
+	}
+	return groups.map((group, index) => `${index ? group.word.toLowerCase() : group.word} ${index ? group.items.length : countOf(group.items.length, noun)}`).join(', ');
+}
+
 /** What the restore will do, in one sentence, before anyone presses Restore. */
 export function describePlan(plan: RestorePlan): string {
 	const creates = plan.fileOperations.filter(item => item.op === 'create').length;
@@ -453,11 +487,11 @@ export function describePlan(plan: RestorePlan): string {
 	if (plan.restoresCanvas) {
 		parts.push('puts the canvas layout back');
 	}
-	const body = parts.length ? parts.join(', ') : 'changes nothing';
+	const body = parts.length === 2 ? parts.join(' and ') : parts.length ? parts.join(', ') : 'changes nothing';
 	const noLayout = !plan.restoresCanvas && (plan.scope === 'full' || plan.scope === 'canvas')
 		? ' This revision has no saved canvas layout, so resources stay where they are on the canvas.'
 		: '';
-	return `Restoring "${plan.targetLabel}" ${body}.${noLayout} Your current state is saved as a checkpoint first, so you can undo this. Nothing is deployed.`;
+	return `This ${body}.${noLayout} Your current state is saved as a checkpoint first, so you can undo this. Nothing is deployed.`;
 }
 
 /** A stable canvas document from the view state: layout and drawings, not selection or zoom. */
@@ -594,7 +628,7 @@ export function studioHistorySteps(history: ArchitectureHistory, fileName?: stri
 		steps.push({
 			id: revision.id,
 			at: revision.createdMs,
-			label: revision.name && revision.name !== revision.label ? `${revision.name} · ${revision.label}` : revision.label,
+			label: revision.name && revision.name !== revision.label ? `${revision.name} · ${revision.label}` : revisionTitle(revision, history.revisions),
 			detail: counts ? `${counts} · ${who}` : [who, what].filter(Boolean).join(' · '),
 			...(added.length ? { added } : {}),
 			...(changed.length ? { changed } : {}),

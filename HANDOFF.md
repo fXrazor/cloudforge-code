@@ -12,6 +12,17 @@ Claude, branch `claude/project-thread-efijuz`, stacked on PR #102. Needs cloudfo
 - CloudFormation still becomes a drawing only. Unsaved canvas changes must be saved before pasting.
 - The `add_resource` text in canvasAbilities.ts changed. Run `pnpm abilities` again for cloudforge-agent.
 - Checks: 791 Studio tests, 560 extension tests, both type checks, a browser check of both features, and plans, applies and saves against the real service with OpenTofu and Terraform under Wine. Not run: the packaged Windows app, a real cloud.
+## Restore Center: before, after and bring back, 22 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, on top of PR #102 at 04afcda0. Extension only (plus one Studio help text), paths under extensions/cloudforge.
+
+- Dale restored the revision that deleted resources and got the design without them. A revision is the state right after its change. The inspector now says so and offers "Go to before this change" (plans a restore of the parent), "Go to just after this change" and, after a delete, "Bring back what was deleted".
+- Bring back: src/history/bringBack.ts plans it (blocks and their comments from the parent, appended to the files on disk, old canvas places merged in), `RestoreCenterPanel.bringBack` confirms and writes through one VS Code workspace edit. References that the delete removed from other blocks do not come back.
+- `revisionTitle` (revisionModel.ts) names rows by what happened. Stored labels are unchanged; "Recorded as" shows them.
+- The old text said a layout-only revision leaves Terraform files alone. Wrong: every revision stores all files. Fixed.
+- A save that deletes blocks first records pending edits as their own revision (`removalPreviews` in extension.ts).
+- Row highlight, ring and side note use the point's colour (`--node`): cyan saves, blue layout, red deletes, orange restores, green current.
+- Checks: 554 extension tests (1 skipped), both type checks, rendered in Tokyo Night dark and light with Dale's history. Not run: the Windows app, a real bring back against the service.
 
 ## Closed containers keep their contents, and Shift while dragging, 22 December 2026
 

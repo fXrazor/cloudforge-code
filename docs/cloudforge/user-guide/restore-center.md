@@ -81,7 +81,15 @@ Select a revision. The inspector shows its name, who or what made it and when, a
 
 ### Restore
 
-1. Select the revision and click **Restore…**.
+A revision is the design **right after** its change. "Deleted 2 resources" is the design with them already gone. So first choose where to go:
+
+- **Bring back what was deleted** (only on a change that deleted something): puts those blocks back at the end of their files, in their old place on the canvas, and keeps every other edit.
+- **Go to before this change:** undoes this change and everything after it.
+- **Go to just after this change:** keeps this change and undoes everything after it.
+
+Later changes stay in the list, so you can go forward again. Edits saved together with a delete are in the same revision; use *Bring back what was deleted* to keep them. Then:
+
+1. Select the change and click one of the two **Go to** choices.
 2. **Step 1 of 2: choose what to bring back.**
    - *Everything*: Terraform files and canvas layout.
    - *Code only*: the Terraform files; the canvas stays as it is.
