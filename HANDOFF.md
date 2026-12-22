@@ -2,7 +2,7 @@
 
 ## Separate state per environment, and pasted Terraform becomes real, 22 December 2026
 
-Claude, branch `claude/project-thread-efijuz`, stacked on PR #102. Needs cloudforge-backend#45 in the same release: without it the Studio keeps using one shared state, and pasted Terraform and templates are merged as before.
+Claude, branch `claude/project-thread-efijuz`, stacked on PR #102. Needs cloudforge-backend#45 in the same release: without it every environment keeps using one shared state, and saving a template or pasted Terraform is refused, because the old service rejects the new `additionsOnly` field. Merge the backend first.
 
 - Environments: every `<name>.tfvars` that Terraform does not load by itself is an environment with its own workspace of the same name. The service sets `TF_WORKSPACE` for plan and apply. Counts and labels are in src/deploy/environmentState.ts, the table in studio/src/EnvironmentTable.tsx, the picker in deploymentCenterHtml.ts.
 - An older deployment in the shared state is never guessed. Plan, deploy and secrets stop until the person says whose it is (`decideEnvironment` in extension.ts, `claimState` in the protocol). The answer is in `cloudforge.environments.json`. No state file is moved.
