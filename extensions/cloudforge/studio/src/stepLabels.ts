@@ -55,6 +55,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 			switch (command.kind) {
 				case 'move': return many(before, Object.keys(command.positions), 'Moved');
 				case 'style': return many(before, command.ids, 'Styled');
+				case 'tag': return many(before, command.ids, command.on ? 'Tagged' : 'Removed a tag from');
 				case 'lock': return many(before, command.ids, command.locked ? 'Locked' : 'Unlocked');
 				case 'delete': return many(before, command.ids, 'Deleted');
 				case 'group': return many(before, command.ids, 'Grouped');

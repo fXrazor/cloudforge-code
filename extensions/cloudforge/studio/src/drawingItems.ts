@@ -11,6 +11,7 @@
 // Zero React/DOM imports; tested directly in Node.
 
 import type { BoardItem, DesignMode, Position } from './model.ts';
+import { parseNoteTags } from './noteTags.ts';
 
 const ITEM_KINDS = ['frame', 'note', 'text', 'shape', 'ink', 'icon'] as const;
 const DESIGN_MODES: readonly DesignMode[] = ['visual', 'technical'];
@@ -73,6 +74,8 @@ function parseItem(value: unknown): BoardItem | undefined {
 		const field = value[key];
 		if (typeof field === 'boolean') { item[key] = field; }
 	}
+	const tags = parseNoteTags(value.tags);
+	if (tags.length) { item.tags = tags; }
 	return item as unknown as BoardItem;
 }
 

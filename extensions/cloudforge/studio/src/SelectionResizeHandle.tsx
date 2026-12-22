@@ -129,7 +129,7 @@ export function SelectionResizeHandle({
 	return <ViewportPortal>
 		{shown && shown.width > 0 && shown.height > 0 && <div className="selection-resize nodrag nopan" aria-hidden="true" style={{ transform: `translate(${shown.x}px, ${shown.y}px)`, width: shown.width, height: shown.height, borderWidth: 1 / zoom }} data-active={scale !== undefined || undefined}>
 			{scale !== undefined && <span className="selection-resize-label" style={{ fontSize: 11 / zoom, padding: `${2 / zoom}px ${6 / zoom}px`, top: -22 / zoom, borderRadius: 4 / zoom }}>{Math.round(scale * 100)}%</span>}
-			{resizeAnchors.map(corner => <div key={corner} className="selection-resize-handle" data-corner={corner} title={'Drag ' + corner + ' corner to resize the selection'} style={{ width: size, height: size, [corner.endsWith('right') ? 'right' : 'left']: -size / 2, [corner.startsWith('bottom') ? 'bottom' : 'top']: -size / 2, borderWidth: 1.5 / zoom, borderRadius: 3 / zoom }}
+			{resizeAnchors.map(corner => <div key={corner} className="selection-resize-handle" data-corner={corner} title={'Drag ' + corner + ' corner to resize the selection'} style={{ width: size, height: size, [corner.endsWith('right') ? 'right' : 'left']: -size / 2, [corner.startsWith('bottom') ? 'bottom' : 'top']: -size / 2, borderWidth: 2 / zoom }}
 				onPointerDown={event => down(event, corner)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = undefined; setScale(undefined); }} onLostPointerCapture={() => { drag.current = undefined; setScale(undefined); }}/>) }
 		</div>}
 		{unitBoundsBox && scale === undefined && !activeGap && <button type="button" className="selection-tidy-button nodrag nopan" aria-label="Tidy up selection" title="Tidy up spacing and alignment"

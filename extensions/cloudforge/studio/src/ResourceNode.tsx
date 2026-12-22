@@ -5,6 +5,7 @@
 import { resourceGraphic } from './resourceGraphic.ts';
 import { shapeDefinition, shapeStrokeDash } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
+import { NoteTagChips } from './NoteTags.tsx';
 import { DrawingText } from './DrawingText.tsx';
 import { frameScopeIcon } from './frameScope.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
@@ -119,7 +120,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 			{item.kind === 'shape' && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} fill={item.fill ?? '#eef2ff'} stroke={item.strokeColor ?? '#7565bd'} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.kind === 'icon' && isLibraryIconPath(item.icon) && <img className="board-icon-graphic" src={'./assets/' + item.icon} alt="" draggable={false}/>}
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? inkDefaults.strokeColor} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
-{item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken}/>)}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
+{item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
    {data.mode === 'visual' && selected && !item.canvasLocked && item.kind !== 'frame' && <RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/>}
 		</div>
 	</>);

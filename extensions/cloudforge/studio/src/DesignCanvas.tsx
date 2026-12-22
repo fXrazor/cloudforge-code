@@ -497,7 +497,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 		else if (action === 'duplicate') {
 			if (ids.length || selectedConnectionId) {
 				const repeat = repeatStep.current && sameSelection(repeatStep.current.ids, ids) ? repeatStep.current : undefined;
-				insertCopy(selectionFragment(architecture, ids, selectedConnectionId ? [selectedConnectionId] : [], mode), repeat?.dx ?? 30, repeat?.dy ?? 30, true);
+				// Drawings are copied beside the original, as in Miro; anything with a resource keeps the small offset so it stays in its container.
+				const drawings = architecture.items.filter(item => ids.includes(item.id));
+				const beside = drawings.length > 0 && drawings.length === ids.length ? resizeBounds(drawings.map(item => ({ ...item.positions[mode], width: item.width, height: item.height }))) : undefined;
+				insertCopy(selectionFragment(architecture, ids, selectedConnectionId ? [selectedConnectionId] : [], mode), repeat?.dx ?? (beside ? Math.round(beside.width) + 24 : 30), repeat?.dy ?? (beside ? 0 : 30), true);
 			}
 		}
 		else if (action === 'copyStyle') {

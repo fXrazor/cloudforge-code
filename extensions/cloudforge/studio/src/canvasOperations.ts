@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
 import type { ShapeId } from './shapes.ts';
+import { normaliseTagLabel, noteTagLimits, sameTag, type NoteTag } from './noteTags.ts';
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, containedDescendants } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
@@ -17,6 +18,8 @@ export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
 export type CanvasCommand =
 	| { kind: 'move'; mode: DesignMode; positions: Record<string, Position>; fit?: boolean }
 	| { kind: 'style'; ids: string[]; patch: Partial<TextAppearance> }
+	/** Put one tag on, or take it off, every selected sticky note (1 undo step). */
+	| { kind: 'tag'; ids: string[]; tag: NoteTag; on: boolean }
 	| { kind: 'lock'; ids: string[]; locked: boolean }
 	| { kind: 'delete'; ids: string[] }
 	| { kind: 'group'; ids: string[]; id: string }
@@ -207,6 +210,21 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				changed = true;
 				const next = { ...item, ...patch };
 				if (Object.hasOwn(patch, 'fontSize') && patch.fontSize === undefined) { delete next.fontSize; }
+				return next;
+			});
+			return changed ? { ...architecture, items } : architecture;
+		}
+		case 'tag': {
+			const label = normaliseTagLabel(command.tag.label);
+			if (!label || !/^#[0-9a-f]{6}$/i.test(command.tag.color)) { return architecture; }
+			let changed = false;
+			const items = architecture.items.map(item => {
+				if (!editable.has(item.id) || item.kind !== 'note') { return item; }
+				const tags = item.tags ?? [];
+				if (tags.some(tag => sameTag(tag.label, label)) === command.on || (command.on && tags.length >= noteTagLimits.perNote)) { return item; }
+				changed = true;
+				const next: BoardItem = { ...item, tags: command.on ? [...tags, { label, color: command.tag.color }] : tags.filter(tag => !sameTag(tag.label, label)) };
+				if (!next.tags!.length) { delete next.tags; }
 				return next;
 			});
 			return changed ? { ...architecture, items } : architecture;
@@ -431,6 +449,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			};
 			const [fromPort, toPort] = ports[command.direction];
 			const spawned: BoardItem = { ...source, id: command.id, text: '', positions: { visual: pos, technical: pos }, members: [], canvasLocked: false };
+			delete spawned.tags;
 			const link = { id: command.connectionId, source: elementEndpoint(source.id, fromPort), target: elementEndpoint(command.id, toPort), routing: 'elbow' as const };
 			return { ...architecture, items: [...architecture.items, spawned], connections: [...architecture.connections, link], layerOrder: [...sceneOrder(architecture), command.id] };
 		}

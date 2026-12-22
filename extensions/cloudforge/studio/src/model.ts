@@ -11,6 +11,7 @@ import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvas
 import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
+import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
 import { describeEdit } from './stepLabels.ts';
@@ -166,6 +167,8 @@ export interface BoardItem {
 	rotation?: number;
 	/** Freehand stroke for `ink` drawings, in a 0–100 viewBox stretched to the element. */
 	path?: string;
+	/** Coloured labels on a sticky note; kept, but not shown, while the note is switched to another type. */
+	tags?: NoteTag[];
 	strokeColor?: string;
 	strokeWidth?: number;
 	strokeStyle?: 'solid' | 'dashed' | 'dotted';

@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import type { BoardItem } from './model.ts';
+import { noteTagLayout } from './noteTags.ts';
 
 export const DRAWING_LINE_HEIGHT = 1.35;
 export const DRAWING_MIN_FONT = 8;
@@ -43,7 +44,7 @@ export function shapeTextInsets(shape?: BoardItem['shape']): readonly [number, n
 }
 
 /** Inner content box dimensions available for drawing text, matching CSS `.drawing-content` insets. */
-export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' | 'height'>): {
+export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' | 'height' | 'tags'>): {
 	width: number; height: number; insetX: number; insetY: number;
 	insetTop: number; insetRight: number; insetBottom: number; insetLeft: number;
 } {
@@ -65,7 +66,8 @@ export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' 
 		return { width: Math.max(16, item.width), height: Math.max(16, item.height), insetX: 0, insetY: 0, insetTop: 0, insetRight: 0, insetBottom: 0, insetLeft: 0 };
 	}
 	const inset = 16;
-	return { width: Math.max(16, item.width - inset * 2), height: Math.max(16, item.height - inset * 2), insetX: inset, insetY: inset, insetTop: inset, insetRight: inset, insetBottom: inset, insetLeft: inset };
+	const insetBottom = inset + noteTagLayout(item).reserved;
+	return { width: Math.max(16, item.width - inset * 2), height: Math.max(16, item.height - inset - insetBottom), insetX: inset, insetY: (inset + insetBottom) / 2, insetTop: inset, insetRight: inset, insetBottom, insetLeft: inset };
 }
 
 /**
@@ -75,7 +77,7 @@ export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' 
  * - Explicit `fontSize` acts as the desired / ceiling font size so text fits at the exact chosen size when it fits,
  *   and scales down cleanly rather than spilling outside the sticky note or shape when the box is too small.
  */
-export function drawingTargetFontSize(item: Pick<BoardItem, 'kind' | 'fontSize' | 'text' | 'width' | 'height'>): number {
+export function drawingTargetFontSize(item: Pick<BoardItem, 'kind' | 'fontSize' | 'text' | 'width' | 'height' | 'tags'>): number {
 	if (item.fontSize !== undefined) { return item.fontSize; }
 	if (item.kind === 'text') { return 20; }
 	if (item.kind === 'frame' || item.kind === 'icon') { return 12; }
@@ -173,7 +175,7 @@ export function fitDrawingFontSize(
 }
 
 /** Resolve fitted font size and wrapped lines for any `BoardItem` (notes and shapes auto-fit; text and frame keep exact size). */
-export function resolveDrawingTypography(item: Pick<BoardItem, 'kind' | 'shape' | 'text' | 'fontSize' | 'fontFamily' | 'bold' | 'width' | 'height'>): { fontSize: number; lines: string[] } {
+export function resolveDrawingTypography(item: Pick<BoardItem, 'kind' | 'tags' | 'shape' | 'text' | 'fontSize' | 'fontFamily' | 'bold' | 'width' | 'height'>): { fontSize: number; lines: string[] } {
 	const maxFont = drawingTargetFontSize(item);
 	const box = drawingTextBox(item);
 	if (item.kind === 'note' || item.kind === 'shape') {

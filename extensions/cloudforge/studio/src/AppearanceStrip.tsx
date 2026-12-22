@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban, Tag } from 'lucide-react';
 import type { Action, BoardItem } from './model.ts';
 import type { TextAppearance } from './canvasOperations.ts';
 import { shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { ElementAppearance } from './ElementAppearance.tsx';
+import { NoteTagPicker } from './NoteTags.tsx';
 
 const fillSwatches = ['#fff0b5', '#ffd43b', '#d3f9d8', '#69db7c', '#d0ebff', '#74c0fc', '#e5dbff', '#b197fc', '#ffe3c4', '#ffa94d', '#ffd6e7', '#f783ac', '#f3ead8', '#e9ecef', '#ffffff', '#343a40'];
 const inkSwatches = ['#1d2233', '#495057', '#7565bd', '#1f6feb', '#0f9d8a', '#2e7d32', '#e3a008', '#e8590c', '#d6336c', '#ffffff'];
@@ -41,7 +42,7 @@ function Divider() { return <span className="strip-divider" aria-hidden="true"/>
  * Miro-style one-line edit bar for drawings: type, font, size, B/I/U, alignment, text colour,
  * fill and border sit on the strip; rarer settings stay behind the sliders button.
  */
-export function AppearanceStrip({ item, ids, dispatch }: { item: BoardItem; ids: string[]; dispatch: Dispatch<Action> }) {
+export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardItem; items: readonly BoardItem[]; ids: string[]; dispatch: Dispatch<Action> }) {
 	const style = (patch: Partial<TextAppearance>) => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch } });
 	const more = <StripMenu label="More style options" tip="More: font, size, rotation, opacity" trigger={<SlidersHorizontal size={16}/>} wide={item.kind === 'icon'}><ElementAppearance item={item} ids={ids} dispatch={dispatch} extrasOnly/></StripMenu>;
 	if (item.kind === 'ink') {
@@ -91,6 +92,7 @@ export function AppearanceStrip({ item, ids, dispatch }: { item: BoardItem; ids:
 				<select aria-label="Shape border style" value={item.strokeStyle ?? 'solid'} onChange={event => style({ strokeStyle: event.target.value as BoardItem['strokeStyle'] })}><option value="solid">━ Solid</option><option value="dashed">╍ Dashed</option><option value="dotted">┄ Dotted</option></select>
 			</div>
 		</StripMenu>}
+		{item.kind === 'note' && <><Divider/><StripMenu label="Tags" tip="Tags" trigger={<Tag size={16}/>}><NoteTagPicker items={items} ids={ids} dispatch={dispatch}/></StripMenu></>}
 		<Divider/>{more}
 	</div>;
 }

@@ -73,7 +73,7 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 		probe.style.overflowWrap = prevWrap;
 		probe.style.maxHeight = prevMaxHeight;
 		setFittedFont(best);
-	}, [autoFits, activeText, targetFont, estimatedFont, item.fontFamily, item.bold, item.italic, item.width, item.height, editing, boxTick]);
+	}, [autoFits, activeText, targetFont, estimatedFont, item.fontFamily, item.bold, item.italic, item.width, item.height, box.insetBottom, editing, boxTick]);
 
 	const start = () => { if (item.canvasLocked) { return; } done.current = false; setDraft(item.text); setEditing(true); };
 	useEffect(() => { if (editToken) { start(); } }, [editToken]);
@@ -105,7 +105,7 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 	const displayText = activeText || 'Double-click to add text';
 	const shapeInsetStyle: CSSProperties | undefined = item.kind === 'shape'
 		? (() => { const [t, r, b, l] = shapeTextInsets(item.shape); return { inset: `${t * 100}% ${r * 100}% ${b * 100}% ${l * 100}%` }; })()
-		: undefined;
+		: item.kind === 'note' && item.tags?.length ? { bottom: box.insetBottom } : undefined;
 	return <div ref={container} className={'drawing-content' + (item.kind === 'frame' ? ' frame-label' : '')} style={{ ...drawingTextStyle(item, autoFits ? fittedFont : targetFont), ...shapeInsetStyle, ...(item.fill === 'transparent' && !item.textColor ? { color: 'var(--text)' } : {}), justifyContent: vertical === 'top' ? 'flex-start' : vertical === 'bottom' ? 'flex-end' : 'center' }} onDoubleClick={event => { event.stopPropagation(); start(); }}>
 		{autoFits && <span ref={measure} className={'drawing-text-measure' + (editing ? ' is-editing' : '')} aria-hidden="true">{displayText}</span>}
 		{editing ? <textarea ref={editor} className="drawing-inline-editor nodrag nopan" aria-label="Edit drawing text" aria-keyshortcuts="Escape Control+Enter" autoFocus value={draft} placeholder={item.kind === 'note' ? 'Type something' : 'Add text'} rows={1}

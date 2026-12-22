@@ -764,8 +764,9 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 /* Above selected nodes and React Flow's connection-line tier (1001), so group corners win hit tests. */
 .selection-resize { position: absolute; left: 0; top: 0; z-index: 1002; box-sizing: border-box; border: 1px dashed var(--accent-ink); pointer-events: none; transform-origin: 0 0; }
 .selection-resize[data-active] { border-style: solid; background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.selection-resize-handle { position: absolute; box-sizing: border-box; background: var(--surface); border: 1.5px solid var(--accent-ink); pointer-events: all; cursor: nwse-resize; touch-action: none; }
-.selection-resize-handle:hover { background: var(--accent); }
+.selection-resize-handle { position: absolute; box-sizing: border-box; background: #ffffff; border: 2px solid #8a90a2; border-radius: 50%; pointer-events: all; cursor: nwse-resize; touch-action: none; }
+.selection-resize-handle::after { content: ''; position: absolute; inset: -90%; }
+.selection-resize-handle:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, #ffffff); }
 .selection-resize-handle[data-corner="top-right"], .selection-resize-handle[data-corner="bottom-left"] { cursor: nesw-resize; }
 .selection-resize-label { position: absolute; left: 0; background: var(--accent-ink); color: var(--surface); font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.4; }
 .loose-connections { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 0; }
@@ -857,16 +858,22 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .studio .resource-node.visual > strong { position: absolute; top: calc(100% + 8px); left: 50%; width: 140px; transform: translateX(-50%); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.4; text-align: center; }
 .studio .resource-node.visual.is-selected { outline: none; }
 .resource-node.visual .node-form-review, .resource-node.visual .resource-node-heading > svg { position: absolute; right: -7px; top: -7px; }
-.studio .react-flow__resize-control.handle { z-index: 6; }
-.studio .react-flow__resize-control.handle { width: 8px; height: 8px; border: 1.5px solid var(--accent); background: #ffffff; border-radius: 2px; box-shadow: 0 0 0 1px #ffffffcc, 0 1px 2px #00000033; transition: background-color .12s ease, scale .12s cubic-bezier(.2, .8, .3, 1); }
-.studio .react-flow__resize-control.handle::after { content: ''; position: absolute; inset: -5px; }
-/* Resize drags paint above the shape (the node content came after them and hid their inner half) and the corners sit a touch outside it. */
-.studio .react-flow__resize-control.handle.top.left { translate: calc(-50% - 2px) calc(-50% - 2px); }
-.studio .react-flow__resize-control.handle.top.right { translate: calc(-50% + 2px) calc(-50% - 2px); }
-.studio .react-flow__resize-control.handle.bottom.left { translate: calc(-50% - 2px) calc(-50% + 2px); }
-.studio .react-flow__resize-control.handle.bottom.right { translate: calc(-50% + 2px) calc(-50% + 2px); }
-.studio .react-flow__resize-control.handle:hover { background: var(--accent); scale: 1.15; }
+/* As in Miro: round corner handles centred on the selection line. They paint above the shape (z-index),
+   and the invisible grab area reaches further out than in, so a small icon can still be dragged by its middle. */
+.studio .react-flow__resize-control.handle { z-index: 6; width: 11px; height: 11px; box-sizing: border-box; border: 2px solid #8a90a2; background: #ffffff; border-radius: 50%; transition: background-color .12s ease, border-color .12s ease; }
+.studio .react-flow__resize-control.handle::after { content: ''; position: absolute; }
+.studio .react-flow__resize-control.handle.top.left::after { inset: -14px -5px -5px -14px; }
+.studio .react-flow__resize-control.handle.top.right::after { inset: -14px -14px -5px -5px; }
+.studio .react-flow__resize-control.handle.bottom.left::after { inset: -5px -5px -14px -14px; }
+.studio .react-flow__resize-control.handle.bottom.right::after { inset: -5px -14px -14px -5px; }
+.studio .react-flow__resize-control.handle:hover, .studio .react-flow__resize-control.handle:active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, #ffffff); }
 .studio .react-flow__resize-control.line { border-color: var(--accent); }
+/* Sides of a drawing are easier to grab too. Containers keep the thin line: their border moves them. */
+.react-flow__node:has(> .board-item:not(.frame)) .react-flow__resize-control.line::after { content: ''; position: absolute; inset: -5px; }
+/* Several selected: only the shared frame has corners, as in Miro. */
+.react-flow__viewport:has(.selection-resize) .react-flow__resize-control.handle { display: none; }
+/* The resize lines are the selection outline while they show; a second outline 3px out made the corners look detached. */
+.react-flow__resize-control ~ .board-item.is-selected { outline: none; }
 .schema-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .schema-field-heading > label { display: inline-flex; align-items: center; gap: 3px; }
 .field-value-mode { display: inline-flex; flex-shrink: 0; padding: 2px; gap: 2px; background: var(--panel-2); border-radius: 4px; }
@@ -1570,6 +1577,18 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .strip-wide-button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .appearance-strip [data-tip]:hover::after, .selection-quick-actions > [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px); translate: -50% 0; z-index: 50; width: max-content; max-width: 220px; padding: 4px 8px; border-radius: 6px; background: var(--text); color: var(--panel-solid); font-size: 11px; font-weight: 500; line-height: 1.3; pointer-events: none; animation: cf-fade .12s ease .35s both; }
 .selection-quick-actions > [data-tip] { position: relative; }
+
+/* Sticky-note tags */
+.note-tags > span { position: absolute; box-sizing: border-box; padding: 0 7px; border-radius: 4px; line-height: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-tags > .is-more { background: #ffffffb3; color: #1d2233; text-align: center; }
+.tag-picker { display: grid; gap: 8px; width: 220px; }
+.tag-picker > input { width: 100%; height: 32px; padding: 0 8px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--text); font-size: 12px; }
+.tag-picker > p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.tag-picker-list { display: grid; gap: 2px; max-height: 208px; overflow: auto; }
+.selection-anchor .selection-controls .tag-picker-list > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; }
+.selection-anchor .selection-controls .tag-picker-list > button:hover { background: var(--hover, color-mix(in srgb, var(--text) 7%, transparent)); }
+.tag-picker-chip { min-width: 0; padding: 2px 7px; border-radius: 4px; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-picker-create > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Interaction feedback: every clickable canvas control reacts to hover, press and keyboard focus ── */
 @keyframes cf-pop { from { opacity: 0; scale: .96; } to { opacity: 1; scale: 1; } }

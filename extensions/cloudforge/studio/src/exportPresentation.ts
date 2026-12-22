@@ -11,6 +11,7 @@ import { isLibraryIconPath } from './iconLibrary.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
+import { NOTE_TAG_FONT, NOTE_TAG_TEXT, chipText, noteTagLayout } from './noteTags.ts';
 import { DRAWING_LINE_HEIGHT, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
 
 const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!);
@@ -48,8 +49,9 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const clipDef = clipId ? `<defs><clipPath id="${clipId}"><rect x="${insetLeft}" y="${insetTop}" width="${boxWidth}" height="${boxHeight}"/></clipPath></defs>` : '';
 	const textEl = `<text x="${textX}" y="${textY}" text-anchor="${alignment === 'center' ? 'middle' : alignment === 'right' ? 'end' : 'start'}" fill="${escape(colour)}" font-family="${family}" font-size="${fontSize}" font-weight="${item.bold ? 700 : 400}" font-style="${item.italic ? 'italic' : 'normal'}" text-decoration="${item.underline ? 'underline' : 'none'}"${clipId ? ` clip-path="url(#${clipId})"` : ''}>${lines.map((line, index) => `<tspan x="${textX}" dy="${index ? lineHeight : 0}">${escape(line)}</tspan>`).join('')}</text>`;
 	const scope = scopeIcon ? `<image href="${scopeIcon}" x="0" y="${textY - fontSize - 4}" width="20" height="20"/>` : '';
+	const tags = noteTagLayout(item).chips.map(chip => `<rect x="${chip.x}" y="${chip.y}" width="${chip.width}" height="${chip.height}" rx="4" fill="${escape(chip.color ?? '#ffffff')}"/><text x="${chip.x + 7}" y="${chip.y + 13}" fill="${NOTE_TAG_TEXT}" font-size="${NOTE_TAG_FONT}">${escape(chipText(chip))}</text>`).join('');
 	const label = scopeIcon ? `<g transform="translate(26,0)">${textEl}</g>` : textEl;
-	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${scope}${label}</g>`;
+	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${scope}${label}${tags}</g>`;
 }
 
 async function dataUrl(url: string): Promise<string> {
