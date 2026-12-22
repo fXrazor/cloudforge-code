@@ -540,9 +540,15 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 							const held = target.kind === 'block' ? previous.find(block => block.id === blockId)?.values[key] : target.kind === 'setting' ? next.settings[key] : undefined;
 							if (held) { result.values[key] = ''; }
 						};
+						// The generator writes only fields the resource holds, so a field bound to a resource or
+						// variable keeps a blank entry. Without it, a block rebuilt from the canvas (undo of a
+						// delete, a restored step) is written without the reference.
+						const keepBoundField = () => {
+							if (target.kind === 'setting' || target.kind === 'block') { result.values[key] = ''; }
+						};
 						if (field.kind === 'expression' && typeof field.text === 'string' && field.text.length < 128 * 1024) {
 							const reference = variableReference(field.text);
-							if (reference && variableIdByName.has(reference.name)) { clearBinding(); forgetCanvasValue(); next.fieldBindings = { ...next.fieldBindings, [bindingKey(target)]: reference.path.length ? { variableId: variableIdByName.get(reference.name)!, path: reference.path } : { variableId: variableIdByName.get(reference.name)! } }; delete result.extras.attrs[definition.name]; continue; }
+							if (reference && variableIdByName.has(reference.name)) { clearBinding(); keepBoundField(); next.fieldBindings = { ...next.fieldBindings, [bindingKey(target)]: reference.path.length ? { variableId: variableIdByName.get(reference.name)!, path: reference.path } : { variableId: variableIdByName.get(reference.name)! } }; delete result.extras.attrs[definition.name]; continue; }
 							try {
 								const parsed = parseHcl('value = ' + field.text);
 								if (!parsed.blocks.length && Object.keys(parsed.attrs).length === 1 && Object.hasOwn(parsed.attrs, 'value')) {
@@ -551,7 +557,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 									if (mixed) {
 										next.resourceRefs = { ...next.resourceRefs, [bindingKey(target)]: mixed };
 										delete result.extras.attrs[definition.name];
-										forgetCanvasValue();
+										keepBoundField();
 									} else {
 										result.extras.attrs[definition.name] = parsed.attrs.value;
 										forgetCanvasValue();
