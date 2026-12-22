@@ -26,7 +26,7 @@ import { endpointAt } from './ConnectionOverlays.tsx';
 import { ConnectorDropMenu } from './ConnectorDropMenu.tsx';
 import { droppedItem } from './connectorDrop.ts';
 import { elementEndpoint, endpointElementId, endpointPorts, needsConnectionOverlay, pointEndpoint, type EndpointPort } from './connectionEndpoints.ts';
-import { connectionPathBounds } from './connectionGeometry.ts';
+import { bendPatch, connectionPathBounds } from './connectionGeometry.ts';
 import { resizeBounds } from './resizeGeometry.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId, resourceById } from './resourceHierarchy.ts';
@@ -904,10 +904,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 				setConnectorDrop(undefined); onSelectionChange([id]); bounds.current?.focus();
 			}}/>}
 			{lineTool && flow && mode === 'visual' && <LineCapture tool={lineTool} flow={flow} architecture={architecture} mode={mode} onCancel={() => setLineTool(undefined)}
-				onLine={(source, target) => {
+				onLine={(source, target, bends) => {
 					const id = crypto.randomUUID(); setLineTool(undefined);
 					if (lineTool === 'block-arrow' || !canConnectEndpoints(architecture, source, target)) { return; }
-					dispatch({ type: 'connectEndpoints', id, source, target, style: lineToolStyle[lineTool] });
+					dispatch({ type: 'connectEndpoints', id, source, target, style: { ...lineToolStyle[lineTool], ...(bends.length ? bendPatch(bends) : {}) } });
 					onSelectionChange([]); setSelectedConnectionId(id); setShowConnections(true);
 				}}
 				onBlockArrow={(from, to) => {

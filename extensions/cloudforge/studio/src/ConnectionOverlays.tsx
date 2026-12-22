@@ -7,8 +7,9 @@ import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
 import type { Action, Architecture, DesignConnection, DesignEndpoint, DesignMode, Position } from './model.ts';
 import { connectionElementIds, elementEndpoint, endpointPorts, type EndpointPort, endpointElementId, needsConnectionOverlay, pointEndpoint, projectPerimeterAnchor } from './connectionEndpoints.ts';
 import { canConnectEndpoints, connectableElements, connectionAnchor } from './designConnections.ts';
-import { connectionDash, connectionPath, floatingAnchors } from './connectionGeometry.ts';
+import { bendHandles, bendPatch, connectionBends, connectionDash, connectionPath, floatingAnchors } from './connectionGeometry.ts';
 import { isFloating } from './designEdgePresentation.ts';
+import { headScale, lineHead } from './arrowHeads.ts';
 import { ConnectionTools } from './ConnectionTools.tsx';
 
 type Projector = { screenToFlowPosition: (point: Position) => Position };
@@ -25,8 +26,12 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 	const nodes = useInternalNodes([...new Set([...overlays, ...(selected ? [selected] : [])].flatMap(connectionElementIds))]);
 	const [preview, setPreview] = useState<Preview>();
 	const drag = useRef<{ side: 'source' | 'target' }>(undefined);
-	const [waypointPreview, setWaypointPreview] = useState<Position>();
-	const bendDrag = useRef(false);
+	/** The bends while one is being dragged, and which of them it is. */
+	const [bending, setBending] = useState<{ bends: Position[]; index: number }>();
+	const bendDrag = useRef<{ bends: Position[]; index: number }>(undefined);
+	/** A line with two loose ends can be dragged as a whole. */
+	const [sliding, setSliding] = useState<{ id: string; dx: number; dy: number }>();
+	const slide = useRef<{ id: string; x: number; y: number }>(undefined);
 	const toolbar = useRef<HTMLDivElement>(null);
 	const [area, setArea] = useState({ width: 1000, height: 700, toolHeight: 210 });
 	useLayoutEffect(() => {
@@ -86,21 +91,29 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 	const update = (side: 'source' | 'target', endpoint: DesignEndpoint) => {
 		if (selected) { dispatch({ type: 'reconnectConnection', id: selected.id, side, endpoint }); }
 	};
-	const cancelBend = () => { bendDrag.current = false; setWaypointPreview(undefined); };
-	const moveBend = (event: ReactPointerEvent<HTMLButtonElement>) => {
-		if (!bendDrag.current) { return; }
-		const pos = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
-		setWaypointPreview({ x: Math.round(pos.x * 10) / 10, y: Math.round(pos.y * 10) / 10 });
+	const cancelBend = () => { bendDrag.current = undefined; setBending(undefined); };
+	const bentTo = (event: PointerEvent, drag: { bends: Position[]; index: number }) => {
+		let at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+		// Shift lines the bend up with its neighbour, for tidy right angles.
+		if (event.shiftKey && source && target) { at = constrainAngle(drag.bends[drag.index - 1] ?? source, at); }
+		const bends = [...drag.bends]; bends[drag.index] = { x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 };
+		return bends;
 	};
-	const releaseBend = (event: ReactPointerEvent<HTMLButtonElement>) => {
-		if (!bendDrag.current || !selected) { return; }
-		const pos = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
-		cancelBend();
-		dispatch({ type: 'updateConnection', id: selected.id, patch: { waypoint: { x: Math.round(pos.x * 10) / 10, y: Math.round(pos.y * 10) / 10 } } });
+	const saveBends = (bends: readonly Position[]) => { if (selected) { dispatch({ type: 'updateConnection', id: selected.id, patch: bendPatch(bends) }); } };
+	/** Follows the pointer on the window: the handles are redrawn while a bend moves, so none of them can hold the capture. */
+	const followBend = (drag: { bends: Position[]; index: number }) => {
+		let moved = false;
+		const move = (event: PointerEvent) => { if (bendDrag.current !== drag) { stop(); return; } moved = true; setBending({ bends: bentTo(event, drag), index: drag.index }); };
+		const up = (event: PointerEvent) => { const live = bendDrag.current === drag; stop(); if (live) { cancelBend(); if (moved) { saveBends(bentTo(event, drag)); } } };
+		const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); };
+		const cancel = () => { stop(); cancelBend(); };
+		window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', cancel);
 	};
+	const slideBy = (event: ReactPointerEvent) => { const from = slide.current!; return { id: from.id, dx: (event.clientX - from.x) / zoom, dy: (event.clientY - from.y) / zoom }; };
+	const endSlide = () => { slide.current = undefined; setSliding(undefined); };
 
 	const source = selected && anchor(selected, 'source', false); const target = selected && anchor(selected, 'target', false);
-	const effectiveSelected = selected && waypointPreview ? { ...selected, waypoint: waypointPreview } : selected;
+	const effectiveSelected = selected && bending ? { ...selected, ...bendPatch(bending.bends) } : selected;
 	const selectedGeometry = effectiveSelected && source && target ? connectionPath(effectiveSelected, source.x, source.y, target.x, target.y, sidesOf(effectiveSelected, false)) : undefined;
 	const midpoint = selectedGeometry ? { x: selectedGeometry[1], y: selectedGeometry[2] } : undefined;
 	const toolWidth = Math.min(900, Math.max(200, area.width - 80));
@@ -115,22 +128,30 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		<svg className="loose-connections" width="1" height="1" aria-label="Canvas design connections">
 			{overlays.map(link => {
 				const start = anchor(link, 'source'); const end = anchor(link, 'target'); if (!start || !end) { return null; }
-				const activeLink = link.id === selectedId && waypointPreview ? { ...link, waypoint: waypointPreview } : link;
+				const activeLink = link.id === selectedId && bending ? { ...link, ...bendPatch(bending.bends) } : link;
 				const [path, labelX, labelY] = connectionPath(activeLink, start.x, start.y, end.x, end.y, sidesOf(link));
 				const marker = 'loose-arrow-' + encodeURIComponent(link.id); const active = link.id === selectedId;
+				const heads = (['start', 'end'] as const).flatMap(end => { const head = lineHead(link, end); return head ? [{ end, head }] : []; });
 				const colour = link.stroke ?? 'var(--text)'; const font = link.labelFontSize ?? 11;
 				const textY = labelY + (link.labelPosition === 'above' ? -18 : link.labelPosition === 'below' ? 18 : 0);
-				return <g key={link.id} className="react-flow__edge loose-connection" data-id={link.id} role="group" aria-roledescription="design connection" tabIndex={0} aria-label={'Design connection: ' + (link.label || 'canvas link')}
+				return <g key={link.id} className="react-flow__edge loose-connection" data-id={link.id} role="group" aria-roledescription="design connection" tabIndex={0} data-loose={link.source.kind === 'point' && link.target.kind === 'point' || undefined} transform={sliding?.id === link.id ? `translate(${sliding.dx} ${sliding.dy})` : undefined} aria-label={'Design connection: ' + (link.label || 'canvas link')}
+					onPointerDown={event => {
+						if (event.button !== 0 || link.source.kind !== 'point' || link.target.kind !== 'point') { return; }
+						event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); slide.current = { id: link.id, x: event.clientX, y: event.clientY };
+					}}
+					onPointerMove={event => { if (slide.current?.id === link.id) { const next = slideBy(event); if (sliding || Math.hypot(next.dx, next.dy) * zoom > 3) { setSliding(next); } } }}
+					onPointerUp={event => { if (slide.current?.id !== link.id) { return; } const next = slideBy(event); const moved = !!sliding; endSlide(); if (moved) { dispatch({ type: 'moveConnection', ...next }); } }}
+					onPointerCancel={endSlide}
 					onClick={event => { event.stopPropagation(); onSelect(link.id); }}>
-					<defs><marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill={colour}/></marker></defs>
+					<defs>{heads.map(({ end, head }) => <marker key={end} id={marker + '-' + end} viewBox="-1 -1 12 12" refX={head.refX} refY="5" markerWidth={headScale(link.width ?? 1.5)} markerHeight={headScale(link.width ?? 1.5)} orient="auto-start-reverse"><path d={head.d} fill={head.filled ? colour : head.hollow ? 'var(--canvas)' : 'none'} stroke={head.filled ? 'none' : colour} strokeWidth={1.4} strokeLinejoin="round" strokeLinecap="round"/></marker>)}</defs>
 					{active && <path className="connection-selection-halo" d={path} fill="none" stroke={colour} strokeOpacity={0.22} strokeWidth={(link.width ?? 1.5) + 8} strokeLinecap="round" pointerEvents="none"/>}
-						<path className="react-flow__edge-path" d={path} fill="none" style={{ stroke: colour, strokeWidth: link.width ?? 1.5 }} strokeDasharray={connectionDash(link)} strokeLinecap="round" markerStart={link.startArrow ? `url(#${marker})` : undefined} markerEnd={link.endArrow === false ? undefined : `url(#${marker})`}/>
+						<path className="react-flow__edge-path" d={path} fill="none" style={{ stroke: colour, strokeWidth: link.width ?? 1.5 }} strokeDasharray={connectionDash(link)} strokeLinecap="round" markerStart={lineHead(link, 'start') ? `url(#${marker}-start)` : undefined} markerEnd={lineHead(link, 'end') ? `url(#${marker}-end)` : undefined}/>
 					<path className="loose-connection-hit" d={path} fill="none" stroke="transparent" strokeWidth={20 / zoom}/>
 					{link.label && (showLabels || active || labelIsAuthored(link)) && <g className="loose-connection-label"><rect x={labelX - (link.label.length * font * 0.6 + 12) / 2} y={textY - font * 0.7} width={link.label.length * font * 0.6 + 12} height={font * 1.4} rx={3} fill="var(--panel-solid)"/><text x={labelX} y={textY} textAnchor="middle" dominantBaseline="middle" fill={link.labelColor ?? 'var(--text)'} fontSize={font}>{link.label}</text></g>}
 				</g>;
 			})}
 		</svg>
-		{selected && !selected.id.includes('->') && (['source', 'target'] as const).map(side => {
+		{selected && !sliding && !selected.id.includes('->') && (['source', 'target'] as const).map(side => {
 			const point = anchor(selected, side); if (!point) { return null; }
 			return <button key={side} className="connection-endpoint nodrag nopan" data-side={side} data-valid={preview?.side === side ? preview.valid : undefined} aria-label={(side === 'source' ? 'Start' : 'End') + ' connection endpoint'} title="Drag to move or reconnect · Hold Ctrl to place freely without snapping · Shift keeps 45° steps · Arrow keys move · Escape cancels"
 				style={{ transform: `translate(${point.x}px,${point.y}px) scale(${1 / zoom})` }}
@@ -144,22 +165,24 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 					if (direction) { event.preventDefault(); event.stopPropagation(); const step = event.shiftKey ? 10 : 1; update(side, pointEndpoint({ x: point.x + direction[0] * step, y: point.y + direction[1] * step })); }
 				}}/>;
 		})}
-		{selected && midpoint && <button className="connection-midpoint nodrag nopan" data-bent={selected.waypoint ? 'true' : undefined} aria-label="Drag to bend connection route"
-			title={selected.waypoint ? 'Drag to reshape route · Double-click or press Backspace to reset to automatic route · Arrow keys nudge · Escape cancels' : 'Drag to bend connection route around elements · Arrow keys nudge · Escape cancels'}
-			style={{ transform: `translate(${midpoint.x}px,${midpoint.y}px) scale(${1 / zoom}) rotate(45deg)` }}
-			onPointerDown={event => { if (event.button !== 0) { return; } event.preventDefault(); event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); event.currentTarget.setPointerCapture(event.pointerId); bendDrag.current = true; setWaypointPreview(midpoint); }}
-			onPointerMove={moveBend} onPointerUp={releaseBend} onPointerCancel={cancelBend} onLostPointerCapture={cancelBend}
-			onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); cancelBend(); if (selected.waypoint) { dispatch({ type: 'updateConnection', id: selected.id, patch: { waypoint: undefined } }); } }}
-			onKeyDown={event => {
-				if (event.key === 'Escape' && bendDrag.current) { event.preventDefault(); event.stopPropagation(); cancelBend(); return; }
-				if ((event.key === 'Delete' || event.key === 'Backspace' || event.key === '0') && selected.waypoint) { event.preventDefault(); event.stopPropagation(); dispatch({ type: 'updateConnection', id: selected.id, patch: { waypoint: undefined } }); return; }
-				const directions: Record<string, number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-				const direction = directions[event.key];
-				if (direction) { event.preventDefault(); event.stopPropagation(); const step = event.shiftKey ? 10 : 1; const basePt = selected.waypoint ?? midpoint; dispatch({ type: 'updateConnection', id: selected.id, patch: { waypoint: { x: basePt.x + direction[0] * step, y: basePt.y + direction[1] * step } } }); }
-			}}/>}
-		{waypointPreview && selected && <span className="connection-drop-feedback" role="status" style={{ transform: `translate(${waypointPreview.x}px,${waypointPreview.y}px) scale(${1 / zoom})` }} data-valid="true">Bend route · double-click to reset</span>}
+		{selected && effectiveSelected && source && target && midpoint && !sliding && bendHandles(effectiveSelected, source, target, midpoint).filter(handle => !bending || (!handle.add && handle.index === bending.index)).map(({ at, index, add }) => {
+			const bends = connectionBends(selected);
+			const without = () => bends.filter((_, other) => other !== index);
+			return <button key={(bending ? 'moving' : add ? 'add' : 'bend') + index} className="connection-midpoint nodrag nopan" data-bent={add ? undefined : 'true'} data-extra={add && bends.length ? 'true' : undefined} aria-label={add ? 'Drag to bend connection route' : 'Bend ' + (index + 1)}
+				title={add ? 'Drag to bend the line here · Arrow keys nudge · Escape cancels' : 'Drag to move this bend · Double-click or Backspace removes it · Shift keeps 45° steps · Arrow keys nudge'}
+				style={{ transform: `translate(${at.x}px,${at.y}px) scale(${1 / zoom}) rotate(45deg)` }}
+				onPointerDown={event => { if (event.button !== 0) { return; } event.preventDefault(); event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); followBend(bendDrag.current = { bends: add ? [...bends.slice(0, index), at, ...bends.slice(index)] : [...bends], index }); }}
+				onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); cancelBend(); if (!add) { saveBends(without()); } }}
+				onKeyDown={event => {
+					if (event.key === 'Escape' && bendDrag.current) { event.preventDefault(); event.stopPropagation(); cancelBend(); return; }
+					if ((event.key === 'Delete' || event.key === 'Backspace' || event.key === '0') && !add) { event.preventDefault(); event.stopPropagation(); saveBends(without()); return; }
+					const directions: Record<string, number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+					const direction = directions[event.key];
+					if (direction) { event.preventDefault(); event.stopPropagation(); const step = event.shiftKey ? 10 : 1; const next = { x: at.x + direction[0] * step, y: at.y + direction[1] * step }; saveBends([...bends.slice(0, index), next, ...bends.slice(add ? index : index + 1)]); }
+				}}/>;
+		})}
 		{preview && selected && <span className="connection-drop-feedback" role="status" style={{ transform: `translate(${anchor(selected, preview.side)?.x ?? 0}px,${anchor(selected, preview.side)?.y ?? 0}px) scale(${1 / zoom})` }} data-valid={preview.valid}>{preview.label}</span>}
-		{selected && source && target && <div ref={toolbar} className="selection-anchor connection-overlay-tools" style={{ transform: `translate(${world.x}px,${world.y}px) scale(${1 / zoom})`, width: toolWidth, '--selection-max-width': toolWidth + 'px' } as React.CSSProperties}>
+		{selected && source && target && !sliding && <div ref={toolbar} className="selection-anchor connection-overlay-tools" style={{ transform: `translate(${world.x}px,${world.y}px) scale(${1 / zoom})`, width: toolWidth, '--selection-max-width': toolWidth + 'px' } as React.CSSProperties}>
 			<ConnectionTools connection={selected} dispatch={dispatch} onDuplicate={onDuplicate} onClose={onClose}>
 				{!selected.id.includes('->') && <div className="endpoint-field-list">
 					{(['source', 'target'] as const).map(side => <EndpointField key={side} architecture={architecture} connection={selected} side={side} point={side === 'source' ? source : target} onChange={endpoint => update(side, endpoint)}/>)}

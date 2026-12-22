@@ -52,6 +52,20 @@ const bezierAt = ([a, b, c, d]: Segment, t: number): Position => {
 	return { x: a.x * w0 + b.x * w1 + c.x * w2 + d.x * w3, y: a.y * w0 + b.y * w1 + c.y * w2 + d.y * w3 };
 };
 
+/** Points an even `spacing` apart along the stroke, so slow and fast parts are smoothed alike. */
+function evenly(points: Position[], spacing: number): Position[] {
+	const out = [points[0]]; let carried = 0;
+	for (let index = 1; index < points.length; index++) {
+		const from = points[index - 1]; const to = points[index]; const length = Math.hypot(to.x - from.x, to.y - from.y);
+		let at = spacing - carried;
+		for (; at <= length; at += spacing) { out.push({ x: from.x + (to.x - from.x) * at / length, y: from.y + (to.y - from.y) * at / length }); }
+		carried = length - (at - spacing);
+	}
+	const last = points[points.length - 1]; const end = out[out.length - 1];
+	if (out.length > 1 && Math.hypot(last.x - end.x, last.y - end.y) < spacing / 2) { out[out.length - 1] = last; } else { out.push(last); }
+	return out;
+}
+
 /** Even out hand tremor by averaging each point with its neighbours; the ends stay put. */
 function steady(points: Position[], passes: number): Position[] {
 	let current = points;
@@ -118,12 +132,13 @@ function fitCurve(points: Position[], startDirection: Position, endDirection: Po
 export function smoothStroke(points: Position[], scale = 1): Segment[] {
 	const thinned = thinStroke(points, 2 * scale);
 	if (thinned.length < 2) { return []; }
-	const corners = cornerIndexes(steady(thinned, 1), 12 * scale); const out: Segment[] = [];
+	const even = evenly(thinned, 2.5 * scale);
+	const corners = cornerIndexes(steady(even, 1), 14 * scale); const out: Segment[] = [];
 	for (let index = 1; index < corners.length; index++) {
-		const part = thinned.slice(corners[index - 1], corners[index] + 1); const piece = steady(part, 4);
+		const piece = steady(even.slice(corners[index - 1], corners[index] + 1), 8);
 		if (piece.length < 2) { continue; }
-		const reach = Math.min(piece.length - 1, 3);
-		fitCurve(piece, unit(minus(piece[reach], piece[0])), unit(minus(piece[piece.length - 1 - reach], piece[piece.length - 1])), 1.6 * scale, out);
+		const reach = Math.min(piece.length - 1, 4);
+		fitCurve(piece, unit(minus(piece[reach], piece[0])), unit(minus(piece[piece.length - 1 - reach], piece[piece.length - 1])), 2 * scale, out);
 	}
 	return out;
 }

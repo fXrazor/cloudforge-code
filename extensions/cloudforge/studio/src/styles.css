@@ -1683,3 +1683,11 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .deploy-value { display: grid; gap: 6px; }
 .deploy-value-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .variable-needs-value { border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border)); }
+.line-head-panel { grid-template-columns: repeat(5, 40px); gap: 4px; min-width: 0; }
+.connection-tools.line-bar .line-head-panel button { display: grid; place-items: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; }
+.connection-tools.line-bar .line-head-panel button:hover { background: var(--hover); }
+.connection-tools.line-bar .line-head-panel button[aria-checked="true"] { background: var(--selection); color: var(--accent); }
+.connection-midpoint[data-extra] { opacity: .55; }
+.connection-midpoint[data-extra]:hover, .connection-midpoint[data-extra]:focus-visible { opacity: 1; }
+.loose-connection[data-loose] .loose-connection-hit { cursor: grab; }
+.loose-connection[data-loose] .loose-connection-hit:active { cursor: grabbing; }

@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { isArrowHead, type ArrowHeadId } from './arrowHeads.ts';
 import { followContainerField } from './containerFollow.ts';
 import { variableError, variableUses, type VariableDefinition } from './variables.ts';
 import { canConnect, canConnectEndpoints } from './designConnections.ts';
@@ -140,11 +141,16 @@ export interface DesignConnection {
 	routing?: 'straight' | 'elbow' | 'curve';
 	/** Optional draggable bend/route point in world coordinates. Never Terraform. */
 	waypoint?: Position;
+	/** Two or more bends, in order from the start; replaces `waypoint` while set. */
+	points?: Position[];
 	stroke?: string;
 	width?: number;
 	pattern?: 'solid' | 'dashed' | 'dotted';
 	startArrow?: boolean;
 	endArrow?: boolean;
+	/** Which head an end has while its arrow is on; absent = a filled arrow. */
+	startHead?: ArrowHeadId;
+	endHead?: ArrowHeadId;
 }
 
 export interface BoardItem {
@@ -227,9 +233,11 @@ export type Edit =
 	| { type: 'bindResourceRef'; id: string; target: FieldTarget; refs?: ResourceRefEntry[] }
 	| { type: 'updateConnection'; id: string; patch: Partial<Omit<DesignConnection, 'id' | 'source' | 'target'>> }
 	| { type: 'reverseConnection'; id: string }
+	/** Move a line whose ends are both on the bare canvas. */
+	| { type: 'moveConnection'; id: string; dx: number; dy: number }
 	| { type: 'styleDependency'; key: string; patch: DependencyStyle | null }
 	| { type: 'deleteConnection'; id: string }
-	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width'> }
+	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width' | 'points' | 'waypoint'> }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
 	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
@@ -380,7 +388,14 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 		case 'reverseConnection': {
 			const connection = architecture.connections.find(item => item.id === action.id);
 			if (!connection || connection.origin || connection.id.includes('->') || !canConnectEndpoints(architecture, connection.target, connection.source, connection.id)) { return architecture; }
-			return { ...architecture, connections: architecture.connections.map(item => item.id === action.id ? { ...item, source: item.target, target: item.source } : item) };
+			return { ...architecture, connections: architecture.connections.map(item => item.id === action.id ? { ...item, source: item.target, target: item.source, ...(item.points ? { points: [...item.points].reverse() } : {}) } : item) };
+		}
+		case 'moveConnection': {
+			const link = architecture.connections.find(item => item.id === action.id);
+			if (link?.source.kind !== 'point' || link.target.kind !== 'point' || !Number.isFinite(action.dx) || !Number.isFinite(action.dy) || (!action.dx && !action.dy)) { return architecture; }
+			const shift = (point: Position) => ({ x: Math.round((point.x + action.dx) * 10) / 10, y: Math.round((point.y + action.dy) * 10) / 10 });
+			const moved: DesignConnection = { ...link, source: { kind: 'point', position: shift(link.source.position) }, target: { kind: 'point', position: shift(link.target.position) }, ...(link.waypoint ? { waypoint: shift(link.waypoint) } : {}), ...(link.points ? { points: link.points.map(shift) } : {}) };
+			return { ...architecture, connections: architecture.connections.map(item => item.id === link.id ? moved : item) };
 		}
 		case 'updateConnection': {
 			const connection = architecture.connections.find(connection => connection.id === action.id);
@@ -405,6 +420,8 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				|| patch.labelFontSize !== undefined && (!Number.isFinite(patch.labelFontSize) || patch.labelFontSize < 10 || patch.labelFontSize > 32)
 				|| patch.labelColor !== undefined && !/^#[0-9a-f]{6}$/i.test(patch.labelColor)
 				|| patch.labelPosition !== undefined && !['above', 'center', 'below'].includes(patch.labelPosition)
+				|| [patch.startHead, patch.endHead].some(head => head !== undefined && !isArrowHead(head))
+				|| patch.points !== undefined && (!Array.isArray(patch.points) || patch.points.length > 60 || patch.points.some(point => !Number.isFinite(point?.x) || !Number.isFinite(point?.y)))
 				|| patch.label !== undefined && patch.label.length > 200) { return architecture; }
 			const sameWaypoint = (!nextWaypoint && !connection.waypoint) || (!!nextWaypoint && !!connection.waypoint && nextWaypoint.x === connection.waypoint.x && nextWaypoint.y === connection.waypoint.y);
 			if (sameWaypoint && Object.entries(patch).filter(([key]) => key !== 'waypoint').every(([key, value]) => connection[key as keyof DesignConnection] === value)) { return architecture; }
@@ -417,6 +434,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 						if (nextWaypoint) { updated.waypoint = nextWaypoint; }
 						else { delete updated.waypoint; }
 					}
+					for (const key of ['points', 'startHead', 'endHead', 'stroke'] as const) { if (updated[key] === undefined) { delete updated[key]; } }
 					return updated;
 				}),
 			};

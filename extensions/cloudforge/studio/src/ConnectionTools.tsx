@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
-import { ArrowRightLeft, CopyPlus, MoveLeft, MoveRight, MoreHorizontal, RotateCcw, Trash2, Type, X } from 'lucide-react';
+import { ArrowRightLeft, CopyPlus, MoreHorizontal, RotateCcw, Trash2, Type, X } from 'lucide-react';
 import type { Action, DesignConnection } from './model.ts';
+import { arrowHeads, lineHead, type ArrowHeadId } from './arrowHeads.ts';
 
 /** Miro-style single edit bar for a line: type, colour, style, weight, arrows, label, then less common options behind menus. */
 export function ConnectionTools({ connection, dispatch, onDuplicate, onClose, children }: { connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
@@ -10,8 +11,7 @@ export function ConnectionTools({ connection, dispatch, onDuplicate, onClose, ch
 		onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
 		<LineStyleControls prefix="Connection" value={connection} onChange={update}/>
 		<span className="line-bar-divider" aria-hidden="true"/>
-		<button type="button" className="line-bar-icon" aria-label="Start arrow" aria-pressed={connection.startArrow ?? false} data-tip="Start arrow" onClick={() => update({ startArrow: !(connection.startArrow ?? false) })}><MoveLeft size={16}/></button>
-		<button type="button" className="line-bar-icon" aria-label="End arrow" aria-pressed={connection.endArrow ?? true} data-tip="End arrow" onClick={() => update({ endArrow: !(connection.endArrow ?? true) })}><MoveRight size={16}/></button>
+		{(['start', 'end'] as const).map(end => <HeadMenu key={end} end={end} connection={connection} onChange={update}/>)}
 		<span className="line-bar-divider" aria-hidden="true"/>
 		<label className="line-bar-label"><Type size={14} aria-hidden="true"/><input aria-label="Connection label" maxLength={200} value={connection.label ?? ''} placeholder="Add label" onChange={event => update({ label: event.target.value })}/></label>
 		<details className="line-bar-menu connection-label-options"><summary aria-label="Label formatting" data-tip="Label formatting">Aa</summary><div className="line-bar-panel">
@@ -21,7 +21,7 @@ export function ConnectionTools({ connection, dispatch, onDuplicate, onClose, ch
 		</div></details>
 		<span className="line-bar-divider" aria-hidden="true"/>
 		{!service && <button type="button" className="line-bar-icon" aria-label="Reverse connection direction" data-tip="Reverse direction" onClick={() => dispatch({ type: 'reverseConnection', id: connection.id })}><ArrowRightLeft size={15}/></button>}
-		{connection.waypoint && <button type="button" className="line-bar-icon" aria-label="Reset connection bend" data-tip="Reset bend" onClick={() => update({ waypoint: undefined })}><RotateCcw size={15}/></button>}
+		{(connection.waypoint || connection.points) && <button type="button" className="line-bar-icon" aria-label="Reset connection bend" data-tip="Reset bend" onClick={() => update({ waypoint: undefined, points: undefined })}><RotateCcw size={15}/></button>}
 		{children && <details className="line-bar-menu connection-endpoint-fields"><summary aria-label="Endpoints" data-tip="Endpoints and ports"><MoreHorizontal size={16}/></summary><div className="line-bar-panel">{children}</div></details>}
 		{!service && <button type="button" className="line-bar-icon" aria-label="Duplicate line" data-tip="Duplicate (Ctrl+D)" onClick={onDuplicate}><CopyPlus size={15}/></button>}
 		{!service && <button type="button" className="line-bar-icon line-bar-danger" aria-label="Delete design connection" data-tip="Delete (Del)" onClick={() => { dispatch({ type: 'deleteConnection', id: connection.id }); onClose(); }}><Trash2 size={15}/></button>}
@@ -68,6 +68,21 @@ export function LineStyleControls({ prefix, value, fallbackColour, defaultPatter
 			<label className="line-bar-custom" title="Custom colour"><input aria-label={prefix + ' colour'} type="color" value={value.stroke ?? fallbackColour ?? '#1d2233'} onChange={event => onChange({ stroke: event.target.value })}/></label>
 		</div></LineMenu>
 	</>;
+}
+
+function HeadGlyph({ head, flip }: { head?: ReturnType<typeof lineHead>; flip: boolean }) {
+	return <svg viewBox="0 0 24 14" width="24" height="14" aria-hidden="true" style={flip ? { scale: '-1 1' } : undefined}><path d={head ? `M2 7H${head.filled || head.hollow ? 14 : 22}` : 'M2 7H22'} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+		{head && <path d={head.d} transform="translate(12.5 2)" fill={head.filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"/>}</svg>;
+}
+
+/** What one end of the line looks like: plain, or one of the heads. */
+function HeadMenu({ end, connection, onChange }: { end: 'start' | 'end'; connection: DesignConnection; onChange: (patch: Partial<DesignConnection>) => void }) {
+	const head = lineHead(connection, end); const flip = end === 'start'; const name = flip ? 'Start of line' : 'End of line';
+	const pick = (id?: ArrowHeadId) => { const chosen = id === 'triangle' ? undefined : id; onChange(flip ? { startArrow: !!id, startHead: chosen } : { endArrow: !!id, endHead: chosen }); };
+	return <LineMenu label={name} trigger={<HeadGlyph head={head} flip={flip}/>}><div className="line-bar-panel line-head-panel" role="radiogroup" aria-label={name}>
+		<button type="button" role="radio" aria-checked={!head} aria-label="Plain" title="Plain" onClick={() => pick()}><HeadGlyph flip={flip}/></button>
+		{arrowHeads.map(item => <button key={item.id} type="button" role="radio" aria-checked={head?.id === item.id} aria-label={item.label} title={item.label} onClick={() => pick(item.id)}><HeadGlyph head={item} flip={flip}/></button>)}
+	</div></LineMenu>;
 }
 
 /** A menu on the line bar that closes on a click outside or Escape. */
