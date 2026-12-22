@@ -150,6 +150,7 @@ export interface HostResourceAppearance {
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
 	readonly visualParent?: string | null;
 	readonly containerSize?: { readonly width: number; readonly height: number };
+	readonly containerStyle?: 'icon';
 }
 
 export interface HostGraphViewState {

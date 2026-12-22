@@ -391,6 +391,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),routing:'curve' as const,...dependencyStyle(architecture,dependency.id),...(dependency.relationship ? {pattern:'dashed' as const}:{}),label,endArrow:!!dependency.relationship},showLabel:!!dependency.relationship||showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:dependency.relationship ? label : 'Inherited dependency: '+label}];
 		})], [architecture, selectedConnectionId, showLabels, showIdentityLinks, dependencies, edgePresentation, selectedDependency, theme]);
 
+	/** One entry per container or frame: does it show its box? */
+	const containerBoxes = [...architecture.resources.filter(isResourceContainer), ...architecture.items.filter(item => item.kind === 'frame')].map(item => item.containerStyle !== 'icon');
+
 	function createItem(kind: BoardItem['kind'], shape?: ShapeId) {
 		if (mode !== 'visual') { return; }
 		const rectangle = bounds.current?.getBoundingClientRect();
@@ -983,6 +986,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 							<label>Connections<input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} /></label>
 							<label title="When off, Terraform references appear for selected resources.">Terraform dependencies<input type="checkbox" checked={allDependencies} onChange={event => setAllDependencies(event.target.checked)} /></label>
 							<label title="Show automatic and Terraform dependency labels.">Connection labels<input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} /></label>
+							{containerBoxes.length > 0 && <label title="Off: resource groups, networks and frames show just their icon and name, with no box round their contents.">Container boxes<input type="checkbox" ref={element => { if (element) { element.indeterminate = containerBoxes.some(Boolean) && !containerBoxes.every(Boolean); } }} checked={containerBoxes.some(Boolean)} onChange={() => dispatch({ type: 'canvas', command: { kind: 'containerStyle', icon: containerBoxes.some(Boolean) } })}/></label>}
 							<label>Minimap<input type="checkbox" checked={minimap} onChange={event => setMinimap(event.target.checked)} /></label>
 						</fieldset>
 						<details className="canvas-shortcuts">

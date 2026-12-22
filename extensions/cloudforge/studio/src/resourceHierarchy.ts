@@ -5,7 +5,7 @@
 import type { Architecture, DesignMode, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
-import { resourceIconSize } from './resourceGeometry.ts';
+import { containerIconSize, resourceIconSize } from './resourceGeometry.ts';
 import { bindingTarget, fieldTargetPath } from './fieldBindings.ts';
 import { forgetReferenceIndex } from './exclusiveReferences.ts';
 
@@ -202,6 +202,12 @@ export function resourceDimensions(architecture: Architecture, resource: Resourc
 		height = Math.max(height,child.positions[mode].y-position.y+size.height+(mode==='visual'&&!isResourceContainer(child)?64:32));
 	}
 	return {width,height};
+}
+/** A container drawn as its icon and name only; the technical graph always shows the box. */
+export const isIconContainer = (resource: Resource, mode: DesignMode = 'visual') => mode === 'visual' && resource.containerStyle === 'icon' && isResourceContainer(resource);
+/** The size an element is drawn at, which is what lines attach to. `resourceDimensions` stays the space a container keeps for its contents. */
+export function drawnDimensions(architecture: Architecture, resource: Resource, mode: DesignMode): { width: number; height: number } {
+	return isIconContainer(resource, mode) ? { width: containerIconSize, height: containerIconSize } : resourceDimensions(architecture, resource, mode);
 }
 export function fitResourceContainers(architecture: Architecture): Architecture {
 	// One working copy updated in place (with its index kept current), rather than a new array, and so

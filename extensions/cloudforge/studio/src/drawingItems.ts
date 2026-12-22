@@ -74,6 +74,7 @@ function parseItem(value: unknown): BoardItem | undefined {
 		const field = value[key];
 		if (typeof field === 'boolean') { item[key] = field; }
 	}
+	if (value.containerStyle === 'icon' && value.kind === 'frame') { item.containerStyle = 'icon'; }
 	const tags = parseNoteTags(value.tags);
 	if (tags.length) { item.tags = tags; }
 	return item as unknown as BoardItem;

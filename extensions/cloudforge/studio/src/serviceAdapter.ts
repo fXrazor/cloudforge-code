@@ -261,6 +261,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.inheritanceOverrides ? { inheritanceOverrides: [...preserved.inheritanceOverrides] } : {}),
 		...(preserved?.containerSize ? { containerSize: { ...preserved.containerSize } } : {}),
 		...(preserved?.iconSize ? { iconSize: preserved.iconSize } : {}),
+		...(preserved?.containerStyle ? { containerStyle: preserved.containerStyle } : {}),
 		...(preserved?.iconKind ? { iconKind: preserved.iconKind } : {}),
 		...(preserved?.iconOverride ? { iconOverride: { ...preserved.iconOverride } } : {}),
 		...(preserved?.visualParentId !== undefined ? { visualParentId: preserved.visualParentId } : {}),
@@ -1301,6 +1302,7 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 			...(resource.iconOverride ? { override: { ...resource.iconOverride } } : {}),
 			...(visualParent !== undefined ? { visualParent } : {}),
 			...(resource.containerSize ? { containerSize: { ...resource.containerSize } } : {}),
+			...(resource.containerStyle ? { containerStyle: resource.containerStyle } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
@@ -1318,6 +1320,7 @@ function withAppearance(resource: Resource, look: HostResourceAppearance, idByAd
 		...(look.override ? { iconOverride: { ...look.override } } : {}),
 		...(visualParentId !== undefined ? { visualParentId } : {}),
 		...(look.containerSize ? { containerSize: { ...look.containerSize } } : {}),
+		...(look.containerStyle === 'icon' ? { containerStyle: 'icon' as const } : {}),
 	};
 }
 

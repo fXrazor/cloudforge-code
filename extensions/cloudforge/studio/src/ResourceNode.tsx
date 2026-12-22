@@ -36,6 +36,8 @@ export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; disp
 	boundName?: string; boundRegion?: string;
 	/** Technical mode only: the first settings, as shown (expression, value or 'Sensitive value'). */
 	settings: { name: string; text: string }[];
+	/** Set for a container shown as just its icon: the space it still keeps for its contents. */
+	extent?: { width: number; height: number };
 	/** FinOps list-price badge for the saved files, when the host sent an estimate. */
 	cost?: CostBadgeView;
 	/** AI Studio comments pinned to this resource, and what a click on the pin does. */
@@ -54,6 +56,16 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	const costBadge = data.cost ? <span className={'node-cost-badge is-'+data.cost.tone} title={data.cost.title} aria-label={'Estimated cost: '+data.cost.text}>{data.cost.text}</span> : null;
 	const commentPin = data.comment ? <button className={'node-comment-pin nodrag nopan is-'+data.comment.severity} aria-label={data.comment.count+' canvas comment'+(data.comment.count===1?'':'s')+' on '+data.resource.name} title={data.comment.title} onClick={event=>{event.stopPropagation();data.onComment?.(data.comment!.id);}}><MessageSquare size={11}/><span>{data.comment.count}</span></button> : null;
 	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+data.resource.name} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
+	if (data.extent) {
+		return <div className={'resource-icon-container' + (selected ? ' is-selected' : '')}>
+			{/* Shown while selected or dropped on, so it is clear what is inside. */}
+			<span className="icon-container-extent" style={data.extent} aria-hidden="true"/>
+			<Ports label="Infrastructure"/>
+			<img src={'./assets/' + graphic.icon} alt="" draggable={false}/>
+			<span className="icon-container-name"><strong>{data.resource.label || data.resource.name}</strong><small>{metadata.label}</small></span>
+			{data.resource.canvasLocked && <LockKeyhole className="icon-container-lock" size={12} aria-label="Canvas locked"/>}{issueButton}{commentPin}
+		</div>;
+	}
 	if(isResourceContainer(data.resource)){
 		return <div className={'resource-container '+data.mode+(selected?' is-selected':'')}>
 			<ContainerBorderHit />
@@ -112,7 +124,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	return (<>
 		<NodeResizer isVisible={data.mode === 'visual' && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
-		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (selected ? ' is-selected' : '')}
+		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}) }}>
    {item.kind === 'frame' && <ContainerBorderHit />}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}

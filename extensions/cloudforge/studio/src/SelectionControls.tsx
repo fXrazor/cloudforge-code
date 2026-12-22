@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { ArrowDownToLine, ArrowUpToLine, BookmarkPlus, BoxSelect, BringToFront, ChevronRight, ClipboardPaste, Copy, CopyPlus, Focus, Frame, Group, Layers, LayoutGrid, Lock, LockKeyhole, LockOpen, Maximize2, Network, Paintbrush, SendToBack, Sparkles, Trash2, Ungroup, X, type LucideIcon } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, BookmarkPlus, BoxSelect, BringToFront, ChevronRight, ClipboardPaste, Copy, CopyPlus, Focus, Frame, Group, Layers, LayoutGrid, Lock, LockKeyhole, LockOpen, Maximize2, Network, Paintbrush, SendToBack, Sparkles, Trash2, Ungroup, X, type LucideIcon, SquareDashed, SquareX } from 'lucide-react';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, type Dispatch, type ReactNode } from 'react';
 import type { Action, Architecture } from './model.ts';
@@ -105,6 +105,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  const drawings = architecture.items.filter(item => ids.includes(item.id)); const first = drawings[0];
  const allDrawings = drawings.length === selected.length; const locked = selected.some(item => item.canvasLocked);
  const resource = selected.length === 1 ? architecture.resources.find(item => item.id === ids[0]) : undefined;
+ const boxes = [...architecture.resources.filter(item => ids.includes(item.id) && isResourceContainer(item)), ...drawings.filter(item => item.kind === 'frame')]; const plain = boxes.length > 0 && boxes.every(item => item.containerStyle === 'icon');
  const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
  const units = selectionUnits(architecture, ids).length;
  const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? 'Frame' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource?.label || resource?.name || 'Resource');
@@ -116,6 +117,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
    {!locked && allDrawings && <AppearanceStrip item={first} items={architecture.items} ids={ids} dispatch={dispatch}/>}
    {allDrawings && !locked && <button className="strip-button" aria-label="Duplicate" data-tip="Duplicate (Ctrl+D)" onClick={() => run('duplicate')}><CopyPlus size={16}/></button>}
    {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}
+   {mode === 'visual' && !locked && boxes.length > 0 && <button className="strip-button" aria-label={plain ? 'Show box' : 'Show just the icon'} aria-pressed={plain} data-tip={plain ? 'Show the box' : 'Just the icon, no box'} onClick={() => dispatch({ type: 'canvas', command: { kind: 'containerStyle', ids: boxes.map(item => item.id), icon: !plain } })}>{plain ? <SquareDashed size={16}/> : <SquareX size={16}/>}</button>}
    {resource && !isResourceContainer(resource) && mode === 'visual' && !locked && <select aria-label="Resource icon size" title="Icon size" value={resourceIconSize(resource)} onChange={event => dispatch({type:'resizeResource',id:resource.id,position:resource.positions.visual,iconSize:Number(event.target.value)})}>
     {![24,32,48,64,96,128,160].includes(resourceIconSize(resource)) && <option value={resourceIconSize(resource)}>{resourceIconSize(resource)} px</option>}{[24,32,48,64,96,128,160].map(size=><option key={size} value={size}>{size} px</option>)}
    </select>}

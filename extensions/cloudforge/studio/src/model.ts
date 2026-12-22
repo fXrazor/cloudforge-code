@@ -41,6 +41,8 @@ export interface Resource {
 	visualParentId?: string | null;
 	/** A sized resource can act as a visual container even without Terraform inheritance rules. */
 	containerSize?: { width: number; height: number };
+	/** `'icon'` draws a container as its icon and name only: no box, contents and nesting unchanged. */
+	containerStyle?: 'icon';
 	inheritanceOverrides?: string[];
 	canvasLocked?: boolean;
 	iconSize?: number;
@@ -186,6 +188,8 @@ export interface BoardItem {
 	width: number;
 	height: number;
 	members: string[];
+	/** Frames only: show the title without the outline and background. */
+	containerStyle?: 'icon';
 }
 
 export interface History {
@@ -220,6 +224,12 @@ function alignSteps(steps: History['steps'], past: number, future: number): { pa
 		past: before.length >= past ? before.slice(before.length - past) : [...Array(past - before.length).fill(UNNAMED_STEP), ...before],
 		future: after.length >= future ? after.slice(0, future) : [...after, ...Array(future - after.length).fill(UNNAMED_STEP)],
 	};
+}
+
+/** A container added while every other one is shown as an icon joins them, so turning boxes off stays off. */
+function withoutBox(architecture: Architecture, added: Resource): Resource {
+	const containers = isResourceContainer(added) ? architecture.resources.filter(isResourceContainer) : [];
+	return containers.length && containers.every(item => item.containerStyle === 'icon') ? { ...added, containerStyle: 'icon' } : added;
 }
 
 export type Edit =
@@ -563,7 +573,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				...(variables.length ? { variables } : {}), ...(groups.length ? { groups } : {}), ...(layerOrder ? { layerOrder } : {}) });
 		}
   case 'add':
-			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, action.resource] });
+			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, withoutBox(architecture, action.resource)] });
 		case 'delete':
 			return applyCanvasCommand(architecture, { kind: 'delete', ids: [action.id] });
 		case 'addItem':

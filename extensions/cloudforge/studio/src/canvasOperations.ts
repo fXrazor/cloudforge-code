@@ -38,6 +38,8 @@ export type CanvasCommand =
 	| { kind: 'convertItem'; ids: string[]; targetKind: 'note' | 'shape' | 'text'; shape?: ShapeId }
 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
 	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: ConnectedCopyDirection; mode: DesignMode }
+	/** Show containers and frames as just their icon and name, or with their box; without `ids`, all of them. */
+	| { kind: 'containerStyle'; ids?: string[]; icon: boolean }
 	/** Precision eraser: each rubbed stroke becomes the pieces that are left of it (1 undo step). */
 	| { kind: 'cutInk'; pieces: Record<string, BoardItem[]> }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
@@ -454,6 +456,15 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			delete spawned.tags;
 			const link = { id: command.connectionId, source: elementEndpoint(source.id, fromPort), target: elementEndpoint(command.id, toPort), routing: 'elbow' as const };
 			return { ...architecture, items: [...architecture.items, spawned], connections: [...architecture.connections, link], layerOrder: [...sceneOrder(architecture), command.id] };
+		}
+		case 'containerStyle': {
+			const chosen = command.ids && new Set(command.ids); let changed = false;
+			const restyle = <T extends { id: string; containerStyle?: 'icon' }>(item: T, container: boolean): T => {
+				if (!container || (chosen && !chosen.has(item.id)) || (item.containerStyle === 'icon') === command.icon) { return item; }
+				changed = true; const next: T = { ...item, containerStyle: 'icon' }; if (!command.icon) { delete next.containerStyle; } return next;
+			};
+			const resources = architecture.resources.map(item => restyle(item, isResourceContainer(item))); const items = architecture.items.map(item => restyle(item, item.kind === 'frame'));
+			return changed ? { ...architecture, resources, items } : architecture;
 		}
 		case 'cutInk': {
 			const strokes = architecture.items.filter(item => item.kind === 'ink' && !item.canvasLocked && command.pieces[item.id]);

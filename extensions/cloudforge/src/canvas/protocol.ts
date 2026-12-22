@@ -892,6 +892,8 @@ export interface CanvasResourceAppearance {
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
 	readonly visualParent?: string | null;
 	readonly containerSize?: { readonly width: number; readonly height: number };
+	/** A container shown as just its icon and name. */
+	readonly containerStyle?: 'icon';
 }
 
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
@@ -943,8 +945,9 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const size = raw.containerSize;
 		const validDimension = (dimension: unknown): dimension is number => typeof dimension === 'number' && Number.isFinite(dimension) && dimension > 0 && dimension <= 1_000_000;
 		const containerSize = isRecord(size) && validDimension(size.width) && validDimension(size.height) ? { width: size.width, height: size.height } : undefined;
-		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}) };
+		const containerStyle = raw.containerStyle === 'icon' ? raw.containerStyle : undefined;
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}) };
 			count++;
 		}
 	}
