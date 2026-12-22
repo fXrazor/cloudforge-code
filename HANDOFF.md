@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Sticky note text and the browser version, 22 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, which now starts from PR #102 at a451f205.
+
+- Sticky notes start in the centre (`drawingTextAlign`, `drawingVerticalAlign` in drawingTextFit.ts, also used by the exports) and their text grows with the note, up to 128px. DrawingText.tsx keeps 2px spare when it fits text, because `scrollWidth` is rounded and a line that only just fitted wrapped its last letter.
+- Browser version for Dale: https://claude.ai/artifact/8psgJQNCkorqNnMhn5qp6n. Build with `node build.ts --production --outdir <built>`, then `node scripts/pack-web-preview.ts <built> <page>`. It keeps the drawing in the browser over a reload.
+
 ## Brand colours, container layering and the libraries, PR #102, 22 December 2026
 
 Claude, same branch and pull request as the entry below. Studio and extension only.

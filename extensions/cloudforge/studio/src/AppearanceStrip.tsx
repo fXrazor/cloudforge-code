@@ -6,6 +6,7 @@ import { shapeCategories, shapeDefaults, shapeDefinitions, shapeTextColor, type 
 import { inkDefaults } from './ink.ts';
 import { ElementAppearance } from './ElementAppearance.tsx';
 import { NoteTagPicker } from './NoteTags.tsx';
+import { drawingTextAlign } from './drawingTextFit.ts';
 
 const fillSwatches = ['#fff0b5', '#ffd43b', '#d3f9d8', '#69db7c', '#d0ebff', '#74c0fc', '#e5dbff', '#b197fc', '#ffe3c4', '#ffa94d', '#ffd6e7', '#f783ac', '#f3ead8', '#e9ecef', '#ffffff', '#343a40'];
 const inkSwatches = ['#1d2233', '#495057', '#7565bd', '#1f6feb', '#0f9d8a', '#2e7d32', '#e3a008', '#e8590c', '#d6336c', '#ffffff'];
@@ -76,7 +77,7 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 	const defaultFill = item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeLook.fill : '#eef2ff';
 	const fill = item.fill ?? (item.kind === 'text' || item.kind === 'frame' ? 'transparent' : defaultFill);
 	const textColour = item.textColor ?? (fill === 'transparent' ? '#203049' : shapeTextColor(fill));
-	const align = item.textAlign ?? (item.kind === 'shape' ? 'center' : 'left');
+	const align = drawingTextAlign(item);
 	const AlignIcon = alignIcons[align];
 	const border = item.strokeColor ?? (item.kind === 'shape' ? shapeLook.stroke : '#7565bd');
 	return <div className="appearance-strip" role="group" aria-label="Drawing appearance">

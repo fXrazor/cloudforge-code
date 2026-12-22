@@ -34,7 +34,7 @@ import { fitResourceContainers } from './resourceHierarchy.ts';
 import { availableRegion } from './regionMatch.ts';
 import { providerNames, blankArchitecture, defaultRegionFor, placementRegionFor, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { StartScreen } from './StartScreen.tsx';
-import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, parseSketchArchitecture } from './startCanvasDraft.ts';
+import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, parseSketchArchitecture, saveStartCanvasDraft } from './startCanvasDraft.ts';
 import { NewProjectDialog, type ProjectSetupChoices } from './NewProjectDialog.tsx';
 import { SketchBar } from './SketchBar.tsx';
 import { projectStarterFiles, SKETCH_SAVE_DELAY_MS } from './quickSketch.ts';
@@ -162,6 +162,12 @@ export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
 	useEffect(warmCodeEditor, []);
 	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
+	// The browser version keeps the drawing over a reload; an emptied canvas brings the sample back.
+	useEffect(() => {
+		if (hostBridge.isHosted || !history.past.length) { return; }
+		const timer = setTimeout(() => saveStartCanvasDraft(history.present), 400);
+		return () => clearTimeout(timer);
+	}, [hostBridge, history]);
 	// Graph presentation (lens, layout, pins, expansion) is never part of architecture history.
 	const [graphPresentation, presentGraph] = useReducer(graphPresentationReducer, defaultGraphPresentation);
 	const [pen, setPenSettings] = useState(readPenSettings);
@@ -205,7 +211,7 @@ export function Studio() {
  const [inspectorCategory, setInspectorCategory] = useState<'resources' | 'variables' | 'outputs'>('resources');
  const [detailsWidth, setDetailsWidth] = useState(INSPECTOR_MIN_WIDTH);
 	const [pendingField,setPendingField]=useState<Diagnostic>();
-	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
+	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : loadStartCanvasDraft() ? 'Your drawing from last time' : 'Sample architecture loaded');
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
 	const [assistantStart, setAssistantStart] = useState('');
@@ -3109,5 +3115,5 @@ export function Studio() {
 /** Preview-only sample selection; the hosted webview always receives the project from the extension. */
 function previewSample() {
 	try { const sample = new URLSearchParams(location.search).get('sample') ?? (location.hash.match(/^#(hub-spoke|estate)$/)?.[1] ?? null); if (sample === 'hub-spoke') { return hubSpokeArchitecture(); } if (sample === 'estate') { return estateArchitecture(); } if (sample === 'globe') { return globeSampleArchitecture(); } if (sample === 'estate-large') { const copies = Number(new URLSearchParams(location.search).get('copies')) || 8; return fitResourceContainers(largeEstateArchitecture(Math.min(64, Math.max(1, copies)))); } } catch { /* Non-browser test environments use the default sample. */ }
-	return sampleArchitecture();
+	return loadStartCanvasDraft() ?? sampleArchitecture();
 }

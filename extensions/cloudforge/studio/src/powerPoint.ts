@@ -12,7 +12,7 @@ import { lineHead, type ArrowHeadId } from './arrowHeads.ts';
 import { sceneOrder } from './canvasOperations.ts';
 import { connectionPath } from './connectionGeometry.ts';
 import { connectionEnds } from './designConnections.ts';
-import { DRAWING_LINE_HEIGHT, captionsBelow, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
+import { DRAWING_LINE_HEIGHT, captionsBelow, drawingTextAlign, drawingTextBox, drawingVerticalAlign, resolveDrawingTypography } from './drawingTextFit.ts';
 import { resourceDefinition } from './fixture.ts';
 import { frameScopeIcon } from './frameScope.ts';
 import { withCardText } from './elementDocs.ts';
@@ -241,7 +241,7 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 	const style: TextStyle = {
 		size: resolveDrawingTypography(item).fontSize, bold: item.bold, italic: item.italic, underline: item.underline, font: item.fontFamily, opacity,
 		colour: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? TEXT : shapeTextColor(fill)),
-		align: item.textAlign ?? (item.kind === 'shape' ? 'center' : 'left'), anchor: item.verticalAlign ?? (item.kind === 'shape' ? 'middle' : 'top'),
+		align: drawingTextAlign(item), anchor: drawingVerticalAlign(item),
 	};
 	if (item.kind === 'frame') {
 		if (item.containerStyle !== 'icon') { slide.shape(item.text || 'Frame', box, { fill: colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? 1, dash: item.strokeStyle ?? 'dashed', corner: 8 }); }

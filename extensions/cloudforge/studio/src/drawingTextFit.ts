@@ -9,6 +9,10 @@ export const DRAWING_LINE_HEIGHT = 1.35;
 export const DRAWING_MIN_FONT = 8;
 export const DRAWING_PLACEHOLDER = 'Double-click to add text';
 
+/** Sticky notes and shapes keep their text in the middle until someone aligns it, as in Miro; other drawings start top left. */
+export const drawingTextAlign = (item: Pick<BoardItem, 'kind' | 'textAlign'>) => item.textAlign ?? (item.kind === 'shape' || item.kind === 'note' || item.kind === 'icon' ? 'center' : 'left');
+export const drawingVerticalAlign = (item: Pick<BoardItem, 'kind' | 'verticalAlign'>) => item.verticalAlign ?? (item.kind === 'shape' || item.kind === 'note' ? 'middle' : 'top');
+
 /** Average glyph width factor by font family (slightly conservative so SVG and pre-paint estimates avoid overflow). */
 function charWidthRatio(fontFamily: BoardItem['fontFamily'], bold?: boolean): number {
 	const base = fontFamily === 'mono' ? 0.62 : fontFamily === 'serif' ? 0.57 : 0.56;
@@ -186,7 +190,7 @@ export function drawingTargetFontSize(item: Pick<BoardItem, 'kind' | 'fontSize' 
 	if (item.kind === 'note') {
 		if (!item.text.trim()) { return 16; }
 		const { height } = drawingTextBox(item);
-		return Math.max(16, Math.min(48, Math.round(height * 0.42)));
+		return Math.max(16, Math.min(128, Math.round(height * 0.42)));
 	}
 	return 16;
 }

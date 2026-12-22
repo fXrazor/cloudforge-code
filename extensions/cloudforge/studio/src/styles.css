@@ -401,7 +401,6 @@ label.view-row:hover { background: var(--hover); }
 .drawing-content.frame-label > span:not(.drawing-text-measure) { width: auto; }
 .drawing-content > span { width: 100%; }
 .drawing-text-measure { position: absolute; top: 0; left: 0; width: 100%; visibility: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: normal; box-sizing: border-box; }
-.drawing-text-measure.is-editing { padding: 4px; border: 1px solid transparent; }
 .drawing-placeholder { opacity: .68; }
 .drawing-inline-editor { display: block; width: 100%; min-height: 1lh; height: auto; max-height: 100%; field-sizing: content; resize: none; border: 0; border-radius: 0; outline: none; margin: 0; padding: 0; background: transparent; box-shadow: none; color: inherit; caret-color: currentColor; font: inherit; line-height: inherit; letter-spacing: inherit; text-align: inherit; text-decoration: inherit; white-space: pre-wrap; overflow: hidden; }
 .drawing-inline-editor::placeholder { color: currentColor; opacity: .45; }

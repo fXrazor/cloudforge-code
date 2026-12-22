@@ -17,7 +17,7 @@ import { containerIconSize, resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isIconContainer, isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
 import { NOTE_TAG_FONT, NOTE_TAG_TEXT, chipText, noteTagLayout } from './noteTags.ts';
-import { DRAWING_LINE_HEIGHT, captionsBelow, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
+import { DRAWING_LINE_HEIGHT, captionsBelow, drawingTextAlign, drawingTextBox, drawingVerticalAlign, resolveDrawingTypography } from './drawingTextFit.ts';
 
 /** Lines without a chosen colour are black in exports, which always have a light background. */
 export const LINE_INK = '#1d2233';
@@ -44,8 +44,8 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	// The "Double-click to add text" hint belongs to the canvas, never to an export.
 	const lines = item.text ? fitted : [''];
 	const { insetTop, insetRight, insetBottom, insetLeft, width: boxWidth, height: boxHeight } = drawingTextBox(item);
-	const alignment = item.textAlign ?? (item.kind === 'shape' ? 'center' : 'left');
-	const vertical = item.verticalAlign ?? (item.kind === 'shape' ? 'middle' : 'top');
+	const alignment = drawingTextAlign(item);
+	const vertical = drawingVerticalAlign(item);
 	const lineHeight = fontSize * DRAWING_LINE_HEIGHT; const blockHeight = lines.length * lineHeight;
 	const textX = alignment === 'center' ? insetLeft + boxWidth / 2 : alignment === 'right' ? item.width - insetRight : insetLeft;
 	const textY = item.kind === 'frame' ? -12 : (vertical === 'middle' ? insetTop + (boxHeight - blockHeight) / 2 : vertical === 'bottom' ? item.height - insetBottom - blockHeight : insetTop) + fontSize;

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boardTags, noteTagLayout, noteTagLimits, parseNoteTags, resolveTag } from './noteTags.ts';
-import { drawingTextBox } from './drawingTextFit.ts';
+import { drawingTargetFontSize, drawingTextAlign, drawingTextBox, drawingVerticalAlign } from './drawingTextFit.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
 import { presentationSvg } from './exportPresentation.ts';
 import { createHistory, historyReducer, type Architecture, type BoardItem } from './model.ts';
@@ -74,4 +74,12 @@ test('chips stay inside the note, never overlap and count what does not fit', ()
 test('exported diagrams include escaped tags', async () => {
 	const svg = await presentationSvg(board(note('a', { tags: [{ label: 'R&D <1>', color: '#fca5a5' }] })));
 	assert.ok(svg.includes('R&amp;D &lt;1&gt;') && svg.includes('fill="#fca5a5"'));
+});
+
+test('a sticky note starts in the centre, keeps a chosen alignment and grows its text with the note', () => {
+	assert.equal(drawingTextAlign({ kind: 'note' }), 'center'); assert.equal(drawingVerticalAlign({ kind: 'note' }), 'middle');
+	assert.equal(drawingTextAlign({ kind: 'note', textAlign: 'left' }), 'left'); assert.equal(drawingVerticalAlign({ kind: 'note', verticalAlign: 'top' }), 'top');
+	assert.equal(drawingTextAlign({ kind: 'text' }), 'left'); assert.equal(drawingVerticalAlign({ kind: 'frame' }), 'top');
+	const size = (side: number) => drawingTargetFontSize({ kind: 'note', text: 'Hi', width: side, height: side });
+	assert.ok(size(300) > size(160)); assert.equal(size(2000), 128);
 });
