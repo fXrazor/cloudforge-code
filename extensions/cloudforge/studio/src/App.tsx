@@ -106,6 +106,15 @@ import { clearSpot, componentBounds, componentName, makeComponent, parseComponen
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
+import { CommandBar } from './CommandBar.tsx';
+import { OpenDoc } from './DocCard.tsx';
+import { DocPanel } from './DocPanel.tsx';
+import { DocumentView } from './DocumentView.tsx';
+import { PatternLibrary } from './PatternLibrary.tsx';
+import { patternDrawing } from './designPatterns.ts';
+import { docCard, docKinds, type DocKind } from './elementDocs.ts';
+import { mindMapItems, mindTemplates } from './mindMap.ts';
+import { quickAddDefaultProvider } from './quickAdd.ts';
 import { isOwnShape, ownShape, ownShapesLimit } from './ownShapes.ts';
 import { diagramFromMermaid, isMermaid } from './mermaid.ts';
 import { newSwimlanes } from './swimlanes.ts';
@@ -170,7 +179,7 @@ export function Studio() {
 	const [components, setComponents] = useState<readonly Component[]>(() => hostBridge.isHosted ? [] : readLocalComponents());
 	const [namingComponent, setNamingComponent] = useState<string>();
   const shapesOnly = useRef(false);
- function openShapes() { setComponentsOpen(false); if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
+ function openShapes() { setComponentsOpen(false); setPatternsOpen(false); if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [libraryWidth, setLibraryWidth] = useState(346);
 	const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_MIN_WIDTH);
@@ -188,8 +197,10 @@ export function Studio() {
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
+	const [assistantStart, setAssistantStart] = useState('');
+	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [patternsOpen, setPatternsOpen] = useState(false); const [presenting, setPresenting] = useState(false);
 	const closeAssistant = () => {
-		setAssistantOpen(false);
+		setAssistantOpen(false); setAssistantStart('');
 		document.querySelector<HTMLButtonElement>('.sa-trigger')?.focus();
 	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
@@ -2699,7 +2710,7 @@ export function Studio() {
 	/** Opens the components panel, asking the host for the list each time as another window may have changed it. */
 	const openComponents = useCallback(() => {
 		if (hostBridge.isHosted) { hostBridge.post({ type: 'requestComponents' }); }
-		setShapesOpen(false); setDetailTab('form'); setOverview(true); setLibraryOpen(true); setComponentsOpen(true);
+		setShapesOpen(false); setPatternsOpen(false); setDetailTab('form'); setOverview(true); setLibraryOpen(true); setComponentsOpen(true);
 	}, [hostBridge]);
 	const changeLocalComponents = useCallback((change: (list: readonly Component[]) => readonly Component[]) => setComponents(previous => {
 		const next = change(previous);
@@ -2751,6 +2762,17 @@ export function Studio() {
 		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph) and mindmaps can be drawn.'; }
 		return placeDrawing(drawing, position) ? undefined : 'Switch to Architecture to add a drawing.';
 	};
+	/** Something ready made from the drawers: `card:adr`, `pattern:zero-trust` or `mind:curve-both`. */
+	const addReady = (ready: string, position?: Position) => {
+		const [group, id] = ready.split(':'); const makeId = () => crypto.randomUUID(); const mind = group === 'mind' ? mindTemplates.find(item => item.id === id) : undefined;
+		if (group === 'card' && Object.hasOwn(docKinds, id)) { placeDrawing({ items: [docCard(id as DocKind, makeId(), { x: 0, y: 0 })] }, position); }
+		else if (mind) { placeDrawing({ items: mindMapItems(mind, { x: 0, y: 0 }, makeId) }, position); }
+		else if (group === 'pattern') { const drawing = patternDrawing(id, makeId); if (drawing) { placeDrawing(drawing, position); } }
+	};
+	const openPatterns = useCallback(() => { setShapesOpen(false); setComponentsOpen(false); setLibraryOpen(true); setPatternsOpen(true); }, []);
+	const showOnCanvas = (id: string) => { setSelectedIds([id]); void flow?.fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.2, duration: 240 }); };
+	const documented = docId ? architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId) : undefined;
+	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
 	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
 
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string, slide?: boolean) => {
@@ -2817,9 +2839,9 @@ export function Studio() {
 	</ul>;
 	return (
 		<InputContext.Provider value={studioInputs}>
-		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<OpenDoc.Provider value={setDocId}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
-			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
+			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
 				setIdentityReviewAction(undefined);
@@ -2831,7 +2853,7 @@ export function Studio() {
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
 				onRename={renameArchitecture}
 				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle}
-				onToggleLibrary={() => setLibraryOpen(value => !value)} onToggleInspector={() => setInspectorOpen(value => !value)}
+				canPresent={canvasShown} onPresent={() => { setDocumentOpen(false); setPresenting(true); }} documentOpen={documentOpen} onDocument={() => { if (mode !== 'visual') { switchMode('visual'); } setDocumentOpen(value => !value); }} onToggleLibrary={() => { setPatternsOpen(false); setLibraryOpen(value => !value); }} onToggleInspector={() => setInspectorOpen(value => !value)}
 				host={hostBridge.isHosted ? {
 					isHosted: true,
 					sourceRevision: hostSnapshot?.sourceRevision,
@@ -2857,7 +2879,7 @@ export function Studio() {
 				} : undefined} />
 			<div className="studio-body">
 				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onPaletteVersion={hostSnapshot ? (provider, version) => hostBridge.post({ type: 'selectPaletteVersion', provider, version }) : undefined} onUpgradeProvider={hostSnapshot ? runHostUpgradeProvider : undefined} onOpenProviderLibrary={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openProviderLibrary' }) : undefined} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
-					onComponentsOpen={openComponents} componentPanel={componentsOpen && <ComponentLibrary components={components} currentArchitecture={architecture.name} naming={namingComponent} onNamed={() => setNamingComponent(undefined)}
+					onComponentsOpen={openComponents} onReady={id => addReady(id)} onPatterns={openPatterns} componentPanel={patternsOpen ? <PatternLibrary onAdd={id => addReady(id)} onClose={() => { setPatternsOpen(false); setLibraryOpen(false); }} onDeployable={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined}/> : componentsOpen && <ComponentLibrary components={components} currentArchitecture={architecture.name} naming={namingComponent} onNamed={() => setNamingComponent(undefined)}
 						onBack={() => setComponentsOpen(false)} onClose={() => { setComponentsOpen(false); setLibraryOpen(false); }} onAdd={item => insertComponent(item.id)}
 						onRename={(componentId, name) => hostBridge.isHosted ? hostBridge.post({ type: 'componentRename', componentId, name }) : changeLocalComponents(list => list.map(item => item.id === componentId ? { ...item, name } : item))}
 						onDelete={componentId => hostBridge.isHosted ? hostBridge.post({ type: 'componentDelete', componentId }) : changeLocalComponents(list => list.filter(item => item.id !== componentId))}
@@ -2889,13 +2911,17 @@ export function Studio() {
 							moduleInspections={hostBridge.isHosted && hostSnapshot ? moduleInspections : undefined}
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
-						<DesignCanvas canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+						<DesignCanvas onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
 							onPlaceDrawing={(text, at) => { if (!isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } const wrong = addDrawingText(text, at); if (wrong) { setMessage(wrong); } return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
+						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
+							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
+						{documentOpen && canvasShown && <DocumentView architecture={architecture} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/>}
+						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{
@@ -2992,7 +3018,7 @@ export function Studio() {
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
-		</div>
+		</div></OpenDoc.Provider>
 		</InputContext.Provider>
 	);
 }

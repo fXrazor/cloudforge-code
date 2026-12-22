@@ -9,6 +9,7 @@ import { headScale, lineHead } from './arrowHeads.ts';
 import { mindBorder, mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
 import { sceneOrder } from './canvasOperations.ts';
 import { frameScopeIcon } from './frameScope.ts';
+import { withCardText } from './elementDocs.ts';
 import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { laneBoxes, laneTitleSize } from './swimlanes.ts';
 import { lineCrossings, withJumps } from './lineJumps.ts';
@@ -75,7 +76,7 @@ export async function dataUrl(url: string): Promise<string> {
 
 /** Export the presentation projection, independent of viewport, panels or active mode. */
 export async function presentationSvg(whole: Architecture): Promise<string> {
- const architecture = withoutHiddenNodes(whole);
+ const architecture = withCardText(withoutHiddenNodes(whole));
  const points = [...architecture.resources.map(resource => isResourceContainer(resource)?{...resource.positions.visual,...resourceDimensions(architecture,resource,'visual')}:{ x:resource.positions.visual.x+resourceIconSize(resource)/2-70,y:resource.positions.visual.y,width:140,height:resourceIconSize(resource)+44 }), ...architecture.items.map(item => { if (!item.rotation) { return { ...item.positions.visual, width: item.width, height: item.height }; } const corners = rotatedCorners(item.positions.visual.x, item.positions.visual.y, item.width, item.height, item.rotation); const left = Math.min(...corners.map(c => c.x)); const top = Math.min(...corners.map(c => c.y)); return { x: left, y: top, width: Math.max(...corners.map(c => c.x)) - left, height: Math.max(...corners.map(c => c.y)) - top }; })];
  // Terraform dependencies are hidden on the design until selected, so the export leaves them out too.
  const drawn = architecture.connections.filter(connection => connection.origin?.kind !== 'service');

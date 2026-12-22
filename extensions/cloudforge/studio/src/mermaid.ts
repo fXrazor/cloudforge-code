@@ -114,7 +114,7 @@ function layered(chart: Flowchart): string[][] {
 /** The drawing for some Mermaid text with its middle at `centre`; undefined when nothing in it could be read. */
 export function diagramFromMermaid(text: string, centre: Position, makeId: () => string): Pick<Architecture, 'items' | 'connections'> | undefined {
 	const source = text.replace(/^\s*```mermaid\s*|\s*```\s*$/g, '');
-	return /^\s*(?:%%[^\n]*\n\s*)*mindmap\b/.test(source) ? mindMapFrom(source, centre, makeId) : flowchartFrom(parseFlowchart(source), centre, makeId);
+	return /^\s*(?:%%[^\n]*\n\s*)*mindmap\b/.test(source) ? mindMapFrom(source, centre, makeId) : drawFlowchart(parseFlowchart(source), centre, makeId);
 }
 
 function mindMapFrom(source: string, centre: Position, makeId: () => string) {
@@ -128,23 +128,30 @@ function mindMapFrom(source: string, centre: Position, makeId: () => string) {
 	return { items: centred([...layoutMindMap(items, root.id)], centre), connections: [] };
 }
 
-function flowchartFrom(chart: Flowchart, centre: Position, makeId: () => string) {
+/** Lays a chart out in layers. A node with an icon is drawn as that icon with its name below. */
+export function drawFlowchart(chart: Flowchart, centre: Position, makeId: () => string, icons: Readonly<Record<string, string>> = {}): Pick<Architecture, 'items' | 'connections'> | undefined {
 	if (!chart.nodes.size || chart.nodes.size > 500) { return undefined; }
 	const across = chart.direction === 'LR' || chart.direction === 'RL'; const back = chart.direction === 'BT' || chart.direction === 'RL';
-	const ids = new Map([...chart.nodes.keys()].map(id => [id, makeId()])); const size = new Map([...chart.nodes.values()].map(node => [node.id, nodeSize(node)]));
+	const ids = new Map([...chart.nodes.keys()].map(id => [id, makeId()])); const size = new Map([...chart.nodes.values()].map(node => [node.id, icons[node.id] ? { width: 64, height: 64 } : nodeSize(node)]));
 	const layers = layered(chart); if (back) { layers.reverse(); }
-	const wide = (id: string) => across ? size.get(id)!.height : size.get(id)!.width; const deep = (id: string) => across ? size.get(id)!.width : size.get(id)!.height;
+	// Room for the name under an icon: it is wider than the picture and hangs below it.
+	const wide = (id: string) => icons[id] ? across ? 112 : Math.max(chart.groups.length ? 170 : 120, textWidth(chart.nodes.get(id)!.text, 13)) : across ? size.get(id)!.height : size.get(id)!.width; const deep = (id: string) => icons[id] ? across ? 64 : 92 : across ? size.get(id)!.width : size.get(id)!.height;
 	const gap = 48; const between = chart.edges.some(edge => edge.text) ? 110 : 80; const at = new Map<string, Position>(); let start = 0;
 	for (const layer of layers) {
 		const total = layer.reduce((sum, id) => sum + wide(id), 0) + gap * (layer.length - 1); const thick = Math.max(...layer.map(deep)); let along = -total / 2;
-		for (const id of layer) { const inset = start + (thick - deep(id)) / 2; at.set(id, across ? { x: inset, y: along } : { x: along, y: inset }); along += wide(id) + gap; }
+		for (const id of layer) { const inset = start + (thick - deep(id)) / 2; const { width } = size.get(id)!; at.set(id, across ? { x: inset, y: along + (icons[id] ? 24 : 0) } : { x: along + (wide(id) - (icons[id] ? width : wide(id))) / 2, y: inset }); along += wide(id) + gap; }
 		start += thick + between;
 	}
-	const shapes: BoardItem[] = [...chart.nodes.values()].map(node => ({ id: ids.get(node.id)!, kind: 'shape', shape: node.shape, text: node.text, fontSize: 14, fill: '#ffffff', strokeColor: '#1d2233', textColor: '#1d2233', ...size.get(node.id)!, positions: { visual: at.get(node.id)!, technical: at.get(node.id)! }, members: [] }));
+	const shapes: BoardItem[] = [...chart.nodes.values()].map(node => {
+		const box = { ...size.get(node.id)!, positions: { visual: at.get(node.id)!, technical: at.get(node.id)! }, members: [] };
+		return icons[node.id] ? { id: ids.get(node.id)!, kind: 'icon', icon: icons[node.id], text: node.text, ...box } : { id: ids.get(node.id)!, kind: 'shape', shape: node.shape, text: node.text, fontSize: 14, fill: '#ffffff', strokeColor: '#1d2233', textColor: '#1d2233', ...box };
+	});
 	const frames: BoardItem[] = chart.groups.map(group => {
 		const inside = [...chart.nodes.values()].filter(node => node.group === group.id).map(node => ({ ...at.get(node.id)!, ...size.get(node.id)! }));
-		const x = Math.min(...inside.map(box => box.x)) - 28; const y = Math.min(...inside.map(box => box.y)) - 44;
-		return { id: makeId(), kind: 'frame', text: group.title, width: Math.max(...inside.map(box => box.x + box.width)) + 28 - x, height: Math.max(...inside.map(box => box.y + box.height)) + 28 - y, positions: { visual: { x, y }, technical: { x, y } }, members: [...chart.nodes.values()].filter(node => node.group === group.id).map(node => ids.get(node.id)!) };
+		const left = Math.min(...inside.map(box => box.x)) - 28; const y = Math.min(...inside.map(box => box.y)) - 44; 
+		// Icons are narrower than most titles; the frame grows both ways to fit its own.
+		const grow = Object.keys(icons).length ? Math.max(0, textWidth(group.title, 13) + 56 - (Math.max(...inside.map(box => box.x + box.width)) + 28 - left)) / 2 : 0; const x = left - grow;
+		return { id: makeId(), kind: 'frame', text: group.title, width: Math.max(...inside.map(box => box.x + box.width)) + 28 - x + grow * 2, height: Math.max(...inside.map(box => box.y + box.height)) + (inside.length && chart.groups.length && Object.keys(icons).length ? 52 : 28) - y, positions: { visual: { x, y }, technical: { x, y } }, members: [...chart.nodes.values()].filter(node => node.group === group.id).map(node => ids.get(node.id)!) };
 	});
 	const connections: DesignConnection[] = chart.edges.map(edge => {
 		const a = at.get(edge.from)!; const b = at.get(edge.to)!; const forward = across ? b.x > a.x : b.y > a.y; const [out, into] = across ? forward ? ['output', 'input'] as const : ['input', 'output'] as const : forward ? ['bottom', 'top'] as const : ['top', 'bottom'] as const;

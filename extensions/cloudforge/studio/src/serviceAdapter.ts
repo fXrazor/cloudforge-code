@@ -16,6 +16,7 @@
  * - Never copies architecture data into a second store or fabricates unverified validation claims.
  */
 
+import { parseDoc } from './elementDocs.ts';
 import { nodeAddress, resourceAddresses } from './resourceIdentity.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import { catalogueIconFor } from './catalogue.ts';
@@ -262,6 +263,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.inheritanceOverrides ? { inheritanceOverrides: [...preserved.inheritanceOverrides] } : {}),
 		...(preserved?.containerSize ? { containerSize: { ...preserved.containerSize } } : {}),
 		...(preserved?.iconSize ? { iconSize: preserved.iconSize } : {}),
+		...(preserved?.doc ? { doc: preserved.doc } : {}),
 		...(preserved?.containerStyle ? { containerStyle: preserved.containerStyle } : {}),
 		...(preserved?.iconKind ? { iconKind: preserved.iconKind } : {}),
 		...(preserved?.iconOverride ? { iconOverride: { ...preserved.iconOverride } } : {}),
@@ -1304,6 +1306,7 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 			...(visualParent !== undefined ? { visualParent } : {}),
 			...(resource.containerSize ? { containerSize: { ...resource.containerSize } } : {}),
 			...(resource.containerStyle ? { containerStyle: resource.containerStyle } : {}),
+			...(resource.doc ? { doc: { ...resource.doc } } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
@@ -1322,6 +1325,7 @@ function withAppearance(resource: Resource, look: HostResourceAppearance, idByAd
 		...(visualParentId !== undefined ? { visualParentId } : {}),
 		...(look.containerSize ? { containerSize: { ...look.containerSize } } : {}),
 		...(look.containerStyle === 'icon' ? { containerStyle: 'icon' as const } : {}),
+		...(parseDoc(look.doc) ? { doc: parseDoc(look.doc) } : {}),
 	};
 }
 

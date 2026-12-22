@@ -10,11 +10,12 @@ import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import { mindBranches, withoutHiddenNodes } from './mindMap.ts';
+import type { Architecture } from './model.ts';
 import { shapeDefinition } from './shapes.ts';
 
 /** A small drawing of what is in a component. */
-const Thumbnail = memo(function Thumbnail({ component }: { component: Component }) {
-	const part = withoutHiddenNodes(component.architecture); const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
+export const ComponentThumbnail = memo(function ComponentThumbnail({ architecture }: { architecture: Architecture }) {
+	const part = withoutHiddenNodes(architecture); const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
 	const boxes = new Map(componentBoxes(part).map(box => [box.id, box]));
 	return <svg className="component-thumbnail" viewBox={`${bounds.x - pad} ${bounds.y - pad} ${bounds.width + pad * 2} ${bounds.height + pad * 2}`} aria-hidden="true">
 		{part.items.filter(item => item.kind === 'frame').map(item => <rect key={item.id} {...position(boxes.get(item.id)!)} rx={8} className="thumbnail-container"/>)}
@@ -54,7 +55,7 @@ export function ComponentLibrary({ components, currentArchitecture, naming, onNa
 	const here = matches.filter(item => item.architecture.name === currentArchitecture); const elsewhere = matches.filter(item => item.architecture.name !== currentArchitecture);
 	const finish = (item: Component, name: string) => { setRenaming(undefined); onNamed(); if (!cancelled.current && name.trim() && name.trim() !== item.name) { onRename(item.id, name.trim()); } cancelled.current = false; };
 	const card = (item: Component) => <li key={item.id} className="component-card">
-		<button type="button" className="component-place" draggable aria-label={'Add ' + item.name} title={'Add ' + item.name + ' · click, or drag onto the canvas'} onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-component', item.id)} onClick={() => onAdd(item)}><Thumbnail component={item}/></button>
+		<button type="button" className="component-place" draggable aria-label={'Add ' + item.name} title={'Add ' + item.name + ' · click, or drag onto the canvas'} onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-component', item.id)} onClick={() => onAdd(item)}><ComponentThumbnail architecture={item.architecture}/></button>
 		{renaming === item.id
 			? <input className="component-name" aria-label="Component name" autoFocus maxLength={80} defaultValue={item.name} onFocus={event => event.target.select()} onBlur={event => finish(item, event.target.value)}
 				onKeyDown={event => { if (event.key === 'Enter') { event.currentTarget.blur(); } else if (event.key === 'Escape') { event.stopPropagation(); cancelled.current = true; event.currentTarget.blur(); } }}/>

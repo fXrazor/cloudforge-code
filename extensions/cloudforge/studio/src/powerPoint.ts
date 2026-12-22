@@ -15,6 +15,7 @@ import { connectionEnds } from './designConnections.ts';
 import { DRAWING_LINE_HEIGHT, captionsBelow, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
 import { resourceDefinition } from './fixture.ts';
 import { frameScopeIcon } from './frameScope.ts';
+import { withCardText } from './elementDocs.ts';
 import { drawingIcon } from './ownShapes.ts';
 import { laneBoxes, laneTitleSize } from './swimlanes.ts';
 import { lineCrossings, withJumps } from './lineJumps.ts';
@@ -379,7 +380,7 @@ function themeXml(): string {
 
 /** The slides in order and the icons they use, before the icons have been drawn. */
 export function powerPointSlides(whole: Architecture): { xml: string; pictures: readonly string[] }[] {
-	const architecture = withoutHiddenNodes(whole);
+	const architecture = withCardText(withoutHiddenNodes(whole));
 	const frames = slideFrames(architecture);
 	return frames.length ? frames.map(frame => writeSlide(architecture, { ...frame.positions.visual, width: frame.width, height: frame.height }, frame)) : [writeSlide(architecture, wholeDesign(architecture))];
 }

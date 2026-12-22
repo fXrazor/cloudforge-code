@@ -11,7 +11,7 @@ import { ConnectionOverlays, labelIsAuthored } from './ConnectionOverlays.tsx';
 import { DependencyTools, dependencyStyle } from './DependencyTools.tsx';
 import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, canConnectEndpoints, connectionAnchor } from './designConnections.ts';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
@@ -46,6 +46,7 @@ import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
 import { MindMapMenu } from './MindMapMenu.tsx';
 import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, type MindCommand, type MindDrop, type MindTemplate } from './mindMap.ts';
+import { OpenDoc } from './DocCard.tsx';
 import { lineCrossings } from './lineJumps.ts';
 import { ShapeMenu } from './ShapeMenu.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
@@ -63,7 +64,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
+import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2 } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -144,10 +145,10 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 /** Fit inside the floating chrome: tool rail (left), View options (top) and zoom controls (bottom). */
-const canvasFitInsets = { top: 64, right: 28, bottom: 84, left: 84 };
+const canvasFitInsets = { top: 76, right: 28, bottom: 92, left: 84 };
 const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, onCanvasComment, onPlaceDrawing, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	canvasComments, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	architecture: Architecture;
 	mode: DesignMode;
@@ -178,17 +179,35 @@ export const DesignCanvas = memo(function DesignCanvas({
 	/** AI Studio comment pins (presentation only), and what a click on one does. */
 	canvasComments?: HostCanvasComments | null;
 	onCanvasComment?: (commentId: string) => void;
+	onOpenPatterns: () => void; onAddReady: (id: string, at?: Position) => void;
+	/** Slides, or frames when there are none, one at a time without the tools. */
+	presenting: boolean; onStopPresenting: () => void; canUndo: boolean; canRedo: boolean;
 	/** Draws pasted or dropped Mermaid or SVG text; false when it is neither. */
 	onPlaceDrawing: (text: string, at: Position) => boolean;
 }) {
 	const dispatch = useCallback((action: Action) => dispatchCanvasAction(mode, editArchitecture, action), [mode, editArchitecture]);
 	const [nodes, setNodes] = useNodesState<CanvasNode>([]);
+	const openDoc = useContext(OpenDoc);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
 	const [viewOpen, setViewOpen] = useState(false);
 	const viewDismissedByTouch = useRef(false);
 	const [view, setView] = useState(storedCanvasView);
 	const { grid, snap, guides, minimap, dimensions } = view;
 	const changeView = (patch: Partial<CanvasViewPreferences>) => { const next = { ...view, ...patch }; setView(next); rememberCanvasView(next); };
+	const [slideAt, setSlideAt] = useState(0); const show = useMemo(() => { const slides = slideFrames(architecture); return slides.length ? slides : architecture.items.filter(item => item.kind === 'frame' && !architecture.items.some(outer => outer.kind === 'frame' && outer.members.includes(item.id))).sort((a, b) => Math.round(a.positions.visual.y / 200) - Math.round(b.positions.visual.y / 200) || a.positions.visual.x - b.positions.visual.x); }, [architecture]);
+	const step = (by: number) => setSlideAt(now => Math.max(0, Math.min(show.length - 1, now + by)));
+	const beforeShow = useRef<Viewport>(undefined);
+	useEffect(() => {
+		if (!presenting || !flow) { return undefined; }
+		beforeShow.current = flow.getViewport(); setSlideAt(0); onSelectionChange([]); bounds.current?.focus();
+		return () => { if (beforeShow.current) { void flow.setViewport(beforeShow.current); } };
+	}, [presenting, flow]);
+	useEffect(() => {
+		if (!presenting || !flow) { return undefined; }
+		// Wait for the tools to go, so the frame fills the room they leave.
+		const wait = requestAnimationFrame(() => requestAnimationFrame(() => { const frame = show[slideAt]; if (frame) { void flow.fitBounds({ ...frame.positions[mode], width: frame.width, height: frame.height }, { padding: 0.04, duration: 260 }); } else { void flow.fitView({ padding: 0.06, duration: 260 }); } }));
+		return () => cancelAnimationFrame(wait);
+	}, [presenting, slideAt, flow, show, mode]);
 	const [guideLines, setGuideLines] = useState<GuideLine[]>([]);
 	const altCloneDrag = useRef(false);
 	const [hand, setHand] = useState(false);
@@ -614,6 +633,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		}
 		else if (action === 'front' || action === 'forward' || action === 'backward' || action === 'back') { dispatch({ type: 'canvas', command: { kind: 'arrange', ids, direction: action } }); }
 		else if (action === 'fit') { if (selectedConnectionId) { fitConnectionsAndNodes(selectedConnectionId); } else if (ids.length) { void flow?.fitView({ nodes: ids.map(id => ({ id })), padding: 0.25, maxZoom: 2 }); } }
+		else if (action === 'edit' && ids.length === 1 && architecture.items.some(item => item.id === ids[0] && item.card)) { openDoc(ids[0]); }
 		else if (action === 'edit') {
 			if (ids.length !== 1 || canvasElements(architecture).find(item => item.id === ids[0])?.canvasLocked) { return; }
 			if (architecture.resources.some(item => item.id === ids[0])) { onOpenDetails(ids[0]); }
@@ -808,7 +828,12 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 	return (
 		<CanvasActionMenu addHere={addHere} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
-		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={handleKeys}
+		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={event => {
+			if (!presenting) { handleKeys(event); return; }
+			const by = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[event.key];
+			if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).closest('button')) { return; }
+			event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onStopPresenting(); } else if (by) { event.preventDefault(); step(by); }
+		}}
 			onPointerUpCapture={event => {
 				// Right-drag pans, so React Flow swallows the pane's contextmenu event. A right click
 				// that did not move opens the canvas menu here instead (Add here, Paste, Select all).
@@ -862,6 +887,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 				event.preventDefault(); if (mode !== 'visual') { return; }
     const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.svg$/i.test(entry.name));
     if (file && flow) { const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }); void file.text().then(text => onPlaceDrawing(text, point)); return; }
+    const ready = event.dataTransfer.getData('application/x-cloudforge-ready');
+    if (ready && ready.length < 80 && flow) { onAddReady(ready, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }
     const template = mindTemplates.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-mind'));
     if (template && flow) { addMindMap(template, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }
     const shape = shapeDefinitions.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-shape'));
@@ -900,9 +927,14 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<MindMapMenu onAdd={template => addMindMap(template)}/>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
 				<button aria-label="Add presentation slide" title="Add a presentation slide (16:9). Export ▸ PowerPoint turns each one into a slide" onClick={createSlide}><Presentation /></button>
+				<button aria-label="Templates" title="Templates · cloud patterns, documents and mind maps" onClick={onOpenPatterns}><LayoutTemplate /></button>
+				<button aria-label="Add documentation card" title="Add a Markdown note card" onClick={() => onAddReady('card:note')}><NotebookPen /></button>
 				<button aria-label="Components" title="Components · your saved selections" onClick={onOpenComponents}><ComponentIcon /></button>
 				<button aria-label="Quick add" title="Quick add a resource or drawing (/ or double-click the canvas)" aria-expanded={!!quickAdd} onClick={() => openQuickAdd()}><Plus /></button>
 				<button aria-label="Connect elements" title="Connect elements" aria-expanded={creatingConnection} onClick={() => { setSelectedConnectionId(''); if (!creatingConnection) { setConnectionSourceId(selectedId); onSelect(''); } setCreatingConnection(value => !value); }}><Cable /></button>
+				<span className="tool-divider" />
+				<button aria-label="Undo" title="Undo (Ctrl / Cmd + Z)" disabled={!canUndo} onClick={() => editArchitecture({ type: 'undo' })}><Undo2 /></button>
+				<button aria-label="Redo" title="Redo (Ctrl / Cmd + Y)" disabled={!canRedo} onClick={() => editArchitecture({ type: 'redo' })}><Redo2 /></button>
 				</>}
 			</div>
 			<ReactFlow<CanvasNode, DesignEdgeType>
@@ -1105,6 +1137,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				</Dialog.Root>
 			</div>
 			{dropFeedback&&<div className={'container-drop-status '+(dropFeedback.ok?'valid':'invalid')} role="status">{dropFeedback.reason}</div>}
+			{presenting && <div className="present-bar" role="group" aria-label="Presentation"><button type="button" aria-label="Previous" title="Previous (←)" disabled={!slideAt} onClick={() => step(-1)}><ChevronLeft size={17}/></button><span aria-live="polite">{show.length ? `${slideAt + 1} / ${show.length}` : 'Whole canvas'}</span><button type="button" aria-label="Next" title="Next (→)" disabled={slideAt >= show.length - 1} onClick={() => step(1)}><ChevronRight size={17}/></button><button type="button" aria-label="Stop presenting" title="Stop (Esc)" onClick={onStopPresenting}><X size={16}/></button></div>}
 			<div className="canvas-navigation" role="group" aria-label="Zoom and navigation">
 				{frames.length > 0 && <details className="canvas-frames-nav">
 					<summary aria-label={'Frames navigator (' + frames.length + ')'} title="Jump between frames (PageUp / PageDown)"><Frame size={14} aria-hidden="true" /><span>{frames.length}</span></summary>
@@ -1129,6 +1162,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 						{mode === 'visual' && <button type="button" className="canvas-frames-add" onClick={createSlide}><Presentation size={13} />New slide</button>}
 					</div>
 				</details>}
+				<button aria-label="Minimap" title="Minimap" aria-pressed={minimap} onClick={() => changeView({ minimap: !minimap })}><MapIcon /></button>
 				<button aria-label="Zoom out" title="Zoom out" onClick={() => { autoFit.current = { at: 0 }; void flow?.zoomOut(); }}><Minus /></button>
 				<select aria-label="Canvas zoom" value={zoom.toFixed(3)} onChange={event => { autoFit.current = { at: 0 }; void flow?.zoomTo(Number(event.target.value)); }}>
 					{!zoomPresets.some(value => value.toFixed(3) === zoom.toFixed(3)) && <option value={zoom.toFixed(3)}>{Math.round(zoom * 100)}%</option>}

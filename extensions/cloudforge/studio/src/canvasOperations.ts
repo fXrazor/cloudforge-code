@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import type { ElementDoc } from './elementDocs.ts';
 import { editLanes, type LaneEdit } from './swimlanes.ts';
 import { connectionPath } from './connectionGeometry.ts';
 import { applyMindCommand, MindIndex, spreadMindStyle, type MindCommand, type MindNode } from './mindMap.ts';
@@ -53,6 +54,8 @@ export type CanvasCommand =
 	| { kind: 'lanes'; id: string; edit: LaneEdit }
 	/** Put a new shape in the middle of a line, which becomes two lines. */
 	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
+	/** Write, replace or (without `doc`) remove the page of one element, or retitle a drawing. */
+	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string }
 	/** Mind-map edits; the map lays itself out again afterwards. */
 	| { kind: 'mind'; edit: MindCommand }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
@@ -470,7 +473,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				const nextShape = command.targetKind === 'shape' ? (command.shape ?? item.shape ?? 'rectangle') : undefined;
 				if (item.kind === command.targetKind && item.shape === nextShape) { return item; }
 				changed = true;
-				const next: BoardItem = { ...item, kind: command.targetKind };
+				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card;
 				if (nextShape) { next.shape = nextShape; } else { delete next.shape; }
 				if (command.targetKind === 'note' && (!next.fill || next.fill === 'transparent')) { next.fill = '#fff0b5'; }
 				if (command.targetKind === 'text' && next.fill === '#fff0b5') { next.fill = 'transparent'; }
@@ -538,6 +541,14 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			}));
 			const next = { ...architecture, items: architecture.items.map(item => item === frame ? edit.item : item) };
 			return moves.size ? applyCanvasCommand(next, { kind: 'move', mode: 'visual', positions: Object.fromEntries(moves), fit: false }) : next;
+		}
+		case 'doc': {
+			const write = <T extends { id: string; doc?: ElementDoc }>(element: T): T => {
+				if (element.id !== command.id) { return element; }
+				if (command.title !== undefined) { return 'text' in element ? { ...element, text: command.title } : element; }
+				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc }; } else { delete next.doc; } return next;
+			};
+			return byId.has(command.id) ? { ...architecture, resources: architecture.resources.map(write), items: architecture.items.map(write) } : architecture;
 		}
 		case 'insertOnLine': {
 			const line = architecture.connections.find(item => item.id === command.connectionId); const ends = line && !line.origin && connectionEnds(architecture, line, 'visual');

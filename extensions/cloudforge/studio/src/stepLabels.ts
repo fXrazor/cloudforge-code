@@ -57,6 +57,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'style': return many(before, command.ids, 'Styled');
 				case 'tag': return many(before, command.ids, command.on ? 'Tagged' : 'Removed a tag from');
 				case 'lanes': return { add: 'Added a lane', remove: 'Removed a lane', move: 'Moved a lane', title: 'Renamed a lane', size: 'Resized a lane' }[command.edit.op];
+				case 'doc': return command.title !== undefined ? 'Renamed a page' : command.doc ? 'Wrote documentation' : 'Removed documentation';
 				case 'insertOnLine': return 'Put a shape on a connector';
 				case 'mind': return { add: 'Added a mind-map node', reparent: 'Moved a mind-map branch', detach: 'Split a mind map', collapse: 'Folded a mind-map branch', map: 'Changed a mind map', tidy: 'Tidied a mind map', shape: 'Changed mind-map nodes', outline: 'Added mind-map branches' }[command.edit.op];
 				case 'lock': return many(before, command.ids, command.locked ? 'Locked' : 'Unlocked');

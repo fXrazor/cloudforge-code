@@ -12,6 +12,7 @@
 
 import type { BoardItem, DesignMode, Position } from './model.ts';
 import { parseMindNode } from './mindMap.ts';
+import { parseDoc } from './elementDocs.ts';
 import { parseLanes } from './swimlanes.ts';
 import { parseNoteTags } from './noteTags.ts';
 
@@ -78,6 +79,8 @@ export function parseItem(value: unknown): BoardItem | undefined {
 	}
 	if (value.slide === true && value.kind === 'frame') { item.slide = true; }
 	if (value.containerStyle === 'icon' && value.kind === 'frame') { item.containerStyle = 'icon'; }
+	const doc = parseDoc(value.doc);
+	if (doc) { item.doc = doc; if (value.card === true && value.kind === 'shape') { item.card = true; } }
 	const lanes = value.kind === 'frame' ? parseLanes(value.lanes) : undefined;
 	if (lanes) { item.lanes = lanes; }
 	const mind = value.kind === 'text' ? parseMindNode(value.mind) : undefined;

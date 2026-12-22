@@ -153,6 +153,8 @@ export interface HostResourceAppearance {
 	readonly visualParent?: string | null;
 	readonly containerSize?: { readonly width: number; readonly height: number };
 	readonly containerStyle?: 'icon';
+	/** The page of documentation written on it. */
+	readonly doc?: { readonly kind: string; readonly body: string };
 }
 
 export interface HostGraphViewState {

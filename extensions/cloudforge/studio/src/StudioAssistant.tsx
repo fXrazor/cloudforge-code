@@ -14,11 +14,13 @@ interface Props {
 	state?: StudioState;
 	post: (message: StudioRequest) => void;
 	close: () => void;
+	/** Words typed elsewhere, ready to send. */
+	start?: string;
 }
 
-export function StudioAssistant({ scope, selected, state, post, close }: Props) {
+export function StudioAssistant({ scope, selected, state, post, close, start = '' }: Props) {
 	const [history, setHistory] = useState(false);
-	const [draft, setDraft] = useState('');
+	const [draft, setDraft] = useState(start);
 	const [compact, setCompact] = useState(false);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const thread = useRef<HTMLDivElement>(null);

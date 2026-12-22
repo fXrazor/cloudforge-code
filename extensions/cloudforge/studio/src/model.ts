@@ -13,6 +13,7 @@ import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
 import { settleMindMaps, type MindNode } from './mindMap.ts';
+import type { ElementDoc } from './elementDocs.ts';
 import type { Swimlanes } from './swimlanes.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
@@ -45,6 +46,8 @@ export interface Resource {
 	containerSize?: { width: number; height: number };
 	/** `'icon'` draws a container as its icon and name only: no box, contents and nesting unchanged. */
 	containerStyle?: 'icon';
+	/** Its page of documentation. Never Terraform. */
+	doc?: ElementDoc;
 	inheritanceOverrides?: string[];
 	canvasLocked?: boolean;
 	iconSize?: number;
@@ -192,6 +195,10 @@ export interface BoardItem {
 	width: number;
 	height: number;
 	members: string[];
+	/** Its page of documentation. */
+	doc?: ElementDoc;
+	/** Shapes only: a documentation card, which shows its page. */
+	card?: true;
 	/** Frames only: split into titled lanes. */
 	lanes?: Swimlanes;
 	/** Text drawings only: a node of a mind map. */

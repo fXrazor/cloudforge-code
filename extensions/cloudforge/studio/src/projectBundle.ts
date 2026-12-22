@@ -373,6 +373,7 @@ export function applyBundleLayout(current: Architecture, bundled: Architecture):
 			positions: { visual: { ...source.positions.visual }, technical: { ...source.positions.technical } },
 			...(source.containerSize ? { containerSize: { ...source.containerSize } } : {}),
 			...(source.iconSize ? { iconSize: source.iconSize } : {}),
+			...(source.doc ? { doc: source.doc } : {}),
 			...(source.containerStyle ? { containerStyle: source.containerStyle } : {}),
 			...(source.label ? { label: source.label } : {}),
 			...(source.iconOverride ? { iconOverride: source.iconOverride } : {}),

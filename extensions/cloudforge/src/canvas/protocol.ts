@@ -896,6 +896,8 @@ export interface CanvasResourceAppearance {
 	readonly containerSize?: { readonly width: number; readonly height: number };
 	/** A container shown as just its icon and name. */
 	readonly containerStyle?: 'icon';
+	/** The page of documentation written on it. */
+	readonly doc?: { readonly kind: string; readonly body: string };
 }
 
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
@@ -917,6 +919,9 @@ export interface CanvasBoard {
 	readonly dependencyStyles?: Readonly<Record<string, unknown>>;
 }
 
+/** One page of documentation, and all the pages on the resources of one architecture. */
+const MAX_DOC_CHARS = 20_000;
+const MAX_ALL_DOC_CHARS = 1024 * 1024;
 const MAX_BOARD_CHARS = 1024 * 1024;
 
 /** A plain-data copy of the drawn board with only its known parts, or undefined when it is malformed or too large. */
@@ -965,7 +970,7 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		return undefined;
 	}
 	const out: Record<string, CanvasResourceAppearance> = {};
-	let count = 0;
+	let count = 0; let documentation = 0;
 	for (const [id, raw] of Object.entries(value)) {
 		if (count >= MAX_APPEARANCE_ENTRIES) {
 			break;
@@ -983,9 +988,12 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const size = raw.containerSize;
 		const validDimension = (dimension: unknown): dimension is number => typeof dimension === 'number' && Number.isFinite(dimension) && dimension > 0 && dimension <= 1_000_000;
 		const containerSize = isRecord(size) && validDimension(size.width) && validDimension(size.height) ? { width: size.width, height: size.height } : undefined;
+		const page = raw.doc;
+		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body } : undefined;
+		documentation += doc?.body.length ?? 0;
 		const containerStyle = raw.containerStyle === 'icon' ? raw.containerStyle : undefined;
-		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}) };
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || doc) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(doc ? { doc } : {}) };
 			count++;
 		}
 	}
