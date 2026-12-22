@@ -66,6 +66,7 @@ export function parseItem(value: unknown): BoardItem | undefined {
 		members: value.members.filter((id): id is string => typeof id === 'string'),
 	};
 	// Carry through the optional presentation fields when present and well-typed.
+	if (typeof value.terraform === 'string') { item.terraform = value.terraform; }
 	for (const key of ['shape', 'icon', 'scope', 'path', 'strokeColor', 'strokeStyle', 'fill', 'fontFamily', 'textAlign', 'verticalAlign', 'textColor'] as const) {
 		const field = value[key];
 		if (typeof field === 'string') { item[key] = field; }

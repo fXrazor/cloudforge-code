@@ -35,6 +35,10 @@ export interface SketchSummary {
 	readonly deletedAt?: number;
 	/** The person has not saved this sketch: it is removed when it is closed. */
 	readonly draft?: true;
+	/** Full path of the `.cfsketch` file the person saved it to. */
+	readonly file?: string;
+	/** What that file held when it was last read or written here, to notice changes made elsewhere. */
+	readonly fileHash?: string;
 }
 
 export interface SketchRecord extends SketchSummary {
@@ -103,6 +107,8 @@ export function parseSketchRecord(text: string, expectedId: string): SketchRecor
 		|| (value.movedTo !== undefined && typeof value.movedTo !== 'string')
 		|| (value.deletedAt !== undefined && typeof value.deletedAt !== 'number')
 		|| (value.draft !== undefined && value.draft !== true)
+		|| (value.file !== undefined && typeof value.file !== 'string')
+		|| (value.fileHash !== undefined && typeof value.fileHash !== 'string')
 	) {
 		return undefined;
 	}
@@ -117,6 +123,8 @@ export function parseSketchRecord(text: string, expectedId: string): SketchRecor
 		...(typeof value.movedTo === 'string' ? { movedTo: cleanSketchName(value.movedTo) ?? 'a project' } : {}),
 		...(typeof value.deletedAt === 'number' ? { deletedAt: value.deletedAt } : {}),
 		...(value.draft === true ? { draft: true } : {}),
+		...(typeof value.file === 'string' ? { file: value.file } : {}),
+		...(typeof value.fileHash === 'string' ? { fileHash: value.fileHash } : {}),
 		architecture: value.architecture as Record<string, unknown>,
 	};
 }
@@ -213,6 +221,7 @@ export class SketchStore {
 				resources: counts.resources,
 				drawings: counts.drawings,
 				...(state === 'draft' && (!existing || existing.draft) ? { draft: true } : {}),
+				...(existing?.file !== undefined ? { file: existing.file, fileHash: existing.fileHash } : {}),
 				// Drawing again in a sketch that went into a project, or one in Deleted, brings it back.
 				architecture: architecture as Record<string, unknown>,
 			};
@@ -225,6 +234,17 @@ export class SketchStore {
 			const clean = cleanSketchName(name);
 			return clean ? { ...record, name: clean } : undefined;
 		});
+	}
+
+	/** The person saved the sketch to this file, so it is no longer a draft. */
+	linkFile(id: string, file: string, fileHash: string, name?: string): Promise<SketchSaveResult> {
+		return this.update(id, ({ draft: _draft, ...record }) => ({ ...record, file, fileHash, name: cleanSketchName(name) ?? record.name }));
+	}
+
+	/** The listed sketch kept in this file. Windows paths differ in case only. */
+	async findFile(file: string): Promise<string | undefined> {
+		const same = (path: string | undefined) => path !== undefined && (path === file || process.platform === 'win32' && path.toLowerCase() === file.toLowerCase());
+		return [...await this.list(), ...await this.list({ deleted: true })].find(sketch => same(sketch.file))?.id;
 	}
 
 	/** Moves a sketch to Deleted. */

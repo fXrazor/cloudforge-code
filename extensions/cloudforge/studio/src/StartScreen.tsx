@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useState } from 'react';
-import { FolderOpen, FolderPlus, LayoutGrid, PenLine, Plus, RotateCcw, Trash2, Workflow } from 'lucide-react';
+import { FileInput, FolderOpen, FolderPlus, LayoutGrid, PenLine, Plus, RotateCcw, Trash2, Workflow } from 'lucide-react';
 import { sketchAge, sketchContents } from './quickSketch.ts';
 import type { HostSketchSummary, HostStartAction, HostStartContext } from './webviewBridge.ts';
 
@@ -45,6 +45,7 @@ export function StartScreen({ context, sketches, onAction, onQuickSketch, onNewP
 				</div>
 				<div className="start-actions">
 					<button onClick={() => onAction('openProject')}><FolderOpen size={16} />Open project folder</button>
+					<button onClick={() => onAction('openSketch')}><FileInput size={16} />Open sketch file</button>
 				</div>
 				{recent}
 			</div>
@@ -57,6 +58,7 @@ export function StartScreen({ context, sketches, onAction, onQuickSketch, onNewP
 			<div className="start-actions">
 				<button className="primary-button" onClick={() => onAction('createArchitecture')}><Plus size={16} />New blank architecture</button>
 				<button onClick={onQuickSketch}><PenLine size={16} />Quick sketch</button>
+				<button onClick={() => onAction('openSketch')}><FileInput size={16} />Open sketch file</button>
 			</div>
 			{architectures.length > 0 && <ul className="start-architectures" aria-label="Architectures in this project">
 				{architectures.map(item => <li key={item.architectureId}>
@@ -83,14 +85,14 @@ function RecentSketches({ sketches }: { sketches: StartScreenSketches }) {
 		</header>
 		{sketches.recent.length > 0 ? <ul className="start-architectures" aria-label="Recent sketches">
 			{sketches.recent.slice(0, 8).map(sketch => <li key={sketch.id} className="start-sketch">
-				<button onClick={() => sketches.open(sketch.id)} title={`Open ${sketch.name}`}>
+				<button onClick={() => sketches.open(sketch.id)} title={sketch.file ?? `Open ${sketch.name}`}>
 					<PenLine size={15} aria-hidden="true" />
 					<span className="start-sketch-text">
 						<span>{sketch.name}</span>
 						<small>{sketchAge(sketch.updatedAt, now)} · {sketchContents(sketch)}{sketch.movedTo ? ` · in ${sketch.movedTo}` : ''}</small>
 					</span>
 				</button>
-				<button className="start-sketch-remove" aria-label={`Delete ${sketch.name}`} title="Delete (kept in Deleted for 30 days)" onClick={() => sketches.remove(sketch.id)}><Trash2 size={14} /></button>
+				<button className="start-sketch-remove" aria-label={`Delete ${sketch.name}`} title={sketch.file ? 'Remove from this list (the file stays where it is)' : 'Delete (kept in Deleted for 30 days)'} onClick={() => sketches.remove(sketch.id)}><Trash2 size={14} /></button>
 			</li>)}
 		</ul> : <p className="start-empty">No sketches yet.</p>}
 		{showDeleted && <ul className="start-architectures" aria-label="Deleted sketches">

@@ -15,6 +15,7 @@ import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { LAYOUT } from './autoLayout.ts';
+import { restoreBoard, type Board } from './boardState.ts';
 import { isResourceContainer, visualResourcePlacement } from './resourceHierarchy.ts';
 
 export const TEMPLATE_LAYOUT_VERSION = '1.0.0';
@@ -32,6 +33,8 @@ export interface TemplateLayoutResource {
 	visualParent?: string | null;
 	label?: string;
 	icon?: string;
+	/** From a sketch: the rest of how it looks. */
+	look?: Pick<Resource, 'iconSize' | 'doc' | 'containerStyle' | 'containerFill' | 'containerBorder'>;
 }
 
 export interface TemplateLayoutItem extends Omit<BoardItem, 'positions' | 'members' | 'canvasLocked'> {
@@ -53,6 +56,12 @@ export interface TemplateLayout {
 	items?: TemplateLayoutItem[];
 	connections?: TemplateLayoutConnection[];
 	groups?: { id: string; label: string; members: string[] }[];
+	/** From a sketch: everything drawn, whole, in place of `items`, `connections` and `groups`. */
+	board?: Board;
+	/** The Terraform address of each resource the board mentions, by its id on the sketch. */
+	boardIds?: Record<string, string>;
+	/** From a sketch: resources without a position of their own. They move together, with their top left here. */
+	loose?: { at: Position; addresses: string[] };
 }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -177,6 +186,7 @@ export function parseTemplateLayout(value: unknown): TemplateLayout | undefined 
 			if (raw.visualParent === null || typeof raw.visualParent === 'string') { entry.visualParent = raw.visualParent; }
 			if (typeof raw.label === 'string' && raw.label.length <= 200) { entry.label = raw.label; }
 			if (typeof raw.icon === 'string' && raw.icon.length <= 300) { entry.icon = raw.icon; }
+			if (isRecord(raw.look)) { entry.look = raw.look as NonNullable<TemplateLayoutResource['look']>; }
 			resources[address] = entry;
 		}
 	}
@@ -210,7 +220,11 @@ export function parseTemplateLayout(value: unknown): TemplateLayout | undefined 
 			}
 		}
 	}
+	const looseAt = isRecord(value.loose) ? point(value.loose.at) : undefined;
 	return {
+		...(isRecord(value.board) && Array.isArray(value.board.items) && Array.isArray(value.board.connections) ? { board: value.board as unknown as Board } : {}),
+		...(isRecord(value.boardIds) ? { boardIds: Object.fromEntries(Object.entries(value.boardIds).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) } : {}),
+		...(looseAt && isRecord(value.loose) && Array.isArray(value.loose.addresses) ? { loose: { at: looseAt, addresses: value.loose.addresses.filter((address): address is string => typeof address === 'string') } } : {}),
 		schemaVersion: value.schemaVersion,
 		resources,
 		...(items.length ? { items } : {}),
@@ -314,6 +328,9 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 		if (entry.icon) {
 			next.iconOverride = { provider: resource.provider, icon: entry.icon, label: entry.label ?? resource.iconOverride?.label ?? resource.name };
 		}
+		if (entry.look) {
+			Object.assign(next, entry.look);
+		}
 		if (entry.visualParent === null) {
 			next.visualParentId = null;
 		} else if (typeof entry.visualParent === 'string') {
@@ -325,11 +342,45 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 		return next;
 	});
 
+	const loose = new Set((layout.loose?.addresses ?? []).map(address => target.get(address)?.id));
+	const together = resources.filter(resource => loose.has(resource.id));
+	if (layout.loose && together.length) {
+		const { at } = layout.loose;
+		const move = (mode: 'visual' | 'technical') => {
+			const by = { x: at.x - Math.min(...together.map(resource => resource.positions[mode].x)), y: at.y - Math.min(...together.map(resource => resource.positions[mode].y)) };
+			return (position: Position): Position => ({ x: round(position.x + by.x), y: round(position.y + by.y) });
+		};
+		const visual = move('visual');
+		const technical = move('technical');
+		resources = resources.map(resource => loose.has(resource.id) ? { ...resource, positions: { visual: visual(resource.positions.visual), technical: technical(resource.positions.technical) } } : resource);
+	}
+
 	const projected = { ...current, resources };
 	resources = resources.map((resource, index) => placedIds.has(resource.id) && resource.visualParentId && !visualResourcePlacement(projected, resource, resource.visualParentId).ok
 		? { ...resource, visualParentId: current.resources[index].visualParentId }
 		: resource);
 
+
+	if (layout.board) {
+		// A sketch fills an empty architecture, so its drawings keep their own ids.
+		const board = restoreBoard(layout.board, id => { const address = layout.boardIds?.[id]; return address === undefined ? undefined : idOfAddress(address); }, new Set(current.resources.map(resource => resource.id)));
+		const here = new Set([...resources, ...(board?.items ?? []), ...current.items].map(item => item.id));
+		const attached = (end: DesignConnection['source']) => { const id = endpointElementId(end); return id === undefined || here.has(id); };
+		return {
+			architecture: {
+				...current,
+				resources,
+				...(board ? {
+					...board,
+					items: [...current.items, ...board.items.filter(item => !current.items.some(other => other.id === item.id))],
+					connections: [...current.connections, ...board.connections.filter(line => attached(line.source) && attached(line.target) && !current.connections.some(other => other.id === line.id))],
+				} : {}),
+				layoutOrigin: 'user',
+			},
+			placed: placedIds.size,
+			missing,
+		};
+	}
 
 	const itemIds = new Map<string, string>();
 	const taken = new Set([...current.resources.map(resource => resource.id), ...current.items.map(item => item.id)]);

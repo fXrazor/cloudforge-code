@@ -490,7 +490,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				return [{ ...link, id: idMap[link.id] ?? (sourceId && targetId ? sourceId + '-' + targetId : link.id + '-copy'), source, target, ...(waypoint ? { waypoint } : {}), ...(link.points ? { points: link.points.map(point => ({ x: point.x + dx, y: point.y + dy })) } : {}) }];
 			});
 			if ((!source.length && !connections.length) || new Set(connections.map(link => link.id)).size !== connections.length || connections.some(link => architecture.connections.some(existing => existing.id === link.id))) { return architecture; }
-			return { ...architecture, ...(command.variables?.length ? { variables: [...(architecture.variables ?? []), ...command.variables] } : {}), resources: [...architecture.resources, ...resources], items: [...architecture.items, ...items], groups: [...(architecture.groups ?? []), ...groups], connections: [...architecture.connections, ...connections], layerOrder: [...sceneOrder(architecture), ...sceneOrder(fragment).map(id => idMap[id])] };
+			return { ...architecture, ...(command.variables?.length ? { variables: [...(architecture.variables ?? []), ...command.variables] } : {}), ...(fragment.terraform?.length ? { terraform: [...(architecture.terraform ?? []), ...fragment.terraform] } : {}), resources: [...architecture.resources, ...resources], items: [...architecture.items, ...items], groups: [...(architecture.groups ?? []), ...groups], connections: [...architecture.connections, ...connections], layerOrder: [...sceneOrder(architecture), ...sceneOrder(fragment).map(id => idMap[id])] };
 		}
 		case 'frameSelection': {
 			if (!command.id || byId.has(command.id)) { return architecture; }

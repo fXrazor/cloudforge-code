@@ -36,9 +36,11 @@ import { fitResourceContainers } from './resourceHierarchy.ts';
 import { availableRegion } from './regionMatch.ts';
 import { providerNames, blankArchitecture, defaultRegionFor, placementRegionFor, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { StartScreen } from './StartScreen.tsx';
-import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, parseSketchArchitecture, saveStartCanvasDraft } from './startCanvasDraft.ts';
+import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, saveStartCanvasDraft } from './startCanvasDraft.ts';
 import { NewProjectDialog, type ProjectSetupChoices } from './NewProjectDialog.tsx';
+import { drawTerraform } from './canvasCommand.ts';
 import { SketchBar } from './SketchBar.tsx';
+import { portableSketch, readSketch, sketchProject, sketchResourceCount, terraformForSketch } from './sketchProject.ts';
 import { NEW_SKETCH_NAME, projectStarterFiles, SKETCH_SAVE_DELAY_MS } from './quickSketch.ts';
 import type { CanvasNode } from './ResourceNode.tsx';
 import type { DesignEdgeType } from './DesignEdge.tsx';
@@ -94,7 +96,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -241,7 +243,7 @@ export function Studio() {
 	// 'Start drawing' hides the start screen; the canvas becomes an architecture when it is saved.
 	const [drawing, setDrawing] = useState(false);
 	/** The quick sketch on the start canvas. The host keeps a draft only while it is open; Save sketch keeps it for good. */
-	type OpenSketch = { readonly id?: string; readonly key: number; readonly name: string; readonly draft: boolean; readonly savedAt?: number };
+	type OpenSketch = { readonly id?: string; readonly key: number; readonly name: string; readonly draft: boolean; readonly file?: string; readonly savedAt?: number };
 	const sketchKeyRef = useRef(Date.now());
 	const [sketch, setSketchState] = useState<OpenSketch | null>(null);
 	const sketchRef = useRef<OpenSketch | null>(null);
@@ -586,15 +588,15 @@ export function Studio() {
 		const visible = new Set(canvasElements(shownDesign).map(item => item.id)); const hidden = (id: string) => !visible.has(id) && knownElements.current.has(id);
 		if (selectedId && hidden(selectedId)) { openView(''); } else if (selectedIds.some(hidden)) { setSelectedIds(selectedIds.filter(id => !hidden(id))); }
 	}, [architecture, activeView, shownDesign, selectedId, selectedIds, openView]);
-	const postSketchSave = useCallback((close = false, keep = false) => {
+	const postSketchSave = useCallback((close = false, file?: 'save' | 'as') => {
 		const state = sketchSaveRef.current;
 		const open = sketchRef.current;
 		if (!open) { return; }
-		if (state.inFlight && !close && !keep) { state.again = true; return; }
+		if (state.inFlight && !close && !file) { state.again = true; return; }
 		state.inFlight = true;
 		state.saved = architectureRef.current;
 		setSketchSaving(true);
-		hostBridge.post({ type: 'sketchSave', architecture: architectureRef.current, key: open.key, ...(open.id ? { sketchId: open.id } : open.name !== NEW_SKETCH_NAME ? { name: open.name } : {}), ...(keep || !open.draft ? { keep: true } : {}), ...(close ? { close: true } : {}) });
+		hostBridge.post({ type: 'sketchSave', architecture: file || open.file ? portableSketch(architectureRef.current).architecture : architectureRef.current, key: open.key, ...(open.id ? { sketchId: open.id } : open.name !== NEW_SKETCH_NAME ? { name: open.name } : {}), ...(!open.id && !open.draft ? { keep: true } : {}), ...(file ? { file } : {}), ...(close ? { close: true } : {}) });
 	}, [hostBridge]);
 	// An open sketch is backed up on this computer about a second after each change.
 	useEffect(() => {
@@ -989,8 +991,8 @@ export function Studio() {
 						if (incoming.key !== undefined) { state.inFlight = false; setSketchSaving(false); }
 						setSketchError('');
 						// Renamed while its first save was under way: that name still has to reach the host.
-						const renamed = !open.id && open.name !== NEW_SKETCH_NAME && open.name !== incoming.sketch.name;
-						setSketch({ id: incoming.sketch.id, key: open.key, name: renamed ? open.name : incoming.sketch.name, draft: !!incoming.sketch.draft, savedAt: incoming.sketch.updatedAt });
+						const renamed = !open.id && incoming.sketch.draft && open.name !== NEW_SKETCH_NAME && open.name !== incoming.sketch.name;
+						setSketch({ id: incoming.sketch.id, key: open.key, name: renamed ? open.name : incoming.sketch.name, draft: !!incoming.sketch.draft, file: incoming.sketch.file, savedAt: incoming.sketch.updatedAt });
 						if (renamed) { hostBridge.post({ type: 'sketchRename', sketchId: incoming.sketch.id, name: open.name }); }
 						clearStartCanvasDraft();
 						if (state.again) {
@@ -1008,12 +1010,13 @@ export function Studio() {
 					setSketchError(incoming.message);
 					break;
 				case 'sketchLoaded': {
-					const loaded = parseSketchArchitecture(incoming.architecture);
 					// A new sketch started while this one was loading stays.
-					if (!loaded || hostGraphRef.current || sketchRef.current) { break; }
+					if (hostGraphRef.current || sketchRef.current) { break; }
+					const loaded = readSketch(incoming.architecture);
+					if (!loaded) { hostBridge.post({ type: 'sketchClose' }); setMessage(`${incoming.sketch.name} is damaged and cannot be opened.`); break; }
 					sketchSaveRef.current = { inFlight: false, again: false, saved: loaded };
-					setSketch({ id: incoming.sketch.id, key: ++sketchKeyRef.current, name: incoming.sketch.name, draft: !!incoming.sketch.draft, savedAt: incoming.sketch.updatedAt });
-					setSketchError('');
+					setSketch({ id: incoming.sketch.id, key: ++sketchKeyRef.current, name: incoming.sketch.name, draft: !!incoming.sketch.draft, file: incoming.sketch.file, savedAt: incoming.sketch.updatedAt });
+					setSketchError(incoming.message ?? '');
 					setSelectedIds([]);
 					dispatch({ type: 'replace', architecture: loaded });
 					sketchSaveRef.current.saved = loaded;
@@ -1025,6 +1028,9 @@ export function Studio() {
 					if (incoming.intent === 'newProject') {
 						setSetupError('');
 						setSetupOpen(true);
+					} else if (incoming.intent === 'openSketch') {
+						closeSketchRef.current();
+						if (incoming.sketchId) { hostBridge.post({ type: 'sketchOpen', sketchId: incoming.sketchId }); }
 					} else {
 						startQuickSketchRef.current();
 					}
@@ -1633,7 +1639,7 @@ export function Studio() {
 				}
 				case 'applyTemplateLayout': {
 					const layout = parseTemplateLayout(incoming.layout);
-					if (!layout || !Object.keys(layout.resources).length) {
+					if (!layout || !Object.keys(layout.resources).length && !layout.board) {
 						break;
 					}
 					pendingTemplateLayouts.current = [...pendingTemplateLayouts.current, { architectureId: incoming.architectureId, templateName: incoming.templateName, layout, remaps: incoming.remaps, placement: incoming.placement, since: Date.now() }];
@@ -2201,8 +2207,10 @@ export function Studio() {
 			// A sketch with no project: Save is "Make it a project", set up on one page.
 			if (startContext && !startContext.projectOpen) { setSetupError(''); setSetupOpen(true); return; }
 			// In a project: the host creates an architecture from this canvas and opens it.
-			if (!architecture.resources.length) { setMessage('Add a resource before saving.'); return; }
-			hostBridge.post({ type: 'saveAsNewArchitecture', files: newArchitectureFiles(architecture), layout: buildTemplateLayout(architecture) });
+			const { files, layout, problems } = sketchProject(architecture);
+			if (!files.length) { setMessage(['Add a resource before saving.', ...problems].join(' ')); return; }
+			if (problems.length) { setMessage(problems.join(' ')); }
+			hostBridge.post({ type: 'saveAsNewArchitecture', files, layout });
 			return;
 		}
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
@@ -2246,11 +2254,14 @@ export function Studio() {
 		setSketch(null);
 		setDrawing(false);
 	}, [leaveSketch, setSketch]);
-	/** Save sketch: it stays in Recent sketches from now on. */
-	const keepSketch = useCallback(() => {
+	const closeSketchRef = useRef(closeSketch);
+	closeSketchRef.current = closeSketch;
+	/** Save sketch: into a file the person puts anywhere, kept up to date from then on. */
+	const keepSketch = useCallback((as = false) => {
 		if (!hasStartCanvasContent(architectureRef.current)) { setMessage('Draw something before saving the sketch.'); return; }
-		postSketchSave(false, true);
-		setMessage('');
+		postSketchSave(false, as ? 'as' : 'save');
+		const { secrets } = portableSketch(architectureRef.current);
+		setMessage(secrets ? `${secrets} secret ${secrets === 1 ? 'value is' : 'values are'} left out of the sketch file. Enter ${secrets === 1 ? 'it' : 'them'} again in the project.` : '');
 	}, [postSketchSave]);
 	const renameSketch = useCallback((name: string) => {
 		const open = sketchRef.current;
@@ -2258,13 +2269,19 @@ export function Studio() {
 		setSketch({ ...open, name });
 		if (open.id) { hostBridge.post({ type: 'sketchRename', sketchId: open.id, name }); }
 	}, [hostBridge, setSketch]);
+	/** What the setup page says about the open sketch. */
+	const sketchBecomes = useMemo(() => {
+		if (!setupOpen || !sketch || hostSnapshot) { return undefined; }
+		const count = sketchResourceCount(architecture); const { problems } = sketchProject(architecture);
+		return [count ? `${count === 1 ? 'Its 1 resource becomes' : `All ${count} resources become`} Terraform files. Everything you drew comes with ${count === 1 ? 'it' : 'them'}.` : 'Everything you drew comes with it. There are no Terraform resources yet.', ...problems].join(' ');
+	}, [setupOpen, sketch, hostSnapshot, architecture]);
 	const createProjectFromSetup = useCallback((choices: ProjectSetupChoices) => {
 		const current = architectureRef.current;
 		const open = sketchRef.current;
 		let setup: HostProjectSetup = { name: choices.name, location: choices.location, startFrom: choices.startFrom };
 		if (choices.startFrom === 'sketch') {
-			const files = newArchitectureFiles(current);
-			setup = { ...setup, layout: buildTemplateLayout(current), ...(files.length ? { files } : {}), ...(open?.id ? { sketchId: open.id } : {}) };
+			const { files, layout } = sketchProject(current);
+			setup = { ...setup, layout, ...(files.length ? { files } : {}), ...(open?.id ? { sketchId: open.id } : {}) };
 		} else if (choices.startFrom === 'blank' && choices.cloud) {
 			setup = { ...setup, files: projectStarterFiles(choices.cloud, { region: choices.region, googleProject: choices.googleProject }) };
 		}
@@ -2810,9 +2827,9 @@ export function Studio() {
 	};
 
 	/** Puts a ready-made drawing in the middle of the view, or at a point. */
-	const placeDrawing = (drawing: Partial<Pick<Architecture, 'items' | 'connections'>>, position?: Position) => {
+	const placeDrawing = (drawing: Partial<Pick<Architecture, 'items' | 'connections' | 'terraform'>>, position?: Position) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return false; }
-		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, views: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [] };
+		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, views: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [], terraform: drawing.terraform };
 		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect(); const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
 		const at = position ?? (middle && clearSpot(part, architectureRef.current, middle)); if (!at) { return false; }
 		const { ids, command } = placeComponent(part, architectureRef.current, at, () => crypto.randomUUID()); dispatch({ type: 'canvas', command }); setSelectedIds(ids);
@@ -2852,6 +2869,18 @@ export function Studio() {
 		setMessage(result.message);
 		if (result.ok && result.addresses?.length) { pendingAdded.current = { architectureId: snapshot.architectureId, addresses: new Set(result.addresses), since: Date.now() }; setPendingLayoutTick(tick => tick + 1); }
 		return result.ok;
+	};
+	/** Terraform pasted into a quick sketch: drawn, with its code kept until the sketch becomes a project. */
+	const canSketchTerraform = hostBridge.isHosted && !hostSnapshot && drawing;
+	const addSketchTerraform = async (text: string): Promise<boolean> => {
+		const kept = terraformForSketch(text); if ('problem' in kept) { setMessage(kept.problem); return false; }
+		const clouds = (['azure', 'aws', 'gcp'] as const).filter(cloud => new RegExp(`"${{ azure: 'az', aws: 'aws_', gcp: 'google_' }[cloud]}`).test(text));
+		const catalogues = Object.fromEntries(await Promise.all(clouds.map(async cloud => [cloud, await loadCatalogue(cloud).then(snapshot => snapshot.entries, () => [])] as const)));
+		const drawn = drawTerraform(kept.text, catalogues, () => crypto.randomUUID());
+		if (!drawn) { dispatch({ type: 'applyContent', architecture: { ...architectureRef.current, terraform: [...architectureRef.current.terraform ?? [], kept.text] }, label: 'Added Terraform' }); }
+		else if (!placeDrawing({ ...drawn, terraform: [kept.text] })) { return false; }
+		setMessage(`Added ${kept.resources ? `${kept.resources} Terraform ${kept.resources === 1 ? 'block' : 'blocks'}` : 'the Terraform'} to this sketch. Make it a project to turn ${kept.resources === 1 ? 'it' : 'them'} into real .tf files.${kept.secrets ? ` ${kept.secrets} secret ${kept.secrets === 1 ? 'value was' : 'values were'} left out and ${kept.secrets === 1 ? 'is' : 'are'} now a variable.` : ''}`);
+		return true;
 	};
 	/** Turns cloud-neutral blocks into resources of one cloud, in one step. */
 	const makeReal = (ids: string[], provider: Provider) => {
@@ -3034,18 +3063,18 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
 						<DesignCanvas onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onPlaceDrawing={(text, at) => { if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
+							onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
-						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} onAddTerraform={canAddTerraform ? addTerraform : undefined} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
+						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} sketch={canSketchTerraform} onAddTerraform={canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
 							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
 						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={shownDesign} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}
 							onAct={(action, id) => hostBridge.post({ type: 'canvasComment', action, id })} onChooseModel={() => hostBridge.post({ type: 'canvasModel' })} onApply={applyModelEdits} onClose={() => { setCommentId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => showOnCanvas(discussed.id)}/>}
-						{startContext && drawing && sketch && <SketchBar name={sketch.name} draft={sketch.draft} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onKeep={keepSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
+						{startContext && drawing && sketch && <SketchBar name={sketch.name} draft={sketch.draft} file={sketch.file} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onKeep={() => keepSketch()} onSaveAs={() => keepSketch(true)} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{
 								recent: sketchLists.recent,
@@ -3136,6 +3165,7 @@ export function Studio() {
 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseImportFile ?? organiseAdvice?.fileName} dirty={organiseDirty} checking={saving} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
 			{hostBridge.isHosted && !hostSnapshot && <NewProjectDialog open={setupOpen} busy={setupBusy} error={setupError}
 				sketchName={drawing && sketch && (sketch.id || hasStartCanvasContent(architecture)) ? sketch.name : undefined}
+				sketchDetail={sketchBecomes}
 				initialName={drawing && sketch?.id && !/^Sketch, /.test(sketch.name) && sketch.name !== 'Recovered drawing' ? sketch.name : undefined}
 				onCreate={createProjectFromSetup} onClose={() => { if (!setupBusy) { setSetupOpen(false); } }} />}
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}

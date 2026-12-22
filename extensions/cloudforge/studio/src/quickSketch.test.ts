@@ -42,3 +42,9 @@ test('AWS and Google starters carry the chosen region', () => {
 	assert.match(google, /default {5}= "shop-prod"/);
 	assert.match(google, /default {5}= "europe-west2"/);
 });
+
+test('the status names the file a sketch is saved in', () => {
+	assert.match(sketchSavedLabel(0, false, 'C:\\Work\\Shop.cfsketch'), /^Saved to Shop\.cfsketch \d\d:\d\d$/);
+	assert.match(sketchSavedLabel(0, false, '/home/me/Shop.cfsketch'), /^Saved to Shop\.cfsketch /);
+	assert.equal(sketchSavedLabel(0, true), 'Not saved');
+});

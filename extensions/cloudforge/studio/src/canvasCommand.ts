@@ -30,13 +30,14 @@ const plural = (count: number, one: string) => count + ' ' + one + (count === 1 
 const named = (name: string) => { const text = name.replace(/\b(?:aks|eks|gke|ecs|ecr|acr|ec2|rds|s3|sqs|sns|iam|vpc|vnet|nsg|vm|sql|dns|cdn|waf|api|nat|vpn|kv|lb|alb|nlb|efs|emr|kms)\b/gi, word => word.toLowerCase() === 'vnet' ? 'VNet' : word.toUpperCase()); return text[0].toUpperCase() + text.slice(1); };
 
 /** Everything the text can become, most likely first. */
-export function commandChoices(text: string, catalogues: Catalogues, provider: Provider | undefined, makeId: () => string, /** The architecture has files that Terraform can be added to. */ canAddTerraform = false): CommandChoice[] {
+export function commandChoices(text: string, catalogues: Catalogues, provider: Provider | undefined, makeId: () => string, /** Where Terraform can go: the files of the open architecture, or a sketch that keeps it for its project. */ canAddTerraform: boolean | 'sketch' = false): CommandChoice[] {
 	const query = text.trim(); if (!query) { return []; }
 	if (isMermaid(query)) { return [{ id: 'mermaid', title: 'Draw this Mermaid diagram', detail: 'Mermaid', icon: 'code', draw: () => diagramFromMermaid(query, { x: 0, y: 0 }, makeId) }]; }
 	const real = canAddTerraform ? readPastedTerraform(text) : undefined;
 	const code = readTerraform(query) ?? readCloudFormation(query);
 	if (code || real) {
 		const draw: CommandChoice[] = code?.resources.length ? [{ id: 'code', title: `Draw ${plural(code.resources.length, 'resource')} from this ${code.language}`, detail: 'Diagram with an overview card · nothing is deployed', icon: 'code', draw: () => drawCode(code, catalogues, makeId) }] : [];
+		if (real && !('problem' in real) && canAddTerraform === 'sketch') { return [{ id: 'terraform', title: `Add ${real.resources ? plural(real.resources, 'resource') : 'this Terraform'} to this sketch`, detail: 'Drawn here with its code kept · becomes real .tf files when you make it a project', icon: 'real', terraform: text }]; }
 		return !real ? draw : 'problem' in real ? [...draw, { id: 'terraform', title: 'This Terraform cannot be added yet', detail: real.problem, icon: 'real', blocked: true }]
 			: [{ id: 'terraform', title: `Add ${real.resources ? plural(real.resources, 'real resource') : 'this Terraform'} to this architecture`, detail: 'Written to your .tf files and editable here · you confirm first · nothing is deployed', icon: 'real', terraform: text }, ...draw];
 	}
@@ -112,7 +113,12 @@ export function readCloudFormation(text: string): CodeDesign | undefined {
 	return { language: 'CloudFormation', resources: known.map(({ body, ...item }) => ({ ...item, address: item.name, uses: known.filter(other => other.name !== item.name && new RegExp(`(?:"Ref"\\s*:\\s*"|!Ref\\s+["']?|\\bRef:\\s*["']?|"Fn::GetAtt"\\s*:\\s*(?:\\[\\s*)?"|!GetAtt\\s+["']?|\\$\\{|DependsOn"?\\s*:\\s*["']?|^\\s*-\\s+)${other.name}(?![A-Za-z0-9])`, 'm').test(body)).map(other => other.name) })) };
 }
 
-function drawCode(code: CodeDesign, catalogues: Catalogues, makeId: () => string) {
+/** Pasted Terraform as a drawing whose elements each stand for one block of it. */
+export function drawTerraform(text: string, catalogues: Catalogues, makeId: () => string): Pick<Architecture, 'items' | 'connections'> | undefined {
+	const code = readTerraform(text); return code && drawCode(code, catalogues, makeId, true);
+}
+
+function drawCode(code: CodeDesign, catalogues: Catalogues, makeId: () => string, linked = false) {
 	const chart = flow(); const icons: Record<string, string> = {}; const ids = new Map(code.resources.map((resource, index) => [resource.address, 'r' + index]));
 	const entries = new Map(Object.values(catalogues).flatMap(list => list ?? []).map(entry => [entry.type, entry]));
 	for (const resource of code.resources) {
@@ -127,5 +133,7 @@ function drawCode(code: CodeDesign, catalogues: Catalogues, makeId: () => string
 	const rows = [...types].sort((a, b) => a[0].localeCompare(b[0])).map(([type, names]) => `| ${type} | ${names.join(', ')} |`);
 	const [card] = cardGrid([{ kind: 'note', title: 'Overview', body: `${plural(code.resources.length, 'resource')} read from ${code.language}.\n\n| Type | Names |\n| --- | --- |\n${rows.join('\n')}`.slice(0, 19_000) }], 1, makeId);
 	const at = { x: Math.min(...drawing.items.map(item => item.positions.visual.x)) - card.width - 80, y: Math.min(...drawing.items.map(item => item.positions.visual.y)) }; card.positions = { visual: at, technical: { ...at } };
-	return { items: [card, ...drawing.items], connections: drawing.connections };
+	// The drawing holds one element for each resource, in the same order.
+	const items = linked ? drawing.items.map((item, index) => ({ ...item, terraform: code.resources[index].address })) : drawing.items;
+	return { items: [card, ...items], connections: drawing.connections };
 }

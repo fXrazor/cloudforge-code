@@ -20,6 +20,18 @@
 		"virtualWorkspaces": true
 	},
 	"contributes": {
+		"customEditors": [
+			{
+				"viewType": "cloudforge.sketchFile",
+				"displayName": "%customEditor.sketch%",
+				"selector": [
+					{
+						"filenamePattern": "*.cfsketch"
+					}
+				],
+				"priority": "default"
+			}
+		],
 		"languages": [
 			{
 				"id": "terraform",
@@ -458,6 +470,11 @@
 				"title": "%command.newSketch%",
 				"category": "%displayName%",
 				"icon": "$(edit)"
+			},
+			{
+				"command": "cloudforge.openSketch",
+				"title": "%command.openSketch%",
+				"category": "%displayName%"
 			},
 			{
 				"command": "cloudforge.adoptProject",

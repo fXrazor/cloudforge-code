@@ -9,6 +9,8 @@
 	"command.createProject": "Create Project…",
 	"command.createProjectQuick": "Create Project (Name and Folder Only)",
 	"command.newSketch": "New Quick Sketch",
+	"command.openSketch": "Open Sketch…",
+	"customEditor.sketch": "CloudForge Sketch",
 	"command.adoptProject": "Set Up Existing Terraform Folder as Project",
 	"command.openProjectInNewWindow": "Open Project in New Window…",
 	"command.createArchitecture": "New Architecture…",

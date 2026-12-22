@@ -920,8 +920,8 @@ export type HostInboundMessage =
 	| { readonly type: 'componentList'; readonly components: readonly unknown[]; /** The project they belong to; absent when none is open. */ readonly project?: string; /** How many wait outside any project. */ readonly loose?: number; /** Set after a save, to offer its name for editing. */ readonly saved?: string; readonly message?: string }
 	| { readonly type: 'sketchSaved'; readonly sketch: HostSketchSummary; readonly key?: number }
 	| { readonly type: 'sketchSaveFailed'; readonly message: string; readonly key?: number }
-	| { readonly type: 'sketchLoaded'; readonly sketch: HostSketchSummary; readonly architecture: unknown }
-	| { readonly type: 'startIntent'; readonly intent: HostStartIntent }
+	| { readonly type: 'sketchLoaded'; readonly sketch: HostSketchSummary; readonly architecture: unknown; readonly message?: string }
+	| { readonly type: 'startIntent'; readonly intent: HostStartIntent; readonly sketchId?: string }
 	| { readonly type: 'projectSetupResult'; readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }
 	| { readonly type: 'validationRunUpdate'; readonly run: HostValidationRun }
 	| { readonly type: 'draftSavePreview'; readonly result: { readonly ok: true; readonly preview: HostDraftSavePreview } | { readonly ok: false; readonly error: HostDraftSaveError } }
@@ -1002,7 +1002,7 @@ export type HostInboundMessage =
 	| { readonly type: 'jsonDocumentSaved'; readonly nodeId: string; readonly attribute: string; readonly content: string };
 
 /** Start-screen buttons; the host maps each one to a fixed CloudForge or workbench command. */
-export type HostStartAction = 'createProject' | 'openProject' | 'createArchitecture' | 'switchArchitecture' | 'openArchitecture';
+export type HostStartAction = 'openSketch' | 'createProject' | 'openProject' | 'createArchitecture' | 'switchArchitecture' | 'openArchitecture';
 
 /** What the canvas start screen offers when no architecture is open. */
 export interface HostStartContext {
@@ -1012,7 +1012,7 @@ export interface HostStartContext {
 	readonly moreArchitectures: number;
 }
 
-export type HostStartIntent = 'newProject' | 'newSketch';
+export type HostStartIntent = 'newProject' | 'newSketch' | 'openSketch';
 
 /** A quick sketch kept on this computer by the host. */
 export interface HostSketchSummary {
@@ -1026,6 +1026,8 @@ export interface HostSketchSummary {
 	readonly deletedAt?: number;
 	/** Not saved by the person: removed when it is closed. */
 	readonly draft?: true;
+	/** Where its `.cfsketch` file is. */
+	readonly file?: string;
 }
 
 /** The New project setup page. Never a path: Documents\CloudForge or a folder picked natively at Create. */
@@ -1054,7 +1056,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
-	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly key?: number; readonly keep?: true; readonly close?: true; readonly architecture: unknown }
+	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly key?: number; readonly keep?: true; readonly close?: true; readonly file?: 'save' | 'as'; readonly architecture: unknown }
 	| { readonly type: 'requestComponents' }
 	| { readonly type: 'componentSave'; readonly name: string; readonly architecture: unknown }
 	| { readonly type: 'componentRename'; readonly componentId: string; readonly name: string }

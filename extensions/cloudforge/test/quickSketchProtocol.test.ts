@@ -24,6 +24,8 @@ test('sketch messages carry only a sketch id and a canvas model', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'sketchRename', sketchId: id, name: 'Shop' }), { type: 'sketchRename', sketchId: id, name: 'Shop' });
 	assert.equal(parseWebviewMessage({ type: 'sketchRename', sketchId: id, name: '  ' }), undefined);
 	assert.deepEqual(parseWebviewMessage({ type: 'sketchSave', key: 7, keep: true, architecture: canvas }), { type: 'sketchSave', key: 7, keep: true, architecture: canvas });
+	assert.deepEqual(parseWebviewMessage({ type: 'sketchSave', file: 'as', architecture: canvas }), { type: 'sketchSave', file: 'as', architecture: canvas });
+	assert.equal(parseWebviewMessage({ type: 'sketchSave', file: 'C:\\x.cfsketch', architecture: canvas }), undefined, 'a page never names a path');
 	assert.equal(parseWebviewMessage({ type: 'sketchSave', key: 'x', architecture: canvas }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'sketchSave', keep: 'yes', architecture: canvas }), undefined);
 	assert.deepEqual(parseWebviewMessage({ type: 'sketchClose' }), { type: 'sketchClose' });

@@ -89,7 +89,8 @@ import { CanvasBackupStore } from './canvas/canvasBackup';
 import { registerRevisionTimeline, registerSessionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
 import { ComponentShelf } from './sketches/componentShelf';
 import { OpenSketch } from './sketches/openSketch';
-import { SketchStore, type SketchRecord } from './sketches/sketchStore';
+import { createSketchHost, registerSketchFiles } from './sketches/sketchHost';
+import { SketchStore } from './sketches/sketchStore';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
@@ -2908,13 +2909,6 @@ export function activate(context: ExtensionContext): void {
 	// canvas always begins empty, and a sketch closed without saving goes to Deleted.
 	const sketchStore = new SketchStore(context.globalStorageUri.fsPath);
 	const openSketch = new OpenSketch(sketchStore);
-	const sketchForCanvas = (record: SketchRecord | undefined) => {
-		if (!record) {
-			return undefined;
-		}
-		const { architecture, version: _version, ...sketch } = record;
-		return { sketch, architecture };
-	};
 	// Reusable components belong to the open project and are kept in its folder, a named canvas part per file.
 	const componentShelf = new ComponentShelf(context.globalStorageUri.fsPath, () => {
 		const controller = projectControllerRef.current;
@@ -2925,42 +2919,10 @@ export function activate(context: ExtensionContext): void {
 	void sketchStore.discardDrafts().then(() => sketchStore.purgeDeleted()).catch(() => undefined);
 	// Earlier versions reopened the last sketch from this key.
 	void context.globalState.update('cloudforge.openSketchId', undefined);
-	const sketchFailure = (reason: string) => {
-		switch (reason) {
-			case 'tooLarge': return l10n.t('This sketch is over 8 MB and could not be kept. Export it, or make it a project.');
-			case 'full': return l10n.t('You have 200 sketches. Delete some to keep new ones.');
-			case 'missing': return l10n.t('This sketch was deleted in another window. Draw something to keep it as a new sketch.');
-			default: return l10n.t('CloudForge could not save this sketch on this computer.');
-		}
-	};
 	let canvasAsk: ((ask: import('./canvas/protocol').CanvasAsk) => Promise<import('./canvas/protocol').CanvasAnswer>) | undefined;
 	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
-		sketches: {
-			async list() {
-				const [sketches, deleted] = await Promise.all([sketchStore.list(), sketchStore.list({ deleted: true })]);
-				return { sketches: sketches.filter(sketch => !sketch.draft).slice(0, 50), deleted: deleted.slice(0, 50) };
-			},
-			async save(sketchId, architecture, options) {
-				const result = await openSketch.save(sketchId, architecture, options);
-				return result.ok ? { ok: true, sketch: result.sketch } : { ok: false, message: sketchFailure(result.reason) };
-			},
-			open(sketchId) { return openSketch.load(sketchId).then(sketchForCanvas); },
-			current() { return openSketch.current().then(sketchForCanvas); },
-			async rename(sketchId, name) {
-				const result = await sketchStore.rename(sketchId, name);
-				return result.ok ? result.sketch : undefined;
-			},
-			async delete(sketchId) {
-				await sketchStore.delete(sketchId);
-			},
-			async restore(sketchId) {
-				await sketchStore.restore(sketchId);
-			},
-			async close() {
-				await openSketch.close();
-			},
-		},
+		sketches: createSketchHost(context, sketchStore, openSketch),
 		components: {
 			list() { return componentShelf.list(); },
 			async save(name, architecture) {
@@ -3562,6 +3524,9 @@ export function activate(context: ExtensionContext): void {
 					return;
 				case 'switchArchitecture':
 					await commands.executeCommand('cloudforge.switchArchitecture');
+					return;
+				case 'openSketch':
+					await commands.executeCommand('cloudforge.openSketch');
 					return;
 				case 'openArchitecture':
 					if (architectureId && projectControllerRef.current?.current?.architectures.some(item => item.architectureId === architectureId)) {
@@ -8203,6 +8168,7 @@ export function activate(context: ExtensionContext): void {
 
 	// Stage 2: projects with repositories. Architectures chosen in the Projects view, including
 	// those that live in imported repositories, show in both the native graph tree and the canvas.
+	context.subscriptions.push(registerSketchFiles(openSketch, sketchId => canvas.startWith('openSketch', sketchId)));
 	projectControllerRef.current = activateProjects(context, {
 		async show(workspaceId, architectureId, architectureName, openTab = true) {
 			const current = provider.getGraph();

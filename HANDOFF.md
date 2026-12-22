@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Sketch files and sketch to project, 22 December 2026
+
+Claude, branch `claude/project-thread-2pibk6`, same pull request as the section below. Desktop extension, Studio and one Windows installer entry, no backend change. Not merged, not installed.
+
+- A sketch is saved as a `.cfsketch` file anywhere: readable JSON, `format: cloudforge.sketch`, `version: 1` (src/sketches/sketchFile.ts). Save sketch and Ctrl+S open the Windows save dialog; from then on the file is written with every change. If something else changed or moved the file, it is not overwritten and the sketch bar says so.
+- The sketch store keeps its own copy with `file` and `fileHash`. On opening, the file wins; the copy is used when the file is gone.
+- Opening: Open sketch file on the start screen, `cloudforge.openSketch`, a custom editor for `*.cfsketch` that hands over to the canvas, and a file association in build/win32/code.iss. src/sketches/sketchHost.ts holds the dialogs and messages.
+- Secret values are never written to a sketch file (`portableSketch`). The person enters them again in the project.
+- Terraform pasted into a sketch, on the canvas or in the prompt bar, is drawn and its code kept in `Architecture.terraform`. Each drawn element names its block in `BoardItem.terraform`; deleting the element drops the block.
+- studio/src/sketchProject.ts builds what a project starts with: resources, pasted Terraform, versions.tf, providers.tf, variables.tf, and the whole board in the template layout (`board`, `boardIds`, `loose`). Before this, variables, providers, pen drawings, views and pasted Terraform were lost.
+- Checks: both type checks, Studio and extension tests, and save, change, reopen, clash and Make it a project in Chromium with the real sketch code and stand-ins for VS Code and the Rust service. Not run: the packaged app, Windows, the installer entry, `terraform validate` on the result.
+
 ## New sketches always start blank, 22 December 2026
 
 Claude, branch `claude/project-thread-2pibk6`. Desktop extension and Studio, no backend change. Not merged, not installed.
