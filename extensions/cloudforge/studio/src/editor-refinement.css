@@ -83,10 +83,9 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .configurator-footer > div { display: flex; justify-content: flex-end; gap: 8px; }
 .configurator-footer > p { margin-bottom: 10px; }
 .studio .configurator-footer button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 7px 12px; font-size: 12px; background: transparent; }
-.studio .configurator-footer button.primary-button { background: var(--accent); color: var(--on-accent, #ffffff); border-color: var(--accent); }
-.studio.theme-dark .configurator-footer button.primary-button { color: #141a23; }
+.studio .configurator-footer button.primary-button { background: var(--accent-solid); color: var(--on-accent, #ffffff); border-color: var(--accent-solid); }
 .studio .configurator-footer button:hover { background: var(--hover); }
-.studio .configurator-footer button.primary-button:hover { filter: brightness(0.95); background: var(--accent); }
+.studio .configurator-footer button.primary-button:hover { filter: brightness(0.95); background: var(--accent-solid); }
 .variable-empty { display: grid; justify-items: start; gap: 12px; padding: 20px 0; }
 .variable-empty > svg { color: var(--accent); }
 .variable-empty h3 { font-size: 14px; line-height: 1.5; }
@@ -275,9 +274,8 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .cloudlab-topbar .shell-preview.is-hosted { display: inline-flex; align-items: center; background: var(--accent-soft); color: var(--accent-ink, var(--accent)); border-color: transparent; font-family: var(--font-code); font-size: 11px; }
 @media (max-width: 1160px) { .cloudlab-topbar .shell-preview.is-hosted { display: none; } }
 .shell-preview.is-dirty { background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent); color: var(--warning, #b45309); }
-.cloudlab-topbar .shell-save-button { display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 10px; background: var(--accent); color: var(--on-accent, #ffffff); border-color: var(--accent); font-size: 12px; font-weight: 550; }
-.studio.theme-dark .cloudlab-topbar .shell-save-button { color: #141a23; }
-.cloudlab-topbar .shell-save-button:hover:not(:disabled) { filter: brightness(0.95); background: var(--accent); }
+.cloudlab-topbar .shell-save-button { display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 10px; background: var(--accent-solid); color: var(--on-accent, #ffffff); border-color: var(--accent-solid); font-size: 12px; font-weight: 550; }
+.cloudlab-topbar .shell-save-button:hover:not(:disabled) { filter: brightness(0.95); background: var(--accent-solid); }
 .issues-host-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
 .issues-host-actions > button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; font-size: 11px; }
 .issue-source-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-style: normal; font-size: 10px; font-weight: 500; background: var(--panel-2); color: var(--muted); }
@@ -322,8 +320,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .draft-save-hcl pre { margin: 0; max-height: 240px; overflow: auto; padding: 12px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); font-family: var(--font-code); font-size: 11px; line-height: 1.55; }
 .draft-save-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--border); background: var(--panel-solid); }
 .draft-save-footer button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 14px; font-size: 12px; }
-.draft-save-footer button.primary-button { background: var(--accent); color: var(--on-accent, #ffffff); border-color: var(--accent); }
-.studio.theme-dark .draft-save-footer button.primary-button { color: #141a23; }
+.draft-save-footer button.primary-button { background: var(--accent-solid); color: var(--on-accent, #ffffff); border-color: var(--accent-solid); }
 
 /* Guarded change review provenance (M4 T12 + M6 T22) */
 .change-review-provenance { display: grid; gap: 10px; padding: 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); font-size: 12px; }
@@ -1085,3 +1082,41 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .vm-size-bar .vm-size-select { height: 28px; padding-top: 0; padding-bottom: 0; }
 .vm-size-bar .vm-size-refresh { width: 28px; height: 28px; }
 .configured-part .configured-shared-note { flex: 1 0 100%; margin: 4px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+
+/*
+ * Brand violet on second-choice action buttons, so none of them reads as grey or disabled. The solid fill
+ * stays with the one main action of a view. Tools, tiles, tabs, menus and toggles are not action buttons.
+ */
+.studio .quiet-button,
+.studio .variables-panel button:is(.quiet-button, .icon-button),
+.studio .variable-empty > button,
+.studio .variable-add-rule button,
+.studio .configurator-footer button:not(.primary-button, .deploy-danger-button),
+.studio .required-block-action,
+.studio .code-panel button,
+.studio .start-actions button:not(.primary-button),
+.studio .start-more,
+.studio .shape-library-footer button,
+.studio .module-section > button,
+.studio .dc-back,
+.studio .dc-ghost,
+.studio .tg-why-actions button {
+	color: var(--accent-ink, var(--accent));
+	background: var(--brand-tint);
+	border: 1px solid var(--brand-line);
+}
+.studio .quiet-button:hover:not(:disabled),
+.studio .variable-empty > button:hover,
+.studio .variable-add-rule button:hover:not(:disabled),
+.studio .configurator-footer button:not(.primary-button, .deploy-danger-button):hover:not(:disabled),
+.studio .required-block-action:hover:not(:disabled),
+.studio .code-panel button:hover:not(:disabled),
+.studio .start-actions button:not(.primary-button):hover:not(:disabled),
+.studio .start-more:hover,
+.studio .shape-library-footer button:hover:not(:disabled),
+.studio .module-section > button:hover:not(:disabled),
+.studio .dc-back:hover,
+.studio .dc-ghost:hover:not(:disabled),
+.studio .tg-why-actions button:hover:not(:disabled) {
+	background: var(--brand-tint-hover);
+}

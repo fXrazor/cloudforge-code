@@ -57,8 +57,8 @@ import {
 } from './aiStudioModel.ts';
 import { QUICK_ACTIONS, renderAccounts, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
-import { addComment, canvasComments, commentsFileFor, nodeAddress, readComments, replyToComment, resolveComment, type StoredComment } from './canvasComments.ts';
-import type { CanvasCommentAction, CanvasComments } from '../canvas/protocol.ts';
+import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, type StoredComment } from './canvasComments.ts';
+import { canvasCommentActions, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
 import type { StudioRequest, StudioState } from '../canvas/studioAi.ts';
@@ -89,6 +89,7 @@ interface GraphScope {
 
 export interface AiStudioHost {
 	bindStudio?(handler: (message: StudioRequest) => void): void;
+	bindCanvasAsk?(handler: (ask: CanvasAsk) => Promise<CanvasAnswer>): void;
 	showStudioState?(scope: Scope, message: StudioState): void;
 	setGuidedPreview(scope: Scope, data: GuidedPreview | null): void;
 	callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>>;
@@ -178,6 +179,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private readonly codexModel = workspace.getConfiguration('cloudforge.aiStudio').get<string>('codexModel');
 	private readonly nativeChoices = nativeModels.map(m => ({ ...m, label: m.command === 'codex' && this.codexModel ? 'Codex · ' + this.codexModel : m.label }));
 	private choseBridge = false;
+	private asking?: AbortController;
+	private commentModel?: string;
 
 	private generation = 0;
 	private chatGeneration = 0;
@@ -351,6 +354,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (!context.globalState.get('cloudforge.aiStudio.onboarded')) { this.startGuide(); }
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
 		this.currentScope = scopeKey(host.getGraph());
+		host.bindCanvasAsk?.(ask => this.askOnCanvas(ask));
 		host.bindStudio?.(message => { void this.handleStudio(message); });
 		this.disposables.push(lm.onDidChangeChatModels(() => { queueMicrotask(() => { void this.refreshModels().catch(() => this.notice('Could not refresh models.', 'warning')); }); }));
 		void this.context.secrets.get(BRIEF_KEY).then(value => { this.hasBrief = !!value; this.render(); });
@@ -438,12 +442,51 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const graph = this.host.getGraph();
 		this.comments = graph ? readComments(this.commentsFile(graph.architectureId)) : [];
 		if (graph) {
-			this.host.setCanvasComments?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasComments(this.comments));
+			this.host.setCanvasComments?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasComments(this.comments, this.commentModel = this.activeModelLabel));
 		}
 		this.render();
 	}
 
+	/** The model that answers comments on the canvas; the canvas names it before anything is sent. */
+	private get activeModelLabel(): string | undefined {
+		return this.nativeChoices.find(m => m.value === this.native?.value)?.label ?? (this.choseBridge && this.selectedModel()?.providerID === BRIDGE_PROVIDER_ID ? this.selectedModel()?.name : undefined);
+	}
+
+	private async askOnCanvas(ask: CanvasAsk): Promise<CanvasAnswer> {
+		const graph = this.host.getGraph();
+		if (!graph) { return { requestId: ask.requestId, problem: l10n.t('Open an architecture in CloudForge first.') }; }
+		if (ask.prompt && this.asking) { return { requestId: ask.requestId, problem: l10n.t('The model is still answering another comment.') }; }
+		const node = graph.nodes.find(n => nodeAddress(n) === ask.target);
+		const label = this.activeModelLabel;
+		const controller = new AbortController();
+		if (ask.prompt) { this.asking = controller; }
+		try {
+			return await askAboutCanvas(this.commentsFile(graph.architectureId), ask, { sourceFile: node?.sourceFile, line: node?.sourceLine }, label ? { label, request: prompt => this.guidedRequest(prompt, controller.signal) } : undefined, () => this.loadComments());
+		} finally {
+			if (this.asking === controller) { this.asking = undefined; }
+		}
+	}
+
+	/** Chooses who answers comments: the Claude or Codex account signed in on this computer, or a model from CloudForge's own list. */
+	async chooseCommentModel(): Promise<void> {
+		if (this.guide?.busy || this.transcript.busy || this.asking) { void window.showInformationMessage(l10n.t('Wait for the current answer first.')); return; }
+		const bridge = this.models.filter(m => m.providerID === BRIDGE_PROVIDER_ID);
+		const picked = await window.showQuickPick([
+			...this.nativeChoices.map(m => ({ label: m.label, description: l10n.t('Your account on this computer'), native: m as NativeModel | undefined, key: undefined as string | undefined })),
+			...bridge.map(m => ({ label: m.name, description: l10n.t('Connected in CloudForge'), native: undefined, key: modelKey(m) })),
+			...(bridge.length ? [] : [{ label: l10n.t('Another model…'), description: l10n.t('Open AI Studio to connect one'), native: undefined, key: undefined }])
+		], { title: l10n.t('Which model answers comments on the canvas?') });
+		if (!picked) { return; }
+		if (!picked.native && !picked.key) { await this.reveal(); return; }
+		this.native = picked.native;
+		if (picked.key) { this.model = picked.key; this.choseBridge = true; this.consent = undefined; void this.context.globalState.update(MODEL_STATE_KEY, this.model); }
+		void this.context.globalState.update(NATIVE_STATE_KEY, picked.native?.value);
+		if (this.guide) { this.startGuide(this.guide.saveBrief()); }
+		this.loadComments();
+	}
+
 	async commentAction(action: CanvasCommentAction | 'reply', id: string): Promise<void> {
+		if (action === 'stop') { this.asking?.abort(); return; }
 		const graph = this.host.getGraph();
 		const comment = this.comments.find(c => c.id === id);
 		if (!graph || !comment) {
@@ -455,6 +498,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				this.focusedComment = id;
 				await this.reveal();
 				this.render();
+				return;
+			case 'dismiss':
+				dropEdits(file, id);
+				this.loadComments();
+				return;
+			case 'applied':
+				replyToComment(file, id, { text: 'Applied the changes.', author: 'user', edits: null });
+				resolveComment(file, id);
+				this.loadComments();
 				return;
 			case 'resolve':
 				resolveComment(file, id);
@@ -470,7 +522,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			}
 			case 'ask':
 				this.focusedComment = id;
-				await this.reveal(`Look at canvas comment ${id} on ${comment.target} ("${comment.text.slice(0, 200)}"). Check it against the graph and answer it with cloudforge_comment reply_to=${id}.`);
+				await this.reveal(`Look at canvas comment ${id} on ${comment.target} ("${comment.text.slice(0, 200)}"). Check it against the graph and answer it with cloudforge_comment reply_to=${id}. When it asks for a change, look the edit up with cloudforge_canvas and send it as edits, so I can apply it on the canvas.`);
 				return;
 		}
 	}
@@ -1220,6 +1272,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private render(): void {
+		// The canvas names the model that answers comments, so it hears when that changes.
+		if (!this.dead && this.commentModel !== this.activeModelLabel && this.host.getGraph()) { this.loadComments(); return; }
 		const webviews = this.webviews();
 		if (!webviews.length && !this.canvasOpen) {
 			return;
@@ -1269,6 +1323,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.revokeContext();
 		this.generation++;
 		this.guide?.clear();
+		this.asking?.abort();
 		if (this.renderTimer) {
 			clearTimeout(this.renderTimer);
 		}
@@ -1347,11 +1402,12 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.detachWithCanvas', () => provider.detachWithCanvas()),
 		commands.registerCommand('cloudforge.aiStudio.addComment', (target?: unknown) => provider.addUserComment(typeof target === 'string' ? target : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.canvasComment', (action: unknown, id: unknown) => {
-			if ((action === 'open' || action === 'resolve' || action === 'ask' || action === 'reply') && typeof id === 'string') {
-				return provider.commentAction(action, id);
+			if ((action === 'reply' || canvasCommentActions.includes(action as CanvasCommentAction)) && typeof id === 'string') {
+				return provider.commentAction(action as CanvasCommentAction | 'reply', id);
 			}
 			return undefined;
 		}),
+		commands.registerCommand('cloudforge.aiStudio.chooseCommentModel', () => provider.chooseCommentModel()),
 		commands.registerCommand('cloudforge.aiStudio.refreshComments', () => provider.loadComments()),
 		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant()),
 		commands.registerCommand('cloudforge.aiStudio.useClaude', () => provider.connectClaude()),

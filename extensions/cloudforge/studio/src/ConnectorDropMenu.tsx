@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useRef } from 'react';
 import { Circle, Diamond, MoveRight, Square, StickyNote, Type } from 'lucide-react';
+import { docIcons } from './DocCard.tsx';
 import { dropChoices, type DropChoice } from './connectorDrop.ts';
 
 const icons = { note: StickyNote, rectangle: Square, ellipse: Circle, diamond: Diamond, text: Type } as const;
@@ -24,7 +25,7 @@ export function ConnectorDropMenu({ at, onPick, onClose, onKeepLooseEnd }: { at:
 			else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus(); }
 		}}>
 		<span className="connector-drop-title">Connect to a new…</span>
-		{dropChoices.map(choice => { const Icon = icons[(choice.shape ?? choice.kind) as keyof typeof icons]; return <button key={choice.label} role="menuitem" onClick={() => onPick(choice)}><Icon size={15}/>{choice.label}</button>; })}
+		{dropChoices.map(choice => { const Icon = choice.card ? docIcons[choice.card] : icons[(choice.shape ?? choice.kind) as keyof typeof icons]; return <button key={choice.label} role="menuitem" onClick={() => onPick(choice)}><Icon size={15}/>{choice.label}</button>; })}
 		<button className="connector-drop-loose" role="menuitem" onClick={onKeepLooseEnd}><MoveRight size={15}/>Keep loose end</button>
 	</div>;
 }

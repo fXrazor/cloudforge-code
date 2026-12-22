@@ -12,17 +12,19 @@
 	--fg: var(--vscode-foreground, #3b3b3b);
 	--fg-strong: var(--vscode-editor-foreground, #1f1f1f);
 	--muted: var(--vscode-descriptionForeground, #616161);
-	--border: var(--vscode-widget-border, var(--vscode-panel-border, #e5e5e5));
-	--border-strong: var(--vscode-input-border, var(--vscode-dropdown-border, #cecece));
+	--border: color-mix(in srgb, var(--accent) 24%, var(--vscode-widget-border, var(--vscode-panel-border, #e5e5e5)));
+	--border-strong: color-mix(in srgb, var(--accent) 36%, var(--vscode-input-border, var(--vscode-dropdown-border, #cecece)));
 	--hover: var(--vscode-list-hoverBackground, rgba(0, 0, 0, .05));
 	--select: var(--vscode-list-inactiveSelectionBackground, #e4e6f1);
 	--accent: var(--vscode-button-background, #5937d5);
-	--accent-hover: var(--vscode-button-hoverBackground, #0258a8);
+	--accent-hover: var(--vscode-button-hoverBackground, #4a2bbd);
 	--accent-fg: var(--vscode-button-foreground, #ffffff);
 	--accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-	--secondary: var(--vscode-button-secondaryBackground, #ffffff);
-	--secondary-fg: var(--vscode-button-secondaryForeground, #3b3b3b);
-	--secondary-hover: var(--vscode-button-secondaryHoverBackground, #f2f2f2);
+	/* One solid violet for the main action; the other buttons carry it as a tint, so the page is calm but still ours. */
+	--secondary: color-mix(in srgb, var(--accent) 15%, var(--editor));
+	--secondary-fg: color-mix(in srgb, var(--accent) 34%, var(--fg-strong));
+	--secondary-hover: color-mix(in srgb, var(--accent) 27%, var(--editor));
+	--secondary-line: color-mix(in srgb, var(--accent) 48%, var(--editor));
 	--input: var(--vscode-input-background, #ffffff);
 	--input-fg: var(--vscode-input-foreground, #3b3b3b);
 	--link: var(--vscode-textLink-foreground, #5937d5);
@@ -30,7 +32,7 @@
 	--ok: var(--vscode-testing-iconPassed, #2c7a2c);
 	--warn: var(--vscode-editorWarning-foreground, #8a5a00);
 	--err: var(--vscode-errorForeground, #b42318);
-	--info: var(--vscode-editorInfo-foreground, #005fb8);
+	--info: color-mix(in srgb, var(--vscode-editorInfo-foreground, #005fb8) 45%, var(--fg-strong));
 	--ok-soft: color-mix(in srgb, var(--ok) 13%, transparent);
 	--warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
 	--err-soft: color-mix(in srgb, var(--err) 12%, transparent);
@@ -59,6 +61,8 @@ body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) {
 	--azure: #4fa3f0; --aws: #f0a33a; --gcp: #5cc27a; --k8s: #7c9df0; --other: #a0a4ab; --local: #b48ae8;
 	--icon-tile: #eef0f3; --icon-tile-line: #d4d8de; --node-shadow: rgba(0, 0, 0, .45); --card-shadow: 0 10px 28px rgba(0, 0, 0, .5);
 	--edge: #747a83; --edge-quiet: #4b515b; --dot: rgba(255, 255, 255, .08); --shadow: 0 8px 28px rgba(0, 0, 0, .6); --scrim: rgba(0, 0, 0, .55);
+	--secondary: color-mix(in srgb, var(--accent) 24%, var(--editor)); --secondary-hover: color-mix(in srgb, var(--accent) 40%, var(--editor)); --secondary-fg: color-mix(in srgb, var(--accent) 24%, #ffffff);
+	--info: var(--vscode-editorInfo-foreground, #4fa3f0);
 	color-scheme: dark;
 }
 body.vscode-high-contrast { --border: var(--vscode-contrastBorder, #6fc3df); --border-strong: var(--vscode-contrastBorder, #6fc3df); --edge-quiet: var(--edge); }
@@ -81,7 +85,7 @@ svg { flex: none; }
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 4px; border: 1px solid transparent; cursor: pointer; white-space: nowrap; }
 .btn.primary { background: var(--accent); color: var(--accent-fg); }
 .btn.primary:hover { background: var(--accent-hover); }
-.btn.secondary { background: var(--secondary); color: var(--secondary-fg); border-color: var(--border-strong); }
+.btn.secondary { background: var(--secondary); color: var(--secondary-fg); border-color: var(--secondary-line); }
 .btn.secondary:hover { background: var(--secondary-hover); }
 .btn.ghost { background: none; }
 .btn.ghost:hover { background: var(--hover); }
@@ -100,10 +104,10 @@ textarea.input { width: 100%; height: auto; min-height: 64px; padding: 6px 8px; 
 .st { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
 .st.ok { color: var(--ok); } .st.warn { color: var(--warn); } .st.err { color: var(--err); } .st.info { color: var(--info); }
 .pill { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; height: 18px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border-strong); white-space: nowrap; }
-.pill.official { border-color: transparent; background: var(--info-soft); color: var(--info); }
+.pill.official { border-color: transparent; background: var(--secondary); color: var(--secondary-fg); }
 .pill.local { border-color: transparent; background: color-mix(in srgb, var(--local) 16%, transparent); color: var(--local); }
 .pill.exp { border-style: dashed; color: var(--muted); }
-.pill.risk { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
+.pill.risk { border-color: transparent; background: var(--warn-soft); color: color-mix(in srgb, var(--warn) 80%, var(--fg-strong)); }
 
 /* Library */
 .lib { padding: 18px 22px 28px; display: flex; flex-direction: column; gap: 12px; }
@@ -128,6 +132,7 @@ textarea.input { width: 100%; height: auto; min-height: 64px; padding: 6px 8px; 
 .level-chips > .note { margin-right: 4px; }
 .chip { height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--editor); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .chip .n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] .n { color: inherit; }
 .chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--fg-strong); }
 .chip[disabled] { opacity: .5; cursor: default; }
 .lib-body { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 22px; align-items: start; }

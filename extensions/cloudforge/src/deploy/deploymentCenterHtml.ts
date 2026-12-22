@@ -623,7 +623,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
-:root { --gap: 8px; --create: var(--vscode-gitDecoration-addedResourceForeground, #3fb950); --update: var(--vscode-gitDecoration-modifiedResourceForeground, #d29922); --delete: var(--vscode-gitDecoration-deletedResourceForeground, #f85149); --replace: var(--vscode-charts-orange, #db6d28); }
+:root { --gap: 8px; --create: var(--vscode-gitDecoration-addedResourceForeground, #3fb950); --update: var(--vscode-gitDecoration-modifiedResourceForeground, #d29922); --delete: var(--vscode-errorForeground, #f85149); --replace: var(--vscode-charts-orange, #db6d28); }
 html, body { height: 100%; }
 [hidden] { display: none !important; }
 body { margin: 0; padding: 0; font: var(--vscode-font-size)/1.45 var(--vscode-font-family); color: var(--vscode-foreground); display: flex; flex-direction: column; }
@@ -687,7 +687,7 @@ button:disabled { opacity: .5; cursor: default; }
 footer button.primary, footer button.danger { flex: 1; }
 .primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
-.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.secondary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .danger { background: transparent; color: var(--delete); border-color: var(--delete); }
 footer .danger { background: var(--delete); color: var(--vscode-button-foreground, #fff); }
 .danger-zone summary { color: var(--delete); }
@@ -731,8 +731,8 @@ select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .blocker { padding: 6px 8px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--delete) 45%, transparent); background: color-mix(in srgb, var(--delete) 10%, transparent); font-size: 12px; }
 .blocker-msg { display: block; color: var(--vscode-foreground); }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.inline-btn { padding: 2px 8px; font-size: 11px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
-.inline-btn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+.inline-btn { padding: 2px 8px; font-size: 11px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.inline-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 .shared-runs { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .shared-run-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; text-align: left; background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
 .shared-run-item:hover { background: var(--vscode-list-hoverBackground); }

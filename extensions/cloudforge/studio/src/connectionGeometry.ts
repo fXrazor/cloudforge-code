@@ -100,11 +100,56 @@ export function floatingAnchors(source: ElementBox, target: ElementBox, headerHe
 	};
 }
 
+type Point = { readonly x: number; readonly y: number };
+/** Control points of the smooth curve between nodes `index` and `index + 1` (Catmull-Rom). */
+function splineHandles(nodes: readonly Point[], index: number): [Point, Point] {
+	const a = nodes[index]; const b = nodes[index + 1]; const before = nodes[index - 1] ?? a; const after = nodes[index + 2] ?? b;
+	const round = (value: number) => Math.round(value * 100) / 100;
+	return [{ x: round(a.x + (b.x - before.x) / 6), y: round(a.y + (b.y - before.y) / 6) }, { x: round(b.x - (after.x - a.x) / 6), y: round(b.y - (after.y - a.y) / 6) }];
+}
+function segmentMiddle(routing: DesignConnection['routing'], nodes: readonly Point[], index: number): Point {
+	const a = nodes[index]; const b = nodes[index + 1];
+	if (routing !== 'curve') { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+	const [c, d] = splineHandles(nodes, index);
+	return { x: (a.x + 3 * c.x + 3 * d.x + b.x) / 8, y: (a.y + 3 * c.y + 3 * d.y + b.y) / 8 };
+}
+
+export const connectionBends = (connection: Pick<DesignConnection, 'points' | 'waypoint'>): readonly Point[] => connection.points?.length ? connection.points : connection.waypoint ? [connection.waypoint] : [];
+/** One bend is a `waypoint`, more are `points`; writing both keys keeps them from disagreeing. */
+export const bendPatch = (bends: readonly Point[]): Pick<DesignConnection, 'points' | 'waypoint'> => bends.length > 1 ? { points: bends.map(point => ({ x: Math.round(point.x * 10) / 10, y: Math.round(point.y * 10) / 10 })), waypoint: undefined } : { points: undefined, waypoint: bends[0] && { ...bends[0] } };
+
+/** Where the bend handles of a selected line sit: on each bend, and (straight and curved lines) between them to add another. */
+export function bendHandles(connection: DesignConnection, source: Point, target: Point, middle: Point): { at: Point; index: number; add: boolean }[] {
+	const bends = connectionBends(connection);
+	if (!bends.length) { return [{ at: middle, index: 0, add: true }]; }
+	const existing = bends.map((at, index) => ({ at, index, add: false }));
+	if (connection.routing !== 'straight' && connection.routing !== 'curve') { return existing; }
+	const nodes = [source, ...bends, target];
+	if (connection.routing === 'curve' && bends.length === 1) {
+		// A single bend is one quadratic through the bend at its middle: these are its quarter points.
+		const c = { x: 2 * bends[0].x - (source.x + target.x) / 2, y: 2 * bends[0].y - (source.y + target.y) / 2 };
+		const at = (t: number) => ({ x: (1 - t) ** 2 * source.x + 2 * t * (1 - t) * c.x + t * t * target.x, y: (1 - t) ** 2 * source.y + 2 * t * (1 - t) * c.y + t * t * target.y });
+		return [...existing, { at: at(0.25), index: 0, add: true }, { at: at(0.75), index: 1, add: true }];
+	}
+	return [...existing, ...nodes.slice(1).map((_, index) => ({ at: segmentMiddle(connection.routing, nodes, index), index, add: true }))];
+}
+
 /** One geometry implementation for screen and presentation export. */
 export function connectionPath(connection: DesignConnection, sourceX: number, sourceY: number, targetX: number, targetY: number, sides?: { readonly source: Position; readonly target: Position }): [string, number, number, number, number] {
 	const sourcePosition = sides?.source ?? (connection.source.kind === 'element' ? portPosition(connection.source.port ?? 'output') : sourceX <= targetX ? Position.Right : Position.Left);
 	const targetPosition = sides?.target ?? (connection.target.kind === 'element' ? portPosition(connection.target.port ?? 'input') : sourceX <= targetX ? Position.Left : Position.Right);
-	const wp = connection.waypoint;
+	const bends = connection.points ?? [];
+	if (bends.length > 1) {
+		const nodes = [{ x: sourceX, y: sourceY }, ...bends, { x: targetX, y: targetY }];
+		const middle = segmentMiddle(connection.routing, nodes, Math.floor((nodes.length - 1) / 2));
+		if (connection.routing === 'straight') { return ['M' + nodes.map(node => `${node.x},${node.y}`).join(' L'), middle.x, middle.y, 0, 0]; }
+		if (connection.routing === 'curve') {
+			return [`M${sourceX},${sourceY}` + nodes.slice(1).map((node, index) => { const [a, b] = splineHandles(nodes, index); return ` C${a.x},${a.y} ${b.x},${b.y} ${node.x},${node.y}`; }).join(''), middle.x, middle.y, 0, 0];
+		}
+		const raw = nodes.flatMap((node, index) => index === nodes.length - 1 ? [node] : [node, index % 2 ? { x: node.x, y: nodes[index + 1].y } : { x: nodes[index + 1].x, y: node.y }]);
+		return [roundedOrthogonalPath(raw, 5), middle.x, middle.y, 0, 0];
+	}
+	const wp = connection.waypoint ?? bends[0];
 	if (wp && Number.isFinite(wp.x) && Number.isFinite(wp.y)) {
 		const wx = wp.x;
 		const wy = wp.y;

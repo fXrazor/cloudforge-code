@@ -230,6 +230,9 @@ test('Studio input requests reject paths, unreviewed writes and secret bytes fro
 	assert.equal(parseWebviewMessage({ ...request, action: 'set', value: 'north' }), undefined);
 	assert.equal(parseWebviewMessage({ ...request, action: 'store', value: 'forbidden' }), undefined);
 	assert.ok(parseWebviewMessage({ ...request, action: 'set', value: false, revision: 'missing' }));
+	const many = { ...request, file: 'prod.tfvars', action: 'setMany', revision: 'missing', values: { region: 'north', replicas: 3 } };
+	assert.deepEqual(parseWebviewMessage(many), many);
+	for (const wrong of [{ values: {} }, { values: { '../x': 1 } }, { values: { region: null } }, { values: ['north'] }, { revision: undefined }, { file: 'main.tf' }]) { assert.equal(parseWebviewMessage({ ...many, ...wrong }), undefined); }
 });
 
 test('only bounded provider region names survive the architecture view state boundary', () => {

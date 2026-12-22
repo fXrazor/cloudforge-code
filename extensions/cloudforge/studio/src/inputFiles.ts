@@ -17,6 +17,8 @@ export interface InputReply {
 	revision?: string;
 	assigned?: boolean;
 	value?: VariableValue;
+	/** `setMany`: the inputs that were written. */
+	saved?: string[];
 }
 
 type Request = Omit<Extract<HostOutboundMessage, { type: 'studioInput' }>, 'type' | 'requestId' | 'sourceRevision'>;

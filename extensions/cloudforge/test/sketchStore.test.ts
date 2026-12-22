@@ -117,3 +117,14 @@ test('names', () => {
 	assert.equal(cleanSketchName('a'.repeat(200))?.length, 80);
 	assert.equal(cleanSketchName(42), undefined);
 });
+
+test('components are kept in a folder of their own, apart from sketches', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'cf-components-'));
+	const components = new SketchStore(root, Date.now, 'components');
+	const saved = await components.save(undefined, { name: 'Shop', resources: [{ id: 'vm' }], items: [], connections: [] }, 'Web VM');
+	assert.ok(saved.ok);
+	assert.deepEqual((await components.list()).map(item => item.name), ['Web VM']);
+	assert.deepEqual(await new SketchStore(root).list(), []);
+	await components.delete(saved.sketch.id);
+	assert.deepEqual(await components.list(), []);
+});

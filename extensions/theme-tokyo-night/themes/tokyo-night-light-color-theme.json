@@ -32,10 +32,10 @@
     "semanticClass": "tokyo-night-light",
     "colors": {
         "foreground": "#363c4d",
-        "descriptionForeground": "#707280",
+        "descriptionForeground": "#565a6e",
         "disabledForeground": "#707280",
         "focusBorder": "#6d4aff80",
-        "errorForeground": "#5a607d",
+        "errorForeground": "#a4243b",
         "widget.shadow": "#ffffff00",
         "scrollbar.shadow": "#00000033",
         "badge.background": "#979db833",
@@ -65,10 +65,10 @@
 
         "button.background": "#5937d5",
         "button.hoverBackground": "#4a2bbd",
-        "button.secondaryBackground": "#f4f5f8",
-        "button.secondaryForeground": "#343b58",
-        "button.secondaryHoverBackground": "#dfe3ee",
-        "button.secondaryBorder": "#b4b8c8",
+        "button.secondaryBackground": "#e6dfff",
+        "button.secondaryForeground": "#4a2bbd",
+        "button.secondaryHoverBackground": "#d8cdff",
+        "button.secondaryBorder": "#b9a8f5",
         "button.foreground": "#ffffff",
         "progressBar.background": "#6d4aff",
 
@@ -212,7 +212,8 @@
 
         "editorRuler.foreground": "#c1c2c7",
         "editorError.foreground": "#bd4040",
-        "editorWarning.foreground": "#8f5e15",
+        "editorWarning.foreground": "#7a4c08",
+        "testing.iconPassed": "#22633a",
         "editorInfo.foreground": "#0da0ba",
         "editorHint.foreground": "#0da0ba",
 

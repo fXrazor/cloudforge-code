@@ -132,9 +132,9 @@ export class SketchStore {
 	/** One write at a time, so a slow write never lands after a newer one. */
 	private queue: Promise<unknown> = Promise.resolve();
 
-	constructor(globalStoragePath: string, now: () => number = Date.now) {
+	constructor(globalStoragePath: string, now: () => number = Date.now, folder: 'sketches' | 'components' = 'sketches') {
 		this.now = now;
-		this.folder = join(globalStoragePath, 'sketches');
+		this.folder = join(globalStoragePath, folder);
 	}
 
 	private file(id: string): string {

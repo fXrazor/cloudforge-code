@@ -127,6 +127,49 @@ export function registryPageUrl(address: string, version?: string): string | und
 	return undefined;
 }
 
+export interface ProviderDocLink { readonly label: string; readonly url: string }
+
+/** The provider's reference documentation at its registry, for one version or the latest. */
+export function providerDocsUrl(address: string, version?: string): string | undefined {
+	const page = registryPageUrl(address, version);
+	if (!page) {
+		return undefined;
+	}
+	// The Terraform Registry keeps documentation on its own page. At OpenTofu the provider page is the documentation.
+	return page.startsWith('https://registry.terraform.io/') ? page + '/docs' : version ? page : page + '/latest';
+}
+
+/** Guides by the vendor itself, next to the reference at the registry. */
+const VENDOR_DOCS: Readonly<Record<string, ProviderDocLink>> = {
+	'hashicorp/azurerm': { label: 'Terraform on Azure', url: 'https://learn.microsoft.com/azure/developer/terraform/overview' },
+	'azure/azapi': { label: 'AzAPI guide', url: 'https://learn.microsoft.com/en-us/azure/developer/terraform/overview-azapi-provider' },
+	'hashicorp/azuread': { label: 'Microsoft Entra docs', url: 'https://learn.microsoft.com/en-us/entra/' },
+	'hashicorp/aws': { label: 'AWS best practices', url: 'https://docs.aws.amazon.com/prescriptive-guidance/latest/terraform-aws-provider-best-practices/structure.html' },
+	'hashicorp/google': { label: 'Terraform on Google Cloud', url: 'https://docs.cloud.google.com/docs/terraform/terraform-overview' },
+	'hashicorp/google-beta': { label: 'Terraform on Google Cloud', url: 'https://docs.cloud.google.com/docs/terraform/terraform-overview' },
+	'hashicorp/kubernetes': { label: 'Kubernetes docs', url: 'https://kubernetes.io/docs/home/' },
+	'hashicorp/helm': { label: 'Helm docs', url: 'https://helm.sh/docs/' },
+	'integrations/github': { label: 'GitHub docs', url: 'https://docs.github.com/en' },
+	'cloudflare/cloudflare': { label: 'Cloudflare Terraform docs', url: 'https://developers.cloudflare.com/terraform/' },
+	'datadog/datadog': { label: 'Datadog Terraform docs', url: 'https://docs.datadoghq.com/integrations/terraform/' },
+};
+
+/** Documentation to open for a provider: its reference first, then the vendor's own guide where there is one. */
+export function providerDocLinks(address: string, version?: string): readonly ProviderDocLink[] {
+	const reference = providerDocsUrl(address, version);
+	const vendor = VENDOR_DOCS[shortProviderName(address).toLowerCase()];
+	return [...(reference ? [{ label: 'Documentation', url: reference }] : []), ...(vendor ? [vendor] : [])];
+}
+
+/** Files in `resources/providers/logos`. Providers without one get a drawn symbol or their first letter. */
+const PROVIDER_LOGOS: Readonly<Record<string, string>> = {
+	'hashicorp/azurerm': 'azure', 'azure/azapi': 'azure', 'hashicorp/azuread': 'entra', 'hashicorp/aws': 'aws', 'hashicorp/awscc': 'aws', 'hashicorp/google': 'google', 'hashicorp/google-beta': 'google',
+	'hashicorp/kubernetes': 'kubernetes', 'hashicorp/helm': 'helm', 'integrations/github': 'github', 'cloudflare/cloudflare': 'cloudflare', 'datadog/datadog': 'datadog',
+};
+export function providerLogo(address: string): string | undefined {
+	return PROVIDER_LOGOS[shortProviderName(address).toLowerCase()];
+}
+
 /** Numeric-aware descending semver-ish sort; prerelease tails sort after their release. */
 export function compareVersionsDesc(a: string, b: string): number {
 	const parse = (value: string) => {
@@ -312,6 +355,8 @@ export interface BrowseProvider {
 	readonly description: string;
 	readonly purpose?: string;
 	readonly studioSupportNote?: string;
+	readonly logo?: string;
+	readonly docs?: readonly ProviderDocLink[];
 }
 
 export interface BrowseGroup {
@@ -480,6 +525,8 @@ export function browseGroupsForRegistry(host: KnownRegistryHost): readonly Brows
 			description: provider.shortName,
 			purpose: provider.purpose,
 			...(provider.studioSupportNote ? { studioSupportNote: provider.studioSupportNote } : {}),
+			...(providerLogo(provider.shortName) ? { logo: providerLogo(provider.shortName) } : {}),
+			docs: providerDocLinks(`${host}/${provider.shortName}`),
 		})),
 	}));
 }

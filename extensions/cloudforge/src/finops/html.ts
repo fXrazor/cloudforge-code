@@ -121,8 +121,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .mono { font-family: var(--vscode-editor-font-family); font-size: 12px; }
 .primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 1px solid transparent; border-radius: 2px; padding: 4px 12px; cursor: pointer; }
 .primary:hover { background: var(--vscode-button-hoverBackground); }
-.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid transparent; border-radius: 2px; padding: 4px 12px; cursor: pointer; }
-.secondary:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-secondaryBackground)); }
+.secondary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 1px solid transparent; border-radius: 2px; padding: 4px 12px; cursor: pointer; }
+.secondary:hover { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)); }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .pill { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 16px; border: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); white-space: nowrap; }
 .pill.unpriced { color: var(--vscode-editorWarning-foreground, #d29922); border-color: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 50%, transparent); }

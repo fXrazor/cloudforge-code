@@ -225,6 +225,7 @@ export function remapArchitectureIds(architecture: Architecture, idRemap: Readon
 		connections,
 		...(groups ? { groups } : {}),
 		...(layerOrder ? { layerOrder } : {}),
+		...(architecture.views ? { views: architecture.views.map(view => ({ ...view, shown: [...new Set(view.shown.map(mapId))] })) } : {}),
 	};
 }
 
@@ -329,6 +330,8 @@ export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incom
 	} else {
 		delete merged.layerOrder;
 	}
+	const views = mergeValue(alignedSnapshot.views, alignedBase.views, incoming.views);
+	if (views) { merged.views = views; } else { delete merged.views; }
 	return merged;
 }
 

@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { EnvironmentTable } from './EnvironmentTable.tsx';
 import { validationFailure, validationRuleIssue } from './variableValidation.ts';
 import { VariableImport } from './VariableImport.tsx';
 import { InputContext, InputEditor } from './StudioInputs.tsx';
@@ -9,6 +10,7 @@ import { useContext, useEffect, useId, useRef, useState, type Dispatch } from 'r
 import { ArrowLeft, Plus, Search, LockKeyhole, Download, Copy, MapPin, Variable } from 'lucide-react';
 import type { Action, Architecture } from './model.ts';
 import { isSensitiveProperty, variableDeclarations, variableError, variableUses, type VariableDefinition, type VariableValue } from './variables.ts';
+import { repointVariable, similarVariable } from './referenceRepairs.ts';
 import { VariableConfigurator } from './VariableConfigurator.tsx';
 import { parseVariableInput } from './variableInputs.ts';
 import { providerRegions } from './fixture.ts';
@@ -71,7 +73,8 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 	</form>;
 }
 
-export function VariablePanel({ onNavigate, architecture, dispatch, code, azureRegions, selectedIds = [], provenance, onOpenTerraform }: {
+export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, dispatch, code, azureRegions, selectedIds = [], provenance, onOpenTerraform }: {
+	planFile?: string; onPlanFile?: (file: string | undefined) => void;
 	architecture: Architecture; dispatch: Dispatch<Action>; code: boolean; azureRegions?: HostCloudRegionsPayload; selectedIds?: readonly string[]; provenance?: VariableProvenanceSummary;
 	onNavigate?: (id: string) => void;
 	onOpenTerraform?: (fileName: string) => void;
@@ -103,6 +106,12 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 	const [error, setError] = useState('');
 	const filtered = variables.filter(variable => (variable.name + ' ' + variable.description).toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'sensitive' && variable.sensitive || filter === 'required' && variable.defaultValue === undefined && !inputs?.inventory.stored?.includes(variable.name) && !inputs?.inventory.projectBindings?.includes(variable.name) && !inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name)) || filter === 'referenced' && uses.has(variable.name))).sort((a,b) => { const order = sort.startsWith('name') ? a.name.localeCompare(b.name) : (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''); return (sort.endsWith('desc') ? -order : order) || a.name.localeCompare(b.name); });
 	const missing = [...uses.keys()].filter(name => !variables.some(variable => variable.name === name));
+	/** A renamed or retyped variable leaves its old name behind; offer the declared one it most likely means. */
+	const repointed = (name: string) => {
+		const to = similarVariable(name, variables.map(variable => variable.name));
+		const resources = to ? architecture.resources.flatMap(resource => { const next = repointVariable(resource, name, to); return next === resource ? [] : [next]; }) : [];
+		return to && resources.length ? { to, resources } : undefined;
+	};
 	const hasValue = (variable: VariableDefinition) => variable.defaultValue !== undefined || !!inputs?.inventory.stored?.includes(variable.name) || !!inputs?.inventory.projectBindings?.includes(variable.name) || !!inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name));
 	// Inputs a deploy would stop and ask for: required, used, and set nowhere Terraform loads by itself.
 	const needsValue = inputs?.inventory.files ? variables.filter(variable => !hasValue(variable) && uses.has(variable.name)) : [];
@@ -155,6 +164,7 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 				{variables.length>0&&<label className="lab-search"><Search size={14} /><input aria-label="Search variables" placeholder="Search variables" value={query} onChange={event => setQuery(event.target.value)} /></label>}
   {variables.length>0&&<div className="variable-list-options"><select aria-label="Sort variables" value={sort} onChange={event => setSort(event.target.value)}><option value="name-asc">Name asc</option><option value="name-desc">Name desc</option><option value="updated-asc">Last updated asc</option><option value="updated-desc">Last updated desc</option></select><select aria-label="Filter variables" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All variables</option><option value="sensitive">Sensitive</option><option value="required">Required inputs</option><option value="referenced">Referenced</option></select></div>}
 		<button type="button" className="quiet-button" data-region-input onClick={() => { returnFocus.current = 'azure-region'; setAddingRegion(true); }}><MapPin size={14} aria-hidden="true" />Add Azure region</button>
+		<EnvironmentTable variables={variables} planFile={planFile} onPlanFile={onPlanFile}/>
 		{provenance && (
 			<details className="variable-provenance-guide">
 				<summary>
@@ -201,8 +211,8 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 			<ul>{needsValue.map(variable => <li key={variable.id}><code title={'var.' + variable.name}>{variable.name}</code><button onClick={() => edit(variable)}>Set value</button></li>)}</ul>
 		</div>}
 		{missing.length > 0 && <div className="variable-discovery" role="group" aria-label="Undeclared inputs">
-			<p><strong>{[...new Set(missing)].length} input{[...new Set(missing)].length === 1 ? '' : 's'} used but not declared.</strong> Declare each one to choose its type.</p>
-			<ul>{[...new Set(missing)].map(name => <li key={name}><code title={'var.' + name}>{name}</code><button onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button></li>)}</ul>
+			<p><strong>{[...new Set(missing)].length} input{[...new Set(missing)].length === 1 ? '' : 's'} used but not declared.</strong> Declare each one to choose its type, or use a variable you already have.</p>
+			<ul>{[...new Set(missing)].map(name => { const fix = repointed(name); return <li key={name}><code title={'var.' + name}>{name}</code><button onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button>{fix && <button title={'Change var.' + name + ' to var.' + fix.to} onClick={() => dispatch({ type: 'applyResourceCode', resources: fix.resources })}>Use {fix.to}</button>}</li>; })}</ul>
 		</div>}
 		<div className="variable-list">
 		{filtered.map(variable => {

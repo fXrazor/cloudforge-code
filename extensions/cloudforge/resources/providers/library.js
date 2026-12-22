@@ -51,6 +51,29 @@
 	const findLocal = address => state.inventory?.installed.find(provider => provider.address === address);
 	const findProviderMeta = address => allCurated().find(provider => provider.address === address);
 	const pickLabel = address => findProviderMeta(address)?.label || address.split('/').slice(1).join('/');
+	/** Files beside the page's own mark, which the host already gave as a web address. */
+	const asset = name => markUri ? markUri.replace(/[^/]+$/, name) : '';
+	// Utility providers have no logo of their own, so they get a symbol for what they do.
+	const symbols = {
+		random: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01"/>',
+		null: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+		local: '<path d="M4 5h5l2 3h9v11H4z"/>',
+		tls: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+		time: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+		http: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+		archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>',
+	};
+	const glyph = path => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';
+	function logo(address, name, small = false) {
+		const size = small ? ' small' : '';
+		if (name && markUri) { return '<span class="provider-logo' + size + '"><img src="' + esc(asset('logos/' + name + '.svg')) + '" alt=""></span>'; }
+		const [namespace, type] = String(address ?? '').split('/').slice(-2);
+		const symbol = namespace === 'hashicorp' && Object.hasOwn(symbols, type) ? glyph(symbols[type]) : esc((type || namespace || '?').charAt(0).toUpperCase());
+		return '<span class="provider-logo is-drawn' + size + '" aria-hidden="true">' + symbol + '</span>';
+	}
+	const registryMark = host => markUri && (host === TERRAFORM_HOST || host === OPENTOFU_HOST) ? '<img class="registry-mark" src="' + esc(asset(host === OPENTOFU_HOST ? 'opentofu.svg' : 'terraform.svg')) + '" alt="">' : '';
+	const docLinks = (docs, name) => !docs?.length ? '' : '<div class="provider-docs">' + docs.map(doc => '<a class="provider-doc" href="' + esc(doc.url) + '" title="' + esc(doc.url) + '"' +
+		(name ? ' aria-label="' + esc(doc.label + ', ' + name) + '"' : '') + '>' + esc(doc.label) + glyph('<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>') + '</a>').join('') + '</div>';
 	const badge = (label, kind = '') => '<span class="pill provider-badge ' + kind + '">' + esc(label) + '</span>';
 
 	function action(type, label, address, version, primary = false, registry = '') {
@@ -59,6 +82,8 @@
 			(version ? ' data-version="' + esc(version) + '"' : '') +
 			(registry ? ' data-registry="' + esc(registry) + '"' : '') + '>' + esc(label) + '</button>';
 	}
+
+	const hostBadge = (label, host) => '<span class="pill provider-badge host">' + registryMark(host) + esc(label) + '</span>';
 
 	function localStatus(row) {
 		if (!row) { return badge('Available'); }
@@ -104,7 +129,10 @@
 		if (!state.taxonomy.length) { return ''; }
 		return '<details class="provider-taxonomy"' + (state.taxonomyOpen ? ' open' : '') + '><summary>How providers, schemas, modules, and templates differ</summary><dl class="provider-taxonomy-list">' +
 			state.taxonomy.map(item => '<div><dt>' + esc(item.label) + '</dt><dd>' + esc(item.summary) + ' <span class="note">' + esc(item.boundary) + '</span></dd></div>').join('') +
-			'</dl></details>';
+			'</dl>' + docLinks([
+				{ label: 'Terraform: providers', url: 'https://developer.hashicorp.com/terraform/language/providers' },
+				{ label: 'OpenTofu: provider requirements', url: 'https://opentofu.org/docs/language/providers/requirements/' },
+			]) + '</details>';
 	}
 
 	function downloaded(query) {
@@ -120,10 +148,10 @@
 				'<div class="provider-actions"><button type="button" class="btn secondary" data-tab="terraform">Terraform Registry</button>' +
 				'<button type="button" class="btn secondary" data-tab="opentofu">OpenTofu Registry</button></div></section>';
 		}
-		return providers.map(provider => '<section class="panel provider-panel"><header class="provider-panel-head"><div><h2>' + esc(pickLabel(provider.address)) +
-			'</h2><div class="provider-meta-line"><span class="mono note">' + esc(provider.address) + '</span> ' + badge(provider.registryLabel || registryLabel(provider.address), 'host') + '</div>' +
+		return providers.map(provider => '<section class="panel provider-panel"><header class="provider-panel-head">' + logo(provider.address, provider.logo) + '<div><h2>' + esc(pickLabel(provider.address)) +
+			'</h2><div class="provider-meta-line"><span class="mono note">' + esc(provider.address) + '</span> ' + hostBadge(provider.registryLabel || registryLabel(provider.address), hostOf(provider.address)) + '</div>' +
 			(provider.purpose ? '<p class="note provider-purpose">' + esc(provider.purpose) + '</p>' : '') +
-			(provider.studioSupportNote ? '<p class="note provider-boundary">' + esc(provider.studioSupportNote) + '</p>' : '') +
+			(provider.studioSupportNote ? '<p class="note provider-boundary">' + esc(provider.studioSupportNote) + '</p>' : '') + docLinks(provider.docs, pickLabel(provider.address)) +
 			'</div><span class="note">' + count(provider.versions.length, 'version') +
 			'</span><button type="button" class="btn secondary" data-provider="' + esc(provider.address) + '">Browse versions</button></header>' +
 			versionTable(provider.address, provider.versions.map(row => row.version), false) + '</section>').join('');
@@ -145,9 +173,9 @@
 						: row.next === 'download' && row.version ? action('download', 'Download…', row.address, row.version, true)
 							: row.next === 'lock' ? action('chooseVersion', 'Download a version…', row.address)
 								: '');
-				return '<tr><td data-label="Provider"><strong>' + esc(row.display) + '</strong>' +
-					(row.registryLabel ? '<div class="provider-meta-line">' + badge(row.registryLabel, 'host') + '</div>' : '') +
-					(row.studioSupportNote ? '<div class="note provider-boundary">' + esc(row.studioSupportNote) + '</div>' : '') +
+				return '<tr><td data-label="Provider"><div class="provider-named">' + logo(row.address, row.logo, true) + '<div><strong>' + esc(row.display) + '</strong>' +
+					(row.registryLabel ? '<div class="provider-meta-line">' + hostBadge(row.registryLabel, hostOf(row.address)) + '</div>' : '') +
+					(row.studioSupportNote ? '<div class="note provider-boundary">' + esc(row.studioSupportNote) + '</div>' : '') + docLinks(row.docs, row.display) + '</div></div>' +
 					'</td><td data-label="Locked version" class="mono">' + esc(row.version || '—') +
 					'</td><td data-label="Constraint" class="mono">' + esc(row.constraint || '—') +
 					'</td><td data-label="Local status">' + badge(row.label, row.status === 'ready' ? 'ready' : 'pending') +
@@ -169,7 +197,7 @@
 			const providers = group.providers.filter(provider => matches(query, provider.label, provider.address, provider.purpose));
 			return providers.length ? '<section class="provider-group"><h2>' + esc(group.label) + '</h2>' +
 				providers.map(provider => '<button type="button" class="provider-choice" aria-pressed="' + (address === provider.address) + '" data-provider="' + esc(provider.address) +
-					'"><strong>' + esc(provider.label) + '</strong><span class="mono">' + esc(provider.description) + '</span></button>').join('') + '</section>' : '';
+					'">' + logo(provider.address, provider.logo, true) + '<span><strong>' + esc(provider.label) + '</strong><span class="mono">' + esc(provider.description) + '</span></span></button>').join('') + '</section>' : '';
 		}).join('');
 		const versionQuery = state.versionQuery.trim().toLowerCase();
 		const listed = item?.result?.versions?.filter(version => version.toLowerCase().includes(versionQuery)) || [];
@@ -182,9 +210,9 @@
 			? '<p class="note">Project constraint: <code class="mono">' + esc(item.result.constraint) + '</code>. Latest listed is not necessarily compatible or recommended.</p>'
 			: address ? '<p class="note">Latest listed is the newest registry release, not a project compatibility recommendation.</p>' : '';
 		const details = address
-			? '<header class="provider-panel-head"><div><h2>' + esc(label) + '</h2><div class="provider-meta-line"><span class="mono note">' + esc(address) + '</span> ' + badge(registryLabel(address), 'host') + '</div>' +
+			? '<header class="provider-panel-head">' + logo(address, meta?.logo) + '<div><h2>' + esc(label) + '</h2><div class="provider-meta-line"><span class="mono note">' + esc(address) + '</span> ' + hostBadge(registryLabel(address), hostOf(address)) + '</div>' +
 				(meta?.purpose ? '<p class="note provider-purpose">' + esc(meta.purpose) + '</p>' : '<p class="note provider-purpose">Custom provider address (not in CloudForge\'s curated list).</p>') +
-				(meta?.studioSupportNote ? '<p class="note provider-boundary">' + esc(meta.studioSupportNote) + '</p>' : '') +
+				(meta?.studioSupportNote ? '<p class="note provider-boundary">' + esc(meta.studioSupportNote) + '</p>' : '') + docLinks(meta?.docs ?? item?.result?.docs, label) +
 				'</div><button type="button" class="btn secondary" data-reload' + (item?.loading ? ' disabled' : '') + '>Refresh versions</button>' +
 				action('chooseVersion', 'Download a version…', address) + '</header>' +
 				(item?.result?.stale ? '<p class="note" role="status">Offline. Showing the last registry list fetched.</p>' : '') +
@@ -193,7 +221,7 @@
 				'" placeholder="For example, 6.0"></label>' + rows
 			: '<h2>' + esc(registryLabel(host)) + '</h2><p class="note">Host: <code class="mono">' + esc(host) + '</code>. Curated starter list below; use Browse another provider for any full address.</p>' + rows;
 		return '<div class="provider-browse"><aside class="panel provider-index">' +
-			'<p class="note provider-source-heading">' + badge(registryLabel(host), 'host') + ' <span class="mono">' + esc(host) + '</span></p>' +
+			'<p class="note provider-source-heading">' + hostBadge(registryLabel(host), host) + ' <span class="mono">' + esc(host) + '</span></p>' +
 			(choices || '<p class="note">No matching providers in ' + esc(registryLabel(host)) + '.</p>') +
 			action('browseOther', 'Browse another provider…', '', '', false, host) +
 			'</aside><section class="panel provider-panel">' + details + '</section></div>';
@@ -213,7 +241,7 @@
 			action('importSchema', 'Import schema…') + '<button type="button" class="btn secondary" data-action="refresh"' + (state.refreshing ? ' disabled' : '') + '>Refresh local inventory</button></div></header>' +
 			taxonomyGuide() +
 			'<nav class="provider-tabs" aria-label="Provider library views">' + tabs.map(([key, label]) =>
-				'<button type="button" class="btn secondary" data-tab="' + key + '" aria-pressed="' + (key === state.tab) + '">' + esc(label) + '</button>').join('') + '</nav>' +
+				'<button type="button" data-tab="' + key + '" aria-pressed="' + (key === state.tab) + '">' + (isRegistryTab(key) ? registryMark(hostForTab(key)) : '') + esc(label) + '</button>').join('') + '</nav>' +
 			'<label class="provider-search"><span>Search ' + (isRegistryTab(state.tab) ? registryLabel(hostForTab(state.tab)) : 'providers and versions') + '</span><input class="input" id="provider-search" type="search" value="' + esc(state.query) +
 			'" placeholder="Provider name, purpose, or version"></label>' + content + '</div>';
 		if (focus) {

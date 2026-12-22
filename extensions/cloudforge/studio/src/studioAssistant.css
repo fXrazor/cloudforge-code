@@ -16,7 +16,7 @@
 .studio-assistant button,.studio-assistant select { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:5px 8px; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:8px; cursor:pointer; font:inherit; }
 .studio-assistant select { width:32%; min-width:55px; }
 .studio-assistant button:hover,.studio-assistant summary:hover { background:var(--hover); }
-.studio-assistant button.primary { color:var(--on-accent,#fff); background:var(--accent); }
+.studio-assistant button.primary { color:var(--on-accent,#fff); background: var(--accent-solid); }
 .studio-assistant button:disabled { opacity:.55; cursor:default; }
 .studio-assistant :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .sa-thread { max-height:40vh; overflow:auto; padding:6px 4px; overflow-wrap:anywhere; }

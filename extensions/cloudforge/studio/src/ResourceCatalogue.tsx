@@ -18,16 +18,18 @@ import type { LiveSchemaMap } from './liveSchema.ts';
 import { catalogueReady, loadCatalogue, groupServices, technologySections, downloadedCatalogue, paletteEntries, paletteSchemaChoices, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
-import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, MapPin, Images } from 'lucide-react';
+import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, Component as ComponentIcon, MapPin, Images } from 'lucide-react';
 
 const providers: readonly Provider[] = ['azure', 'aws', 'gcp'];
 const providerNames = { azure: 'Microsoft Azure', aws: 'Amazon Web Services', gcp: 'Google Cloud' };
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
-export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions, onPaletteVersion, onUpgradeProvider, onOpenProviderLibrary }: {
+export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, componentPanel, onComponentsOpen, onReady, onPatterns, onLanes, onDrawing, shapesOpen, onShapesOpen, onShapesBack, onShapesClose, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions, onPaletteVersion, onUpgradeProvider, onOpenProviderLibrary }: {
  onAddPolicy?: (template: PolicyTemplate) => void;
- shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void;
+ /** The components panel, when it is open in place of the resources. */
+ componentPanel?: ReactNode; onComponentsOpen: () => void;
+ onReady: (id: string) => void; onPatterns: () => void; onLanes: (direction: 'rows' | 'columns') => void; onDrawing: (text: string) => string | undefined | Promise<string | undefined>; shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void; onShapesClose: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
  search: string; onSearch: (value: string) => void; onImportModule: (provider: Provider) => void; visible: boolean; onClose: () => void;
  onDesignAdd: (kind: BoardItem['kind'],caption?:string, shape?:ShapeId, icon?: string) => void; resizeHandle: ReactNode;
@@ -157,8 +159,9 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   </button></div>;
  }
  const moduleCount = architecture.resources.filter(resource => resource.kind === 'module').length;
+ if (componentPanel) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}{componentPanel}</aside>; }
  if (iconsOpen && !shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<IconLibrary onBack={() => { setIconsOpen(false); requestAnimationFrame(() => iconsButton.current?.focus()); }} onAdd={icon => onDesignAdd('icon', icon.title, undefined, libraryIconPath(icon.slug))} /></aside>; }
- if (shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<ShapeLibrary onWorkflow={()=>onTemplate('workflow')} onBack={() => { onShapesBack(); requestAnimationFrame(() => shapesButton.current?.focus()); }} onAdd={(shape,label) => onDesignAdd('shape',label,shape)} /></aside>; }
+ if (shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<ShapeLibrary provider={provider} onReady={onReady} onPatterns={onPatterns} onResource={onAddCatalogue} onIcon={slug => onDesignAdd('icon', '', undefined, libraryIconPath(slug))} onProvider={next => { setCollection(''); setChoice(next); onSearch(''); onShapesBack(); }} onLanes={onLanes} onDrawing={onDrawing} onClose={onShapesClose} onIcons={() => { setIconsOpen(true); onShapesBack(); }} onWorkflow={()=>onTemplate('workflow')} onBack={() => { onShapesBack(); requestAnimationFrame(() => shapesButton.current?.focus()); }} onAdd={(shape,label) => onDesignAdd('shape',label,shape)} /></aside>; }
  return <Tabs.Root asChild value={tab} onValueChange={setTab}><aside id="resource-library" className="resource-sidebar" hidden={!visible}>
   {resizeHandle}
   <Tabs.List className="lab-tabs library-title" aria-label="Resource sidebar"><Tabs.Trigger value="resources">Resources</Tabs.Trigger>{onOpenTemplates && <button type="button" className="lib-templates-link" onClick={onOpenTemplates} title="Start from a graded, ready-to-deploy architecture in the Template Library">Templates<ExternalLink size={12} aria-hidden="true"/></button>}<span className="spacer"/><span className="lib-count" hidden={!!collection}>{entries.length.toLocaleString()} {entries.length === 1 ? 'type' : 'types'}</span><button aria-label="Close resource library" onClick={onClose}><PanelLeftClose size={15}/></button></Tabs.List>
@@ -195,6 +198,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
     <>
      {favourites.some(value=>value.startsWith(prefix)) && section('fav',<><Star size={14}/>Favourites</>,<div className="resource-grid">{entries.filter(entry=>favourites.includes(prefix+entry.type)).map(tile)}</div>)}
      {recent.some(value=>value.startsWith(prefix)) && section('recent',<><History size={14}/>Recently used</>,<div className="resource-grid">{recent.filter(value=>value.startsWith(prefix)).map(value=>entries.find(entry=>value === prefix+entry.type)).filter((entry):entry is CatalogueEntry=>!!entry).map(tile)}</div>)}
+     {section('components',<><ComponentIcon size={14}/>Components</>,<div className="lib-modules"><span className="faint">Your saved selections, with their settings</span><button onClick={onComponentsOpen}><ComponentIcon size={12}/>Open</button></div>)}
      {section('modules',<><Package size={14}/>Modules</>,<div className="lib-modules"><span className="faint">{moduleCount ? moduleCount+' module references in this architecture' : 'Registry, Git or local module references'}</span><button onClick={() => onImportModule(provider)}><Package size={12}/>Import</button></div>)}
      {section('design',<><Shapes size={14}/>Design</>,<div className="resource-grid">{([{kind:'frame',name:'Group box',Icon:Square},{kind:'text',name:'Text',Icon:Type},{kind:'shape',name:'Shapes',Icon:Shapes},{kind:'icon',name:'Icons & logos',Icon:Images},{kind:'note',name:'Sticky note',Icon:StickyNote}] as const).map(({kind,name,Icon})=><div className="resource-tile" key={kind}><button className="tile-pick" ref={kind === 'shape' ? shapesButton : kind === 'icon' ? iconsButton : undefined} title={kind === 'icon' ? 'Brand logos, cloud and Kubernetes icons (theSVG library)' : undefined} onClick={()=>kind === 'shape' ? onShapesOpen() : kind === 'icon' ? setIconsOpen(true) : onDesignAdd(kind)}><Icon size={26}/><span className="t-name">{name}</span></button></div>)}</div>)}
      {section('containers',<><Square size={14}/>Containers</>,<div className="res-list">

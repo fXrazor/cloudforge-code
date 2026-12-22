@@ -90,9 +90,10 @@ export function hasPointEndpoint(connection: DesignConnection): boolean {
 	return connection.source.kind === 'point' || connection.target.kind === 'point';
 }
 
-/** React Flow's strict source/target handles do not represent bare points, arbitrary perimeter anchors, or reversed physical ports. */
+/** React Flow's strict source/target handles do not represent bare points, arbitrary perimeter anchors, chosen or scaled line ends, or reversed physical ports. */
 export function needsConnectionOverlay(connection: DesignConnection): boolean {
 	return hasPointEndpoint(connection)
+		|| (!connection.origin && (!!connection.startHead || !!connection.endHead || (connection.width ?? 1.5) > 2.5))
 		|| (connection.source.kind === 'element' && (connection.source.port === 'input' || !!connection.source.anchor))
 		|| (connection.target.kind === 'element' && (connection.target.port === 'output' || !!connection.target.anchor));
 }

@@ -797,8 +797,8 @@ body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); 
 .meta, .muted { color: var(--vscode-descriptionForeground); font-size: 11px; }
 .detail, .warn-text { color: var(--vscode-editorWarning-foreground, #d29922); font-size: 11px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
-button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
-button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: transparent; }
 button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 button:disabled { opacity: 0.5; cursor: default; }

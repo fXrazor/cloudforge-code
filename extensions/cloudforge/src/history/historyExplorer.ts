@@ -150,7 +150,7 @@ select, input { width: 100%; box-sizing: border-box; background: var(--vscode-in
 select:focus, input:focus, button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .primary { flex: 1; background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; padding: 4px 8px; cursor: pointer; font: inherit; }
 .primary:hover { background: var(--vscode-button-hoverBackground); }
-.secondary { flex: 1; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: none; padding: 4px 8px; cursor: pointer; font: inherit; }
+.secondary { flex: 1; background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; padding: 4px 8px; cursor: pointer; font: inherit; }
 details { border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
 summary { padding: 5px 12px; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; display: flex; }
 summary .count { margin-left: auto; font-weight: 400; color: var(--vscode-descriptionForeground); }
@@ -184,7 +184,7 @@ details input { margin: 2px 12px 4px; width: calc(100% - 24px); }
 .status { margin: 2px 12px 4px; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .status strong { color: var(--vscode-foreground); font-weight: 600; }
 .status.unsaved strong { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
-.mark.deleted, .mark.removed { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.mark.deleted, .mark.removed { color: var(--vscode-errorForeground); }
 .mark.renamed { color: var(--vscode-gitDecoration-renamedResourceForeground); }
 .note { color: var(--vscode-descriptionForeground); margin: 4px 12px; font-size: 12px; }
 .link { background: none; border: none; color: var(--vscode-textLink-foreground); cursor: pointer; padding: 2px 12px; font: inherit; display: block; }

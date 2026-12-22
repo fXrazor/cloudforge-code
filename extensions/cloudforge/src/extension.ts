@@ -7,7 +7,7 @@ import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload 
 import { randomBytes } from 'node:crypto';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
-import { issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND } from './canvas/issueLinks';
+import { draftIssueFile, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
 import {
 	CodeAction,
 	CodeActionKind,
@@ -84,6 +84,7 @@ import { explainResource } from './canvas/advisorRecipes';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { CanvasBackupStore } from './canvas/canvasBackup';
 import { registerRevisionTimeline, registerSessionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
+import { ComponentShelf } from './sketches/componentShelf';
 import { isSketchId, SketchStore } from './sketches/sketchStore';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
@@ -903,7 +904,7 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	/** The Problems code for a row about one resource: its address (and field), a link that opens the Studio form there. */
-	function issueCode(architectureId: string, node: GraphNode, fieldPath: string | undefined, fallback?: string): Diagnostic['code'] {
+	function issueCode(architectureId: string, node: IssueNode, fieldPath: string | undefined, fallback?: string): Diagnostic['code'] {
 		return {
 			value: fallback ? `${fallback} · ${issueCodeLabel(node, fieldPath)}` : issueCodeLabel(node, fieldPath),
 			target: Uri.parse(issueCommandLink({ architectureId, resourceId: node.id, fieldPath })),
@@ -1021,8 +1022,9 @@ export function activate(context: ExtensionContext): void {
 
 	/**
 	 * Publishes the canvas's own checks for one architecture: on the resource's file and line when the
-	 * resource has an existing source file. Draft findings remain in Studio and the architecture count.
+	 * resource has an existing source file. A resource that is not saved yet gets its row in the file it will go to.
 	 */
+	const draftIssueIds = new Map<string, ReadonlySet<string>>();
 	function syncCanvasChecks(workspaceId: string, architectureId: string, findings: readonly CanvasCheckFinding[]): void {
 		for (const uri of canvasCheckUrisByArchId.get(architectureId) ?? []) {
 			canvasProblems.delete(uri);
@@ -1041,18 +1043,25 @@ export function activate(context: ExtensionContext): void {
 		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
 		let errors = 0;
 		let warnings = 0;
+		const drafts = new Set<string>();
+		draftIssueIds.set(architectureId, drafts);
 		for (const finding of findings) {
 			const node = nodes.get(finding.resourceId);
 			if (finding.severity === 'error') { errors++; } else { warnings++; }
-			const rel = node?.sourceFile;
+			// A resource that is only on the canvas has no line of its own yet; its row says so and still opens its form.
+			const draft = node ? undefined : finding.draft;
+			if (draft) { drafts.add(finding.resourceId); }
+			const rel = draft ? draftIssueFile(draft.file, [...nodes.values()].map(item => item.sourceFile)) : node?.sourceFile;
 			if (!folder || !rel || !isValidTfFileName(rel)) { continue; }
 			const uri = Uri.joinPath(folder, rel);
 			const line = node?.sourceLine && node.sourceLine > 0 ? node.sourceLine - 1 : 0;
 			// The code names the resource and field; clicking it opens the Studio form on that field.
-			const diag = new Diagnostic(new Range(line, 0, line, 0), finding.message, finding.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
+			const diag = new Diagnostic(new Range(line, 0, line, 0), draft ? l10n.t('Not saved to Terraform yet: {0}', finding.message) : finding.message, finding.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
 			diag.source = 'CloudForge canvas';
 			if (node) {
 				diag.code = issueCode(architectureId, node, finding.path);
+			} else if (draft) {
+				diag.code = issueCode(architectureId, { id: finding.resourceId, resourceType: draft.type, name: draft.name }, finding.path);
 			}
 			const bucket = byUri.get(uri.toString()) ?? { uri, list: [] };
 			bucket.list.push(diag);
@@ -2813,6 +2822,13 @@ export function activate(context: ExtensionContext): void {
 	const canvasReadyForBadges: { current?: () => void } = {};
 	// Quick sketches live in global storage, one file each; the one open when the canvas closed reopens.
 	const sketchStore = new SketchStore(context.globalStorageUri.fsPath);
+	// Reusable components belong to the open project and are kept in its folder, a named canvas part per file.
+	const componentShelf = new ComponentShelf(context.globalStorageUri.fsPath, () => {
+		const controller = projectControllerRef.current;
+		const folder = controller?.projectFolder();
+		return controller?.current && folder ? { folder: folder.fsPath, name: controller.current.displayName } : undefined;
+	});
+	void componentShelf.purgeDeleted().catch(() => undefined);
 	void sketchStore.purgeDeleted().catch(() => undefined);
 	const OPEN_SKETCH_KEY = 'cloudforge.openSketchId';
 	const rememberOpenSketch = (sketchId: string | undefined) => context.globalState.update(OPEN_SKETCH_KEY, sketchId);
@@ -2824,6 +2840,7 @@ export function activate(context: ExtensionContext): void {
 			default: return l10n.t('CloudForge could not save this sketch on this computer.');
 		}
 	};
+	let canvasAsk: ((ask: import('./canvas/protocol').CanvasAsk) => Promise<import('./canvas/protocol').CanvasAnswer>) | undefined;
 	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		sketches: {
@@ -2871,6 +2888,24 @@ export function activate(context: ExtensionContext): void {
 			},
 			async close() {
 				await rememberOpenSketch(undefined);
+			},
+		},
+		components: {
+			list() { return componentShelf.list(); },
+			async save(name, architecture) {
+				const result = await componentShelf.save(name, architecture);
+				if (result.ok) { return { ok: true, id: result.sketch.id }; }
+				return {
+					ok: false, message: result.reason === 'full' ? l10n.t('This project has all the components it can hold. Delete one you no longer use.')
+						: result.reason === 'tooLarge' ? l10n.t('This selection is too large to keep as a component.')
+							: l10n.t('The component could not be saved.')
+				};
+			},
+			async rename(componentId, name) { await componentShelf.rename(componentId, name); },
+			async delete(componentId) { await componentShelf.delete(componentId); },
+			async moveIn() {
+				const { moved, failed } = await componentShelf.moveIn();
+				return failed ? l10n.t('Moved {0} components into this project. {1} could not be moved and stay where they were.', moved, failed) : l10n.t('Moved into this project.');
 			},
 		},
 		async onCreateProjectFromSetup(setup) {
@@ -3232,6 +3267,9 @@ export function activate(context: ExtensionContext): void {
 			if (action === 'store') {
 				value = await window.showInputBox({ title: l10n.t('Protect {0} for this architecture', name), password: true, prompt: l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.') });
 				if (!value) { return { error: l10n.t('No change made.') }; }
+			} else if (action === 'setMany') {
+				const count = Object.keys(request.values).length;
+				if (!await window.showWarningMessage(count === 1 ? l10n.t('Save 1 value to {0}?', file!) : l10n.t('Save {0} values to {1}?', count, file!), { modal: true, detail: Object.keys(request.values).join(', ') }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
 			} else if (action === 'forget' || action === 'set' || action === 'clear') {
 				const title = action === 'forget' ? l10n.t('Forget the protected value for {0}?', name) : l10n.t('Save the reviewed change to {0} in {1}?', name, file!);
 				if (!await window.showWarningMessage(title, { modal: true }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
@@ -3243,6 +3281,17 @@ export function activate(context: ExtensionContext): void {
 			const snapshot = captureActiveBuffers(current);
 			if (action !== 'inventory' && (!snapshot || snapshot.incomplete || snapshot.entries.some(entry => entry.dirty && (entry.kind === 'hcl' || entry.relativePath.toLowerCase() === file?.toLowerCase())))) {
 				return { error: l10n.t('Save or revert pending Terraform edits before changing this input.') };
+			}
+			if (action === 'setMany') {
+				// The service writes one input at a time and returns the new revision of the file for the next one.
+				const saved: string[] = []; let at = revision;
+				for (const [input, next] of Object.entries(request.values)) {
+					const written = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action: 'set', name: input, file, revision: at, value: next });
+					const reply = written.ok ? written.value as { revision?: unknown } | undefined : undefined;
+					if (typeof reply?.revision !== 'string') { return { saved, revision: at, error: !written.ok && written.error.code === 'STALE_SOURCE' ? l10n.t('{0} changed while saving. Open the table again to continue.', file!) : l10n.t('{0} could not be saved to {1}. Check its declaration and the file.', input, file!) }; }
+					at = reply.revision; saved.push(input);
+				}
+				return { saved, revision: at };
 			}
 			const result = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action, name, file, revision, value });
 			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };
@@ -3352,6 +3401,8 @@ export function activate(context: ExtensionContext): void {
 				? { 'CloudForge Project Bundle': ['zip'] }
 				: format === 'svg'
 				? { 'SVG Diagram': ['svg'] }
+				: format === 'pptx'
+				? { [l10n.t('PowerPoint Presentation')]: ['pptx'] }
 				: format === 'png'
 					? { 'PNG Image': ['png'] }
 					: format === 'bicep'
@@ -3548,6 +3599,10 @@ export function activate(context: ExtensionContext): void {
 		async onCanvasComment(action, id) {
 			await commands.executeCommand('cloudforge.aiStudio.canvasComment', action, id);
 		},
+		onCanvasAsk: ask => canvasAsk ? canvasAsk(ask) : Promise.resolve({ requestId: ask.requestId, problem: 'AI Studio is not available.' }),
+		async onCanvasModel() {
+			await commands.executeCommand('cloudforge.aiStudio.chooseCommentModel');
+		},
 	}, {
 		current: () => provider.getGraph(),
 		isCurrent: scope => {
@@ -3648,17 +3703,22 @@ export function activate(context: ExtensionContext): void {
 		canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
 	}));
 	// A Problems row's code link (and the quick fix below) open the Studio form on the issue's field.
-	context.subscriptions.push(commands.registerCommand(SHOW_ISSUE_COMMAND, (...args: unknown[]) => {
+	context.subscriptions.push(commands.registerCommand(SHOW_ISSUE_COMMAND, async (...args: unknown[]) => {
 		const target = parseIssueTarget(args);
-		const graph = provider.getGraph();
 		if (!target) {
 			return;
 		}
+		// A row of another architecture in this project opens that architecture first.
+		const controller = projectControllerRef.current;
+		if (provider.getGraph()?.architectureId !== target.architectureId && controller?.current?.architectures.some(item => item.architectureId === target.architectureId)) {
+			await controller.openArchitecture(target.architectureId, false);
+		}
+		const graph = provider.getGraph();
 		if (!graph || graph.architectureId !== target.architectureId) {
 			void window.showInformationMessage(l10n.t('Open this architecture in CloudForge to see the issue in the Studio form.'));
 			return;
 		}
-		if (!graph.nodes.some(node => node.id === target.resourceId)) {
+		if (!graph.nodes.some(node => node.id === target.resourceId) && !draftIssueIds.get(target.architectureId)?.has(target.resourceId)) {
 			void window.showInformationMessage(l10n.t('This resource is no longer in the architecture. Run the checks again.'));
 			return;
 		}
@@ -8681,6 +8741,7 @@ export function activate(context: ExtensionContext): void {
 	// Phase C: CloudForge AI Studio, the chat panel on CloudForge's own agent engine (Ctrl+Alt+I, chat icon).
 	context.subscriptions.push(activateAiStudio(context, {
 		bindStudio: handler => { studioRequest = handler; },
+		bindCanvasAsk: handler => { canvasAsk = handler; },
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,
 		getGraph: () => provider.getGraph(),
