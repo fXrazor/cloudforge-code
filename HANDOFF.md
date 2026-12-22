@@ -1,8 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Model refusals, compact container names and editor toolbar, 22 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Not merged, not installed.
+
+- AI connectors: on Dale's PC both CLIs refuse the request. Claude Code gets 401 from the gateway in its settings (http://127.0.0.1:31415, not running when checked), Codex is out of usage until 27 December. CloudForge now says which (`nativeFailure`).
+- A compact container's name sits under its icon, on the canvas and in exports.
+- The page editor has a formatting toolbar.
+- Container audit, built-in types: only the Azure resource group, virtual network and subnet, the AWS VPC and subnet, and the Google network, subnetwork and project hold other resources. No rule points at a parent that is not a container. The Google project has no children listed.
+- Checks: Studio type check, 794 Studio tests, the model connector tests; toolbar and name seen in the browser preview.
+
 ## Canvas view options, container sizing and line ends, 22 December 2026
 
-Claude, branch `claude/project-thread-dun4ng`. Studio only, under extensions/cloudforge/studio. Not merged, not installed.
+Claude, branch `claude/project-thread-dun4ng`. Studio only, under extensions/cloudforge/studio. Merged as PR 105, not installed.
 
 - View panel: new "Page icons" and "Issue counters" switches (Comments already existed). Keyboard shortcuts are wider and boxed; the open View button is no longer see-through.
 - A closed container opens to the outline it shows. Moving something inside it resizes the stored box (`openedBox` in resourceHierarchy.ts).
