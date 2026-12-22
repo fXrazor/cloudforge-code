@@ -7,6 +7,7 @@
 // pictures that can be edited in PowerPoint. Without slide frames the whole design is one slide.
 // No DOM here; powerPointFile.ts draws the icons in the browser.
 
+import { officeFont } from './fonts.ts';
 import { mindBorder, mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
 import { lineHead, type ArrowHeadId } from './arrowHeads.ts';
 import { sceneOrder } from './canvasOperations.ts';
@@ -173,7 +174,7 @@ class SlideWriter {
 	}
 	private textBody(text: string, style: TextStyle) {
 		const [top, right, bottom, left] = (style.insets ?? [0, 0, 0, 0]).map(value => this.size(value));
-		const font = style.font === 'serif' ? 'Georgia' : style.font === 'mono' ? 'Consolas' : 'Segoe UI';
+		const font = officeFont(style.font);
 		const run = `lang="en-GB" sz="${this.points(style.size)}" b="${style.bold ? 1 : 0}" i="${style.italic ? 1 : 0}"${style.underline ? ' u="sng"' : ''}`;
 		const look = `${colourXml(style.colour, TEXT, style.opacity)}<a:latin typeface="${font}"/><a:cs typeface="${font}"/>`;
 		const align = { left: 'l', center: 'ctr', right: 'r' }[style.align ?? 'left'];

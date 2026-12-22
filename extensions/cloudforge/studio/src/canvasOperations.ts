@@ -19,6 +19,8 @@ import { connectionAnchor, connectionEnds } from './designConnections.ts';
 import { projectResize, resizeAnchors, resizeLimits, type ResizeAnchor, type ResizeBox } from './resizeGeometry.ts';
 export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } from './resizeGeometry.ts';
 
+import { isFont } from './fonts.ts';
+
 export type TextAppearance = Pick<BoardItem, 'fontSize' | 'bold' | 'italic' | 'underline' | 'textColor' | 'fontFamily' | 'textAlign' | 'verticalAlign' | 'fill' | 'opacity' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>;
 export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
 export type CanvasCommand =
@@ -326,7 +328,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			if (patch.fontSize !== undefined && (!Number.isFinite(patch.fontSize) || patch.fontSize < 10 || patch.fontSize > 128)
 				|| patch.opacity !== undefined && (!Number.isFinite(patch.opacity) || patch.opacity < 0.1 || patch.opacity > 1)
 				|| patch.strokeWidth !== undefined && (!Number.isFinite(patch.strokeWidth) || patch.strokeWidth < 1 || patch.strokeWidth > 24)
-				|| patch.fontFamily !== undefined && !['sans', 'serif', 'mono'].includes(patch.fontFamily)
+				|| patch.fontFamily !== undefined && !isFont(patch.fontFamily)
 				|| patch.textAlign !== undefined && !['left', 'center', 'right'].includes(patch.textAlign)
 				|| patch.verticalAlign !== undefined && !['top', 'middle', 'bottom'].includes(patch.verticalAlign)
 				|| patch.strokeStyle !== undefined && !['solid', 'dashed', 'dotted'].includes(patch.strokeStyle)

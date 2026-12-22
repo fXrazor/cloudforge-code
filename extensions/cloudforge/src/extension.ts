@@ -3389,6 +3389,13 @@ export function activate(context: ExtensionContext): void {
 			if (!current || current.workspaceId !== workspaceId || current.architectureId !== architectureId || current.sourceRevision !== sourceRevision) {
 				return { error: l10n.t('The active architecture changed. Reload before editing.') };
 			}
+			// The project may have reconnected since the canvas opened: recover its ids once, as saving does.
+			let scope: WritableTarget = { workspaceId, architectureId };
+			const studioInput = async (params: Record<string, unknown>) => {
+				const called = await callWritable(scope, target => callService<unknown>('studioInput', { ...target, expectedSourceRevision: sourceRevision, ...params }));
+				scope = called.target;
+				return called.result;
+			};
 			const snapshot = captureActiveBuffers(current);
 			if (action !== 'inventory' && (!snapshot || snapshot.incomplete || snapshot.entries.some(entry => entry.dirty && (entry.kind === 'hcl' || entry.relativePath.toLowerCase() === file?.toLowerCase())))) {
 				return { error: l10n.t('Save or revert pending Terraform edits before changing this input.') };
@@ -3397,14 +3404,14 @@ export function activate(context: ExtensionContext): void {
 				// The service writes one input at a time and returns the new revision of the file for the next one.
 				const saved: string[] = []; let at = revision;
 				for (const [input, next] of Object.entries(request.values)) {
-					const written = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action: 'set', name: input, file, revision: at, value: next });
+					const written = await studioInput({ action: 'set', name: input, file, revision: at, value: next });
 					const reply = written.ok ? written.value as { revision?: unknown } | undefined : undefined;
 					if (typeof reply?.revision !== 'string') { return { saved, revision: at, error: !written.ok && written.error.code === 'STALE_SOURCE' ? l10n.t('{0} changed while saving. Open the table again to continue.', file!) : l10n.t('{0} could not be saved to {1}. Check its declaration and the file.', input, file!) }; }
 					at = reply.revision; saved.push(input);
 				}
 				return { saved, revision: at };
 			}
-			const result = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action, name, file, revision, value });
+			const result = await studioInput({ action, name, file, revision, value });
 			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };
 		},
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {

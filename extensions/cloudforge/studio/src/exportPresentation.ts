@@ -13,6 +13,7 @@ import { withCardText } from './elementDocs.ts';
 import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { laneBoxes, laneTitleSize } from './swimlanes.ts';
 import { lineCrossings, withJumps } from './lineJumps.ts';
+import { fontStack } from './fonts.ts';
 import { containerIconSize, resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isIconContainer, isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
@@ -49,7 +50,7 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const lineHeight = fontSize * DRAWING_LINE_HEIGHT; const blockHeight = lines.length * lineHeight;
 	const textX = alignment === 'center' ? insetLeft + boxWidth / 2 : alignment === 'right' ? item.width - insetRight : insetLeft;
 	const textY = item.kind === 'frame' ? -12 : (vertical === 'middle' ? insetTop + (boxHeight - blockHeight) / 2 : vertical === 'bottom' ? item.height - insetBottom - blockHeight : insetTop) + fontSize;
-	const family = item.fontFamily === 'serif' ? 'Georgia, serif' : item.fontFamily === 'mono' ? 'Consolas, monospace' : 'Mona Sans, Segoe UI, sans-serif';
+	const family = fontStack(item.fontFamily);
 	const colour = item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? '#203049' : shapeTextColor(fill));
 	const border = escape(item.strokeColor ?? (item.kind === 'shape' ? shapeDefaults(item.shape, LINE_INK).stroke : item.mind ? LINE_INK : '#b8c6dc'));
 	const plain = item.kind === 'frame' && item.containerStyle === 'icon';

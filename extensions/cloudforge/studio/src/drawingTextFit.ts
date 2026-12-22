@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { fontStack } from './fonts.ts';
 import type { BoardItem } from './model.ts';
 import { noteTagLayout } from './noteTags.ts';
 
@@ -28,7 +29,7 @@ export function textWidth(text: string, size: number, fontFamily?: BoardItem['fo
 		measuring = context && { context, family: getComputedStyle(document.body).fontFamily };
 	}
 	if (!measuring) { return text.length * size * charWidthRatio(fontFamily, bold); }
-	const family = fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : fontFamily === 'serif' ? 'Georgia, serif' : measuring.family;
+	const family = (fontFamily ?? 'sans') === 'sans' ? measuring.family : fontStack(fontFamily);
 	measuring.context.font = `${bold ? 700 : 400} ${size}px ${family}`;
 	return measuring.context.measureText(text).width;
 }

@@ -76,7 +76,8 @@ const edgeTypes = { design: DesignEdge };
 const multiSelectKeys = ['Control', 'Meta'];
 
 function isCanvasContainer(node: CanvasNode): boolean {
-	return node.type === 'resource' ? isResourceContainer(node.data.resource) : node.data.item.kind === 'frame';
+	// One drawn as just its icon selects like any other icon.
+	return node.type === 'resource' ? isResourceContainer(node.data.resource) && !node.data.extent : node.data.item.kind === 'frame' && node.data.item.containerStyle !== 'icon';
 }
 
 function minimapNodeClass(node: CanvasNode): string {

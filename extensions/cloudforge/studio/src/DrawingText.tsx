@@ -4,11 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Dispatch } from 'react';
 import type { Action, BoardItem } from './model.ts';
+import { fontStack } from './fonts.ts';
 import { isOpenShape, shapeDefinition, shapeTextColor } from './shapes.ts';
 import { DRAWING_MIN_FONT, DRAWING_PLACEHOLDER, captionsBelow, drawingTargetFontSize, drawingTextAlign, drawingTextBox, drawingVerticalAlign, fitDrawingFontSize, mindTextLines, shapeTextInsets } from './drawingTextFit.ts';
 
 export function drawingTextStyle(item: BoardItem, fittedFontSize?: number): CSSProperties {
-	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: item.fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : item.fontFamily === 'serif' ? 'Georgia, serif' : 'inherit', color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? 'var(--on-fill, var(--text))' : item.kind === 'shape' && !item.fill && 'solid' in shapeDefinition(item.shape) ? 'var(--canvas)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: drawingTextAlign(item) };
+	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: (item.fontFamily ?? 'sans') === 'sans' ? 'inherit' : fontStack(item.fontFamily), color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? 'var(--on-fill, var(--text))' : item.kind === 'shape' && !item.fill && 'solid' in shapeDefinition(item.shape) ? 'var(--canvas)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: drawingTextAlign(item) };
 }
 
 export function DrawingText({ item, dispatch, editToken = 0, after, onDraft, onAdd, keepEmpty }: { /** What has been typed so far; undefined when typing ends. */ onDraft?: (text: string | undefined) => void; /** Mind maps: Enter and Tab finish this node and start the next one. */ onAdd?: (as: 'child' | 'sibling') => void; /** Left empty, the text stays. */ keepEmpty?: boolean; item: BoardItem; dispatch: Dispatch<Action>; editToken?: number; /** Sits beside the text, as a frame's box switch does. */ after?: ReactNode }) {

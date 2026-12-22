@@ -174,7 +174,7 @@ export interface BoardItem {
 	italic?: boolean;
 	underline?: boolean;
 	textColor?: string;
-	fontFamily?: 'sans' | 'serif' | 'mono';
+	fontFamily?: string;
 	textAlign?: 'left' | 'center' | 'right';
 	verticalAlign?: 'top' | 'middle' | 'bottom';
 	opacity?: number;

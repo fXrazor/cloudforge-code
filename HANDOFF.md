@@ -2,7 +2,7 @@
 
 ## Variable form, 22 December 2026
 
-Claude, branch `claude/project-thread-dun4ng`. Not merged. A new required variable stays open after Create so its value or secret can be set; an empty name now says so. Studio type check and 794 tests; not seen in the app.
+Claude, branch `claude/project-thread-dun4ng`. Merged as PR 108 and installed. A new required variable stays open after Create so its value or secret can be set; an empty name now says so. Studio type check and 794 tests; not seen in the app.
 
 ## Model refusals, compact container names and editor toolbar, 22 December 2026
 
@@ -4898,3 +4898,10 @@ Went through every patch in `recovered-patches/` (branch claude/project-thread-u
 ### 22 Dec 08:45 — A removed resource came back without its references
 
 Dale removed a VM, brought it back, and `network_interface_ids` was gone. Cause: `hydrateResourceValues` read a reference or `var.x` from the files into `resourceRefs`/`fieldBindings` but left no entry in `settings`, and the generator only writes fields that have one. Saved files kept the line, but a block rebuilt from the canvas (undo of a saved delete, a jump in Steps this session) was written without it. Bound fields now keep a blank entry, as `bindResourceRef` already did. Test: `boundFieldRestore.test.ts`. Restore Center restores whole files and was not the failing path in the reproduction. Not yet tried in the Windows app.
+
+## Variable loading, alignment, fonts and size menus (22 Dec)
+
+- `onStudioInput` and `onReadResourceValues` now recover a reconnected project once (`callWritable`), so a variable value no longer sticks on "Loading…".
+- Compact (icon) groups and frames are box-selectable like other icons.
+- Align is an icon grid; font, font size, icon size and resize are in-canvas menus. Fonts live in `studio/src/fonts.ts` (Windows-installed faces, nothing downloaded).
+- Pushed to `claude/project-thread-dun4ng`; not merged, not installed. PR 106 is still open.
