@@ -25,9 +25,9 @@ const providerNames = { azure: 'Microsoft Azure', aws: 'Amazon Web Services', gc
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
-export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions, onPaletteVersion, onUpgradeProvider, onOpenProviderLibrary }: {
+export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, onShapesClose, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions, onPaletteVersion, onUpgradeProvider, onOpenProviderLibrary }: {
  onAddPolicy?: (template: PolicyTemplate) => void;
- shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void;
+ shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void; onShapesClose: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
  search: string; onSearch: (value: string) => void; onImportModule: (provider: Provider) => void; visible: boolean; onClose: () => void;
  onDesignAdd: (kind: BoardItem['kind'],caption?:string, shape?:ShapeId, icon?: string) => void; resizeHandle: ReactNode;
@@ -158,7 +158,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  }
  const moduleCount = architecture.resources.filter(resource => resource.kind === 'module').length;
  if (iconsOpen && !shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<IconLibrary onBack={() => { setIconsOpen(false); requestAnimationFrame(() => iconsButton.current?.focus()); }} onAdd={icon => onDesignAdd('icon', icon.title, undefined, libraryIconPath(icon.slug))} /></aside>; }
- if (shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<ShapeLibrary onWorkflow={()=>onTemplate('workflow')} onBack={() => { onShapesBack(); requestAnimationFrame(() => shapesButton.current?.focus()); }} onAdd={(shape,label) => onDesignAdd('shape',label,shape)} /></aside>; }
+ if (shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<ShapeLibrary onClose={onShapesClose} onIcons={() => { setIconsOpen(true); onShapesBack(); }} onWorkflow={()=>onTemplate('workflow')} onBack={() => { onShapesBack(); requestAnimationFrame(() => shapesButton.current?.focus()); }} onAdd={(shape,label) => onDesignAdd('shape',label,shape)} /></aside>; }
  return <Tabs.Root asChild value={tab} onValueChange={setTab}><aside id="resource-library" className="resource-sidebar" hidden={!visible}>
   {resizeHandle}
   <Tabs.List className="lab-tabs library-title" aria-label="Resource sidebar"><Tabs.Trigger value="resources">Resources</Tabs.Trigger>{onOpenTemplates && <button type="button" className="lib-templates-link" onClick={onOpenTemplates} title="Start from a graded, ready-to-deploy architecture in the Template Library">Templates<ExternalLink size={12} aria-hidden="true"/></button>}<span className="spacer"/><span className="lib-count" hidden={!!collection}>{entries.length.toLocaleString()} {entries.length === 1 ? 'type' : 'types'}</span><button aria-label="Close resource library" onClick={onClose}><PanelLeftClose size={15}/></button></Tabs.List>

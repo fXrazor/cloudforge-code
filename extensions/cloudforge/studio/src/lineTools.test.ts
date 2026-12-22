@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sampleArchitecture } from './fixture.ts';
 import { blockArrowBox, lineToolStyle } from './lineTools.ts';
-import { editArchitecture } from './model.ts';
+import { createHistory, historyReducer } from './model.ts';
 import { shapeDefaults, shapeDefinitions } from './shapes.ts';
 
 test('a drawn line keeps the kind of line that was picked', () => {
 	const sample = sampleArchitecture();
-	const at = (x: number) => ({ position: { x, y: 0 } });
-	const line = (id: string, tool: 'line' | 'curve') => ({ type: 'connectEndpoints' as const, id, source: at(0), target: at(100), style: lineToolStyle[tool] });
-	const next = editArchitecture(editArchitecture(sample, line('a', 'line')), line('b', 'curve'));
+	const at = (x: number, y = 0) => ({ kind: 'point' as const, position: { x, y } });
+	const line = (id: string, tool: 'line' | 'curve') => ({ type: 'connectEndpoints' as const, id, source: at(0), target: at(100, id === 'a' ? 0 : 50), style: lineToolStyle[tool] });
+	const next = historyReducer(historyReducer(createHistory(sample), line('a', 'line')), line('b', 'curve')).present;
 	const added = next.connections.slice(sample.connections.length);
 	assert.deepEqual(added.map(item => [item.routing, item.endArrow, item.stroke]), [['straight', false, undefined], ['curve', undefined, undefined]]);
 });

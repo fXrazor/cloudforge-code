@@ -4,11 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch } from 'react';
 import type { Action, BoardItem } from './model.ts';
-import { shapeDefinition, shapeTextColor } from './shapes.ts';
-import { DRAWING_MIN_FONT, drawingTargetFontSize, drawingTextBox, fitDrawingFontSize, shapeTextInsets } from './drawingTextFit.ts';
+import { isOpenShape, shapeDefinition, shapeTextColor } from './shapes.ts';
+import { DRAWING_MIN_FONT, DRAWING_PLACEHOLDER, captionsBelow, drawingTargetFontSize, drawingTextBox, fitDrawingFontSize, shapeTextInsets } from './drawingTextFit.ts';
 
 export function drawingTextStyle(item: BoardItem, fittedFontSize?: number): CSSProperties {
-	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: item.fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : item.fontFamily === 'serif' ? 'Georgia, serif' : 'inherit', color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' ? 'var(--text)' : item.kind === 'shape' && !item.fill && 'solid' in shapeDefinition(item.shape) ? 'var(--canvas)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: item.textAlign ?? (item.kind === 'shape' || item.kind === 'icon' ? 'center' : 'left') };
+	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: item.fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : item.fontFamily === 'serif' ? 'Georgia, serif' : 'inherit', color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? 'var(--text)' : item.kind === 'shape' && !item.fill && 'solid' in shapeDefinition(item.shape) ? 'var(--canvas)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: item.textAlign ?? (item.kind === 'shape' || item.kind === 'icon' ? 'center' : 'left') };
 }
 
 export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem; dispatch: Dispatch<Action>; editToken?: number }) {
@@ -102,7 +102,7 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 		setEditing(false); if (restoreFocus) { requestAnimationFrame(() => { node?.focus({ preventScroll: true }); if (document.activeElement !== node) { surface?.focus({ preventScroll: true }); } }); }
 	};
 	const vertical = item.verticalAlign ?? (item.kind === 'shape' ? 'middle' : 'top');
-	const displayText = activeText || 'Double-click to add text';
+	const displayText = activeText || DRAWING_PLACEHOLDER;
 	const shapeInsetStyle: CSSProperties | undefined = item.kind === 'shape'
 		? (() => { const [t, r, b, l] = shapeTextInsets(item.shape); return { inset: `${t * 100}% ${r * 100}% ${b * 100}% ${l * 100}%` }; })()
 		: item.kind === 'note' && item.tags?.length ? { bottom: box.insetBottom } : undefined;

@@ -7,6 +7,7 @@ import { noteTagLayout } from './noteTags.ts';
 
 export const DRAWING_LINE_HEIGHT = 1.35;
 export const DRAWING_MIN_FONT = 8;
+export const DRAWING_PLACEHOLDER = 'Double-click to add text';
 
 /** Average glyph width factor by font family (slightly conservative so SVG and pre-paint estimates avoid overflow). */
 function charWidthRatio(fontFamily: BoardItem['fontFamily'], bold?: boolean): number {
@@ -50,10 +51,63 @@ export function shapeTextInsets(shape?: BoardItem['shape']): readonly [number, n
 			return [0.12, 0.12, 0.12, 0.12];
 		case 'subprocess':
 			return [0.12, 0.2, 0.12, 0.2];
+		case 'multi-document':
+			return [0.24, 0.24, 0.26, 0.08];
+		case 'multi-process':
+			return [0.3, 0.24, 0.08, 0.08];
+		case 'process-lined':
+		case 'process-divided':
+		case 'section':
+		case 'browser':
+			return [0.3, 0.1, 0.1, 0.1];
+		case 'arrow-left':
+			return [0.3, 0.08, 0.3, 0.2];
+		case 'annotation-right':
+			return [0.12, 0.02, 0.12, 0.38];
+		case 'annotation-left':
+			return [0.12, 0.38, 0.12, 0.02];
+		case 'annotation':
+			return [0.08, 0.04, 0.08, 0.1];
+		case 'right-triangle':
+			return [0.48, 0.44, 0.08, 0.08];
+		case 'merge':
+		case 'collate':
+			return [0.1, 0.26, 0.5, 0.26];
+		case 'extract':
+			return [0.42, 0.26, 0.1, 0.26];
+		case 'disk':
+			return [0.42, 0.1, 0.12, 0.1];
+		case 'bucket':
+			return [0.3, 0.2, 0.12, 0.2];
+		case 'callout-square':
+			return [0.1, 0.1, 0.32, 0.1];
+		case 'callout-oval':
+			return [0.16, 0.18, 0.36, 0.18];
+		case 'callout-thought':
+			return [0.24, 0.2, 0.36, 0.16];
+		case 'callout-right':
+			return [0.1, 0.28, 0.1, 0.1];
+		case 'callout-left':
+			return [0.1, 0.1, 0.1, 0.28];
+		case 'callout-up':
+			return [0.32, 0.1, 0.1, 0.1];
+		case 'callout-down':
+			return [0.1, 0.1, 0.32, 0.1];
+		case 'monitor-screen':
+			return [0.1, 0.1, 0.32, 0.1];
+		case 'person':
+		case 'actor':
+		case 'server-rack':
+		case 'lock-shape':
+			// The figure fills the box, so its caption sits underneath.
+			return [1.02, 0, -0.3, 0];
 		default:
 			return [0.18, 0.18, 0.18, 0.18];
 	}
 }
+
+/** Figures (person, server, lock) carry their caption underneath, on the canvas itself. */
+export const captionsBelow = (shape?: BoardItem['shape']) => shapeTextInsets(shape)[0] > 1;
 
 /** Inner content box dimensions available for drawing text, matching CSS `.drawing-content` insets. */
 export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' | 'height' | 'tags'>): {
@@ -158,7 +212,7 @@ export function fitDrawingFontSize(
 	const maxFont = Math.max(minFont, options.maxFont);
 	const lineHeight = options.lineHeight ?? DRAWING_LINE_HEIGHT;
 	const ratio = charWidthRatio(options.fontFamily, options.bold);
-	const sample = text || 'Double-click to add text';
+	const sample = text || DRAWING_PLACEHOLDER;
 
 	const fitsAt = (size: number): { ok: boolean; lines: string[] } => {
 		const maxChars = Math.max(1, Math.floor(innerWidth / (size * ratio)));

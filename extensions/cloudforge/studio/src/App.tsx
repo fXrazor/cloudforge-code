@@ -11,12 +11,13 @@ import { identityReview } from './identityReview.ts';
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { canvasUndoFromKey } from './canvasUndoKey.ts';
-import { normaliseInkStyle } from './ink.ts';
+import { readPenSettings, rememberPenSettings, type PenSettings } from './penSettings.ts';
 import { endpointElementId, remapEndpoint } from './connectionEndpoints.ts';
 import { VariablePanel } from './VariablePanel.tsx';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { exportableArchitecture } from './variables.ts';
-import type { ShapeId } from './shapes.ts';
+import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
+import { storedShapeLook } from './shapeLook.ts';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { additionalBlocks, requiredBlockInstances } from './formDefinition.ts';
@@ -138,7 +139,8 @@ export function Studio() {
 	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
 	// Graph presentation (lens, layout, pins, expansion) is never part of architecture history.
 	const [graphPresentation, presentGraph] = useReducer(graphPresentationReducer, defaultGraphPresentation);
-	const [ink, setInk] = useState(() => normaliseInkStyle({}));
+	const [pen, setPenSettings] = useState(readPenSettings);
+	const changePen = useCallback((next: PenSettings) => { setPenSettings(next); rememberPenSettings(next); }, []);
 	const graphEdit = useCallback((action: Action) => { if (graphEditAllowed(action)) { dispatch(action); } }, []);
 	const [mode, setMode] = useState<DesignMode>('visual');
 	const modeRef = useRef(mode); modeRef.current = mode;
@@ -158,7 +160,8 @@ export function Studio() {
 	/** Line to show in the Code tab when a field's Edit in Terraform is chosen. */
 	const [codeReveal, setCodeReveal] = useState<RevealCode>();
  const [shapesOpen, setShapesOpen] = useState(false);
- function openShapes() { setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
+  const shapesOnly = useRef(false);
+ function openShapes() { if (!shapesOpen || !libraryOpen) { shapesOnly.current = !libraryOpen; } setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [libraryWidth, setLibraryWidth] = useState(346);
 	const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_MIN_WIDTH);
@@ -2672,11 +2675,11 @@ export function Studio() {
 		// Notes, text and shapes start empty like Miro; the canvas opens the text editor on notes and text.
 		const text = { frame: 'New section', note: '', text: '', shape: '', ink: '', icon: '' }[kind];
 		// Icons sit centred on the drop point like resource nodes, at resource-icon size.
-		const size = kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : { width: 220, height: 140 };
+		const size = kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : kind === 'shape' ? shapeSize(shape) : { width: 220, height: 140 };
 		const at = kind === 'icon' ? { x: position.x - size.width / 2, y: position.y - size.height / 2 } : position;
 		dispatch({ type: 'addItem', item: {
 			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text: kind === 'shape' ? text : caption ?? text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
-			...size, members: []
+			...(kind === 'shape' ? newShapeColours(shape, storedShapeLook()) : {}), ...size, members: []
 		} });
 		setSelectedId(id);
 		setOverview(false); setInspectorCategory('resources'); setDetailTab('form');
@@ -2769,7 +2772,7 @@ export function Studio() {
 				} : undefined} />
 			<div className="studio-body">
 				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onPaletteVersion={hostSnapshot ? (provider, version) => hostBridge.post({ type: 'selectPaletteVersion', provider, version }) : undefined} onUpgradeProvider={hostSnapshot ? runHostUpgradeProvider : undefined} onOpenProviderLibrary={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openProviderLibrary' }) : undefined} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
-					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
+					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)} onShapesClose={() => { setShapesOpen(false); if (shapesOnly.current) { setLibraryOpen(false); } }}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen && !centreShown} onClose={() => setLibraryOpen(false)}
 					onDesignAdd={(kind,caption,shape,icon) => {
@@ -2798,7 +2801,7 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
 						<DesignCanvas canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onOpenShapes={openShapes} ink={ink} onInkChange={setInk} onAddItem={addItem} onAddResource={addResource}
+							onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));

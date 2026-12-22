@@ -38,6 +38,8 @@ export type CanvasCommand =
 	| { kind: 'convertItem'; ids: string[]; targetKind: 'note' | 'shape' | 'text'; shape?: ShapeId }
 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
 	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: ConnectedCopyDirection; mode: DesignMode }
+	/** Precision eraser: each rubbed stroke becomes the pieces that are left of it (1 undo step). */
+	| { kind: 'cutInk'; pieces: Record<string, BoardItem[]> }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
 	| { kind: 'addItems'; items: BoardItem[] };
 
@@ -197,7 +199,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const patch = command.patch;
 			if (patch.fontSize !== undefined && (!Number.isFinite(patch.fontSize) || patch.fontSize < 10 || patch.fontSize > 128)
 				|| patch.opacity !== undefined && (!Number.isFinite(patch.opacity) || patch.opacity < 0.1 || patch.opacity > 1)
-				|| patch.strokeWidth !== undefined && (!Number.isFinite(patch.strokeWidth) || patch.strokeWidth < 1 || patch.strokeWidth > 8)
+				|| patch.strokeWidth !== undefined && (!Number.isFinite(patch.strokeWidth) || patch.strokeWidth < 1 || patch.strokeWidth > 24)
 				|| patch.fontFamily !== undefined && !['sans', 'serif', 'mono'].includes(patch.fontFamily)
 				|| patch.textAlign !== undefined && !['left', 'center', 'right'].includes(patch.textAlign)
 				|| patch.verticalAlign !== undefined && !['top', 'middle', 'bottom'].includes(patch.verticalAlign)
@@ -452,6 +454,19 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			delete spawned.tags;
 			const link = { id: command.connectionId, source: elementEndpoint(source.id, fromPort), target: elementEndpoint(command.id, toPort), routing: 'elbow' as const };
 			return { ...architecture, items: [...architecture.items, spawned], connections: [...architecture.connections, link], layerOrder: [...sceneOrder(architecture), command.id] };
+		}
+		case 'cutInk': {
+			const strokes = architecture.items.filter(item => item.kind === 'ink' && !item.canvasLocked && command.pieces[item.id]);
+			const added = strokes.flatMap(item => command.pieces[item.id].filter(piece => piece.id !== item.id));
+			if (!strokes.length || added.some(piece => byId.has(piece.id))) { return architecture; }
+			const gone = strokes.filter(item => !command.pieces[item.id].length).map(item => item.id);
+			const base = gone.length ? applyCanvasCommand(architecture, { kind: 'delete', ids: gone }) : architecture;
+			// The first piece keeps the stroke's id, so links, groups and frames still find it; the others join it.
+			const joined = (ids: string[]) => ids.flatMap(id => [id, ...(command.pieces[id] ?? []).filter(piece => piece.id !== id).map(piece => piece.id)]);
+			return { ...base,
+				items: base.items.flatMap(item => strokes.includes(item) ? command.pieces[item.id] : item.members.length ? [{ ...item, members: joined(item.members) }] : [item]),
+				groups: base.groups?.map(group => ({ ...group, members: joined(group.members) })),
+				layerOrder: base.layerOrder && joined(base.layerOrder) };
 		}
 		case 'addItems': {
 			if (!command.items.length || command.items.some(item => !item.id || byId.has(item.id)) || new Set(command.items.map(item => item.id)).size !== command.items.length) { return architecture; }

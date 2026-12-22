@@ -3,7 +3,7 @@ import { identityPort } from './identityPorts.ts';
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { shapeDefinitions, type ShapeId } from './shapes.ts';
+import { newShapeColours, shapeDefinitions, type ShapeId } from './shapes.ts';
 import { DesignEdge, type DesignEdgeType } from './DesignEdge.tsx';
 import { designEdgePresentation } from './designEdgePresentation.ts';
 import { ConnectionOverlays, labelIsAuthored } from './ConnectionOverlays.tsx';
@@ -18,7 +18,11 @@ import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, t
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
 import { InkCapture } from './InkCapture.tsx';
 import { PenOptions } from './PenOptions.tsx';
-import type { InkStyle } from './ink.ts';
+import { cutInk } from './ink.ts';
+import { penStyle, type PenSettings } from './penSettings.ts';
+import { insideLasso, recogniseStroke } from './smartDrawing.ts';
+import { storedShapeLook } from './shapeLook.ts';
+import { endpointAt } from './ConnectionOverlays.tsx';
 import { ConnectorDropMenu } from './ConnectorDropMenu.tsx';
 import { droppedItem } from './connectorDrop.ts';
 import { elementEndpoint, endpointElementId, endpointPorts, needsConnectionOverlay, pointEndpoint, type EndpointPort } from './connectionEndpoints.ts';
@@ -130,7 +134,7 @@ const canvasShortcuts = [
 const canvasFitInsets = { top: 64, right: 28, bottom: 84, left: 84 };
 const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, onCanvasComment, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, ink, onInkChange: setInk, onSaveSelectionAsTemplate
+	canvasComments, onCanvasComment, costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	architecture: Architecture;
 	mode: DesignMode;
@@ -150,8 +154,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
  onAddCatalogue: (type:string, provider:Provider, position:Position, parentId?: string) => void;
 	/** Pen preset lives in App so it survives the Configuration view unmounting this canvas. */
-	ink: InkStyle;
-	onInkChange: (ink: InkStyle) => void;
+	penSettings: PenSettings;
+	onPenSettings: (pen: PenSettings) => void;
 	/** Hosted only: save the selected resources to My Library as a template. */
 	onSaveSelectionAsTemplate?: (ids: string[]) => void;
 	/** FinOps list-price badges for the saved files, and the revision the canvas shows. */
@@ -796,7 +800,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				{mode === 'visual' && <>
 				<span className="tool-divider" />
 				<button aria-label="Add text" title="Add text" onClick={() => createItem('text')}><Type /></button>
-				<div className="pen-tool"><button aria-label="Draw freehand" title="Pen (P) · draw freehand, Escape to stop" aria-pressed={pen} onClick={() => { setHand(false); setPen(value => !value); }}><PenLine /></button>{pen && <PenOptions ink={ink} onChange={setInk} container={bounds.current}/>}</div>
+				<div className="pen-tool"><button aria-label="Draw freehand" title="Pen (P) · draw freehand, Escape to stop" aria-pressed={pen} onClick={() => { setHand(false); setPen(value => !value); }}><PenLine /></button>{pen && <PenOptions pen={penSettings} onChange={onPenSettings}/>}</div>
 				<button aria-label="Add sticky note" title="Add sticky note" onClick={() => createItem('note')}><StickyNote /></button>
 				<ShapeMenu active={lineTool} onLine={tool => { setHand(false); setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(''); setPenOn(false); setLineTool(tool); }} onShape={shape => createItem('shape', shape)} onMore={onOpenShapes}/>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
@@ -911,7 +915,36 @@ export const DesignCanvas = memo(function DesignCanvas({
 					dispatch({ type: 'addItem', item: { id, kind: 'shape', shape: 'block-arrow', text: '', positions: { visual: position, technical: position }, width, height, rotation: normaliseRotation(rotation), members: [] } });
 					onSelectionChange([id]);
 				}}/>}
-			{pen && flow && <InkCapture flow={flow} zoom={zoom} ink={ink} onStroke={(position, size, path, ink) => { const id = crypto.randomUUID(); dispatch({ type: 'addItem', item: { id, kind: 'ink', text: '', path, strokeColor: ink.strokeColor, strokeWidth: ink.strokeWidth, positions: { visual: position, technical: position }, width: size.width, height: size.height, members: [] } }); }}/>}
+			{pen && flow && <InkCapture flow={flow} zoom={zoom} pen={penSettings} items={architecture.items}
+				onStroke={({ position, width, height, path }) => { dispatch({ type: 'addItem', item: { id: crypto.randomUUID(), kind: 'ink', text: '', path, ...penStyle(penSettings), positions: { visual: position, technical: position }, width, height, members: [] } }); }}
+				onSmart={(points, client) => {
+					const found = recogniseStroke(points, 1 / zoom); const id = crypto.randomUUID();
+					if (!found) { return false; }
+					if (found.kind === 'shape') {
+						dispatch({ type: 'addItem', item: { id, kind: 'shape', shape: found.shape, text: '', ...newShapeColours(found.shape, storedShapeLook()), positions: { visual: found.position, technical: found.position }, width: found.width, height: found.height, members: [] } });
+						return true;
+					}
+					const tip = found.arrow ? flow.flowToScreenPosition(found.to) : client.to;
+					const source = endpointAt(architecture, flow, mode, client.from, 'source'); const target = endpointAt(architecture, flow, mode, tip, 'target');
+					if (!canConnectEndpoints(architecture, source, target)) { return false; }
+					const { strokeColor, strokeWidth } = penStyle(penSettings);
+					dispatch({ type: 'connectEndpoints', id, source, target, style: { routing: 'straight', ...(found.arrow ? {} : { endArrow: false }), ...(strokeColor ? { stroke: strokeColor } : {}), width: Math.min(8, strokeWidth) } });
+					return true;
+				}}
+				onErase={ids => { dispatch({ type: 'canvas', command: { kind: 'delete', ids } }); }}
+				onCut={(trail, radius) => {
+					const pieces = Object.fromEntries(architecture.items.filter(item => item.kind === 'ink' && !item.canvasLocked).flatMap(item => { const left = cutInk(item, trail, radius, () => crypto.randomUUID()); return left ? [[item.id, left]] : []; }));
+					if (Object.keys(pieces).length) { dispatch({ type: 'canvas', command: { kind: 'cutInk', pieces } }); }
+				}}
+				onLasso={loop => {
+					// Containers and frames join only when all of them is inside; everything else by its centre.
+					const inside = [...bounds.current?.querySelectorAll<HTMLElement>('.react-flow__node[data-id]') ?? []].filter(node => {
+						const box = node.getBoundingClientRect(); const whole = !!node.querySelector('.resource-container, .board-item.frame');
+						const at = whole ? [{ x: box.left, y: box.top }, { x: box.right, y: box.top }, { x: box.right, y: box.bottom }, { x: box.left, y: box.bottom }] : [{ x: box.left + box.width / 2, y: box.top + box.height / 2 }];
+						return at.every(point => insideLasso(point, loop));
+					}).map(node => node.dataset.id!);
+					if (inside.length) { setPen(false); setSelectedConnectionId(''); onSelectionChange(expandGroups(architecture, inside)); }
+				}}/>}
 			{creatingConnection ? <ConnectionCreate architecture={architecture} selectedId={connectionSourceId} dispatch={dispatch} onClose={() => { setCreatingConnection(false); bounds.current?.querySelector<HTMLButtonElement>('[aria-label="Connect elements"]')?.focus(); }}/> : null}
 			{quickAdd && <QuickAdd at={quickAdd} containerName={architecture.resources.find(item => item.id === quickAdd.containerId)?.name} defaultProvider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onPick={pickQuickAdd} onClose={() => { setQuickAdd(undefined); bounds.current?.focus({ preventScroll: true }); }} />}
 			{findOpen && <div className="canvas-find-bar nodrag nopan" role="search" aria-label="Find on canvas">

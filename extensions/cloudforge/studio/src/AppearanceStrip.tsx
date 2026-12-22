@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'reac
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban, Tag } from 'lucide-react';
 import type { Action, BoardItem } from './model.ts';
 import type { TextAppearance } from './canvasOperations.ts';
-import { shapeDefaults, shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
+import { shapeCategories, shapeDefaults, shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { ElementAppearance } from './ElementAppearance.tsx';
 import { NoteTagPicker } from './NoteTags.tsx';
@@ -46,10 +46,10 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 	const style = (patch: Partial<TextAppearance>) => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch } });
 	const more = <StripMenu label="More style options" tip="More: font, size, rotation, opacity" trigger={<SlidersHorizontal size={16}/>} wide={item.kind === 'icon'}><ElementAppearance item={item} ids={ids} dispatch={dispatch} extrasOnly/></StripMenu>;
 	if (item.kind === 'ink') {
-		const colour = item.strokeColor ?? inkDefaults.strokeColor;
+		const colour = item.strokeColor ?? '#1d2233';
 		return <div className="appearance-strip" role="group" aria-label="Drawing appearance">
 			<StripMenu label="Pen colour" tip="Colour" trigger={<span className="strip-dot" style={{ background: colour }}/>}><Swatches colours={inkSwatches} value={colour} label="Pen colour" custom="Custom pen colour" onPick={hex => style({ strokeColor: hex })}/></StripMenu>
-			<select className="strip-select" aria-label="Pen weight" data-tip="Thickness" value={item.strokeWidth ?? inkDefaults.strokeWidth} onChange={event => style({ strokeWidth: Number(event.target.value) })}>{[1, 2, 3, 4, 6, 8].map(width => <option key={width} value={width}>{width} px</option>)}</select>
+			<select className="strip-select" aria-label="Pen weight" data-tip="Thickness" value={item.strokeWidth ?? inkDefaults.strokeWidth} onChange={event => style({ strokeWidth: Number(event.target.value) })}>{[...new Set([1, 2, 3, 4, 6, 8, 12, 16, 24, item.strokeWidth ?? inkDefaults.strokeWidth])].sort((a, b) => a - b).map(width => <option key={width} value={width}>{width} px</option>)}</select>
 			<select className="strip-select" aria-label="Pen line style" value={item.strokeStyle ?? 'solid'} onChange={event => style({ strokeStyle: event.target.value as BoardItem['strokeStyle'] })}><option value="solid">━ Solid</option><option value="dashed">╍ Dashed</option><option value="dotted">┄ Dotted</option></select>
 			<Divider/>{more}
 		</div>;
@@ -68,7 +68,7 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 			const value = event.target.value;
 			if (value.startsWith('shape:')) { dispatch({ type: 'canvas', command: { kind: 'convertItem', ids, targetKind: 'shape', shape: value.slice(6) as ShapeId } }); }
 			else if (value === 'note' || value === 'text') { dispatch({ type: 'canvas', command: { kind: 'convertItem', ids, targetKind: value } }); }
-		}}><option value="note">Sticky note</option><option value="text">Text</option>{shapeDefinitions.map(shape => <option key={shape.id} value={'shape:' + shape.id}>{shape.label}</option>)}</select>}
+		}}><option value="note">Sticky note</option><option value="text">Text</option>{shapeCategories.map(category => <optgroup key={category} label={category}>{shapeDefinitions.filter(shape => shape.category === category).map(shape => <option key={shape.id} value={'shape:' + shape.id}>{shape.label}</option>)}</optgroup>)}</select>}
 		{convertible && <Divider/>}
 		<select className="strip-select strip-size" aria-label="Element font size" value={item.fontSize === undefined ? (item.kind === 'note' ? 'auto' : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16) : item.fontSize} onChange={event => style({ fontSize: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
 			{item.kind === 'note' && <option value="auto">Auto</option>}{sizes.map(size => <option key={size} value={size}>{size}</option>)}

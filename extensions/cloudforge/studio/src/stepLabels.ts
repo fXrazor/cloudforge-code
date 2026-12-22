@@ -68,6 +68,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'fitFrame': return `Fitted ${nameOf(before, command.id)}`;
 				case 'convertItem': return many(before, command.ids, 'Changed type of');
 				case 'spawnConnected': return 'Added a connected item';
+				case 'cutInk': return 'Erased part of a drawing';
 				case 'addItems': return `Added ${command.items.length} items`;
 			}
 		}

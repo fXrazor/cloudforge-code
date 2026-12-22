@@ -1,5 +1,5 @@
 import { resourceGraphic } from './resourceGraphic.ts';
-import { shapeDefaults, shapeDefinition, shapeTextColor, shapeStrokeDash } from './shapes.ts';
+import { isOpenShape, shapeDefaults, shapeDefinition, shapeTextColor, shapeStrokeDash } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { rotatedCorners } from './rotation.ts';
 import { connectionPath, connectionDash, connectionPathBounds } from './connectionGeometry.ts';
@@ -12,7 +12,7 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
 import { NOTE_TAG_FONT, NOTE_TAG_TEXT, chipText, noteTagLayout } from './noteTags.ts';
-import { DRAWING_LINE_HEIGHT, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
+import { DRAWING_LINE_HEIGHT, captionsBelow, drawingTextBox, resolveDrawingTypography } from './drawingTextFit.ts';
 
 /** Lines without a chosen colour are black in exports, which always have a light background. */
 export const LINE_INK = '#1d2233';
@@ -30,12 +30,14 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	}
 	if (item.kind === 'ink') {
 		// Path data is built by ink.ts; only path commands and numbers are allowed through.
-		const path = /^[MLQl0-9 .\-]*$/.test(item.path ?? '') ? item.path ?? '' : '';
+		const path = /^[MLQCl0-9 .\-]*$/.test(item.path ?? '') ? item.path ?? '' : '';
 		const width = item.strokeWidth ?? inkDefaults.strokeWidth; const inkDash = shapeStrokeDash(item.strokeStyle ?? 'solid', width);
-		return `<g data-element="${escape(item.id)}" aria-label="Freehand drawing" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}"><svg width="${item.width}" height="${item.height}" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><path d="${path}" fill="none" stroke="${escape(item.strokeColor ?? inkDefaults.strokeColor)}" stroke-width="${width}" ${inkDash ? `stroke-dasharray="${inkDash}"` : ''} stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg></g>`;
+		return `<g data-element="${escape(item.id)}" aria-label="Freehand drawing" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}"><svg width="${item.width}" height="${item.height}" viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><path d="${path}" fill="none" stroke="${escape(item.strokeColor ?? LINE_INK)}" stroke-width="${width}" ${inkDash ? `stroke-dasharray="${inkDash}"` : ''} stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg></g>`;
 	}
 	const fill = item.fill ?? (item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeDefaults(item.shape, LINE_INK).fill : 'transparent');
-	const { fontSize, lines } = resolveDrawingTypography(item);
+	const { fontSize, lines: fitted } = resolveDrawingTypography(item);
+	// The "Double-click to add text" hint belongs to the canvas, never to an export.
+	const lines = item.text ? fitted : [''];
 	const { insetTop, insetRight, insetBottom, insetLeft, width: boxWidth, height: boxHeight } = drawingTextBox(item);
 	const alignment = item.textAlign ?? (item.kind === 'shape' ? 'center' : 'left');
 	const vertical = item.verticalAlign ?? (item.kind === 'shape' ? 'middle' : 'top');
@@ -43,7 +45,7 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const textX = alignment === 'center' ? insetLeft + boxWidth / 2 : alignment === 'right' ? item.width - insetRight : insetLeft;
 	const textY = item.kind === 'frame' ? -12 : (vertical === 'middle' ? insetTop + (boxHeight - blockHeight) / 2 : vertical === 'bottom' ? item.height - insetBottom - blockHeight : insetTop) + fontSize;
 	const family = item.fontFamily === 'serif' ? 'Georgia, serif' : item.fontFamily === 'mono' ? 'Consolas, monospace' : 'Mona Sans, Segoe UI, sans-serif';
-	const colour = item.textColor ?? (item.kind === 'text' || item.kind === 'frame' ? '#203049' : shapeTextColor(fill));
+	const colour = item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? '#203049' : shapeTextColor(fill));
 	const border = escape(item.strokeColor ?? (item.kind === 'shape' ? shapeDefaults(item.shape, LINE_INK).stroke : '#b8c6dc'));
 	const strokeWidth = item.strokeWidth ?? (item.kind === 'shape' ? 1.5 : 1);
 	const dash = shapeStrokeDash(item.strokeStyle ?? (item.kind === 'frame' ? 'dashed' : 'solid'), strokeWidth);
