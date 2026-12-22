@@ -137,13 +137,13 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .row { position: absolute; left: 0; right: 0; height: var(--row); display: grid; grid-template-columns: var(--cols); align-items: center; cursor: pointer; background: var(--row-background, transparent); font-size: 12px; }
 .row > span { min-width: 0; }
 .row:hover { --row-background: color-mix(in srgb, var(--node, var(--lane-1)) 9%, transparent); }
-.row.selected { --row-background: color-mix(in srgb, var(--node, var(--lane-1)) 16%, transparent); box-shadow: inset 3px 0 0 var(--node, var(--lane-1)); }
-.viewport:focus-within .row.selected { --row-background: color-mix(in srgb, var(--node, var(--lane-1)) 22%, transparent); }
+.row.selected { --row-background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); box-shadow: inset 3px 0 0 var(--node, var(--lane-1)); }
+.viewport:focus-within .row.selected { --row-background: color-mix(in srgb, var(--vscode-foreground) 7%, transparent); }
 .row .text { color: var(--vscode-editor-foreground, var(--vscode-foreground)); }
 .row.selected .text { font-weight: 600; }
 /* GitLens row band: a lane-coloured wash from the node on the selected row. */
-.row.selected::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--graph-width, 34px) + 260px); background: linear-gradient(90deg, color-mix(in srgb, var(--node, var(--lane-1)) 38%, transparent), transparent); pointer-events: none; }
-.viewport:focus-within .row.selected::after { content: ''; position: absolute; inset: 0 0 0 1px; outline: 1px solid var(--node, var(--vscode-focusBorder)); outline-offset: -1px; pointer-events: none; z-index: 5; }
+.row.selected::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--graph-width, 34px) + 260px); background: linear-gradient(90deg, color-mix(in srgb, var(--node, var(--lane-1)) 26%, transparent), transparent); pointer-events: none; }
+.viewport:focus-within .row.selected::after { content: ''; position: absolute; inset: 0 0 0 1px; outline: 1px solid color-mix(in srgb, var(--node, var(--vscode-focusBorder)) 35%, transparent); outline-offset: -1px; pointer-events: none; z-index: 5; }
 .row.compare { box-shadow: inset 0 0 0 1px var(--stat-modified); }
 .row .label { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 6px; }
 .row .refs { display: flex; gap: 4px; padding: 0 6px; overflow: hidden; }
