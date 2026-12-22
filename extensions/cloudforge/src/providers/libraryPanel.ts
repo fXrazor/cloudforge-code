@@ -16,7 +16,9 @@ import {
 	parseProviderLibraryMessage,
 	projectNextAction,
 	projectStatusLabel,
+	providerDocLinks,
 	providerGuidance,
+	providerLogo,
 	registryDisplayName,
 	shortProviderName,
 } from './model';
@@ -52,7 +54,7 @@ export class ProviderLibraryPanel implements Disposable {
 			scriptUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.js')).toString(),
 			styleUri: webview.asWebviewUri(Uri.joinPath(library, 'library.css')).toString(),
 			extraStyleUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.css')).toString(),
-			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'providers-mark.svg')).toString(),
+			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'providers-mark-purple.svg')).toString(),
 		});
 		const messages = webview.onDidReceiveMessage(value => {
 			void this.handle(panel, value).catch(() => {
@@ -85,6 +87,8 @@ export class ProviderLibraryPanel implements Disposable {
 					registryLabel: row.address ? registryDisplayName(row.address) : undefined,
 					purpose: guidance?.purpose,
 					studioSupportNote: guidance?.studioSupportNote,
+					logo: row.address ? providerLogo(row.address) : undefined,
+					docs: row.address ? providerDocLinks(row.address, row.version) : [],
 				};
 			}),
 			installed: current.installed.map(provider => {
@@ -94,6 +98,8 @@ export class ProviderLibraryPanel implements Disposable {
 					registryLabel: registryDisplayName(provider.address),
 					purpose: guidance?.purpose,
 					studioSupportNote: guidance?.studioSupportNote,
+					logo: providerLogo(provider.address),
+					docs: providerDocLinks(provider.address),
 					versions: provider.versions.map(version => ({
 						...version,
 						bytesLabel: version.sizeBytes ? formatMirrorBytes(version.sizeBytes) : '',
@@ -136,7 +142,7 @@ export class ProviderLibraryPanel implements Disposable {
 				await panel.webview.postMessage({
 					type: 'versions',
 					address: message.address,
-					result: versions && { ...versions, constraint, constraintFits },
+					result: versions && { ...versions, constraint, constraintFits, docs: providerDocLinks(message.address) },
 					groupsByRegistry: this.groupsByRegistry(),
 				});
 				return;

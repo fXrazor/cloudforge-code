@@ -79,6 +79,6 @@ export function IconLibrary({ onBack, onAdd }: { onBack: () => void; onAdd: (ico
 	}}>
 		<header className="shape-library-heading"><button aria-label="Back to resources" onClick={onBack}><ArrowLeft size={16}/></button><h2>Icons &amp; logos</h2></header>
 		<div className="shape-library-body"><IconLibraryBrowser autoFocus draggable onPick={onAdd}/></div>
-		<p className="shape-library-hint">Drag to place · click to add</p>
+		<footer className="shape-library-footer"><p>Drag to place · click to add</p></footer>
 	</section>;
 }

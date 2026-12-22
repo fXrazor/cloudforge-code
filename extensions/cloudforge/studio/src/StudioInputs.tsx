@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { environmentName } from './environments.ts';
 import { publicKeyFingerprint, requestInput, type InputReply } from './inputFiles.ts';
 import { parseVariableInput } from './variableInputs.ts';
 import { hclValue, isSensitiveProperty, type VariableDefinition, type VariableValue } from './variables.ts';
 import type { HostGraphSnapshot, StudioHostBridge } from './webviewBridge.ts';
 
-export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, active: boolean) {
+export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, active: boolean, /** The environment in use: secrets and the review belong to it. */ environmentFile?: string) {
 	const scope = graph ? graph.workspaceId + '/' + graph.architectureId : '';
 	const [snapshot, setSnapshot] = useState<{ scope: string; inventory: InputReply }>();
 	const inventory: InputReply = snapshot?.scope === scope ? snapshot.inventory : {};
@@ -13,17 +14,17 @@ export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapsh
 	useEffect(() => {
 		if (!graph || !active) { return; }
 		let current = true;
-		void request({ action: 'inventory', name: 'inputs' }).then(reply => { if (current) { setSnapshot({ scope, inventory: reply }); } });
+		void request({ action: 'inventory', name: 'inputs', ...(environmentFile ? { file: environmentFile } : {}) }).then(reply => { if (current) { setSnapshot({ scope, inventory: reply }); } });
 		return () => { current = false; };
-	}, [request, active, generation, graph, scope]);
-	return graph ? { inventory, request, refresh: () => setGeneration(n => n + 1), scope } : null;
+	}, [request, active, generation, graph, scope, environmentFile]);
+	return graph ? { inventory, request, environmentFile, refresh: () => setGeneration(n => n + 1), scope } : null;
 }
 
 export const InputContext = createContext<ReturnType<typeof useStudioInputs>>(null);
 
 export function InputEditor({ variable, ephemeral }: { variable: VariableDefinition; ephemeral?: boolean }) {
 	const context = useContext(InputContext)!;
-	const { request, inventory, refresh } = context;
+	const { request, inventory, refresh, environmentFile } = context;
 	const { name, type } = variable;
 	const projectBound = inventory.projectBindings?.includes(name);
 	const stored = inventory.stored?.includes(name);
@@ -59,7 +60,7 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 
 	async function run(action: 'read' | 'store' | 'forget' | 'set' | 'clear') {
 		setBusy(true);
-		const reply = await request({ action, name, file: file || undefined, revision: read?.revision, value: action === 'set' ? review?.value : undefined });
+		const reply = await request({ action, name, file: action === 'store' || action === 'forget' ? environmentFile : file || undefined, revision: read?.revision, value: action === 'set' ? review?.value : undefined });
 		setBusy(false);
 		if (reply.error) { setStatus(reply.error); return; }
 		if (reply.revision) {
@@ -93,7 +94,7 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 					? <button type="button" onClick={() => run('store')}>{stored ? 'Replace secret' : 'Set secret'}</button>
 					: <p>Declare a sensitive string without a default in Terraform to bind a secret.</p>}
 				{stored && <button type="button" onClick={() => run('forget')}>Forget secret</button>}
-				<p>Local to this Windows account and workspace <strong>{inventory.environment ?? '…'}</strong>. Terraform may retain values in plans and state.</p>
+				<p>Local to this Windows account and {environmentFile ? 'environment ' : 'workspace '}<strong>{environmentFile ? environmentName(environmentFile) : inventory.environment ?? '…'}</strong>.{environmentFile ? ' Every environment has its own secret.' : ''} Terraform may retain values in plans and state.</p>
 				{sources.length > 0 && <p role="alert">Check file assignments in {sources.map(item => item.file).join(', ')} before running.</p>}
 			</> : <>
 				{unsupported && <p>Use code for complex types. Only compatible literals can be edited here.</p>}
@@ -102,7 +103,7 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 					{[...new Set([...files.map(item => item.file), 'terraform.tfvars'])].map(path => <option key={path}>{path}</option>)}
 				</select></label>
 				{file && (file.endsWith('.json') ? <p>JSON assignments are read-only. Edit them in code.</p> : <>
-					<p>{destination && !destination.autoLoaded ? 'Custom file. Include it explicitly when running Terraform.' : 'Terraform loads this file automatically.'} Only load public values.</p>
+					<p>{destination && !destination.autoLoaded ? 'Used when you plan the ' + environmentName(destination.file) + ' environment.' : 'Terraform loads this file automatically.'} Only load public values.</p>
 					<button type="button" onClick={() => run('read')}>{read ? 'Reload from disk' : 'Load public assignment'}</button>
 					{changed && <p role="alert">The file changed. Reload before saving. Reload replaces your draft.</p>}
 					{read && <>
@@ -164,17 +165,17 @@ export function DeployValueField({ variable, ephemeral }: { variable: VariableDe
 	if (context.inventory.projectBindings?.includes(name) && !stored) { return <p className="configurator-help">Set in Project Secrets.</p>; }
 	async function run(action: 'set' | 'clear' | 'store' | 'forget', value?: VariableValue) {
 		setBusy(true);
-		const reply = await request!({ action, name, file: action === 'store' || action === 'forget' ? undefined : file, revision: read?.revision, value });
+		const reply = await request!({ action, name, file: action === 'store' || action === 'forget' ? context!.environmentFile : file, revision: read?.revision, value });
 		setBusy(false);
 		if (reply.error) { setStatus(reply.error); return; }
 		if (reply.revision) { setRead(reply); }
-		setStatus(action === 'set' ? 'Saved to ' + file + '.' : action === 'clear' ? 'Removed from ' + file + '.' : action === 'store' ? 'Secret stored for this architecture.' : 'Secret forgotten.');
+		setStatus(action === 'set' ? 'Saved to ' + file + '.' : action === 'clear' ? 'Removed from ' + file + '.' : action === 'store' ? context!.environmentFile ? 'Secret stored for ' + environmentName(context!.environmentFile) + '.' : 'Secret stored for this architecture.' : 'Secret forgotten.');
 		context!.refresh();
 	}
 	if (protectedInput) {
 		const canStore = !ephemeral && variable.sensitive && variable.type === 'string' && variable.defaultValue === undefined;
 		return <div className="deploy-value">
-			<p className="configurator-help">{stored ? 'A secret is stored for this input. ' : ''}Secrets are never written to files. {canStore ? 'Set one here and CloudForge passes it to Terraform when you deploy.' : ephemeral ? 'Enter it when you deploy, or set TF_VAR_' + name + '.' : 'Enter it when you deploy, or set TF_VAR_' + name + '.'}</p>
+			<p className="configurator-help">{stored ? 'A secret is stored for this input. ' : ''}Secrets are never written to files. {canStore ? 'Set one here and CloudForge passes it to Terraform when you deploy' + (context.environmentFile ? ' ' + environmentName(context.environmentFile) : '') + '.' : ephemeral ? 'Enter it when you deploy, or set TF_VAR_' + name + '.' : 'Enter it when you deploy, or set TF_VAR_' + name + '.'}</p>
 			{canStore && <div className="deploy-value-actions"><button type="button" disabled={busy} onClick={() => run('store')}>{stored ? 'Replace secret' : 'Set secret'}</button>{stored && <button type="button" disabled={busy} onClick={() => run('forget')}>Forget secret</button>}</div>}
 			<span role="status" className="configurator-help">{busy ? 'Working…' : status}</span>
 		</div>;

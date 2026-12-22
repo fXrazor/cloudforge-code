@@ -19,6 +19,7 @@ import { extraFieldValue } from './additionalTerraform.ts';
 import { addressFindings, addressRanges, parentNetwork } from './networkAddressing.ts';
 import { providerFormFindings } from './providerFormRules.ts';
 import { retiredMessage } from './providerRules.ts';
+import { ID_IN_NAME_FIELD, idInNameFields } from './referenceRepairs.ts';
 import { isSensitiveExpression, isSensitiveProperty, type VariableValue } from './variables.ts';
 
 /** One place a diagnostic points at: a resource and, when known, the inspector field path. */
@@ -92,6 +93,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		const typeName = resourceDefinition(resource).type;
 		const retired = retiredMessage(typeName); if (retired) { add(resource.id, 'warning', 'Retired resource type: ' + retired + ' New projects can\'t add it from the palette.'); }
 		for(const message of resourceFormIssues(resource,architecture.variables,architecture,liveSchemas)){const at=message.indexOf(':');add(resource.id,'error',message,at>=0?message.slice(0,at).replace(/\[\d+\]/g,''):undefined);}
+		for (const field of idInNameFields(resource)) { add(resource.id, 'error', field + ' needs the other resource\'s name, but it reads its id. Azure rejects the id here.', field, { code: ID_IN_NAME_FIELD, remediation: 'End the reference in .name instead of .id.' }); }
 		const inheritedPaths = new Set(inheritedReferences(architecture, resource).map(reference => reference.path.join('.')));
 		for(const field of editableFields(resource,liveSchemas)){
 			if(field.name==='name'){continue;}

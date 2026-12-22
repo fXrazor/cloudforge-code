@@ -21,6 +21,19 @@ export interface CommentPinView {
 
 const rank: Readonly<Record<HostCanvasComment['severity'], number>> = { info: 0, suggestion: 1, warning: 2, risk: 3 };
 
+function pinView(items: readonly HostCanvasComment[]): CommentPinView {
+	const sorted = [...items].sort((a, b) => rank[b.severity] - rank[a.severity] || b.createdAt.localeCompare(a.createdAt));
+	const lines = sorted.slice(0, 4).map(item => `${item.author === 'user' ? 'You' : item.author} (${item.severity}): ${item.text}${item.lastReply ? `\n  ↳ ${item.lastReply}` : ''}${item.edits?.length ? '\n  Changes are waiting for you.' : ''}`);
+	return { count: items.length, severity: sorted[0].severity, id: sorted[0].id, title: lines.join('\n') + (items.length > 4 ? `\n…and ${items.length - 4} more` : '') + '\nClick to open.' };
+}
+
+/** Pins on drawings, whose comments are kept under `canvas:` and the id of the drawing. */
+export function drawingPins(comments: HostCanvasComments | null | undefined): ReadonlyMap<string, CommentPinView> {
+	const found = new Map<string, HostCanvasComment[]>();
+	for (const item of comments?.items ?? []) { if (item.target.startsWith('canvas:')) { const id = item.target.slice(7); found.set(id, [...(found.get(id) ?? []), item]); } }
+	return new Map([...found].map(([id, items]) => [id, pinView(items)]));
+}
+
 export function commentPinViews(architecture: Architecture, comments: HostCanvasComments | null | undefined): ReadonlyMap<string, CommentPinView> {
 	const out = new Map<string, CommentPinView>();
 	if (!comments?.items.length) {
@@ -35,14 +48,7 @@ export function commentPinViews(architecture: Architecture, comments: HostCanvas
 		if (!items?.length) {
 			continue;
 		}
-		const sorted = [...items].sort((a, b) => rank[b.severity] - rank[a.severity] || b.createdAt.localeCompare(a.createdAt));
-		const lines = sorted.slice(0, 4).map(item => `${item.author} (${item.severity}): ${item.text}${item.lastReply ? `\n  ↳ ${item.lastReply}` : ''}`);
-		out.set(resource.id, {
-			count: items.length,
-			severity: sorted[0].severity,
-			id: sorted[0].id,
-			title: lines.join('\n') + (items.length > 4 ? `\n…and ${items.length - 4} more` : '') + '\nClick to open in AI Studio.',
-		});
+		out.set(resource.id, pinView(items));
 	}
 	return out;
 }

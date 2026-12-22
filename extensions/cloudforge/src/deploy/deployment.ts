@@ -9,6 +9,8 @@
  * Electron main; this extension never sees the confirmation token.
  */
 
+import { parseEnvironmentStates, type EnvironmentStates } from './environmentState.ts';
+
 export type DeploymentActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
 
 export type TargetVerificationStatus = 'verified' | 'localOnly' | 'unresolved';
@@ -117,6 +119,8 @@ export interface StudioInputInventory {
 	};
 	readonly targetSummary?: TargetVerification;
 	readonly stateSummary?: StateSummary;
+	/** What each environment has deployed. `null` when the state is not kept in the architecture folder. */
+	readonly environments?: EnvironmentStates | null;
 }
 
 export interface DeploymentTarget {
@@ -563,6 +567,7 @@ export function parseStudioInputInventory(value: unknown): StudioInputInventory 
 		: [];
 	const targetSummary = parseTargetVerification(value.targetSummary);
 	const stateSummary = parseStateSummary(value.stateSummary);
+	const environments = parseEnvironmentStates(value.environments);
 	return {
 		environment,
 		reviewRevision,
@@ -572,6 +577,7 @@ export function parseStudioInputInventory(value: unknown): StudioInputInventory 
 		review: { missing, conflicts, conflictDetails, rows },
 		...(targetSummary ? { targetSummary } : {}),
 		...(stateSummary ? { stateSummary } : {}),
+		...(environments !== undefined ? { environments } : {}),
 	};
 }
 

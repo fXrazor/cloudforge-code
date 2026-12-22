@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import type { Architecture, DesignMode } from './model.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
-import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
+import { drawnDimensions, isIconContainer, isResourceContainer } from './resourceHierarchy.ts';
 import { elementEndpoint, endpointElementId, endpointExists, endpointKey, normaliseEndpoint, type DesignEndpoint } from './connectionEndpoints.ts';
 import { floatingAnchors, type ElementBox } from './connectionGeometry.ts';
 import { isFloating } from './designEdgePresentation.ts';
@@ -40,12 +40,12 @@ export function connectionAnchor(architecture: Architecture, endpoint: DesignEnd
 	const port = value.port ?? (side === 'source' ? 'output' : 'input'); const right = port === 'output';
 	const resource = architecture.resources.find(resource => resource.id === id);
 	if (resource) {
-		const container = isResourceContainer(resource); const box = container ? resourceDimensions(architecture, resource, mode) : undefined;
+		const container = isResourceContainer(resource); const box = container ? drawnDimensions(architecture, resource, mode) : undefined;
 		const size = box ? box.width : mode === 'visual' ? resourceIconSize(resource) : 244; const height = box ? box.height : mode === 'visual' ? resourceIconSize(resource) : 200;
 		const origin = resource.positions[mode];
 		if (value.anchor) { return { x: Math.round((origin.x + size * value.anchor.x) * 10) / 10, y: Math.round((origin.y + height * value.anchor.y) * 10) / 10 }; }
 		if (port === 'top' || port === 'bottom') { return { x: origin.x + size / 2, y: origin.y + (port === 'bottom' ? height : 0) }; }
-		return { x: origin.x + (right ? size : 0), y: origin.y + (container ? 22 : mode === 'visual' ? size / 2 : 100) };
+		return { x: origin.x + (right ? size : 0), y: origin.y + (isIconContainer(resource, mode) ? height / 2 : container ? 22 : mode === 'visual' ? size / 2 : 100) };
 	}
 	const item = architecture.items.find(item => item.id === id && item.kind !== 'frame');
 	if (!item) { return undefined; }
@@ -64,7 +64,7 @@ export function elementBox(architecture: Architecture, id: string, mode: DesignM
 	const resource = architecture.resources.find(item => item.id === id);
 	if (resource) {
 		const origin = resource.positions[mode];
-		if (isResourceContainer(resource)) { return { ...origin, ...resourceDimensions(architecture, resource, mode) }; }
+		if (isResourceContainer(resource)) { return { ...origin, ...drawnDimensions(architecture, resource, mode) }; }
 		const size = mode === 'visual' ? resourceIconSize(resource) : 244;
 		return { x: origin.x, y: origin.y, width: size, height: mode === 'visual' ? size + 40 : 200 };
 	}

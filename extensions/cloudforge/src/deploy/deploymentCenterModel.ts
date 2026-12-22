@@ -12,6 +12,8 @@
 
 import { isStateSummaryBlocked, type DeploymentActionKind, type DeploymentDiagnostic, type DeploymentEvent, type DeploymentInputSummary, type DeploymentProgress, type DeploymentState, type PreparedDeployment, type StateSummary, type TargetBlocker, type TargetDestinationOperations, type TargetVerification, type TargetVerificationStatus } from './deployment.ts';
 import { MAX_COORDINATOR_BATCH_CHILDREN, type CoordinatorBatchSnapshot, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorRunSnapshot, type CoordinatorRunSummary } from './coordinatorClient.ts';
+import { redact } from './deployObservability.ts';
+import { isEnvironmentUndecided, type EnvironmentStates } from './environmentState.ts';
 
 export type DeploymentPhase = 'idle' | 'planning' | 'planned' | 'confirming' | 'running' | 'finished';
 
@@ -410,7 +412,14 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 	}
 	const stateSummary = input.stateSummary;
 	if (stateSummary) {
-		if (isStateSummaryBlocked(stateSummary)) {
+		if (isEnvironmentUndecided(stateSummary)) {
+			checks.push({
+				id: 'state',
+				tone: 'warn',
+				label: 'Local state · Whose resources are deployed?',
+				detail: 'This architecture was deployed before each environment had its own state. CloudForge asks once, when you plan, whether those resources are this environment.',
+			});
+		} else if (isStateSummaryBlocked(stateSummary)) {
 			const statusLabel = stateSummary.ownershipStatus === 'reconciliationRequired'
 				? 'Reconciliation required'
 				: stateSummary.ownershipStatus === 'conflict'
@@ -431,14 +440,14 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 				id: 'state',
 				tone: 'warn',
 				label: `Local state · Reuses existing state (${stateSummary.stateLabel})`,
-				detail: `Workspace ${stateSummary.workspace} (actual engine workspace; Studio environment label has no authority). Changing .tfvars updates this deployment's state rather than creating an isolated deployment.`,
+				detail: `Workspace ${stateSummary.workspace}. The plan updates what is already deployed there. Every environment has its own state, so the others are not touched.`,
 			});
 		} else {
 			checks.push({
 				id: 'state',
 				tone: 'ok',
 				label: `Local state · New (${stateSummary.stateLabel})`,
-				detail: `Workspace ${stateSummary.workspace} (actual engine workspace; Studio environment label has no authority).`,
+				detail: `Workspace ${stateSummary.workspace}. Nothing is deployed there yet. Other environments are not touched.`,
 			});
 		}
 	}
@@ -566,6 +575,15 @@ function storedDiagnostics(value: unknown): DeploymentDiagnostic[] | undefined {
 	});
 }
 
+/** Provider messages can quote a password, key or subscription id, so stored runs hold the masked text only. */
+function maskDiagnostic(diagnostic: DeploymentDiagnostic): DeploymentDiagnostic {
+	return { ...diagnostic, summary: redact(diagnostic.summary), ...(diagnostic.detail ? { detail: redact(diagnostic.detail) } : {}) };
+}
+
+function maskEvent(event: DeploymentEvent): DeploymentEvent {
+	return event.diagnostic ? { ...event, diagnostic: maskDiagnostic(event.diagnostic) } : event;
+}
+
 function storedEvents(value: unknown): DeploymentEvent[] | undefined {
 	if (!Array.isArray(value)) { return undefined; }
 	return value.slice(-MAX_STORED_EVENTS).flatMap(item => {
@@ -619,8 +637,8 @@ export function parseRunHistory(value: unknown): RunRecord[] {
 
 function detailOf(r: Record<string, unknown>): Pick<RunRecord, 'operations' | 'events' | 'diagnostics'> {
 	const operations = storedOperations(r.operations);
-	const events = storedEvents(r.events);
-	const diagnostics = storedDiagnostics(r.diagnostics);
+	const events = storedEvents(r.events)?.map(maskEvent);
+	const diagnostics = storedDiagnostics(r.diagnostics)?.map(maskDiagnostic);
 	return { ...(operations ? { operations } : {}), ...(events ? { events } : {}), ...(diagnostics ? { diagnostics } : {}) };
 }
 
@@ -651,8 +669,8 @@ export function runFromProgress(reviewed: ReviewedPlan, startedAt: number, targe
 		errors: progress ? progress.resources.filter(resource => resource.status === 'errored').length + progress.diagnostics.filter(d => d.severity === 'error').length : 0,
 		target,
 		operations,
-		events: events.slice(-MAX_STORED_EVENTS),
-		diagnostics: (progress?.diagnostics ?? []).slice(0, 20),
+		events: events.slice(-MAX_STORED_EVENTS).map(maskEvent),
+		diagnostics: (progress?.diagnostics ?? []).slice(0, 20).map(maskDiagnostic),
 	};
 }
 
@@ -740,6 +758,8 @@ export interface DeploymentCenterState {
 	readonly engineLabel?: string;
 	/** Workspace and variable file summary (auto-loaded vs chosen `-var-file`). */
 	readonly inputSummary?: DeploymentInputSummary;
+	/** What each environment has deployed, shown beside its name. */
+	readonly environments?: EnvironmentStates | null;
 	/** Known variable files in the architecture root, distinguishing auto-loaded vs selectable. */
 	readonly varFiles?: readonly { readonly file: string; readonly autoLoaded: boolean }[];
 	/** Currently selected `-var-file` for this architecture (unified with Studio & Command Palette). */

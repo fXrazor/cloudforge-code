@@ -121,6 +121,11 @@ export interface ImportPlanInput {
 	 * declares keeps its own value.
 	 */
 	readonly defaults?: Readonly<Record<string, string>>;
+	/**
+	 * The person's own Terraform, pasted: no template heading, names keep their stem, and address ranges
+	 * are only checked, never moved.
+	 */
+	readonly pasted?: boolean;
 	/** terraform.tfvars body for variables this add introduces. Omitted for variables the architecture already has. */
 	readonly parameterFileContents?: string;
 }
@@ -166,7 +171,7 @@ interface TemplateCidr extends NetworkRange {
 	 * Set when the range comes from a value CloudForge must not change: one the user typed, or a
 	 * variable the architecture already declares. A clash is reported, never moved behind their back.
 	 */
-	readonly fixed?: { readonly variable: string; readonly why: 'entered' | 'shared' };
+	readonly fixed?: { readonly variable: string; readonly why: 'entered' | 'shared' | 'pasted' };
 }
 
 /** A range written as `var.NAME` or `[var.NAME]`, read from the variable's default. */
@@ -385,7 +390,8 @@ function replaceToken(text: string, from: string, to: string): string {
 		const before = at === 0 ? '' : text[at - 1];
 		const after = text[at + from.length] ?? '';
 		out += text.slice(i, at);
-		if ((!before || !IDENT.test(before)) && (!after || !IDENT.test(after))) {
+		// `data.azurerm_subnet.apps` is not `azurerm_subnet.apps`, and `var.size-new` is not `var.size`.
+		if ((!before || !IDENT.test(before) && before !== '.') && (!after || !IDENT.test(after) && after !== '-')) {
 			out += to;
 		} else {
 			out += from;
@@ -484,10 +490,12 @@ function planCidrMoves(ranges: readonly TemplateCidr[], existing: readonly Netwo
 		if (range.fixed) {
 			placed.push({ from: range, to: range });
 			const free = suggestCidr(range, range.network, existing, placed.filter(item => item.from !== range).map(item => item.to));
-			const what = range.fixed.why === 'entered'
+			const what = range.fixed.why === 'pasted'
+				? range.address
+				: range.fixed.why === 'entered'
 				? `the value you entered for var.${range.fixed.variable}`
 				: `var.${range.fixed.variable}, which this architecture already declares`;
-			const fix = range.fixed.why === 'entered' ? 'Go back and change it' : `Change var.${range.fixed.variable} after adding`;
+			const fix = range.fixed.why === 'pasted' ? 'Change it after adding' : range.fixed.why === 'entered' ? 'Go back and change it' : `Change var.${range.fixed.variable} after adding`;
 			conflicts.push({ address: range.address, from: range.text, message: `${range.text} (${what}) overlaps ${overlap.text}.${free ? ` ${free.text} is free.` : ''} ${fix}, or the networks will clash.` });
 			continue;
 		}
@@ -601,7 +609,7 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 					continue;
 				}
 				if (already !== undefined || takenVariables.has(name)) {
-					const to = uniqueName(takenVariables, already !== undefined ? `tpl_${name}` : name);
+					const to = uniqueName(takenVariables, already !== undefined && !input.pasted ? `tpl_${name}` : name);
 					variables.push({ from: name, to, action: 'rename', reason: already !== undefined ? 'The open architecture uses this name for a different type.' : 'That variable name is already taken.', ...(entered !== undefined ? { value: 'set' as const } : {}) });
 					variableRemap.set(name, to);
 				} else {
@@ -632,7 +640,7 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 				templateResources.push({ block, address });
 				const network = block.kind === 'resource' && NETWORK_TYPE.test(block.labels[0] ?? '');
 				for (const cidr of collectCidrs(block)) {
-					templateCidrs.push({ ...cidr, address, network });
+					templateCidrs.push({ ...cidr, address, network, ...(input.pasted ? { fixed: { variable: '', why: 'pasted' as const } } : {}) });
 				}
 			}
 			keptBlocks.push({ text: raw, kind: block.kind, comments });
@@ -647,6 +655,7 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 			if (templateCidrs.some(item => item.address === address && item.text === cidr.text)) { continue; }
 			const decision = variables.find(item => item.from === cidr.variable);
 			const fixed = decision?.action === 'reuse' ? { variable: cidr.variable, why: 'shared' as const }
+				: input.pasted ? { variable: cidr.variable, why: 'pasted' as const }
 				: decision?.value === 'set' ? { variable: decision.to, why: 'entered' as const } : undefined;
 			templateCidrs.push({ ...cidr, address, network, ...(fixed ? { fixed } : {}) });
 		}
@@ -688,7 +697,7 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 			list.push(block.text);
 			sections.set(name, list);
 		}
-		const header = `# ${input.templateName.replace(/[\r\n]+/g, ' ')} (template ${input.templateId} ${input.templateVersion})\n`;
+		const header = input.pasted ? '' : `# ${input.templateName.replace(/[\r\n]+/g, ' ')} (template ${input.templateId} ${input.templateVersion})\n`;
 		for (const name of STANDARD_ORDER) {
 			const texts = sections.get(name);
 			if (!texts) { continue; }
@@ -723,7 +732,7 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 		summaryParts.push(`${addressRemaps.length} renamed to avoid collisions`);
 	}
 	if (cidrConflicts.length) {
-		summaryParts.push(`${cidrConflicts.length} address-range overlap${cidrConflicts.length === 1 ? '' : 's'} adjusted`);
+		summaryParts.push(`${cidrConflicts.length} address-range overlap${cidrConflicts.length === 1 ? '' : 's'} ${input.pasted ? 'to check' : 'adjusted'}`);
 	}
 	if (parameterFileName) {
 		summaryParts.push(`values in ${parameterFileName}`);

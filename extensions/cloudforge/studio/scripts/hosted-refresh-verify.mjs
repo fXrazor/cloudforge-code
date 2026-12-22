@@ -51,7 +51,7 @@ await page.goto(url, { timeout: 20_000 });
 console.log('preview loaded');
 await page.waitForTimeout(1500);
 const send = async message => { await page.evaluate(data => window.postMessage(data, '*'), message); await page.waitForTimeout(500); };
-const undoEnabled = () => page.getByLabel('Undo', { exact: true }).isEnabled();
+const undoEnabled = () => page.getByLabel('Undo', { exact: true }).first().isEnabled();
 const badge = () => page.evaluate(() => [...document.querySelectorAll('header *')].map(element => element.textContent ?? '').find(text => /^rev [0-9a-f]{8}/.test(text.trim()))?.trim() ?? '');
 const nodeIds = () => page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].map(element => element.getAttribute('data-id')));
 const shot = name => page.screenshot({ path: path.join(outDir, name + '.png') });

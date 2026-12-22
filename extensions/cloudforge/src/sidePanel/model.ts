@@ -598,8 +598,8 @@ ul { margin: 0; padding-left: 18px; font-size: 13px; } .connections { list-style
 .arch-dot.is-error { background: var(--vscode-problemsErrorIcon-foreground, var(--vscode-errorForeground, #e51400)); opacity: 1; }
 .arch-dot.is-warning { background: var(--vscode-problemsWarningIcon-foreground, var(--vscode-editorWarning-foreground, #cca700)); opacity: 1; }
 .arch-dot.is-ok { background: var(--vscode-testing-iconPassed, #388a34); opacity: 0.85; }
-button { font: inherit; font-size: 12px; font-weight: 500; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid transparent; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); } button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+button { font: inherit; font-size: 12px; font-weight: 500; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid transparent; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); } button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 @media (max-width: 760px) { body { padding: 20px; } .grid { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -1121,9 +1121,9 @@ const PURPOSE: Readonly<Record<CloudProvider, string>> = {
 	google: 'Link the Google Cloud project this project deploys to. CloudForge then runs plans against it with your gcloud sign-in, after checking that gcloud is set to that project. You do not need a link to design, save or validate Terraform.',
 };
 
-function button(label: string, data: Record<string, string | number>, options: { primary?: boolean; disabled?: boolean; title?: string } = {}): string {
+function button(label: string, data: Record<string, string | number>, options: { primary?: boolean; danger?: boolean; disabled?: boolean; title?: string } = {}): string {
 	const attrs = Object.entries(data).map(([key, value]) => ` data-${key}="${escapeHtml(String(value))}"`).join('');
-	return `<button${options.primary ? ' class="primary"' : ''}${attrs}${options.disabled ? ' disabled' : ''}${options.title ? ` title="${escapeHtml(options.title)}"` : ''}>${escapeHtml(label)}</button>`;
+	return `<button${options.danger ? ' class="danger"' : options.primary ? ' class="primary"' : ''}${attrs}${options.disabled ? ' disabled' : ''}${options.title ? ` title="${escapeHtml(options.title)}"` : ''}>${escapeHtml(label)}</button>`;
 }
 
 function logo(input: CloudAccountsPageInput, provider: CloudProvider, size: 'small' | 'large'): string {
@@ -1304,15 +1304,15 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 				? '<span class="chip ok">Ready</span>'
 				: '<span class="tag warn">Missing</span>';
 			const updated = secret.updatedAt ? ` · Updated ${escapeHtml(secret.updatedAt)}` : '';
-			return `<li class="target"><div class="who"><div><code>var.${escapeHtml(secret.varName)}</code> <span class="tag">${escapeHtml(secretTypeLabel(secret.secretType))}</span>${statusChip}</div><div class="muted">${escapeHtml(secret.label)}${updated}</div></div><div class="actions">${button('Replace…', { message: 'replaceProjectSecret', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId })}</div></li>`;
+			return `<li class="target"><div class="who"><div><code>var.${escapeHtml(secret.varName)}</code> <span class="tag">${escapeHtml(secretTypeLabel(secret.secretType))}</span>${statusChip}</div><div class="muted">${escapeHtml(secret.label)}${updated}</div></div><div class="actions">${button('Replace…', { message: 'replaceProjectSecret', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId }, { danger: true })}</div></li>`;
 		}).join('');
 		return `<section class="card" id="project-secrets"><header><h2>Project Secrets (Encrypted Local Store)</h2>${addBtn}</header>${explanation}<ul class="targets">${rows}</ul></section>`;
 	})();
 
 	const keys = input.projectOpen && provider === 'google' && connection?.keyStored
-		? `<section class="card"><h2>Stored key</h2><p class="muted">Windows protects the service account key for this user with DPAPI. Deleting it keeps the project link and does not revoke the key in Google Cloud.</p><div class="actions">${button('Delete key', { message: 'deleteKey', provider })}</div></section>`
+		? `<section class="card"><h2>Stored key</h2><p class="muted">Windows protects the service account key for this user with DPAPI. Deleting it keeps the project link and does not revoke the key in Google Cloud.</p><div class="actions">${button('Delete key', { message: 'deleteKey', provider }, { danger: true })}</div></section>`
 		: input.projectOpen && provider !== 'google' && connection?.linked
-		? `<section class="card"><h2>Stored key <span class="tag warn">Not recommended</span></h2><p class="muted">${connection.keyStored ? 'A key is stored for this project in Windows Credential Manager. It is never shown again.' : `No key is stored. CloudForge uses your ${escapeHtml(connection.signIn)} sign-in, which is safer than a long-lived ${provider === 'azure' ? 'client secret' : 'access key'}.`}</p><div class="actions">${button(connection.keyStored ? 'Replace key…' : 'Store a key…', { message: 'storeKey', provider })}${connection.keyStored ? button('Delete key', { message: 'deleteKey', provider }) : ''}</div></section>`
+		? `<section class="card"><h2>Stored key <span class="tag warn">Not recommended</span></h2><p class="muted">${connection.keyStored ? 'A key is stored for this project in Windows Credential Manager. It is never shown again.' : `No key is stored. CloudForge uses your ${escapeHtml(connection.signIn)} sign-in, which is safer than a long-lived ${provider === 'azure' ? 'client secret' : 'access key'}.`}</p><div class="actions">${button(connection.keyStored ? 'Replace key…' : 'Store a key…', { message: 'storeKey', provider })}${connection.keyStored ? button('Delete key', { message: 'deleteKey', provider }, { danger: true }) : ''}</div></section>`
 		: '';
 
 	const safety = `<details class="card how"><summary><h2>How CloudForge keeps your credentials safe</h2></summary><ul>
@@ -1378,9 +1378,10 @@ ul { list-style: none; margin: 0; padding: 0; }
 .shield::before { content: "✓"; font-weight: 700; } .shield.warn::before { content: "!"; } .shield.bad::before { content: "!"; }
 .shield.ok { color: var(--vscode-testing-iconPassed, #3fb950); } .shield.warn { color: var(--vscode-editorWarning-foreground, #d29922); } .shield.bad { color: var(--vscode-errorForeground, #f85149); }
 .how summary { cursor: pointer; list-style: revert; } .how ul { list-style: disc; padding-left: 18px; margin-top: 10px; } .how li { margin: 4px 0; }
-button { font: inherit; font-size: 12px; font-weight: 500; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid var(--vscode-button-border, transparent); border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+button { font: inherit; font-size: 12px; font-weight: 500; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid var(--vscode-button-border, transparent); border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
 button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
-button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); } button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+button:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); } button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+button.danger { color: var(--vscode-errorForeground); background: transparent; border-color: var(--vscode-errorForeground); } button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 14%, transparent); }
 button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 @media (max-width: 720px) { .shell { grid-template-columns: 1fr; } .rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); padding: 12px; } .rail h1 { display: none; } .prov { width: auto; } main { padding: 20px 16px 32px; } .targets > li, .accounts > li, .signin > li { flex-direction: column; } .actions { justify-content: flex-start; } .findings > li { grid-template-columns: auto minmax(0, 1fr); } .findings .actions { grid-column: 2; } .check-link { margin-top: 0; border-top: 0; border-left: 1px solid var(--vscode-panel-border); border-radius: 8px; } }
 </style>

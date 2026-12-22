@@ -87,12 +87,13 @@ export function HistoryPanel({ state, live, onRefresh, onUndo, onOpenFile, onOpe
 				<h2 className="history-section-title"><History size={14} aria-hidden="true" /> Saved</h2>
 				{scopeLabel && <span className="session-steps-count" title={scopeLabel}>{state?.scope?.kind === 'file' ? state.scope.title : nodes.filter(node => node.role === 'step').length + ' saved ' + (nodes.filter(node => node.role === 'step').length === 1 ? 'step' : 'steps')}</span>}
 			</header>
-			<p className="history-panel-note" title={state?.scope?.restore}>{revisions ? 'Every save of this architecture. Pick one to see its files or restore it.' : 'Saved canvas steps. Pick one to see its files or undo it.'}</p>
+			<p className="history-panel-note" title={state?.scope?.restore}>{revisions ? 'Each step is your design right after that change. To undo a change, restore the step below it.' : 'Saved canvas steps. Pick one to see its files or undo it.'}</p>
 			<details className="history-guide">
 				<summary>How saving and restoring work</summary>
 				{revisions ? <ul>
 					<li>Every canvas save, code save, layout change, AI change and template import is one step. Dragging is one step once you stop.</li>
 					<li>Select a step to read its time and files. Click a file to compare that revision with the file on disk.</li>
+					<li>Restoring a step brings back the design right after it. If a step deleted something, open it in the Restore Center and choose <strong>Bring back what was deleted</strong> to keep your other edits.</li>
 					<li>Your current state is saved as a checkpoint before any restore, so a restore can be undone.</li>
 					<li>History does not run Terraform and does not change what is deployed.</li>
 				</ul> : <ul>

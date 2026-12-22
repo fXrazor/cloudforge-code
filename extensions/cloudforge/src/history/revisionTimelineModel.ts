@@ -5,7 +5,7 @@
 
 // Timeline rows for Restore Center revisions. No VS Code imports, so tests can load it.
 
-import { describeOrigin, type RevisionSummary } from './revisionModel.ts';
+import { describeOrigin, revisionTitle, type RevisionSummary } from './revisionModel.ts';
 import type { ArchitectureRef } from './revisionService.ts';
 
 export const TIMELINE_REVISION_CONTEXT = 'cloudforge:revision';
@@ -28,7 +28,7 @@ export function timelineRow(ref: ArchitectureRef, revision: RevisionSummary, fil
 	const lines = change ? `+${change.addedLines} −${change.removedLines}` : '';
 	const tags = [revision.name ? 'Snapshot' : '', revision.kind === 'restore' ? 'Restore' : '', revision.kind === 'checkpoint' ? 'Checkpoint' : ''].filter(Boolean);
 	return {
-		label: revision.name && revision.name !== revision.label ? `${revision.name} — ${revision.label}` : revision.label,
+		label: revision.name && revision.name !== revision.label ? `${revision.name} — ${revision.label}` : revisionTitle(revision),
 		description: [`#${revision.sequence}`, describeOrigin(revision), lines, ...tags].filter(Boolean).join(' · '),
 		tooltip: 'Click to see what this revision changed. Restore… plans a restore first; nothing changes until you confirm, and Terraform never runs.',
 		icon: revision.kind === 'restore' ? 'history' : revision.kind === 'checkpoint' ? 'shield' : revision.name || revision.kind === 'snapshot' ? 'bookmark' : revision.origin === 'ai' ? 'sparkle' : revision.layoutOnly ? 'layout' : 'git-commit',

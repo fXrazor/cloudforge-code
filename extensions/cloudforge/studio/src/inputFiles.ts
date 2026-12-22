@@ -17,6 +17,13 @@ export interface InputReply {
 	revision?: string;
 	assigned?: boolean;
 	value?: VariableValue;
+	/** What each environment has deployed. `null` when the state is not kept in the architecture folder; missing from an older engine. */
+	environments?: {
+		shared: { workspace: string; resources: number; environment: string | null };
+		environments: { name: string; workspace: string; hasFile: boolean; resources: number; undecided: boolean }[];
+	} | null;
+	/** `setMany`: the inputs that were written. */
+	saved?: string[];
 }
 
 type Request = Omit<Extract<HostOutboundMessage, { type: 'studioInput' }>, 'type' | 'requestId' | 'sourceRevision'>;
@@ -35,6 +42,20 @@ export function requestInput(bridge: StudioHostBridge, sourceRevision: string, r
 			resolve(message.result as InputReply);
 		});
 		bridge.post({ type: 'studioInput', requestId, sourceRevision, ...request });
+	});
+}
+
+/** Hands pasted Terraform to the host, which plans it, asks the person, and writes it to the .tf files. */
+export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: string, text: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }> {
+	const requestId = crypto.randomUUID();
+	return new Promise(resolve => {
+		// The host waits for a person to confirm, so there is no time limit on this one.
+		const unsubscribe = bridge.subscribe(message => {
+			if (message.type !== 'addTerraformResult' || message.requestId !== requestId) { return; }
+			unsubscribe();
+			resolve(message);
+		});
+		bridge.post({ type: 'addTerraform', requestId, sourceRevision, text });
 	});
 }
 

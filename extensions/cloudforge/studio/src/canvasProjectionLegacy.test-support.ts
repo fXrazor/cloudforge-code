@@ -7,7 +7,7 @@ import type { Action, Architecture, DesignMode } from './model.ts';
 import type { CanvasNode } from './ResourceNode.tsx';
 import { sceneOrder } from './canvasOperations.ts';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
-import { inheritedDependencies, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, visualParentId } from './resourceHierarchy.ts';
+import { inheritedDependencies, isResourceContainer, resourceDimensions, visualDescendants, visualParentId } from './resourceHierarchy.ts';
 import { infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -51,7 +51,7 @@ export function legacyDesignCanvasNodes(architecture: Architecture, mode: Design
 	}));
 	return [...boardNodes, ...resourceNodes].map(node => ({
 		...node, selected: selectedIds.includes(node.id), draggable: mode === 'visual' && !(node.type === 'board' ? node.data.item.canvasLocked : node.data.resource.canvasLocked||isResourceContainer(node.data.resource)&&visualDescendants(architecture,node.id).some(child=>child.canvasLocked)), connectable: mode === 'visual', deletable: mode === 'visual',
-		zIndex: node.type === 'board' && node.data.item.kind === 'frame' ? -100 : node.type==='resource' && isResourceContainer(node.data.resource) ? -80+visualAncestors(architecture,node.data.resource).length : order.indexOf(node.id) + 1
+		zIndex: node.type === 'board' && node.data.item.kind === 'frame' || node.type === 'resource' && isResourceContainer(node.data.resource) ? order.indexOf(node.id) - order.length - 1 : order.indexOf(node.id) + 1
 	} as CanvasNode)).sort((a, b) => {
 		const depth = (node: CanvasNode) => { let parent = node.parentId; let count = 0; const seen = new Set<string>(); while (parent && !seen.has(parent)) { seen.add(parent); count++; parent = [...boardNodes, ...resourceNodes].find(node => node.id === parent)?.parentId; } return count; };
 		return depth(a) - depth(b);

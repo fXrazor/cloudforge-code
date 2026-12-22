@@ -117,10 +117,10 @@ h2, h3 { margin: 0; }
 .dp-hint { font-size: 12px; margin-right: 4px; }
 
 /* Buttons and inputs */
-.dp-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--dp-border); background: var(--dp-card); color: var(--dp-fg); cursor: pointer; font-weight: 600; font-size: 12.5px; white-space: nowrap; transition: background 150ms ease, box-shadow 150ms ease; }
-.dp-btn:hover:not(:disabled) { background: var(--dp-card-2); }
+.dp-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--dp-accent) 55%, var(--dp-card)); background: color-mix(in srgb, var(--dp-accent) 18%, var(--dp-card)); color: var(--dp-fg); cursor: pointer; font-weight: 600; font-size: 12.5px; white-space: nowrap; transition: background 150ms ease, box-shadow 150ms ease; }
+.dp-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dp-accent) 32%, var(--dp-card)); }
 .dp-btn:disabled { opacity: .45; cursor: default; }
-.dp-btn.is-on { border-color: var(--dp-accent); box-shadow: inset 0 0 0 1px var(--dp-accent); }
+.dp-btn.is-on { background: color-mix(in srgb, var(--dp-accent) 45%, var(--dp-card)); border-color: var(--dp-accent); box-shadow: inset 0 0 0 1px var(--dp-accent); }
 .dp-primary { background: var(--dp-accent); border-color: transparent; color: #fff; box-shadow: 0 0 18px color-mix(in srgb, var(--dp-accent) calc(var(--dp-glow) * 80%), transparent); }
 .dp-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--dp-accent) 85%, #fff); }
 .dp-danger { background: color-mix(in srgb, var(--dp-delete) 20%, var(--dp-card)); border-color: var(--dp-delete); color: var(--dp-fg); }

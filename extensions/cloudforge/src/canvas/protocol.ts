@@ -7,6 +7,7 @@
 // Canvas Webview. Pure TypeScript with zero runtime `vscode` or DOM imports.
 // Trust boundary: Webviews never receive or send filesystem paths or process commands.
 
+import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
@@ -43,13 +44,40 @@ export interface CanvasComment {
 	readonly createdAt: string;
 	readonly replies: number;
 	readonly lastReply?: string;
+	/** The newest replies, oldest first. */
+	readonly thread?: readonly { readonly author: string; readonly text: string }[];
+	/** Edits of the canvas a model proposes. The Studio checks them, and only a person applies them. */
+	readonly edits?: readonly unknown[];
 }
 
 export interface CanvasComments {
 	readonly items: readonly CanvasComment[];
+	/** The model that answers a comment, when one is chosen. */
+	readonly model?: string;
 }
 
-export type CanvasCommentAction = 'open' | 'resolve' | 'ask';
+/** A comment written on the canvas, and what to ask the model about it. */
+export interface CanvasAsk {
+	readonly requestId: number;
+	/** A Terraform address, or `canvas:` and the id of a drawing. */
+	readonly target: string;
+	/** What the person wrote; empty when the model is asked to put its own edits right. */
+	readonly text: string;
+	/** The whole question; absent to only keep the comment. */
+	readonly prompt?: string;
+	/** Continues this comment. */
+	readonly id?: string;
+}
+
+export interface CanvasAnswer {
+	readonly requestId: number;
+	readonly id?: string;
+	readonly problem?: string;
+}
+
+export const MAX_CANVAS_ASK = 60_000;
+export const canvasCommentActions = ['open', 'resolve', 'ask', 'applied', 'dismiss', 'stop'] as const;
+export type CanvasCommentAction = typeof canvasCommentActions[number];
 
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
@@ -57,7 +85,7 @@ export type CanvasGridMode = 'lines' | 'dots' | 'none';
 export type ArchitectureLayer = 'infrastructure' | 'platforms' | 'applications' | 'security' | 'operations';
 export type CanvasFrameColor = 'blue' | 'emerald' | 'amber' | 'violet' | 'slate';
 export type CanvasAnnotationColor = 'amber' | 'blue' | 'emerald' | 'rose';
-export type ExportFormat = 'svg' | 'png' | 'markdown' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
+export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
 
 export const ARCHITECTURE_LAYERS: readonly ArchitectureLayer[] = [
 	'infrastructure',
@@ -877,6 +905,8 @@ export interface CanvasViewState {
 	 * `nodePositions` so the graph can never move a resource in the Architecture design.
 	 */
 	readonly graph?: CanvasGraphViewState;
+	/** What was drawn on the canvas (drawings, lines, groups, layers), as the Studio wrote it; the Studio checks it on reading. */
+	readonly board?: CanvasBoard;
 	/** Per-resource icon choices (Library icon, Replace icon, icon size), which Terraform does not record. */
 	readonly appearance?: Readonly<Record<string, CanvasResourceAppearance>>;
 	/** Resource id → Terraform address when the state was written, so the Studio can follow renumbered node ids. */
@@ -892,11 +922,68 @@ export interface CanvasResourceAppearance {
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
 	readonly visualParent?: string | null;
 	readonly containerSize?: { readonly width: number; readonly height: number };
+	/** A container shown as just its icon and name. */
+	readonly containerStyle?: 'icon';
+	/** The colours chosen for a container box. */
+	readonly containerFill?: string;
+	readonly containerBorder?: string;
+	/** The page of documentation written on it. */
+	readonly doc?: { readonly kind: string; readonly body: string };
 }
 
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
 const MAX_APPEARANCE_ENTRIES = 2048;
 const isIconPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 200 && /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg$/.test(value) && !value.includes('..');
+
+export interface CanvasComponent {
+	readonly id: string;
+	readonly name: string;
+	readonly createdAt: number;
+	readonly architecture: Readonly<Record<string, unknown>>;
+}
+
+/** Components belong to a project and are shared by its architectures. */
+export interface CanvasComponentList {
+	readonly components: readonly CanvasComponent[];
+	/** The project they belong to; absent when none is open. */
+	readonly project?: string;
+	/** How many wait outside any project, ready to be moved into this one. */
+	readonly loose?: number;
+}
+
+export interface CanvasBoard {
+	readonly items: readonly unknown[];
+	readonly connections: readonly unknown[];
+	readonly groups?: readonly unknown[];
+	readonly layerOrder?: readonly unknown[];
+	readonly dependencyStyles?: Readonly<Record<string, unknown>>;
+	readonly views?: readonly unknown[];
+}
+
+/** One page of documentation, and all the pages on the resources of one architecture. */
+const MAX_DOC_CHARS = 20_000;
+const MAX_ALL_DOC_CHARS = 1024 * 1024;
+const MAX_BOARD_CHARS = 1024 * 1024;
+
+/** A plain-data copy of the drawn board with only its known parts, or undefined when it is malformed or too large. */
+function sanitizeBoard(value: unknown): CanvasBoard | undefined {
+	if (!isRecord(value) || !Array.isArray(value.items) || !Array.isArray(value.connections)) {
+		return undefined;
+	}
+	try {
+		const text = JSON.stringify({
+			items: value.items.filter(isRecord),
+			connections: value.connections.filter(isRecord),
+			...(Array.isArray(value.groups) ? { groups: value.groups.filter(isRecord) } : {}),
+			...(Array.isArray(value.layerOrder) ? { layerOrder: value.layerOrder.filter(id => typeof id === 'string') } : {}),
+			...(isRecord(value.dependencyStyles) ? { dependencyStyles: value.dependencyStyles } : {}),
+			...(Array.isArray(value.views) ? { views: value.views.filter(isRecord).slice(0, 40) } : {}),
+		});
+		return text.length <= MAX_BOARD_CHARS ? JSON.parse(text) as CanvasBoard : undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /** Keeps only well-formed icon paths, sizes and kinds; unknown keys are dropped. */
 const TERRAFORM_ADDRESS = /^(?:module\.[A-Za-z_][A-Za-z0-9_-]{0,127}|(?:data\.)?[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})$/;
@@ -925,7 +1012,7 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		return undefined;
 	}
 	const out: Record<string, CanvasResourceAppearance> = {};
-	let count = 0;
+	let count = 0; let documentation = 0;
 	for (const [id, raw] of Object.entries(value)) {
 		if (count >= MAX_APPEARANCE_ENTRIES) {
 			break;
@@ -943,8 +1030,15 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const size = raw.containerSize;
 		const validDimension = (dimension: unknown): dimension is number => typeof dimension === 'number' && Number.isFinite(dimension) && dimension > 0 && dimension <= 1_000_000;
 		const containerSize = isRecord(size) && validDimension(size.width) && validDimension(size.height) ? { width: size.width, height: size.height } : undefined;
-		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}) };
+		const page = raw.doc;
+		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body } : undefined;
+		documentation += doc?.body.length ?? 0;
+		const containerStyle = raw.containerStyle === 'icon' ? raw.containerStyle : undefined;
+		const colour = (hex: unknown) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined;
+		const containerFill = colour(raw.containerFill);
+		const containerBorder = colour(raw.containerBorder);
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}) };
 			count++;
 		}
 	}
@@ -1098,6 +1192,8 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 }
 
 export type ExtensionToWebviewMessage =
+	/** What became of pasted Terraform. `addresses` are the resources that are now in the architecture. */
+	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
@@ -1136,6 +1232,8 @@ export type ExtensionToWebviewMessage =
 	}
 	/** Recent and deleted quick sketches, sent after the start screen and after every sketch change. */
 	| { readonly type: 'sketchList'; readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }
+	/** The project's reusable components, sent when asked for and after every change. */
+	| CanvasComponentList & { readonly type: 'componentList'; readonly saved?: string; readonly message?: string }
 	| { readonly type: 'sketchSaved'; readonly sketch: CanvasSketchSummary }
 	| { readonly type: 'sketchSaveFailed'; readonly message: string }
 	| { readonly type: 'sketchLoaded'; readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> }
@@ -1228,6 +1326,7 @@ export type ExtensionToWebviewMessage =
 	| import('./studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
+	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1429,6 +1528,12 @@ export type ExtensionToWebviewMessage =
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
+	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
+	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
+	/** Several public values for one variables file, confirmed once. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
+	/** Whose resources are the ones deployed before each environment had its own state? The host asks the person. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'claimState'; name: string; file: string; revision?: undefined; value?: undefined }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
@@ -1502,6 +1607,12 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. */
 	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly close?: boolean; readonly architecture: Readonly<Record<string, unknown>> }
+	/** Reusable components: named by the id the host gave them, as sketches are. */
+	| { readonly type: 'requestComponents' }
+	| { readonly type: 'componentSave'; readonly name: string; readonly architecture: Readonly<Record<string, unknown>> }
+	| { readonly type: 'componentRename'; readonly componentId: string; readonly name: string }
+	| { readonly type: 'componentDelete'; readonly componentId: string }
+	| { readonly type: 'componentsMoveIn' }
 	| { readonly type: 'sketchOpen'; readonly sketchId: string }
 	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
 	| { readonly type: 'sketchDelete'; readonly sketchId: string }
@@ -1518,6 +1629,8 @@ export type WebviewToExtensionMessage =
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
 	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
+	| ({ readonly type: 'canvasAsk' } & CanvasAsk)
+	| { readonly type: 'canvasModel' }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
@@ -1707,6 +1820,7 @@ export function isValidExportFileName(value: unknown, format: ExportFormat): val
 	switch (format) {
 		case 'svg': return lower.endsWith('.svg');
 		case 'png': return lower.endsWith('.png');
+		case 'pptx': return lower.endsWith('.pptx');
 		case 'markdown': return lower.endsWith('.md');
 		case 'bundle': return lower.endsWith('.zip');
 		case 'bicep': return lower.endsWith('.bicep');
@@ -1749,6 +1863,8 @@ export interface CanvasCheckFinding {
 	readonly message: string;
 	/** The form field the check is about (`address_prefixes`, `security_rule.priority`), when it names one. */
 	readonly path?: string;
+	/** The resource is only on the canvas so far: its Terraform type and name, and the file it will be saved to. */
+	readonly draft?: { readonly type: string; readonly name: string; readonly file?: string };
 }
 
 function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | undefined {
@@ -1764,9 +1880,16 @@ function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | unde
 		if (item.path !== undefined && (typeof item.path !== 'string' || !item.path || item.path.length > 256)) {
 			return undefined;
 		}
-		findings.push(typeof item.path === 'string'
-			? { resourceId: item.resourceId, severity: item.severity, message: item.message, path: item.path }
-			: { resourceId: item.resourceId, severity: item.severity, message: item.message });
+		const draft = item.draft;
+		if (draft !== undefined && (!isRecord(draft) || typeof draft.type !== 'string' || !/^[a-z][a-z0-9_]{1,127}$/.test(draft.type) || typeof draft.name !== 'string' || !draft.name || draft.name.length > 256
+			|| (draft.file !== undefined && !isValidTfFileName(draft.file)))) {
+			return undefined;
+		}
+		findings.push({
+			resourceId: item.resourceId, severity: item.severity, message: item.message,
+			...(typeof item.path === 'string' ? { path: item.path } : {}),
+			...(isRecord(draft) ? { draft: { type: draft.type as string, name: draft.name as string, ...(draft.file !== undefined ? { file: draft.file as string } : {}) } } : {}),
+		});
 	}
 	return findings;
 }
@@ -2082,6 +2205,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		}
 	}
 
+	const board = sanitizeBoard(value.board);
 	return {
 		mode,
 		theme,
@@ -2102,6 +2226,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		...(value.libraryProvider === 'azure' || value.libraryProvider === 'aws' || value.libraryProvider === 'gcp' ? { libraryProvider: value.libraryProvider } : {}),
 		...(Object.keys(defaultRegions).length ? { defaultRegions } : {}),
 		...(graph ? { graph } : {}),
+		...(board ? { board } : {}),
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
 		...(value.layoutOrigin === 'template' || value.layoutOrigin === 'user' ? { layoutOrigin: value.layoutOrigin } : {}),
@@ -2206,6 +2331,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'renderResourceDraft', resourceId: value.resourceId, draft: draft as Record<string, unknown> };
 		}
+		case 'addTerraform':
+			return typeof value.requestId === 'string' && /^[\w-]{1,64}$/.test(value.requestId) && typeof value.sourceRevision === 'string' && /^[a-f0-9]{64}$/.test(value.sourceRevision)
+				&& typeof value.text === 'string' && value.text.trim().length > 0 && value.text.length <= MAX_PASTED_TERRAFORM
+				? { type: 'addTerraform', requestId: value.requestId, sourceRevision: value.sourceRevision, text: value.text }
+				: undefined;
 		case 'studioInput': {
 			const { requestId, sourceRevision, name, file, action, revision } = value;
 			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||
@@ -2213,12 +2343,20 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				typeof name !== 'string' || !/^[a-zA-Z_][\w-]{0,127}$/.test(name)) { return undefined; }
 			const base = { type: 'studioInput' as const, requestId, sourceRevision, name };
 			if (action === 'store' || action === 'forget' || action === 'inventory') {
-				return value.value === undefined ? { ...base, action } : undefined;
+				if (value.value !== undefined || file !== undefined && (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))) { return undefined; }
+				return { ...base, action, ...(file ? { file } : {}) };
 			}
+			if (action === 'claimState') { return typeof file === 'string' && /^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file) && value.value === undefined ? { ...base, action, file } : undefined; }
 			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
 			if (action === 'read') { return { ...base, action, file }; }
 			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }
 			if (action === 'clear') { return { ...base, action, file, revision }; }
+			if (action === 'setMany') {
+				const { values } = value; if (!isRecord(values)) { return undefined; }
+				const entries = Object.entries(values);
+				if (!entries.length || entries.length > 200 || entries.some(([key, item]) => !/^[a-zA-Z_][\w-]{0,127}$/.test(key) || item === undefined || item === null) || JSON.stringify(values).length > 65536) { return undefined; }
+				return { ...base, action, file, revision, values };
+			}
 			if (action !== 'set' || value.value == null || JSON.stringify(value.value).length > 65536) { return undefined; }
 			return { ...base, action, file, revision, value: value.value };
 		}
@@ -2505,6 +2643,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (
 				value.format !== 'svg'
 				&& value.format !== 'png'
+				&& value.format !== 'pptx'
 				&& value.format !== 'markdown'
 				&& value.format !== 'bicep'
 				&& value.format !== 'arm'
@@ -2520,7 +2659,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (value.encoding !== 'utf8' && value.encoding !== 'base64') {
 				return undefined;
 			}
-			if ((value.format === 'png' || value.format === 'bundle') && value.encoding !== 'base64') {
+			if ((value.format === 'png' || value.format === 'pptx' || value.format === 'bundle') && value.encoding !== 'base64') {
 				return undefined;
 			}
 			if (typeof value.content !== 'string' || value.content.length === 0 || value.content.length > MAX_EXPORT_CHARS) {
@@ -2605,6 +2744,22 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				...(value.close === true ? { close: true } : {}),
 			};
 		}
+		case 'requestComponents':
+			return { type: 'requestComponents' };
+		case 'componentsMoveIn':
+			return { type: 'componentsMoveIn' };
+		case 'componentSave': {
+			const architecture = parseSketchCanvas(value.architecture);
+			return architecture && typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 200
+				? { type: 'componentSave', name: value.name, architecture }
+				: undefined;
+		}
+		case 'componentDelete':
+			return typeof value.componentId === 'string' && SKETCH_ID.test(value.componentId) ? { type: 'componentDelete', componentId: value.componentId } : undefined;
+		case 'componentRename':
+			return typeof value.componentId === 'string' && SKETCH_ID.test(value.componentId) && typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 200
+				? { type: 'componentRename', componentId: value.componentId, name: value.name }
+				: undefined;
 		case 'sketchOpen':
 		case 'sketchDelete':
 		case 'sketchRestore':
@@ -2646,9 +2801,19 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'studioRequest', scope, action, value: payload, version };
 		}
 		case 'canvasComment':
-			return (value.action === 'open' || value.action === 'resolve' || value.action === 'ask') && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
-				? { type: 'canvasComment', action: value.action, id: value.id }
+			return canvasCommentActions.includes(value.action as CanvasCommentAction) && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
+				? { type: 'canvasComment', action: value.action as CanvasCommentAction, id: value.id }
 				: undefined;
+		case 'canvasModel':
+			return { type: 'canvasModel' };
+		case 'canvasAsk': {
+			const { requestId, target, text, prompt, id } = value;
+			if (typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || typeof target !== 'string' || !/^[\w.:"\[\]/-]{1,300}$/.test(target) || typeof text !== 'string' || text.length > 2000
+				|| (prompt !== undefined && (typeof prompt !== 'string' || !prompt || prompt.length > MAX_CANVAS_ASK)) || (id !== undefined && (typeof id !== 'string' || !/^c[a-z0-9]{1,40}$/.test(id))) || (!text.trim() && !(id && prompt))) {
+				return undefined;
+			}
+			return { type: 'canvasAsk', requestId, target, text: text.trim(), ...(prompt ? { prompt } : {}), ...(id ? { id } : {}) };
+		}
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }

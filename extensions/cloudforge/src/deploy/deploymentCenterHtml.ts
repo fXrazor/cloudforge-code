@@ -14,6 +14,7 @@ import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, 
 import { hasNewerWorkspaceEdits, isCoordinatorBatchActive, isCoordinatorBatchTerminal, isCoordinatorRunActive, isCoordinatorRunTerminal, type CoordinatorBatchStatus, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorOperationStatus, type CoordinatorRunSnapshot, type CoordinatorRunStatus } from './coordinatorClient.ts';
 import { describeTargets, isStateSummaryBlocked, type DeploymentInputSummary, type StateSummary, type TargetBlocker, type TargetVerification } from './deployment.ts';
 import { deploySteps } from './deployPlanModel.ts';
+import { deployedText, environmentOfVarFile, isEnvironmentUndecided } from './environmentState.ts';
 
 export function escapeHtml(value: string): string {
 	return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' })[character] ?? character);
@@ -85,6 +86,7 @@ function blockerActionsHtml(blocker: TargetBlocker, rowId: string, fallbackProvi
 }
 
 function stateBadgeFor(summary: StateSummary): { readonly label: string; readonly className: 'verified' | 'local' | 'warn' | 'unresolved' } {
+	if (isEnvironmentUndecided(summary)) { return { label: 'Asks when you plan', className: 'warn' }; }
 	if (isStateSummaryBlocked(summary)) {
 		if (summary.ownershipStatus === 'reconciliationRequired') { return { label: 'Reconciliation required', className: 'unresolved' }; }
 		if (summary.ownershipStatus === 'conflict') { return { label: 'Ownership conflict', className: 'unresolved' }; }
@@ -104,13 +106,13 @@ function stateSummaryHtml(stateSummary: StateSummary | undefined, engineLabel: s
 	const badge = stateBadgeFor(stateSummary);
 	const details: string[] = [
 		`<dt>State</dt><dd class="mono">${escapeHtml(stateSummary.stateLabel)}</dd>`,
-		`<dt>Workspace</dt><dd>${escapeHtml(stateSummary.workspace)} <span class="note">Actual engine workspace — Studio environment label has no authority.</span></dd>`,
+		`<dt>Workspace</dt><dd>${escapeHtml(stateSummary.workspace)}</dd>`,
 	];
 	if (engineLabel) {
 		details.push(`<dt>Engine</dt><dd>${escapeHtml(engineLabel)} <button type="button" class="inline-btn" data-action="chooseEngine" aria-label="Change engine">Change</button></dd>`);
 	}
 	if (stateSummary.ownershipStatus === 'owned' && !isStateSummaryBlocked(stateSummary)) {
-		details.push(`<dt>State reuse</dt><dd>Reuses existing local state. Changing .tfvars updates this deployment rather than creating an isolated deployment.</dd>`);
+		details.push(`<dt>State reuse</dt><dd>Updates what is already deployed here. Other environments have their own state and are not touched.</dd>`);
 	}
 	const blockersHtml = stateSummary.blockers.length
 		? `<ul class="blockers">${stateSummary.blockers.map(b => `<li class="blocker"><span class="blocker-msg">${escapeHtml(b.message)}</span><span class="note mono">${escapeHtml(b.code)}</span></li>`).join('')}</ul>`
@@ -196,8 +198,12 @@ function inputSelectorHtml(state: DeploymentCenterState, busy: boolean): string 
 		parts.push(`<p class="note">Auto-loaded inputs: <span class="mono">${escapeHtml(autoFiles.join(', '))}</span></p>`);
 	}
 	if (selectable.length) {
-		const options = [`<option value="">None (automatic inputs only)</option>`, ...selectable.map(file => `<option value="${escapeHtml(file)}"${state.selectedVarFile === file ? ' selected' : ''}>${escapeHtml(file)}</option>`)].join('');
-		parts.push(`<label class="varfile-picker"><span>Variable file (-var-file)</span><select aria-label="Variable file (-var-file)" data-action="selectVarFile"${busy ? ' disabled' : ''}>${options}</select></label>`);
+		const label = (name: string, file: string | undefined) => {
+			const deployed = deployedText(state.environments, file);
+			return deployed ? `${name} · ${deployed}` : name;
+		};
+		const options = [`<option value="">${escapeHtml(label('No environment', undefined))}</option>`, ...selectable.map(file => `<option value="${escapeHtml(file)}"${state.selectedVarFile === file ? ' selected' : ''}>${escapeHtml(label(environmentOfVarFile(file) ?? file, file))}</option>`)].join('');
+		parts.push(`<label class="varfile-picker"><span>Environment</span><select aria-label="Environment" data-action="selectVarFile"${busy ? ' disabled' : ''}>${options}</select></label>`);
 	}
 	return parts.join('');
 }
@@ -554,7 +560,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		const stateNotice = planState && isStateSummaryBlocked(planState)
 			? `<ul class="blockers">${planState.blockers.map(b => `<li class="blocker"><span class="blocker-msg">${escapeHtml(b.message)}</span><span class="note mono">${escapeHtml(b.code)}</span></li>`).join('')}</ul>`
 			: planState?.ownershipStatus === 'owned'
-				? `<p class="note">Reuses existing local state (<span class="mono">${escapeHtml(planState.stateLabel)}</span>). Changing .tfvars updates this deployment rather than creating an isolated deployment. Studio environment label has no authority.</p>`
+				? `<p class="note">Reuses existing local state (<span class="mono">${escapeHtml(planState.stateLabel)}</span>). Other environments have their own state and are not touched.</p>`
 				: '';
 		const acked = new Set(state.acknowledged ?? []);
 		const gate = reviewGate(plan, acked);
@@ -623,7 +629,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
-:root { --gap: 8px; --create: var(--vscode-gitDecoration-addedResourceForeground, #3fb950); --update: var(--vscode-gitDecoration-modifiedResourceForeground, #d29922); --delete: var(--vscode-gitDecoration-deletedResourceForeground, #f85149); --replace: var(--vscode-charts-orange, #db6d28); }
+:root { --gap: 8px; --create: var(--vscode-gitDecoration-addedResourceForeground, #3fb950); --update: var(--vscode-gitDecoration-modifiedResourceForeground, #d29922); --delete: var(--vscode-errorForeground, #f85149); --replace: var(--vscode-charts-orange, #db6d28); }
 html, body { height: 100%; }
 [hidden] { display: none !important; }
 body { margin: 0; padding: 0; font: var(--vscode-font-size)/1.45 var(--vscode-font-family); color: var(--vscode-foreground); display: flex; flex-direction: column; }
@@ -687,7 +693,7 @@ button:disabled { opacity: .5; cursor: default; }
 footer button.primary, footer button.danger { flex: 1; }
 .primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
-.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.secondary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .danger { background: transparent; color: var(--delete); border-color: var(--delete); }
 footer .danger { background: var(--delete); color: var(--vscode-button-foreground, #fff); }
 .danger-zone summary { color: var(--delete); }
@@ -731,8 +737,8 @@ select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .blocker { padding: 6px 8px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--delete) 45%, transparent); background: color-mix(in srgb, var(--delete) 10%, transparent); font-size: 12px; }
 .blocker-msg { display: block; color: var(--vscode-foreground); }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.inline-btn { padding: 2px 8px; font-size: 11px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
-.inline-btn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+.inline-btn { padding: 2px 8px; font-size: 11px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.inline-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 .shared-runs { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .shared-run-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; text-align: left; background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
 .shared-run-item:hover { background: var(--vscode-list-hoverBackground); }

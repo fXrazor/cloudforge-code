@@ -10,6 +10,147 @@ Branch claude/project-thread-thfyp7 from main, desktop only, no backend change. 
 - Bug pass (same day): merges are detected and read through MERGE_HEAD (worktrees and larger repositories included), files keep their bytes when a side is chosen, Share version finishes a merge done by hand first, a suggestion that saves nothing leaves no branch, unlinked branches still get newer versions, and personal technical graph settings no longer mark a layout as changed. Opening, suggesting, going back, combining by hand, keeping mine and layouts between two copies now pass in VS Code on Linux.
 - Not run: the CloudForge build and packaged app, Windows, a real GitHub account (so also Share architecture), layouts on the live Studio canvas.
 - Next: Dale tests from the checklist (project files, project-sharing/TEST-CHECKLIST.md), then merge. User guide: docs/cloudforge/user-guide/sharing-projects.md.
+## Separate state per environment, and pasted Terraform becomes real, 22 December 2026
+
+Claude, branch `claude/project-thread-efijuz`, stacked on PR #102. Needs cloudforge-backend#45 in the same release: without it every environment keeps using one shared state, and saving a template or pasted Terraform is refused, because the old service rejects the new `additionsOnly` field. Merge the backend first.
+
+- Environments: every `<name>.tfvars` that Terraform does not load by itself is an environment with its own workspace of the same name. The service sets `TF_WORKSPACE` for plan and apply. Counts and labels are in src/deploy/environmentState.ts, the table in studio/src/EnvironmentTable.tsx, the picker in deploymentCenterHtml.ts.
+- An older deployment in the shared state is never guessed. Plan, deploy and secrets stop until the person says whose it is (`decideEnvironment` in extension.ts, `claimState` in the protocol). The answer is in `cloudforge.environments.json`. No state file is moved.
+- Secrets are kept per environment, so they are entered once for each.
+- Pasted Terraform: src/templates/pastedTerraform.ts plans it with the template import planner (`pasted: true`), a native dialog shows the result, and it is written into the .tf files. Clashing names are renamed with their references, a literal secret becomes a sensitive variable without its value, missing providers are added, and backend, moved, import and removed blocks are left out with a note.
+- `applyNewArchitectureFiles` now sends `additionsOnly`. The service's block merge dropped comments and `locals`, so templates with locals lost them too.
+- CloudFormation still becomes a drawing only. Unsaved canvas changes must be saved before pasting.
+- The `add_resource` text in canvasAbilities.ts changed. Run `pnpm abilities` again for cloudforge-agent.
+- Checks: 791 Studio tests, 560 extension tests, both type checks, a browser check of both features, and plans, applies and saves against the real service with OpenTofu and Terraform under Wine. Not run: the packaged Windows app, a real cloud.
+## Restore Center: before, after and bring back, 22 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, on top of PR #102 at 04afcda0. Extension only (plus one Studio help text), paths under extensions/cloudforge.
+
+- Dale restored the revision that deleted resources and got the design without them. A revision is the state right after its change. The inspector now says so and offers "Go to before this change" (plans a restore of the parent), "Go to just after this change" and, after a delete, "Bring back what was deleted".
+- Bring back: src/history/bringBack.ts plans it (blocks and their comments from the parent, appended to the files on disk, old canvas places merged in), `RestoreCenterPanel.bringBack` confirms and writes through one VS Code workspace edit. References that the delete removed from other blocks do not come back.
+- `revisionTitle` (revisionModel.ts) names rows by what happened. Stored labels are unchanged; "Recorded as" shows them.
+- The old text said a layout-only revision leaves Terraform files alone. Wrong: every revision stores all files. Fixed.
+- A save that deletes blocks first records pending edits as their own revision (`removalPreviews` in extension.ts).
+- Row highlight, ring and side note use the point's colour (`--node`): cyan saves, blue layout, red deletes, orange restores, green current.
+- Checks: 554 extension tests (1 skipped), both type checks, rendered in Tokyo Night dark and light with Dale's history. Not run: the Windows app, a real bring back against the service.
+
+## Closed containers keep their contents, and Shift while dragging, 22 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, on top of the entry below. Studio only, paths under extensions/cloudforge/studio/src.
+
+- A container shown as its icon keeps what is inside, wherever that is dragged; its hidden border grows round it. Only another container takes the resource. Open the box to drag something out onto the canvas. `containerAfterDrag` and `closedExtent` in resourceHierarchy.ts.
+- While dragging, the container shows its border with a flashing green tick (stays or joins) or red cross (leaves). Resizing a container never detaches anything.
+- Shift: shiftKey.ts holds the key state and `alongOneAxis`; ElementResizer.tsx keeps proportions. React Flow starts an area selection for any Shift press, so DesignCanvas.tsx marks a pressed element `nokey` for that one press. Do not make that class permanent: React Flow then ignores Shift while the element has focus.
+- Shift+click outlined only the last element picked, although all were selected. Fixed in `onNodesChange`.
+- Checks: 789 Studio tests, type check, mouse-driven browser checks. Not run: the Windows app.
+
+## Sticky note text and the browser version, 22 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, which now starts from PR #102 at a451f205.
+
+- Sticky notes start in the centre (`drawingTextAlign`, `drawingVerticalAlign` in drawingTextFit.ts, also used by the exports) and their text grows with the note, up to 128px. DrawingText.tsx keeps 2px spare when it fits text, because `scrollWidth` is rounded and a line that only just fitted wrapped its last letter.
+- Browser version for Dale: https://claude.ai/artifact/8psgJQNCkorqNnMhn5qp6n. Build with `node build.ts --production --outdir <built>`, then `node scripts/pack-web-preview.ts <built> <page>`. It keeps the drawing in the browser over a reload.
+
+## Brand colours, container layering and the libraries, PR #102, 22 December 2026
+
+Claude, same branch and pull request as the entry below. Studio and extension only.
+
+- Colours: page buttons use the theme's main button colours. The guard in extensions/cloudforge/test/brandColours.test.ts refuses the grey secondary button variables in src and resources, and checks 4.5:1 text contrast in the three Tokyo Night themes. In the libraries and the Studio, a second-choice button is a violet tint and only the main action is solid. `--accent-solid` is for fills behind white text.
+- The canvas right-click menu had not opened since #101: a context provider sat between the menu and `<main>`, which dropped the handler. `<main>` must stay the direct child of `CanvasActionMenu` (DesignCanvas.tsx); a test guards it.
+- Layering: `sceneOrder` in studio/src/canvasOperations.ts now orders frames and container boxes too, as siblings per parent, always below lines and other elements. One step forward or backward passes the nearest overlapping element. Known limit: an icon in a lower frame still shows above an overlapping upper frame.
+- Selecting: studio/src/canvasHit.ts finds what is under a point. A filled frame or container is solid; clicking inside an empty one selects the innermost box; Alt+click goes one deeper; "Select here" lists everything. Shift and Space let the pointer through (`data-through`).
+- Real containers take a fill and a border: `containerFill` and `containerBorder` on Resource, saved with the canvas appearance and never in .tf.
+- Provider Library: logos in resources/providers/logos (NOTICE.md there), documentation links from `providerDocLinks` in src/providers/model.ts.
+- The `style` and `layer` entries of the ability map changed. Run `pnpm abilities` again for cloudforge-agent.
+- Checks: 784 Studio tests, 547 extension tests (1 skipped), both type checks, mouse-driven browser checks and dark and light renders. Not run: the packaged Windows app.
+
+## + handles, similar canvas bugs and unfinished items, PR #102, 22 December 2026
+
+Branch claude/project-thread-iwqh8c on fXrazor/vscode, from main 6aa4ebe3. PR #102 is open and not merged. Studio and extension only; no backend, agent or installer change. All paths are under extensions/cloudforge.
+
+- The + handles: a hover `scale` moved buttons placed with `transform: translate()`, and an edited node lost its `measured` size so React Flow hid it mid-click. Place canvas controls with the `translate` property, and pass replaced nodes through `keepMeasured` (studio/src/canvasProjection.ts). Files: SelectionResizeHandle.tsx, styles.css, canvasProjection.ts, canvasOperations.ts, ResourceNode.tsx, DesignCanvas.tsx.
+- Issue counts were too low until the first edit, because the checks ran before provider rules loaded. App.tsx and DesignCanvas.tsx now check again when the catalogue revision changes.
+- An AzureRM `*_name` field reading `.id` is an error with a "Use the name" button; an undeclared variable offers the one similar declared variable. studio/src/referenceRepairs.ts, diagnostics.ts, IssuesPanel.tsx, VariablePanel.tsx.
+- Saved deployment history kept error text unmasked in workspace storage. src/deploy/deploymentCenterModel.ts masks it when a run is recorded and when old runs are read. An old record on disk is only replaced the next time history is saved.
+- Checks: 665 Studio tests, 540 extension tests (539 passed, 1 skipped), both type checks, and mouse-driven checks of the browser preview. Not run: the packaged Windows app or a real deployment.
+
+PR #101 (`claude/project-thread-4k12dp`, 94bd5b6c) is merged into this branch, with its six small conflicts resolved. Merging #102 therefore brings #101 along.
+
+Added later the same day, all in studio/src unless a path is given:
+- draw.io import: drawio.ts reads .drawio, .dio and exported SVGs (first page) into ordinary shapes, frames and lines. Icons are matched by name and never guessed. Menu: Export, "Import draw.io…"; also drop, paste and the shapes drawer.
+- Saved views: savedViews.ts, ViewSwitcher.tsx, `Architecture.views`, action `setViews`. The canvas, document view and picture exports follow the open view (`shownDesign` in App.tsx). Checks, files and deployment always use the whole design. Kept with the board in the view state.
+- Cloud-neutral blocks: blocks.ts, BlockTools.tsx, `BoardItem.block`, action `makeReal`. The resource takes over the id of the block, so lines, frames and views keep it.
+- Environments: environments.ts, EnvironmentTable.tsx, opened from the Variables panel. Each environment is a `<name>.tfvars` file. `studioInput` has a new host-side action `setMany` (src/extension.ts) that confirms once and then calls the service's `set` for each value; the service did not change. All environments of an architecture share one Terraform state unless the workspace is switched. The table says so.
+- Issue links: a resource that is not saved yet has a Problems row in the file it will go to ("Not saved to Terraform yet"), and a row of another architecture opens that architecture. issueLinks.ts `draftIssueFile`, `draft` on `canvasChecks`.
+- The ability map has two new entries, `add_block` and `make_real`. Run `pnpm abilities` again for the copy in cloudforge-agent.
+- Checks: 775 Studio tests, 544 extension tests (543 passed, 1 skipped), both type checks, and browser checks against a stand-in for the host. Not run: the packaged Windows app, the real Rust service, a real deployment. scripts/hosted-refresh-verify.mjs stops at a caption that #101 removed and needs updating.
+- Next: Dale tests from the checklists, then merge #102. The installer is still on hold. Needs Dale: live sharing, and pasted Terraform as editable resources.
+
+## Mind maps out of Templates, components per project, 22 December 2026
+
+Claude, same branch and pull request (#101) as the three entries below. No installer built.
+
+- Mind maps are only on the creation toolbar (and M), as in Miro. The Templates drawer now holds cloud patterns and documents. The toolbar button has its own mind map icon.
+- Components belong to the open project and are shared by its architectures (Dale's decision). src/sketches/componentShelf.ts keeps them in `<project>/.cloudforge/components/<id>.json`, so they travel with the project folder and its Git repository. They are not yet part of an exported project bundle.
+- With no project open, such as in a quick sketch, they stay in globalStorage/components. The Components panel of a project then offers "Move into this project"; one that cannot be written stays where it was.
+
+Checks on Linux: 752 Studio tests, 544 extension tests, both type checks. Not tested: the Windows desktop.
+
+## Pages written as blocks, and comments the AI acts on, 22 December 2026
+
+Claude, same branch and pull request (#101) as the two entries below, plus branch `claude/project-thread-4k12dp` in cloudforge-agent (pull request to `dev`). No installer built.
+
+Page editor (studio/src/pageEditor, markdownBlocks.ts, codeTokens.ts, pageLinks.ts):
+- The features follow AFFiNE's editor; the code is our own, on ProseMirror (exact versions in package.json). NOTICES.md says so.
+- `/` menu, `@` links to elements, formatting strip, block handle, tables with sort, align and colours, a table shown as a board, callouts, foldable headings, code colours, paste from spreadsheets.
+- A page is still plain Markdown. markdownBlocks.ts is the only reader and writer. Colours and board settings sit in an HTML comment above the table.
+- Not included: images, equations, footnotes, calendar view, typed columns, merged cells.
+
+Comments that the linked model answers:
+- canvasAbilities.ts is the map of every canvas edit (39), as a graph with inputs and examples. canvasEdits.ts carries them out. canvasEdits.test.ts runs every example, and fails to compile when a new canvas command or action has no ability and no reason to be left out.
+- After changing the map, run `pnpm abilities <cloudforge-agent>/packages/cloudforge-context/src/canvas-abilities.json`.
+- CommentPanel.tsx asks through `canvasAsk`; aiStudio.ts `askOnCanvas` keeps the comment and calls the linked Claude, Codex or bridge model. canvasAsk.ts writes the question: names, types, lines, setting names and the page of that element, never setting values.
+- A model only proposes. The Studio checks the edits against the design, sends mistakes back once, lists the changes, and applies them as one undo step when the person presses Apply. Names are never guessed. Secrets, expressions, and values from variables or containers are refused.
+- Drawings are commented under `canvas:<id>`; resources under their Terraform address, as before.
+- newResource.ts now holds what App.tsx did when a catalogue resource is added.
+
+Checks on Linux: 752 Studio tests, 541 extension tests, 14 context tests, both type checks. The whole comment flow was driven in a browser against the real host code with a stand-in for the model. Not tested: a real Claude or Codex answer, the Windows desktop, the cloudforge-plugin tests (their packages are not installed here).
+
+Pull request #102 (plus handles) conflicts with this one in six small places. Its author left `/mnt/project-files/plus-handles/resolve-with-101.py` for whoever merges second.
+
+## Floating canvas, documentation on every element, templates and prompt bar, 22 December 2026
+
+Claude, same branch and pull request (#101) as the entry below. Studio and extension only. No installer built: Dale has it on hold. Plan and component breakdown: https://claude.ai/artifact/2ySrTD8YJQKDEYNQ3NzvTh
+
+New in extensions/cloudforge/studio/src:
+- Shell: the Architecture view floats its header, dock, drawers and prompt bar over the canvas (`is-floating` in App.tsx, last block of styles.css). Other views keep the full-width header. Present mode steps through the frames.
+- Documentation: `doc { kind, body }` on resources and drawings (elementDocs.ts, DocPanel.tsx, DocCard.tsx, Markdown.tsx). 20,000 characters per page, 1 MB in total, checked in src/canvas/protocol.ts. Saved with the canvas, never written to Terraform. DocumentView.tsx is worked out from frames and containers and is not stored.
+- Drawers: LibraryPacks.tsx, PatternLibrary.tsx, designPatterns.ts (four patterns) and mind maps (mindMap.ts, MindBranches.tsx).
+- Prompt bar: CommandBar.tsx and canvasCommand.ts read words, Mermaid, Terraform and CloudFormation without AI. The result is a diagram, not deployable resources. "Ask Studio AI" hands the text to the assistant.
+- Swimlanes (swimlanes.ts), Mermaid (mermaid.ts), line jumps (lineJumps.ts), own SVG shapes (ownShapes.ts, 500,000 characters per design), and inserting a shape on a line.
+- Each container has its own box or icon button. The environment label is gone from the header.
+
+Fixed: lines collapsed to a point when something was added while zoomed out, because the handles were `display: none`. They are now `visibility: hidden`; keep it that way.
+
+Checks on Linux: Studio type check, 728 Studio tests and 539 extension tests pass. Browser preview driven in light and dark. SVG and PowerPoint exports opened in Chromium and LibreOffice. Not tested: the Windows desktop, real PowerPoint, the Studio AI handover, the full extension type check.
+
+Not built: presence avatars, follow mode and Share (they need a hosted service), comments placed by people, Cisco and data-flow packs, coloured branches from a real resource, and turning pasted Terraform into editable resources.
+
+## Miro-style editing, slides, PowerPoint and components, 22 December 2026
+
+Claude, branch claude/project-thread-4k12dp, pull request open against main. Studio and extension only; no service, agent or installer change. No installer built.
+
+New in extensions/cloudforge/studio/src:
+- Notes: noteTags.ts, NoteTags.tsx (tags and duplicate on the edit bar). Corner handles sit on the outline with a larger grab zone.
+- Lines: lineTools.ts, LineCapture.tsx, arrowHeads.ts, connectionGeometry.ts (several bends in `points`, nine line ends). Lines without a colour are black on light and light on dark.
+- Pen: ink.ts (curve fitting), smartDrawing.ts, penSettings.ts, PenOptions.tsx. Shapes: shapes.ts (about 85), ShapeMenu.tsx, ShapeLibrary.tsx, shapeLook.ts.
+- Containers and frames as an icon only: `containerStyle: 'icon'`, per element and for all in the View panel. Boxes are the default.
+- Slides: `slide: true` on a frame, slideFrames.ts (order, 16:9), powerPoint.ts (hand-written OOXML, no dependency), powerPointFile.ts (icons to PNG in the browser). Export format `pptx` added to the canvas protocol and the save dialog.
+- Components: components.ts, ComponentLibrary.tsx. Stored by SketchStore, one file each (since moved into the project, see the top entry). Secret values, source locations and links outside the selection are left out.
+
+Fixed: the host's sanitizeViewState dropped every Studio drawing, so notes, lines, groups and layers were lost when a project architecture was closed and reopened. They now travel whole in the view state as `board` (studio/src/boardState.ts, sanitizeBoard in src/canvas/protocol.ts, 1 MB cap).
+
+Checks on Linux: Studio type check, 692 Studio tests and 539 extension tests pass. The browser preview was driven in light and dark. PowerPoint files were opened with LibreOffice and python-pptx only. Not tested: the Windows desktop, real PowerPoint. The extension type check could not run in full here because @types/node is not installed; run it on Windows.
 
 ## Guided Studio, PR #100 and backend #44 merged; installer on hold, 22 December 2026
 

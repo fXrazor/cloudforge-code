@@ -4,12 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
+import { CanvasNodeCache, designCanvasNodes, keepMeasured } from './canvasProjection.ts';
 import { legacyDesignCanvasNodes, legacyVisualAncestors, legacyVisualDescendants } from './canvasProjectionLegacy.test-support.ts';
 import { estateArchitecture } from './estateFixture.ts';
 import { largeEstateArchitecture } from './largeEstateFixture.ts';
 import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { sampleArchitecture } from './fixture.ts';
+import { readFileSync } from 'node:fs';
+import { connectedCopyPosition, freeDrawingSpot } from './canvasOperations.ts';
 import { fitResourceContainers, visualAncestors, visualDescendants } from './resourceHierarchy.ts';
 import { fieldExpression } from './fieldBindings.ts';
 import { infrastructureRelationships } from './infrastructureRelationships.ts';
@@ -82,4 +84,29 @@ test('the hierarchy index answers like a full scan', () => {
 			assert.deepEqual(visualDescendants(architecture, resource.id), legacyVisualDescendants(architecture, resource.id));
 		}
 	}
+});
+
+test('an edited node keeps its measured size, so controls anchored to it stay mounted', () => {
+	const [node] = designCanvasNodes(sampleArchitecture(), 'visual', []);
+	const live = { ...node, measured: { width: 120, height: 80 } } as CanvasNode;
+	assert.deepEqual(keepMeasured({ ...node, ariaLabel: 'edited' } as CanvasNode, live).measured, live.measured);
+	assert.equal(keepMeasured(node, undefined), node);
+	assert.equal(keepMeasured({ ...node, style: { ...node.style, width: 999 } } as CanvasNode, live).measured, node.measured, 'a resized node is measured again');
+});
+
+test('a + copy lands beside a copy that is already there, not on top of it', () => {
+	const note = (id: string, x: number, y: number) => ({ id, kind: 'note' as const, text: id, positions: { visual: { x, y }, technical: { x, y } }, width: 200, height: 100, members: [] });
+	const source = note('source', 0, 0);
+	const first = connectedCopyPosition(source, 'right', 'visual', [source]);
+	assert.deepEqual(first, { x: 272, y: 0 });
+	const second = connectedCopyPosition(source, 'right', 'visual', [source, note('one', first.x, first.y)]);
+	assert.deepEqual(second, { x: 272, y: 124 });
+	assert.deepEqual(connectedCopyPosition(source, 'right', 'visual', [source, note('one', 272, 0), note('two', 272, 124)]), { x: 272, y: 248 });
+	assert.deepEqual(connectedCopyPosition(source, 'down', 'visual', [source, note('one', 0, 172)]), { x: 224, y: 172 });
+	assert.deepEqual(freeDrawingSpot([{ ...note('frame', -50, -50), kind: 'frame', width: 900, height: 900 }], { x: 0, y: 0 }, source, 'x', 'visual'), { x: 0, y: 0 }, 'a frame is not in the way');
+});
+
+test('controls that grow or shrink on hover are placed with translate, so scale does not move them', () => {
+	const source = readFileSync(new URL('./SelectionResizeHandle.tsx', import.meta.url), 'utf8');
+	assert.doesNotMatch(source, /style=\{\{ transform: `translate/);
 });

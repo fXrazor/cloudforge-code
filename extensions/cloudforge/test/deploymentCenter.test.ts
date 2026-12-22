@@ -457,7 +457,7 @@ test('groups provider configurations into expandable Deployment Center rows with
 	assert.match(html, /data-action="openFile" data-file="aws\.tf" data-line="10" data-row-id="target-row-aws-dr"/);
 	assert.match(html, /data-action="openCloudAccounts" data-provider="aws" data-row-id="target-row-aws-dr"/);
 	assert.match(html, /Auto-loaded inputs:[\s\S]*terraform\.tfvars/);
-	assert.match(html, /data-action="selectVarFile"[\s\S]*<option value="west\.tfvars" selected>west\.tfvars<\/option>/);
+	assert.match(html, /data-action="selectVarFile"[\s\S]*<option value="west\.tfvars" selected>west<\/option>/);
 	assert.match(html, /Verified/);
 	assert.match(html, /Unresolved/);
 	assert.doesNotMatch(html, /local providers only/i);
@@ -489,7 +489,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	const newRow = newChecks.find(c => c.id === 'state')!;
 	assert.equal(newRow.tone, 'ok');
 	assert.match(newRow.label, /New \(local · workspace default/);
-	assert.match(newRow.detail!, /Studio environment label has no authority/);
+	assert.match(newRow.detail!, /Other environments/i);
 
 	const ownedState = {
 		stateLabel: 'local · workspace prod · terraform.tfstate · #2222bbbb',
@@ -503,8 +503,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	const ownedRow = ownedChecks.find(c => c.id === 'state')!;
 	assert.equal(ownedRow.tone, 'warn');
 	assert.match(ownedRow.label, /Reuses existing state/);
-	assert.match(ownedRow.detail!, /Changing \.tfvars updates this deployment's state rather than creating an isolated deployment/);
-	assert.match(ownedRow.detail!, /Studio environment label has no authority/);
+	assert.match(ownedRow.detail!, /updates what is already deployed there.*others are not touched/);
 
 	for (const [ownershipStatus, code, message, expectedLabel] of [
 		['conflict', 'ownershipConflict', 'This local state belongs to a different CloudForge root or project.', /Ownership conflict/],
@@ -550,7 +549,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	}, 'n0nce', 'vscode-resource:');
 	assert.match(plannedHtml, /local · workspace prod · terraform\.tfstate · #2222bbbb/);
 	assert.match(plannedHtml, /OpenTofu 1\.13\.9/);
-	assert.match(plannedHtml, /Studio environment label has no authority/);
+	assert.match(plannedHtml, /Other environments/i);
 	assert.match(plannedHtml, /Reuses existing local state/);
 	assert.match(plannedHtml, /Plan valid for 14 min 00 s/);
 	assert.match(plannedHtml, /data-action="confirm">Deploy…/);
@@ -923,4 +922,18 @@ test('Shared Runs renders batch list entries, collapsible batch composer, select
 	assert.match(html, /data-action="selectSharedRun" data-run-id="deployment-run-application">Open run \/ review plan/);
 	assert.match(html, /#41 · childStateChanged · deployment-run-application · status=applying/);
 	assert.match(html, /Earlier events were pruned; batch state was resynchronized/);
+});
+
+test('stored runs hold masked error text, including runs saved before masking', () => {
+	const leak = { severity: 'error' as const, summary: 'Login failed: password="hunter2 secret"', detail: 'subscription 11111111-2222-3333-4444-555555555555' };
+	const reviewed: ReviewedPlan = { plan: plan(), architectureId: 'arch', architectureName: 'web', preparedAt: 0 };
+	const progress = parseDeploymentProgress({ deploymentId: id, state: 'failed', durationMs: 5, resources: [], diagnostics: [leak] })!;
+	const event = { seq: 1, atMs: 1, kind: 'diagnostic', diagnostic: leak } as DeploymentEvent;
+	const run = runFromProgress(reviewed, 5, 'azure: EXN-Dev', progress, 99, [event]);
+	const old = parseRunHistory(JSON.parse(JSON.stringify([{ ...run, events: [event], diagnostics: [leak] }])));
+	for (const stored of [run, old[0]]) {
+		assert.doesNotMatch(JSON.stringify(stored), /hunter2|11111111-2222/);
+		assert.match(stored.diagnostics![0].summary, /^Login failed: password=\[redacted\]/);
+		assert.equal(stored.events!.length, 1);
+	}
 });

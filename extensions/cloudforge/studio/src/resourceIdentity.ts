@@ -92,6 +92,7 @@ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<s
 		|| architecture.items.some(item => item.members.some(member => map.has(member)))
 		|| (architecture.groups ?? []).some(group => group.members.some(member => map.has(member)))
 		|| (architecture.layerOrder ?? []).some(member => map.has(member))
+		|| (architecture.views ?? []).some(view => view.shown.some(shown => map.has(shown)))
 		|| Object.keys(architecture.dependencyStyles ?? {}).some(key => key.startsWith('dependency:'));
 	if (!touches) { return architecture; }
 	const resources = architecture.resources.map(resource => ({
@@ -128,6 +129,7 @@ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<s
 		...(architecture.groups ? { groups: architecture.groups.map(group => ({ ...group, members: group.members.map(id) })) } : {}),
 		...(architecture.layerOrder ? { layerOrder: architecture.layerOrder.map(id) } : {}),
 		...(dependencyStyles ? { dependencyStyles } : {}),
+		...(architecture.views ? { views: architecture.views.map(view => ({ ...view, shown: view.shown.map(id) })) } : {}),
 	};
 }
 

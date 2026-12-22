@@ -5,6 +5,7 @@
 import type { ValidationRule } from './variableValidation.ts';
 import { validationBlocks } from './variableValidation.ts';
 import type { Architecture, ResourceBlock } from './model.ts';
+import { isSensitiveProperty } from '../../src/canvas/sensitiveNames.ts';
 import { parseHcl, HclError } from './cloudlab-core/hcl.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
@@ -26,9 +27,7 @@ export interface VariableDefinition {
 	validations?: ValidationRule[];
 }
 const reserved = new Set(['source', 'version', 'providers', 'count', 'for_each', 'lifecycle', 'depends_on', 'locals']);
-const NON_SENSITIVE_PROPERTY = /(?:^(?:enable|disable)[_ ]|[_ ](?:enabled|disabled|ttl|id|ids|arn|arns|arn_list|type|version)$|(?:^|[_ ])public[_ ]?key(?:$|[_ ]))/i;
-const SENSITIVE_PROPERTY = /(?:password|passwd|secret|token|private[_ ]?key|access[_ ]?key|api[_ ]?key|connection[_ ]?string|sas[_ ]|passphrase|shared[_ ]?key|raw[_ ]?key|custom[_ ]?data)/i;
-export const isSensitiveProperty = (name: string, declared = false): boolean => declared || (!NON_SENSITIVE_PROPERTY.test(name) && SENSITIVE_PROPERTY.test(name));
+export { isSensitiveProperty };
 const SENSITIVE_EXPR_PATTERN = /^(?:(?:var|local)\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*|(?:data\.[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*|azurerm_key_vault_secret\.[A-Za-z_][A-Za-z0-9_-]*)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+)$/;
 export const isSensitiveExpression = (value: string): boolean => SENSITIVE_EXPR_PATTERN.test(value.trim());
 export function variableError(variable: VariableDefinition, variables: VariableDefinition[]): string | undefined {

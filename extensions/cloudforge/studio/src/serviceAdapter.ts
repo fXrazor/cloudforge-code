@@ -16,6 +16,7 @@
  * - Never copies architecture data into a second store or fabricates unverified validation claims.
  */
 
+import { parseDoc } from './elementDocs.ts';
 import { nodeAddress, resourceAddresses } from './resourceIdentity.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import { catalogueIconFor } from './catalogue.ts';
@@ -29,6 +30,7 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { restoreBoard, serializeBoard } from './boardState.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
 import type {
 	HostCloudRegionsPayload,
@@ -261,6 +263,10 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.inheritanceOverrides ? { inheritanceOverrides: [...preserved.inheritanceOverrides] } : {}),
 		...(preserved?.containerSize ? { containerSize: { ...preserved.containerSize } } : {}),
 		...(preserved?.iconSize ? { iconSize: preserved.iconSize } : {}),
+		...(preserved?.doc ? { doc: preserved.doc } : {}),
+		...(preserved?.containerStyle ? { containerStyle: preserved.containerStyle } : {}),
+		...(preserved?.containerFill ? { containerFill: preserved.containerFill } : {}),
+		...(preserved?.containerBorder ? { containerBorder: preserved.containerBorder } : {}),
 		...(preserved?.iconKind ? { iconKind: preserved.iconKind } : {}),
 		...(preserved?.iconOverride ? { iconOverride: { ...preserved.iconOverride } } : {}),
 		...(preserved?.visualParentId !== undefined ? { visualParentId: preserved.visualParentId } : {}),
@@ -722,18 +728,18 @@ export function projectGraphSnapshotToArchitecture(
 	// Q20: on a close/reopen there is no in-memory previous architecture, so drawings come from the
 	// persisted view state. Follow each saved member id to its current resource id via the saved
 	// addresses; members that no longer resolve to a current resource are dropped by the restorer.
-	const restoredItems = options.previousArchitecture ? [] : restoreDrawingItems(
-		options.viewState,
-		member => {
-			const address = savedAddresses?.[member];
-			if (address) {
-				const current = idByAddress.get(address);
-				if (current) { return current; }
-			}
-			return byId.has(member) ? member : undefined;
-		},
-		validResourceIds,
-	);
+	const followSaved = (member: string) => {
+		const address = savedAddresses?.[member];
+		const current = address ? idByAddress.get(address) : undefined;
+		return current ?? (byId.has(member) ? member : undefined);
+	};
+	const board = options.previousArchitecture ? undefined : restoreBoard(options.viewState?.board, followSaved, validResourceIds);
+	const restoredItems = options.previousArchitecture ? [] : board?.items ?? restoreDrawingItems(options.viewState, followSaved, validResourceIds);
+	/** Where lines, groups, layers and line styles come from: this window's copy, or the saved board on a reopen. */
+	const drawnBefore = options.previousArchitecture ?? board;
+	for (const connection of board?.connections ?? []) {
+		previousConnectionsById.set(connection.id, connection);
+	}
 	const drawingItems = restoredItems.length ? restoredItems : remappedItems;
 
 	// Assign the most specific compatible container first (e.g. Subnet > VNet > Resource Group),
@@ -817,7 +823,7 @@ export function projectGraphSnapshotToArchitecture(
 		}
 	}
 	const serviceEndpoints = new Set(connections.map(connection => endpointKey(connection.source, 'source') + '\u0000' + endpointKey(connection.target, 'target')));
-	for (const previous of options.previousArchitecture?.connections ?? []) {
+	for (const previous of drawnBefore?.connections ?? []) {
 		const remappedSource = remapDesignEndpoint(previous.source, oldIdToNewId);
 		const remappedTarget = remapDesignEndpoint(previous.target, oldIdToNewId);
 		if (isServiceEdgeId(previous.id) || !endpointExists(remappedSource, elementIds) || !endpointExists(remappedTarget, elementIds)) {
@@ -832,13 +838,13 @@ export function projectGraphSnapshotToArchitecture(
 			target: remappedTarget,
 		});
 	}
-	const groups = (options.previousArchitecture?.groups ?? [])
+	const groups = (drawnBefore?.groups ?? [])
 		.map(group => ({ ...group, members: [...new Set(group.members.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id)) }))
 		.filter(group => group.members.length > 1);
-	const layerOrder = options.previousArchitecture?.layerOrder
-		? [...new Set(options.previousArchitecture.layerOrder.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id))
+	const layerOrder = drawnBefore?.layerOrder
+		? [...new Set(drawnBefore.layerOrder.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id))
 		: undefined;
-	const dependencyStyles = remapDependencyStyles(options.previousArchitecture?.dependencyStyles, oldIdToNewId, validResourceIds);
+	const dependencyStyles = remapDependencyStyles(drawnBefore?.dependencyStyles, oldIdToNewId, validResourceIds);
 
 	const assembled: Architecture = {
 		...baseArch,
@@ -846,6 +852,7 @@ export function projectGraphSnapshotToArchitecture(
 		...(groups.length ? { groups } : {}),
 		...(layerOrder ? { layerOrder } : {}),
 		...(dependencyStyles ? { dependencyStyles } : {}),
+		...(drawnBefore?.views ? { views: drawnBefore.views.map(view => ({ ...view, shown: [...new Set(view.shown.map(id => oldIdToNewId.get(id) ?? id))] })) } : {}),
 	};
 	// Opened for the first time (a template, an imported project): lay the whole diagram out.
 	// Otherwise only resources new since the last refresh are placed, beside what the user arranged.
@@ -1301,6 +1308,10 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 			...(resource.iconOverride ? { override: { ...resource.iconOverride } } : {}),
 			...(visualParent !== undefined ? { visualParent } : {}),
 			...(resource.containerSize ? { containerSize: { ...resource.containerSize } } : {}),
+			...(resource.containerStyle ? { containerStyle: resource.containerStyle } : {}),
+			...(resource.containerFill ? { containerFill: resource.containerFill } : {}),
+			...(resource.containerBorder ? { containerBorder: resource.containerBorder } : {}),
+			...(resource.doc ? { doc: { ...resource.doc } } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
@@ -1318,6 +1329,10 @@ function withAppearance(resource: Resource, look: HostResourceAppearance, idByAd
 		...(look.override ? { iconOverride: { ...look.override } } : {}),
 		...(visualParentId !== undefined ? { visualParentId } : {}),
 		...(look.containerSize ? { containerSize: { ...look.containerSize } } : {}),
+		...(look.containerStyle === 'icon' ? { containerStyle: 'icon' as const } : {}),
+		...(look.containerFill ? { containerFill: look.containerFill } : {}),
+		...(look.containerBorder ? { containerBorder: look.containerBorder } : {}),
+		...(parseDoc(look.doc) ? { doc: parseDoc(look.doc) } : {}),
 	};
 }
 
@@ -1362,6 +1377,7 @@ export function buildHostViewState(params: {
 	const addresses = resourceAddresses(params.architecture);
 	const resourceAppearance = appearance(params.architecture, addresses);
 	const drawings = serializeDrawingItems(params.architecture.items);
+	const board = serializeBoard(params.architecture);
 	return {
 		mode: params.mode,
 		theme: params.theme,
@@ -1376,6 +1392,7 @@ export function buildHostViewState(params: {
 		snapToGrid: true,
 		frames: drawings.frames,
 		annotations: drawings.annotations,
+		...(board ? { board } : {}),
 		nodePositions: {
 			...(Object.keys(visualPositions).length ? { visual: visualPositions } : {}),
 			...(Object.keys(technicalPositions).length ? { technical: technicalPositions } : {}),
