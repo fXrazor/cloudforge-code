@@ -7,6 +7,8 @@
 // never guessed: a name that fits nothing, or more than one thing, becomes a problem instead of an edit. The result
 // is a new design and a plain sentence for every change, which a person reads before anything is applied.
 
+import { providerNames } from './fixture.ts';
+import { blockItem, blocks, blocksIn, blockTypes, realBlocks, type BlockId } from './blocks.ts';
 import { ability, canvasAbilities, type AbilityInput, type ElementKind } from './canvasAbilities.ts';
 import { canvasElements, selectionFragment, type CanvasCommand, type TextAppearance } from './canvasOperations.ts';
 import { clearSpot, componentBounds, componentBoxes, placeComponent } from './components.ts';
@@ -70,7 +72,7 @@ export function elementKind(architecture: Architecture, id: string): ElementKind
 
 /** The Terraform types that a list of edits adds, so that their catalogue and forms can be loaded first. */
 export function typesIn(edits: readonly unknown[]): string[] {
-	return [...new Set(edits.flatMap(edit => { const { do: id, type } = (edit ?? {}) as { do?: unknown; type?: unknown }; return id === 'add_resource' && typeof type === 'string' && /^[a-z][a-z0-9_]{2,100}$/.test(type) ? [type] : []; }))];
+	return [...new Set(edits.flatMap(edit => { const { do: id, type, cloud } = (edit ?? {}) as { do?: unknown; type?: unknown; cloud?: unknown }; if (id === 'make_real' && (cloud === 'azure' || cloud === 'aws' || cloud === 'gcp')) { return blockTypes(cloud); } return id === 'add_resource' && typeof type === 'string' && /^[a-z][a-z0-9_]{2,100}$/.test(type) ? [type] : []; }))];
 }
 export const providerOfType = (type: string): Provider | undefined => /^azure(?:rm|ad)_/.test(type) ? 'azure' : type.startsWith('aws_') ? 'aws' : type.startsWith('google_') ? 'gcp' : undefined;
 
@@ -289,6 +291,12 @@ const runs: Readonly<Record<string, Run>> = {
 	},
 	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart or a mindmap.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
 	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
+	add_block(editor, given) { const id = given.block as BlockId; const { id: _id, positions: _positions, members: _members, ...item } = blockItem(id, '', { x: 0, y: 0 }, given.name as string | undefined); editor.add(item, given); editor.say(`Add a ${blocks[id].label.toLowerCase()} block “${plain(item.text)}”`); },
+	make_real(editor, { on, cloud }) {
+		const provider = cloud as Provider; const ids = on as string[]; if (!blocksIn(editor.architecture, ids).length) { fail(`${editor.name(ids[0])} is not a cloud-neutral block.`); }
+		const { resources, left } = realBlocks(editor.architecture, ids, provider, { hosted: editor.setup.hosted, regions: editor.setup.regions(provider).source, schemas: editor.setup.schemas, entry: type => editor.setup.catalogue?.(type)?.entry }); if (!resources.length) { fail(`These blocks could not be made real: ${list(left)}.`); }
+		editor.edit({ type: 'makeReal', resources }, 'The blocks could not be made real.'); resources.forEach(item => editor.touched.add(item.id)); editor.say(`Make ${list(resources.map(item => editor.name(item.id)))} real in ${providerNames[provider]}. Check the settings before you deploy.${left.length ? ` Left as blocks: ${list(left)}.` : ''}`, true);
+	},
 	add_resource(editor, given) {
 		const type = (given.type as string).trim(); const found = editor.setup.catalogue?.(type) ?? fail(`“${plain(type)}” is not a resource type in the catalogue.`); const into = given.in as string | undefined; const name = (given.name as string).trim();
 		if (!name || name.length > 128 || /[\n"\\]|[$%]\{/.test(name)) { fail(`“${plain(name)}” cannot be the name of a resource.`); } if (into && !isResourceContainer(editor.resource(into))) { fail(`${editor.name(into)} cannot hold other resources.`); }

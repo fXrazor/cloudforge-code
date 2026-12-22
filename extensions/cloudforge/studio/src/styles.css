@@ -187,6 +187,12 @@ label.view-row:hover { background: var(--hover); }
 .view-segments label:hover { color: var(--text); }
 .view-segments label:has(:checked) { color: var(--accent); background: var(--panel-solid); box-shadow: 0 1px 2px #0003; }
 .canvas-view-panel .view-segments label > input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.pack-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.shape-group .shape-grid.block-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.shape-group .shape-grid.block-grid > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; height: auto; min-height: 66px; padding: 6px 2px; aspect-ratio: auto; font-size: 11px; line-height: 1.2; text-align: center; }
+.shape-group .shape-grid.block-grid > button > svg { flex: none; width: 26px; height: 26px; }
+.canvas-context-item .menu-label > small { display: block; color: var(--muted); font-size: 11px; }
+.selection-quick-actions .make-real { color: var(--accent); font-weight: 600; }
 .canvas-options { gap: 8px; }
 .view-switcher > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-switcher.is-filtered { color: var(--accent); border-color: var(--accent); }

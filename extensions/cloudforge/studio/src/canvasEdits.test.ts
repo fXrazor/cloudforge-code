@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
+import { blockItem } from './blocks.ts';
 import { test } from 'node:test';
 import { abilityGraph, canvasAbilities, elementKinds, findAbilities } from './canvasAbilities.ts';
 import { canvasQuestion, commentTarget } from './canvasAsk.ts';
@@ -25,7 +26,7 @@ function setup(target?: string): EditSetup {
 }
 function design(): Architecture {
 	const architecture = structuredClone(sample); let next = 0; const id = () => 'mind-' + ++next; const mind = mindMapItems(mindTemplates[0], { x: 0, y: 4000 }, id); const card = architecture.resources.find(item => item.name === 'nic-application')!; card.positions = at(card.positions.visual.x, card.positions.visual.y + 30); mind[0] = { ...mind[0], text: 'Main idea' }; const [first, second] = mind.filter(item => item.mind?.parent === mind[0].id); first.text = 'Cost'; second.text = 'Risks';
-	return { ...architecture, items: [...architecture.items, drawing('s1', 'shape', 'Load test', 0, { shape: 'rectangle' }), drawing('s2', 'shape', 'Release', 400, { shape: 'rectangle', height: 160 }), drawing('n1', 'note', 'Check the size', 800), drawing('f1', 'frame', 'Application', 1200, { width: 600, height: 400, members: ['s1'] }), { ...drawing('l1', 'frame', 'Swimlanes', 3000), ...newSwimlanes('rows') }, ...mind] };
+	return { ...architecture, items: [...architecture.items, drawing('s1', 'shape', 'Load test', 0, { shape: 'rectangle' }), drawing('s2', 'shape', 'Release', 400, { shape: 'rectangle', height: 160 }), { ...blockItem('storage', 'b1', { x: 0, y: 5200 }, 'Uploads') }, drawing('n1', 'note', 'Check the size', 800), drawing('f1', 'frame', 'Application', 1200, { width: 600, height: 400, members: ['s1'] }), { ...drawing('l1', 'frame', 'Swimlanes', 3000), ...newSwimlanes('rows') }, ...mind] };
 }
 const vm = sample.resources.find(item => item.name === 'vm-application')!.id; const nic = sample.resources.find(item => item.name === 'nic-application')!.id;
 const resource = (architecture: Architecture, name: string) => architecture.resources.find(item => item.name === name)!;
@@ -38,7 +39,7 @@ test('every ability has code, and every edit of the canvas is an ability or is l
 	};
 	const actions: Record<Action['type'], string> = {
 		placeResource: 'put_in', resizeContainer: 'resize', canvas: 'move', resizeResource: 'resize', bindResourceRef: 'refer', updateConnection: 'line', reverseConnection: 'line', deleteConnection: 'disconnect', connectEndpoints: 'connect', connect: 'connect', update: 'set', move: 'move', add: 'add_resource', delete: 'delete', addItem: 'add_shape', addConnectedItem: 'connect', updateItem: 'rename', moveItem: 'move', resizeItem: 'resize', deleteItem: 'delete', renameArchitecture: 'rename', insert: 'duplicate',
-		useInheritance: '-a choice made in the form', bindVariable: '-variables are not part of the drawing', setListEntries: '-lists are edited in the form', styleDependency: '-lines that Terraform makes', setViews: '-which part of the design a person looks at', moveConnection: '-lines with no element at either end have no name', reconnectConnection: '-disconnect, then connect',
+		useInheritance: '-a choice made in the form', bindVariable: '-variables are not part of the drawing', setListEntries: '-lists are edited in the form', styleDependency: '-lines that Terraform makes', makeReal: 'make_real', setViews: '-which part of the design a person looks at', moveConnection: '-lines with no element at either end have no name', reconnectConnection: '-disconnect, then connect',
 		applyResourceCode: '-edits of the code itself', mergeArchitecture: '-project files', applyContent: '-how these edits are applied', importVariables: '-variables', addVariables: '-variables', saveVariable: '-variables', deleteVariable: '-variables', saveOutput: '-outputs', deleteOutput: '-outputs', setDefaultRegion: '-project settings', resolveSourceConflicts: '-a choice between the file and the canvas',
 		undo: '-a person decides', redo: '-a person decides', replace: '-opening a design', jumpTo: '-a person decides', rebase: '-live refresh'
 	};
@@ -47,7 +48,7 @@ test('every ability has code, and every edit of the canvas is an ability or is l
 
 test('the example of every ability works', async () => {
 	await ensureTypes(['azurerm_linux_virtual_machine', 'azurerm_network_interface', 'azurerm_storage_account', 'azurerm_virtual_network', 'azurerm_resource_group', 'azurerm_subnet']).catch(() => undefined);
-	const targets: Record<string, string> = { connect: nic, tag: 'n1', style: 's1', change_shape: 's1', rotate: 's1', mind_layout: '', rename: nic, move: nic, put_in: 's1', resize: 's1' };
+	const targets: Record<string, string> = { connect: nic, tag: 'n1', style: 's1', change_shape: 's1', rotate: 's1', mind_layout: '', rename: nic, move: nic, put_in: 's1', resize: 's1', make_real: 'b1' };
 	for (const item of canvasAbilities) {
 		const start = design(); const before = item.id === 'refer' || !/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? start : applyEdits(start, [{ do: 'connect', from: nic, to: vm }], setup()).architecture;
 		const target = targets[item.id] ?? (/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? nic : vm);

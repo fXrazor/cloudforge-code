@@ -486,7 +486,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				const nextShape = command.targetKind === 'shape' ? (command.shape ?? item.shape ?? 'rectangle') : undefined;
 				if (item.kind === command.targetKind && item.shape === nextShape) { return item; }
 				changed = true;
-				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card;
+				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block;
 				if (nextShape) { next.shape = nextShape; } else { delete next.shape; }
 				if (command.targetKind === 'note' && (!next.fill || next.fill === 'transparent')) { next.fill = '#fff0b5'; }
 				if (command.targetKind === 'text' && next.fill === '#fff0b5') { next.fill = 'transparent'; }

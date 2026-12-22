@@ -13,6 +13,7 @@ import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
 import { settleMindMaps, type MindNode } from './mindMap.ts';
+import type { BlockId } from './blocks.ts';
 import type { SavedView } from './savedViews.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import type { Swimlanes } from './swimlanes.ts';
@@ -200,6 +201,8 @@ export interface BoardItem {
 	members: string[];
 	/** Its page of documentation. */
 	doc?: ElementDoc;
+	/** Shapes and frames: a cloud-neutral block, which can become a real resource. */
+	block?: BlockId;
 	/** Shapes only: a documentation card, which shows its page. */
 	card?: true;
 	/** Frames only: split into titled lanes. */
@@ -265,6 +268,8 @@ export type Edit =
 	| { type: 'reverseConnection'; id: string }
 	/** Move a line whose ends are both on the bare canvas. */
 	| { type: 'moveConnection'; id: string; dx: number; dy: number }
+	/** Cloud-neutral blocks become these resources, which carry the ids of the blocks, so lines and frames keep them. */
+	| { type: 'makeReal'; resources: Resource[] }
 	/** The whole list of saved views. */
 	| { type: 'setViews'; views: readonly SavedView[] }
 	| { type: 'styleDependency'; key: string; patch: DependencyStyle | null }
@@ -472,6 +477,10 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 					return updated;
 				}),
 			};
+		}
+		case 'makeReal': {
+			const made = action.resources.filter(resource => architecture.items.some(item => item.id === resource.id && item.block && !item.canvasLocked)); if (!made.length) { return architecture; } const ids = new Set(made.map(item => item.id));
+			return fitResourceContainers({ ...architecture, items: architecture.items.filter(item => !ids.has(item.id)), resources: [...architecture.resources, ...made.map(resource => withoutBox(architecture, resource))] });
 		}
 		case 'setViews': { const { views: _views, ...rest } = architecture; return action.views.length ? { ...rest, views: action.views } : rest; }
 		case 'styleDependency': {

@@ -22,6 +22,8 @@ import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } f
 import { registerLiveFormSchema } from './providerCatalogue.ts';
 import type { ReactFlowInstance, Viewport } from '@xyflow/react';
 import { canvasElements } from './canvasOperations.ts';
+import { MakeReal } from './BlockTools.tsx';
+import { blockItem, blocks, blocksIn, isBlockId, realBlocks } from './blocks.ts';
 import { architectureInView, withView } from './savedViews.ts';
 import {
 	createHistory, historyReducer, type Resource, type BoardItem, type DesignMode,
@@ -30,7 +32,7 @@ import {
 import { largeEstateArchitecture } from './largeEstateFixture.ts';
 import { fitResourceContainers } from './resourceHierarchy.ts';
 import { availableRegion } from './regionMatch.ts';
-import { blankArchitecture, defaultRegionFor, placementRegionFor, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
+import { providerNames, blankArchitecture, defaultRegionFor, placementRegionFor, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { StartScreen } from './StartScreen.tsx';
 import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, parseSketchArchitecture } from './startCanvasDraft.ts';
 import { NewProjectDialog, type ProjectSetupChoices } from './NewProjectDialog.tsx';
@@ -2807,10 +2809,22 @@ export function Studio() {
 		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph) and mindmaps can be drawn.'; }
 		return placeDrawing(drawing, position) ? undefined : 'Switch to Architecture to add a drawing.';
 	};
+	/** Turns cloud-neutral blocks into resources of one cloud, in one step. */
+	const makeReal = (ids: string[], provider: Provider) => {
+		const target = hostGraphRef.current?.architectureId; const found = blocksIn(architectureRef.current, ids);
+		void loadCatalogue(provider).then(async snapshot => {
+			// The provider's forms come first, so that each resource starts with its required blocks.
+			await ensureTypes([...new Set(found.map(item => blocks[item.block!].types[provider]))]).catch(() => undefined); if (hostGraphRef.current?.architectureId !== target) { return; }
+			const listed = paletteEntries(provider, snapshot.entries); const { resources, left } = realBlocks(architectureRef.current, ids, provider, { hosted: !!hostSnapshot, regions: cloudRegions[provider === 'gcp' ? 'google' : provider], schemas: liveSchemasRef.current, entry: type => snapshot.entries.find(entry => entry.type === type) ?? listed.find(entry => entry.type === type) });
+			if (resources.length) { dispatch({ type: 'makeReal', resources }); setSelectedIds(resources.map(item => item.id)); }
+			setMessage((resources.length ? `${resources.length === 1 ? resources[0].name + ' is' : resources.length + ' blocks are'} now real in ${providerNames[provider]}. Check the settings before you deploy.` : 'Nothing was changed.') + (left.length ? ' Could not be made real: ' + left.join(', ') + '.' : ''));
+		}).catch(() => setMessage('Unable to load the provider catalogue.'));
+	};
 	/** Something ready made from the drawers: `card:adr`, `pattern:zero-trust` or `mind:curve-both`. */
 	const addReady = (ready: string, position?: Position) => {
 		const [group, id] = ready.split(':'); const makeId = () => crypto.randomUUID(); const mind = group === 'mind' ? mindTemplates.find(item => item.id === id) : undefined;
 		if (group === 'card' && Object.hasOwn(docKinds, id)) { placeDrawing({ items: [docCard(id as DocKind, makeId(), { x: 0, y: 0 })] }, position); }
+		else if (group === 'block' && isBlockId(id)) { placeDrawing({ items: [blockItem(id, makeId(), { x: 0, y: 0 })] }, position); }
 		else if (mind) { placeDrawing({ items: mindMapItems(mind, { x: 0, y: 0 }, makeId) }, position); }
 		else if (group === 'pattern') { const drawing = patternDrawing(id, makeId); if (drawing) { placeDrawing(drawing, position); } }
 	};
@@ -2903,7 +2917,7 @@ export function Studio() {
 	</ul>;
 	return (
 		<InputContext.Provider value={studioInputs}>
-		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
@@ -3084,7 +3098,7 @@ export function Studio() {
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
-		</div></OpenDoc.Provider></OpenComments.Provider>
+		</div></MakeReal.Provider></OpenDoc.Provider></OpenComments.Provider>
 		</InputContext.Provider>
 	);
 }

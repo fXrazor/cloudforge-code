@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, ChevronRight, Code, Images, Palette, Search, LayoutTemplate, Upload, X } from 'lucide-react';
-import { CloudPacks, DocPack } from './LibraryPacks.tsx';
+import { BlockPack, CloudPacks, DocPack } from './LibraryPacks.tsx';
+import { matchingBlocks } from './BlockTools.tsx';
 import type { CatalogueEntry, Provider } from './model.ts';
 import { rememberShapeLook, storedShapeLook } from './shapeLook.ts';
 import { isOpenShape, shapeCategories, shapeDefinitions, shapeLooks, type ShapeId } from './shapes.ts';
@@ -28,6 +29,7 @@ export function ShapeLibrary({ onBack, onClose, onAdd, onWorkflow, onIcons, onLa
 		<div className="shape-looks" role="radiogroup" aria-label="Colour of new shapes"><Palette size={14} aria-hidden="true"/>{shapeLooks.map(item => <button key={item.id} type="button" role="radio" aria-checked={look === item.id} aria-label={item.label} title={item.label + ' · for the next shapes you add'} style={{ background: item.fill, borderColor: item.stroke }} onClick={() => { setLook(item.id); rememberShapeLook(item.id); }}/>)}</div>
 		<div className="shape-library-body">
 			<DocPack needle={needle} onReady={onReady}/>
+			<BlockPack needle={needle} onReady={onReady}/>
 			{shapeCategories.map(category => {
 				const shapes = matches.filter(shape => shape.category === category);
 				if (!shapes.length) { return null; }
@@ -44,7 +46,7 @@ export function ShapeLibrary({ onBack, onClose, onAdd, onWorkflow, onIcons, onLa
 				<button type="button" aria-label="Add vertical swimlanes" title="Vertical swimlanes" onClick={() => onLanes('columns')}><svg viewBox="-4 -4 108 108" aria-hidden="true"><path d="M8 6H92V94H8ZM36 6V94M64 6V94M8 24H92" fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke"/></svg></button>
 			</div></div>}
 			<CloudPacks needle={needle} first={provider} onResource={onResource} onIcon={onIcon} onProvider={onProvider} onIcons={onIcons}/>
-			{!matches.length && !'swimlanes horizontal vertical lanes pool'.includes(needle) && <p role="status">No shapes match “{query}”. <button onClick={() => { setQuery(''); search.current?.focus(); }}>Clear search</button></p>}
+			{!matches.length && !matchingBlocks(needle).length && !'swimlanes horizontal vertical lanes pool'.includes(needle) && <p role="status">No shapes match “{query}”. <button onClick={() => { setQuery(''); search.current?.focus(); }}>Clear search</button></p>}
 		</div>
 		<footer className="shape-library-footer"><p>Drag to place · click to add</p>
 			<button type="button" onClick={onPatterns}><LayoutTemplate size={14}/>Templates</button>

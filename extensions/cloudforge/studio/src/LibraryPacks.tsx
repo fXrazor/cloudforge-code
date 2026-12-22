@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { BlockTiles, matchingBlocks } from './BlockTools.tsx';
 import { loadCatalogue, paletteEntries } from './catalogue.ts';
 import { docIcons } from './DocCard.tsx';
 import { docKindIds, docKinds } from './elementDocs.ts';
@@ -21,6 +22,12 @@ function Pack({ title, open, onToggle, children }: { title: string; open: boolea
 export function DocPack({ needle, onReady }: { needle: string; onReady: (id: string) => void }) {
 	const [open, setOpen] = useState(true); const kinds = docKindIds.filter(id => ('documentation document ' + docKinds[id].card).toLowerCase().includes(needle)); if (!kinds.length) { return null; }
 	return <Pack title="Documentation" open={open || !!needle} onToggle={() => setOpen(value => !value)}><div className="doc-grid">{kinds.map(id => { const Icon = docIcons[id]; return <button key={id} type="button" aria-label={'Add ' + docKinds[id].card} title={docKinds[id].card + ' · click to add, or drag'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-ready', 'card:' + id)} onClick={() => onReady('card:' + id)} style={{ '--doc': docKinds[id].colour } as React.CSSProperties}><Icon size={16}/>{docKinds[id].label}</button>; })}</div></Pack>;
+}
+
+/** Cloud-neutral blocks, for a design whose cloud is not chosen yet. */
+export function BlockPack({ needle, onReady }: { needle: string; onReady: (id: string) => void }) {
+	const [open, setOpen] = useState(true); if (!matchingBlocks(needle).length) { return null; }
+	return <Pack title="Any cloud" open={open || !!needle} onToggle={() => setOpen(value => !value)}><p className="pack-note">Plan first, choose a cloud later: select a block and press Make real.</p><BlockTiles needle={needle} onReady={onReady}/></Pack>;
 }
 
 /** Resources of each cloud and Kubernetes icons, a dozen at a time; the rest is one click away. */
