@@ -195,7 +195,7 @@ export function DeployValueField({ variable, ephemeral }: { variable: VariableDe
 		<label className="sr-only" htmlFor={'deploy-value-' + name}>Value for {name}</label>
 		{variable.type === 'bool'
 			? <select id={'deploy-value-' + name} value={text} disabled={!read || busy} onChange={event => setText(event.target.value)}><option value="">Choose a value…</option><option value="true">True</option><option value="false">False</option></select>
-			: <input id={'deploy-value-' + name} value={text} disabled={!read || busy} spellCheck={false} placeholder={read ? 'Value used when deploying' : 'Loading…'} onChange={event => { setText(event.target.value); setStatus(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }} />}
+			: <input id={'deploy-value-' + name} value={text} disabled={!read || busy} spellCheck={false} placeholder={read ? 'Value used when deploying' : status ? 'Not available' : 'Loading…'} onChange={event => { setText(event.target.value); setStatus(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }} />}
 		<div className="deploy-value-actions">
 			<button type="button" className="primary-button" disabled={!read || busy || !text.trim()} onClick={save}>Save to {file}</button>
 			{read?.assigned && <button type="button" disabled={busy} onClick={() => run('clear')}>Remove</button>}

@@ -2,9 +2,9 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import type { Architecture, DesignMode, Position } from './model.ts';
+import type { Architecture, BoardItem, DesignMode, Position, Resource } from './model.ts';
 import { canvasElements, expandGroups, resizeAnchorPoint, resizeLimits, type ResizeAnchor } from './canvasOperations.ts';
-import { resourceDescendants } from './resourceHierarchy.ts';
+import { isIconContainer, isResourceContainer, resourceDescendants } from './resourceHierarchy.ts';
 
 export type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'horizontal' | 'vertical' | 'tidy' | 'flip-h' | 'flip-v';
 export type ElementSize = { width: number; height: number };
@@ -20,6 +20,10 @@ export function marqueeHitsContainer(start: Position, end: Position, outline: Sc
 	if (header && overlaps(header)) { return true; }
 	const stroke = 4;
 	return overlaps(outline, stroke) && (left <= outline.left + stroke || right >= outline.right - stroke || top <= outline.top + stroke || bottom >= outline.bottom - stroke);
+}
+/** Boxes that a marquee only picks up by their border or title. A closed resource group is just an icon, so it selects like one; a frame shown without its box keeps its full size, so it does not. */
+export function marqueeSkips(element: Resource | BoardItem, mode: DesignMode): boolean {
+	return 'kind' in element ? element.kind === 'frame' : isResourceContainer(element) && !isIconContainer(element, mode);
 }
 export type SelectionUnitBox = { members: string[]; x: number; y: number; width: number; height: number };
 export type SpacingHandle = { id: string; axis: 'x' | 'y'; x: number; y: number; length: number; index: number; gap: number };

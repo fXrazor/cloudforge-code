@@ -3415,7 +3415,7 @@ export function activate(context: ExtensionContext): void {
 			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };
 		},
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {
-			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
+			const { result } = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('readResourceValues', { ...target, expectedSourceRevision: sourceRevision }));
 			return result.ok ? result.value : undefined;
 		},
 		async onListRecoveryHistory(workspaceId, architectureId) {

@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { fontStack } from './fonts.ts';
+import { fontStack, fontWidth } from './fonts.ts';
 import type { BoardItem } from './model.ts';
 import { noteTagLayout } from './noteTags.ts';
 
@@ -16,7 +16,7 @@ export const drawingVerticalAlign = (item: Pick<BoardItem, 'kind' | 'verticalAli
 
 /** Average glyph width factor by font family (slightly conservative so SVG and pre-paint estimates avoid overflow). */
 function charWidthRatio(fontFamily: BoardItem['fontFamily'], bold?: boolean): number {
-	const base = fontFamily === 'mono' ? 0.62 : fontFamily === 'serif' ? 0.57 : 0.56;
+	const base = fontWidth(fontFamily);
 	return bold ? base * 1.06 : base;
 }
 

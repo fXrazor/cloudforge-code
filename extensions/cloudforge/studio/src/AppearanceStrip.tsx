@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban, Tag, ChevronUp, ChevronDown } from 'lucide-react';
 import { fontChoices, fontStack } from './fonts.ts';
 import type { Action, BoardItem, Resource } from './model.ts';
@@ -19,6 +19,18 @@ const nextAlign = { left: 'center', center: 'right', right: 'left' } as const;
 export function StripMenu({ label, tip, trigger, children, wide }: { label: string; tip: string; trigger: ReactNode; children: ReactNode; wide?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const root = useRef<HTMLDivElement>(null);
+	const panel = useRef<HTMLDivElement>(null);
+	// Open upwards when the canvas has no room below and more above.
+	useLayoutEffect(() => {
+		if (!open || !root.current || !panel.current) { return; }
+		const canvas = root.current.closest('.canvas')?.getBoundingClientRect();
+		const area = { top: canvas?.top ?? 0, bottom: Math.min(canvas?.bottom ?? window.innerHeight, window.innerHeight) };
+		const anchor = root.current.getBoundingClientRect();
+		const above = anchor.bottom + panel.current.offsetHeight + 16 > area.bottom && anchor.top - area.top > area.bottom - anchor.bottom;
+		panel.current.classList.toggle('is-above', above);
+		const list = panel.current.querySelector<HTMLElement>('.strip-list');
+		if (list) { list.style.maxHeight = Math.min(260, (above ? anchor.top - area.top : area.bottom - anchor.bottom) - 36) + 'px'; }
+	}, [open]);
 	useEffect(() => {
 		if (!open) { return; }
 		const close = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) { setOpen(false); } };
@@ -27,7 +39,7 @@ export function StripMenu({ label, tip, trigger, children, wide }: { label: stri
 	}, [open]);
 	return <div ref={root} className="strip-menu" data-open={open || undefined} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); root.current?.querySelector<HTMLButtonElement>('button')?.focus(); } }}>
 		<button type="button" className="strip-button" aria-label={label} aria-haspopup="true" aria-expanded={open} data-tip={open ? undefined : tip} onClick={() => setOpen(value => !value)}>{trigger}</button>
-		{open && <div className={'strip-panel' + (wide ? ' is-wide' : '')} role="group" aria-label={label}>{children}</div>}
+		{open && <div ref={panel} className={'strip-panel nowheel' + (wide ? ' is-wide' : '')} role="group" aria-label={label}>{children}</div>}
 	</div>;
 }
 

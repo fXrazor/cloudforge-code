@@ -15,7 +15,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { boxAt, elementsAt, nextBeneath } from './canvasHit.ts';
-import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
+import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, marqueeSkips, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
 import { ViewSwitcher } from './ViewSwitcher.tsx';
@@ -76,8 +76,7 @@ const edgeTypes = { design: DesignEdge };
 const multiSelectKeys = ['Control', 'Meta'];
 
 function isCanvasContainer(node: CanvasNode): boolean {
-	// One drawn as just its icon selects like any other icon.
-	return node.type === 'resource' ? isResourceContainer(node.data.resource) && !node.data.extent : node.data.item.kind === 'frame' && node.data.item.containerStyle !== 'icon';
+	return marqueeSkips(node.type === 'resource' ? node.data.resource : node.data.item, node.data.mode);
 }
 
 function minimapNodeClass(node: CanvasNode): string {
