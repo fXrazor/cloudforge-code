@@ -7,6 +7,7 @@ import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, type Dispatch, type ReactNode } from 'react';
 import type { Action, Architecture } from './model.ts';
 import { canvasElements, resizeTargets } from './canvasOperations.ts';
+import { MindTools } from './MindTools.tsx';
 import { AppearanceStrip } from './AppearanceStrip.tsx';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { MoreHorizontal, Pencil, PanelRight } from 'lucide-react';
@@ -116,6 +117,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
   {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || first?.kind === 'shape' || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
    {!locked && resource && <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>}
+   {!locked && allDrawings && drawings.every(item => item.mind) && mode === 'visual' && <MindTools items={architecture.items} ids={ids} dispatch={dispatch}/>}
    {!locked && allDrawings && <AppearanceStrip item={first} items={architecture.items} ids={ids} dispatch={dispatch}/>}
    {allDrawings && !locked && <button className="strip-button" aria-label="Duplicate" data-tip="Duplicate (Ctrl+D)" onClick={() => run('duplicate')}><CopyPlus size={16}/></button>}
    {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}

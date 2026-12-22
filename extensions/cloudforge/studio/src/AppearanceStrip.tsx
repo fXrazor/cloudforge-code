@@ -14,7 +14,7 @@ const alignIcons = { left: AlignLeft, center: AlignCenter, right: AlignRight } a
 const nextAlign = { left: 'center', center: 'right', right: 'left' } as const;
 
 /** A strip button that opens a small panel below; closes on outside click, Escape or a second click. */
-function StripMenu({ label, tip, trigger, children, wide }: { label: string; tip: string; trigger: ReactNode; children: ReactNode; wide?: boolean }) {
+export function StripMenu({ label, tip, trigger, children, wide }: { label: string; tip: string; trigger: ReactNode; children: ReactNode; wide?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const root = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -55,7 +55,7 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 		</div>;
 	}
 	if (item.kind === 'icon') { return <div className="appearance-strip" role="group" aria-label="Icon appearance">{more}</div>; }
-	const convertible = item.kind === 'note' || item.kind === 'shape' || item.kind === 'text';
+	const convertible = !item.mind && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text');
 	const shapeLook = shapeDefaults(item.shape, '#1d2233');
 	const defaultFill = item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeLook.fill : '#eef2ff';
 	const fill = item.fill ?? (item.kind === 'text' || item.kind === 'frame' ? 'transparent' : defaultFill);
@@ -86,7 +86,7 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 			<Swatches colours={fillSwatches} value={fill} label="Fill" custom="Custom fill colour" onPick={hex => style({ fill: hex })}/>
 			<button type="button" className="strip-wide-button" aria-pressed={fill === 'transparent'} onClick={() => style({ fill: fill === 'transparent' ? defaultFill : 'transparent' })}><Ban size={14}/>No fill</button>
 		</StripMenu>
-		{item.kind !== 'text' && <StripMenu label="Border" tip="Border" trigger={<span className="strip-ring" style={{ borderColor: border, borderStyle: item.strokeStyle === 'dashed' ? 'dashed' : item.strokeStyle === 'dotted' ? 'dotted' : 'solid' }}/>}>
+		{(item.kind !== 'text' || item.mind) && <StripMenu label={item.mind ? 'Line' : 'Border'} tip={item.mind ? 'Line and border' : 'Border'} trigger={<span className="strip-ring" style={{ borderColor: border, borderStyle: item.strokeStyle === 'dashed' ? 'dashed' : item.strokeStyle === 'dotted' ? 'dotted' : 'solid' }}/>}>
 			<Swatches colours={inkSwatches} value={border} label="Border colour" custom="Shape border colour" onPick={hex => style({ strokeColor: hex })}/>
 			<div className="strip-row">
 				<select aria-label="Shape border weight" value={item.strokeWidth ?? 1.5} onChange={event => style({ strokeWidth: Number(event.target.value) })}>{[1, 1.5, 2, 3, 4, 6].map(width => <option key={width} value={width}>{width} px</option>)}</select>

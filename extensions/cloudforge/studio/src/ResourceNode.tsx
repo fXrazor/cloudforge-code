@@ -10,9 +10,10 @@ import { ContainerStyleSwitch } from './ContainerStyleSwitch.tsx';
 import { DrawingText } from './DrawingText.tsx';
 import { frameScopeIcon } from './frameScope.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
-import { memo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
-import { LockKeyhole, MessageSquare, TriangleAlert, Variable } from 'lucide-react';
+import { mindBorder, mindCorner, mindNodeSize } from './mindMap.ts';
+import { LockKeyhole, Minus, MessageSquare, TriangleAlert, Variable } from 'lucide-react';
 import { Handle, Position, NodeResizer, type Node, type NodeProps } from '@xyflow/react';
 import type { DesignMode, Resource, BoardItem, Action } from './model.ts';
 import type { Diagnostic } from './diagnostics.ts';
@@ -43,7 +44,9 @@ export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; disp
 	cost?: CostBadgeView;
 	/** AI Studio comments pinned to this resource, and what a click on the pin does. */
 	comment?: CommentPinView; onComment?: (commentId: string) => void }, 'resource'>;
-export type BoardNodeType = Node<{ item: BoardItem; mode: DesignMode; dispatch: Dispatch<Action>; editToken?: number; /** Its number in the presentation, for a slide. */ slide?: number }, 'board'>;
+/** How much hangs from a mind-map node and which way its branches grow. */
+export interface MindNodeView { readonly below: number; readonly side: 'left' | 'right' | 'down'; readonly centre: boolean }
+export type BoardNodeType = Node<{ item: BoardItem; mode: DesignMode; dispatch: Dispatch<Action>; editToken?: number; /** Its number in the presentation, for a slide. */ slide?: number; mind?: MindNodeView; onMindAdd?: (of: string, as: 'child' | 'sibling') => void }, 'board'>;
 export type CanvasNode = ResourceNodeType | BoardNodeType;
 
 export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeProps<ResourceNodeType>) {
@@ -123,11 +126,16 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const [turning, setTurning] = useState<number>();
 	const rotation = turning ?? item.rotation ?? 0;
 	const scopeIcon = frameScopeIcon(item);
+	// While typing, a mind-map node is as big as its text is so far.
+	const [draft, setDraft] = useState<string>();
+	const live = item.mind && draft !== undefined ? mindNodeSize({ ...item, text: draft }) : undefined;
+	const mindStyle: CSSProperties | undefined = item.mind && { ...(live ? { width: live.width, height: live.height, left: data.mind?.side === 'left' ? item.width - live.width : data.mind?.side === 'down' ? (item.width - live.width) / 2 : 0, top: data.mind?.side === 'down' ? 0 : (item.height - live.height) / 2 } : {}),
+		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder, borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
 	return (<>
-		<NodeResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
+		<NodeResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
-		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.slide ? ' is-slide' : '') + (selected ? ' is-selected' : '')}
-   style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}) }}>
+		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.slide ? ' is-slide' : '') + (item.mind ? ' is-mind mind-' + (item.mind.shape ?? 'none') : '') + (selected ? ' is-selected' : '')}
+   style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}), ...mindStyle }}>
    {item.kind === 'frame' && <ContainerBorderHit />}
    {data.slide !== undefined && <span className="slide-number" title={'Slide ' + data.slide + ' in the PowerPoint export. Slides run left to right, then down.'}>{data.slide}</span>}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}
@@ -135,8 +143,11 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 			{item.kind === 'shape' && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} style={{ fill: item.fill ?? shapeDefaults(item.shape, 'var(--text)').fill, stroke: item.strokeColor ?? shapeDefaults(item.shape, 'var(--text)').stroke }} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.kind === 'icon' && isLibraryIconPath(item.icon) && <img className="board-icon-graphic" src={'./assets/' + item.icon} alt="" draggable={false}/>}
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? 'var(--text)'} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
-{item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
-   {data.mode === 'visual' && selected && !item.canvasLocked && item.kind !== 'frame' && <RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/>}
+{item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} onDraft={item.mind ? setDraft : undefined} keepEmpty={!!data.mind?.below || data.mind?.centre} onAdd={item.mind && data.onMindAdd ? as => data.onMindAdd!(item.id, as) : undefined} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
+   {data.mode === 'visual' && !!data.mind?.below && !data.mind.centre && !item.canvasLocked && <button type="button" className={'mind-fold nodrag nopan is-' + data.mind.side} data-folded={item.mind?.collapsed || undefined} aria-expanded={!item.mind?.collapsed}
+		aria-label={(item.mind?.collapsed ? 'Unfold ' : 'Fold ') + data.mind.below + ' below ' + (item.text || 'node')} title={item.mind?.collapsed ? 'Show ' + data.mind.below + ' hidden' : 'Fold this branch'} style={{ '--mind-colour': item.strokeColor ?? 'var(--text)' } as CSSProperties}
+		onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); dispatch({ type: 'canvas', command: { kind: 'mind', edit: { op: 'collapse', id: item.id, on: !item.mind?.collapsed } } }); }}>{item.mind?.collapsed ? data.mind.below : <Minus size={10} strokeWidth={3} aria-hidden="true"/>}</button>}
+   {data.mode === 'visual' && selected && !item.mind && !item.canvasLocked && item.kind !== 'frame' && <RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/>}
 		</div>
 	</>);
 });

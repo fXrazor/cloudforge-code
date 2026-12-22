@@ -1753,3 +1753,29 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .component-confirm button { padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 11px; cursor: pointer; }
 .component-confirm button:first-of-type { border-color: var(--danger); color: var(--danger); }
 .shape-library-footer button:disabled { opacity: .5; cursor: default; }
+
+/* Mind maps */
+.mind-branches { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.mind-branches path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.mind-branches path[data-moving] { opacity: .25; }
+.mind-branches .mind-drop-target { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); }
+.mind-branches .mind-drop-line { stroke: var(--accent); }
+.board-item.is-mind { border: 0 solid transparent; border-radius: 6px; padding: 0; }
+.board-item.is-mind > .drawing-content { inset: 0 6px; }
+.board-item.is-mind:not(.mind-none) > .drawing-content { inset: 0 8px; }
+.board-item.is-mind > .drawing-content > span { white-space: pre; }
+.mind-fold { position: absolute; z-index: 2; display: grid; place-items: center; min-width: 16px; height: 16px; min-height: 0; padding: 0; border: 1.5px solid var(--mind-colour); border-radius: 8px; background: var(--canvas); color: var(--mind-colour); font-size: 10px; font-weight: 700; line-height: 1; opacity: 0; transition: opacity .12s ease; }
+.mind-fold[data-folded] { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--mind-colour); color: var(--canvas); opacity: 1; }
+.react-flow__node:hover .mind-fold, .react-flow__node.selected .mind-fold, .mind-fold:focus-visible { opacity: 1; }
+.mind-fold.is-right { left: calc(100% + 2px); top: 50%; translate: 0 -50%; }
+.mind-fold.is-left { right: calc(100% + 2px); top: 50%; translate: 0 -50%; }
+.mind-fold.is-down { left: 50%; top: calc(100% + 2px); translate: -50% 0; }
+.mind-none > .mind-fold.is-right, .mind-none > .mind-fold.is-left { top: 100%; }
+.mind-menu-panel { width: 292px; }
+.mind-menu-panel > strong { font-size: 13px; }
+.mind-menu-panel > p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.mind-templates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.canvas-tools .mind-templates > button { width: auto; height: 92px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.canvas-tools .mind-templates > button:hover { border-color: var(--accent); }
+.canvas-tools .mind-templates svg { width: 100%; height: 100%; }
+.mind-choices { display: flex; gap: 2px; }

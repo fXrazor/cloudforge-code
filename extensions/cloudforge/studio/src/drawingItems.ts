@@ -11,6 +11,7 @@
 // Zero React/DOM imports; tested directly in Node.
 
 import type { BoardItem, DesignMode, Position } from './model.ts';
+import { parseMindNode } from './mindMap.ts';
 import { parseNoteTags } from './noteTags.ts';
 
 const ITEM_KINDS = ['frame', 'note', 'text', 'shape', 'ink', 'icon'] as const;
@@ -76,6 +77,8 @@ function parseItem(value: unknown): BoardItem | undefined {
 	}
 	if (value.slide === true && value.kind === 'frame') { item.slide = true; }
 	if (value.containerStyle === 'icon' && value.kind === 'frame') { item.containerStyle = 'icon'; }
+	const mind = value.kind === 'text' ? parseMindNode(value.mind) : undefined;
+	if (mind) { item.mind = mind; }
 	const tags = parseNoteTags(value.tags);
 	if (tags.length) { item.tags = tags; }
 	return item as unknown as BoardItem;

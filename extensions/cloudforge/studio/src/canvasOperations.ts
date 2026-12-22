@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { applyMindCommand, MindIndex, spreadMindStyle, type MindCommand, type MindNode } from './mindMap.ts';
 import type { VariableDefinition } from './variables.ts';
 import { slideBox } from './slideFrames.ts';
 import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
@@ -46,6 +47,8 @@ export type CanvasCommand =
 	| { kind: 'containerStyle'; ids?: string[]; icon: boolean }
 	/** Precision eraser: each rubbed stroke becomes the pieces that are left of it (1 undo step). */
 	| { kind: 'cutInk'; pieces: Record<string, BoardItem[]> }
+	/** Mind-map edits; the map lays itself out again afterwards. */
+	| { kind: 'mind'; edit: MindCommand }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
 	| { kind: 'addItems'; items: BoardItem[] };
 
@@ -178,6 +181,7 @@ export function selectionFragment(architecture: Architecture, ids: string[], con
 	const selected = new Set(expandGroups(architecture, ids));
 	for (const frame of architecture.items.filter(item => item.kind === 'frame' && selected.has(item.id))) { frame.members.forEach(id => selected.add(id)); }
 	for (const resource of architecture.resources.filter(item=>selected.has(item.id))) { visualDescendants(architecture,resource.id).forEach(item=>selected.add(item.id)); }
+	const mind = new MindIndex(architecture.items); for (const id of [...selected]) { mind.descendants(id).forEach(item => selected.add(item.id)); }
 	const connections = architecture.connections.flatMap(link => {
 		// Copy source-derived relationships only through copied field bindings, never as invented service evidence.
 		if (link.origin?.kind === 'service' || link.id.includes('->')) { return []; }
@@ -210,6 +214,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				const next = destinations.get(container.id)!; const before = container.positions[command.mode];
 				for (const child of visualDescendants(architecture,container.id)) { if (!child.canvasLocked) { destinations.set(child.id,{x:child.positions[command.mode].x+next.x-before.x,y:child.positions[command.mode].y+next.y-before.y}); } }
 			}
+			// A mind-map node takes everything below it along.
+			const mind = new MindIndex(architecture.items);
+			for (const [id, next] of [...destinations]) {
+				const before = byId.get(id)!.positions[command.mode];
+				for (const node of mind.descendants(id)) { if (!destinations.has(node.id)) { destinations.set(node.id, { x: node.positions[command.mode].x + next.x - before.x, y: node.positions[command.mode].y + next.y - before.y }); } }
+			}
 			const changed = [...destinations].some(([id, position]) => { const before = byId.get(id)!.positions[command.mode]; return before.x !== position.x || before.y !== position.y; });
 			if (!changed) { return architecture; }
 			const move = <T extends typeof elements[number]>(element: T): T => destinations.has(element.id) ? { ...element, positions: { visual:destinations.get(element.id)!,technical:destinations.get(element.id)! } } : element;
@@ -238,7 +248,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (Object.hasOwn(patch, 'fontSize') && patch.fontSize === undefined) { delete next.fontSize; }
 				return next;
 			});
-			return changed ? { ...architecture, items } : architecture;
+			return changed ? { ...architecture, items: [...spreadMindStyle(architecture.items, items, editable, patch)] } : architecture;
 		}
 		case 'tag': {
 			const label = normaliseTagLabel(command.tag.label);
@@ -278,6 +288,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (descendants.some(item=>item.canvasLocked)) { editable.delete(resource.id); }
 				else { descendants.forEach(item=>editable.add(item.id)); }
 			}
+			const mind = new MindIndex(architecture.items); for (const id of [...editable]) { mind.descendants(id).forEach(item => editable.add(item.id)); }
 			if (!editable.size) { return architecture; }
 			return { ...architecture, resources: architecture.resources.filter(item => !editable.has(item.id)).map(item => item.meta?.dependsOn?.some(id => editable.has(id)) ? { ...item, meta: withoutDependencies(item.meta, editable) } : item), items: architecture.items.filter(item => !editable.has(item.id)).map(item => ({ ...item, members: item.members.filter(id => !editable.has(id)) })), connections: architecture.connections.filter(link => !connectionElementIds(link).some(id => editable.has(id))), groups: (architecture.groups ?? []).map(group => ({ ...group, members: group.members.filter(id => !editable.has(id)) })).filter(group => group.members.length > 1), layerOrder: sceneOrder(architecture).filter(id => !editable.has(id)) };
 		}
@@ -371,7 +382,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				}
 				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
 			});
-			const items = structuredClone(fragment.items).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean) }));
+			const items = structuredClone(fragment.items).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean), ...(item.mind ? { mind: copiedMind(item.mind, idMap, !!command.keepNames) } : {}) }));
 			const groups = (fragment.groups ?? []).map(group => ({ ...group, id: idMap[group.id], members: group.members.map(id => idMap[id]).filter(Boolean) })).filter(group => group.id && group.members.length > 1);
 			const connections = fragment.connections.flatMap(link => {
 				const source = remapEndpoint(link.source, idMap, dx, dy); const target = remapEndpoint(link.target, idMap, dx, dy);
@@ -511,6 +522,10 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				groups: base.groups?.map(group => ({ ...group, members: joined(group.members) })),
 				layerOrder: base.layerOrder && joined(base.layerOrder) };
 		}
+		case 'mind': {
+			const items = applyMindCommand(architecture.items, command.edit);
+			return items === architecture.items ? architecture : { ...architecture, items: [...items] };
+		}
 		case 'addItems': {
 			if (!command.items.length || command.items.some(item => !item.id || byId.has(item.id)) || new Set(command.items.map(item => item.id)).size !== command.items.length) { return architecture; }
 			return { ...architecture, items: [...architecture.items, ...command.items], layerOrder: [...sceneOrder(architecture), ...command.items.map(item => item.id)] };
@@ -519,6 +534,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 }
 
 /** depends_on without the deleted resources; an emptied meta disappears. */
+/** A copied node hangs from the copy of its parent, or beside the original; in a placed component it starts a map of its own. */
+function copiedMind(mind: MindNode, idMap: Record<string, string>, placed: boolean): MindNode {
+	const parent = mind.parent && (idMap[mind.parent] ?? (placed ? undefined : mind.parent)); const { parent: _parent, ...rest } = mind;
+	return parent ? { ...rest, parent } : rest;
+}
+
 function withoutDependencies(meta: NonNullable<Resource['meta']>, deleted: ReadonlySet<string>): Resource['meta'] {
 	const dependsOn = meta.dependsOn?.filter(id => !deleted.has(id));
 	const next = { ...meta, ...(dependsOn?.length ? { dependsOn } : {}) };

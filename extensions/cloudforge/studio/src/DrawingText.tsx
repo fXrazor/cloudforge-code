@@ -5,13 +5,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Dispatch } from 'react';
 import type { Action, BoardItem } from './model.ts';
 import { isOpenShape, shapeDefinition, shapeTextColor } from './shapes.ts';
-import { DRAWING_MIN_FONT, DRAWING_PLACEHOLDER, captionsBelow, drawingTargetFontSize, drawingTextBox, fitDrawingFontSize, shapeTextInsets } from './drawingTextFit.ts';
+import { DRAWING_MIN_FONT, DRAWING_PLACEHOLDER, captionsBelow, drawingTargetFontSize, drawingTextBox, fitDrawingFontSize, mindTextLines, shapeTextInsets } from './drawingTextFit.ts';
 
 export function drawingTextStyle(item: BoardItem, fittedFontSize?: number): CSSProperties {
 	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: item.fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : item.fontFamily === 'serif' ? 'Georgia, serif' : 'inherit', color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? 'var(--text)' : item.kind === 'shape' && !item.fill && 'solid' in shapeDefinition(item.shape) ? 'var(--canvas)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: item.textAlign ?? (item.kind === 'shape' || item.kind === 'icon' ? 'center' : 'left') };
 }
 
-export function DrawingText({ item, dispatch, editToken = 0, after }: { item: BoardItem; dispatch: Dispatch<Action>; editToken?: number; /** Sits beside the text, as a frame's box switch does. */ after?: ReactNode }) {
+export function DrawingText({ item, dispatch, editToken = 0, after, onDraft, onAdd, keepEmpty }: { /** What has been typed so far; undefined when typing ends. */ onDraft?: (text: string | undefined) => void; /** Mind maps: Enter and Tab finish this node and start the next one. */ onAdd?: (as: 'child' | 'sibling') => void; /** Left empty, the text stays. */ keepEmpty?: boolean; item: BoardItem; dispatch: Dispatch<Action>; editToken?: number; /** Sits beside the text, as a frame's box switch does. */ after?: ReactNode }) {
 	const [editing, setEditing] = useState(false); const [draft, setDraft] = useState(''); const done = useRef(false);
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const container = useRef<HTMLDivElement>(null);
@@ -92,17 +92,19 @@ export function DrawingText({ item, dispatch, editToken = 0, after }: { item: Bo
 		frame = requestAnimationFrame(focus);
 		return () => cancelAnimationFrame(frame);
 	}, [editing]);
+	useEffect(() => { onDraft?.(editing ? draft : undefined); }, [editing, draft]);
 	const finish = (cancel = false, restoreFocus = false) => {
 		if (done.current) { return; } done.current = true;
 		const node = editor.current?.closest<HTMLElement>('.react-flow__node');
 		const surface = editor.current?.closest<HTMLElement>('main.canvas');
 		// Like Miro, a text box left empty is removed; notes and shapes stay as they are.
-		if (!cancel && item.kind === 'text' && !draft.trim() && !item.text.trim()) { dispatch({ type: 'deleteItem', id: item.id }); setEditing(false); if (restoreFocus) { requestAnimationFrame(() => surface?.focus({ preventScroll: true })); } return; }
+		if (!cancel && item.kind === 'text' && !keepEmpty && !draft.trim() && !item.text.trim()) { dispatch({ type: 'deleteItem', id: item.id }); setEditing(false); if (restoreFocus) { requestAnimationFrame(() => surface?.focus({ preventScroll: true })); } return; }
 		if (!cancel && draft !== item.text) { dispatch({ type: 'updateItem', id: item.id, patch: { text: draft } }); }
 		setEditing(false); if (restoreFocus) { requestAnimationFrame(() => { node?.focus({ preventScroll: true }); if (document.activeElement !== node) { surface?.focus({ preventScroll: true }); } }); }
 	};
 	const vertical = item.verticalAlign ?? (item.kind === 'shape' ? 'middle' : 'top');
-	const displayText = activeText || DRAWING_PLACEHOLDER;
+	// A mind-map node is exactly as wide as its lines, so the browser must not break them again.
+	const displayText = item.mind ? mindTextLines(item).join('\n') : activeText || DRAWING_PLACEHOLDER;
 	const shapeInsetStyle: CSSProperties | undefined = item.kind === 'shape'
 		? (() => { const [t, r, b, l] = shapeTextInsets(item.shape); return { inset: `${t * 100}% ${r * 100}% ${b * 100}% ${l * 100}%` }; })()
 		: item.kind === 'note' && item.tags?.length ? { bottom: box.insetBottom } : undefined;
@@ -113,6 +115,11 @@ export function DrawingText({ item, dispatch, editToken = 0, after }: { item: Bo
 			onChange={event => setDraft(event.target.value)} onBlur={() => finish()}
 			onKeyDown={event => {
 				event.stopPropagation();
+				if (onAdd && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) {
+					event.preventDefault(); const next = draft.trim() && !(event.key === 'Tab' && event.shiftKey); finish(false, !next);
+					if (next) { onAdd(event.key === 'Tab' ? 'child' : 'sibling'); }
+					return;
+				}
 				// Miro: Enter starts a new line; Escape or Ctrl/Cmd+Enter keeps the text and leaves editing.
 				if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) { event.preventDefault(); finish(false, true); }
 			}}/> : <span className={item.text ? undefined : 'drawing-placeholder'}>{displayText}</span>}

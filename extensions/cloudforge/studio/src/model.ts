@@ -12,6 +12,7 @@ import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvas
 import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
+import { settleMindMaps, type MindNode } from './mindMap.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
@@ -188,6 +189,8 @@ export interface BoardItem {
 	width: number;
 	height: number;
 	members: string[];
+	/** Text drawings only: a node of a mind map. */
+	mind?: MindNode;
 	/** Frames only: a 16:9 presentation slide, exported to PowerPoint in reading order. */
 	slide?: true;
 	/** Frames only: show the title without the outline and background. */
@@ -661,7 +664,7 @@ export function historyReducer(history: History, action: Action): History {
 			steps: { past: [...steps.past, steps.future[0]], future: steps.future.slice(1) },
 		} : history;
 	}
-	const next = followResourceChanges(history.present, editArchitecture(history.present, action));
+	const next = settleMindMaps(history.present, followResourceChanges(history.present, editArchitecture(history.present, action)));
 	if (next === history.present) {
 		return history;
 	}

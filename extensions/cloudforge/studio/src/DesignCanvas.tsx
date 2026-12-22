@@ -43,6 +43,9 @@ import { CanvasGrid } from './CanvasGrid.tsx';
 import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import { ObjectDimensions } from './ObjectDimensions.tsx';
+import { MindBranches } from './MindBranches.tsx';
+import { MindMapMenu } from './MindMapMenu.tsx';
+import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, type MindCommand, type MindDrop, type MindTemplate } from './mindMap.ts';
 import { ShapeMenu } from './ShapeMenu.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
@@ -93,6 +96,15 @@ const CanvasMinimapNode = memo(function CanvasMinimapNode({ x, y, width, height,
  */
 export const canvasDetailZoom = { far: 0.35, mid: 0.6 } as const;
 export function canvasDetail(zoom: number): 'far' | 'mid' | 'near' { return zoom < canvasDetailZoom.far ? 'far' : zoom < canvasDetailZoom.mid ? 'mid' : 'near'; }
+/** The + handles a mind-map node offers: a branch where its branches grow, and a neighbour. */
+function mindSides(items: readonly BoardItem[], id: string): Partial<Record<ConnectedCopyDirection, string>> | undefined {
+	const index = new MindIndex(items); const node = index.byId.get(id); const root = index.root(id); if (!node || !root) { return undefined; }
+	const branch = 'Add a branch (Tab)'; const beside = 'Add a node beside it (Enter)'; const layout = root.mind?.layout ?? 'right';
+	if (layout === 'down') { return { down: branch, ...(node === root ? {} : { right: beside }) }; }
+	if (node === root) { return { right: branch, ...(layout === 'both' ? { left: branch } : {}) }; }
+	const left = node.positions.visual.x + node.width / 2 < root.positions.visual.x + root.width / 2;
+	return { [left ? 'left' : 'right']: branch, down: beside };
+}
 function CanvasDetail({ target }: { target: RefObject<HTMLElement | null> }) {
 	const { zoom } = useViewport();
 	const detail = canvasDetail(zoom);
@@ -113,6 +125,10 @@ const canvasShortcuts = [
 	['Copy / paste style', 'Ctrl / Cmd + Alt + C / V'],
 	['Wrap selection in a frame', 'Ctrl / Cmd + Alt + F'],
 	['Add an adjacent sticky note', 'Tab / Shift + Tab'],
+	['Add a mind map', 'M'],
+	['Mind map: branch below / beside', 'Tab / Enter'],
+	['Mind map: move between nodes', 'Arrows'],
+	['Mind map: break a branch off', 'Ctrl / Cmd + drag'],
 	['Step between frames', 'Page Up / Page Down'],
 	['Move 1 px / 10 px', 'Arrows / Shift + arrows'],
 	['Edit / clear selection', 'Enter / Esc'],
@@ -300,8 +316,24 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const costs = useMemo(() => new Map<string, ReturnType<typeof costBadgeViews> extends ReadonlyMap<string, infer V> ? V : never>(), []);
 	void costBadges; void costRevision;
 	const comments = useMemo(() => commentPinViews(architecture, view.comments ? canvasComments : null), [architecture, canvasComments, view.comments]);
-	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onComment: onCanvasComment, cache: nodeCache.current }),
-		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onCanvasComment]);
+	/** The latest canvas, for handlers that must not change with every edit. */
+	const live = useRef({ onSelectionChange, flow }); live.current = { onSelectionChange, flow };
+	const reveal = useCallback((id: string) => { requestAnimationFrame(() => requestAnimationFrame(() => {
+		const canvas = live.current.flow; const node = canvas?.getInternalNode(id); const area = bounds.current; if (!canvas || !node || !area) { return; }
+		const { x, y, zoom } = canvas.getViewport(); const { x: left, y: top } = node.internals.positionAbsolute; const width = node.measured.width ?? 120; const height = node.measured.height ?? 40; const edge = 70;
+		const dx = Math.max(edge - (left * zoom + x), Math.min(0, area.clientWidth - edge - ((left + width) * zoom + x))); const dy = Math.max(edge - (top * zoom + y), Math.min(0, area.clientHeight - edge - ((top + height) * zoom + y)));
+		if (dx || dy) { void canvas.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 160 }); }
+	})); }, []);
+	/** Add a mind-map node and start typing in it, as in Miro. */
+	const onMindAdd = useCallback((of: string, as: 'child' | 'sibling', side?: 'left' | 'right') => {
+		const id = crypto.randomUUID(); dispatch({ type: 'canvas', command: { kind: 'mind', edit: { op: 'add', id, of, as, side } } });
+		live.current.onSelectionChange([id]); requestAnimationFrame(() => setEditRequest(request => ({ id, token: request.token + 1 }))); reveal(id);
+	}, [dispatch, reveal]);
+	/** The branch being dragged, where everything in it started, and where it would land. */
+	const mindStart = useRef<{ id: string; from: Position; below: Map<string, Position> }>(undefined);
+	const [mindDrag, setMindDrag] = useState<{ id: string; drop?: MindDrop }>();
+	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onComment: onCanvasComment, onMindAdd, cache: nodeCache.current }),
+		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onCanvasComment, onMindAdd]);
 	useEffect(() => { nodeCache.current.remember(displayNodes); }, [displayNodes]);
 
 	// Synchronise committed edits while React Flow owns transient drag positions.
@@ -327,6 +359,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 		});
 	}, [nodes, displayNodes, mode, dropFeedback]);
 	function guidedNodes(next: CanvasNode[], movingIds: string[]) {
+		// A mind-map branch lands in its map's own layout, so there is nothing to line up with.
+		if (movingIds.some(id => architecture.items.some(item => item.id === id && item.mind?.parent))) { return { nodes: next, lines: [] }; }
 		const current = new Map(next.map(node => [node.id, node]));
 		const boxes = next.map(node => {
 			let x = node.position.x; let y = node.position.y; let parent = node.parentId; const seen = new Set<string>();
@@ -389,6 +423,26 @@ export const DesignCanvas = memo(function DesignCanvas({
 	/** One entry per container or frame: does it show its box? */
 	const containerBoxes = [...architecture.resources.filter(isResourceContainer), ...architecture.items.filter(item => item.kind === 'frame')].map(item => item.containerStyle !== 'icon');
 
+	function addMindMap(template: MindTemplate, at?: Position) {
+		const area = bounds.current?.getBoundingClientRect(); if (mode !== 'visual' || !flow || !area) { return; }
+		const items = mindMapItems(template, at ?? flow.screenToFlowPosition({ x: area.x + area.width / 2, y: area.y + area.height / 2 }), () => crypto.randomUUID());
+		dispatch({ type: 'canvas', command: { kind: 'addItems', items } }); setHand(false); setPen(false); onSelectionChange([items[0].id]);
+		requestAnimationFrame(() => bounds.current?.focus({ preventScroll: true }));
+	}
+
+	/** Lets go of a dragged branch: it joins the node it was dropped on or near, breaks off with Ctrl, or goes back. */
+	function dropMindBranch(moved: CanvasNode[], positions: Record<string, Position>, breakOff: boolean): boolean {
+		const index = new MindIndex(architecture.items); const ids = moved.map(node => node.id);
+		if (!ids.every(id => index.byId.has(id))) { return false; }
+		const tops = ids.filter(id => !ids.some(other => other !== id && index.descendants(other).some(item => item.id === id)));
+		const item = index.byId.get(tops[0])!; const free = !!index.root(item.id)?.mind?.free; const at = positions[item.id]; const mind = (edit: MindCommand) => dispatch({ type: 'canvas', command: { kind: 'mind', edit } });
+		if (breakOff) { if (free || !item.mind?.parent || tops.length > 1) { return false; } setNodes(displayNodes); mind({ op: 'detach', id: item.id, position: at }); return true; }
+		const drop = mindDrop(architecture.items, item.id, { ...at, width: item.width, height: item.height });
+		if (drop && (tops.length > 1 || dropChanges(architecture.items, item.id, drop)) && !(free && drop.to === item.mind?.parent)) { setNodes(displayNodes); mind({ op: 'reparent', ids: tops, ...drop }); return true; }
+		if (free || !item.mind?.parent) { return false; }
+		setNodes(displayNodes); return true;
+	}
+
 	function createItem(kind: BoardItem['kind'], shape?: ShapeId) {
 		if (mode !== 'visual') { return; }
 		const rectangle = bounds.current?.getBoundingClientRect();
@@ -437,6 +491,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 
 	/** Ctrl+Arrow or a + handle: add a connected copy, open it for typing, and pan just enough to keep both in view. */
 	function spawnConnected(source: BoardItem, direction: ConnectedCopyDirection) {
+		if (source.mind) {
+			const down = new MindIndex(architecture.items).root(source.id)?.mind?.layout === 'down'; const across = down ? direction === 'left' || direction === 'right' : direction === 'up' || direction === 'down';
+			onMindAdd(source.id, across && source.mind.parent ? 'sibling' : 'child', direction === 'left' ? 'left' : 'right'); return;
+		}
 		const id = crypto.randomUUID();
 		dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: source.id, id, connectionId: crypto.randomUUID(), direction, mode } });
 		editNew(id, source.kind);
@@ -499,7 +557,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		if (action === 'saveAsComponent') { onSaveComponent(ids); }
 		else if (action === 'saveAsTemplate') { onSaveSelectionAsTemplate?.(ids); }
 		else if (action === 'clear') { repeatStep.current = null; onSelectionChange([]); setSelectedConnectionId(''); setDependencyPick(undefined); setCreatingConnection(false); setAdditiveSelection(false); bounds.current?.focus(); }
-		else if (action === 'selectAll') { repeatStep.current = null; onSelectionChange(canvasElements(architecture).map(item => item.id)); }
+		else if (action === 'selectAll') { repeatStep.current = null; const folded = hiddenMindIds(architecture.items); onSelectionChange(canvasElements(architecture).filter(item => !folded.has(item.id)).map(item => item.id)); }
 		else if (action === 'selectConnected') {
 			const connected = connectedElementIds(architecture, ids);
 			if (connected.length) { repeatStep.current = null; onSelectionChange(connected); }
@@ -586,16 +644,17 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const placement=visualResourcePlacement(architecture,node.data.resource,target?.id);
 		return {...placement,target:target?.id,visualParentId:target?.id??null};
 	}
-	function commitDrag(moved: CanvasNode[], event?:{clientX:number;clientY:number;altKey?:boolean}) {
+	function commitDrag(moved: CanvasNode[], event?:{clientX:number;clientY:number;altKey?:boolean;ctrlKey?:boolean;metaKey?:boolean}) {
 		const altClone = altCloneDrag.current || !!event?.altKey;
 		altCloneDrag.current = false;
 		if (mode !== 'visual') { setNodes(displayNodes); return; }
 		const current = new Map((flow?.getNodes() ?? nodes).map(node => [node.id, node]));
 		moved.forEach(node => current.set(node.id, node));
 		if (guides && !snap) { guidedNodes([...current.values()], moved.map(node=>node.id)).nodes.forEach(node=>current.set(node.id,node)); }
-		setGuideLines([]);
+		setGuideLines([]); mindStart.current = undefined; setMindDrag(undefined);
 		const positions = Object.fromEntries(moved.map(node => [node.id, absolutePosition(current.get(node.id)!, current)]));
 		setDropFeedback(undefined);
+		if (!altClone && moved.length && dropMindBranch(moved, positions, !!(event?.ctrlKey || event?.metaKey))) { return; }
 		if (altClone && moved.length > 0) {
 			const lead = moved[0];
 			const original = canvasElements(architecture).find(item => item.id === lead.id);
@@ -654,6 +713,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			if (first) { event.preventDefault(); event.stopPropagation(); first.focus(); }
 			return;
 		}
+		const mindNode = mode === 'visual' && selectedIds.length === 1 ? architecture.items.find(item => item.id === selectedIds[0] && item.mind && !item.canvasLocked) : undefined;
 		if (mod) {
 			if (key === 'a') { action = 'selectAll'; } else if (key === 'c') { action = event.altKey ? 'copyStyle' : 'copy'; } else if (key === 'v') {
 				if (event.altKey) { action = 'pasteStyle'; }
@@ -678,6 +738,13 @@ export const DesignCanvas = memo(function DesignCanvas({
 				}
 			}
 			else if (key === 'l') { action = canvasElements(architecture).some(item => selectedIds.includes(item.id) && item.canvasLocked) ? 'unlock' : 'lock'; }
+		} else if (mindNode && (key === 'tab' || key === 'enter' || key === 'f2' || key.startsWith('arrow'))) {
+			event.preventDefault(); event.stopPropagation();
+			if (key === 'f2') { run('edit'); return; }
+			if (key === 'enter' || (key === 'tab' && !event.shiftKey)) { onMindAdd(mindNode.id, key === 'tab' ? 'child' : 'sibling'); return; }
+			const next = key === 'tab' ? mindNode.mind!.parent : mindNeighbour(architecture.items, mindNode.id, key.slice(5) as 'left' | 'right' | 'up' | 'down');
+			if (next) { onSelectionChange([next]); reveal(next); }
+			return;
 		} else if (key === 'tab' && mode === 'visual' && selectedIds.length === 1) {
 			const note = architecture.items.find(item => item.id === selectedIds[0] && item.kind === 'note' && !item.canvasLocked);
 			if (note) {
@@ -701,7 +768,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			const positions = Object.fromEntries(canvasElements(architecture).filter(item => ids.includes(item.id)).map(item => [item.id, { x: item.positions[mode].x + dx, y: item.positions[mode].y + dy }]));
 			if (repeatStep.current && sameSelection(repeatStep.current.ids, ids)) { repeatStep.current = { ids: repeatStep.current.ids, dx: repeatStep.current.dx + dx, dy: repeatStep.current.dy + dy }; }
 			event.preventDefault(); event.stopPropagation(); dispatch({ type: 'canvas', command: { kind: 'move', mode, positions } }); return;
-		} else if (key === 'v') { setHand(false); setPen(false); } else if (key === 'h') { setPen(false); setHand(true); } else if (key === 'p') { setHand(false); setPen(value => !value); }
+		} else if (key === 'm' && mode === 'visual') { addMindMap(mindTemplates[0]); } else if (key === 'v') { setHand(false); setPen(false); } else if (key === 'h') { setPen(false); setHand(true); } else if (key === 'p') { setHand(false); setPen(value => !value); }
 		else if ((event.key === '[' || event.key === ']') && selectedIds.length) {
 			// Turn selected drawings by 15° (Shift: 1°). Resources and frames stay upright.
 			const step = (event.shiftKey ? 1 : 15) * (event.key === ']' ? 1 : -1);
@@ -766,6 +833,11 @@ export const DesignCanvas = memo(function DesignCanvas({
 				const rectangle = bounds.current?.getBoundingClientRect();
 				if (!text?.trim() || !flow || !rectangle) { return; }
 				const origin = flow.screenToFlowPosition({ x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 });
+				const node = selectedIds.length === 1 ? architecture.items.find(item => item.id === selectedIds[0] && item.mind) : undefined;
+				if (node) {
+					event.preventDefault(); const lines = outlineFromText(text, () => crypto.randomUUID());
+					dispatch({ type: 'canvas', command: { kind: 'mind', edit: { op: 'outline', to: node.id, lines } } }); return;
+				}
 				const created = stickyClusterFromText(text, origin, () => crypto.randomUUID());
 				if (!created.length) { return; }
 				event.preventDefault();
@@ -782,6 +854,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
 			onDrop={event => {
 				event.preventDefault(); if (mode !== 'visual') { return; }
+    const template = mindTemplates.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-mind'));
+    if (template && flow) { addMindMap(template, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }
     const shape = shapeDefinitions.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-shape'));
     if (shape && flow) { onAddItem('shape', flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }), shape.label, shape.id); return; }
     const component = event.dataTransfer.getData('application/x-cloudforge-component');
@@ -815,6 +889,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<div className="pen-tool"><button aria-label="Draw freehand" title="Pen (P) · draw freehand, Escape to stop" aria-pressed={pen} onClick={() => { setHand(false); setPen(value => !value); }}><PenLine /></button>{pen && <PenOptions pen={penSettings} onChange={onPenSettings}/>}</div>
 				<button aria-label="Add sticky note" title="Add sticky note" onClick={() => createItem('note')}><StickyNote /></button>
 				<ShapeMenu active={lineTool} onLine={tool => { setHand(false); setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(''); setPenOn(false); setLineTool(tool); }} onShape={shape => createItem('shape', shape)} onMore={onOpenShapes}/>
+				<MindMapMenu onAdd={template => addMindMap(template)}/>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
 				<button aria-label="Add presentation slide" title="Add a presentation slide (16:9). Export ▸ PowerPoint turns each one into a slide" onClick={createSlide}><Presentation /></button>
 				<button aria-label="Components" title="Components · your saved selections" onClick={onOpenComponents}><ComponentIcon /></button>
@@ -884,8 +959,19 @@ export const DesignCanvas = memo(function DesignCanvas({
 					setSelectedConnectionId(''); setDependencyPick({ id: edge.id, left: Math.max(12, Math.min(event.clientX - area.left + 12, area.width - 372)), top: Math.max(12, Math.min(event.clientY - area.top + 12, area.height - 236)) });
 				}else{setDependencyPick(undefined); setSelectedConnectionId(edge.id); onSelect('');} }}
 				onNodeDoubleClick={(_, node) => { if (node.type === 'resource') { onOpenDetails(node.id); } }}
-				onNodeDragStart={(event, node, moved) => { autoFit.current = { at: 0 }; altCloneDrag.current = 'altKey' in event && !!event.altKey; onSelectionChange(expandGroups(architecture, (moved.length ? moved : [node]).map(item=>item.id))); }}
-				onNodeDrag={(event,node,moved)=>{if(!altCloneDrag.current&&moved.length<=1&&'clientX' in event){const next=placementAt(node,event);setDropFeedback(current=>current&&next&&current.target===next.target&&current.ok===next.ok&&current.reason===next.reason?current:next);}}}
+				onNodeDragStart={(event, node, moved) => { autoFit.current = { at: 0 }; altCloneDrag.current = 'altKey' in event && !!event.altKey; onSelectionChange(expandGroups(architecture, (moved.length ? moved : [node]).map(item=>item.id)));
+					const index = new MindIndex(architecture.items); const own = new Set(moved.map(item => item.id));
+					mindStart.current = index.byId.has(node.id) && !altCloneDrag.current ? { id: node.id, from: { ...node.position }, below: new Map(index.descendants(node.id).filter(item => !own.has(item.id)).map(item => [item.id, item.positions[mode]])) } : undefined; }}
+				onNodeDrag={(event,node,moved)=>{
+					const branch = mindStart.current;
+					if (branch && branch.id === node.id) {
+						// What hangs from a node travels with it, and a line shows where it would land.
+						const dx = node.position.x - branch.from.x; const dy = node.position.y - branch.from.y; const item = architecture.items.find(entry => entry.id === node.id);
+						if (branch.below.size) { setNodes(current => current.map(entry => { const from = branch.below.get(entry.id); return from ? { ...entry, position: { x: from.x + dx, y: from.y + dy } } : entry; })); }
+						const drop = item && !event.ctrlKey && !event.metaKey ? mindDrop(architecture.items, node.id, { ...node.position, width: item.width, height: item.height }) : undefined;
+						setMindDrag(now => now?.id === node.id && now.drop?.to === drop?.to ? now : { id: node.id, drop });
+					}
+					if(!altCloneDrag.current&&moved.length<=1&&'clientX' in event){const next=placementAt(node,event);setDropFeedback(current=>current&&next&&current.target===next.target&&current.ok===next.ok&&current.reason===next.reason?current:next);}}}
 				onNodeDragStop={(event, node, moved) => commitDrag(moved.length ? moved : [node], 'clientX' in event ? event : undefined)}
 				onSelectionDragStart={event => { altCloneDrag.current = 'altKey' in event && !!event.altKey; }}
 				onSelectionDragStop={(event, moved) => commitDrag(moved,'clientX' in event?event:undefined)}
@@ -899,9 +985,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 			>
 				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}
 				<AlignmentGuides lines={guideLines}/>
+				{mode === 'visual' && <MindBranches items={architecture.items} drag={mindDrag}/>}
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} onDuplicate={() => run('duplicate')} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
-				{copyHandles && <ConnectedCopyHandles id={selectedIds[0]} onSpawn={direction => {
+				{copyHandles && !mindDrag && <ConnectedCopyHandles id={selectedIds[0]} only={mindSides(architecture.items, selectedIds[0])} onSpawn={direction => {
 					const source = architecture.items.find(item => item.id === selectedIds[0]);
 					if (source) { spawnConnected(source, direction); }
 				}}/>}

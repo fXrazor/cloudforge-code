@@ -7,6 +7,7 @@
 // pictures that can be edited in PowerPoint. Without slide frames the whole design is one slide.
 // No DOM here; powerPointFile.ts draws the icons in the browser.
 
+import { mindBorder, mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
 import { lineHead, type ArrowHeadId } from './arrowHeads.ts';
 import { sceneOrder } from './canvasOperations.ts';
 import { connectionPath } from './connectionGeometry.ts';
@@ -232,8 +233,8 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 		}
 		return;
 	}
-	const fill = item.fill ?? (item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeDefaults(item.shape, INK).fill : 'transparent');
-	const stroke = item.kind === 'text' ? '' : colourXml(item.strokeColor, item.kind === 'shape' ? shapeDefaults(item.shape, INK).stroke : '#b8c6dc', opacity);
+	const fill = item.fill ?? (item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeDefaults(item.shape, INK).fill : item.mind?.shape ? '#ffffff' : 'transparent');
+	const stroke = item.kind === 'text' && !item.mind?.shape ? '' : colourXml(item.strokeColor, item.kind === 'shape' ? shapeDefaults(item.shape, INK).stroke : item.mind ? INK : '#b8c6dc', opacity);
 	const style: TextStyle = {
 		size: resolveDrawingTypography(item).fontSize, bold: item.bold, italic: item.italic, underline: item.underline, font: item.fontFamily, opacity,
 		colour: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? TEXT : shapeTextColor(fill)),
@@ -250,7 +251,7 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 	const below = item.kind === 'shape' && captionsBelow(item.shape);
 	const inside: TextStyle = { ...style, insets: [inner.insetTop, inner.insetRight, inner.insetBottom, inner.insetLeft] };
 	slide.shape(item.text.split('\n')[0] || { note: 'Sticky note', shape: 'Shape', text: 'Text' }[item.kind], box, {
-		fill: isOpenShape(item.shape) && item.kind === 'shape' ? '' : colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? (item.kind === 'shape' ? 1.5 : 1), dash: item.strokeStyle,
+		fill: isOpenShape(item.shape) && item.kind === 'shape' ? '' : colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? (item.mind ? mindBorder : item.kind === 'shape' ? 1.5 : 1), dash: item.strokeStyle, ...(mindCorner(item) ? { corner: mindCorner(item) } : {}),
 		...(item.kind === 'shape' ? { path: shapeDefinition(item.shape).path, open: isOpenShape(item.shape) } : {}),
 	}, turn, item.text && !below ? { value: item.text, style: inside } : undefined);
 	if (item.text && below) {
@@ -327,6 +328,12 @@ function writeSlide(architecture: Architecture, view: Box, frame?: BoardItem): {
 		}
 	}
 	labels.forEach(label => label());
+	const loose = { kind: 'point' as const, position: { x: 0, y: 0 } };
+	for (const branch of mindBranches(architecture.items)) {
+		const segments = readPath(branch.path);
+		if (frame && !alongPath(segments).some(point => middleInside({ ...point, width: 0, height: 0 }, view))) { continue; }
+		slide.connection({ id: branch.id, source: loose, target: loose, label: 'Branch', stroke: branch.colour, width: branch.width, pattern: branch.dash, endArrow: false }, segments);
+	}
 	shown.filter(id => !behind(id)).forEach(write);
 	const background = colourXml(frame?.fill, '#ffffff') || colourXml('#ffffff', '#ffffff');
 	return {
@@ -361,7 +368,8 @@ function themeXml(): string {
 }
 
 /** The slides in order and the icons they use, before the icons have been drawn. */
-export function powerPointSlides(architecture: Architecture): { xml: string; pictures: readonly string[] }[] {
+export function powerPointSlides(whole: Architecture): { xml: string; pictures: readonly string[] }[] {
+	const architecture = withoutHiddenNodes(whole);
 	const frames = slideFrames(architecture);
 	return frames.length ? frames.map(frame => writeSlide(architecture, { ...frame.positions.visual, width: frame.width, height: frame.height }, frame)) : [writeSlide(architecture, wholeDesign(architecture))];
 }

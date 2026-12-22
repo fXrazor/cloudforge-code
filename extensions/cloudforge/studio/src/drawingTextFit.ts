@@ -15,6 +15,38 @@ function charWidthRatio(fontFamily: BoardItem['fontFamily'], bold?: boolean): nu
 	return bold ? base * 1.06 : base;
 }
 
+let measuring: { context: CanvasRenderingContext2D; family: string } | null | undefined;
+
+/** How wide one line of text is: measured with the real font in the browser, estimated elsewhere. */
+export function textWidth(text: string, size: number, fontFamily?: BoardItem['fontFamily'], bold?: boolean): number {
+	if (measuring === undefined) {
+		const context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+		measuring = context && { context, family: getComputedStyle(document.body).fontFamily };
+	}
+	if (!measuring) { return text.length * size * charWidthRatio(fontFamily, bold); }
+	const family = fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : fontFamily === 'serif' ? 'Georgia, serif' : measuring.family;
+	measuring.context.font = `${bold ? 700 : 400} ${size}px ${family}`;
+	return measuring.context.measureText(text).width;
+}
+
+/** The padding round the text of a mind-map node. */
+export const mindPadding = (item: Pick<BoardItem, 'mind'>) => item.mind?.shape ? { x: 16, y: 9 } : { x: 6, y: 5 };
+
+/** The text of a mind-map node broken into lines of about 28 characters, whatever the text size. */
+export function mindTextLines(item: Pick<BoardItem, 'kind' | 'text' | 'fontSize' | 'fontFamily' | 'bold' | 'width' | 'height'>): string[] {
+	const size = drawingTargetFontSize(item); const wide = (text: string) => textWidth(text, size, item.fontFamily, item.bold); const limit = size * 16;
+	return item.text.split('\n').flatMap(paragraph => {
+		const lines: string[] = []; let current = '';
+		for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+			if (current && wide(current + ' ' + word) > limit) { lines.push(current); current = ''; }
+			let rest = word;
+			while (!current && wide(rest) > limit && rest.length > 1) { let cut = rest.length - 1; while (cut > 1 && wide(rest.slice(0, cut)) > limit) { cut--; } lines.push(rest.slice(0, cut)); rest = rest.slice(cut); }
+			current = current ? current + ' ' + rest : rest;
+		}
+		return [...lines, current];
+	});
+}
+
 /** Fractional [top, right, bottom, left] safe-text insets per flowchart/basic shape outline. */
 export function shapeTextInsets(shape?: BoardItem['shape']): readonly [number, number, number, number] {
 	switch (shape) {
@@ -110,7 +142,7 @@ export function shapeTextInsets(shape?: BoardItem['shape']): readonly [number, n
 export const captionsBelow = (shape?: BoardItem['shape']) => shapeTextInsets(shape)[0] > 1;
 
 /** Inner content box dimensions available for drawing text, matching CSS `.drawing-content` insets. */
-export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' | 'height' | 'tags'>): {
+export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' | 'height' | 'tags' | 'mind'>): {
 	width: number; height: number; insetX: number; insetY: number;
 	insetTop: number; insetRight: number; insetBottom: number; insetLeft: number;
 } {
@@ -130,6 +162,10 @@ export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' 
 	}
 	if (item.kind === 'frame') {
 		return { width: Math.max(16, item.width), height: Math.max(16, item.height), insetX: 0, insetY: 0, insetTop: 0, insetRight: 0, insetBottom: 0, insetLeft: 0 };
+	}
+	if (item.mind) {
+		const { x, y } = mindPadding(item);
+		return { width: Math.max(16, item.width - x * 2), height: Math.max(8, item.height - y * 2), insetX: x, insetY: y, insetTop: y, insetRight: x, insetBottom: y, insetLeft: x };
 	}
 	const inset = 16;
 	const insetBottom = inset + noteTagLayout(item).reserved;
@@ -241,8 +277,9 @@ export function fitDrawingFontSize(
 }
 
 /** Resolve fitted font size and wrapped lines for any `BoardItem` (notes and shapes auto-fit; text and frame keep exact size). */
-export function resolveDrawingTypography(item: Pick<BoardItem, 'kind' | 'tags' | 'shape' | 'text' | 'fontSize' | 'fontFamily' | 'bold' | 'width' | 'height'>): { fontSize: number; lines: string[] } {
+export function resolveDrawingTypography(item: Pick<BoardItem, 'kind' | 'tags' | 'shape' | 'text' | 'fontSize' | 'fontFamily' | 'bold' | 'width' | 'height' | 'mind'>): { fontSize: number; lines: string[] } {
 	const maxFont = drawingTargetFontSize(item);
+	if (item.mind) { return { fontSize: maxFont, lines: mindTextLines(item) }; }
 	const box = drawingTextBox(item);
 	if (item.kind === 'note' || item.kind === 'shape') {
 		return fitDrawingFontSize(item.text, box.width, box.height, { maxFont, fontFamily: item.fontFamily, bold: item.bold });

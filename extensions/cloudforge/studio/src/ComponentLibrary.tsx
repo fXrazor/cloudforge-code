@@ -9,17 +9,19 @@ import { frameScopeIcon } from './frameScope.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
+import { mindBranches, withoutHiddenNodes } from './mindMap.ts';
 import { shapeDefinition } from './shapes.ts';
 
 /** A small drawing of what is in a component. */
 const Thumbnail = memo(function Thumbnail({ component }: { component: Component }) {
-	const part = component.architecture; const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
+	const part = withoutHiddenNodes(component.architecture); const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
 	const boxes = new Map(componentBoxes(part).map(box => [box.id, box]));
 	return <svg className="component-thumbnail" viewBox={`${bounds.x - pad} ${bounds.y - pad} ${bounds.width + pad * 2} ${bounds.height + pad * 2}`} aria-hidden="true">
 		{part.items.filter(item => item.kind === 'frame').map(item => <rect key={item.id} {...position(boxes.get(item.id)!)} rx={8} className="thumbnail-container"/>)}
 		{[...part.resources].sort((a, b) => boxes.get(b.id)!.width - boxes.get(a.id)!.width).map(resource => isResourceContainer(resource)
 			? <rect key={resource.id} {...position(boxes.get(resource.id)!)} rx={8} className="thumbnail-container"/>
 			: <image key={resource.id} {...position(boxes.get(resource.id)!)} href={'./assets/' + resourceGraphic(resource).icon}/>)}
+		{mindBranches(part.items, item => boxes.get(item.id)).map(branch => <path key={'branch-' + branch.id} d={branch.path} fill="none" stroke={branch.colour ?? 'var(--muted)'} strokeWidth={branch.width}/>)}
 		{part.items.filter(item => item.kind !== 'frame').map(item => {
 			const box = boxes.get(item.id)!; const icon = item.kind === 'icon' && isLibraryIconPath(item.icon) ? item.icon : frameScopeIcon(item);
 			if (icon) { return <image key={item.id} {...position(box)} href={'./assets/' + icon}/>; }
