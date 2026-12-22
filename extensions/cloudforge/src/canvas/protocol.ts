@@ -938,6 +938,15 @@ export interface CanvasComponent {
 	readonly architecture: Readonly<Record<string, unknown>>;
 }
 
+/** Components belong to a project and are shared by its architectures. */
+export interface CanvasComponentList {
+	readonly components: readonly CanvasComponent[];
+	/** The project they belong to; absent when none is open. */
+	readonly project?: string;
+	/** How many wait outside any project, ready to be moved into this one. */
+	readonly loose?: number;
+}
+
 export interface CanvasBoard {
 	readonly items: readonly unknown[];
 	readonly connections: readonly unknown[];
@@ -1212,8 +1221,8 @@ export type ExtensionToWebviewMessage =
 	}
 	/** Recent and deleted quick sketches, sent after the start screen and after every sketch change. */
 	| { readonly type: 'sketchList'; readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }
-	/** The person's reusable components, sent when asked for and after every change. */
-	| { readonly type: 'componentList'; readonly components: readonly CanvasComponent[]; readonly saved?: string; readonly message?: string }
+	/** The project's reusable components, sent when asked for and after every change. */
+	| CanvasComponentList & { readonly type: 'componentList'; readonly saved?: string; readonly message?: string }
 	| { readonly type: 'sketchSaved'; readonly sketch: CanvasSketchSummary }
 	| { readonly type: 'sketchSaveFailed'; readonly message: string }
 	| { readonly type: 'sketchLoaded'; readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> }
@@ -1586,6 +1595,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'componentSave'; readonly name: string; readonly architecture: Readonly<Record<string, unknown>> }
 	| { readonly type: 'componentRename'; readonly componentId: string; readonly name: string }
 	| { readonly type: 'componentDelete'; readonly componentId: string }
+	| { readonly type: 'componentsMoveIn' }
 	| { readonly type: 'sketchOpen'; readonly sketchId: string }
 	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
 	| { readonly type: 'sketchDelete'; readonly sketchId: string }
@@ -2697,6 +2707,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'requestComponents':
 			return { type: 'requestComponents' };
+		case 'componentsMoveIn':
+			return { type: 'componentsMoveIn' };
 		case 'componentSave': {
 			const architecture = parseSketchCanvas(value.architecture);
 			return architecture && typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 200

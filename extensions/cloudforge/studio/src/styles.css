@@ -1738,6 +1738,10 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 
 /* Components panel: saved selections. */
 .component-library ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.component-home { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.component-home strong { color: var(--text); font-weight: 600; }
+.component-loose { display: grid; gap: 8px; margin: 0 0 12px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.component-loose button { justify-self: start; }
 .component-heading { margin: 8px 0; font-size: 12px; font-weight: 600; }
 .component-card { position: relative; display: grid; gap: 2px; min-width: 0; align-content: start; }
 .component-place { height: 96px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--muted); cursor: grab; }
@@ -1864,12 +1868,9 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .pattern-library h3 { margin: 10px 0 8px; font-size: 12px; font-weight: 600; }
 .pattern-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .pattern-list button { display: flex; flex-direction: column; gap: 3px; width: 100%; height: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text); text-align: left; cursor: grab; }
-.pattern-list button:hover, .pattern-minds button:hover { border-color: var(--accent); }
+.pattern-list button:hover { border-color: var(--accent); }
 .pattern-list svg { width: 100%; height: 96px; border-radius: 6px; background: var(--canvas); }
 .pattern-list strong { font-size: 12px; font-weight: 600; } .pattern-list small { font-size: 11px; line-height: 1.35; color: var(--muted); }
-.pattern-minds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.pattern-minds button { height: 70px; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: transparent; cursor: grab; }
-.pattern-minds svg { width: 100%; height: 100%; }
 /* Documentation cards, badges and pages */
 .board-item.is-card { padding: 0; border: 0; background: none; }
 .doc-card { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 10px 12px; overflow: hidden; border: 1px solid var(--border); border-top: 3px solid var(--doc); border-radius: 8px; background: var(--panel-solid); box-shadow: 0 1px 5px #1423371a; color: var(--text); text-align: left; }
