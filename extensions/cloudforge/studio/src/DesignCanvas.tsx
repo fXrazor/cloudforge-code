@@ -39,12 +39,16 @@ import { SelectionAnchor } from './SelectionAnchor.tsx';
 import { alignmentGuides, type GuideLine } from './alignmentGuides.ts';
 import { LineCapture } from './LineCapture.tsx';
 import { blockArrowBox, lineToolStyle, type LineTool } from './lineTools.ts';
+import { CanvasGrid } from './CanvasGrid.tsx';
+import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
+import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
+import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { ShapeMenu } from './ShapeMenu.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
 import { quickAddDefaultProvider, rememberQuickAdd, type QuickAddChoice } from './quickAdd.ts';
 import {
-	Background, BackgroundVariant, ConnectionMode, getViewportForBounds, MarkerType, MiniMap, ReactFlow, SelectionMode,
+	ConnectionMode, getViewportForBounds, MarkerType, MiniMap, ReactFlow, SelectionMode,
 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
@@ -55,7 +59,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
+import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -82,16 +86,6 @@ const CanvasMinimapNode = memo(function CanvasMinimapNode({ x, y, width, height,
 		stroke={resource ? 'var(--accent)' : 'var(--muted)'} strokeWidth={selected ? 5 : resource ? 3 : 2}
 		strokeLinecap="round" vectorEffect="non-scaling-stroke" />;
 });
-/** Isolate live zoom subscription from graph projections and parameter editors. */
-function CanvasBackground({ grid }: { grid: 'dots' | 'lines' | 'none' }) {
- const { zoom } = useViewport();
- // Subdivide on world-aligned powers of two so the grid stays legible at every zoom.
- const gap = 80 / 2 ** Math.floor(Math.log2(Math.max(zoom, 0.001) * 1.4));
- if (grid === 'none') { return null; }
- return <Background variant={grid === 'dots' ? BackgroundVariant.Dots : BackgroundVariant.Lines}
-  gap={gap} size={1 / zoom} lineWidth={0.7} color="var(--grid-pattern)" bgColor="var(--canvas)" />;
-}
-
 /**
  * Level of detail for huge diagrams: below these zooms text is a few pixels tall and connection
  * handles are specks, so CSS stops painting them (see `[data-detail]` in styles.css). It writes an
@@ -172,9 +166,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
 	const [viewOpen, setViewOpen] = useState(false);
 	const viewDismissedByTouch = useRef(false);
-	const [grid, setGrid] = useState<'dots' | 'lines' | 'none'>('lines');
-	const [snap, setSnap] = useState(false);
-	const [guides, setGuides] = useState(true);
+	const [view, setView] = useState(storedCanvasView);
+	const { grid, snap, guides, minimap, dimensions } = view;
+	const changeView = (patch: Partial<CanvasViewPreferences>) => { const next = { ...view, ...patch }; setView(next); rememberCanvasView(next); };
 	const [guideLines, setGuideLines] = useState<GuideLine[]>([]);
 	const altCloneDrag = useRef(false);
 	const [hand, setHand] = useState(false);
@@ -186,7 +180,6 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const resizeBoxes = resizeSelectionBoxes(architecture, selectedIds, mode);
 	const [connectorDrop, setConnectorDrop] = useState<{ source: string; sourcePort?: EndpointPort; point: Position; left: number; top: number }>();
 	const [additiveSelection, setAdditiveSelection] = useState(false);
-	const [minimap, setMinimap] = useState(false);
 	const [zoom, setZoom] = useState(1);
 	const [selectedConnectionId, setSelectedConnectionId] = useState('');
 	const [dependencyPick, setDependencyPick] = useState<{ id: string; left: number; top: number }>();
@@ -306,7 +299,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// Per-resource prices are no longer drawn on the canvas (Dale, 14 Dec); costs live in the FinOps view.
 	const costs = useMemo(() => new Map<string, ReturnType<typeof costBadgeViews> extends ReadonlyMap<string, infer V> ? V : never>(), []);
 	void costBadges; void costRevision;
-	const comments = useMemo(() => commentPinViews(architecture, canvasComments), [architecture, canvasComments]);
+	const comments = useMemo(() => commentPinViews(architecture, view.comments ? canvasComments : null), [architecture, canvasComments, view.comments]);
 	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onComment: onCanvasComment, cache: nodeCache.current }),
 		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onCanvasComment]);
 	useEffect(() => { nodeCache.current.remember(displayNodes); }, [displayNodes]);
@@ -904,7 +897,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
 				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
 			>
-				<CanvasDetail target={bounds} /><CanvasBackground grid={grid} />
+				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} onDuplicate={() => run('duplicate')} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
@@ -990,23 +983,25 @@ export const DesignCanvas = memo(function DesignCanvas({
 						event.preventDefault();
 						if (document.activeElement === document.body) { bounds.current?.focus({ preventScroll: true }); }
 					}}>
-						<header><Dialog.Title>Canvas view</Dialog.Title><Dialog.Close type="button" aria-label="Close canvas view"><X size={16} aria-hidden="true" /></Dialog.Close></header>
-						<fieldset>
-							<legend>Appearance and alignment</legend>
-							<label>Theme<select aria-label="Canvas theme" value={theme} onChange={event => onThemeChange(event.target.value as 'light' | 'dark')}><option value="light">Light</option><option value="dark">Dark</option></select></label>
-							<label>Grid<select aria-label="Canvas grid" value={grid} onChange={event => setGrid(event.target.value as typeof grid)}><option value="dots">Dots</option><option value="lines">Lines</option><option value="none">None</option></select></label>
-							<label>Snap to grid<input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} /></label>
-							<label title="Align edges, centres and spacing. Grid snapping takes precedence.">Alignment guides<input type="checkbox" checked={guides} onChange={event => { setGuides(event.target.checked); setGuideLines([]); }} /></label>
-						</fieldset>
-						<fieldset>
-							<legend>Visibility</legend>
-							<label>Identity relationships<input type="checkbox" checked={showIdentityLinks} onChange={event=>setShowIdentityLinks(event.target.checked)}/></label>
-							<label>Connections<input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} /></label>
-							<label title="When off, Terraform references appear for selected resources.">Terraform dependencies<input type="checkbox" checked={allDependencies} onChange={event => setAllDependencies(event.target.checked)} /></label>
-							<label title="Show automatic and Terraform dependency labels.">Connection labels<input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} /></label>
-							{containerBoxes.length > 0 && <label title="Off: resource groups, networks and frames show just their icon and name, with no box round their contents.">Container boxes<input type="checkbox" ref={element => { if (element) { element.indeterminate = containerBoxes.some(Boolean) && !containerBoxes.every(Boolean); } }} checked={containerBoxes.some(Boolean)} onChange={() => dispatch({ type: 'canvas', command: { kind: 'containerStyle', icon: containerBoxes.some(Boolean) } })}/></label>}
-							<label>Minimap<input type="checkbox" checked={minimap} onChange={event => setMinimap(event.target.checked)} /></label>
-						</fieldset>
+						<header><Dialog.Title>View</Dialog.Title><Dialog.Close type="button" aria-label="Close canvas view"><X size={16} aria-hidden="true" /></Dialog.Close></header>
+						<ViewSection title="Canvas">
+							<ViewChoice icon={Palette} label="Theme" value={theme} options={[{ value: 'light', label: 'Light', icon: Sun }, { value: 'dark', label: 'Dark', icon: Moon }]} onChange={onThemeChange}/>
+							<ViewChoice<GridStyle> icon={LayoutGrid} label="Grid" value={grid} options={[{ value: 'none', label: 'No grid', icon: Ban }, { value: 'lines', label: 'Line grid', icon: Grid3x3 }, { value: 'dots', label: 'Dot grid', icon: Grip }]} onChange={next => changeView({ grid: next })}/>
+							<ViewToggle icon={Magnet} label="Snap to grid" checked={snap} onChange={next => changeView({ snap: next })}/>
+							<ViewToggle icon={AlignCenterVertical} label="Alignment guides" hint="Line up edges, centres and spacing. Snap to grid takes precedence." checked={guides} onChange={next => { changeView({ guides: next }); setGuideLines([]); }}/>
+						</ViewSection>
+						<ViewSection title="Lines">
+							<ViewToggle icon={Cable} label="Connections" checked={showConnections} onChange={setShowConnections}/>
+							<ViewToggle icon={Tag} label="Connection labels" hint="Labels on automatic and Terraform dependency lines." checked={showLabels} onChange={setShowLabels}/>
+							<ViewToggle icon={Workflow} label="Terraform dependencies" hint="When off, they appear only for what you select." checked={allDependencies} onChange={setAllDependencies}/>
+							<ViewToggle icon={KeyRound} label="Identity relationships" checked={showIdentityLinks} onChange={setShowIdentityLinks}/>
+						</ViewSection>
+						<ViewSection title="Show">
+							{mode === 'visual' && containerBoxes.length > 0 && <ViewChoice icon={Boxes} label="All containers" value={containerBoxes.every(Boolean) ? 'box' : containerBoxes.some(Boolean) ? undefined : 'icon'} options={[{ value: 'box', label: 'All as boxes', icon: Square }, { value: 'icon', label: 'All as just icons', icon: SquareDashed }]} onChange={next => dispatch({ type: 'canvas', command: { kind: 'containerStyle', icon: next === 'icon' } })}/>}
+							<ViewToggle icon={Ruler} label="Object dimensions" checked={dimensions} onChange={next => changeView({ dimensions: next })}/>
+							<ViewToggle icon={MessageSquare} label="Comments" checked={view.comments} onChange={next => changeView({ comments: next })}/>
+							<ViewToggle icon={MapIcon} label="Minimap" checked={minimap} onChange={next => changeView({ minimap: next })}/>
+						</ViewSection>
 						<details className="canvas-shortcuts">
 							<summary><Keyboard size={15} aria-hidden="true" />Keyboard shortcuts<ChevronDown size={13} aria-hidden="true" /></summary>
 							<dl>{canvasShortcuts.map(([action, keys]) => <div key={action}><dt>{action}</dt><dd><kbd>{keys}</kbd></dd></div>)}</dl>

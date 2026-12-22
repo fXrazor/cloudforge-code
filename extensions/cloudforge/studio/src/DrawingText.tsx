@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Dispatch } from 'react';
 import type { Action, BoardItem } from './model.ts';
 import { isOpenShape, shapeDefinition, shapeTextColor } from './shapes.ts';
 import { DRAWING_MIN_FONT, DRAWING_PLACEHOLDER, captionsBelow, drawingTargetFontSize, drawingTextBox, fitDrawingFontSize, shapeTextInsets } from './drawingTextFit.ts';
@@ -11,7 +11,7 @@ export function drawingTextStyle(item: BoardItem, fittedFontSize?: number): CSSP
 	return { fontSize: fittedFontSize ?? drawingTargetFontSize(item), fontWeight: item.bold ? 700 : 400, fontStyle: item.italic ? 'italic' : 'normal', textDecoration: item.underline ? 'underline' : 'none', fontFamily: item.fontFamily === 'mono' ? "'JetBrains Mono', Consolas, monospace" : item.fontFamily === 'serif' ? 'Georgia, serif' : 'inherit', color: item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || item.kind === 'icon' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? 'var(--text)' : item.kind === 'shape' && !item.fill && 'solid' in shapeDefinition(item.shape) ? 'var(--canvas)' : shapeTextColor(item.fill ?? (item.kind === 'note' ? '#fff0b5' : '#eef2ff'))), textAlign: item.textAlign ?? (item.kind === 'shape' || item.kind === 'icon' ? 'center' : 'left') };
 }
 
-export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem; dispatch: Dispatch<Action>; editToken?: number }) {
+export function DrawingText({ item, dispatch, editToken = 0, after }: { item: BoardItem; dispatch: Dispatch<Action>; editToken?: number; /** Sits beside the text, as a frame's box switch does. */ after?: ReactNode }) {
 	const [editing, setEditing] = useState(false); const [draft, setDraft] = useState(''); const done = useRef(false);
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const container = useRef<HTMLDivElement>(null);
@@ -116,5 +116,6 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 				// Miro: Enter starts a new line; Escape or Ctrl/Cmd+Enter keeps the text and leaves editing.
 				if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) { event.preventDefault(); finish(false, true); }
 			}}/> : <span className={item.text ? undefined : 'drawing-placeholder'}>{displayText}</span>}
+		{after}
 	</div>;
 }

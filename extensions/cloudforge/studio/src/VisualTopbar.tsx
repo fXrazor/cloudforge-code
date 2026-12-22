@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { Architecture, DesignMode } from './model.ts';
 import { exportPresentation } from './exportPresentation.ts';
 import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Brain, Save, Maximize2, Minimize2, LayoutTemplate, Rocket } from 'lucide-react';
@@ -46,7 +46,6 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
  libraryOpen:boolean; inspectorOpen:boolean; errors:number; warnings:number; onIssues:(filter?: 'all' | 'error' | 'warning')=>void; onDeployPanel?: () => void;
  host?: TopbarHostProps;
 }) {
- const [environment, setEnvironment] = useState('Development');
  const providersPresent = architectureProviders(architecture);
  const providerBadge = providersPresent.length > 1 ? providersPresent.map(provider => provider === 'azure' ? 'Azure' : provider === 'aws' ? 'AWS' : 'GCP').join(' + ') : undefined;
  const bundleInput = useRef<HTMLInputElement>(null);
@@ -67,9 +66,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
  const pillTitle = [host?.notice?.message, dirtySummaryTitle, host?.sourceRevision ? 'Source revision ' + host.sourceRevision : undefined].filter(Boolean).join(' · ') || undefined;
  return <header className="cloudlab-topbar">
   <div className="workspace-brand"><img src="./assets/cloudforge.png" alt="" /><strong>CloudForge</strong><small>Studio</small></div>
-  <span className="shell-breadcrumb">Platform <span>›</span></span>
-  <select aria-label="Environment label" value={environment} onChange={event => setEnvironment(event.target.value)}><option>Development</option><option>Test</option><option>Production</option></select>
-  <span className="shell-breadcrumb">›</span><ArchitectureNameField name={name} onCommit={onRename} />
+  <ArchitectureNameField name={name} onCommit={onRename} />
   {providerBadge && <span className="schema-type" title="This architecture contains resources from multiple providers">{providerBadge}</span>}
   <span className="shell-count">{architecture.resources.length} in design</span>
   <span className={pillClass} title={pillTitle}>{revisionLabel}</span>

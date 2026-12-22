@@ -6,6 +6,7 @@ import { resourceGraphic } from './resourceGraphic.ts';
 import { shapeDefaults, shapeDefinition, shapeStrokeDash } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { NoteTagChips } from './NoteTags.tsx';
+import { ContainerStyleSwitch } from './ContainerStyleSwitch.tsx';
 import { DrawingText } from './DrawingText.tsx';
 import { frameScopeIcon } from './frameScope.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
@@ -56,13 +57,14 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	const costBadge = data.cost ? <span className={'node-cost-badge is-'+data.cost.tone} title={data.cost.title} aria-label={'Estimated cost: '+data.cost.text}>{data.cost.text}</span> : null;
 	const commentPin = data.comment ? <button className={'node-comment-pin nodrag nopan is-'+data.comment.severity} aria-label={data.comment.count+' canvas comment'+(data.comment.count===1?'':'s')+' on '+data.resource.name} title={data.comment.title} onClick={event=>{event.stopPropagation();data.onComment?.(data.comment!.id);}}><MessageSquare size={11}/><span>{data.comment.count}</span></button> : null;
 	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+data.resource.name} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
+	const styleSwitch = (icon: boolean) => !technical && !data.resource.canvasLocked && <ContainerStyleSwitch id={data.resource.id} name={data.resource.label || data.resource.name} icon={icon} dispatch={data.dispatch}/>;
 	if (data.extent) {
 		return <div className={'resource-icon-container' + (selected ? ' is-selected' : '')}>
 			{/* Shown while selected or dropped on, so it is clear what is inside. */}
 			<span className="icon-container-extent" style={data.extent} aria-hidden="true"/>
 			<Ports label="Infrastructure"/>
 			<img src={'./assets/' + graphic.icon} alt="" draggable={false}/>
-			<span className="icon-container-name"><strong>{data.resource.label || data.resource.name}</strong><small>{metadata.label}</small></span>
+			<span className="icon-container-name"><strong>{data.resource.label || data.resource.name}</strong><small>{metadata.label}</small>{styleSwitch(true)}</span>
 			{data.resource.canvasLocked && <LockKeyhole className="icon-container-lock" size={12} aria-label="Canvas locked"/>}{issueButton}{commentPin}
 		</div>;
 	}
@@ -71,7 +73,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			<ContainerBorderHit />
 			<NodeResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
-			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}</header>
+			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{styleSwitch(false)}</header>
 			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
 			{!data.childCount&&<div className="container-empty">Drop compatible resources here<span>Configure inheritance and attachments in Parameters</span></div>}
 		</div>;
@@ -133,7 +135,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 			{item.kind === 'shape' && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} style={{ fill: item.fill ?? shapeDefaults(item.shape, 'var(--text)').fill, stroke: item.strokeColor ?? shapeDefaults(item.shape, 'var(--text)').stroke }} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.kind === 'icon' && isLibraryIconPath(item.icon) && <img className="board-icon-graphic" src={'./assets/' + item.icon} alt="" draggable={false}/>}
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? 'var(--text)'} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
-{item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
+{item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
    {data.mode === 'visual' && selected && !item.canvasLocked && item.kind !== 'frame' && <RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/>}
 		</div>
 	</>);
