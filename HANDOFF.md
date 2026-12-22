@@ -1,5 +1,23 @@
 # CloudForge Code OSS handoff
 
+## Floating canvas, documentation on every element, templates and prompt bar, 22 December 2026
+
+Claude, same branch and pull request (#101) as the entry below. Studio and extension only. No installer built: Dale has it on hold. Plan and component breakdown: https://claude.ai/artifact/2ySrTD8YJQKDEYNQ3NzvTh
+
+New in extensions/cloudforge/studio/src:
+- Shell: the Architecture view floats its header, dock, drawers and prompt bar over the canvas (`is-floating` in App.tsx, last block of styles.css). Other views keep the full-width header. Present mode steps through the frames.
+- Documentation: `doc { kind, body }` on resources and drawings (elementDocs.ts, DocPanel.tsx, DocCard.tsx, Markdown.tsx). 20,000 characters per page, 1 MB in total, checked in src/canvas/protocol.ts. Saved with the canvas, never written to Terraform. DocumentView.tsx is worked out from frames and containers and is not stored.
+- Drawers: LibraryPacks.tsx, PatternLibrary.tsx, designPatterns.ts (four patterns) and mind maps (mindMap.ts, MindBranches.tsx).
+- Prompt bar: CommandBar.tsx and canvasCommand.ts read words, Mermaid, Terraform and CloudFormation without AI. The result is a diagram, not deployable resources. "Ask Studio AI" hands the text to the assistant.
+- Swimlanes (swimlanes.ts), Mermaid (mermaid.ts), line jumps (lineJumps.ts), own SVG shapes (ownShapes.ts, 500,000 characters per design), and inserting a shape on a line.
+- Each container has its own box or icon button. The environment label is gone from the header.
+
+Fixed: lines collapsed to a point when something was added while zoomed out, because the handles were `display: none`. They are now `visibility: hidden`; keep it that way.
+
+Checks on Linux: Studio type check, 728 Studio tests and 539 extension tests pass. Browser preview driven in light and dark. SVG and PowerPoint exports opened in Chromium and LibreOffice. Not tested: the Windows desktop, real PowerPoint, the Studio AI handover, the full extension type check.
+
+Not built: presence avatars, follow mode and Share (they need a hosted service), comments placed by people, Cisco and data-flow packs, coloured branches from a real resource, and turning pasted Terraform into editable resources.
+
 ## Miro-style editing, slides, PowerPoint and components, 22 December 2026
 
 Claude, branch claude/project-thread-4k12dp, pull request open against main. Studio and extension only; no service, agent or installer change. No installer built.
