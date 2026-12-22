@@ -223,10 +223,17 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			const originLabel = meta?.origin === 'source-declared' && meta.file ? meta.file + (provenance?.freshness === 'provisional-buffer' ? ' · unsaved' : '') : meta ? 'Studio draft' : 'Architecture';
 			const secret = variable.sensitive || meta?.ephemeral;
 			const useCount = uses.get(variable.name)?.size ?? 0;
-			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : 'Sensitive') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
+			const canSecret = variable.sensitive && !meta?.ephemeral && variable.type === 'string' && variable.defaultValue === undefined && !!meta?.file && !meta.duplicate && !!inputs;
+			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : !canSecret ? 'Sensitive' : inputs?.inventory.stored?.includes(variable.name) ? 'Sensitive · secret stored' : 'Sensitive · click to set the secret') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
 			return <article className={'variable-card' + (meta?.duplicate ? ' is-duplicate' : '')} key={variable.id}>
 				<div className="variable-row">
-					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={() => edit(variable)}>
+					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={event => {
+						// Its declaration is edited in code, so opening the file would not help set the secret.
+						if (!canSecret) { edit(variable); return; }
+						const card = event.currentTarget.closest('article')!;
+						card.querySelectorAll('details').forEach(item => { item.open = true; });
+						requestAnimationFrame(() => card.querySelector<HTMLButtonElement>('fieldset button')?.focus());
+					}}>
 						<span className="variable-name">{secret && <LockKeyhole size={12} aria-label="Sensitive" />}{variable.name}</span>
 						<span className="variable-preview">{preview}</span>
 					</button>
