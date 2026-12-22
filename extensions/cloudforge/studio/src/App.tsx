@@ -39,7 +39,7 @@ import { StartScreen } from './StartScreen.tsx';
 import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, parseSketchArchitecture, saveStartCanvasDraft } from './startCanvasDraft.ts';
 import { NewProjectDialog, type ProjectSetupChoices } from './NewProjectDialog.tsx';
 import { SketchBar } from './SketchBar.tsx';
-import { projectStarterFiles, SKETCH_SAVE_DELAY_MS } from './quickSketch.ts';
+import { NEW_SKETCH_NAME, projectStarterFiles, SKETCH_SAVE_DELAY_MS } from './quickSketch.ts';
 import type { CanvasNode } from './ResourceNode.tsx';
 import type { DesignEdgeType } from './DesignEdge.tsx';
 import { ResourceFields } from './ResourceFields.tsx';
@@ -240,8 +240,9 @@ export function Studio() {
 	const [startContext, setStartContext] = useState<HostStartContext | null>(null);
 	// 'Start drawing' hides the start screen; the canvas becomes an architecture when it is saved.
 	const [drawing, setDrawing] = useState(false);
-	/** The quick sketch on the start canvas: kept on this computer by the host as it changes. */
-	type OpenSketch = { readonly id?: string; readonly name: string; readonly savedAt?: number };
+	/** The quick sketch on the start canvas. The host keeps a draft only while it is open; Save sketch keeps it for good. */
+	type OpenSketch = { readonly id?: string; readonly key: number; readonly name: string; readonly draft: boolean; readonly savedAt?: number };
+	const sketchKeyRef = useRef(Date.now());
 	const [sketch, setSketchState] = useState<OpenSketch | null>(null);
 	const sketchRef = useRef<OpenSketch | null>(null);
 	const setSketch = useCallback((next: OpenSketch | null) => { sketchRef.current = next; setSketchState(next); }, []);
@@ -585,17 +586,17 @@ export function Studio() {
 		const visible = new Set(canvasElements(shownDesign).map(item => item.id)); const hidden = (id: string) => !visible.has(id) && knownElements.current.has(id);
 		if (selectedId && hidden(selectedId)) { openView(''); } else if (selectedIds.some(hidden)) { setSelectedIds(selectedIds.filter(id => !hidden(id))); }
 	}, [architecture, activeView, shownDesign, selectedId, selectedIds, openView]);
-	const postSketchSave = useCallback((close = false) => {
+	const postSketchSave = useCallback((close = false, keep = false) => {
 		const state = sketchSaveRef.current;
 		const open = sketchRef.current;
 		if (!open) { return; }
-		if (state.inFlight && !close) { state.again = true; return; }
+		if (state.inFlight && !close && !keep) { state.again = true; return; }
 		state.inFlight = true;
 		state.saved = architectureRef.current;
 		setSketchSaving(true);
-		hostBridge.post({ type: 'sketchSave', architecture: architectureRef.current, ...(open.id ? { sketchId: open.id } : { name: open.name }), ...(close ? { close: true } : {}) });
+		hostBridge.post({ type: 'sketchSave', architecture: architectureRef.current, key: open.key, ...(open.id ? { sketchId: open.id } : open.name !== NEW_SKETCH_NAME ? { name: open.name } : {}), ...(keep || !open.draft ? { keep: true } : {}), ...(close ? { close: true } : {}) });
 	}, [hostBridge]);
-	// A quick sketch is kept on this computer about a second after each change.
+	// An open sketch is backed up on this computer about a second after each change.
 	useEffect(() => {
 		if (hostSnapshot || !startContext || !drawing || !sketch || !hostBridge.isHosted) { return; }
 		if (architecture === sketchSaveRef.current.saved || (!sketch.id && !hasStartCanvasContent(architecture))) { return; }
@@ -936,17 +937,13 @@ export function Studio() {
 							setSketch(null);
 							sketchSaveRef.current = { inFlight: false, again: false, saved: null };
 						}
-						const keepDrawing = !incoming.clear && !hostGraphRef.current && (hasStartCanvasContent(architectureRef.current) || !!sketchRef.current?.id);
+						const keepDrawing = !incoming.clear && !hostGraphRef.current && (hasStartCanvasContent(architectureRef.current) || !!sketchRef.current);
 						// A drawing from before sketches were kept by the host comes back once and becomes a sketch.
 						const restoredDraft = !keepDrawing && !incoming.clear ? loadStartCanvasDraft() : null;
-						const resumeId = !keepDrawing && !incoming.clear && !restoredDraft ? incoming.start.resumeSketchId : undefined;
 						if (!keepDrawing) {
 							setDrawing(!!restoredDraft);
-							setSketch(restoredDraft ? { name: 'Recovered drawing' } : null);
+							setSketch(restoredDraft ? { key: ++sketchKeyRef.current, name: 'Recovered drawing', draft: false } : null);
 							sketchSaveRef.current = { inFlight: false, again: false, saved: null };
-							if (resumeId) {
-								hostBridge.post({ type: 'sketchOpen', sketchId: resumeId });
-							}
 						}
 						hostArchitectureIdRef.current = null;
 						hostGraphRef.current = null;
@@ -987,11 +984,14 @@ export function Studio() {
 				case 'sketchSaved': {
 					const open = sketchRef.current;
 					const state = sketchSaveRef.current;
-					if (open && (!open.id || open.id === incoming.sketch.id)) {
-						state.inFlight = false;
-						setSketchSaving(false);
+					// An answer for a sketch already left is not for this one. A rename carries no key.
+					if (open && (incoming.key === undefined ? open.id === incoming.sketch.id : open.key === incoming.key)) {
+						if (incoming.key !== undefined) { state.inFlight = false; setSketchSaving(false); }
 						setSketchError('');
-						setSketch({ id: incoming.sketch.id, name: incoming.sketch.name, savedAt: incoming.sketch.updatedAt });
+						// Renamed while its first save was under way: that name still has to reach the host.
+						const renamed = !open.id && open.name !== NEW_SKETCH_NAME && open.name !== incoming.sketch.name;
+						setSketch({ id: incoming.sketch.id, key: open.key, name: renamed ? open.name : incoming.sketch.name, draft: !!incoming.sketch.draft, savedAt: incoming.sketch.updatedAt });
+						if (renamed) { hostBridge.post({ type: 'sketchRename', sketchId: incoming.sketch.id, name: open.name }); }
 						clearStartCanvasDraft();
 						if (state.again) {
 							state.again = false;
@@ -1001,6 +1001,7 @@ export function Studio() {
 					break;
 				}
 				case 'sketchSaveFailed':
+					if (incoming.key !== undefined && incoming.key !== sketchRef.current?.key) { break; }
 					sketchSaveRef.current.inFlight = false;
 					sketchSaveRef.current.again = false;
 					setSketchSaving(false);
@@ -1008,9 +1009,10 @@ export function Studio() {
 					break;
 				case 'sketchLoaded': {
 					const loaded = parseSketchArchitecture(incoming.architecture);
-					if (!loaded || hostGraphRef.current) { break; }
+					// A new sketch started while this one was loading stays.
+					if (!loaded || hostGraphRef.current || sketchRef.current) { break; }
 					sketchSaveRef.current = { inFlight: false, again: false, saved: loaded };
-					setSketch({ id: incoming.sketch.id, name: incoming.sketch.name, savedAt: incoming.sketch.updatedAt });
+					setSketch({ id: incoming.sketch.id, key: ++sketchKeyRef.current, name: incoming.sketch.name, draft: !!incoming.sketch.draft, savedAt: incoming.sketch.updatedAt });
 					setSketchError('');
 					setSelectedIds([]);
 					dispatch({ type: 'replace', architecture: loaded });
@@ -2212,34 +2214,44 @@ export function Studio() {
 		openDraftSave(payloads[0]?.fileName);
 	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave, projectFileAdditions, startContext]);
 
-	/** Quick sketch: a blank canvas kept on this computer from the first change, no name or folder asked. */
-	const startQuickSketch = useCallback(() => {
-		if (hostGraphRef.current) { return; }
-		sketchSaveRef.current = { inFlight: false, again: false, saved: null };
-		setSketch({ name: 'New sketch' });
-		setSketchError('');
-		setSelectedIds([]);
-		dispatch({ type: 'replace', architecture: blankArchitecture() });
-		setDrawing(true);
-	}, [setSketch]);
-	const startQuickSketchRef = useRef(startQuickSketch);
-	startQuickSketchRef.current = startQuickSketch;
-	/** Back to the start screen. Unsaved changes are kept first; the sketch stays in Recent sketches. */
-	const closeSketch = useCallback(() => {
+	/** Puts the open sketch away: a saved one stays in Recent sketches, any other is removed by the host. */
+	const leaveSketch = useCallback(() => {
 		const open = sketchRef.current;
-		if (open && hostBridge.isHosted && architectureRef.current !== sketchSaveRef.current.saved && (open.id || hasStartCanvasContent(architectureRef.current))) {
+		const filled = hasStartCanvasContent(architectureRef.current);
+		if (open && architectureRef.current !== sketchSaveRef.current.saved && (open.id || filled)) {
 			postSketchSave(true);
+			clearStartCanvasDraft();
 		} else {
 			hostBridge.post({ type: 'sketchClose' });
 		}
-		setSketch(null);
 		sketchSaveRef.current = { inFlight: false, again: false, saved: null };
 		setSketchSaving(false);
 		setSketchError('');
 		setSelectedIds([]);
 		dispatch({ type: 'replace', architecture: blankArchitecture() });
+		setMessage(open?.draft && filled ? 'Removed the sketch you did not save. It stays under Deleted for 30 days.' : '');
+	}, [hostBridge, postSketchSave]);
+	/** Quick sketch: always a blank canvas, no name or folder asked. */
+	const startQuickSketch = useCallback(() => {
+		if (hostGraphRef.current) { return; }
+		leaveSketch();
+		setSketch({ key: ++sketchKeyRef.current, name: NEW_SKETCH_NAME, draft: true });
+		setDrawing(true);
+	}, [leaveSketch, setSketch]);
+	const startQuickSketchRef = useRef(startQuickSketch);
+	startQuickSketchRef.current = startQuickSketch;
+	/** Back to the start screen. */
+	const closeSketch = useCallback(() => {
+		leaveSketch();
+		setSketch(null);
 		setDrawing(false);
-	}, [hostBridge, postSketchSave, setSketch]);
+	}, [leaveSketch, setSketch]);
+	/** Save sketch: it stays in Recent sketches from now on. */
+	const keepSketch = useCallback(() => {
+		if (!hasStartCanvasContent(architectureRef.current)) { setMessage('Draw something before saving the sketch.'); return; }
+		postSketchSave(false, true);
+		setMessage('');
+	}, [postSketchSave]);
 	const renameSketch = useCallback((name: string) => {
 		const open = sketchRef.current;
 		if (!open) { return; }
@@ -2263,6 +2275,7 @@ export function Studio() {
 
 	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
 	keyboardSaveRef.current = () => {
+		if (!hostSnapshot && drawing && sketchRef.current) { keepSketch(); return; }
 		if (hostSnapshot && !changedFilePayloads(architecture, hostSnapshot, hostBaseline).length && !projectFileAdditions.length) {
 			setMessage('Nothing to save: the Terraform files already match the canvas.');
 			return;
@@ -3032,7 +3045,7 @@ export function Studio() {
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}
 							onAct={(action, id) => hostBridge.post({ type: 'canvasComment', action, id })} onChooseModel={() => hostBridge.post({ type: 'canvasModel' })} onApply={applyModelEdits} onClose={() => { setCommentId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => showOnCanvas(discussed.id)}/>}
-						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
+						{startContext && drawing && sketch && <SketchBar name={sketch.name} draft={sketch.draft} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onKeep={keepSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{
 								recent: sketchLists.recent,

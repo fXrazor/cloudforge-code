@@ -19,6 +19,7 @@ test('sketch contents and saved label', () => {
 	assert.equal(sketchContents({ resources: 1, drawings: 2 }), '1 resource · 2 drawings');
 	assert.equal(sketchContents({ resources: 0, drawings: 0 }), 'Empty');
 	assert.equal(sketchSavedLabel(undefined), 'Not saved yet');
+	assert.equal(sketchSavedLabel(1, true), 'Not saved');
 	assert.equal(sketchSavedLabel(new Date(2026, 11, 8, 9, 5).getTime()), 'Saved on this computer 09:05');
 });
 

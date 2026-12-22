@@ -298,8 +298,10 @@ export interface CanvasComponentHost {
 
 export interface CanvasSketchHost {
 	list(): Promise<{ readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }>;
-	save(sketchId: string | undefined, architecture: Readonly<Record<string, unknown>>, options?: { readonly name?: string; readonly close?: boolean }): Promise<{ readonly ok: true; readonly sketch: CanvasSketchSummary } | { readonly ok: false; readonly message: string }>;
+	save(sketchId: string | undefined, architecture: Readonly<Record<string, unknown>>, options?: { readonly name?: string; readonly key?: number; readonly keep?: boolean; readonly close?: boolean }): Promise<{ readonly ok: true; readonly sketch: CanvasSketchSummary } | { readonly ok: false; readonly message: string }>;
 	open(sketchId: string): Promise<{ readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> } | undefined>;
+	/** The sketch still open on this canvas, if any. */
+	current(): Promise<{ readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> } | undefined>;
 	rename(sketchId: string, name: string): Promise<CanvasSketchSummary | undefined>;
 	delete(sketchId: string): Promise<void>;
 	restore(sketchId: string): Promise<void>;
@@ -823,6 +825,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
+			if (!this.tab) {
+				// The start canvas: a sketch that was not saved goes with its tab.
+				void this.host.sketches?.close();
+			}
 			if (this.panel === panel) {
 				if (this.graph) {
 					this.host.onCanvasClosed?.(this.graph);
@@ -1064,6 +1070,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				if (this.pendingStartIntent && !this.graph) {
 					this.post({ type: 'startIntent', intent: this.pendingStartIntent });
+				} else if (!this.graph) {
+					// Moving the tab to another window loads its page again: show the same sketch there.
+					void this.host.sketches?.current().then(open => {
+						if (open && this.panel && this.ready && !this.graph) {
+							this.post({ type: 'sketchLoaded', sketch: open.sketch, architecture: open.architecture });
+						}
+					}).catch(() => { });
 				}
 				this.pendingStartIntent = undefined;
 				return;
@@ -1927,11 +1940,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (!sketches || this.graph) {
 					return;
 				}
-				const result = await sketches.save(message.sketchId, message.architecture, { ...(message.name ? { name: message.name } : {}), ...(message.close ? { close: true } : {}) });
+				const result = await sketches.save(message.sketchId, message.architecture, {
+					...(message.name ? { name: message.name } : {}),
+					...(message.key !== undefined ? { key: message.key } : {}),
+					...(message.keep ? { keep: true } : {}),
+					...(message.close ? { close: true } : {}),
+				});
 				if (this.panel && this.ready) {
-					this.post(result.ok ? { type: 'sketchSaved', sketch: result.sketch } : { type: 'sketchSaveFailed', message: result.message });
+					const key = message.key !== undefined ? { key: message.key } : {};
+					this.post(result.ok ? { type: 'sketchSaved', sketch: result.sketch, ...key } : { type: 'sketchSaveFailed', message: result.message, ...key });
 				}
-				if (result.ok && (message.sketchId === undefined || message.close)) {
+				if (result.ok && (message.sketchId === undefined || message.keep || message.close)) {
 					await this.postSketchList();
 				}
 				return;

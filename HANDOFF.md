@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## New sketches always start blank, 22 December 2026
+
+Claude, branch `claude/project-thread-2pibk6`. Desktop extension and Studio, no backend change. Not merged, not installed.
+
+- The start canvas no longer reopens the last sketch (`cloudforge.openSketchId` and `resumeSketchId` are gone). That reload used to land on top of a new sketch.
+- A new sketch is a draft (`draft: true` in its file) until Save sketch or Ctrl+S. Closing the tab, Back, or starting another sketch moves a draft to Deleted for 30 days. Drafts left by a crash go there at the next start. Sketches from earlier versions count as saved.
+- src/sketches/openSketch.ts owns the one open sketch and runs its saves and closes in order. `key` in sketchSave/sketchSaved stops an answer for an old sketch being taken for the new one.
+- Moving the tab to another window reloads its page; the host sends the open sketch back.
+- Checks: both type checks, Studio and extension tests, and the start canvas in Chromium with the real sketch store and a stand-in for the extension host. Not run in the packaged app or on Windows.
+
 ## Canvas view options, container sizing and line ends, 22 December 2026
 
 Claude, branch `claude/project-thread-dun4ng`. Studio only, under extensions/cloudforge/studio. Not merged, not installed.

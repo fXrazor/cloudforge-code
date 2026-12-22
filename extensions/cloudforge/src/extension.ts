@@ -88,7 +88,8 @@ import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { CanvasBackupStore } from './canvas/canvasBackup';
 import { registerRevisionTimeline, registerSessionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
 import { ComponentShelf } from './sketches/componentShelf';
-import { isSketchId, SketchStore } from './sketches/sketchStore';
+import { OpenSketch } from './sketches/openSketch';
+import { SketchStore, type SketchRecord } from './sketches/sketchStore';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
@@ -2903,8 +2904,17 @@ export function activate(context: ExtensionContext): void {
 	const heldBackups = new Set<string>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
 	const canvasReadyForBadges: { current?: () => void } = {};
-	// Quick sketches live in global storage, one file each; the one open when the canvas closed reopens.
+	// Quick sketches live in global storage, one file each. None reopens on its own: the start
+	// canvas always begins empty, and a sketch closed without saving goes to Deleted.
 	const sketchStore = new SketchStore(context.globalStorageUri.fsPath);
+	const openSketch = new OpenSketch(sketchStore);
+	const sketchForCanvas = (record: SketchRecord | undefined) => {
+		if (!record) {
+			return undefined;
+		}
+		const { architecture, version: _version, ...sketch } = record;
+		return { sketch, architecture };
+	};
 	// Reusable components belong to the open project and are kept in its folder, a named canvas part per file.
 	const componentShelf = new ComponentShelf(context.globalStorageUri.fsPath, () => {
 		const controller = projectControllerRef.current;
@@ -2912,9 +2922,9 @@ export function activate(context: ExtensionContext): void {
 		return controller?.current && folder ? { folder: folder.fsPath, name: controller.current.displayName } : undefined;
 	});
 	void componentShelf.purgeDeleted().catch(() => undefined);
-	void sketchStore.purgeDeleted().catch(() => undefined);
-	const OPEN_SKETCH_KEY = 'cloudforge.openSketchId';
-	const rememberOpenSketch = (sketchId: string | undefined) => context.globalState.update(OPEN_SKETCH_KEY, sketchId);
+	void sketchStore.discardDrafts().then(() => sketchStore.purgeDeleted()).catch(() => undefined);
+	// Earlier versions reopened the last sketch from this key.
+	void context.globalState.update('cloudforge.openSketchId', undefined);
 	const sketchFailure = (reason: string) => {
 		switch (reason) {
 			case 'tooLarge': return l10n.t('This sketch is over 8 MB and could not be kept. Export it, or make it a project.');
@@ -2929,48 +2939,26 @@ export function activate(context: ExtensionContext): void {
 		sketches: {
 			async list() {
 				const [sketches, deleted] = await Promise.all([sketchStore.list(), sketchStore.list({ deleted: true })]);
-				return { sketches: sketches.slice(0, 50), deleted: deleted.slice(0, 50) };
+				return { sketches: sketches.filter(sketch => !sketch.draft).slice(0, 50), deleted: deleted.slice(0, 50) };
 			},
 			async save(sketchId, architecture, options) {
-				let result = await sketchStore.save(sketchId, architecture, options?.name);
-				if (!result.ok && result.reason === 'missing') {
-					// Deleted elsewhere while open here: keep the drawing as a new sketch rather than lose it.
-					result = await sketchStore.save(undefined, architecture, options?.name);
-				}
-				if (!result.ok) {
-					return { ok: false, message: sketchFailure(result.reason) };
-				}
-				// Saved on the way back to the start screen: kept, but not reopened next time.
-				await rememberOpenSketch(options?.close ? undefined : result.sketch.id);
-				return { ok: true, sketch: result.sketch };
+				const result = await openSketch.save(sketchId, architecture, options);
+				return result.ok ? { ok: true, sketch: result.sketch } : { ok: false, message: sketchFailure(result.reason) };
 			},
-			async open(sketchId) {
-				const record = await sketchStore.load(sketchId);
-				if (!record) {
-					return undefined;
-				}
-				if (record.deletedAt !== undefined) {
-					await sketchStore.restore(sketchId);
-				}
-				await rememberOpenSketch(sketchId);
-				const { architecture, version: _version, deletedAt: _deletedAt, ...sketch } = record;
-				return { sketch, architecture };
-			},
+			open(sketchId) { return openSketch.load(sketchId).then(sketchForCanvas); },
+			current() { return openSketch.current().then(sketchForCanvas); },
 			async rename(sketchId, name) {
 				const result = await sketchStore.rename(sketchId, name);
 				return result.ok ? result.sketch : undefined;
 			},
 			async delete(sketchId) {
 				await sketchStore.delete(sketchId);
-				if (context.globalState.get<string>(OPEN_SKETCH_KEY) === sketchId) {
-					await rememberOpenSketch(undefined);
-				}
 			},
 			async restore(sketchId) {
 				await sketchStore.restore(sketchId);
 			},
 			async close() {
-				await rememberOpenSketch(undefined);
+				await openSketch.close();
 			},
 		},
 		components: {
@@ -3006,9 +2994,10 @@ export function activate(context: ExtensionContext): void {
 			if (!result.ok) {
 				return result;
 			}
-			if (setup.startFrom === 'sketch' && setup.sketchId) {
-				await sketchStore.markMoved(setup.sketchId, result.projectName);
-				await rememberOpenSketch(undefined);
+			if (setup.startFrom === 'sketch') {
+				// The drawing now lives in the project; the start canvas goes back to blank.
+				await openSketch.moved(result.projectName, setup.sketchId);
+				canvas.refreshStartScreen(true);
 			}
 			return { ok: true };
 		},
@@ -3557,8 +3546,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		startContext() {
 			const controller = projectControllerRef.current;
-			const resumeSketchId = context.globalState.get<string>(OPEN_SKETCH_KEY);
-			return { ...buildStartScreenContext(controller?.current, controller?.activeArchitectureId), ...(isSketchId(resumeSketchId) ? { resumeSketchId } : {}) };
+			return buildStartScreenContext(controller?.current, controller?.activeArchitectureId);
 		},
 		async onStartAction(action, architectureId) {
 			// Each button maps to one fixed command; the webview never names a command itself.
@@ -3679,11 +3667,7 @@ export function activate(context: ExtensionContext): void {
 			);
 			if (created) {
 				// The drawing now lives in its own architecture tab; the start canvas goes back to blank.
-				const sketchId = context.globalState.get<string>(OPEN_SKETCH_KEY);
-				if (isSketchId(sketchId)) {
-					await sketchStore.markMoved(sketchId, projectControllerRef.current?.current?.displayName ?? l10n.t('this project'));
-					await rememberOpenSketch(undefined);
-				}
+				await openSketch.moved(projectControllerRef.current?.current?.displayName ?? l10n.t('this project'));
 				canvas.refreshStartScreen(true);
 			}
 		},

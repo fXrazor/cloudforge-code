@@ -17,8 +17,7 @@ export interface StartScreenSketches {
 
 /**
  * Shown over the canvas inside CloudForge when no architecture is open. Two ways in: a quick sketch
- * (no name, no folder, kept on this computer) or a project set up on one page. Recent sketches
- * are listed so nothing drawn here seems to disappear.
+ * (always blank, no name, no folder) or a project set up on one page. Saved sketches are listed.
  */
 export function StartScreen({ context, sketches, onAction, onQuickSketch, onNewProject }: {
 	context: HostStartContext;
@@ -37,7 +36,7 @@ export function StartScreen({ context, sketches, onAction, onQuickSketch, onNewP
 				<div className="start-choices">
 					<button className="start-choice" onClick={onQuickSketch}>
 						<PenLine size={18} aria-hidden="true" />
-						<span><strong>Quick sketch</strong><small>No name or folder. Kept on this computer as you draw. Make it a project any time.</small></span>
+						<span><strong>Quick sketch</strong><small>A new blank canvas, no name or folder. Save it to keep it, or make it a project.</small></span>
 					</button>
 					<button className="start-choice is-primary" onClick={onNewProject}>
 						<FolderPlus size={18} aria-hidden="true" />
@@ -98,7 +97,7 @@ function RecentSketches({ sketches }: { sketches: StartScreenSketches }) {
 			{sketches.deleted.map(sketch => <li key={sketch.id} className="start-sketch is-deleted">
 				<span className="start-sketch-text">
 					<span>{sketch.name}</span>
-					<small>Deleted {sketchAge(sketch.deletedAt ?? sketch.updatedAt, now)} · removed after 30 days</small>
+					<small>{sketch.draft ? 'Closed without saving' : 'Deleted'} {sketchAge(sketch.deletedAt ?? sketch.updatedAt, now)} · removed after 30 days</small>
 				</span>
 				<button className="start-sketch-remove" aria-label={`Restore ${sketch.name}`} title="Restore" onClick={() => sketches.restore(sketch.id)}><RotateCcw size={14} /></button>
 			</li>)}

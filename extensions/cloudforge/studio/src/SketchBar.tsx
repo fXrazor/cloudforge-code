@@ -7,16 +7,19 @@ import { AlertTriangle, ArrowLeft, Check, FolderPlus, LoaderCircle, PenLine, Sav
 import { sketchSavedLabel } from './quickSketch.ts';
 
 /**
- * One compact label over a quick sketch: its name (click to rename), whether it is kept on this
- * computer, and the way out: make it a project, save it into the open project, or go back to start.
+ * One compact label over a quick sketch: its name (click to rename), whether it is saved on this
+ * computer or goes when it is closed, and the way out: save it, make it a project, save it into the open project, or go back to start.
  */
-export function SketchBar({ name, savedAt, saving, error, projectName, onRename, onMakeProject, onSaveToProject, onBack }: {
+export function SketchBar({ name, draft: unsaved, savedAt, saving, error, projectName, onRename, onKeep, onMakeProject, onSaveToProject, onBack }: {
 	name: string;
+	/** Not saved yet: closing removes it. */
+	draft: boolean;
 	savedAt?: number;
 	saving: boolean;
 	error: string;
 	projectName?: string;
 	onRename: (name: string) => void;
+	onKeep: () => void;
 	onMakeProject: () => void;
 	onSaveToProject: () => void;
 	onBack: () => void;
@@ -31,17 +34,18 @@ export function SketchBar({ name, savedAt, saving, error, projectName, onRename,
 		setEditing(false);
 		if (next && next !== name) { onRename(next); }
 	};
-	const status = error ? error : saving ? 'Saving on this computer…' : sketchSavedLabel(savedAt);
+	const status = error ? error : saving && !unsaved ? 'Saving on this computer…' : sketchSavedLabel(savedAt, unsaved);
 	return <div className={'sketch-bar' + (error ? ' has-error' : '')} role="region" aria-label="Quick sketch">
-		<button type="button" className="sketch-bar-back" title="Back to start (the sketch stays in Recent sketches)" aria-label="Back to start" onClick={onBack}><ArrowLeft size={14} /></button>
+		<button type="button" className="sketch-bar-back" title={unsaved ? 'Back to start (removes this sketch, because it is not saved)' : 'Back to start (the sketch stays in Recent sketches)'} aria-label="Back to start" onClick={onBack}><ArrowLeft size={14} /></button>
 		<PenLine size={14} aria-hidden="true" />
 		{editing
 			? <input ref={input} className="sketch-bar-name" aria-label="Sketch name" maxLength={80} value={draft} onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { commit(); } else if (event.key === 'Escape') { setDraft(name); setEditing(false); } event.stopPropagation(); }} />
 			: <button type="button" className="sketch-bar-name" title="Rename sketch" onClick={() => setEditing(true)}>{name}</button>}
-		<span className="sketch-bar-status" role="status" aria-live="polite">
-			{error ? <AlertTriangle size={12} aria-hidden="true" /> : saving ? <LoaderCircle size={12} className="spin" aria-hidden="true" /> : savedAt !== undefined ? <Check size={12} aria-hidden="true" /> : null}
+		<span className="sketch-bar-status" role="status" aria-live="polite" title={unsaved && !error ? 'Closing this sketch removes it. Save it to keep it.' : undefined}>
+			{error ? <AlertTriangle size={12} aria-hidden="true" /> : saving && !unsaved ? <LoaderCircle size={12} className="spin" aria-hidden="true" /> : savedAt !== undefined && !unsaved ? <Check size={12} aria-hidden="true" /> : null}
 			{status}
 		</span>
+		{unsaved && <button type="button" className="sketch-bar-action" onClick={onKeep} title="Save this sketch on this computer (Ctrl+S)"><Save size={14} />Save sketch</button>}
 		{projectName
 			? <button type="button" className="sketch-bar-action" onClick={onSaveToProject} title={`Save this sketch as a new architecture in ${projectName}`}><Save size={14} />Save to {projectName}</button>
 			: <button type="button" className="sketch-bar-action" onClick={onMakeProject} title="Set up a project from this sketch"><FolderPlus size={14} />Make it a project</button>}

@@ -10,8 +10,8 @@ import { join } from 'node:path';
 /**
  * Quick sketches: canvases drawn without a project. Each one is a JSON file in the extension's
  * global storage (`<globalStorage>/sketches/<id>.json`), written with write-then-rename, so a
- * cleared webview, a crash or a closed tab never loses it. Sketches are never deleted on their own:
- * Delete moves one to a Deleted list that is emptied after 30 days.
+ * cleared webview or a crash never loses it. A new sketch is a draft until the person saves it; a
+ * draft that is closed moves to the Deleted list, as Delete does. That list is emptied after 30 days.
  */
 
 export const SKETCH_FORMAT_VERSION = 1;
@@ -31,8 +31,10 @@ export interface SketchSummary {
 	readonly drawings: number;
 	/** Set once the sketch was saved into a project; it stays listed so nothing seems to vanish. */
 	readonly movedTo?: string;
-	/** Set by Delete; the file is removed 30 days later. */
+	/** Set by Delete, or when a draft was closed; the file is removed 30 days later. */
 	readonly deletedAt?: number;
+	/** The person has not saved this sketch: it is removed when it is closed. */
+	readonly draft?: true;
 }
 
 export interface SketchRecord extends SketchSummary {
@@ -100,6 +102,7 @@ export function parseSketchRecord(text: string, expectedId: string): SketchRecor
 		|| typeof value.updatedAt !== 'number'
 		|| (value.movedTo !== undefined && typeof value.movedTo !== 'string')
 		|| (value.deletedAt !== undefined && typeof value.deletedAt !== 'number')
+		|| (value.draft !== undefined && value.draft !== true)
 	) {
 		return undefined;
 	}
@@ -113,6 +116,7 @@ export function parseSketchRecord(text: string, expectedId: string): SketchRecor
 		drawings: counts.drawings,
 		...(typeof value.movedTo === 'string' ? { movedTo: cleanSketchName(value.movedTo) ?? 'a project' } : {}),
 		...(typeof value.deletedAt === 'number' ? { deletedAt: value.deletedAt } : {}),
+		...(value.draft === true ? { draft: true } : {}),
 		architecture: value.architecture as Record<string, unknown>,
 	};
 }
@@ -180,8 +184,11 @@ export class SketchStore {
 		return out.sort((a, b) => b.updatedAt - a.updatedAt);
 	}
 
-	/** Creates a sketch (no id) or replaces the canvas of an existing one. */
-	save(id: string | undefined, architecture: unknown, name?: string): Promise<SketchSaveResult> {
+	/**
+	 * Creates a sketch (no id) or replaces the canvas of an existing one. `draft` makes a new one a
+	 * draft and leaves an existing one as it is; anything else saves it for good.
+	 */
+	save(id: string | undefined, architecture: unknown, name?: string, state: 'draft' | 'keep' = 'keep'): Promise<SketchSaveResult> {
 		return this.serial(async () => {
 			const counts = describeSketchArchitecture(architecture);
 			if (!counts) {
@@ -194,7 +201,7 @@ export class SketchStore {
 				if (!existing) {
 					return { ok: false, reason: 'missing' } as const;
 				}
-			} else if ((await this.countFiles()) >= MAX_SKETCHES) {
+			} else if ((await this.countFiles()) >= MAX_SKETCHES && !(await this.dropOldestDiscardedDraft())) {
 				return { ok: false, reason: 'full' } as const;
 			}
 			const record: SketchRecord = {
@@ -205,6 +212,7 @@ export class SketchStore {
 				updatedAt: now,
 				resources: counts.resources,
 				drawings: counts.drawings,
+				...(state === 'draft' && (!existing || existing.draft) ? { draft: true } : {}),
 				// Drawing again in a sketch that went into a project, or one in Deleted, brings it back.
 				architecture: architecture as Record<string, unknown>,
 			};
@@ -224,13 +232,52 @@ export class SketchStore {
 		return this.update(id, record => ({ ...record, deletedAt: this.now() }));
 	}
 
+	/** Brings a sketch back from Deleted. It stays from then on, also when it was a draft. */
 	restore(id: string): Promise<SketchSaveResult> {
-		return this.update(id, ({ deletedAt: _deletedAt, ...record }) => record);
+		return this.update(id, ({ deletedAt: _deletedAt, draft: _draft, ...record }) => record);
+	}
+
+	/** A draft was closed: it goes to Deleted, or away at once when it is empty. A saved sketch stays as it is. */
+	discardDraft(id: string): Promise<void> {
+		return this.serial(() => this.discard(id));
+	}
+
+	/** Drafts left by a window that stopped while they were open. One still open elsewhere comes back with its next change. */
+	discardDrafts(): Promise<void> {
+		return this.serial(async () => {
+			for (const sketch of await this.list()) {
+				if (sketch.draft) {
+					await this.discard(sketch.id);
+				}
+			}
+		});
+	}
+
+	private async discard(id: string): Promise<void> {
+		const record = await this.load(id);
+		if (!record?.draft || record.deletedAt !== undefined) {
+			return;
+		}
+		if (record.resources + record.drawings === 0) {
+			await rm(this.file(id), { force: true });
+			return;
+		}
+		await this.write({ ...record, deletedAt: this.now() });
+	}
+
+	/** Closed drafts never use up the room for new sketches. */
+	private async dropOldestDiscardedDraft(): Promise<boolean> {
+		const oldest = (await this.list({ deleted: true })).filter(sketch => sketch.draft).sort((a, b) => (a.deletedAt ?? 0) - (b.deletedAt ?? 0))[0];
+		if (!oldest) {
+			return false;
+		}
+		await rm(this.file(oldest.id), { force: true });
+		return true;
 	}
 
 	/** Notes that the sketch now lives in a project; it stays listed with that note. */
 	markMoved(id: string, projectName: string): Promise<SketchSaveResult> {
-		return this.update(id, record => ({ ...record, movedTo: cleanSketchName(projectName) ?? 'a project' }));
+		return this.update(id, ({ draft, deletedAt, ...record }) => ({ ...record, ...(deletedAt !== undefined && !draft ? { deletedAt } : {}), movedTo: cleanSketchName(projectName) ?? 'a project' }));
 	}
 
 	/** Removes sketches deleted more than 30 days ago. Returns how many went. */

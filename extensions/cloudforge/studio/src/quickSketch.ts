@@ -5,7 +5,10 @@
 import { providers } from './cloudlab-core/catalog/index.ts';
 import type { HostSketchSummary } from './webviewBridge.ts';
 
-/** A quick sketch is kept about a second after the last change. */
+/** Shown until the first save gives the sketch its dated name. */
+export const NEW_SKETCH_NAME = 'New sketch';
+
+/** A quick sketch is backed up about a second after the last change. */
 export const SKETCH_SAVE_DELAY_MS = 1000;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -31,7 +34,8 @@ export function sketchContents(sketch: Pick<HostSketchSummary, 'resources' | 'dr
 }
 
 /** "Saved on this computer 20:41". */
-export function sketchSavedLabel(savedAt: number | undefined): string {
+export function sketchSavedLabel(savedAt: number | undefined, draft = false): string {
+	if (draft) { return 'Not saved'; }
 	if (savedAt === undefined) { return 'Not saved yet'; }
 	const date = new Date(savedAt);
 	return 'Saved on this computer ' + String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
