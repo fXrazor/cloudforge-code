@@ -1527,6 +1527,8 @@ export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | '
 export type WebviewToExtensionMessage =
 	/** Several public values for one variables file, confirmed once. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
+	/** Whose resources are the ones deployed before each environment had its own state? The host asks the person. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'claimState'; name: string; file: string; revision?: undefined; value?: undefined }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
@@ -2331,8 +2333,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				typeof name !== 'string' || !/^[a-zA-Z_][\w-]{0,127}$/.test(name)) { return undefined; }
 			const base = { type: 'studioInput' as const, requestId, sourceRevision, name };
 			if (action === 'store' || action === 'forget' || action === 'inventory') {
-				return value.value === undefined ? { ...base, action } : undefined;
+				if (value.value !== undefined || file !== undefined && (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))) { return undefined; }
+				return { ...base, action, ...(file ? { file } : {}) };
 			}
+			if (action === 'claimState') { return typeof file === 'string' && /^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file) && value.value === undefined ? { ...base, action, file } : undefined; }
 			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
 			if (action === 'read') { return { ...base, action, file }; }
 			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }

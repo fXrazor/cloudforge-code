@@ -224,6 +224,13 @@ test('openJsonGraph accepts JSON for a resource argument and rejects anything el
 });
 
 test('Studio input requests reject paths, unreviewed writes and secret bytes from a webview', () => {
+	const environment = { type: 'studioInput', requestId: '1234', sourceRevision: 'a'.repeat(64), name: 'inputs' };
+	for (const action of ['inventory', 'store', 'forget', 'claimState']) {
+		assert.deepEqual(parseWebviewMessage({ ...environment, action, file: 'dev.tfvars' }), { ...environment, action, file: 'dev.tfvars' }, action + ' names the environment');
+		assert.equal(parseWebviewMessage({ ...environment, action, file: '../dev.tfvars' }), undefined);
+		assert.equal(parseWebviewMessage({ ...environment, action, file: 'dev.tfvars', value: true }), undefined, 'the host asks, so the canvas never sends an answer or a secret');
+	}
+	assert.equal(parseWebviewMessage({ ...environment, action: 'claimState' }), undefined);
 	const request = { type: 'studioInput', requestId: '1234', sourceRevision: 'a'.repeat(64), action: 'read', name: 'region', file: 'terraform.tfvars' };
 	assert.deepEqual(parseWebviewMessage(request), request);
 	assert.equal(parseWebviewMessage({ ...request, file: '../other.tfvars' }), undefined);

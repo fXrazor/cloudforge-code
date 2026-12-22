@@ -5,7 +5,7 @@
 import { useContext, useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Layers3, LockKeyhole, Plus, Undo2, X } from 'lucide-react';
-import { cellText, environmentFile, environmentFiles, environmentName, environmentTable, isSecretInput, missingIn, ownValues, sharedFile, sharedSource, type EnvironmentCell, type EnvironmentRow } from './environments.ts';
+import { cellText, deployedWithoutFile, environmentFile, environmentFiles, environmentName, environmentStatus, environmentTable, isSecretInput, missingIn, ownValues, resourcesText, sharedFile, sharedSource, type EnvironmentCell, type EnvironmentRow } from './environments.ts';
 import { InputContext } from './StudioInputs.tsx';
 import { parseVariableInput } from './variableInputs.ts';
 import type { VariableDefinition, VariableValue } from './variables.ts';
@@ -18,7 +18,7 @@ export function EnvironmentTable({ variables, planFile, onPlanFile }: Props) {
 	if (!context) { return null; }
 	return <Dialog.Root open={open} onOpenChange={setOpen}><Dialog.Trigger type="button" className="quiet-button"><Layers3 size={14} aria-hidden="true"/>Compare environments</Dialog.Trigger>
 		<Dialog.Portal container={document.querySelector<HTMLElement>('.studio') ?? undefined}><Dialog.Overlay className="environment-overlay"/><Dialog.Content className="environment-dialog" onKeyDown={event => event.stopPropagation()}>
-			<header><div><Dialog.Title>Environments</Dialog.Title><Dialog.Description>One design, with different values for each environment. Grey values come from what they share.</Dialog.Description></div><Dialog.Close type="button" aria-label="Close environments"><X size={17}/></Dialog.Close></header>
+			<header><div><Dialog.Title>Environments</Dialog.Title><Dialog.Description>One design, with different values for each environment. Each one has its own Terraform state, so they can run side by side. Grey values come from what they share.</Dialog.Description></div><Dialog.Close type="button" aria-label="Close environments"><X size={17}/></Dialog.Close></header>
 			{open && <Table variables={variables} planFile={planFile} onPlanFile={onPlanFile}/>}
 		</Dialog.Content></Dialog.Portal></Dialog.Root>;
 }
@@ -55,6 +55,8 @@ function Table({ variables, planFile, onPlanFile }: Props) {
 		setNaming(false); setAdded(list => [...list, result.file]); const copied = from ? ownValues(rows, from) : {};
 		if (Object.keys(copied).length) { await write(() => request({ action: 'setMany', name: 'inputs', file: result.file, revision: 'missing', values: copied }), `${result.file} starts with the values of ${environmentName(from)}.`); } else { setStatus(`${environmentName(result.file)} is ready. Its file is made when you set the first value.`); }
 	}
+	const states = inventory.environments; const undecided = columns.filter(column => environmentStatus(states, column)?.undecided); const orphans = deployedWithoutFile(states);
+	const decide = (column: string) => { void write(() => request({ action: 'claimState', name: 'inputs', file: column }), `Saved for ${environmentName(column)}.`); };
 	const cell = (row: EnvironmentRow, column: string, value: EnvironmentCell) => {
 		const key = column + '/' + row.variable.name; const label = `${row.variable.name} in ${column ? environmentName(column) : 'every environment'}`;
 		if (row.locked === 'secret') { return <span className="environment-secret"><LockKeyhole size={12} aria-hidden="true"/>{stored.includes(row.variable.name) ? 'Secret stored' : 'Secret'}</span>; }
@@ -71,13 +73,16 @@ function Table({ variables, planFile, onPlanFile }: Props) {
 				<button type="button" className="quiet-button" disabled={busy || !inventory.files} onClick={() => setNaming(true)}><Plus size={14}/>Add environment</button>}
 			<label className="environment-filter"><input type="checkbox" checked={only} onChange={event => setOnly(event.target.checked)}/>Only what differs or is missing</label>
 		</div>
+		{states && undecided.length > 0 && <div className="environment-question" role="note"><p><strong>{states.shared.resources === 1 ? 'One resource is' : states.shared.resources + ' resources are'} already deployed.</strong> That happened before each environment had its own state. Say which environment {states.shared.resources === 1 ? 'it is' : 'they are'}, or let that environment start with an empty state.</p>
+			<div>{undecided.filter(column => saved.includes(column)).map(column => <button key={column} type="button" className="quiet-button" disabled={busy} onClick={() => decide(column)}>Decide for {environmentName(column)}…</button>)}</div></div>}
 		{columns.length === 0 && !naming && <p className="environment-note">No environments yet. Add dev, test or prod: each becomes a .tfvars file beside your Terraform, and a plan can use one of them.</p>}
-		<div className="environment-scroll"><table><thead><tr><th scope="col">Input</th><th scope="col"><strong>Shared</strong><small>every environment</small></th>{columns.map(column => { const missing = missingIn(rows, column); return <th key={column} scope="col"><strong>{environmentName(column)}</strong><small title={missing.join(', ')} className={missing.length ? 'is-missing' : undefined}>{missing.length ? missing.length + ' missing' : 'complete'}</small>
+		<div className="environment-scroll"><table><thead><tr><th scope="col">Input</th><th scope="col"><strong>Shared</strong><small>every environment</small></th>{columns.map(column => { const missing = missingIn(rows, column); const status = environmentStatus(states, column); return <th key={column} scope="col"><strong>{environmentName(column)}</strong><small title={missing.join(', ')} className={missing.length ? 'is-missing' : undefined}>{missing.length ? missing.length + ' missing' : 'complete'}</small>{status && <small title={status.undecided ? 'Say whether the deployed resources are this environment' : 'Resources in the state of this environment'} className={status.undecided ? 'is-missing' : undefined}>{status.undecided ? 'not decided' : resourcesText(status.resources)}</small>}
 			{onPlanFile && saved.includes(column) && <label><input type="radio" name="plan-environment" checked={planFile === column} onChange={() => onPlanFile(column)}/>Plan with this</label>}</th>; })}</tr></thead>
 			<tbody>{shown.map(row => <tr key={row.variable.id} className={row.differs ? 'differs' : undefined}><th scope="row"><code>{row.variable.name}</code>{row.variable.description && <small title={row.variable.description}>{row.variable.description}</small>}</th><td>{cell(row, '', row.shared)}</td>{columns.map(column => <td key={column}>{cell(row, column, row.cells[column])}</td>)}</tr>)}
 				{!shown.length && <tr><td colSpan={columns.length + 2}>{variables.length ? 'Nothing differs and nothing is missing.' : 'This design has no variables yet.'}</td></tr>}</tbody></table></div>
 		<footer><p role="status">{busy ? 'Saving…' : loading || !inventory.files ? 'Reading values…' : status}</p>
 			{planFile && onPlanFile && <button type="button" className="quiet-button" onClick={() => onPlanFile(undefined)}>Plan with shared values only</button>}
-			<p><strong>These environments share one Terraform state</strong>{inventory.environment ? <> (workspace <code>{inventory.environment}</code>)</> : null}. If dev is deployed and you then apply prod from here, dev is changed into prod. To keep both running, use a separate Terraform workspace or architecture for each.</p></footer>
+			{orphans.length > 0 && <p>Still deployed, but the variables file is gone: {orphans.map(item => `${item.name} (${resourcesText(item.resources)})`).join(', ')}. Add the environment again with the same name to change or destroy it.</p>}
+			<p>{states ? <><strong>Each environment has its own Terraform state.</strong> A plan of one never changes another. Secrets are also kept for each environment.{states.shared.environment ? <> {states.shared.environment} uses the state this architecture was first deployed with.</> : null}</> : states === null ? <>This architecture keeps its state somewhere else, so CloudForge cannot show what is deployed for each environment.</> : <>What is deployed for each environment shows after the values are read.</>}</p></footer>
 	</>;
 }

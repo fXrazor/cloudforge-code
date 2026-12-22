@@ -208,6 +208,9 @@ label.view-row:hover { background: var(--hover); }
 .environment-bar form label, .environment-filter { display: inline-flex; align-items: center; gap: 6px; }
 .environment-filter { margin-left: auto; color: var(--muted); }
 .environment-note { margin: 4px 18px 12px; color: var(--muted); font-size: 13px; }
+.environment-question { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 18px 12px; padding: 10px 12px; border: 1px solid var(--warning, var(--border)); border-radius: 8px; font-size: 13px; }
+.environment-question p { flex: 1 1 320px; margin: 0; }
+.environment-question > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .environment-scroll { overflow: auto; border-block: 1px solid var(--border); }
 .environment-dialog table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 .environment-dialog th, .environment-dialog td { padding: 5px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; font-weight: 400; }

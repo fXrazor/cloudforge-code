@@ -17,6 +17,11 @@ export interface InputReply {
 	revision?: string;
 	assigned?: boolean;
 	value?: VariableValue;
+	/** What each environment has deployed. `null` when the state is not kept in the architecture folder; missing from an older engine. */
+	environments?: {
+		shared: { workspace: string; resources: number; environment: string | null };
+		environments: { name: string; workspace: string; hasFile: boolean; resources: number; undecided: boolean }[];
+	} | null;
 	/** `setMany`: the inputs that were written. */
 	saved?: string[];
 }

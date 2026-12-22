@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellText, environmentFile, environmentFiles, environmentTable, missingIn, ownValues, sharedSource } from './environments.ts';
+import { cellText, deployedWithoutFile, environmentFile, environmentFiles, environmentStatus, environmentTable, missingIn, ownValues, sharedSource } from './environments.ts';
 import type { InputFile } from './inputFiles.ts';
 import type { VariableDefinition } from './variables.ts';
 
@@ -36,4 +36,16 @@ test('a value Studio could not read is said to be in code, not shown as empty', 
 test('a new environment gets a safe file name', () => {
 	assert.deepEqual(environmentFile(' Pre prod ', columns), { file: 'Pre-prod.tfvars' });
 	for (const bad of ['', '../x', 'terraform', 'x.auto', 'Dev', '.hidden', 'a/b']) { assert.ok('problem' in environmentFile(bad, columns), bad); }
+});
+
+test('each environment shows what is in its own state, and an older shared deployment waits for an answer', () => {
+	const shared = { workspace: 'default', resources: 3, environment: null };
+	const undecided = { shared, environments: [{ name: 'dev', workspace: 'dev', hasFile: true, resources: 0, undecided: true }] };
+	assert.deepEqual(environmentStatus(undecided, 'dev.tfvars'), { undecided: true, resources: 0 });
+	const decided = { shared: { ...shared, environment: 'dev' }, environments: [{ name: 'dev', workspace: 'default', hasFile: true, resources: 3, undecided: false }, { name: 'old', workspace: 'old', hasFile: false, resources: 2, undecided: false }] };
+	assert.deepEqual(environmentStatus(decided, 'dev.tfvars'), { undecided: false, resources: 3 });
+	assert.deepEqual(environmentStatus(decided, 'prod.tfvars'), { undecided: false, resources: 0 });
+	assert.deepEqual(deployedWithoutFile(decided).map(item => item.name), ['old']);
+	assert.equal(environmentStatus(null, 'dev.tfvars'), undefined); assert.equal(environmentStatus(undefined, 'dev.tfvars'), undefined);
+	assert.ok('problem' in environmentFile('default', []), 'default is the shared state in Terraform');
 });

@@ -2410,7 +2410,7 @@ export function Studio() {
 		});
 	}, [workspaceOpen, workspaceResource, architecture, hostSnapshot?.sourceRevision, liveProjection, pendingConflicts, findings, liveSchemas, hostBridge.isHosted, hasSourceById]);
 
-	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, workspaceOpen || (inspectorOpen && inspectorCategory === 'variables'));
+	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, workspaceOpen || (inspectorOpen && inspectorCategory === 'variables'), selectedVarFile);
 	const variableProvenance = useMemo(() => {
 		if (!inspectorOpen && !workspaceOpen) {
 			return undefined;

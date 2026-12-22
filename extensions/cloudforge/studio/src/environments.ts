@@ -7,7 +7,7 @@
 // what every plan loads (defaults, terraform.tfvars and *.auto.tfvars). This works out what each environment ends up with.
 // Zero React/DOM imports; tested directly in Node.
 
-import type { InputFile } from './inputFiles.ts';
+import type { InputFile, InputReply } from './inputFiles.ts';
 import { hclValue, isSensitiveProperty, type VariableDefinition, type VariableValue } from './variables.ts';
 
 export const sharedFile = 'terraform.tfvars';
@@ -28,6 +28,7 @@ export function environmentFile(name: string, files: readonly string[]): { reado
 	const wanted = environmentName(name.trim()).replace(/\s+/g, '-'); const file = wanted + '.tfvars';
 	if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,60}$/.test(wanted)) { return { problem: 'Use letters, digits, dashes and underscores, such as dev or prod-eu.' }; }
 	if (/^terraform$|\.auto$/i.test(wanted)) { return { problem: 'Terraform loads that file for every environment. Choose another name.' }; }
+	if (/^default$/i.test(wanted)) { return { problem: 'Terraform keeps the name default for the shared state. Choose another name.' }; }
 	return files.some(item => item.toLowerCase() === file.toLowerCase()) ? { problem: wanted + ' is already there.' } : { file };
 }
 
@@ -46,6 +47,16 @@ export function environmentTable(variables: readonly VariableDefinition[], files
 		return { variable, ...(locked ? { locked } : {}), shared, cells, differs: new Set(Object.values(cells).map(cellText)).size > 1 };
 	});
 }
+
+/** What is deployed in one environment. `undefined` when the engine does not know, such as with a remote backend. */
+export function environmentStatus(states: InputReply['environments'], file: string): { readonly undecided: boolean; readonly resources: number } | undefined {
+	if (!states) { return undefined; }
+	const name = environmentName(file).toLowerCase(); const state = states.environments.find(item => item.name.toLowerCase() === name);
+	return { undecided: state ? state.undecided : states.shared.resources > 0 && !states.shared.environment, resources: state?.resources ?? 0 };
+}
+/** Environments that still have resources deployed although their variables file is gone. */
+export const deployedWithoutFile = (states: InputReply['environments']) => states?.environments.filter(item => !item.hasFile && item.resources > 0) ?? [];
+export const resourcesText = (count: number) => count === 0 ? 'not deployed' : count === 1 ? '1 deployed' : count + ' deployed';
 
 export function cellText(cell: EnvironmentCell): string { return cell.from === 'missing' ? '' : cell.unread || cell.value === undefined ? 'Set in code' : typeof cell.value === 'string' ? cell.value || '""' : hclValue(cell.value); }
 /** Inputs that a plan of this environment would stop and ask for. Secrets are not counted: a file never holds them. */

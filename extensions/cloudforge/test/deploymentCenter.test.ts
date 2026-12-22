@@ -457,7 +457,7 @@ test('groups provider configurations into expandable Deployment Center rows with
 	assert.match(html, /data-action="openFile" data-file="aws\.tf" data-line="10" data-row-id="target-row-aws-dr"/);
 	assert.match(html, /data-action="openCloudAccounts" data-provider="aws" data-row-id="target-row-aws-dr"/);
 	assert.match(html, /Auto-loaded inputs:[\s\S]*terraform\.tfvars/);
-	assert.match(html, /data-action="selectVarFile"[\s\S]*<option value="west\.tfvars" selected>west\.tfvars<\/option>/);
+	assert.match(html, /data-action="selectVarFile"[\s\S]*<option value="west\.tfvars" selected>west<\/option>/);
 	assert.match(html, /Verified/);
 	assert.match(html, /Unresolved/);
 	assert.doesNotMatch(html, /local providers only/i);
@@ -489,7 +489,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	const newRow = newChecks.find(c => c.id === 'state')!;
 	assert.equal(newRow.tone, 'ok');
 	assert.match(newRow.label, /New \(local · workspace default/);
-	assert.match(newRow.detail!, /Studio environment label has no authority/);
+	assert.match(newRow.detail!, /Other environments/i);
 
 	const ownedState = {
 		stateLabel: 'local · workspace prod · terraform.tfstate · #2222bbbb',
@@ -503,8 +503,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	const ownedRow = ownedChecks.find(c => c.id === 'state')!;
 	assert.equal(ownedRow.tone, 'warn');
 	assert.match(ownedRow.label, /Reuses existing state/);
-	assert.match(ownedRow.detail!, /Changing \.tfvars updates this deployment's state rather than creating an isolated deployment/);
-	assert.match(ownedRow.detail!, /Studio environment label has no authority/);
+	assert.match(ownedRow.detail!, /updates what is already deployed there.*others are not touched/);
 
 	for (const [ownershipStatus, code, message, expectedLabel] of [
 		['conflict', 'ownershipConflict', 'This local state belongs to a different CloudForge root or project.', /Ownership conflict/],
@@ -550,7 +549,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	}, 'n0nce', 'vscode-resource:');
 	assert.match(plannedHtml, /local · workspace prod · terraform\.tfstate · #2222bbbb/);
 	assert.match(plannedHtml, /OpenTofu 1\.13\.9/);
-	assert.match(plannedHtml, /Studio environment label has no authority/);
+	assert.match(plannedHtml, /Other environments/i);
 	assert.match(plannedHtml, /Reuses existing local state/);
 	assert.match(plannedHtml, /Plan valid for 14 min 00 s/);
 	assert.match(plannedHtml, /data-action="confirm">Deploy…/);
