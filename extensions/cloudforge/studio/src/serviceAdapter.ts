@@ -29,6 +29,7 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { restoreBoard, serializeBoard } from './boardState.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
 import type {
 	HostCloudRegionsPayload,
@@ -723,18 +724,18 @@ export function projectGraphSnapshotToArchitecture(
 	// Q20: on a close/reopen there is no in-memory previous architecture, so drawings come from the
 	// persisted view state. Follow each saved member id to its current resource id via the saved
 	// addresses; members that no longer resolve to a current resource are dropped by the restorer.
-	const restoredItems = options.previousArchitecture ? [] : restoreDrawingItems(
-		options.viewState,
-		member => {
-			const address = savedAddresses?.[member];
-			if (address) {
-				const current = idByAddress.get(address);
-				if (current) { return current; }
-			}
-			return byId.has(member) ? member : undefined;
-		},
-		validResourceIds,
-	);
+	const followSaved = (member: string) => {
+		const address = savedAddresses?.[member];
+		const current = address ? idByAddress.get(address) : undefined;
+		return current ?? (byId.has(member) ? member : undefined);
+	};
+	const board = options.previousArchitecture ? undefined : restoreBoard(options.viewState?.board, followSaved, validResourceIds);
+	const restoredItems = options.previousArchitecture ? [] : board?.items ?? restoreDrawingItems(options.viewState, followSaved, validResourceIds);
+	/** Where lines, groups, layers and line styles come from: this window's copy, or the saved board on a reopen. */
+	const drawnBefore = options.previousArchitecture ?? board;
+	for (const connection of board?.connections ?? []) {
+		previousConnectionsById.set(connection.id, connection);
+	}
 	const drawingItems = restoredItems.length ? restoredItems : remappedItems;
 
 	// Assign the most specific compatible container first (e.g. Subnet > VNet > Resource Group),
@@ -818,7 +819,7 @@ export function projectGraphSnapshotToArchitecture(
 		}
 	}
 	const serviceEndpoints = new Set(connections.map(connection => endpointKey(connection.source, 'source') + '\u0000' + endpointKey(connection.target, 'target')));
-	for (const previous of options.previousArchitecture?.connections ?? []) {
+	for (const previous of drawnBefore?.connections ?? []) {
 		const remappedSource = remapDesignEndpoint(previous.source, oldIdToNewId);
 		const remappedTarget = remapDesignEndpoint(previous.target, oldIdToNewId);
 		if (isServiceEdgeId(previous.id) || !endpointExists(remappedSource, elementIds) || !endpointExists(remappedTarget, elementIds)) {
@@ -833,13 +834,13 @@ export function projectGraphSnapshotToArchitecture(
 			target: remappedTarget,
 		});
 	}
-	const groups = (options.previousArchitecture?.groups ?? [])
+	const groups = (drawnBefore?.groups ?? [])
 		.map(group => ({ ...group, members: [...new Set(group.members.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id)) }))
 		.filter(group => group.members.length > 1);
-	const layerOrder = options.previousArchitecture?.layerOrder
-		? [...new Set(options.previousArchitecture.layerOrder.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id))
+	const layerOrder = drawnBefore?.layerOrder
+		? [...new Set(drawnBefore.layerOrder.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id))
 		: undefined;
-	const dependencyStyles = remapDependencyStyles(options.previousArchitecture?.dependencyStyles, oldIdToNewId, validResourceIds);
+	const dependencyStyles = remapDependencyStyles(drawnBefore?.dependencyStyles, oldIdToNewId, validResourceIds);
 
 	const assembled: Architecture = {
 		...baseArch,
@@ -1365,6 +1366,7 @@ export function buildHostViewState(params: {
 	const addresses = resourceAddresses(params.architecture);
 	const resourceAppearance = appearance(params.architecture, addresses);
 	const drawings = serializeDrawingItems(params.architecture.items);
+	const board = serializeBoard(params.architecture);
 	return {
 		mode: params.mode,
 		theme: params.theme,
@@ -1379,6 +1381,7 @@ export function buildHostViewState(params: {
 		snapToGrid: true,
 		frames: drawings.frames,
 		annotations: drawings.annotations,
+		...(board ? { board } : {}),
 		nodePositions: {
 			...(Object.keys(visualPositions).length ? { visual: visualPositions } : {}),
 			...(Object.keys(technicalPositions).length ? { technical: technicalPositions } : {}),

@@ -877,6 +877,8 @@ export interface CanvasViewState {
 	 * `nodePositions` so the graph can never move a resource in the Architecture design.
 	 */
 	readonly graph?: CanvasGraphViewState;
+	/** What was drawn on the canvas (drawings, lines, groups, layers), as the Studio wrote it; the Studio checks it on reading. */
+	readonly board?: CanvasBoard;
 	/** Per-resource icon choices (Library icon, Replace icon, icon size), which Terraform does not record. */
 	readonly appearance?: Readonly<Record<string, CanvasResourceAppearance>>;
 	/** Resource id → Terraform address when the state was written, so the Studio can follow renumbered node ids. */
@@ -899,6 +901,35 @@ export interface CanvasResourceAppearance {
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
 const MAX_APPEARANCE_ENTRIES = 2048;
 const isIconPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 200 && /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg$/.test(value) && !value.includes('..');
+
+export interface CanvasBoard {
+	readonly items: readonly unknown[];
+	readonly connections: readonly unknown[];
+	readonly groups?: readonly unknown[];
+	readonly layerOrder?: readonly unknown[];
+	readonly dependencyStyles?: Readonly<Record<string, unknown>>;
+}
+
+const MAX_BOARD_CHARS = 1024 * 1024;
+
+/** A plain-data copy of the drawn board with only its known parts, or undefined when it is malformed or too large. */
+function sanitizeBoard(value: unknown): CanvasBoard | undefined {
+	if (!isRecord(value) || !Array.isArray(value.items) || !Array.isArray(value.connections)) {
+		return undefined;
+	}
+	try {
+		const text = JSON.stringify({
+			items: value.items.filter(isRecord),
+			connections: value.connections.filter(isRecord),
+			...(Array.isArray(value.groups) ? { groups: value.groups.filter(isRecord) } : {}),
+			...(Array.isArray(value.layerOrder) ? { layerOrder: value.layerOrder.filter(id => typeof id === 'string') } : {}),
+			...(isRecord(value.dependencyStyles) ? { dependencyStyles: value.dependencyStyles } : {}),
+		});
+		return text.length <= MAX_BOARD_CHARS ? JSON.parse(text) as CanvasBoard : undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /** Keeps only well-formed icon paths, sizes and kinds; unknown keys are dropped. */
 const TERRAFORM_ADDRESS = /^(?:module\.[A-Za-z_][A-Za-z0-9_-]{0,127}|(?:data\.)?[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})$/;
@@ -2085,6 +2116,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		}
 	}
 
+	const board = sanitizeBoard(value.board);
 	return {
 		mode,
 		theme,
@@ -2105,6 +2137,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		...(value.libraryProvider === 'azure' || value.libraryProvider === 'aws' || value.libraryProvider === 'gcp' ? { libraryProvider: value.libraryProvider } : {}),
 		...(Object.keys(defaultRegions).length ? { defaultRegions } : {}),
 		...(graph ? { graph } : {}),
+		...(board ? { board } : {}),
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
 		...(value.layoutOrigin === 'template' || value.layoutOrigin === 'user' ? { layoutOrigin: value.layoutOrigin } : {}),

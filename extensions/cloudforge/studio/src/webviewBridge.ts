@@ -130,6 +130,8 @@ export interface HostViewState {
 	readonly snapToGrid: boolean;
 	readonly frames: readonly unknown[];
 	readonly annotations: readonly unknown[];
+	/** Drawings, lines, groups and layers, whole (see boardState.ts). */
+	readonly board?: unknown;
 	readonly nodePositions: Partial<Record<'visual' | 'technical', Readonly<Record<string, HostPoint>>>>;
 	readonly checkpoints: readonly unknown[];
 	readonly sampleContext: unknown;
