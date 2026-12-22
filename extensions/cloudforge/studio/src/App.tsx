@@ -2073,7 +2073,13 @@ export function Studio() {
 	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles) => {
 		recoveringRef.current = false;
 		saveAllCheckedRef.current = architecture;
-		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
+		// Without the file's declarations a variable change cannot be written; say so rather than drop it.
+		if (hostBaseline && !sourceValuesRef.current?.variables && JSON.stringify(hostBaseline.variables ?? []) !== JSON.stringify(architecture.variables ?? [])) {
+			setSaving(false);
+			setSaveAllError({ code: 'VARIABLES_UNREAD', message: 'Variable changes cannot be saved because the project files could not be read. Reload the architecture and try again.' });
+			return;
+		}
+		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables);
 		const planned = planSaveAllBatch(payloads, includeProjectFiles ? projectFileAdditions : []);
 		setSaveAllFiles(payloads.map(payload => payload.fileName));
 		saveAllDeferredRef.current = planned.deferredFileNames;
@@ -2098,7 +2104,7 @@ export function Studio() {
 	const organiseAdvice = useMemo(() => splitAdvice(organiseFileBlocks), [organiseFileBlocks]);
 	const canvasDirty = hostBaseline ? history.present !== hostBaseline : false;
 	// Organising moves saved blocks between files, so only Terraform the files don't have yet blocks it, not moved or resized shapes.
-	const organiseDirty = useMemo(() => organiseOpen && hostSnapshot ? changedFilePayloads(architecture, hostSnapshot, hostBaseline).length > 0 : false, [organiseOpen, architecture, hostSnapshot, hostBaseline]);
+	const organiseDirty = useMemo(() => organiseOpen && hostSnapshot ? changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length > 0 : false, [organiseOpen, architecture, hostSnapshot, hostBaseline]);
 	const liveBanner = hostBridge.isHosted ? formatLiveProjectionBanner(liveProjection) : undefined;
 	const liveBufferState = liveProjection.status === 'live'
 		|| liveProjection.status === 'partial'
@@ -2124,7 +2130,7 @@ export function Studio() {
 		setOrganiseOpen(true);
 		// A template add writes the files, then the canvas can still look dirty. Check now, so an
 		// empty save preview catches the baseline up without making the user open Save first.
-		if (!saving && hostSnapshot && changedFilePayloads(architecture, hostSnapshot, hostBaseline).length > 0) {
+		if (!saving && hostSnapshot && changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length > 0) {
 			requestSaveAll();
 		}
 	}, [saving, hostSnapshot, architecture, hostBaseline, requestSaveAll]);
@@ -2203,7 +2209,7 @@ export function Studio() {
 			hostBridge.post({ type: 'saveAsNewArchitecture', files: newArchitectureFiles(architecture), layout: buildTemplateLayout(architecture) });
 			return;
 		}
-		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
+		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables);
 		if (payloads.length > 1 || projectFileAdditions.length) {
 			setSaveAllOpen(true);
 			requestSaveAll();
@@ -2263,7 +2269,7 @@ export function Studio() {
 
 	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
 	keyboardSaveRef.current = () => {
-		if (hostSnapshot && !changedFilePayloads(architecture, hostSnapshot, hostBaseline).length && !projectFileAdditions.length) {
+		if (hostSnapshot && !changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length && !projectFileAdditions.length) {
 			setMessage('Nothing to save: the Terraform files already match the canvas.');
 			return;
 		}
@@ -2276,7 +2282,7 @@ export function Studio() {
 			return;
 		}
 		const timer = setTimeout(() => {
-			const dirty = changedFilePayloads(architecture, hostSnapshot, hostBaseline).length > 0;
+			const dirty = changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length > 0;
 			if (dirty !== reportedDirtyRef.current) {
 				reportedDirtyRef.current = dirty;
 				hostBridge.post({ type: 'dirtyState', dirty });
@@ -2292,7 +2298,7 @@ export function Studio() {
 			return;
 		}
 		const timer = setTimeout(() => {
-			const files = planSaveAllBatch(changedFilePayloads(architecture, hostSnapshot, hostBaseline), []).batchFiles;
+			const files = planSaveAllBatch(changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables), []).batchFiles;
 			const signature = files.length ? JSON.stringify(files) : '';
 			if (signature === backupSentRef.current) {
 				return;

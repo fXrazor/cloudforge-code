@@ -4905,3 +4905,8 @@ Dale removed a VM, brought it back, and `network_interface_ids` was gone. Cause:
 - Compact (icon) groups and frames are box-selectable like other icons.
 - Align is an icon grid; font, font size, icon size and resize are in-canvas menus. Fonts live in `studio/src/fonts.ts` (Windows-installed faces, nothing downloaded).
 - Pushed to `claude/project-thread-dun4ng`; not merged, not installed. PR 106 is still open.
+
+## Deleted variables stayed in the code (22 Dec)
+
+- Save and Save All (`changedFilePayloads`) never carried `variable` changes; only the live auto-save did, and it silently skipped them when the file declarations had not loaded (e.g. after `SCOPE_DENIED`).
+- Both fixed on `claude/project-thread-dun4ng`; not merged or installed.

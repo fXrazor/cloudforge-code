@@ -30,6 +30,8 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { variableTerraformEdits } from './projectFiles.ts';
+import type { FileVariable } from './resourceValues.ts';
 import { restoreBoard, serializeBoard } from './boardState.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
 import type {
@@ -1200,23 +1202,32 @@ export interface SaveAllBatchEntry {
 export function changedFilePayloads(
 	architecture: Architecture,
 	snapshot?: HostGraphSnapshot | null,
-	baseline?: Architecture | null
+	baseline?: Architecture | null,
+	declarations?: readonly FileVariable[]
 ): DraftSavePayload[] {
 	if (!baseline || baseline === architecture) {
 		return [];
 	}
 	const current = projectSourceFiles(architecture);
 	const before = projectSourceFiles(baseline);
-	const names = [...new Set([...current, ...before])].filter(name => /^[A-Za-z0-9._-]+\.tf$/i.test(name) && !name.startsWith('.'));
+	// `variable` blocks live outside the generated files, so their edits and deletions are folded in per file.
+	const variables = declarations ? variableTerraformEdits(baseline, architecture, declarations) : undefined;
+	const names = [...new Set([...current, ...before, ...(variables?.keys() ?? [])])].filter(name => /^[A-Za-z0-9._-]+\.tf$/i.test(name) && !name.startsWith('.'));
 	const payloads: DraftSavePayload[] = [];
 	for (const fileName of names) {
 		const contents = current.includes(fileName) ? terraformCode(architecture, undefined, fileName) : '';
 		const baseContents = before.includes(fileName) ? terraformCode(baseline, undefined, fileName) : '';
 		const changes = withOutputRenames(sourceChanges(architecture, snapshot, fileName), architecture, baseline, fileName);
-		if (contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
+		const edit = variables?.get(fileName);
+		if (!edit && contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
 			continue;
 		}
-		payloads.push({ fileName, contents, ...changes, baseContents });
+		payloads.push(edit ? {
+			fileName, renames: changes.renames,
+			contents: [contents, ...edit.contents].filter(Boolean).join('\n\n'),
+			baseContents: [baseContents, ...edit.base].filter(Boolean).join('\n\n'),
+			removeAddresses: [...changes.removeAddresses, ...edit.removeAddresses]
+		} : { fileName, contents, ...changes, baseContents });
 	}
 	return payloads;
 }
