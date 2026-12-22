@@ -41,6 +41,7 @@ import {
 	type TextDocument,
 	WorkspaceEdit,
 } from 'vscode';
+import { askSecret } from './secretInput';
 import { activateProjects } from './project/index';
 import { activateSharing, type Sharing } from './sharing/index';
 import { buildStartScreenContext, isPathComponent } from './project/model';
@@ -3367,7 +3368,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			const environment = environmentOfVarFile(file);
 			if (action === 'store') {
-				value = await window.showInputBox({ title: environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), password: true, prompt: l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.') });
+				value = await askSecret(environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.'));
 				if (!value) { return { error: l10n.t('No change made.') }; }
 			} else if (action === 'setMany') {
 				const count = Object.keys(request.values).length;
