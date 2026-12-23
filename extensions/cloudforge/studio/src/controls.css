@@ -30,6 +30,7 @@
 }
 .strip-list { gap: 0; }
 .strip-size-value { white-space: nowrap; }
+.selection-anchor .selection-controls .strip-button:has(> .strip-size-value), .strip-button:has(> .strip-size-value) { width: auto; min-width: 30px; padding-inline: 6px; }
 
 /* Tooltips: one for every control, see ControlTips.tsx. */
 .control-tip { position: fixed; inset: auto; margin: 0; width: max-content; max-width: 240px; padding: 5px 9px; border: 0; border-radius: 6px; background: var(--text); color: var(--panel-solid); font-size: 11.5px; font-weight: 500; line-height: 1.35; text-align: center; text-wrap: balance; white-space: normal; overflow: hidden; pointer-events: none; box-shadow: 0 4px 14px -4px #0006; }

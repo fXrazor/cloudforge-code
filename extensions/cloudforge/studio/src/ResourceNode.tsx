@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Breakable } from './Breakable.tsx';
 import { KanbanBoard } from './KanbanBoard.tsx';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { shapeDefaults, shapeDefinition, shapeStrokeDash } from './shapes.ts';
@@ -100,7 +101,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 				{commentPin}{docBadge}
 				{technical && <span title={metadata.label}>{metadata.label}</span>}
 			</div>
-			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??data.resource.name}>{technical&&boundName ? boundName : data.resource.label || data.resource.name || 'Unnamed resource'}</strong>
+			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??data.resource.name}><Breakable text={(technical && boundName) || data.resource.label || data.resource.name || 'Unnamed resource'}/></strong>
 			<span className="resource-node-caption" title={technical ? metadata.type : metadata.label}>{technical ? metadata.type : metadata.label}</span>
 			{costBadge}
 			{technical && (
