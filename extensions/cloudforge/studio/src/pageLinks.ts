@@ -11,7 +11,7 @@ import { resourceDefinition } from './fixture.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 
-export interface PageElement { readonly ref: string; readonly id: string; readonly title: string; readonly type: string; readonly icon?: string }
+export interface PageElement { readonly ref: string; readonly id: string; readonly title: string; readonly type: string; readonly icon?: string; /** The heading it is listed under when something is linked. */ readonly group?: string }
 
 export function pageElements(architecture: Architecture): PageElement[] {
 	return [

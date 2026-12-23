@@ -6,6 +6,7 @@
 // Documentation on the canvas: every element can carry a page of Markdown, and a documentation card
 // is a drawing that shows its page. Frames and containers are the sections of the document view.
 
+import { pageTemplates } from '../../src/documents/pageTemplates.ts';
 import { cardsIn, isFinished, withPlainBoards, type Kanban } from './kanban.ts';
 import type { Architecture, BoardItem, Position, Resource } from './model.ts';
 import { componentBoxes } from './components.ts';
@@ -16,11 +17,11 @@ import { isResourceContainer, visualParentId } from './resourceHierarchy.ts';
 
 export const docKinds = {
 	note: { label: 'Note', card: 'Markdown note', colour: '#6d7c90', width: 300, height: 180, body: '' },
-	adr: { label: 'Decision', card: 'Decision record (ADR)', colour: '#6741e8', width: 320, height: 260, body: '**Status:** Proposed\n\n## Context\nWhat makes this decision necessary?\n\n## Decision\nWhat we will do.\n\n## Consequences\n- What becomes easier\n- What becomes harder' },
-	runbook: { label: 'Runbook', card: 'Runbook', colour: '#0b7a75', width: 320, height: 260, body: '**Use when:** describe the alert or symptom\n\n## Steps\n- [ ] Check the dashboard\n- [ ] Confirm the impact\n- [ ] Apply the fix\n\n## Roll back\nHow to undo it.\n\n## Escalate\nWho to call.' },
-	api: { label: 'API', card: 'API specification', colour: '#1769c2', width: 320, height: 240, body: '**Base URL:** `https://api.example.com/v1`\n\n| Method | Path | Does |\n| --- | --- | --- |\n| GET | /orders | List orders |\n| POST | /orders | Create an order |\n\n**Sign-in:** OAuth 2.0' },
-	slo: { label: 'SLO', card: 'Service level objective (SLO)', colour: '#2b8a3e', width: 240, height: 130, body: '# 99.9%\nof requests succeed, over 30 days' },
-	policy: { label: 'Policy', card: 'Policy or access rule', colour: '#b3541e', width: 320, height: 220, body: '**Who:** team or identity\n\n**May:** read secrets\n\n**Where:** this resource only\n\n```json\n{ "Effect": "Allow" }\n```' },
+	adr: { label: 'Decision', card: 'Decision record (ADR)', colour: '#6741e8', width: 320, height: 260, body: pageTemplates.adr },
+	runbook: { label: 'Runbook', card: 'Runbook', colour: '#0b7a75', width: 320, height: 260, body: pageTemplates.runbook },
+	api: { label: 'API', card: 'API specification', colour: '#1769c2', width: 320, height: 240, body: pageTemplates.api },
+	slo: { label: 'SLO', card: 'Service level objective (SLO)', colour: '#2b8a3e', width: 240, height: 130, body: pageTemplates.slo },
+	policy: { label: 'Policy', card: 'Policy or access rule', colour: '#b3541e', width: 320, height: 220, body: pageTemplates.policy },
 } as const satisfies Record<string, { label: string; card: string; colour: string; width: number; height: number; body: string }>;
 export type DocKind = keyof typeof docKinds;
 export const docKindIds = Object.keys(docKinds) as DocKind[];

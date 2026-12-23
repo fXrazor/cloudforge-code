@@ -25,7 +25,7 @@ function Box({ title, about, onClose, children }: { title: string; about: string
 }
 
 /** Puts pages of the design into one encrypted file that opens in any browser. */
-export function SendDocument({ architecture, only, picture, onFile, onClose }: { architecture: Architecture; /** Start with just this element's page. */ only?: string; /** Draws a design as SVG. */ picture: (design: Architecture) => Promise<string>; onFile: (name: string, content: string) => void; onClose: () => void }) {
+export function SendDocument({ architecture, only, picture, onFile, onClose }: { architecture: Architecture; /** Start with just this element's page. */ only?: string; /** Draws a design as SVG. Without it only the pages are sent. */ picture?: (design: Architecture) => Promise<string>; onFile: (name: string, content: string) => void; onClose: () => void }) {
 	const sections = useMemo(() => documentSections(architecture), [architecture]); const pages = useMemo(() => writtenSections(sections), [sections]); const id = useId();
 	const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(only ? [only] : pages.map(page => page.section.id))); const [drawn, setDrawn] = useState(!only); const [password, setPassword] = useState(newPassword);
 	const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false); const [saved, setSaved] = useState(false); const [problem, setProblem] = useState('');
@@ -38,8 +38,8 @@ export function SendDocument({ architecture, only, picture, onFile, onClose }: {
 		try {
 			const refs = new Map([...architecture.resources, ...architecture.items].map(element => [element.id, pageRef(element)])); const made = new Date().toLocaleDateString('sv'); const title = only && chosen.size === 1 ? packedPages(sent, refs)[0].title : architecture.name;
 			const pack = (image?: string) => packDocument({ title, made, pages: packedPages(sent, refs) }, { html: packedHtml(title, made, sent, refs, !!image), ...(image ? { picture: image } : {}) }, password);
-			let file = await pack(drawn ? await picture(withoutPages(architecture, new Set(pages.map(page => page.section.id).filter(page => !chosen.has(page))))) : undefined); let left = false;
-			if (drawn && file.length > maxFile) { file = await pack(); left = true; }
+			let file = await pack(drawn && picture ? await picture(withoutPages(architecture, new Set(pages.map(page => page.section.id).filter(page => !chosen.has(page))))) : undefined); let left = false;
+			if (drawn && picture && file.length > maxFile) { file = await pack(); left = true; }
 			if (file.length > maxFile) { throw new Error('This document is too large for one file. Choose fewer pages.'); }
 			onFile(secureFileName, file); setSaved(true); if (left) { setProblem('The picture was left out, because it made the file too large.'); }
 		} catch (error) { setProblem(error instanceof Error ? error.message : 'The file could not be made.'); }
@@ -48,7 +48,7 @@ export function SendDocument({ architecture, only, picture, onFile, onClose }: {
 	return <Box title="Send an encrypted document" about="Makes one file that opens in any web browser with the password. In CloudForge, its pages can be added to a design. Nothing is uploaded." onClose={onClose}>
 		{pages.length ? <form className="secure-body" onSubmit={event => { void save(event); }}>
 			<fieldset><legend>Pages to send</legend><div className="secure-pages">{pages.map(({ section, level }) => <label key={section.id} style={{ paddingLeft: level * 16 }}><input type="checkbox" checked={chosen.has(section.id)} onChange={event => pick(section, event.target.checked)}/><span>{section.title}</span><small>{section.type}</small></label>)}</div>
-				<div className="secure-row"><button type="button" className="quiet-button" onClick={() => setChosen(new Set(pages.map(page => page.section.id)))}>All</button><button type="button" className="quiet-button" onClick={() => setChosen(new Set())}>None</button><label className="secure-picture" title="Notes, cards and boards that are not ticked are left out of the picture"><input type="checkbox" checked={drawn} onChange={event => setDrawn(event.target.checked)}/>Include a picture of the design</label></div></fieldset>
+				{(pages.length > 1 || picture) && <div className="secure-row">{pages.length > 1 && <><button type="button" className="quiet-button" onClick={() => setChosen(new Set(pages.map(page => page.section.id)))}>All</button><button type="button" className="quiet-button" onClick={() => setChosen(new Set())}>None</button></>}{picture && <label className="secure-picture" title="Notes, cards and boards that are not ticked are left out of the picture"><input type="checkbox" checked={drawn} onChange={event => setDrawn(event.target.checked)}/>Include a picture of the design</label>}</div>}</fieldset>
 			{secrets.length > 0 && <p className="secure-note"><TriangleAlert size={15} aria-hidden="true"/><span>These pages seem to hold {secretsText(secrets)}. It is encrypted with the rest, but everyone with the password can read it.</span></p>}
 			<label htmlFor={id}>Password</label>
 			<div className="secure-row"><input id={id} type="text" value={password} spellCheck={false} autoComplete="off" autoCapitalize="none" minLength={minPassword} aria-describedby={id + '-help'} onChange={event => { setPassword(event.target.value); setSaved(false); }}/><button type="button" className="quiet-button" onClick={copy}>{copied ? <Check size={14}/> : <ClipboardCopy size={14}/>}{copied ? 'Copied' : 'Copy'}</button><button type="button" className="quiet-button" onClick={() => { setPassword(newPassword()); setSaved(false); }}><RefreshCw size={14}/>New</button></div>

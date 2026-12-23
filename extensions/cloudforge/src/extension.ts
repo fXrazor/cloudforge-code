@@ -7,7 +7,7 @@ import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload 
 import { randomBytes } from 'node:crypto';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
-import { draftIssueFile, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
+import { draftIssueFile, issueAddress, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
 import {
 	CodeAction,
 	CodeActionKind,
@@ -111,6 +111,7 @@ import { RestoreCenterPanel } from './history/restoreCenterPanel';
 import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './history/revisionModel';
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
+import { activateDocuments } from './documents';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
@@ -8552,6 +8553,19 @@ export function activate(context: ExtensionContext): void {
 			renderCloudOps();
 		},
 		openCloudTerminal: (targetProvider, intent, overrideCommand) => openGuardedCloudTerminal(targetProvider, intent, overrideCommand),
+	});
+	activateDocuments(context, {
+		resources: () => (provider.getGraph()?.nodes ?? []).flatMap(node => node.resourceType ? [{ address: issueAddress({ id: node.id, resourceType: node.resourceType, name: node.name }), label: node.label, type: node.resourceType }] : []),
+		onDidChangeResources: listener => provider.onDidChangeGraph(() => listener()),
+		reveal: async address => {
+			const node = nodeForAddress((provider.getGraph()?.nodes ?? []).map(item => ({ id: item.id, resourceType: item.resourceType ?? null, name: item.name })), address);
+			if (!node) {
+				return false;
+			}
+			await commands.executeCommand('cloudforge.revealNodeInCanvas', node.id);
+			return true;
+		},
+		projectName: () => projectControllerRef.current?.current?.displayName,
 	});
 
 	// CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas) & Status Bar indicator

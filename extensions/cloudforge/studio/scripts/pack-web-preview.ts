@@ -30,7 +30,7 @@ const close = async () => {
 };
 for (const name of all) {
 	const from = path.join(built, name);
-	if (!(await stat(from)).isFile() || name.endsWith('.map') || name.startsWith('deploy-plan.') || name === 'index.html' || /^assets\/(?:fonts\/)?[^/]*\.woff2$/.test(name)) { continue; }
+	if (!(await stat(from)).isFile() || name.endsWith('.map') || /^(?:deploy-plan|documents)\./.test(name) || name === 'index.html' || /^assets\/(?:fonts\/)?[^/]*\.woff2$/.test(name)) { continue; }
 	if (name.startsWith('assets/monaco/') && !monaco.test(name)) { continue; }
 	if (!packed.test(name)) { await mkdir(path.dirname(path.join(page, name)), { recursive: true }); await cp(from, path.join(page, name)); continue; }
 	const text = await readFile(from, 'utf8'); const owner = name.split('/').slice(0, 3).join('/').replace(/[^/]*\.(svg|json)$/, '');

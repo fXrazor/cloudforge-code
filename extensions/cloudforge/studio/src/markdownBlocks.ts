@@ -165,7 +165,7 @@ export function writeText(runs: readonly Run[]): string {
 const itemLine = /^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(?:\[([ xX])\](?:\s+|$))?(.*))?$/;
 const isItem = (line: string) => /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(line) && !isRule(line);
 const isRule = (line: string) => /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
-const isBlock = (line: string) => /^(?:#{1,6}\s|```|~~~|>|<!-- table )/.test(line) || isRule(line) || isItem(line);
+const isBlock = (line: string) => /^(?:#{1,6}\s|\s*(?:```|~~~)|>|<!-- table )/.test(line) || isRule(line) || isItem(line);
 const isDivision = (line: string | undefined) => !!line && line.includes('-') && /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
 const width = (space: string) => space.replace(/\t/g, '    ').length;
 
@@ -181,13 +181,16 @@ export function rowCells(row: string): string[] {
 	out.push(cell.trim()); return out;
 }
 
-export function readPage(text: string, depth = 0): Block[] {
-	const lines = text.replace(/\r\n?/g, '\n').split('\n'); const out: Block[] = []; let at = 0;
+/** `each` hears which lines every block (or every pair of joined lists) was read from: up to, not including, `to`. */
+export function readPage(text: string, depth = 0, each?: (blocks: readonly Block[], from: number, to: number) => void): Block[] {
+	const lines = text.replace(/\r\n?/g, '\n').split('\n'); const out: Block[] = []; let at = 0; let seen = 0; let start = 0;
+	const tell = () => { if (out.length > seen) { each?.(out.slice(seen), start, Math.min(at, lines.length)); seen = out.length; } start = at; };
 	while (at < lines.length) {
-		const line = lines[at];
+		tell(); const line = lines[at];
 		if (!line.trim()) { at++; continue; }
-		const fence = /^(`{3,}|~{3,})\s*([^`]*)$/.exec(line);
-		if (fence) { const code: string[] = []; at++; while (at < lines.length && !(lines[at].startsWith(fence[1]) && !lines[at].slice(fence[1].length).trim())) { code.push(lines[at++]); } at++; out.push({ type: 'code', language: fence[2].trim().split(/\s/)[0].toLowerCase().slice(0, 30), text: code.join('\n') }); continue; }
+		// Code below a list item is indented along with it; it reads as a block of its own.
+		const fence = /^(\s*)(`{3,}|~{3,})\s*([^`]*)$/.exec(line);
+		if (fence) { const code: string[] = []; const inside = new RegExp(`^\\s{0,${fence[1].length}}`); at++; while (at < lines.length && !(lines[at].trimStart().startsWith(fence[2]) && !lines[at].trimStart().slice(fence[2].length).trim())) { code.push(lines[at++].replace(inside, '')); } at++; out.push({ type: 'code', language: fence[3].trim().split(/\s/)[0].toLowerCase().slice(0, 30), text: code.join('\n') }); continue; }
 		const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 		if (heading) { out.push({ type: 'heading', level: heading[1].length, runs: readText(heading[2]) }); at++; continue; }
 		if (isRule(line)) { out.push({ type: 'rule' }); at++; continue; }
@@ -224,7 +227,7 @@ export function readPage(text: string, depth = 0): Block[] {
 		const paragraph = [line]; at++; while (at < lines.length && lines[at].trim() && !isBlock(lines[at]) && !(lines[at].includes('|') && isDivision(lines[at + 1]))) { paragraph.push(lines[at++]); }
 		out.push({ type: 'paragraph', runs: readText(paragraph.map(part => part.replace(/^\s+|\s+$/g, '')).join('\n')) });
 	}
-	return out;
+	tell(); return out;
 }
 
 // --- Writing pages -------------------------------------------------------------------------------------------

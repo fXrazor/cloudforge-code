@@ -191,6 +191,21 @@ const placeholder = new Plugin({ props: { decorations: state => {
 	return DecorationSet.create(state.doc, [Decoration.node($from.before(), $from.after(), { class: 'is-empty', 'data-placeholder': text })]);
 } } });
 
+/** How a link inside the project looks: a picture shows above its name, and a page that is not there yet is dashed. */
+export type LinkLook = (ref: string) => { readonly picture?: string; readonly missing?: boolean } | undefined;
+export function linkLooks(look: () => LinkLook | undefined): Plugin<DecorationSet> {
+	const build = (doc: PageNode) => {
+		const found: Decoration[] = []; const how = look(); if (!how) { return DecorationSet.empty; }
+		doc.descendants((node, pos) => {
+			const href = node.isText ? marks.link.isInSet(node.marks)?.attrs.href as string | undefined : undefined; if (href?.[0] !== '#') { return; } const { picture, missing } = how(href.slice(1)) ?? {};
+			if (missing) { found.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'is-missing' })); }
+			if (picture) { found.push(Decoration.widget(pos, () => { const image = document.createElement('img'); image.className = 'page-picture'; image.src = picture; image.alt = ''; image.draggable = false; image.addEventListener('error', () => { image.hidden = true; }); return image; }, { side: -1, key: picture })); }
+		});
+		return DecorationSet.create(doc, found);
+	};
+	const key = new PluginKey<DecorationSet>('linkLooks');
+	return new Plugin<DecorationSet>({ key, state: { init: (_, state) => build(state.doc), apply: (tr, set) => tr.docChanged || tr.getMeta('looks') ? build(tr.doc) : set }, props: { decorations: state => key.getState(state) } });
+}
 export const pagePlugins = () => [rules, keys, keymap(baseKeymap), history(), dropCursor({ color: 'var(--accent)', width: 2 }), gapCursor(), tableEditing({ allowTableNodeSelection: true }), upkeep, folds, colours, placeholder];
 
 // --- Copy and paste -------------------------------------------------------------------------------------------
@@ -295,11 +310,11 @@ export function setLink(state: EditorState, from: number, to: number, href: stri
 	const text = href.trim(); const full = /^[\w-]+(\.[\w-]+)+(?:[/?#]|$)/.test(text) ? 'https://' + text : /^[^\s@/]+@[^\s@/]+\.\w+$/.test(text) ? 'mailto:' + text : text; const tr = state.tr.removeMark(from, to, marks.link);
 	return safeLink(full) ? from === to ? tr.insert(from, pageSchema.text(text, [marks.link.create({ href: full })])) : tr.addMark(from, to, marks.link.create({ href: full })) : tr;
 }
-/** The word after "/" or "@" that a menu is being searched with. */
-export function menuWord(state: EditorState): { sign: '/' | '@'; word: string; from: number; to: number } | undefined {
+/** The word after "/", "@" or "[[" that a menu is being searched with. */
+export function menuWord(state: EditorState): { sign: '/' | '@' | '[['; word: string; from: number; to: number } | undefined {
 	const { $from, empty } = state.selection; if (!empty || !$from.parent.inlineContent || $from.parent.type === nodes.code_block) { return undefined; }
-	const found = /(?:^|\s)([/@])([^\n/@]{0,30})$/.exec($from.parent.textBetween(0, $from.parentOffset, '\n', '\n')); if (!found || marks.code.isInSet($from.marks())) { return undefined; }
-	return { sign: found[1] as '/' | '@', word: found[2], from: $from.pos - found[2].length - 1, to: $from.pos };
+	const before = $from.parent.textBetween(0, $from.parentOffset, '\n', '\n'); const found = /(\[\[)([^\][\n]{0,60})$/.exec(before) ?? /(?:^|\s)([/@])([^\n/@]{0,30})$/.exec(before); if (!found || marks.code.isInSet($from.marks())) { return undefined; }
+	return { sign: found[1] as '/' | '@' | '[[', word: found[2], from: $from.pos - found[2].length - found[1].length, to: $from.pos };
 }
 export const markdownOf = (node: PageNode) => node.isTextblock && node.type === nodes.paragraph ? writeText(runsOf(node)) : pageMarkdown(nodes.doc.create(null, node));
 export { NodeSelection };

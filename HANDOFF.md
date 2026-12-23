@@ -1,5 +1,22 @@
 # CloudForge Code OSS handoff
 
+## Project documents and work tracking, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Not merged, not installed. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- A page is a real Markdown file with YAML properties, in `docs/<type>/` (setting `cloudforge.documents.folder`). There is no database and no index file, so Git, Codex and any agent can read and write pages directly.
+- Host code: extensions/cloudforge/src/documents. Files without a `vscode` import (pageModel, pageTypes, pageLibrary, pageViews, pageProtocol) are shared with the page and have the tests (test/pageModel.test.ts, test/pageLibrary.test.ts). documentIndex.ts reads and watches the files, documentsView.ts is the side panel, documentTabs.ts holds the custom editor `cloudforge.page` (priority `option`: Markdown still opens as text by default) and the "Project documents" tab.
+- Page code: extensions/cloudforge/studio/src/documents. It uses the same page editor as the canvas. keepSource.ts writes only the blocks that changed, so the rest of a file keeps its own formatting. Do not save the editor's Markdown for the whole file.
+- Every edit carries the count of the text it was made on (`rev`). An edit made on an older text is not taken, so a change by an agent or Git is never overwritten.
+- Statuses of work are fixed (Backlog, To do, In progress, Done, Cancelled); `finished` is set and cleared with them.
+- `studio/documents.html` in the browser build is a stand-in workbench to try all of it without VS Code (src/documents/preview).
+- Checked in VS Code 1.151 on Linux with a small extension around this code: list, new page, edit, undo, outside change, rename with links, board with drag, encrypted send. Not tested: the CloudForge app itself, Windows.
+- Ideas behind it come from the public documentation of Capacities, Obsidian and Plane. Plane is AGPL: nothing of its code is used, and none may be copied.
+
+## Toolbar size, size badge and long names, 23 December 2026
+
+Studio only. The size under a selected resource sits below its name, whether the name takes one line or two. The size button of the toolbar stays on one line. Long Terraform names break after dots, slashes and underscores in the save and review windows (Breakable.tsx).
+
 ## Live agents on the drawing, and documents you can send encrypted, 23 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Needs cloudforge-backend pull request 49, which merges first. Not merged, not installed.

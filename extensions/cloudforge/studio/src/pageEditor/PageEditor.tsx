@@ -12,7 +12,7 @@ import { CellSelection, isInTable } from 'prosemirror-tables';
 import { EditorView } from 'prosemirror-view';
 import { calloutKinds, markColours, type Align, type CalloutKind, type MarkColour } from '../markdownBlocks.ts';
 import type { PageElement } from '../pageLinks.ts';
-import { blockAt, copiedText, currentBlock, deleteBlock, duplicateBlock, insertBlocks, kindOf, linkAt, markdownOf, menuWord, moveBlock, pagePlugins, pageViews, pastedText, setLink, tableAt, turnBlock, type BlockKind } from './pagePlugins.ts';
+import { blockAt, copiedText, currentBlock, deleteBlock, duplicateBlock, insertBlocks, kindOf, linkAt, linkLooks, type LinkLook, markdownOf, menuWord, moveBlock, pagePlugins, pageViews, pastedText, setLink, tableAt, turnBlock, type BlockKind } from './pagePlugins.ts';
 import { pageDocument, pageMarkdown, pageNodes, pageSchema } from './pageSchema.ts';
 import { newBoard, newTable, tableTransaction, type TableEdit } from './tableEdits.ts';
 
@@ -29,20 +29,27 @@ const turns: { kind: BlockKind; label: string; icon: ReactNode; hint?: string; w
 const isoDay = (days: number) => { const day = new Date(); day.setDate(day.getDate() + days); return day.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }); };
 
 /** A page of documentation, written the way it looks. What it saves is Markdown. */
-export default function PageEditor({ value, onChange, limit, elements, onOpenElement, templates, label }: {
+export default function PageEditor({ value, onChange, limit, elements, onOpenElement, templates, label, look, onPicture, newPageRef }: {
 	value: string; onChange: (markdown: string) => void; limit: number; label: string;
 	/** What "@" can link to. */
 	elements: readonly PageElement[]; onOpenElement: (ref: string) => void; templates: readonly { label: string; body: string }[];
+	/** How links inside the project look. */ look?: LinkLook; /** Keeps a pasted or dropped picture and gives back what links to it. */ onPicture?: (picture: File) => Promise<string | undefined>;
+	/** Links to a page by a name that no page has yet. */ newPageRef?: (name: string) => string;
 }) {
 	const place = useRef<HTMLDivElement>(null); const host = useRef<HTMLDivElement>(null); const view = useRef<EditorView | null>(null); const written = useRef(value);
 	const [state, setState] = useState<EditorState | null>(null); const [open, setOpen] = useState<Open | null>(null); const [full, setFull] = useState(false); const [focused, setFocused] = useState(false);
 	const [over, setOver] = useState<{ index: number; top: number; left: number } | null>(null); const [cell, setCell] = useState<{ pos: number; row: number; column: number; rowBox: DOMRect; columnBox: DOMRect; table: DOMRect } | null>(null);
 	const [dismissed, setDismissed] = useState(''); const [pick, setPick] = useState(0); const [drop, setDrop] = useState<{ top: number; to: number } | null>(null);
-	const latest = useRef({ onChange, onOpenElement, limit, menu: undefined as ((event: KeyboardEvent) => boolean) | undefined }); latest.current.onChange = onChange; latest.current.onOpenElement = onOpenElement; latest.current.limit = limit;
+	const latest = useRef({ onChange, onOpenElement, limit, look, onPicture, menu: undefined as ((event: KeyboardEvent) => boolean) | undefined }); latest.current.onChange = onChange; latest.current.onOpenElement = onOpenElement; latest.current.limit = limit; latest.current.look = look; latest.current.onPicture = onPicture;
 
 	useEffect(() => {
+		const keep = (files: FileList | undefined, at?: number) => {
+			const pictures = [...files ?? []].filter(file => file.type.startsWith('image/')); const { onPicture: save } = latest.current; if (!pictures.length || !save) { return false; }
+			void (async () => { for (const picture of pictures) { const ref = await save(picture); const now = view.current; if (!ref || !now) { continue; } const name = picture.name.replace(/\.\w+$/, '') || 'Picture'; const { tr } = now.state; const text = pageSchema.text(name, [marks.link.create({ href: '#' + ref })]); now.dispatch((at === undefined ? tr.replaceSelectionWith(text, false) : tr.insert(Math.min(at, tr.doc.content.size), text)).scrollIntoView()); } })(); return true;
+		};
 		const editor = new EditorView(host.current!, {
-			state: EditorState.create({ doc: pageDocument(value), plugins: pagePlugins() }), nodeViews: pageViews, attributes: { class: 'markdown page-text', role: 'textbox', 'aria-multiline': 'true', 'aria-label': label, spellcheck: 'true' },
+			handlePaste: (_, event) => !event.clipboardData?.getData('text/plain') && keep(event.clipboardData?.files), handleDrop: (editor, event, _, moved) => !moved && keep(event.dataTransfer?.files, editor.posAtCoords({ left: event.clientX, top: event.clientY })?.pos),
+			state: EditorState.create({ doc: pageDocument(value), plugins: [...pagePlugins(), linkLooks(() => latest.current.look)] }), nodeViews: pageViews, attributes: { class: 'markdown page-text', role: 'textbox', 'aria-multiline': 'true', 'aria-label': label, spellcheck: 'true' },
 			clipboardTextParser: (text, context, plain) => context.parent.type.spec.code || plain ? undefined as never : pastedText(text), clipboardTextSerializer: copiedText,
 			handleKeyDown: (_, event) => latest.current.menu?.(event) ?? false,
 			handleDOMEvents: { focus: () => { setFocused(true); return false; }, blur: () => { setFocused(false); return false; } },
@@ -69,6 +76,8 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	// An undo on the canvas, or an edit made elsewhere, shows here too.
 	useEffect(() => { const editor = view.current; if (editor && value !== written.current) { written.current = value; const doc = pageDocument(value); editor.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, doc.content).setMeta('outside', true).setMeta('addToHistory', false)); } }, [value]);
 
+	useEffect(() => { const editor = view.current; if (editor) { editor.dispatch(editor.state.tr.setMeta('looks', true).setMeta('addToHistory', false)); } }, [look]);
+
 	const run = (tr: Transaction | undefined) => { const editor = view.current; if (editor && tr) { editor.dispatch(tr); } setOpen(null); editor?.focus(); };
 	const now = () => view.current!.state;
 	const word = state && focused ? menuWord(state) : undefined; const wordKey = word ? word.sign + word.from : ''; const searching = word && dismissed !== wordKey ? word : undefined;
@@ -83,7 +92,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		const made = (content: () => ReturnType<typeof pageNodes>) => choose(() => insertBlocks(now(), content())); const table = inTable;
 		const dates: Choice[] = [['Today', 0], ['Tomorrow', 1], ['Yesterday', -1]].map(([name, days]) => ({ key: name as string, label: name as string, hint: isoDay(days as number), group: 'Date', icon: <Calendar/>, words: 'date day', run: say(isoDay(days as number)) }));
 		dates.push({ key: 'now', label: 'Now', hint: new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), group: 'Date', icon: <Calendar/>, words: 'time', run: say(new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })) });
-		const link: Choice = { key: 'element', label: 'Link an element', hint: '@', group: 'Insert', icon: <MousePointer2/>, words: 'mention reference resource linked', run: say('@') };
+		const link: Choice = { key: 'element', label: elements.some(item => item.group === 'Pages') ? 'Link a page or resource' : 'Link an element', hint: '@', group: 'Insert', icon: <MousePointer2/>, words: 'mention reference resource linked', run: say('@') };
 		if (table) { return [link, ...dates]; }
 		const step = (by: number) => choose(() => { const current = currentBlock(now()); return current && moveBlock(now(), current.index, current.index + by); });
 		return [
@@ -99,7 +108,8 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const linked = (item: PageElement) => choose(() => { const { state: current } = view.current!; return current.tr.replaceSelectionWith(pageSchema.text(item.title, [marks.link.create({ href: '#' + item.ref })]), false).insertText(' ').scrollIntoView(); });
 	const matches = (text: string, query: string) => query.toLowerCase().split(/\s+/).every(part => text.toLowerCase().includes(part));
 	const choices: Choice[] = !searching ? [] : searching.sign === '/' ? slash().filter(item => matches(item.label + ' ' + (item.words ?? '') + ' ' + item.group, searching.word)).sort((a, b) => searching.word ? Number(b.label.toLowerCase().startsWith(searching.word.toLowerCase())) - Number(a.label.toLowerCase().startsWith(searching.word.toLowerCase())) : 0)
-		: elements.filter(item => matches(item.title + ' ' + item.type + ' ' + item.ref, searching.word)).slice(0, 30).map(item => ({ key: item.ref, label: item.title, hint: item.type, group: 'Elements', icon: item.icon ? <img src={item.icon} alt=""/> : <MousePointer2/>, run: linked(item) }));
+		: elements.filter(item => (searching.sign === '@' || item.group === 'Pages') && matches(item.title + ' ' + item.type + ' ' + item.ref, searching.word)).slice(0, 30).map(item => ({ key: item.ref, label: item.title, hint: item.type, group: item.group ?? 'Elements', icon: item.icon ? <img src={item.icon} alt=""/> : item.group === 'Pages' ? <FileText/> : <MousePointer2/>, run: linked(item) }));
+	if (searching && searching.sign !== '/' && newPageRef) { const name = searching.word.trim(); if (name && !elements.some(item => item.title.toLowerCase() === name.toLowerCase())) { choices.push({ key: 'new-page', label: `New page “${name}”`, group: 'New', icon: <Plus/>, run: linked({ ref: newPageRef(name), id: name, title: name, type: 'Page' }) }); } }
 	const startLink = () => { const { from, to } = now().selection; const whole = linkAt(now()); setOpen({ kind: 'link', from: whole?.from ?? from, to: whole?.to ?? to, href: whole?.href ?? '' }); };
 	latest.current.menu = event => {
 		if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') { event.preventDefault(); startLink(); return true; }
