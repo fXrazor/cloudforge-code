@@ -266,6 +266,36 @@ export function templateLayoutAddresses(layout: TemplateLayout, remaps: Readonly
 }
 
 /**
+ * A layout leaves out what it does not know, such as the template's data sources. Where the graph put those, the layout
+ * may now lie on top of them, so they go in a row below it. Only for a new architecture: nobody has placed them yet.
+ */
+function clearOfLayout(resources: readonly Resource[], placed: ReadonlySet<string>, layout: TemplateLayout): Resource[] {
+	const box = (resource: Resource) => {
+		const { x, y } = resource.positions.visual;
+		const icon = resourceIconSize(resource);
+		return resource.containerSize || isResourceContainer(resource) ? { left: x, top: y, right: x + (resource.containerSize?.width ?? LAYOUT.emptyWidth), bottom: y + (resource.containerSize?.height ?? LAYOUT.emptyHeight) }
+			: { left: x + (icon - LAYOUT.cellWidth) / 2, top: y - LAYOUT.iconTop, right: x + (icon + LAYOUT.cellWidth) / 2, bottom: y + icon + LAYOUT.labelHeight };
+	};
+	const taken = [...resources.filter(resource => placed.has(resource.id)).map(box), ...(layout.items ?? []).map(item => ({ left: item.position.x, top: item.position.y, right: item.position.x + item.width, bottom: item.position.y + item.height }))];
+	const inTheWay = resources.filter(resource => {
+		if (placed.has(resource.id) || (resource.visualParentId ?? resource.parentId)) { return false; }
+		const own = box(resource);
+		return taken.some(area => area.left < own.right && own.left < area.right && area.top < own.bottom && own.top < area.bottom);
+	});
+	if (!inTheWay.length) { return [...resources]; }
+	const others = resources.filter(resource => !placed.has(resource.id) && !inTheWay.includes(resource)).map(box);
+	const top = Math.max(...[...taken, ...others].map(area => area.bottom)) + LAYOUT.columnGap;
+	let left = Math.min(...taken.map(area => area.left));
+	const next = new Map(inTheWay.map(resource => {
+		const own = box(resource);
+		const position = { x: round(resource.positions.visual.x + left - own.left), y: round(resource.positions.visual.y + top - own.top) };
+		left += own.right - own.left + LAYOUT.rowGap;
+		return [resource.id, { ...resource, positions: { visual: position, technical: { ...position } } }] as const;
+	}));
+	return resources.map(resource => next.get(resource.id) ?? resource);
+}
+
+/**
  * Lays a template's layout over the resources it added. Only those resources, and the drawings,
  * connectors and groups the layout brings, change; everything already on the canvas stays put.
  */
@@ -373,7 +403,7 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 	resources = resources.map((resource, index) => placedIds.has(resource.id) && resource.visualParentId && !visualResourcePlacement(projected, resource, resource.visualParentId).ok
 		? { ...resource, visualParentId: current.resources[index].visualParentId }
 		: resource);
-
+	if (options.placement === 'asIs') { resources = clearOfLayout(resources, placedIds, layout); }
 
 	if (layout.board) {
 		// A sketch fills an empty architecture, so its drawings keep their own ids.

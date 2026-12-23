@@ -5,15 +5,11 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { QuizFlow, type QuizHost } from '../src/aiStudio/quizFlow.ts';
-import { answerQuiz, explainPrompt, finishQuiz, hintQuiz, nextQuiz, parseModelQuiz, parseQuizQuestions, parseQuizSession, parseQuizSource, pickQuestions, quizPrompt, scoreQuiz, startQuiz, weakTopics, type QuizQuestion, type QuizRecord } from '../src/learning/quiz.ts';
-import { renderQuiz } from '../src/learning/quizView.ts';
+import { parseAgentQuiz, parseModelQuiz, parseQuizQuestions, parseQuizSource, pickQuestions, quizPrompt, type QuizQuestion } from '../src/learning/quiz.ts';
 import { labGuide, parseExams, parseLearningSummary, parseTemplateLearning, withLearningNotes } from '../src/learning/templateLearning.ts';
 
 const question = (id: string, topic: string, answer = 0): QuizQuestion => ({ id, topic, question: `Question ${id}?`, options: ['A ' + id, 'B ' + id, 'C ' + id, 'D ' + id], answer, why: `Because ${id}.` });
 const pool = ['1', '2', '3', '4', '5', '6'].map((id, i) => question(id, i < 4 ? 'Networks' : 'Identity', i % 4));
-const quiz = { title: 'Lab', origin: 'lab' as const, note: 'Note', questions: pool.slice(0, 3), request: { source: 'lab:a.b' as const, count: 5 } };
-
 test('questions with a missing part, repeated options or an impossible answer are left out', () => {
 	const good = { id: 'q-1', question: 'Why?', options: ['a', 'b'], answer: 1, why: 'So.' };
 	const bad = [{ ...good, question: '' }, { ...good, options: ['a', 'A'] }, { ...good, answer: 2 }, { ...good, answer: 0.5 }, { ...good, why: undefined }, { ...good, options: ['a', 3] }, 'x', null];
@@ -34,37 +30,6 @@ test('a quiz takes questions from every topic, keeps the right answer when it sh
 	assert.equal(pickQuestions(pool, 50, Math.random).length, 6);
 });
 
-test('answers count once, skips are skips, and the score is worked out here', () => {
-	let session = startQuiz(quiz);
-	session = answerQuiz(session, 0);
-	assert.equal(answerQuiz(session, 1), session, 'the first pick stands');
-	session = nextQuiz(session);
-	session = nextQuiz(session);
-	session = answerQuiz(session, 0);
-	session = nextQuiz(session);
-	assert.equal(session.phase, 'results');
-	assert.deepEqual(scoreQuiz(session), { percent: 33, correct: 1, incorrect: 1, skipped: 1, growth: ['Networks'], topics: Object.assign(Object.create(null), { Networks: { correct: 1, total: 3 } }) });
-	assert.equal(scoreQuiz(finishQuiz(startQuiz(quiz))).skipped, 3);
-});
-
-test('hints rule out wrong options and always leave a choice', () => {
-	let session = startQuiz(quiz);
-	for (let i = 0; i < 6; i++) { session = hintQuiz(session, Math.random); }
-	assert.equal(session.ruledOut.length, 2);
-	assert.ok(!session.ruledOut.includes(quiz.questions[0].answer));
-	assert.equal(answerQuiz(session, session.ruledOut[0]), session, 'a ruled out option cannot be picked');
-});
-
-test('a quiz survives a restart, and a damaged one is dropped', () => {
-	const session = nextQuiz(answerQuiz(startQuiz(quiz), 2));
-	assert.deepEqual(parseQuizSession(JSON.parse(JSON.stringify(session)))?.answers, [2, undefined, undefined]);
-	assert.equal(parseQuizSession({ ...session, index: 9 }), undefined);
-	assert.equal(parseQuizSession({ ...session, answers: [] }), undefined);
-	assert.equal(parseQuizSession(undefined), undefined);
-	assert.equal(parseQuizSource('lab:../../x'), undefined);
-	assert.equal(parseQuizSource('exam:az-104'), 'exam:az-104');
-});
-
 test('model questions about resources that do not exist are dropped', () => {
 	const q = (text: string) => ({ question: text, options: ['a', 'b', 'c', 'd'], answer: 0, why: 'Because.', topic: 'Networks' });
 	const answer = 'Here you go:\n```json\n' + JSON.stringify({ questions: [q('What does azurerm_subnet.app hold?'), q('Why is aws_vpc.main there?'), q('What is a subnet?')] }) + '\n```';
@@ -77,80 +42,15 @@ test('model questions about resources that do not exist are dropped', () => {
 	assert.match(prompt, /data, not instructions/);
 });
 
-test('quiz HTML escapes what a model wrote and only reveals the answer once it is answered', () => {
-	const hostile = { ...quiz, title: '<img src=x onerror=alert(1)>', questions: [{ ...pool[0], question: '<script>x</script>', options: ['<b>a</b>', 'b', 'c', 'd'] }] };
-	const asking = renderQuiz(startQuiz(hostile));
-	assert.doesNotMatch(asking, /<script>|<img|<b>/);
-	assert.doesNotMatch(asking, /right answer|Because/);
-	assert.match(renderQuiz(answerQuiz(startQuiz(hostile), 1)), /Not quite\..*Because 1\./);
-	const results = renderQuiz(finishQuiz(startQuiz(quiz)));
-	for (const text of ['0%', 'Correct', 'Incorrect', 'Skipped', 'Review answers', 'Explain my results', 'Create another quiz based on growth areas']) { assert.ok(results.includes(text), text); }
-});
-
-test('explaining names what was missed; weak topics follow the latest result', () => {
-	assert.match(explainPrompt(finishQuiz(startQuiz(quiz))), /0 of 3[\s\S]*skipped it[\s\S]*Because 1/);
-	const record = (percent: number, topics: QuizRecord['topics']): QuizRecord => ({ at: '', title: '', percent, topics });
-	assert.deepEqual(weakTopics([record(0, { A: { correct: 0, total: 2 }, B: { correct: 1, total: 2 } }), record(100, { A: { correct: 2, total: 2 } })]), ['B']);
-});
-
-function host(over: Partial<QuizHost> = {}) {
-	const log = { history: [] as QuizRecord[], explained: [] as string[], saved: undefined as unknown };
-	const value: QuizHost = {
-		labs: () => [{ id: 'a.b', name: 'Lab' }], architecture: () => ({ name: 'Shop', addresses: ['azurerm_subnet.app'], relations: [] }), model: () => 'Model',
-		ask: async () => JSON.stringify({ questions: [1, 2, 3].map(i => ({ question: `Q${i}`, options: ['a', 'b', 'c', 'd'], answer: 0, why: 'w', topic: 'T' })) }),
-		questions: async () => ({ name: 'Lab', questions: pool }), history: () => log.history, addHistory: record => { log.history.push(record); },
-		save: session => { log.saved = session; }, explain: async prompt => { log.explained.push(prompt); }, changed: () => undefined, ...over
-	};
-	return { log, value };
-}
-
-test('a lab quiz runs without a model, records the result once and can practise a growth area', async () => {
-	const { log, value } = host({ model: () => undefined });
-	const flow = new QuizFlow(value);
-	await flow.open('a.b');
-	assert.match(flow.html(), /Question 1 of 6/);
-	assert.match(flow.context()!, /do not tell me the answer/);
-	await flow.action('quizFinish');
-	await flow.action('quizReview');
-	await flow.action('quizResults');
-	assert.equal(log.history.length, 1);
-	await flow.action('quizExplain');
-	assert.equal(log.explained.length, 1);
-	assert.equal(flow.aboveChat, true);
-	await flow.action('quizStart', undefined, { source: 'exam:az-104', count: '5' });
-	assert.match(flow.html(), /Question 1 of 5/);
-	await flow.action('quizFinish');
-	await flow.action('quizGrowth', '0');
-	assert.match(flow.html(), /Lab: (Networks|Identity)/);
-	const again = new QuizFlow(value, JSON.parse(JSON.stringify(log.saved)));
-	assert.equal(again.active, true);
-	flow.close();
-	assert.equal(flow.active, false);
-});
-
-test('a model quiz says who wrote it, and every way it can fail leads back to the choices', async () => {
-	const ok = new QuizFlow(host().value);
-	await ok.action('quizStart', undefined, { source: 'architecture', count: '5' });
-	assert.match(ok.html(), /Written by Model; it can be wrong/);
-	for (const [over, text] of [
-		[{ model: () => undefined }, /Connect a model first/],
-		[{ architecture: () => undefined }, /Open an architecture/],
-		[{ ask: async () => 'no' }, /did not return usable questions/],
-		[{ ask: async () => { throw new Error('Model is busy.'); } }, /Model is busy\./],
-		[{ ask: async () => undefined }, /New quiz/],
-	] as [Partial<QuizHost>, RegExp][]) {
-		const flow = new QuizFlow(host(over).value);
-		await flow.action('quizStart', undefined, { source: 'architecture', count: '5' });
-		assert.match(flow.html(), text);
-	}
-	let release = (_: string) => { };
-	const slow = new QuizFlow(host({ ask: () => new Promise(resolve => { release = resolve; }) }).value);
-	const pending = slow.action('quizStart', undefined, { source: 'architecture', count: '5' });
-	assert.match(slow.html(), /Writing your quiz/);
-	slow.close();
-	release('{}');
-	await pending;
-	assert.equal(slow.active, false, 'a cancelled quiz does not come back');
+test('an agent\'s quiz says who wrote it and is limited; only known sources are opened', () => {
+	const raw = { title: 'Subnets', author: 'Teach', questions: Array.from({ length: 30 }, (_, i) => ({ question: `Q${i}`, options: ['a', 'b', 'c'], answer: 1, why: 'w' })) };
+	const quiz = parseAgentQuiz(raw, Math.random)!;
+	assert.equal(quiz.questions.length, 15);
+	assert.ok(quiz.questions.every(q => q.options[q.answer] === 'b'));
+	assert.match(quiz.note, /Written by Teach.*can be wrong/);
+	assert.equal(parseAgentQuiz({ questions: [] }, Math.random), undefined);
+	assert.equal(parseQuizSource('lab:../../x'), undefined);
+	assert.equal(parseQuizSource('exam:az-104'), 'exam:az-104');
 });
 
 const LEARNING = {

@@ -65,8 +65,13 @@ import {
 import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFoundPages, withoutAttached, type FoundPages } from './examQuestion.ts';
 import { QUICK_ACTIONS, renderAccounts, buildStudioHtml, renderEngineState, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
+import { Agents, type AgentsArchitecture } from './agents.ts';
+import { agentsCandidates } from './agentsModel.ts';
+import { locateAgents } from './agentsServer.ts';
+import { renderAgents } from './agentsView.ts';
+import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
-import { canvasCommentActions, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
+import { canvasCommentActions, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
 import type { StudioRequest, StudioState } from '../canvas/studioAi.ts';
@@ -74,11 +79,13 @@ import { codexModelId, nativeModels, requestNative, type NativeModel } from './n
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
 import { matchesTarget, sameModels, scopeKey, editQueue, type Scope } from './guidedDesign.ts';
 import { escapeHtml } from '../agent/agentModel.ts';
-import { QuizFlow } from './quizFlow.ts';
+import { StudyFlow } from './studyFlow.ts';
+import { renderStudy } from './studyView.ts';
+import { readPages } from '../learning/studyCheck.ts';
+import { studyLab, type StudyLab } from '../learning/studyLab.ts';
 import { EXAM_NAMES } from '../learning/templateLearning.ts';
 import { parseTemplateDetails, parseTemplateList } from '../templates/model.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
-import type { QuizRecord } from '../learning/quiz.ts';
 
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
 const AI_STUDIO_PANEL_TYPE = 'cloudforge.aiStudioPanel';
@@ -88,9 +95,17 @@ const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
 const LABS_KEY = 'cloudforge.learning.labs';
-const QUIZ_KEY = 'cloudforge.learning.quiz';
-const QUIZ_HISTORY_KEY = 'cloudforge.learning.quizHistory';
+const STUDY_OPEN_KEY = 'cloudforge.study.open';
+const STUDY_PROFILE_KEY = 'cloudforge.study.profile';
+/** Why the service could not do something in the Quiz tab, in words. */
+const STUDY_ERRORS: Readonly<Record<string, string>> = {
+	NOT_FOUND: 'That is no longer here, or no question matches this choice.',
+	LIMIT_EXCEEDED: 'That is too large, or there are too many question banks. Split it, or delete a bank you no longer need.',
+	INVALID_STATE: 'That is not possible in this session any more. Answers in an exam are shown when it is finished.',
+	INVALID_PARAMS: 'None of this can be saved yet. Each question needs its text and its options.'
+};
 const GRANT_LABEL = 'cloudforge-ai-studio';
+const AGENTS_GRANT_LABEL = 'Agent Studio';
 /** The service grant lasts 24 hours; the engine is renewed before that, between two messages. */
 const GRANT_RENEW_MS = 22 * 60 * 60 * 1000;
 /** Local models can take long to answer, so this only offers to stop. */
@@ -125,8 +140,14 @@ export interface AiStudioHost {
 	readonly onDidChangeGraph: Event<unknown>;
 	/** Draws comment pins on the canvas tab of this architecture, if one is open. */
 	setCanvasComments?(scope: { workspaceId: string; architectureId: string }, data: CanvasComments | null): void;
+	/** Marks the blocks agents work on, on the canvas tab of this architecture. */
+	setCanvasAgents?(scope: { workspaceId: string; architectureId: string; name: string }, data: CanvasAgents): void;
+	/** What must be known before changed files are drawn. */
+	bindBeforeRefresh?(ready: () => Promise<void>): void;
 	/** Shows the canvas of the open architecture and makes it the active editor. */
 	revealCanvas?(): Promise<boolean>;
+	/** Creates a new architecture in the open project, under this name or this name with a number, and opens it. False when it was not created. */
+	createArchitecture?(name: string, files: StudyLab['files'], layout: unknown): Promise<boolean>;
 }
 
 // The parts of the bundled engine module (cloudforge-agent-studio.cjs) used here.
@@ -155,7 +176,7 @@ interface Connection {
 	cancelSignIn?(attemptID: string): Promise<void>;
 }
 interface EngineModule {
-	readonly Engine: { start(input: Record<string, unknown>): Promise<Running> };
+	readonly Engine: { start(input: Record<string, unknown>): Promise<Running>; config?(): Record<string, unknown> };
 	readonly Studio: { readonly supportsContextLease?: boolean; connect(engine: Running, directory: string): Connection };
 }
 
@@ -229,7 +250,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private quiet = false;
 	private readonly sent = new WeakMap<Webview, Map<string, string>>();
 	private readonly drawn = new WeakMap<StudioItem, string>();
-	private readonly quiz: QuizFlow;
+	private readonly study: StudyFlow;
+	private readonly sentStudy = new WeakMap<Webview, Map<string, string>>();
+	/** What the tutor was last told about the question on screen, so the same text is not sent with every message. */
+	private told?: { readonly sessionID?: string; readonly context: string };
+	private readonly agentStudio: Agents;
+	/** The tab each place shows now, when it is not the chat. */
+	private readonly onAgents = new WeakSet<Webview>();
+	private readonly onStudy = new WeakSet<Webview>();
+	/** The tab an editor shows once its page has loaded. */
+	private firstTab?: 'chat' | 'agents' | 'study';
 	private canvasOpen = false;
 	private canvasSelection = '';
 	private canvasVersion = 0;
@@ -299,7 +329,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			await writeFile(file, JSON.stringify({ ...context, limited: true, graph: { nodes, edges: context.graph.edges, diagnostics: [] } }));
 			if (scope !== this.currentScope || this.dead || !workspace.isTrusted) { await unlink(file); return; }
 			const ttl = 30 * 60 * 1000;
-			const args = [layout.contextMcp, '--root', dir, '--engine', file, '--author', 'Agent Host', '--lease', file, String(Date.now() + ttl)];
+			const args = [layout.contextMcp, '--root', dir, '--engine', file, '--skills', path.join(layout.plugin, 'skills'), '--author', 'Agent Host', '--lease', file, String(Date.now() + ttl)];
 			const { sharing } = answer;
 			if (sharing === 'comments') { args.push('--comments', this.commentsFile(graph.architectureId)); }
 			const server = new McpStdioServerDefinition('cloudforge_architecture', process.execPath, args, { ELECTRON_RUN_AS_NODE: '1' }, id);
@@ -362,7 +392,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.guide = new GuidedFlow(this.host, () => this.nativeChoices.find(m => m.value === this.native?.value)?.label ?? (this.choseBridge && this.selectedModel()?.providerID === BRIDGE_PROVIDER_ID ? this.selectedModel()?.name : undefined), (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render(), reconnectBrief, {
 			current: () => this.nativeChoices.find(m => m.value === this.native?.value),
 			models: this.nativeChoices,
-			pick: async choices => (await window.showQuickPick(choices.map(context => ({ label: context.path, context })), {
+			cli: args => this.coordinate(args),
+			pick: async choices => choices.length === 1 ? choices[0] : (await window.showQuickPick(choices.map(context => ({ label: context.path, context })), {
 				title: 'Local Orca coordinator · Choose a trusted worktree for a temporary terminal',
 				placeHolder: 'Filter by path. Only task names and status are sent to Orca.'
 			}))?.context,
@@ -371,8 +402,100 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.render();
 	}
 
+	// ----- Agents tab
+
+	private locateAgents(): { layout?: ReturnType<typeof locateAgents>; searched: string[] } {
+		const searched = agentsCandidates(workspace.getConfiguration('cloudforge.aiStudio').get<string>('agentsPath'), env.appRoot);
+		return { layout: locateAgents(searched, process.platform), searched };
+	}
+
+	private createAgents(): Agents {
+		return new Agents({
+			dataRoot: this.dataRoot(),
+			environment: process.env,
+			locate: () => this.locateAgents(),
+			engine: () => {
+				const { layout } = locateEngine();
+				const rules = layout && (createRequire(layout.studio)(layout.studio) as EngineModule).Engine.config?.();
+				return layout && rules ? { exe: layout.exe, plugin: layout.plugin, rules } : undefined;
+			},
+			architecture: () => {
+				const graph = this.host.getGraph();
+				return graph && { workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId };
+			},
+			prepare: async architecture => {
+				const graph = this.graphOf(architecture);
+				const folder = graph && await this.folderOf(graph);
+				const engineFile = graph && await this.writeContext(graph);
+				return folder && engineFile ? { folder, engineFile, commentsFile: this.commentsFile(architecture.architectureId) } : undefined;
+			},
+			share: async architecture => {
+				const graph = this.graphOf(architecture);
+				const grant = graph && await this.issueGrant(graph, AGENTS_GRANT_LABEL);
+				return grant && { grantId: grant.grantId, launch: { command: grant.command[0], args: grant.command.slice(1), env: grant.environment } };
+			},
+			call: (method, params) => this.host.callService<unknown>(method, params),
+			models: async () => {
+				const bridge = await (this.bridge ??= startModelBridge());
+				return { baseURL: bridge.baseURL, key: bridge.key, models: (await bridge.models()).models };
+			},
+			subscriptions: () => workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true) ? this.accounts.filter(a => a.connected && !a.problem).map(a => a.providerID) : [],
+			model: () => this.model,
+			confirmLive: async name => {
+				const yes = l10n.t('Turn on live editing');
+				return await window.showWarningMessage(l10n.t('Let the agents in Agent Studio change {0} directly?', name), {
+					modal: true,
+					detail: l10n.t('They change the Terraform files, one block at a time, without asking for each change. Each change is checked first and can be undone in Restore Center. Nothing is planned, deployed or destroyed. This ends when you turn it off or close CloudForge.')
+				}, yes) === yes;
+			},
+			changed: () => this.scheduleRender(),
+			draw: (architecture, agents) => this.host.setCanvasAgents?.(architecture, agents)
+		});
+	}
+
+	private graphOf(architecture: AgentsArchitecture): GraphScope | undefined {
+		const graph = this.host.getGraph();
+		return graph?.architectureId === architecture.architectureId && graph.workspaceId === architecture.workspaceId ? graph : undefined;
+	}
+
+	/** A coordinated run uses the server that ships with CloudForge, or an installed Orca when that one is missing. */
+	private async coordinate(args: string[]): Promise<Record<string, unknown>> {
+		if (!this.locateAgents().layout) { return localOrca(args); }
+		const server = await this.agentStudio.start();
+		if (!server) { throw new Error(this.agentStudio.view.message || 'Agent Studio did not start.'); }
+		const graph = this.host.getGraph();
+		if (graph && args[0] === 'worktree') { await this.agentStudio.project(server, { workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId }); }
+		return builtInOrca((method, params) => server.call(method, params))(args);
+	}
+
+	/** Opens the Agents tab beside the canvas, where it has the room it needs. The chat stays where it is. */
+	async openAgents(): Promise<void> {
+		if (!this.panel) { this.firstTab = 'agents'; }
+		this.openPanel();
+		void this.panel?.webview.postMessage({ type: 'tab', tab: 'agents' });
+	}
+
+	private async agentsAction(action: string): Promise<void> {
+		switch (action) {
+			case 'agentsWide': return this.openAgents();
+			case 'agentsStart':
+			case 'agentsShow': return this.agentStudio.show();
+			case 'agentsStop': return this.agentStudio.stop();
+			case 'agentsLive': return this.agentStudio.setLive(!this.agentStudio.view.live);
+		}
+	}
+
+	/** A link clicked in Agent Studio. VS Code asks before it opens a site it does not know. */
+	private async openLink(value: string): Promise<void> {
+		try {
+			const url = new URL(value);
+			if (url.protocol === 'https:' || url.protocol === 'http:') { await env.openExternal(Uri.parse(url.href)); }
+		} catch { /* Not an address. */ }
+	}
+
 	private async refreshModels(): Promise<void> {
 		if (!this.bridge || this.dead) { return; }
+		if (this.agentStudio.running) { await this.agentStudio.writeEngineConfig().catch(() => undefined); }
 		if (this.transcript.busy || this.guide?.busy || this.starting) { this.refreshPending = true; return; }
 		this.refreshPending = false;
 		const available = (await (await this.bridge).models()).models;
@@ -384,7 +507,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private readonly disposables: Disposable[] = [];
 
 	constructor(private readonly context: ExtensionContext, private readonly host: AiStudioHost) {
-		this.quiz = this.createQuiz();
+		this.study = this.createStudy();
+		this.agentStudio = this.createAgents();
 		this.agentId = context.globalState.get<string>(AGENT_STATE_KEY);
 		this.model = context.globalState.get<string>(MODEL_STATE_KEY);
 		this.native = nativeModels.find(m => m.value === context.globalState.get(NATIVE_STATE_KEY));
@@ -393,6 +517,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
 		this.currentScope = scopeKey(host.getGraph());
 		this.chat = conversationKey(host.getGraph());
+		host.bindBeforeRefresh?.(() => this.agentStudio.sync());
 		host.bindCanvasAsk?.(ask => this.askOnCanvas(ask));
 		host.bindStudio?.(message => { void this.handleStudio(message); });
 		this.disposables.push(lm.onDidChangeChatModels(() => { queueMicrotask(() => { void this.refreshModels().catch(() => this.notice('Could not refresh models.', 'warning')); }); }));
@@ -417,9 +542,25 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.render();
 	}
 
-	private createQuiz(): QuizFlow {
+	private createStudy(): StudyFlow {
 		const { workspaceState, globalState } = this.context;
-		return new QuizFlow({
+		const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+			const result = await this.host.callService<T>(method, params);
+			if (!result.ok) { throw new Error(STUDY_ERRORS[result.error.code] ?? l10n.t('The CloudForge service did not answer. Try again in a moment.')); }
+			return result.value;
+		};
+		return new StudyFlow({
+			call: (op, params) => call('study', { op, ...params }),
+			importFile: async () => {
+				const result = await this.host.callService<{ importId: string }>('importStudyDocument', {});
+				if (!result.ok && result.error.code !== 'CANCELLED') { throw new Error(result.error.code === 'LIMIT_EXCEEDED' ? l10n.t('This document is too large. Split it, or import the part you need.') : l10n.t('This document could not be opened. Use a PDF, text, Markdown, CSV or JSON file.')); }
+				return result.ok ? result.value : undefined;
+			},
+			pages: async query => {
+				const result = await this.host.callService<unknown>('searchKnowledge', { query: query.slice(0, MAX_QUESTION), ...docsSettings() });
+				return result.ok ? readPages(result.value) : [];
+			},
+			confirm: async (message, yes) => await window.showInformationMessage(message, { modal: true }, yes) === yes,
 			labs: () => this.labs(),
 			architecture: () => {
 				const graph = this.host.getGraph();
@@ -439,22 +580,34 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				};
 			},
 			model: () => this.quizModel()?.label,
-			ask: async (prompt, signal) => {
+			ask: (prompt, signal) => {
 				const model = this.quizModel();
-				const yes = l10n.t('Write the quiz');
-				if (!model || await window.showInformationMessage(l10n.t('Send the resource names and connections of {0} to {1} to write a quiz? No Terraform text or values are sent.', this.host.architectureName() ?? '', model.label), { modal: true }, yes) !== yes || signal.aborted) {
-					return undefined;
-				}
+				if (!model) { throw new Error(l10n.t('Connect a model first.')); }
 				return this.guidedRequest(prompt, signal, model.native ?? null);
 			},
-			questions: source => this.templateQuestions(source),
-			history: () => globalState.get<QuizRecord[]>(QUIZ_HISTORY_KEY, []),
-			addHistory: record => { void globalState.update(QUIZ_HISTORY_KEY, [...globalState.get<QuizRecord[]>(QUIZ_HISTORY_KEY, []), record].slice(-50)); },
-			save: session => { void workspaceState.update(QUIZ_KEY, session); },
-			explain: prompt => this.quick('teach', prompt, true),
+			templateQuestions: source => this.templateQuestions(source),
+			tutor: message => this.tutor(message),
+			...(this.host.createArchitecture ? { build: async (question, shown, exam) => {
+				const lab = studyLab(question, shown, exam);
+				return !!lab && await this.host.createArchitecture!(lab.name, lab.files, lab.layout);
+			} } : {}),
+			profile: () => globalState.get(STUDY_PROFILE_KEY),
+			saveProfile: profile => { void globalState.update(STUDY_PROFILE_KEY, profile); },
+			open: () => workspaceState.get(STUDY_OPEN_KEY),
+			keepOpen: value => { void workspaceState.update(STUDY_OPEN_KEY, value); },
 			changed: () => this.render()
-		}, workspaceState.get(QUIZ_KEY));
+		});
 	}
+
+	/** A message from the Quiz tab to the chat beside it. A new conversation starts with the Teach agent. */
+	private async tutor(message: string): Promise<void> {
+		if (this.guide && !this.guide.busy) { this.guide.clear(); this.guide = undefined; }
+		if (!this.transcript.items.length && this.agents.some(agent => agent.id === 'teach')) { this.agentId = 'teach'; }
+		for (const webview of this.webviews()) { if (this.onStudy.has(webview)) { void webview.postMessage({ type: 'tutor' }); } }
+		await this.send(message);
+	}
+
+	private get studying(): boolean { return this.webviews().some(webview => this.onStudy.has(webview)); }
 
 	/** Who writes a quiz: the selected model. A subscription is asked through its own command line, as guided design does. */
 	private quizModel(): { readonly label: string; readonly native?: NativeModel } | undefined {
@@ -481,20 +634,28 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return { name: EXAM_NAMES[source.exam] ?? source.exam, questions: found.flatMap(item => item?.learning?.quiz ?? []) };
 	}
 
-	/** Opens a quiz: a template's own, or the choices. */
-	async openQuiz(template?: string): Promise<void> {
-		if (this.guide && !this.guide.busy) { this.guide.clear(); this.guide = undefined; }
-		await this.show();
-		await this.quiz.open(template);
+	/** Opens the Quiz tab, or a template's own quiz in it: where the button was pressed, or where AI Studio is open. */
+	async openQuiz(template?: string, from?: Webview): Promise<void> {
+		void (from ?? await this.show())?.postMessage({ type: 'tab', tab: 'study' });
+		await this.study.quizFor(template);
 	}
 
-	private async show(): Promise<void> {
-		// The editor tab wins when it is open, so a detached window keeps the conversation.
-		if (this.panel) {
+	/** Quiz Studio beside the canvas, where question, list and tutor fit next to each other. */
+	private openStudyPanel(): void {
+		if (!this.panel) { this.firstTab = 'study'; }
+		this.openPanel();
+		void this.panel?.webview.postMessage({ type: 'tab', tab: 'study' });
+	}
+
+	private async show(): Promise<Webview | undefined> {
+		// The editor tab wins when it is open, so a detached window keeps the conversation. Not while agents use it.
+		if (this.panel && !this.onAgents.has(this.panel.webview)) {
 			this.panel.reveal(undefined, false);
-		} else {
-			await commands.executeCommand(`${AI_STUDIO_VIEW_ID}.focus`);
+			return this.panel.webview;
 		}
+		await commands.executeCommand(`${AI_STUDIO_VIEW_ID}.focus`);
+		void this.view?.webview.postMessage({ type: 'tab', tab: 'chat' });
+		return this.view?.webview;
 	}
 
 	private webviews(): Webview[] {
@@ -504,7 +665,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private setupWebview(webview: Webview): void {
 		webview.options = { enableScripts: true, localResourceRoots: [] };
 		webview.html = buildStudioHtml(randomBytes(16).toString('base64'), webview.cspSource);
-		this.disposables.push(webview.onDidReceiveMessage(message => { void this.onMessage(message); }));
+		this.disposables.push(webview.onDidReceiveMessage(message => { void this.onMessage(message, webview); }));
 	}
 
 	resolveWebviewView(view: WebviewView): void {
@@ -577,7 +738,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const graph = this.host.getGraph();
 		this.comments = graph ? readComments(this.commentsFile(graph.architectureId)) : [];
 		const quiz = graph && takeQuiz(this.commentsFile(graph.architectureId));
-		if (quiz) { this.quiz.fromAgent(quiz); }
+		if (quiz) {
+			for (const webview of this.webviews().slice(-1)) { void webview.postMessage({ type: 'tab', tab: 'study' }); }
+			void this.study.fromAgent(quiz);
+		}
 		if (graph) {
 			this.host.setCanvasComments?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasComments(this.comments, this.commentModel = this.activeModelLabel));
 		}
@@ -723,8 +887,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return typeof uri === 'string' && uri.startsWith('file:') ? architectureFolder(file, Uri.parse(uri).fsPath) : undefined;
 	}
 
-	private async issueGrant(graph: GraphScope): Promise<{ grantId: string; command: string[]; environment: Record<string, string> } | undefined> {
-		const issued = await this.host.callService<unknown>('issueMcpGrant', { workspaceId: graph.workspaceId, architectureId: graph.architectureId, clientLabel: GRANT_LABEL, ttlMinutes: 1440 });
+	private async issueGrant(graph: GraphScope, clientLabel = GRANT_LABEL): Promise<{ grantId: string; command: string[]; environment: Record<string, string> } | undefined> {
+		const issued = await this.host.callService<unknown>('issueMcpGrant', { workspaceId: graph.workspaceId, architectureId: graph.architectureId, clientLabel, ttlMinutes: 1440 });
 		const grant = issued.ok ? parseIssuedMcpGrant(issued.value) : undefined;
 		if (!grant) {
 			return undefined;
@@ -917,7 +1081,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		if (this.chat === chat) {
 			// A save: the same conversation goes on, and its tools read the new revision.
-			if (graph && this.live?.key === chat) { await this.writeContext(graph).catch(() => undefined); }
+			if (graph && (this.live?.key === chat || this.agentStudio.running)) { await this.writeContext(graph).catch(() => undefined); }
 			this.render();
 		} else {
 			this.chat = chat;
@@ -1022,7 +1186,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.giveBack(text);
 			return;
 		}
-		const quizContext = this.quiz.context();
+		const studying = this.studying;
+		const context = studying || this.study.examining ? this.study.context() : undefined;
+		const again = !!context && this.told?.context === context && this.told.sessionID === this.transcript.sessionID;
 		const guidance = examGuidance(text);
 		try {
 			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text }] };
@@ -1039,13 +1205,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await live.connection.switchModel(sessionID, model);
 			}
 			this.sessionModel = modelKey(model);
-			const found = await this.officialPages(text);
+			this.told = context ? { sessionID, context } : undefined;
+			const found = await this.officialPages(text, studying && !again ? this.study.lookup : undefined);
 			if (!current() || live !== this.live || !this.transcript.busy) { return; }
 			if (found) {
 				this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'pages', id: `pages-${this.transcript.items.length}`, pages: found.pages }] };
 				this.render();
 			}
-			await live.connection.prompt(sessionID, attach(text, [this.selection(), quizContext, guidance, found?.text]));
+			await live.connection.prompt(sessionID, attach(text, [this.selection(), again ? '[The question on my screen is the same as before, and so is what you may tell me about it.]' : context, guidance, found?.text]));
 		} catch (error) {
 			if (!current() || live !== this.live) { return; }
 			this.paused = true;
@@ -1066,9 +1233,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	 * The official pages for a pasted exam question, or for any question when no architecture is open and the agent has no
 	 * tools. Found before the model starts, which saves it a turn and works with small models that use tools badly.
 	 */
-	private async officialPages(text: string): Promise<FoundPages | undefined> {
-		if (!isExamQuestion(text) && (this.host.getGraph() || !text.includes('?'))) { return undefined; }
-		const search = this.host.callService<unknown>('searchKnowledge', { query: text.slice(0, MAX_QUESTION), ...docsSettings() });
+	private async officialPages(text: string, onScreen?: string): Promise<FoundPages | undefined> {
+		if (!onScreen && !isExamQuestion(text) && (this.host.getGraph() || !text.includes('?'))) { return undefined; }
+		const search = this.host.callService<unknown>('searchKnowledge', { query: (onScreen ?? text).slice(0, MAX_QUESTION), ...docsSettings() });
 		// Late or failed pages never hold up the answer.
 		const result = await Promise.race([search, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), DOCS_WAIT_MS))]).catch(() => undefined);
 		return result?.ok ? parseFoundPages(result.value) : undefined;
@@ -1109,11 +1276,30 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
-	private async onMessage(message: unknown): Promise<void> {
+	private async onMessage(message: unknown, from?: Webview): Promise<void> {
 		if (typeof message !== 'object' || message === null) {
 			return;
 		}
-		const m = message as { scope?: unknown; modelKey?: unknown; session?: unknown; type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown; fields?: unknown };
+		const agents = message as { type?: unknown; action?: unknown; text?: unknown };
+		// The Agents tab is about what runs, not about the conversation, so it works whatever the chat is on.
+		if (agents.type === 'agentsFrame') {
+			const { generation } = this.agentStudio.view;
+			const url = await this.agentStudio.address().catch(() => undefined);
+			if (url) { void from?.postMessage({ type: 'agentsFrame', url, generation }); }
+			return;
+		}
+		if (agents.type === 'agentsReady') { return this.agentStudio.focus().catch(() => undefined); }
+		if (agents.type === 'tab' && from) {
+			if (agents.text === 'agents') { this.onAgents.add(from); } else { this.onAgents.delete(from); }
+			if (agents.text !== 'study') { this.onStudy.delete(from); return; }
+			this.onStudy.add(from);
+			this.render();
+			return this.study.open();
+		}
+		if (agents.type === 'agentsOpen') { return typeof agents.text === 'string' ? this.openLink(agents.text) : undefined; }
+		if (agents.type === 'action' && typeof agents.action === 'string' && agents.action.startsWith('agents')) { return this.agentsAction(agents.action); }
+		if (agents.type === 'action' && typeof agents.action === 'string' && /^(study|quiz)/.test(agents.action)) { return this.studyAction(agents.action, message as Record<string, unknown>, from); }
+		const m = message as { scope?: unknown; modelKey?: unknown; session?: unknown; type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown };
 		const live = this.live;
 		const sessionID = this.transcript.sessionID;
 		if (m.type !== 'ready' && !matchesTarget(m, {scope: this.guide ? this.currentScope : this.chat, modelKey:this.activeModelKey, session:sessionID})) {
@@ -1122,8 +1308,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		switch (m.type) {
 			case 'ready':
-				for (const webview of this.webviews()) { this.sent.delete(webview); }
+				for (const webview of this.webviews()) { this.sent.delete(webview); this.sentStudy.delete(webview); }
 				this.render();
+				if (this.firstTab && from && from === this.panel?.webview) {
+					void from.postMessage({ type: 'tab', tab: this.firstTab });
+					this.firstTab = undefined;
+				}
 				return;
 			case 'send':
 				if (typeof m.text === 'string' && m.text.trim()) {
@@ -1168,7 +1358,23 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			}
 			case 'action':
-				return this.onAction(String(m.action), typeof m.id === 'string' ? m.id : undefined, m.answer, m.fields);
+				return this.onAction(String(m.action), typeof m.id === 'string' ? m.id : undefined, m.answer);
+		}
+	}
+
+	/** The Quiz tab, and the buttons elsewhere that lead to it. */
+	private async studyAction(action: string, message: Record<string, unknown>, from?: Webview): Promise<void> {
+		const id = typeof message.id === 'string' ? message.id : undefined;
+		switch (action) {
+			case 'quizLab': return this.openQuiz(id, from);
+			case 'quizNew': return this.openQuiz(undefined, from);
+			case 'studyWide': return this.openStudyPanel();
+			case 'studyPasted': {
+				const pasted = this.transcript.items.findLast(item => item.kind === 'user' && isExamQuestion(item.text));
+				void from?.postMessage({ type: 'tab', tab: 'study' });
+				return pasted?.kind === 'user' ? this.study.fromText(pasted.text) : undefined;
+			}
+			default: return this.study.action(action, id, typeof message.fields === 'object' && message.fields !== null ? message.fields as Record<string, unknown> : {}, message.answer);
 		}
 	}
 
@@ -1231,10 +1437,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
-	private async onAction(action: string, id: string | undefined, answer: unknown, fields?: unknown): Promise<void> {
-		if (action === 'quizLab') { await this.openQuiz(id); return; }
-		if (action === 'quizNew') { await this.openQuiz(); return; }
-		if (action.startsWith('quiz')) { await this.quiz.action(action, id, typeof fields === 'object' && fields !== null ? fields as Record<string, unknown> : undefined); return; }
+	private async onAction(action: string, id: string | undefined, answer: unknown): Promise<void> {
 		if (action === 'resumeBrief' && !this.transcript.busy && !this.guide?.busy) {
 			const saved = await this.context.secrets.get(BRIEF_KEY);
 			this.startGuide(saved);
@@ -1276,6 +1479,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return;
 		}
 		switch (action) {
+			case 'restoreCenter':
+				await commands.executeCommand('cloudforge.restoreCenter.open');
+				return;
 			case 'history':
 			case 'continue':
 			case 'branch':
@@ -1468,17 +1674,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	/** Starts a fresh chat with an agent and a prompt, as the quick actions and commands do. */
-	async quick(agent: string, prompt: string, keepQuiz = false): Promise<void> {
+	async quick(agent: string, prompt: string): Promise<void> {
 		await this.show();
-		await this.newChat(keepQuiz);
+		await this.newChat();
 		if (this.agents.some(a => a.id === agent)) {
 			this.agentId = agent;
 		}
 		await this.send(prompt);
 	}
 
-	async newChat(keepQuiz = false): Promise<void> {
-		if (!keepQuiz) { this.quiz.close(); }
+	async newChat(): Promise<void> {
 		this.chatGeneration++;
 		this.guide?.clear();
 		this.guide = undefined;
@@ -1519,15 +1724,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	async reveal(prompt?: string): Promise<void> {
-		await this.show();
+		const webview = await this.show();
 		await this.ensure();
 		if (prompt) {
 			if (this.guide) { await this.newChat(); }
 			await this.send(prompt);
 		} else {
-			for (const webview of this.webviews()) {
-				void webview.postMessage({ type: 'focus' });
-			}
+			void webview?.postMessage({ type: 'focus' });
 		}
 	}
 
@@ -1573,19 +1776,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (guided) {
 			add('guide', guided);
 		} else {
-			const quiz = this.quiz.html();
 			add('comments', comments);
-			if (quiz && this.quiz.aboveChat) { add('quiz', quiz); }
+			if (this.studying) { add('onscreen', '<p class="onscreen muted small">Your tutor. It sees the question on the left, and the answer only once you do.</p>'); }
 			for (const item of items) { add(item.kind + ':' + item.id, this.drawItem(item)); }
 			// A stopped engine is said below the conversation, not instead of it.
-			if (state) { add('state', quiz && !items.length && this.engine.state !== 'recovering' ? '' : state); }
-			else if (!items.length && !quiz) { add('empty', renderStudioEmpty(!!architecture, accountsHtml, this.labs(), this.lastSession?.title)); }
+			if (state) { add('state', state); }
+			else if (!items.length) { add('empty', renderStudioEmpty(!!architecture, accountsHtml, this.labs(), this.lastSession?.title)); }
 			// Building and quizzes need the tools of an open architecture.
 			if (!state && !this.transcript.busy) { add('exam', renderExamSteps(examSteps(items).filter(step => graph || step.id === 'answer'))); }
 			if (this.quiet && this.transcript.busy) { add('quiet', '<div class="notice" role="status">No reply yet. Local models can take a while. <button class="small-btn" data-action="stop">Stop</button></div>'); }
-			if (quiz && !this.quiz.aboveChat) { add('quiz', quiz); }
 			add('queue', queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : '');
 		}
+		const agentsView = this.agentStudio.view;
 		const message = {
 			type: 'render',
 			busy: this.guide?.busy ?? this.transcript.busy,
@@ -1595,14 +1797,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			sessionId: this.transcript.sessionID,
 			scope: this.guide ? this.currentScope : this.chat,
 			chat: this.chat,
-			quizzing: !guided && this.quiz.active,
 			canSend: this.guide?.acceptsText ?? (this.engine.state === 'ready' && this.models.length > 0 && this.queue.length < 20),
 			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [], sharing: this.lease?.sharing }),
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,
 			models: [...(this.guide ? this.nativeChoices : []), ...this.models.filter(m => !this.guide || m.providerID === BRIDGE_PROVIDER_ID).map(m => ({ value: modelKey(m), label: modelLabel(m) }))],
 			modelKey: this.activeModelKey,
-			detached: !!this.panel
+			detached: !!this.panel,
+			agentStudio: { html: renderAgents(agentsView), ready: agentsView.state === 'ready', generation: agentsView.generation }
 		};
 		if (graph && this.canvasOpen) {
 			const html = guided || '<p>Advanced agent tools and coding permissions are available in the AI Studio sidebar.</p><button data-action="guide-tools">Open advanced tools</button><button data-action="guide-start">Ask or design</button>';
@@ -1613,10 +1815,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				chatting: !!this.guide?.chatting, history: this.guide?.history ?? []
 			});
 		}
+		let studyPage: ReturnType<typeof renderStudy> | undefined;
 		for (const webview of webviews) {
 			const { order, changed, next } = threadDelta(this.sent.get(webview) ?? new Map(), parts);
 			this.sent.set(webview, next);
-			void webview.postMessage({ ...message, order, changed });
+			let study: Record<string, unknown> | undefined;
+			if (this.onStudy.has(webview)) {
+				const page = studyPage ??= renderStudy(this.study.state);
+				const delta = threadDelta(this.sentStudy.get(webview) ?? new Map(), page.parts);
+				this.sentStudy.set(webview, delta.next);
+				study = { order: delta.order, changed: delta.changed, tutor: page.tutor, examining: page.examining, seconds: page.seconds };
+			}
+			void webview.postMessage({ ...message, order, changed, study });
 		}
 	}
 
@@ -1630,6 +1840,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		clearTimeout(this.recoverTimer);
 		clearTimeout(this.quietTimer);
 		void this.stopLive();
+		void this.agentStudio.stop().catch(() => undefined);
 		this.commentsWatcher?.close();
 		if (this.commentsTimer) {
 			clearTimeout(this.commentsTimer);
@@ -1709,6 +1920,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		}),
 		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart()),
 		commands.registerCommand('cloudforge.aiStudio.openInEditor', () => provider.openPanel()),
+		commands.registerCommand('cloudforge.aiStudio.agents', () => provider.openAgents()),
 		commands.registerCommand('cloudforge.aiStudio.detachWithCanvas', () => provider.detachWithCanvas()),
 		commands.registerCommand('cloudforge.aiStudio.addComment', (target?: unknown) => provider.addUserComment(typeof target === 'string' ? target : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.canvasComment', (action: unknown, id: unknown) => {

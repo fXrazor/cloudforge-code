@@ -1,6 +1,12 @@
 # Studio AI with local Orca coordination
 
-Status: implemented on codex/guided-studio
+Status: implemented on codex/guided-studio. Changed on 23 December 2026, see below.
+
+## Changed on 23 December 2026
+
+- **Coordinate with Orca** now uses the Orca server that CloudForge ships for the Agents tab. No separate Orca app has to be open. The open architecture is the context, and CloudForge asks only when there are more. Without that server the option works as before, with an Orca app that runs on this computer.
+- Everything else in this document stays as it is: the consent step, one ready role at a time, tool-disabled calls, one pending proposal, closing only the owned coordinator.
+- Agents that work in their own terminals are a separate feature, the Agents tab. This document's boundaries are for the guided design in the Chat tab. For the Agents tab they are in [Agents and Quiz in AI Studio](../docs/cloudforge/agent-and-quiz-studio.md).
 
 ## Objective
 

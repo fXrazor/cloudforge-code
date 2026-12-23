@@ -858,6 +858,14 @@ export interface HostCanvasComment {
 	readonly edits?: readonly unknown[];
 }
 
+/** A block an agent holds or just changed. */
+export interface HostCanvasAgentMark {
+	readonly address: string;
+	readonly agent: string;
+	readonly colour: number;
+	readonly state: 'working' | 'changed';
+}
+
 export interface HostCanvasComments {
 	readonly items: readonly HostCanvasComment[];
 	/** The model that answers comments, when one is chosen. */
@@ -912,7 +920,7 @@ export type HostInboundMessage =
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
-	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null; readonly historyCheckpoint?: boolean }
+	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null; readonly historyCheckpoint?: boolean; /** Addresses agents renamed. */ readonly renamed?: readonly (readonly [string, string])[] }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null; readonly fieldPath?: string }
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
 	| { readonly type: 'empty'; readonly message: string; readonly start?: HostStartContext; readonly clear?: boolean }
@@ -943,6 +951,7 @@ export type HostInboundMessage =
 	| import('../../src/canvas/studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
+	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[] }
 	| { readonly type: 'canvasAnswer'; readonly requestId: number; readonly id?: string; readonly problem?: string }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }

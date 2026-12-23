@@ -21,6 +21,23 @@ Claude, branch `claude/project-thread-4k12dp`. Studio only. Not merged, not inst
 - Mind maps: click a line to edit it, thickness for one line or the whole map (`weight`), add a node in between, Shift+Enter adds before, Alt+arrows reorder, fold all.
 - Checks: Studio type check and full Studio tests; library, all 29 diagrams, guides and mind maps seen in the browser version. Not run: the Windows app.
 
+## Agents tab and Quiz tab in AI Studio (Phase II), 23 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/orca. Not merged, not installed. Merge the backend first, then the agent (into `dev`), then orca, then this.
+
+Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided design stays, what is extended and what is replaced (Dale: "overwrite what needs to be overwritten but keep what is needed"), where everything is, the decisions, the trust boundaries, limits and measurements. The service methods are in docs/protocol/cloudforge-service-v1.md in the backend.
+
+- **AI Studio is still one panel**, now with Chat, Quiz and Agents. Codex's guided design, history, fork, rewind, queue and comments are unchanged. Replaced: the connection behind Coordinate with Orca (CloudForge's own server instead of a separate Orca app) and the quiz card between chat messages (the Quiz tab).
+- **Agents tab**: Orca's interface from Orca's own server (`src/aiStudio/agents*.ts`), with CloudForge Agent (OpenCode), Claude Code, Codex and the other agents Orca knows. "Live editing" is a switch per architecture and per run. With it on, agents change names, networks and machines in the saved files through `cloudforge_live_*`, one agent for each block, each call an entry in the Restore Center. Without it they can only propose.
+- **Quiz tab**: question banks from PDF, text, Markdown, CSV and JSON; guided study, practice and exam; hints, answers checked against official pages, the chat as tutor beside the question, a practice architecture for questions about what can be connected with what; progress for each certification and domain.
+- **CloudForge Superpower** (`cloudforge_superpower` in cloudforge-context): picks one of seven workflows and gives the model one step at a time.
+- The desktop's allow-lists refused `searchKnowledge`, `listAzureExistingResources` and `deleteArchitecture`, so the documentation lookup, "use an existing resource" and deleting an architecture failed without a message. Fixed here. PR 113 changes the same lists; keep both sides when they meet.
+- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in fXrazor/orca and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
+- Open pull requests that touch the same lines: 112 (`DesignCanvas.tsx`, the test list in studio/package.json) and 113 (`cloudForgeService.ts`, its channel and its contribution).
+- Checks: extension type check and 666 tests, Studio type check and 834 tests, service 547 tests under Wine (9 fail only there, as before), context package 52, plugin 6, Orca's own `check:changed`. Seen in Chromium with the real service, server and agent engine, and stand-ins for VS Code.
+- Desktop core: the tests of the service channel ran on Linux, 43 pass and 6 fail on Windows paths, the same 6 as on main. The core type check was not run.
+- Not run: the packaged app, Windows, a real model, Claude Code or Codex signed in, live editing by two real agents, a question document from Dale.
+
 ## Everything merged, 23 December 2026
 
 Dale asked to merge only: no installer was built or installed. Merged: CloudForge-Backend PR 46 (`13e5ef2`), cloudforge-agent PR 11 into `dev` (`91752f7`, its CI jobs never got a runner), cloudforge-code PR 109 (`1cc95a0`), then PR 106 together with the template add, variable and dev-update fixes from `claude/project-thread-dun4ng`. Sections below that say "not merged" are older than this one. The installed app needs a new installer to get the desktop core changes. Not run: core type check, core unit tests, a full app build.
