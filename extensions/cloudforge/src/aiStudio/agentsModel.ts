@@ -7,7 +7,7 @@
 // CloudForge ships in `cloudforge-agents`, with CloudForge's own agent engine as one of its agents.
 
 import * as path from 'node:path';
-import { bridgeProviderConfig, type BridgeModel } from './aiStudioModel.ts';
+import { BRIDGE_PROVIDER_ID, bridgeProviderConfig, type BridgeModel } from './aiStudioModel.ts';
 
 export interface AgentsLayout {
 	readonly dir: string;
@@ -39,15 +39,21 @@ export function serverArgs(layout: AgentsLayout, port: number): string[] {
 	return [layout.server, '--json', '--bind', '127.0.0.1', '--refuse-public', '--port', String(port), '--web-client-root', layout.web];
 }
 
-/** CloudForge's own switches and secrets never reach the server, because every agent inherits what it has. */
+const OWN_VARIABLES = /^(CLOUDFORGE_|ELECTRON_|VSCODE_|ORCA_|OPENCODE_)/i;
+/** Sign-ins kept for Terraform and the cloud command lines. An agent has no use for them here. */
+const CLOUD_CREDENTIALS = /^(AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|WEB_IDENTITY_TOKEN_FILE|CONTAINER_)|ARM_|AZURE_(CLIENT_|TENANT_ID|USERNAME|PASSWORD|FEDERATED_)|GOOGLE_(CREDENTIALS|APPLICATION_CREDENTIALS|OAUTH_ACCESS_TOKEN)|CLOUDSDK_AUTH_|TF_VAR_|TF_TOKEN_|VAULT_TOKEN|OCI_|TF_CLI_ARGS)/i;
+
+/** CloudForge's own switches and cloud sign-ins never reach the server, because every agent inherits what it has. */
 export function serverEnvironment(base: NodeJS.ProcessEnv, dataDir: string): NodeJS.ProcessEnv {
-	const kept = Object.entries(base).filter(([name]) => !/^(CLOUDFORGE_|ELECTRON_|VSCODE_|ORCA_|OPENCODE_)/i.test(name));
+	const kept = Object.entries(base).filter(([name]) => !OWN_VARIABLES.test(name) && !CLOUD_CREDENTIALS.test(name));
 	return {
 		...Object.fromEntries(kept),
 		ORCA_USER_DATA: dataDir,
 		ORCA_BACKGROUND_LAUNCH: '1',
 		// Closing our end of the channel stops the server cleanly, also when CloudForge itself goes away.
 		ORCA_BUNDLED_LAUNCHER_CHANNEL: '1',
+		// Without this Orca keeps agents working in the background after the app that shows them has closed.
+		ORCAD_END_TERMINALS_ON_STOP: '1',
 		ORCA_TELEMETRY_DISABLED: '1',
 		DO_NOT_TRACK: '1'
 	};
@@ -119,6 +125,10 @@ export function agentConfig(input: {
 	readonly baseURL: string;
 	readonly keyFile: string;
 	readonly models: readonly BridgeModel[];
+	/** Signed-in subscriptions the engine may use besides CloudForge's own models. */
+	readonly subscriptions: readonly string[];
+	/** `provider/model` of the chat, so a new agent starts with the model the user already chose. */
+	readonly model?: string;
 }): Record<string, unknown> {
 	const providers = bridgeProviderConfig(input.baseURL, input.models) as Record<string, { env?: unknown; settings: Record<string, unknown> }>;
 	for (const provider of Object.values(providers)) {
@@ -126,8 +136,14 @@ export function agentConfig(input: {
 		delete provider.env;
 		provider.settings = { ...provider.settings, apiKey: `{file:${input.keyFile}}` };
 	}
+	// The engine finds credentials by itself, such as AWS keys kept for Terraform. Prompts must never go there by surprise.
+	const use = (resource: string, effect: 'allow' | 'deny') => ({ action: 'provider.use', resource, effect });
+	const allowed = [BRIDGE_PROVIDER_ID, ...input.subscriptions];
 	return {
 		...input.rules,
+		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
+		default_agent: 'architect',
+		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
 		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile } }],
 		...(input.models.length ? { providers } : {})
 	};
@@ -138,10 +154,11 @@ export interface RpcCall { readonly method: string; readonly params: Record<stri
 /** What CloudForge Agent needs each time the server starts: its command, and folders apart from any other OpenCode. */
 export function agentCalls(link: string, configFile: string, dataRoot: string): RpcCall[] {
 	const environment: Record<string, string> = {
+		// The chat's sign-ins and conversations are here too. Orca writes a status plugin into the config folder, so that one is apart.
 		XDG_DATA_HOME: path.join(dataRoot, 'data'),
 		XDG_CACHE_HOME: path.join(dataRoot, 'cache'),
-		XDG_CONFIG_HOME: path.join(dataRoot, 'config'),
-		XDG_STATE_HOME: path.join(dataRoot, 'state'),
+		XDG_CONFIG_HOME: path.join(dataRoot, 'agents-setup', 'config'),
+		XDG_STATE_HOME: path.join(dataRoot, 'agents-setup', 'state'),
 		OPENCODE_CONFIG: configFile,
 		OPENCODE_DISABLE_AUTOUPDATE: '1',
 		OPENCODE_DISABLE_MODELS_FETCH: '1',
@@ -181,6 +198,27 @@ export function mcpServerParams(name: string, launch: { readonly command: string
 		config: { name, command: launch.command, args: [...launch.args], env: Object.entries(launch.env).map(([key, value]) => ({ key, value })) },
 		workspaces: { later: false, on: [repoId], off: [] }
 	};
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the tab shows
+
+export type AgentsState = 'off' | 'missing' | 'starting' | 'ready' | 'failed';
+
+export interface AgentsView {
+	readonly state: AgentsState;
+	/** Another number means another server, and every frame needs a new address. */
+	readonly generation: number;
+	readonly message: string;
+	readonly searched: readonly string[];
+	/** The architecture open in CloudForge. */
+	readonly architecture?: string;
+	/** Set while the agents on screen belong to another architecture than the open one. */
+	readonly elsewhere?: string;
+	readonly live: boolean;
+	readonly room: LiveRoom;
+	/** Another CloudForge window started the server. */
+	readonly shared: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -133,6 +133,8 @@ export async function startAgents(layout: AgentsLayout, dataDir: string, base: N
 	if (running && await rpc(running, 'status.get', {}, 3_000).then(() => true, () => false)) {
 		return serverFor(running, undefined, undefined, new Promise(() => undefined));
 	}
+	// The views of the last run are gone, so nothing that signed in then may sign in now.
+	await rm(path.join(dataDir, 'orca-devices.json'), { force: true });
 	const portFile = path.join(dataDir, 'cloudforge-port');
 	const child = spawn(layout.node, serverArgs(layout, await preferredPort(portFile)), {
 		cwd: dataDir,

@@ -1,0 +1,319 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// AI Studio, Agents tab: what runs, on which architecture, and with which rights. No `vscode` import, so the
+// tests drive it with a real or a stand-in server.
+
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import * as path from 'node:path';
+import { agentCalls, agentConfig, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
+import type { BridgeModel } from './aiStudioModel.ts';
+
+const POLL_MS = 2000;
+/** A shared architecture is good for a day. It is shared again well before that. */
+const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
+
+export interface AgentsArchitecture {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly name: string;
+}
+
+export interface AgentsHost {
+	/** AI Studio's own data folder. */
+	readonly dataRoot: string;
+	readonly environment: NodeJS.ProcessEnv;
+	locate(): { readonly layout?: AgentsLayout; readonly searched: readonly string[] };
+	/** CloudForge Agent, when its files are there. */
+	engine(): { readonly exe: string; readonly plugin: string; readonly rules: Record<string, unknown> } | undefined;
+	architecture(): AgentsArchitecture | undefined;
+	/** Its folder, with the files CloudForge Agent reads the graph and the comments from. */
+	prepare(architecture: AgentsArchitecture): Promise<{ readonly folder: string; readonly engineFile: string; readonly commentsFile: string } | undefined>;
+	/** Lets agents read one architecture through CloudForge's tools, and propose changes. */
+	share(architecture: AgentsArchitecture): Promise<{ readonly grantId: string; readonly launch: { readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> } } | undefined>;
+	call(method: string, params: Record<string, unknown>): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: { readonly code: string } }>;
+	models(): Promise<{ readonly baseURL: string; readonly key: string; readonly models: readonly BridgeModel[] }>;
+	subscriptions(): readonly string[];
+	model(): string | undefined;
+	confirmLive(architecture: string): Promise<boolean>;
+	changed(): void;
+	/** What agents hold and did on the open architecture, for the canvas. */
+	room?(architecture: AgentsArchitecture, room: LiveRoom, events: readonly LiveEvent[]): void;
+}
+
+/** One architecture that agents can reach. Kept on disk, so what a crash left behind is taken away at the next start. */
+interface Shared { readonly name: string; readonly serverId: string; readonly grantId: string; readonly at: number }
+
+export class Agents {
+	private state: AgentsState = 'off';
+	private message = '';
+	private searched: readonly string[] = [];
+	private server: AgentsServer | undefined;
+	private starting: Promise<AgentsServer | undefined> | undefined;
+	private generation = 0;
+	/** The architecture whose agents are on screen. */
+	private shown: AgentsArchitecture | undefined;
+	private worktree: string | undefined;
+	private live: AgentsArchitecture | undefined;
+	private known: LiveRoom = EMPTY_ROOM;
+	private timer: ReturnType<typeof setTimeout> | undefined;
+	private readonly host: AgentsHost;
+
+	constructor(host: AgentsHost) { this.host = host; }
+
+	private get dataDir(): string { return path.join(this.host.dataRoot, 'agents'); }
+	private file(name: string): string { return path.join(this.host.dataRoot, 'agents-setup', name); }
+
+	get view(): AgentsView {
+		const open = this.host.architecture();
+		return {
+			state: this.state,
+			generation: this.generation,
+			message: this.message,
+			searched: this.searched,
+			architecture: open?.name,
+			elsewhere: this.shown && open && this.shown.architectureId !== open.architectureId ? this.shown.name : undefined,
+			live: !!this.live,
+			room: this.known,
+			shared: this.server?.owned === false
+		};
+	}
+
+	get running(): boolean { return this.state === 'ready'; }
+
+	/** A sign-in address for one view of the interface. It works once. */
+	async address(): Promise<string | undefined> {
+		return this.server?.address();
+	}
+
+	/** Starts the server when it is not running. Two callers share one start. */
+	start(): Promise<AgentsServer | undefined> {
+		if (this.server) { return Promise.resolve(this.server); }
+		this.starting ??= this.launch().finally(() => { this.starting = undefined; });
+		return this.starting;
+	}
+
+	private async launch(): Promise<AgentsServer | undefined> {
+		const { layout, searched } = this.host.locate();
+		this.searched = searched;
+		if (!layout) { this.set('missing'); return undefined; }
+		this.set('starting');
+		try {
+			await mkdir(path.dirname(this.file('x')), { recursive: true, mode: 0o700 });
+			const server = await startAgents(layout, this.dataDir, this.host.environment);
+			this.server = server;
+			if (server.owned) {
+				await this.takeAwayAll(server);
+				await this.offerEngine(server);
+				if (!existsSync(this.file('first-start'))) {
+					await callAll(server, FIRST_START_CALLS);
+					await writeFile(this.file('first-start'), '', 'utf8');
+				}
+			}
+			void server.closed.then(said => { if (this.server === server) { this.ended(said || 'Agent Studio stopped by itself.'); } });
+			this.generation++;
+			this.set('ready');
+			return server;
+		} catch (error) {
+			const server = this.server;
+			this.server = undefined;
+			await server?.stop().catch(() => undefined);
+			this.set('failed', error instanceof Error ? error.message : String(error));
+			return undefined;
+		}
+	}
+
+	private set(state: AgentsState, message = ''): void {
+		this.state = state;
+		this.message = message;
+		this.host.changed();
+	}
+
+	private ended(message: string): void {
+		this.server = undefined;
+		this.forgetLive();
+		this.shown = undefined;
+		this.worktree = undefined;
+		this.set('failed', message);
+	}
+
+	// ----- CloudForge Agent
+
+	private async offerEngine(server: AgentsServer): Promise<void> {
+		const engine = this.host.engine();
+		if (!engine) { return; }
+		const link = await linkEngine(engine.exe, this.host.dataRoot, process.platform);
+		await this.writeEngineConfig();
+		await callAll(server, agentCalls(link, this.file('engine.json'), this.host.dataRoot));
+	}
+
+	/** Agents started from now on use the models as they are connected now. */
+	async writeEngineConfig(): Promise<void> {
+		const engine = this.host.engine();
+		if (!engine) { return; }
+		const { baseURL, key, models } = await this.host.models();
+		await writeFile(this.file('model-key'), key, { encoding: 'utf8', mode: 0o600 });
+		await this.replace('engine.json', agentConfig({
+			rules: engine.rules, plugin: engine.plugin, scopesFile: this.file('scopes.json'), baseURL, keyFile: this.file('model-key'), models,
+			subscriptions: this.host.subscriptions(), model: this.host.model()
+		}));
+	}
+
+	private async replace(name: string, value: unknown): Promise<void> {
+		const next = this.file(`${name}.${process.pid}.new`);
+		await writeFile(next, JSON.stringify(value, undefined, '\t'), { encoding: 'utf8', mode: 0o600 });
+		await rename(next, this.file(name));
+	}
+
+	private async read<T>(name: string): Promise<Record<string, T>> {
+		try {
+			const value: unknown = JSON.parse(await readFile(this.file(name), 'utf8'));
+			return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, T> : {};
+		} catch {
+			return {};
+		}
+	}
+
+	// ----- architectures
+
+	/** Makes an architecture's folder a project of Agent Studio. Nothing is shared with an agent by that. */
+	async project(server: AgentsServer, architecture: AgentsArchitecture): Promise<string> {
+		const ready = await this.host.prepare(architecture);
+		if (!ready) { throw new Error('The architecture could not be read. Refresh it and try again.'); }
+		const scopes = await this.read<AgentScope>('scopes.json');
+		await this.replace('scopes.json', { ...scopes, [ready.folder]: { engineFile: ready.engineFile, commentsFile: ready.commentsFile, cache: path.join(this.host.dataRoot, 'context', 'graph-cache.json') } });
+		const { repo } = await server.call<{ repo: { id: string } }>('repo.add', { path: ready.folder, kind: 'folder', displayName: architecture.name });
+		return repo.id;
+	}
+
+	/** Brings the open architecture to the front and lets its agents read it. */
+	async show(): Promise<void> {
+		const architecture = this.host.architecture();
+		const server = await this.start();
+		if (!server || !architecture) { return; }
+		try {
+			const repoId = await this.project(server, architecture);
+			await this.shareWith(server, architecture, repoId);
+			const { worktrees } = await server.call<{ worktrees: { id: string; repoId: string }[] }>('worktree.list', {});
+			this.worktree = worktrees.find(w => w.repoId === repoId)?.id;
+			await this.focus();
+			if (this.live && this.live.architectureId !== architecture.architectureId) { await this.setLive(false); }
+			this.shown = architecture;
+			this.message = '';
+		} catch (error) {
+			this.message = error instanceof Error ? error.message : String(error);
+		}
+		this.host.changed();
+	}
+
+	/** A page that has just connected starts empty, so it asks for this once. */
+	async focus(): Promise<void> {
+		if (this.server && this.worktree) { await this.server.call('worktree.activate', { worktree: `id:${this.worktree}`, navigation: 'all' }); }
+	}
+
+	private async shareWith(server: AgentsServer, architecture: AgentsArchitecture, repoId: string): Promise<Shared> {
+		const all = await this.read<Shared>('shared.json');
+		const known = all[architecture.architectureId];
+		if (known && Date.now() - known.at < SHARE_AGAIN_MS) { return known; }
+		const issued = await this.host.share(architecture);
+		if (!issued) { throw new Error('CloudForge could not share this architecture with the agents.'); }
+		if (known) { await this.takeAway(server, known); }
+		const name = mcpServerName(architecture.name, architecture.architectureId);
+		try {
+			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, issued.launch, repoId));
+			const shared: Shared = { name, serverId: added.server.id, grantId: issued.grantId, at: Date.now() };
+			await this.replace('shared.json', { ...await this.read<Shared>('shared.json'), [architecture.architectureId]: shared });
+			return shared;
+		} catch (error) {
+			await this.host.call('revokeMcpGrant', { grantId: issued.grantId });
+			throw error;
+		}
+	}
+
+	private async takeAway(server: AgentsServer | undefined, shared: Shared): Promise<void> {
+		await this.host.call('revokeMcpGrant', { grantId: shared.grantId }).catch(() => undefined);
+		await server?.call('mcpServers.remove', { id: shared.serverId }).catch(() => undefined);
+	}
+
+	/** Nothing an earlier run shared stays reachable. */
+	private async takeAwayAll(server: AgentsServer | undefined): Promise<void> {
+		const all = Object.values(await this.read<Shared>('shared.json'));
+		await Promise.all(all.map(shared => this.takeAway(server, shared)));
+		await this.replace('shared.json', {});
+	}
+
+	// ----- live editing
+
+	/** Off means: changes only as proposals. On is asked for in a native dialog, for this architecture and this run. */
+	async setLive(on: boolean): Promise<void> {
+		const target = on ? this.shown : this.live;
+		if (!target || on === !!this.live) { return; }
+		if (on && !await this.host.confirmLive(target.name)) { return; }
+		const shared = (await this.read<Shared>('shared.json'))[target.architectureId];
+		const result = shared && await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: on });
+		if (on && !result?.ok) {
+			this.message = 'CloudForge could not turn on live editing. Stop Agent Studio, start it again and retry.';
+			this.host.changed();
+			return;
+		}
+		this.message = '';
+		this.forgetLive();
+		if (on) {
+			this.live = target;
+			this.poll();
+		}
+		this.host.changed();
+	}
+
+	private forgetLive(): void {
+		const was = this.live;
+		this.live = undefined;
+		this.known = EMPTY_ROOM;
+		clearTimeout(this.timer);
+		if (was) { this.host.room?.(was, EMPTY_ROOM, []); }
+	}
+
+	private poll(): void {
+		clearTimeout(this.timer);
+		const target = this.live;
+		if (!target) { return; }
+		void this.host.call('readLiveAgents', { workspaceId: target.workspaceId, architectureId: target.architectureId, sinceSequence: this.known.sequence }).then(result => {
+			if (this.live !== target) { return; }
+			const next = result.ok ? parseLiveRoom(result.value) : undefined;
+			if (next) {
+				const before = this.known;
+				this.known = mergeRoom(before, next);
+				if (next.events.length || JSON.stringify(before.agents) !== JSON.stringify(next.agents)) {
+					this.host.room?.(target, this.known, next.events);
+					this.host.changed();
+				}
+			}
+		}, () => undefined).finally(() => {
+			if (this.live === target) { this.timer = setTimeout(() => this.poll(), POLL_MS); }
+		});
+	}
+
+	// ----- end
+
+	/** Ends every agent. Their conversations stay and can be opened again after the next start. */
+	async stop(): Promise<void> {
+		await this.starting?.catch(() => undefined);
+		const server = this.server;
+		if (!server) { this.set('off'); return; }
+		if (this.live) { await this.setLive(false); }
+		this.server = undefined;
+		this.shown = undefined;
+		this.worktree = undefined;
+		this.set('off');
+		// The window that started it ends it. Until then its agents keep what they were given there.
+		if (!server.owned) { return; }
+		const { worktrees } = await server.call<{ worktrees: { id: string }[] }>('worktree.list', {}).catch(() => ({ worktrees: [] }));
+		await Promise.all(worktrees.map(w => server.call('terminal.sleep', { worktree: `id:${w.id}` }).catch(() => undefined)));
+		await this.takeAwayAll(server).catch(() => undefined);
+		await server.stop();
+	}
+}

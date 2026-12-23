@@ -1,0 +1,166 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+import test from 'node:test';
+import { Agents, type AgentsHost } from '../src/aiStudio/agents.ts';
+import { agentConfig, agentsLayout, loopbackUrl, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { renderAgents } from '../src/aiStudio/agentsView.ts';
+import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
+
+const HASH = 'a'.repeat(64);
+
+test('agents: the server gets no CloudForge switches and no cloud sign-ins', () => {
+	const environment = serverEnvironment({ PATH: '/bin', ANTHROPIC_API_KEY: 'kept', CLOUDFORGE_MCP_GRANT: 'x', ELECTRON_RUN_AS_NODE: '1', OPENCODE_PASSWORD: 'x', AWS_SECRET_ACCESS_KEY: 'x', AWS_REGION: 'eu-west-1', ARM_CLIENT_SECRET: 'x', TF_VAR_password: 'x', GOOGLE_CREDENTIALS: 'x' }, '/data');
+	assert.deepEqual(Object.keys(environment).filter(name => !name.startsWith('ORCA')).sort(), ['ANTHROPIC_API_KEY', 'AWS_REGION', 'DO_NOT_TRACK', 'PATH']);
+	assert.equal(environment.ORCAD_END_TERMINALS_ON_STOP, '1');
+	const layout = agentsLayout('/app/cloudforge-agents', 'linux', ['notes', `node-${HASH}`])!;
+	assert.ok(serverArgs(layout, 0).join(' ').includes('--bind 127.0.0.1 --refuse-public'));
+	assert.equal(agentsLayout('/app', 'linux', []), undefined);
+});
+
+test('agents: only this computer\'s own answers are used', () => {
+	assert.equal(loopbackUrl('http://127.0.0.1:4100/#a'), 'http://127.0.0.1:4100/#a');
+	for (const bad of ['https://example.com/', 'http://127.0.0.1.example.com:80/', 'http://localhost:4100/', 'javascript:alert(1)', 4]) { assert.equal(loopbackUrl(bad), undefined); }
+	assert.equal(parseReady('{"type":"other"}'), undefined);
+	assert.equal(parseReady('{"type":"orca_server_ready","pairing":{"webClientUrl":"http://10.0.0.1:1/"}}'), undefined);
+	assert.equal(parseRuntime({ authToken: 'a', pid: 1, transports: [{ kind: 'unix', endpoint: '/s' }, { kind: 'websocket', endpoint: 'ws://0.0.0.0:1' }] }), undefined);
+});
+
+test('agents: CloudForge Agent keeps the engine rules and uses connected models only', () => {
+	const config = agentConfig({
+		rules: { policies: [{ action: 'tool.use', resource: 'shell:tofu apply*', effect: 'deny' }] }, plugin: '/plugin', scopesFile: '/scopes.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
+		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], model: 'amazon-bedrock/x'
+	}) as { policies: { action: string; resource: string; effect: string }[]; model?: string; providers: { cloudforge: { env?: unknown; settings: { apiKey: string } } } };
+	assert.deepEqual(config.policies.map(p => `${p.action} ${p.resource} ${p.effect}`), ['tool.use shell:tofu apply* deny', 'provider.use * deny', 'provider.use cloudforge allow', 'provider.use claude-agent allow']);
+	assert.equal(config.model, undefined);
+	assert.equal(config.providers.cloudforge.settings.apiKey, '{file:/key}');
+	assert.equal(config.providers.cloudforge.env, undefined);
+});
+
+test('agents: two architectures with one name have their own tools', () => {
+	assert.equal(mcpServerName('Hub & Spoke', 'arch_01HXAB'), 'cloudforge-hub-spoke-hxab');
+	assert.notEqual(mcpServerName('Hub', 'arch_0001'), mcpServerName('Hub', 'arch_0002'));
+	assert.equal(mcpServerName(undefined, 'arch_0001'), 'cloudforge-0001');
+});
+
+const room = (sequence: number, ...events: number[]): LiveRoom => parseLiveRoom({
+	sequence, agents: [{ id: '1', name: '<b>Codex</b>', doing: '', claims: [{ address: 'azurerm_subnet.app', until: 'x' }], recent: [] }],
+	events: events.map(n => ({ sequence: n, at: '2026-12-23T12:00:00Z', agent: 'Codex', kind: 'edited', text: `change ${n}`, addresses: [], renamed: [] }))
+})!;
+
+test('agents: the list of changes grows without repeats and starts again with a new service', () => {
+	const first = mergeRoom(EMPTY_ROOM, room(2, 1, 2));
+	const second = mergeRoom(first, room(3, 2, 3));
+	assert.deepEqual(second.events.map(e => e.sequence), [1, 2, 3]);
+	assert.deepEqual(mergeRoom(second, room(1, 1)).events.map(e => e.sequence), [1]);
+	assert.equal(parseLiveRoom({ sequence: 'x' }), undefined);
+	const html = renderAgents({ state: 'ready', generation: 1, message: '', searched: [], architecture: 'A<i>', live: true, room: second, shared: false });
+	assert.ok(html.includes('&lt;b&gt;Codex') && html.includes('A&lt;i&gt;') && html.includes('aria-checked="true"') && html.includes('holds 1 block'));
+});
+
+interface Bench { readonly agents: Agents; readonly root: string; readonly service: [string, Record<string, unknown>][]; open: { workspaceId: string; architectureId: string; name: string }; sent(): [string, Record<string, unknown>][]; confirm: boolean }
+
+function bench(environment: NodeJS.ProcessEnv = {}, root = mkdtempSync(path.join(tmpdir(), 'cf-agents-'))): Bench {
+	const service: Bench['service'] = [];
+	const layout = { dir: '', node: process.execPath, server: path.join(import.meta.dirname, 'fixtures', 'fakeAgentsServer.cjs'), web: '' };
+	const self: Bench = { root, service, confirm: true, open: { workspaceId: 'ws', architectureId: 'arch_0001', name: 'Hub' }, agents: undefined!, sent: () => readFileSync(path.join(root, 'agents', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
+	let grants = 0;
+	const host: AgentsHost = {
+		dataRoot: root, environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...environment },
+		locate: () => ({ layout, searched: [] }), engine: () => undefined, architecture: () => self.open,
+		prepare: async () => ({ folder: path.join(root, 'hub'), engineFile: 'e', commentsFile: 'c' }),
+		share: async () => ({ grantId: `grant${++grants}`, launch: { command: 'service', args: ['--mcp'], env: {} } }),
+		call: async (method, params) => { service.push([method, params]); return { ok: true, value: method === 'readLiveAgents' ? { sequence: 0, agents: [], events: [] } : {} }; },
+		models: async () => ({ baseURL: '', key: '', models: [] }), subscriptions: () => [], model: () => undefined,
+		confirmLive: async () => self.confirm, changed: () => undefined
+	};
+	return Object.assign(self, { agents: new Agents(host) });
+}
+
+test('agents: start, share, live editing and stop leave nothing behind', async () => {
+	const b = bench();
+	try {
+		await b.agents.show();
+		assert.equal(b.agents.view.message, '');
+		assert.equal(b.agents.view.state, 'ready');
+		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=first');
+		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=again');
+		assert.ok(b.sent().some(([method, p]) => method === 'settings.mutateAgentLaunch' && p.choice === 'ask'), 'agents ask before they act');
+		assert.ok(b.sent().some(([method, p]) => method === 'worktree.activate' && p.worktree === 'id:tree'));
+
+		b.confirm = false;
+		await b.agents.setLive(true);
+		assert.equal(b.agents.view.live, false);
+		assert.deepEqual(b.service, []);
+		b.confirm = true;
+		await b.agents.setLive(true);
+		assert.equal(b.agents.view.live, true);
+		assert.deepEqual(b.service[0], ['setMcpGrantLive', { grantId: 'grant1', live: true }]);
+
+		// Another architecture never inherits the switch.
+		b.open = { workspaceId: 'ws', architectureId: 'arch_0002', name: 'Spoke' };
+		assert.equal(b.agents.view.elsewhere, 'Hub');
+		await b.agents.show();
+		assert.equal(b.agents.view.live, false);
+		assert.equal(b.agents.view.elsewhere, undefined);
+
+		await b.agents.stop();
+		assert.equal(b.agents.view.state, 'off');
+		assert.deepEqual(b.service.filter(([method]) => method === 'revokeMcpGrant').map(([, p]) => p.grantId).sort(), ['grant1', 'grant2']);
+		assert.deepEqual(b.sent().filter(([method]) => method === 'mcpServers.remove').length, 2);
+		assert.ok(b.sent().some(([method]) => method === 'terminal.sleep'));
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
+test('agents: a second window joins the running server and does not end it', async () => {
+	const first = bench();
+	const second = bench({}, first.root);
+	try {
+		await first.agents.show();
+		await second.agents.show();
+		assert.deepEqual([first.agents.view.shared, second.agents.view.shared], [false, true]);
+		await second.agents.stop();
+		assert.deepEqual(second.service, []);
+		await first.agents.show();
+		assert.equal(first.agents.view.message, '');
+	} finally { await second.agents.stop(); await first.agents.stop(); rmSync(first.root, { recursive: true, force: true }); }
+});
+
+test('agents: a server that cannot start says why', async () => {
+	const b = bench({ FAKE_AGENTS_FAIL: '1' });
+	try {
+		await b.agents.show();
+		assert.equal(b.agents.view.state, 'failed');
+		assert.equal(b.agents.view.message, 'The port is taken.');
+	} finally { rmSync(b.root, { recursive: true, force: true }); }
+});
+
+test('agents: a coordinated run works on the built-in server', async () => {
+	const tasks: { id: string; status: string }[] = [];
+	const cli = builtInOrca(async (method, params) => {
+		switch (method) {
+			case 'worktree.list': return { worktrees: [{ id: 'w1', path: '/hub', hostId: 'local', isBare: false }] };
+			case 'terminal.create': return { terminal: { handle: 'term_abcd', worktreeId: String(params.worktree).slice(3) } };
+			case 'terminal.close': return { close: { handle: params.terminal, ptyKilled: true } };
+			case 'orchestration.runCreate': return { run: { id: 'run_abcd' } };
+			case 'orchestration.taskCreate': { const task = { id: `task_000${tasks.length}`, status: tasks.length ? 'pending' : 'ready' }; tasks.push(task); return { task }; }
+			case 'orchestration.taskList': return { runId: params.run, tasks: tasks.filter(t => t.status === 'ready') };
+			case 'orchestration.taskUpdate': { const at = tasks.findIndex(t => t.id === params.id); tasks[at].status = String(params.status); if (tasks[at + 1]) { tasks[at + 1].status = 'ready'; } return { task: { ...tasks[at] } }; }
+			default: throw new Error(method);
+		}
+	});
+	const signal = new AbortController().signal;
+	const [context] = await localContexts(cli);
+	const run = new OrcaRun(cli);
+	await run.start(context, signal);
+	for (const role of ['Planner', 'Builder', 'Reviewer'] as const) { await run.ready(role, signal); await run.complete(role, signal); }
+	await run.close();
+	assert.equal(run.id, 'run_abcd');
+	assert.deepEqual(tasks.map(t => t.status), ['completed', 'completed', 'completed']);
+});

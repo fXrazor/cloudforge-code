@@ -8,6 +8,7 @@
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
 import { QUIZ_CSS } from '../learning/quizView.ts';
+import { AGENTS_CSS } from './agentsView.ts';
 import { toolLabel, toolSubject, type StudioAccount, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
@@ -176,7 +177,7 @@ export function buildStudioHtml(nonce: string, cspSource: string): string {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:; frame-src http://127.0.0.1:*;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style nonce="${nonce}">
 :root { --violet: #8B5CF6; }
@@ -188,6 +189,7 @@ select { flex: 1; min-width: 0; background: var(--vscode-dropdown-background); c
 .context { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .context strong { color: var(--vscode-foreground); }
 .context .warn { color: var(--vscode-editorWarning-foreground); }
+#chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #thread { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 .msg.user { display: flex; justify-content: flex-end; }
 .bubble { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 6px 10px; max-width: 90%; }
@@ -272,9 +274,18 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
-${QUIZ_CSS}</style>
+${QUIZ_CSS}${AGENTS_CSS}</style>
 </head>
 <body>
+<div class="tabs" role="tablist" aria-label="AI Studio">
+	<button role="tab" id="tab-chat" data-tab="chat" aria-controls="chat">Chat</button>
+	<button role="tab" id="tab-agents" data-tab="agents" aria-controls="agents">Agents</button>
+</div>
+<section id="agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+	<div id="agentsHead"></div>
+	<div id="agentsWide" hidden><p>Agents need more room than this side bar.</p><button class="primary" data-action="agentsWide">Open beside the canvas</button></div>
+</section>
+<div id="chat" role="tabpanel" aria-labelledby="tab-chat">
 <div class="top">
 	<div class="row">
 		<select id="agent" aria-label="Agent"></select>
@@ -295,6 +306,7 @@ ${QUIZ_CSS}</style>
 			<button id="send" class="primary" data-action="send">Send</button>
 		</span>
 	</div>
+</div>
 </div>
 <script nonce="${nonce}">
 (function () {
@@ -328,6 +340,61 @@ ${QUIZ_CSS}</style>
 	let stick = true;
 	const saved = vscode.getState();
 	if (saved && typeof saved.draft === 'string') { input.value = saved.draft; }
+	const remember = change => vscode.setState({ ...vscode.getState(), ...change });
+
+	// Tabs. Each place that shows AI Studio has its own, so the chat can stay in the side bar while the agents have an editor.
+	const tabs = [...document.querySelectorAll('[role=tab]')];
+	let tab = saved && saved.tab === 'agents' ? 'agents' : 'chat';
+	function showTab(next, focus) {
+		tab = next;
+		for (const item of tabs) {
+			const on = item.dataset.tab === tab;
+			item.setAttribute('aria-selected', String(on));
+			item.tabIndex = on ? 0 : -1;
+			document.getElementById(item.dataset.tab).hidden = !on;
+			if (on && focus) { item.focus(); }
+		}
+		remember({ tab });
+		vscode.postMessage({ type: 'tab', text: tab });
+		frameAgents();
+	}
+	for (const item of tabs) {
+		item.addEventListener('click', () => showTab(item.dataset.tab));
+		item.addEventListener('keydown', e => {
+			const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+			if (step) { e.preventDefault(); showTab(tabs[(tabs.indexOf(item) + step + tabs.length) % tabs.length].dataset.tab, true); }
+		});
+	}
+
+	// Agent Studio's own page, from this computer. One frame per server; a new server needs a new address.
+	const agentsPane = document.getElementById('agents');
+	const NARROW = 560;
+	let studio = { generation: 0, ready: false }, frame, asked = 0;
+	const theme = () => /vscode-(light|high-contrast-light)/.test(document.body.className) ? 'light' : 'dark';
+	function frameAgents() {
+		if (frame && frame.generation !== (studio.ready ? studio.generation : 0)) { frame.node.remove(); frame = undefined; }
+		const narrow = innerWidth < NARROW;
+		document.getElementById('agentsWide').hidden = !studio.ready || !narrow;
+		if (frame) { frame.node.hidden = narrow; }
+		if (tab === 'agents' && studio.ready && !narrow && !frame && asked !== studio.generation) {
+			asked = studio.generation;
+			vscode.postMessage({ type: 'agentsFrame' });
+		}
+	}
+	function openFrame(m) {
+		if (!studio.ready || m.generation !== studio.generation || frame) { return; }
+		const node = document.createElement('iframe');
+		node.title = 'Agent Studio';
+		node.allow = 'clipboard-read; clipboard-write; local-network-access';
+		const url = new URL(m.url);
+		url.searchParams.set('theme', theme());
+		node.src = url.href;
+		agentsPane.appendChild(node);
+		frame = { node, origin: url.origin, generation: m.generation };
+		frameAgents();
+	}
+	addEventListener('resize', frameAgents);
+	new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', theme: theme() }, frame.origin); } }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 	thread.addEventListener('scroll', () => { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 24; });
 	function submit() {
 		if (!canSend || (guiding && busy)) { return; }
@@ -335,7 +402,7 @@ ${QUIZ_CSS}</style>
 		if (!text) { return; }
 		vscode.postMessage({ ...targetState, type: 'send', text });
 		input.value = '';
-		vscode.setState({ draft: '', chat });
+		remember({ draft: '', chat });
 		stick = true;
 	}
 	function fill(select, items, value, empty) {
@@ -344,7 +411,7 @@ ${QUIZ_CSS}</style>
 		for (const item of items) { const o = document.createElement('option'); o.value = item.value; o.textContent = item.label; if (item.title) { o.title = item.title; } select.appendChild(o); }
 		select.value = value || (items[0] && items[0].value) || '';
 	}
-	input.addEventListener('input', () => vscode.setState({ draft: input.value, chat }));
+	input.addEventListener('input', () => remember({ draft: input.value, chat }));
 	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
 	agent.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'agent', id: agent.value }));
 	model.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'model', key: model.value }));
@@ -363,13 +430,32 @@ ${QUIZ_CSS}</style>
 	window.addEventListener('message', event => {
 		const m = event.data;
 		if (!m) { return; }
-		if (m.type === 'focus') { input.focus(); return; }
-		if (m.type === 'prefill') { if (!input.value.trim()) { input.value = m.text || ''; vscode.setState({ draft: input.value, chat }); } input.focus(); return; }
+		if (frame && event.source === frame.node.contentWindow) {
+			// The page in the frame can say that it is connected and ask to open a web link. CloudForge checks the link.
+			if (event.origin !== frame.origin) { return; }
+			if (m.type === 'cloudforge-agents-ready') { vscode.postMessage({ type: 'agentsReady' }); }
+			if (m.type === 'cloudforge-agents-open' && typeof m.url === 'string') { vscode.postMessage({ type: 'agentsOpen', text: m.url }); }
+			return;
+		}
+		if (m.type === 'tab') { showTab(m.tab); return; }
+		if (m.type === 'agentsFrame') { openFrame(m); return; }
+		if (m.type === 'focus') { showTab('chat'); input.focus(); return; }
+		if (m.type === 'prefill') { if (!input.value.trim()) { input.value = m.text || ''; remember({ draft: input.value, chat }); } input.focus(); return; }
 		if (m.type !== 'render') { return; }
+		if (m.agentStudio.html !== studio.html) {
+			const head = document.getElementById('agentsHead');
+			const open = !!head.querySelector('details[open]');
+			const held = head.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
+			head.innerHTML = m.agentStudio.html;
+			if (open) { head.querySelector('details')?.setAttribute('open', ''); }
+			if (held) { (head.querySelector('[data-action="' + held + '"]') || head.querySelector('button') || head).focus(); }
+		}
+		studio = m.agentStudio;
+		frameAgents();
 		busy = !!m.busy;
 		guiding = m.guiding;
 		// A draft belongs to one architecture. Saving that architecture must not clear it.
-		if ((chat !== undefined && chat !== m.chat) || (saved && saved.chat !== m.chat && chat === undefined)) { input.value = ''; vscode.setState({ draft: '', chat: m.chat }); }
+		if ((chat !== undefined && chat !== m.chat) || (saved && saved.chat !== m.chat && chat === undefined)) { input.value = ''; remember({ draft: '', chat: m.chat }); }
 		chat = m.chat;
 		targetState = {scope: m.scope, modelKey:m.modelKey, session:m.sessionId};
 		canSend = m.canSend;
@@ -406,6 +492,7 @@ ${QUIZ_CSS}</style>
 		fill(model, guiding && !m.modelKey ? [{ value: '', label: 'Choose a provider' }, ...m.models] : m.models, m.modelKey, 'No model connected');
 		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow && !m.quizzing) { thread.scrollTop = thread.scrollHeight; }
 	});
+	showTab(tab);
 	vscode.postMessage({ ...targetState, type: 'ready' });
 }());
 </script>

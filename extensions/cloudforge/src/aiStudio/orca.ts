@@ -43,6 +43,41 @@ export function localOrca(args: string[]): Promise<Record<string, unknown>> {
 	});
 }
 
+type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+
+/** The same commands, answered by the server that ships with CloudForge. No separate Orca is needed. */
+export function builtInOrca(call: Call): typeof localOrca {
+	return async args => {
+		const [noun, verb, ...rest] = args;
+		const flag = (name: string) => {
+			const at = rest.indexOf('--' + name);
+			return at < 0 ? undefined : rest[at + 1];
+		};
+		const ask = async (method: string, params: Record<string, unknown>) => {
+			const result = await call(method, params);
+			if (!result || typeof result !== 'object') { invalid(); }
+			return result as Record<string, Record<string, unknown>>;
+		};
+		const owner = { run: flag('run'), callerTerminalHandle: flag('from') };
+		switch (noun + ' ' + verb) {
+			case 'worktree list': return ask('worktree.list', {});
+			case 'terminal create': return ask('terminal.create', { worktree: flag('worktree'), title: flag('title') });
+			case 'terminal close': return ask('terminal.close', { terminal: flag('terminal') });
+			case 'orchestration run-create': return { runId: (await ask('orchestration.runCreate', { objective: flag('objective'), from: flag('from') })).run?.id };
+			case 'orchestration task-create': {
+				const { task } = await ask('orchestration.taskCreate', { spec: flag('spec'), deps: flag('deps'), ...owner });
+				return { taskId: task?.id, status: task?.status };
+			}
+			case 'orchestration task-list': return ask('orchestration.taskList', { ready: rest.includes('--ready') || undefined, ...owner });
+			case 'orchestration task-update': {
+				const { task } = await ask('orchestration.taskUpdate', { id: flag('id'), status: flag('status'), ...owner });
+				return { taskId: task?.id, status: task?.status };
+			}
+			default: throw new Error('Unknown Orca command.');
+		}
+	};
+}
+
 export async function localContexts(cli = localOrca): Promise<Coordinator[]> {
 	let worktrees: unknown;
 	try {
