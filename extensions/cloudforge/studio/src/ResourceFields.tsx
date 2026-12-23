@@ -295,6 +295,12 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   };
   const ok = <T,>(payload: { status: string } | undefined | null, list: (payload: never) => readonly T[]): readonly T[] => payload?.status === 'ok' ? list(payload as never) : [];
   const problemOf = (payload: { status: string } | undefined | null, notice: (payload: never) => string | undefined) => payload && payload.status !== 'ok' ? notice(payload as never) : undefined;
+  if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings && !vmLocation) {
+   return <div key={name} className="vm-size-field-wrap">
+    {fieldNode}
+    <p className="field-help">Choose this machine’s Region to see the sizes available there.</p>
+   </div>;
+  }
   if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
    const priced = !!vmPrices && (vmPrices.status === 'ok' || vmPrices.status === 'partial');
    const columns: OfferingColumn[] = [{ key: 'name', label: 'Size' }, { key: 'family', label: 'Family', hideInSummary: true }, { key: 'cpu', label: 'vCPU', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'zones', label: 'Zones', hideInSummary: true }, ...(priced ? [{ key: 'price', label: 'Price / month', numeric: true }] : [])];
