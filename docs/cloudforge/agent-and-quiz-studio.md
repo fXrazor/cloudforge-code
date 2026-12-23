@@ -20,3 +20,99 @@ Written before the first change to the panel. A change that touches a row marked
 | Quiz questions, sources, scoring, growth areas (`learning/quiz.ts`) | Extend | They become one of the sources of Quiz Studio. |
 | The quiz card between chat messages (`quizFlow.ts`, `learning/quizView.ts`) | Replace | Too narrow for a scenario with tables. The Quiz tab takes over, and every "Quiz" button opens it. |
 | AI Studio in an editor tab and beside the canvas | Keep | The same panel, wider. |
+
+## Where things are
+
+| What | Where |
+| --- | --- |
+| Quiz tab: flow, page, question | `extensions/cloudforge/src/aiStudio/study*.ts`, `src/learning/study.ts` |
+| Checking an answer key against official pages | `src/learning/studyCheck.ts` |
+| A question as an architecture on the canvas | `src/learning/studyLab.ts` |
+| Reading documents, banks, sessions, marking, certifications | service `src/study/` (cloudforge-backend) |
+| Agents tab: server, architectures, live switch | `src/aiStudio/agents*.ts` |
+| Live edits of several agents | service `src/live/` |
+| Agent marks on the canvas | `src/canvas/protocol.ts` (`CanvasAgents`), `studio/src/AgentMarks.tsx` |
+| CloudForge Superpower | cloudforge-agent `packages/cloudforge-context/src/superpower.ts`, `packages/cloudforge-plugin/skills/` |
+| Orca's server and interface with CloudForge's colours | fXrazor/orca, `ORCA_EDITION=cloudforge` |
+
+Paths under `src/` without a repository are in `extensions/cloudforge`.
+
+## Decisions
+
+1. **Orca's own server and interface, no rewrite.** Orca (MIT) already has terminals, worktrees, task graphs and knows how to start Claude Code, Codex and other command line agents. A copy in Rust would repeat that work and then have to follow every change. CloudForge ships its server (`orcad`, Node) in `cloudforge-agents` and shows its web interface in the Agents tab.
+2. **OpenCode is CloudForge Agent.** It runs in the Agents tab under the file name Orca knows (`opencode2`), with CloudForge's plugin, rules and connected models.
+3. **Agents edit through typed operations, not files.** `cloudforge_live_edit` names one block and what changes in it. The service applies it to the file as it is at that moment, checks the whole design and writes only when the file is unchanged since it was read. Claims keep two agents off one block. Each batch is a restore point.
+4. **Live editing is a switch per architecture and per run**, asked for in a native dialog. Off means proposals, as before.
+5. **Answer keys stay in the service.** The page and the model get a key only after an answer, or after the exam is handed in. That is why the exam cannot leak through the page source or the tutor.
+6. **PDFs are read in a child process** with a memory limit, a time limit and almost no environment (`src/study/pdf.rs`, on the MIT library `pdf-extract`). There is no OCR: a scanned document is refused with an explanation.
+7. **Possible connections are drawings.** The Terraform of a practice architecture holds only what is true. Candidates are design connections that look the same before the answer.
+8. **No automatic layout presets.** Dale removed automatic layout on 21 December because it moved finished work. New resources take a free place, a saved layout is never moved, and Tidy up works on a selection.
+9. **The Superpower is data plus a small router.** Workflows and skill contracts are JSON next to the skills. Choosing uses words, not a model. One step is in context at a time.
+10. **No new database.** Banks, sessions and progress are JSON files in CloudForge's own folder, written atomically.
+
+## Trust boundaries
+
+| Threat | What stops it | What is left |
+| --- | --- | --- |
+| A PDF or question bank attacks its reader | Child process, 1.5 GB and 15 minutes at most, only `SystemRoot`, `TEMP` and `TMP` from the environment, size and page limits, only text and pictures come back through a checked format | The reader is third-party code in the user's account, not in a sandbox account |
+| Imported text or a web page gives the model instructions | It is put in a tag it cannot close (`asData`), said to be data, and the tutor has no tool that writes without a person's yes | A model can still be talked into a wrong explanation. The official page is shown beside it |
+| The exam is answered by the tutor | The tutor gets no question while an exam runs, and the service returns no key | Pasting the question into another chat works, as anywhere |
+| An agent changes more than it should | Live editing is off by default; when on: one architecture per grant, no provider settings, backends, provisioners, external programs, web requests, remote modules, other projects' state or files from outside the project | An agent that a person lets run commands in its terminal has that person's rights |
+| Agents start with full access | Orca's default is changed to "ask" at the first start. Afterwards it is the user's own setting | The user can turn it back to full access in Agent Studio |
+| Cloud sign-ins reach an agent | Variables such as `AWS_*`, `ARM_*`, `GOOGLE_*`, `TF_VAR_*` are left out of the server's environment | Sign-ins on disk (`az login`, `~/.aws`) stay readable for a command the user approves |
+| Another program connects to the server | Loopback only, addresses that sign in once, a key file readable by the same user only | Programs of the same user |
+| Model keys in transcripts | The key is read from a private file, not from the environment | None known |
+| Something keeps running | Agents end with CloudForge; grants are withdrawn at stop, at the next start after a crash, and after a day | None known |
+| A skill folder of someone else changes the steps | It can add workflows, never replace CloudForge's; a workflow gives no rights | Skills are text for the model, so only add folders you trust |
+
+Which model gets the question or the architecture is shown in the panel's model picker. A model on your own computer keeps everything local.
+
+## Build and package
+
+The Agents tab needs a folder with Orca's server and interface. In fXrazor/orca, on Windows x64 with Node 24:
+
+```sh
+pnpm install
+pnpm run build:cloudforge-agents
+```
+
+It prints the folder as `bundle`. Pass that to `build/cloudforge/package-win32-x64.ps1` as `-AgentStudioDir`, next to `-AgentEngineDir`. The script checks the target, the files and two SHA-256 values and copies it to `resources/app/cloudforge-agents`, about 320 MB before compression. For a development build, set `cloudforge.aiStudio.agentsPath` to the same folder. Without the folder the tab says that Agent Studio is not installed, and Chat and Quiz work as usual.
+
+The server asks downloads.claude.ai for the newest Claude Code version number when it starts. That is a feature of Orca. Nothing about the project is sent, and nothing is downloaded unless a person installs Orca's own copy of Claude Code.
+
+## What agents cannot do yet, and limits
+
+- Limits: 32 agents in one architecture, 60 claims per agent, 40 edits in one call, claims end after 10 minutes. Orca's coordinator runs at most 4 workers at a time. CloudForge adds no limit of its own to the number of terminals.
+- An agent cannot start a plan or a deployment. That stays with a person in Deployment Center.
+- Asking one agent to hand out work to others goes through Orca's task graph (`orchestration.*`). CloudForge's own team, planner, builder and reviewer, is the guided design in the Chat tab.
+- Building architectures for a whole question bank at once is not there. One question becomes one architecture, and only for questions about what can be connected with what (network security groups, route tables and NAT gateways with subnets). Other questions get the tutor and the official page.
+- Scanned documents and pictures of text are not read.
+
+## Measured on 23 December 2026
+
+Linux, 4 cores, the service as a release build under Wine. Windows will differ; the order of size will not.
+
+| What | Result |
+| --- | --- |
+| PDF with 100 questions, with tables | 0.4 s |
+| PDF with 1,000 questions | 2.5 s |
+| Text with 2,000 questions (1.6 MB) | 0.3 s, 99 MB of memory |
+| 500 questions from the file to the review on screen | 0.9 s |
+| Next question on screen, in a session on that bank | 15 ms |
+| One question out of a bank of 2,000 | 16 ms |
+| Text made to be slow, 8 MB | 6.6 s and 750 MB at worst |
+| A practice architecture from a question | 0.1 ms |
+| Choosing a workflow | 0.5 ms |
+| Text the model gets for one workflow step | at most 754 tokens; all skills together are 4,700 |
+| Agents tab, from the button to the interface | 3.9 s, of which 3.3 s is the server |
+| Agent Studio's server, no agent running | 424 MB of memory, 500 MB with its helpers |
+| Stopping it | 0.1 s |
+
+## Checks
+
+- Service: 547 tests pass, 9 fail that fail only under Wine (junctions, job objects, long paths), the same nine as before.
+- Extension and Studio: see the top section of HANDOFF.md.
+- CloudForge Agent: 52 tests of the context package, 6 of the plugin.
+- Seen in Chromium with the real service, the real Orca server and the real CloudForge Agent, and stand-ins for VS Code: Quiz tab, Agents tab (light and dark), agent marks on the canvas, the practice architecture.
+- `terraform validate` with azurerm 5.16.0 on four practice architectures.
+- Not done: the packaged app, Windows, a real model, Claude Code or Codex signed in, two people at once.

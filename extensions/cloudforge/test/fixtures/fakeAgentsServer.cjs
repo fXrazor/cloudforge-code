@@ -18,6 +18,7 @@ const answers = {
 	'status.get': () => ({}),
 	'repo.add': p => ({ repo: { id: 'repo:' + p.path } }),
 	'worktree.list': () => ({ worktrees: [{ id: 'tree', repoId: 'repo:' + path.join(dir, '..', 'hub') }] }),
+	'mcpServers.list': () => ({ servers: [...servers].map(([id, name]) => ({ id, name })) }),
 	'mcpServers.add': p => {
 		if ([...servers.values()].includes(p.config.name)) { throw new Error('This host already has a server named ' + p.config.name); }
 		const id = 'mcp' + next++;

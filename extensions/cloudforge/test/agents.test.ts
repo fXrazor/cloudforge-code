@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
@@ -140,6 +140,18 @@ test('agents: a second window joins the running server and does not end it', asy
 		assert.deepEqual(second.service, []);
 		await first.agents.show();
 		assert.equal(first.agents.view.message, '');
+	} finally { await second.agents.stop(); await first.agents.stop(); rmSync(first.root, { recursive: true, force: true }); }
+});
+
+test('agents: an entry that a crash left behind does not block the architecture', async () => {
+	const first = bench();
+	const second = bench({}, first.root);
+	try {
+		await first.agents.show();
+		writeFileSync(path.join(first.root, 'agents-setup', 'shared.json'), '{}');
+		await second.agents.show();
+		assert.equal(second.agents.view.message, '');
+		assert.equal(second.sent().filter(([method]) => method === 'mcpServers.add').length, 2);
 	} finally { await second.agents.stop(); await first.agents.stop(); rmSync(first.root, { recursive: true, force: true }); }
 });
 

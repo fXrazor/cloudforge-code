@@ -228,6 +228,9 @@ export class Agents {
 		if (known) { await this.takeAway(server, known); }
 		const name = mcpServerName(architecture.name, architecture.architectureId);
 		try {
+			// An entry that CloudForge no longer knows of, for example after a crash, would block the name for good.
+			const { servers } = await server.call<{ servers: { id: string; name: string }[] }>('mcpServers.list', {});
+			for (const left of servers.filter(entry => entry.name === name)) { await server.call('mcpServers.remove', { id: left.id }); }
 			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, issued.launch, repoId));
 			const shared: Shared = { name, serverId: added.server.id, grantId: issued.grantId, at: Date.now() };
 			await this.replace('shared.json', { ...await this.read<Shared>('shared.json'), [architecture.architectureId]: shared });
