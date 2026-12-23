@@ -19,6 +19,7 @@ test('sketch contents and saved label', () => {
 	assert.equal(sketchContents({ resources: 1, drawings: 2 }), '1 resource · 2 drawings');
 	assert.equal(sketchContents({ resources: 0, drawings: 0 }), 'Empty');
 	assert.equal(sketchSavedLabel(undefined), 'Not saved yet');
+	assert.equal(sketchSavedLabel(1, true), 'Not saved');
 	assert.equal(sketchSavedLabel(new Date(2026, 11, 8, 9, 5).getTime()), 'Saved on this computer 09:05');
 });
 
@@ -40,4 +41,10 @@ test('AWS and Google starters carry the chosen region', () => {
 	assert.match(google, /project = var.google_project/);
 	assert.match(google, /default {5}= "shop-prod"/);
 	assert.match(google, /default {5}= "europe-west2"/);
+});
+
+test('the status names the file a sketch is saved in', () => {
+	assert.match(sketchSavedLabel(0, false, 'C:\\Work\\Shop.cfsketch'), /^Saved to Shop\.cfsketch \d\d:\d\d$/);
+	assert.match(sketchSavedLabel(0, false, '/home/me/Shop.cfsketch'), /^Saved to Shop\.cfsketch /);
+	assert.equal(sketchSavedLabel(0, true), 'Not saved');
 });

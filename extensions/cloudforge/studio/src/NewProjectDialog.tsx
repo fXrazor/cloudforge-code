@@ -41,10 +41,12 @@ export function folderTree(location: 'documents' | 'choose', folderName: string)
  * New project on one page: name, where it lives, what it starts from and, for a blank start, which
  * cloud. It shows the folder it will create and how work is kept, so nothing about saving is a guess.
  */
-export function NewProjectDialog({ open, sketchName, initialName, busy, error, onCreate, onClose }: {
+export function NewProjectDialog({ open, sketchName, sketchDetail, initialName, busy, error, onCreate, onClose }: {
 	open: boolean;
 	/** The open sketch, offered as the starting point when it has something on it. */
 	sketchName?: string;
+	/** What of the sketch becomes Terraform. */
+	sketchDetail?: string;
 	initialName?: string;
 	busy: boolean;
 	error: string;
@@ -142,7 +144,7 @@ export function NewProjectDialog({ open, sketchName, initialName, busy, error, o
 						return <label key={item.id} className={'setup-start' + (startFrom === item.id ? ' is-selected' : '')}>
 							<input type="radio" name="project-start" checked={startFrom === item.id} onChange={() => setStartFrom(item.id)} />
 							<Icon size={16} aria-hidden="true" />
-							<span><strong>{item.id === 'sketch' && sketchName ? `This sketch: ${sketchName}` : item.label}</strong><small>{item.detail}</small></span>
+							<span><strong>{item.id === 'sketch' && sketchName ? `This sketch: ${sketchName}` : item.label}</strong><small>{item.id === 'sketch' && sketchDetail || item.detail}</small></span>
 						</label>;
 					})}
 				</div>

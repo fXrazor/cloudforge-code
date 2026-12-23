@@ -298,8 +298,11 @@ export interface CanvasComponentHost {
 
 export interface CanvasSketchHost {
 	list(): Promise<{ readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }>;
-	save(sketchId: string | undefined, architecture: Readonly<Record<string, unknown>>, options?: { readonly name?: string; readonly close?: boolean }): Promise<{ readonly ok: true; readonly sketch: CanvasSketchSummary } | { readonly ok: false; readonly message: string }>;
-	open(sketchId: string): Promise<{ readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> } | undefined>;
+	save(sketchId: string | undefined, architecture: Readonly<Record<string, unknown>>, options?: { readonly name?: string; readonly key?: number; readonly keep?: boolean; readonly close?: boolean; readonly file?: 'save' | 'as' }): Promise<{ readonly ok: true; readonly sketch: CanvasSketchSummary } | { readonly ok: false; readonly message: string }>;
+	/** `message` says why the sketch's file could not be read; the copy kept here is given instead. */
+	open(sketchId: string): Promise<{ readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>>; readonly message?: string } | undefined>;
+	/** The sketch still open on this canvas, if any. */
+	current(): ReturnType<CanvasSketchHost['open']>;
 	rename(sketchId: string, name: string): Promise<CanvasSketchSummary | undefined>;
 	delete(sketchId: string): Promise<void>;
 	restore(sketchId: string): Promise<void>;
@@ -360,7 +363,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private pendingOpenExport = false;
 	private pendingOpenTemplates = false;
 	private studioRestoreRequest: { requestId: number; workspaceId: string; architectureId: string; planToken?: string } | undefined;
-	private pendingStartIntent: CanvasStartIntent | undefined;
+	private pendingStartIntent: { readonly intent: CanvasStartIntent; readonly sketchId?: string } | undefined;
 	private readonly disposables: Disposable[] = [];
 	/** JSON documents opened from a resource argument, by file URI. */
 	private readonly jsonDocuments = new Map<string, { readonly nodeId: string; readonly attribute: string }>();
@@ -730,17 +733,18 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
-	/** Opens the start canvas on the New project setup page or a new quick sketch. */
-	startWith(intent: CanvasStartIntent): void {
+	/** Opens the start canvas on the New project setup page, a new quick sketch or a listed one. */
+	startWith(intent: CanvasStartIntent, sketchId?: string): void {
+		const start = { intent, ...(sketchId ? { sketchId } : {}) };
 		if (!this.panel) {
 			this.show(undefined, false);
 		} else {
 			this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
 		}
 		if (this.ready) {
-			this.post({ type: 'startIntent', intent });
+			this.post({ type: 'startIntent', ...start });
 		} else {
-			this.pendingStartIntent = intent;
+			this.pendingStartIntent = start;
 		}
 	}
 
@@ -823,6 +827,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
+			if (!this.tab) {
+				// The start canvas: a sketch that was not saved goes with its tab.
+				void this.host.sketches?.close();
+			}
 			if (this.panel === panel) {
 				if (this.graph) {
 					this.host.onCanvasClosed?.(this.graph);
@@ -1063,7 +1071,14 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'openTemplates' });
 				}
 				if (this.pendingStartIntent && !this.graph) {
-					this.post({ type: 'startIntent', intent: this.pendingStartIntent });
+					this.post({ type: 'startIntent', ...this.pendingStartIntent });
+				} else if (!this.graph) {
+					// Moving the tab to another window loads its page again: show the same sketch there.
+					void this.host.sketches?.current().then(open => {
+						if (open && this.panel && this.ready && !this.graph) {
+							this.post({ type: 'sketchLoaded', ...open });
+						}
+					}).catch(() => { });
 				}
 				this.pendingStartIntent = undefined;
 				return;
@@ -1927,11 +1942,18 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (!sketches || this.graph) {
 					return;
 				}
-				const result = await sketches.save(message.sketchId, message.architecture, { ...(message.name ? { name: message.name } : {}), ...(message.close ? { close: true } : {}) });
+				const result = await sketches.save(message.sketchId, message.architecture, {
+					...(message.name ? { name: message.name } : {}),
+					...(message.key !== undefined ? { key: message.key } : {}),
+					...(message.keep ? { keep: true } : {}),
+					...(message.close ? { close: true } : {}),
+					...(message.file ? { file: message.file } : {}),
+				});
 				if (this.panel && this.ready) {
-					this.post(result.ok ? { type: 'sketchSaved', sketch: result.sketch } : { type: 'sketchSaveFailed', message: result.message });
+					const key = message.key !== undefined ? { key: message.key } : {};
+					this.post(result.ok ? { type: 'sketchSaved', sketch: result.sketch, ...key } : { type: 'sketchSaveFailed', message: result.message, ...key });
 				}
-				if (result.ok && (message.sketchId === undefined || message.close)) {
+				if (result.ok && (message.sketchId === undefined || message.keep || message.close || message.file)) {
 					await this.postSketchList();
 				}
 				return;
@@ -1958,7 +1980,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'sketchOpen': {
 				const opened = this.graph ? undefined : await this.host.sketches?.open(message.sketchId);
 				if (opened && this.panel && this.ready && !this.graph) {
-					this.post({ type: 'sketchLoaded', sketch: opened.sketch, architecture: opened.architecture });
+					this.post({ type: 'sketchLoaded', ...opened });
 				} else if (!opened && this.panel && this.ready) {
 					this.post({ type: 'sketchSaveFailed', message: l10n.t('That sketch could not be opened. It may have been deleted in another window.') });
 					await this.postSketchList();
@@ -2601,7 +2623,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 		this.start.refreshCatalogueTypes();
 	}
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
-	startWith(intent: CanvasStartIntent): void { this.start.startWith(intent); }
+	startWith(intent: CanvasStartIntent, sketchId?: string): void { this.start.startWith(intent, sketchId); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string, fieldPath?: string): void { this.forGraph(graph).revealNode(graph, nodeId, fieldPath); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }

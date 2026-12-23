@@ -65,8 +65,8 @@ const PENDING_CLONE_LIFETIME_MS = 15 * 60 * 1000;
 const PENDING_NEW_PROJECT_KEY = 'cloudforge.pendingNewProject';
 /** A canvas drawn before any project existed, carried across the window reload that opens one. */
 const PENDING_CANVAS_DRAFT_KEY = 'cloudforge.pendingCanvasDraft';
-/** Drafts larger than this stay on the canvas; the user saves them into a project opened first. */
-const PENDING_CANVAS_DRAFT_MAX_CHARS = 4 * 1024 * 1024;
+/** Drafts larger than this stay on the canvas; the user saves them into a project opened first. Room for the largest layout and files the canvas sends. */
+const PENDING_CANVAS_DRAFT_MAX_CHARS = 8 * 1024 * 1024;
 const WORKSPACE_FOLDER_ADD_TIMEOUT_MS = 5000;
 
 /** Shows an architecture's graph in the Stage 1 graph view and Architecture Canvas. */
