@@ -84,6 +84,21 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 .status { color: var(--cf-warning); }
 .empty { padding: 32px 16px; text-align: center; color: var(--cf-muted); border: 1px dashed var(--cf-border); border-radius: 10px; overflow-wrap: anywhere; }
 .toolbar button { min-width: 0; }
+.deleted { margin-top: 40px; }
+.deleted[hidden] { display: none; }
+h2 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0; }
+.deleted .meta { margin: 2px 0 12px; }
+.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--cf-border); border-radius: 10px; overflow: hidden; background: var(--cf-card); }
+.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 10px 14px; }
+.rows > li + li { border-top: 1px solid var(--cf-border); }
+.rows .info { flex: 1 1 220px; min-width: 0; }
+.rows .title { padding-right: 0; }
+.rows .info .meta { margin: 0; }
+.row-actions { display: flex; gap: 8px; }
+.quiet { height: 28px; padding: 0 10px; color: var(--vscode-foreground); background: transparent; border: 1px solid var(--cf-border); }
+.quiet:hover { border-color: var(--cf-violet); }
+.quiet.danger:hover { color: var(--vscode-errorForeground, #C0392B); border-color: var(--vscode-errorForeground, #C0392B); }
+.end { margin-top: 40px; display: flex; justify-content: flex-end; }
 @media (max-width: 760px) { body { padding: 16px 12px 24px; } h1 { font-size: 18px; line-height: 26px; } }
 @media (hover: none) { .card-delete { opacity: 1; } }
 </style>
@@ -107,6 +122,12 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 	<p class="meta" id="count" aria-live="polite"></p>
 	<ul class="grid" id="grid" aria-label="Architectures"></ul>
 	<div class="empty" id="empty" hidden></div>
+	<section class="deleted" id="deleted" aria-labelledby="deleted-title" hidden>
+		<h2 id="deleted-title" tabindex="-1">Deleted architectures</h2>
+		<p class="meta">Kept with their files, state, canvas and history until you delete them permanently. To go back to an earlier version of an architecture that is still here, use the Restore Center.</p>
+		<ul class="rows" id="deleted-rows"></ul>
+	</section>
+	<div class="end"><button class="quiet danger" id="delete-project" type="button">Delete Project…</button></div>
 </main>
 <script nonce="${nonce}">
 (() => {
@@ -208,6 +229,29 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 		empty.textContent = total === 0 ? 'This project has no architectures yet. Choose Add Architecture to start blank, from a template, a repo or a project bundle.' : 'No architectures match your search.';
 	}
 
+	function renderDeleted() {
+		const items = state.deleted || [];
+		document.getElementById('deleted').hidden = items.length === 0;
+		document.getElementById('deleted-rows').replaceChildren(...items.map(item => {
+			const row = el('li');
+			const info = el('span', 'info');
+			info.appendChild(el('span', 'title', item.displayName));
+			info.appendChild(el('span', 'meta', 'Deleted ' + (item.when || '') + ' · ' + item.fileCount + (item.fileCount === 1 ? ' file' : ' files')));
+			if (item.deployedResources) { info.appendChild(el('span', 'status', ' · ' + item.deployedResources + (item.deployedResources === 1 ? ' resource' : ' resources') + ' still deployed')); }
+			row.appendChild(info);
+			const actions = el('span', 'row-actions');
+			row.appendChild(actions);
+			for (const [label, type, className] of [['Restore', 'restoreDeleted', 'quiet'], ['Delete Permanently', 'discardDeleted', 'quiet danger']]) {
+				const button = el('button', className, label);
+				button.type = 'button';
+				button.setAttribute('aria-label', label + ': ' + item.displayName);
+				button.addEventListener('click', () => vscode.postMessage({ type, deletedId: item.deletedId }));
+				actions.appendChild(button);
+			}
+			return row;
+		}));
+	}
+
 	window.addEventListener('message', event => {
 		const message = event.data;
 		if (message && message.type === 'state') {
@@ -215,12 +259,19 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 			document.getElementById('title').textContent = message.projectName || 'Architectures';
 			document.getElementById('crumbs').textContent = message.projectName ? 'Projects / ' + message.projectName : 'Projects';
 			render();
+			renderDeleted();
+			if (message.revealDeleted && (message.deleted || []).length) {
+				const heading = document.getElementById('deleted-title');
+				heading.scrollIntoView({ block: 'start' });
+				heading.focus();
+			}
 		}
 	});
 	search.addEventListener('input', () => { remember(); render(); });
 	sort.addEventListener('change', () => { remember(); render(); });
 	document.getElementById('new').addEventListener('click', () => vscode.postMessage({ type: 'newArchitecture' }));
 	document.getElementById('templates').addEventListener('click', () => vscode.postMessage({ type: 'openTemplates' }));
+	document.getElementById('delete-project').addEventListener('click', () => vscode.postMessage({ type: 'deleteProject' }));
 	document.getElementById('refresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
 	vscode.postMessage({ type: 'ready' });
 })();

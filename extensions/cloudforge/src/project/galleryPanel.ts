@@ -10,7 +10,8 @@ import { buildGalleryCards, providerLabel, relativeTime } from './gallery';
 import { buildGalleryHtml } from './galleryHtml';
 
 type GalleryMessage =
-	| { readonly type: 'ready' | 'newArchitecture' | 'openTemplates' | 'refresh' }
+	| { readonly type: 'ready' | 'newArchitecture' | 'openTemplates' | 'refresh' | 'deleteProject' }
+	| { readonly type: 'restoreDeleted' | 'discardDeleted'; readonly deletedId: string }
 	| { readonly type: 'open'; readonly architectureId: string }
 	| { readonly type: 'delete'; readonly architectureId: string };
 
@@ -18,14 +19,16 @@ function parseMessage(value: unknown): GalleryMessage | undefined {
 	if (typeof value !== 'object' || value === null) {
 		return undefined;
 	}
-	const message = value as { type?: unknown; architectureId?: unknown };
+	const message = value as { type?: unknown; architectureId?: unknown; deletedId?: unknown };
 	switch (message.type) {
-		case 'ready': case 'newArchitecture': case 'openTemplates': case 'refresh':
+		case 'ready': case 'newArchitecture': case 'openTemplates': case 'refresh': case 'deleteProject':
 			return { type: message.type };
 		case 'open':
 			return typeof message.architectureId === 'string' ? { type: 'open', architectureId: message.architectureId } : undefined;
 		case 'delete':
 			return typeof message.architectureId === 'string' ? { type: 'delete', architectureId: message.architectureId } : undefined;
+		case 'restoreDeleted': case 'discardDeleted':
+			return typeof message.deletedId === 'string' ? { type: message.type, deletedId: message.deletedId } : undefined;
 		default:
 			return undefined;
 	}
@@ -37,6 +40,7 @@ function parseMessage(value: unknown): GalleryMessage | undefined {
  */
 export class ProjectGalleryPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
+	private revealDeleted = false;
 	private readonly subscriptions: Disposable[] = [];
 
 	constructor(private readonly controller: ProjectController, private readonly extensionUri: Uri) {
@@ -47,7 +51,9 @@ export class ProjectGalleryPanel implements Disposable {
 		}));
 	}
 
-	show(): void {
+	/** Opens the dashboard. `deleted` goes straight to the deleted architectures. */
+	show(deleted = false): void {
+		this.revealDeleted = deleted;
 		if (!this.controller.current) {
 			void window.showInformationMessage(l10n.t('Open a CloudForge project to browse its architectures.'));
 			return;
@@ -93,6 +99,15 @@ export class ProjectGalleryPanel implements Disposable {
 					await this.controller.deleteArchitecture(message.architectureId);
 				}
 				break;
+			case 'restoreDeleted':
+				await this.controller.restoreDeletedArchitecture(message.deletedId);
+				break;
+			case 'discardDeleted':
+				await this.controller.discardDeletedArchitecture(message.deletedId);
+				break;
+			case 'deleteProject':
+				await this.controller.deleteProject();
+				break;
 			case 'newArchitecture':
 				await this.controller.addArchitecture();
 				break;
@@ -125,7 +140,10 @@ export class ProjectGalleryPanel implements Disposable {
 			projectName: project.displayName,
 			activeId: this.controller.activeArchitectureId,
 			cards,
+			deleted: this.controller.deletedArchitectures.map(item => ({ ...item, when: relativeTime(new Date(item.deletedMs).toISOString(), now) })),
+			revealDeleted: this.revealDeleted,
 		});
+		this.revealDeleted = false;
 	}
 
 	dispose(): void {

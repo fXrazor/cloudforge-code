@@ -2585,6 +2585,33 @@ export class CloudForgeCanvasTabs implements Disposable {
 		return entry !== undefined;
 	}
 
+	/** Closes the tab of an architecture that left the project. Its last layout is saved first. */
+	async closeFor(scope: ArchitectureScope): Promise<void> {
+		const entry = this.tabs.get(this.key(scope));
+		if (entry) {
+			this.tabs.delete(this.key(scope));
+			entry.panel.dispose();
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+	}
+
+	/**
+	 * Moves a saved layout from the first key that has one, and clears those keys. A deleted
+	 * architecture's layout waits under its deleted id, so a new architecture with the same name
+	 * starts empty and a restored one looks as it did. No `to` forgets the layout.
+	 */
+	async moveViewState(from: readonly string[], to?: string): Promise<void> {
+		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
+		const kept = from.map(key => current[key]).find(value => value !== undefined);
+		for (const key of from) {
+			delete current[key];
+		}
+		if (to && kept !== undefined) {
+			current[to] = kept;
+		}
+		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
+	}
+
 	hasSaveInFlight(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.hasSaveInFlight === true;
 	}

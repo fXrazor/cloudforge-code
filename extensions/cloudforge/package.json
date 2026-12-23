@@ -617,6 +617,28 @@
 				"icon": "$(edit)"
 			},
 			{
+				"command": "cloudforge.restoreDeletedArchitecture",
+				"title": "%command.restoreDeletedArchitecture%",
+				"category": "CloudForge",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "cloudforge.discardDeletedArchitecture",
+				"title": "%command.discardDeletedArchitecture%",
+				"category": "CloudForge",
+				"icon": "$(trash)"
+			},
+			{
+				"command": "cloudforge.showDeletedArchitectures",
+				"title": "%command.showDeletedArchitectures%",
+				"category": "CloudForge"
+			},
+			{
+				"command": "cloudforge.deleteProject",
+				"title": "%command.deleteProject%",
+				"category": "CloudForge"
+			},
+			{
 				"command": "cloudforge.deleteArchitecture",
 				"title": "%command.deleteArchitecture%",
 				"category": "%displayName%",
@@ -1478,6 +1500,22 @@
 		"menus": {
 			"commandPalette": [
 				{
+					"command": "cloudforge.restoreDeletedArchitecture",
+					"when": "cloudforge.projectOpen"
+				},
+				{
+					"command": "cloudforge.discardDeletedArchitecture",
+					"when": "cloudforge.projectOpen"
+				},
+				{
+					"command": "cloudforge.showDeletedArchitectures",
+					"when": "cloudforge.projectOpen"
+				},
+				{
+					"command": "cloudforge.deleteProject",
+					"when": "cloudforge.projectOpen"
+				},
+				{
 					"command": "cloudforge.restoreCenter.openChanges",
 					"when": "false"
 				},
@@ -1670,6 +1708,11 @@
 				}
 			],
 			"view/title": [
+				{
+					"command": "cloudforge.deleteProject",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "project@9"
+				},
 				{
 					"command": "cloudforge.aiStudio.newChat",
 					"when": "view == cloudforge.aiStudio",
@@ -2018,6 +2061,16 @@
 			],
 			"view/item/context": [
 				{
+					"command": "cloudforge.restoreDeletedArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.deletedArchitecture",
+					"group": "inline@1"
+				},
+				{
+					"command": "cloudforge.discardDeletedArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.deletedArchitecture",
+					"group": "inline@2"
+				},
+				{
 					"command": "cloudforge.openArchitectureCanvas",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
 					"group": "inline@1"
@@ -2357,11 +2410,16 @@
 		},
 		"configurationDefaults": {
 			"chat.disableAIFeatures": true,
+			"files.exclude": {
+				"**/.cloudforge-deleted": true
+			},
 			"files.watcherExclude": {
+				"**/.cloudforge-deleted/**": true,
 				"**/.terraform/**": true,
 				"**/.terragrunt-cache/**": true
 			},
 			"search.exclude": {
+				"**/.cloudforge-deleted": true,
 				"**/.terraform": true,
 				"**/.terragrunt-cache": true
 			}

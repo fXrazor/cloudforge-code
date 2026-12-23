@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Safe, recoverable deletion, 23 December 2026
+
+Claude, branch `claude/project-thread-c6nssm` here and in cloudforge-backend. Merge the backend first. Not merged, not installed.
+
+- Cause of the old problem: deleting a folder reports only the folder, so the watcher on `**/architectures/*/cloudforge.architecture.json` never fired. `src/project/index.ts` now watches the folders too. CloudForge's own Delete was refused because `deleteArchitecture` was missing from the desktop allow-lists. The unmerged branch `claude/project-thread-u99pc1` adds the same lines; keep one copy when merging.
+- Dale's decisions: something still deployed needs its name typed; deleted architectures are kept until Dale removes them, with no expiry.
+- One place for deleted things: `<project>/.cloudforge-deleted`, listed on the project dashboard and in the CloudForge panel. The Restore Center only links to it; it stays the place for earlier versions of an architecture that still exists.
+- The Explorer hands folders under `architectures` to `_cloudforge.deleteArchitectureFolder` (`fileActions.ts`) before its own dialog. The folder is moved, never copied, because state ownership follows the directory identity.
+- Wording and result parsing: `src/project/deletion.ts`. Flow: `controller.ts`. Tabs, canvas layout and baselines: the host methods in `extension.ts`.
+- Checks: extension type check and tests, type check of the three changed core files (Electron types missing), the new request validators run directly. Not run: the app itself, the core test runner. Checklist: project files safe-delete/TEST-CHECKLIST.md.
+
 ## Everything merged, 23 December 2026
 
 Dale asked to merge only: no installer was built or installed. Merged: CloudForge-Backend PR 46 (`13e5ef2`), cloudforge-agent PR 11 into `dev` (`91752f7`, its CI jobs never got a runner), cloudforge-code PR 109 (`1cc95a0`), then PR 106 together with the template add, variable and dev-update fixes from `claude/project-thread-dun4ng`. Sections below that say "not merged" are older than this one. The installed app needs a new installer to get the desktop core changes. Not run: core type check, core unit tests, a full app build.

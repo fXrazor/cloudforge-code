@@ -38,6 +38,11 @@ function extractArchitectureId(arg: unknown): string | undefined {
 	return typeof nested === 'string' ? nested : undefined;
 }
 
+function extractDeletedId(arg: unknown): string | undefined {
+	const id = typeof arg === 'string' ? arg : (arg as { deleted?: { deletedId?: unknown } } | undefined)?.deleted?.deletedId;
+	return typeof id === 'string' ? id : undefined;
+}
+
 /** Registers the Stage 2 project commands, the Projects view, and window/filesystem listeners. */
 export function activateProjects(context: ExtensionContext, graph: GraphHost): ProjectController {
 	const controller = new ProjectController(context, graph);
@@ -69,6 +74,12 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 			const id = extractArchitectureId(arg);
 			return id ? controller.deleteArchitecture(id) : undefined;
 		}),
+		// Called by the Explorer before it deletes a folder; answers whether CloudForge took care of it.
+		commands.registerCommand('_cloudforge.deleteArchitectureFolder', (uri?: unknown) => uri instanceof Uri ? controller.deleteArchitectureFolder(uri) : false),
+		commands.registerCommand('cloudforge.restoreDeletedArchitecture', (arg?: unknown) => controller.restoreDeletedArchitecture(extractDeletedId(arg))),
+		commands.registerCommand('cloudforge.discardDeletedArchitecture', (arg?: unknown) => controller.discardDeletedArchitecture(extractDeletedId(arg))),
+		commands.registerCommand('cloudforge.showDeletedArchitectures', () => gallery.show(true)),
+		commands.registerCommand('cloudforge.deleteProject', () => controller.deleteProject()),
 		commands.registerCommand('cloudforge.openArchitecture', (arg?: unknown) => {
 			const id = extractArchitectureId(arg);
 			return id ? controller.openArchitecture(id) : undefined;
@@ -136,7 +147,14 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 	};
 	const projectMarkerWatcher = workspace.createFileSystemWatcher('**/cloudforge.project.json');
 	const archMarkerWatcher = workspace.createFileSystemWatcher('**/architectures/*/cloudforge.architecture.json');
+	// Deleting a folder reports only the folder, never the marker inside it, so watch the folders too.
+	const archFolderWatcher = workspace.createFileSystemWatcher('**/architectures/*', true, true, false);
+	const archParentWatcher = workspace.createFileSystemWatcher('**/architectures', true, true, false);
 	context.subscriptions.push(
+		archFolderWatcher,
+		archFolderWatcher.onDidDelete(scheduleReconnect),
+		archParentWatcher,
+		archParentWatcher.onDidDelete(scheduleReconnect),
 		workspace.onDidChangeWorkspaceFolders(scheduleReconnect),
 		projectMarkerWatcher,
 		projectMarkerWatcher.onDidCreate(scheduleReconnect),

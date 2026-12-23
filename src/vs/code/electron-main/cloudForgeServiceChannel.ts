@@ -62,7 +62,8 @@ const coordinatorShutdownRpcTimeoutMs = 3000;
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures', 'installGit',
+	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
+	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
@@ -148,6 +149,7 @@ const serviceErrorMessages: Readonly<Record<string, string>> = {
 	RESTORE_BLOCKED: 'This restore has conflicts that must be resolved first.',
 	RESTORE_ROLLED_BACK: 'The restore could not finish, so every file it changed was put back.',
 	HISTORY_BUSY: 'Another CloudForge window is updating this history. Try again in a moment.',
+	STILL_DEPLOYED: 'Resources are still deployed. Destroy them before deleting their files for good.',
 	IDEMPOTENCY_CONFLICT: 'This deployment request key was already used with different inputs.',
 	PLAN_MISMATCH: 'The deployment plan changed and must be reviewed again before approving.',
 	DEPLOYMENT_UNSAFE: 'CloudForge blocked this deployment because its targets or state could not be verified safely.',
@@ -232,6 +234,11 @@ function validateSaveLocalTemplate(value: Record<string, unknown>): Record<strin
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
 	return Object.keys(value).every(key => keys.includes(key));
+}
+
+/** A folder name under `.cloudforge-deleted`, as the service hands it out. */
+function isDeletedId(value: unknown): value is string {
+	return typeof value === 'string' && /^deleted-[0-9a-f]{16}$/.test(value);
 }
 
 /** A Terraform provider alias (`west` in `azurerm.west`), as the service accepts it. */
@@ -707,6 +714,29 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		}
 		case 'summarizeArchitectures': {
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'deleteArchitecture': {
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId)
+				? { workspaceId: value.workspaceId, architectureId: value.architectureId } : undefined;
+		}
+		case 'previewArchitectureDelete': {
+			return validateCloudForgeServiceParams('deleteArchitecture', value);
+		}
+		case 'listDeletedArchitectures':
+		case 'previewProjectDelete': {
+			return validateCloudForgeServiceParams('summarizeArchitectures', value);
+		}
+		case 'restoreDeletedArchitecture': {
+			return hasOnlyKeys(value, ['workspaceId', 'deletedId', 'name']) && isOpaqueId(value.workspaceId) && isDeletedId(value.deletedId) && (value.name === undefined || isPathComponent(value.name))
+				? { workspaceId: value.workspaceId, deletedId: value.deletedId, ...(value.name !== undefined ? { name: value.name } : {}) } : undefined;
+		}
+		case 'discardDeletedArchitecture': {
+			return hasOnlyKeys(value, ['workspaceId', 'deletedId', 'force']) && isOpaqueId(value.workspaceId) && isDeletedId(value.deletedId) && (value.force === undefined || typeof value.force === 'boolean')
+				? { workspaceId: value.workspaceId, deletedId: value.deletedId, ...(value.force !== undefined ? { force: value.force } : {}) } : undefined;
+		}
+		case 'purgeProjectData': {
+			return hasOnlyKeys(value, ['workspaceId', 'force']) && isOpaqueId(value.workspaceId) && (value.force === undefined || typeof value.force === 'boolean')
+				? { workspaceId: value.workspaceId, ...(value.force !== undefined ? { force: value.force } : {}) } : undefined;
 		}
 		case 'renameArchitecture': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'name']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) || !isPathComponent(value.name)) {
@@ -3646,7 +3676,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		if (
 			method === 'openProject' || method === 'grantProject' || (method === 'adoptProject' && params?.pickFolder !== true) ||
 			method === 'importRepository' || method === 'importArchitectureFiles' ||
-			method === 'removeRepository' || method === 'createArchitecture' || method === 'renameArchitecture'
+			method === 'removeRepository' || method === 'createArchitecture' || method === 'renameArchitecture' || method === 'deleteArchitecture' ||
+			method === 'restoreDeletedArchitecture'
 		) {
 			if (isRecord(value) && value.kind === 'project') {
 				if (isOpaqueId(value.workspaceId)) {
