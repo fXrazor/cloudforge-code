@@ -140,6 +140,8 @@ export interface Architecture {
 	dependencyStyles?: Record<string, DependencyStyle>;
 	/** Named views that show part of this design. Never Terraform. */
 	views?: readonly SavedView[];
+	/** Quick sketches only: Terraform pasted into the sketch, as written. Its resources are drawn, and become real with the project. */
+	terraform?: readonly string[];
 }
 
 export type DependencyStyle = Partial<Pick<DesignConnection, 'routing' | 'pattern' | 'width' | 'stroke'>>;
@@ -206,6 +208,8 @@ export interface BoardItem {
 	doc?: ElementDoc;
 	/** Shapes and frames: a cloud-neutral block, which can become a real resource. */
 	block?: BlockId;
+	/** Quick sketches only: the address of the pasted Terraform block that this drawing stands for. */
+	terraform?: string;
 	/** Shapes only: a documentation card, which shows its page. */
 	card?: true;
 	/** Frames only: split into titled lanes. */

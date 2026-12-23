@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Everything merged, 23 December 2026
+
+Dale asked to merge only: no installer was built or installed. Merged: CloudForge-Backend PR 46 (`13e5ef2`), cloudforge-agent PR 11 into `dev` (`91752f7`, its CI jobs never got a runner), cloudforge-code PR 109 (`1cc95a0`), then PR 106 together with the template add, variable and dev-update fixes from `claude/project-thread-dun4ng`. Sections below that say "not merged" are older than this one. The installed app needs a new installer to get the desktop core changes. Not run: core type check, core unit tests, a full app build.
+
 ## Template Library 2.0, documentation lookup and learning AI, 23 December 2026
 
 Claude, branch `claude/project-thread-7u02f9` here, in cloudforge-backend and in cloudforge-agent. Not merged, not installed. Merge the backend first, then the agent, then this. It contains the unmerged commits of `claude/project-thread-dun4ng` (variables, and the fix that makes adding a template work).
@@ -13,6 +17,28 @@ Claude, branch `claude/project-thread-7u02f9` here, in cloudforge-backend and in
 ## Variable form, 22 December 2026
 
 Claude, branch `claude/project-thread-dun4ng`. Merged as PR 108 and installed. A new required variable stays open after Create so its value or secret can be set; an empty name now says so. Studio type check and 794 tests; not seen in the app.
+
+## Sketch files and sketch to project, 22 December 2026
+
+Claude, branch `claude/project-thread-2pibk6`, same pull request as the section below. Desktop extension, Studio and one Windows installer entry, no backend change. Not merged, not installed.
+
+- A sketch is saved as a `.cfsketch` file anywhere: readable JSON, `format: cloudforge.sketch`, `version: 1` (src/sketches/sketchFile.ts). Save sketch and Ctrl+S open the Windows save dialog; from then on the file is written with every change. If something else changed or moved the file, it is not overwritten and the sketch bar says so.
+- The sketch store keeps its own copy with `file` and `fileHash`. On opening, the file wins; the copy is used when the file is gone.
+- Opening: Open sketch file on the start screen, `cloudforge.openSketch`, a custom editor for `*.cfsketch` that hands over to the canvas, and a file association in build/win32/code.iss. src/sketches/sketchHost.ts holds the dialogs and messages.
+- Secret values are never written to a sketch file (`portableSketch`). The person enters them again in the project.
+- Terraform pasted into a sketch, on the canvas or in the prompt bar, is drawn and its code kept in `Architecture.terraform`. Each drawn element names its block in `BoardItem.terraform`; deleting the element drops the block.
+- studio/src/sketchProject.ts builds what a project starts with: resources, pasted Terraform, versions.tf, providers.tf, variables.tf, and the whole board in the template layout (`board`, `boardIds`, `loose`). Before this, variables, providers, pen drawings, views and pasted Terraform were lost.
+- Checks: both type checks, Studio and extension tests, and save, change, reopen, clash and Make it a project in Chromium with the real sketch code and stand-ins for VS Code and the Rust service. Not run: the packaged app, Windows, the installer entry, `terraform validate` on the result.
+
+## New sketches always start blank, 22 December 2026
+
+Claude, branch `claude/project-thread-2pibk6`. Desktop extension and Studio, no backend change. Not merged, not installed.
+
+- The start canvas no longer reopens the last sketch (`cloudforge.openSketchId` and `resumeSketchId` are gone). That reload used to land on top of a new sketch.
+- A new sketch is a draft (`draft: true` in its file) until Save sketch or Ctrl+S. Closing the tab, Back, or starting another sketch moves a draft to Deleted for 30 days. Drafts left by a crash go there at the next start. Sketches from earlier versions count as saved.
+- src/sketches/openSketch.ts owns the one open sketch and runs its saves and closes in order. `key` in sketchSave/sketchSaved stops an answer for an old sketch being taken for the new one.
+- Moving the tab to another window reloads its page; the host sends the open sketch back.
+- Checks: both type checks, Studio and extension tests, and the start canvas in Chromium with the real sketch store and a stand-in for the extension host. Not run in the packaged app or on Windows.
 
 ## Model refusals, compact container names and editor toolbar, 22 December 2026
 

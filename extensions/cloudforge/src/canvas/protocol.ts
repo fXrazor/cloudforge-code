@@ -1234,11 +1234,12 @@ export type ExtensionToWebviewMessage =
 	| { readonly type: 'sketchList'; readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }
 	/** The project's reusable components, sent when asked for and after every change. */
 	| CanvasComponentList & { readonly type: 'componentList'; readonly saved?: string; readonly message?: string }
-	| { readonly type: 'sketchSaved'; readonly sketch: CanvasSketchSummary }
-	| { readonly type: 'sketchSaveFailed'; readonly message: string }
-	| { readonly type: 'sketchLoaded'; readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> }
-	/** A command asked the start canvas to open the setup page or a new sketch. */
-	| { readonly type: 'startIntent'; readonly intent: CanvasStartIntent }
+	/** `key` names the sketch the canvas saved, so an answer for one already left is not taken for the open one. */
+	| { readonly type: 'sketchSaved'; readonly sketch: CanvasSketchSummary; readonly key?: number }
+	| { readonly type: 'sketchSaveFailed'; readonly message: string; readonly key?: number }
+	| { readonly type: 'sketchLoaded'; readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>>; readonly message?: string }
+	/** A command asked the start canvas to open the setup page, a new sketch or a listed one. */
+	| { readonly type: 'startIntent'; readonly intent: CanvasStartIntent; readonly sketchId?: string }
 	| { readonly type: 'projectSetupResult'; readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }
 	| {
 		readonly type: 'runValidation';
@@ -1605,8 +1606,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
-	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. */
-	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly close?: boolean; readonly architecture: Readonly<Record<string, unknown>> }
+	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. `file` saves to its file, or asks for one. */
+	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly key?: number; readonly keep?: boolean; readonly close?: boolean; readonly file?: 'save' | 'as'; readonly architecture: Readonly<Record<string, unknown>> }
 	/** Reusable components: named by the id the host gave them, as sketches are. */
 	| { readonly type: 'requestComponents' }
 	| { readonly type: 'componentSave'; readonly name: string; readonly architecture: Readonly<Record<string, unknown>> }
@@ -1617,7 +1618,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
 	| { readonly type: 'sketchDelete'; readonly sketchId: string }
 	| { readonly type: 'sketchRestore'; readonly sketchId: string }
-	/** The sketch was put away (back to the start screen): do not reopen it next time. */
+	/** The sketch was put away: back to the start screen, or another one was started. */
 	| { readonly type: 'sketchClose' }
 	| { readonly type: 'createProjectFromSetup'; readonly setup: CanvasProjectSetup }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
@@ -1637,8 +1638,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
 
 /** Start-screen buttons; each maps to one fixed CloudForge or workbench command in the host. */
-export type CanvasStartAction = 'createProject' | 'openProject' | 'createArchitecture' | 'switchArchitecture' | 'openArchitecture';
-const START_ACTIONS: ReadonlySet<string> = new Set<CanvasStartAction>(['createProject', 'openProject', 'createArchitecture', 'switchArchitecture', 'openArchitecture']);
+export type CanvasStartAction = 'createProject' | 'openProject' | 'createArchitecture' | 'switchArchitecture' | 'openArchitecture' | 'openSketch';
+const START_ACTIONS: ReadonlySet<string> = new Set<CanvasStartAction>(['createProject', 'openProject', 'createArchitecture', 'switchArchitecture', 'openArchitecture', 'openSketch']);
 
 export interface CanvasDeployTargetBlocker {
 	readonly code: string;
@@ -1700,11 +1701,9 @@ export interface CanvasStartContext {
 	readonly projectName?: string;
 	readonly architectures: readonly { readonly architectureId: string; readonly name: string }[];
 	readonly moreArchitectures: number;
-	/** The sketch that was open when the canvas last closed; the start canvas reopens it. */
-	readonly resumeSketchId?: string;
 }
 
-export type CanvasStartIntent = 'newProject' | 'newSketch';
+export type CanvasStartIntent = 'newProject' | 'newSketch' | 'openSketch';
 
 export interface CanvasSketchSummary {
 	readonly id: string;
@@ -1715,6 +1714,10 @@ export interface CanvasSketchSummary {
 	readonly drawings: number;
 	readonly movedTo?: string;
 	readonly deletedAt?: number;
+	/** Not saved by the person: removed when it is closed. */
+	readonly draft?: true;
+	/** Where its `.cfsketch` file is. */
+	readonly file?: string;
 }
 
 /** The New project setup page. Files are what the canvas generated (a sketch, or cloud starter files). */
@@ -2736,11 +2739,17 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if ((value.name !== undefined && (typeof value.name !== 'string' || value.name.length > 200)) || (value.close !== undefined && value.close !== true)) {
 				return undefined;
 			}
+			if ((value.keep !== undefined && value.keep !== true) || (value.file !== undefined && value.file !== 'save' && value.file !== 'as') || (value.key !== undefined && !(Number.isSafeInteger(value.key) && Number(value.key) > 0))) {
+				return undefined;
+			}
 			return {
 				type: 'sketchSave',
 				architecture,
 				...(typeof value.sketchId === 'string' ? { sketchId: value.sketchId } : {}),
 				...(typeof value.name === 'string' && value.name.trim() ? { name: value.name } : {}),
+				...(typeof value.key === 'number' ? { key: value.key } : {}),
+				...(value.keep === true ? { keep: true } : {}),
+				...(value.file === 'save' || value.file === 'as' ? { file: value.file } : {}),
 				...(value.close === true ? { close: true } : {}),
 			};
 		}
