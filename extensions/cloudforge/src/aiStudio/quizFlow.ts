@@ -8,7 +8,7 @@
 // Terraform text. No `vscode` import, so it is unit-tested with `node --test`.
 
 import { EXAM_NAMES } from '../learning/templateLearning.ts';
-import { answerQuiz, explainPrompt, finishQuiz, hintQuiz, nextQuiz, parseModelQuiz, parseQuizSession, parseQuizSource, pickQuestions, QUIZ_SIZES, quizPrompt, scoreQuiz, startQuiz, weakTopics, type Quiz, type QuizQuestion, type QuizRecord, type QuizRequest, type QuizSession, type QuizSource, type Random } from '../learning/quiz.ts';
+import { answerQuiz, explainPrompt, finishQuiz, hintQuiz, nextQuiz, parseAgentQuiz, parseModelQuiz, parseQuizSession, parseQuizSource, pickQuestions, QUIZ_SIZES, quizPrompt, scoreQuiz, startQuiz, weakTopics, type Quiz, type QuizQuestion, type QuizRecord, type QuizRequest, type QuizSession, type QuizSource, type Random } from '../learning/quiz.ts';
 import { renderQuiz, renderQuizSetup } from '../learning/quizView.ts';
 
 export interface QuizLab { readonly id: string; readonly name: string }
@@ -91,8 +91,16 @@ export class QuizFlow {
 		this.host.changed();
 	}
 
-	/** A quiz made elsewhere, such as by the Teach agent. */
-	show(quiz: Quiz): void {
+	/** A quiz the Teach agent wrote. It stands above the chat it was asked for in. */
+	fromAgent(value: unknown): void {
+		const quiz = parseAgentQuiz(value, this.random);
+		if (quiz) {
+			this.explained = true;
+			this.show(quiz);
+		}
+	}
+
+	private show(quiz: Quiz): void {
 		this.asking?.abort();
 		this.asking = undefined;
 		this.setup = undefined;

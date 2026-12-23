@@ -11,7 +11,7 @@
  * they never change Terraform and never enter the canvas undo history.
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import type { CanvasAnswer, CanvasAsk, CanvasComment, CanvasComments, CanvasCommentSeverity } from '../canvas/protocol.ts';
 
@@ -40,10 +40,24 @@ const SEVERITIES: readonly CanvasCommentSeverity[] = ['info', 'suggestion', 'war
 const MAX_TEXT = 2000;
 const MAX_EDITS = 60;
 const MAX_EDITS_TEXT = 80_000;
+const MAX_QUIZ_BYTES = 200_000;
 export const COMMENT_ID = /^c[a-z0-9]{1,40}$/;
 
 export function commentsFileFor(dataRoot: string, architectureId: string): string {
 	return path.join(dataRoot, 'comments', `${architectureId.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+}
+
+/** The quiz an agent left for an architecture, taken away as it is read so that it opens once. */
+export function takeQuiz(commentsFile: string): unknown {
+	const file = commentsFile.replace(/\.json$/, '.quiz.json');
+	try {
+		if (!existsSync(file)) { return undefined; }
+		const text = statSync(file).size <= MAX_QUIZ_BYTES ? readFileSync(file, 'utf8') : '';
+		rmSync(file, { force: true });
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
 }
 
 function valid(value: unknown): value is StoredComment {

@@ -7,7 +7,7 @@
 // saved, the engine dies, the model changes or the user says no.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,7 +93,8 @@ async function open(workspaceState = memento()) {
 	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] };
 	const changed = new Emitter();
 	const contexts: string[] = [];
-	const studio = activateAiStudio({ globalStorageUri: { fsPath: join(root, 'data' + Math.random()) }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
+	const storage = join(root, 'data' + Math.random());
+	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
 		setGuidedPreview() { }, getGraph: () => graph as never, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
@@ -121,7 +122,7 @@ async function open(workspaceState = memento()) {
 	const text = () => [...parts.values()].join('\n');
 	await until('the engine is ready', () => last.canSend === true);
 	return {
-		studio, text, say, until, given, contexts, workspaceState,
+		studio, storage, text, say, until, given, contexts, workspaceState,
 		get last() { return last; },
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
 		save(revision: string) { graph = { ...graph, sourceRevision: revision }; changed.fire(); },
@@ -215,4 +216,18 @@ test('a lab brings its quiz, a message during it asks for a hint, and the last c
 	again.say({ type: 'action', action: 'quizClose' });
 	await again.until('the last chat is offered', () => again.text().includes('Continue: help me'));
 	again.studio.dispose();
+});
+
+test('a quiz the Teach agent writes opens once, above the chat', async () => {
+	const s = await open();
+	await s.chat('quiz me');
+	const file = join(s.storage, 'agent', 'comments', 'arch.quiz.json');
+	const question = { question: 'Why a subnet?', options: ['Private range', 'Public range'], answer: 0, why: 'It is private.' };
+	writeFileSync(file + '.tmp', JSON.stringify({ version: 1, title: 'Subnets', author: 'Teach', questions: [question, { ...question, answer: 7 }] }));
+	renameSync(file + '.tmp', file);
+	await s.until('the quiz opens', () => s.text().includes('Question 1 of 1'));
+	assert.match(s.text(), /Written by Teach from your architecture; it can be wrong/);
+	assert.match(s.text(), /Answer to quiz me/);
+	assert.equal(existsSync(file), false);
+	s.studio.dispose();
 });

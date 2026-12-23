@@ -246,6 +246,18 @@ export function parseModelQuiz(answer: string, addresses: ReadonlySet<string>): 
 	return { questions, dropped: list.length - questions.length };
 }
 
+/** A quiz an agent set with `cloudforge_quiz`. The format matches cloudforge-agent packages/cloudforge-context/src/quiz.ts. */
+export function parseAgentQuiz(value: unknown, random: Random): Quiz | undefined {
+	const raw = isRecord(value) ? value : {};
+	const listed = Array.isArray(raw.questions) ? raw.questions.slice(0, Math.max(...QUIZ_SIZES)) : [];
+	const questions = parseQuizQuestions(listed.map((item, i) => isRecord(item) ? { ...item, id: `q-${i + 1}` } : item), 'This architecture');
+	return questions.length ? {
+		title: text(raw.title, 120) ?? 'Quiz', origin: 'model',
+		note: `Written by ${text(raw.author, 60) ?? 'an agent'} from your architecture; it can be wrong.`,
+		questions: questions.map(question => shuffleOptions(question, random)), request: { source: 'architecture', count: questions.length }
+	} : undefined;
+}
+
 /** What the Teach agent is asked when the learner wants the results explained. */
 export function explainPrompt(session: QuizSession): string {
 	const result = scoreQuiz(session);

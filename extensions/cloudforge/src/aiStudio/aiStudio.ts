@@ -63,7 +63,7 @@ import {
 } from './aiStudioModel.ts';
 import { QUICK_ACTIONS, renderAccounts, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
-import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, type StoredComment } from './canvasComments.ts';
+import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
 import { canvasCommentActions, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
@@ -569,6 +569,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	loadComments(): void {
 		const graph = this.host.getGraph();
 		this.comments = graph ? readComments(this.commentsFile(graph.architectureId)) : [];
+		const quiz = graph && takeQuiz(this.commentsFile(graph.architectureId));
+		if (quiz) { this.quiz.fromAgent(quiz); }
 		if (graph) {
 			this.host.setCanvasComments?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasComments(this.comments, this.commentModel = this.activeModelLabel));
 		}
