@@ -25,6 +25,7 @@
 	vertical-align: sub;
 	display: inline-flex;
 	align-items: center;
+	gap: 0.35em; /* flex layout drops the space between an icon and its text */
 }
 
 .monaco-editor .codelens-decoration > a {

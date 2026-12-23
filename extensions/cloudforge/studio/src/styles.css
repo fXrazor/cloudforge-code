@@ -1940,14 +1940,18 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .studio .library-opener.canvas-tools > button { height: 32px; }
 .studio.technical .canvas-tools.library-opener { top: 14px; left: 14px; padding: 3px; }
 .studio.technical .library-opener ~ * .tg-rail { top: 64px; }
-.is-floating .canvas-tools > .tool-divider { margin: 2px 4px; }
+.is-floating .canvas-tools > .tool-divider { flex: none; width: 20px; margin: 6px auto; }
+/* Every tool sits on the same grid: one button size, one icon size, icon centred. Menus keep their own. */
+.is-floating .canvas-tools > button, .is-floating .canvas-tools > div > button, .is-floating .pen-options > button:not(.pen-preset) { display: grid; flex: none; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 8px; }
+.is-floating .canvas-tools > div { display: grid; flex: none; }
+.is-floating .canvas-tools > button > svg, .is-floating .canvas-tools > div > button > svg, .is-floating .pen-options > button > svg { width: 20px; height: 20px; }
 .canvas-tools button:disabled { opacity: .35; }
 .is-floating .canvas-navigation { border-radius: 12px; box-shadow: 0 2px 10px #14233714; background: var(--panel-solid); }
 .canvas-navigation button[aria-pressed="true"] { color: var(--accent); }
 .canvas-navigation button svg { width: 16px; height: 16px; }
 /* Under the View row, so the two never cover each other on a narrow canvas. */
 .is-floating .sketch-bar { top: 108px; }
-@media (max-height: 780px) { .is-floating .canvas-tools > button, .is-floating .canvas-tools > div > button { height: 27px; } .is-floating .canvas-tools { gap: 0; } }
+@media (max-height: 780px) { .is-floating .canvas-tools > button, .is-floating .canvas-tools > div > button { height: 27px; } .is-floating .canvas-tools { gap: 0; } .is-floating .canvas-tools > .tool-divider { margin-block: 4px; } }
 /* Command bar */
 .command-bar { position: absolute; left: 50%; bottom: 16px; z-index: 11; width: min(440px, calc(100% - 560px)); min-width: 280px; transform: translateX(-50%); border: 1px solid var(--border); border-radius: 14px; background: var(--panel-solid); box-shadow: 0 4px 18px #1423371f; }
 .command-bar:focus-within { border-color: var(--accent); width: min(560px, calc(100% - 120px)); z-index: 14; }

@@ -68,6 +68,8 @@ const MAX_DEFINITION_FILE_BYTES = 512 * 1024;
 
 export interface TerraformEditorHost {
 	getActiveSnapshot(): CanvasGraphSnapshot | undefined;
+	/** The architecture a document's file belongs to, open or not. */
+	getArchitectureOf(uri: Uri): { readonly architectureId: string; readonly name: string } | undefined;
 	getCachedSchema(kind: 'resource' | 'dataSource', typeName: string): FormSchema | undefined;
 	listCachedSchemas(): readonly FormSchema[];
 }
@@ -112,6 +114,12 @@ export function registerTerraformEditorProviders(host: TerraformEditorHost): Ter
 	const parseCache = new Map<string, { readonly version: number; readonly blocks: readonly TerraformBlockMatch[] }>();
 	let cachedCostRevision: string | undefined;
 	let cachedCostByNodeId = new Map<string, ResourceCostLine>();
+
+	/** The open graph, only for a file of the open architecture: resources of another one often share names. */
+	function snapshotFor(document: TextDocument): CanvasGraphSnapshot | undefined {
+		const snapshot = host.getActiveSnapshot();
+		return snapshot && host.getArchitectureOf(document.uri)?.architectureId === snapshot.architectureId ? snapshot : undefined;
+	}
 
 	function getDocumentBlocks(document: TextDocument): readonly TerraformBlockMatch[] {
 		const key = document.uri.toString();
@@ -177,22 +185,28 @@ export function registerTerraformEditorProviders(host: TerraformEditorHost): Ter
 			if (blocks.length === 0) {
 				return [];
 			}
-			const snapshot = host.getActiveSnapshot();
+			const owner = host.getArchitectureOf(document.uri);
+			const snapshot = snapshotFor(document);
 			const lenses: CodeLens[] = [];
 
-			// Concise file-level actions on the first block line when an architecture is active.
+			// Concise file-level actions on the first line, for the architecture this file belongs to.
+			// That is often not the open one, so the link names it and opens it first.
 			const topRange = new Range(new Position(0, 0), new Position(0, 0));
-			if (snapshot) {
+			if (owner) {
 				lenses.push(
 					new CodeLens(topRange, {
-						title: `$(type-hierarchy) ${l10n.t('Open CloudForge Canvas')}`,
-						tooltip: l10n.t('Open {0} in the CloudForge Architecture Canvas', snapshot.architectureName),
-						command: 'cloudforge.openCanvas',
+						title: `$(type-hierarchy) ${l10n.t('Open {0} in Canvas', owner.name)}`,
+						tooltip: l10n.t('Open {0} in the CloudForge Architecture Canvas', owner.name),
+						...(snapshot
+							? { command: 'cloudforge.openCanvas' }
+							: { command: 'cloudforge.openArchitectureCanvas', arguments: [owner.architectureId] }),
 					}),
 					new CodeLens(topRange, {
 						title: `$(diff) ${l10n.t('Preview Local Plan')}`,
-						tooltip: l10n.t('Run a credential-free OpenTofu / Terraform local plan preview'),
-						command: 'cloudforge.runEnginePlan',
+						tooltip: l10n.t('Run a local OpenTofu / Terraform plan preview for {0}', owner.name),
+						...(snapshot
+							? { command: 'cloudforge.runEnginePlan' }
+							: { command: 'cloudforge.planProjectArchitecture', arguments: [owner.architectureId] }),
 					})
 				);
 			}
@@ -237,7 +251,7 @@ export function registerTerraformEditorProviders(host: TerraformEditorHost): Ter
 		provideHover(document, position) {
 			const lineText = document.lineAt(position.line).text;
 			const ref = extractTerraformReferenceAtPosition(lineText, position.character);
-			const snapshot = host.getActiveSnapshot();
+			const snapshot = snapshotFor(document);
 
 			if (ref && snapshot) {
 				const matched = matchReferenceToGraphNode(ref, snapshot.nodes);
@@ -483,7 +497,7 @@ export function registerTerraformEditorProviders(host: TerraformEditorHost): Ter
 			resources: dedup([...activeSymbols.resources, ...base.resources], r => `${r.resourceType}.${r.name}`),
 			dataSources: dedup([...activeSymbols.dataSources, ...base.dataSources], d => `${d.resourceType}.${d.name}`),
 		};
-		return mergeGraphNodesIntoSymbols(combined, host.getActiveSnapshot());
+		return mergeGraphNodesIntoSymbols(combined, snapshotFor(activeDoc));
 	}
 
 	const completionDisposable = languages.registerCompletionItemProvider(
