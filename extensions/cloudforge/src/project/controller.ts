@@ -47,6 +47,7 @@ import {
 	type FindingCode,
 	type ProjectResult
 } from './model';
+import type { CanvasPictures } from './canvasPictures';
 import { SecretFindings } from './secretFindings';
 import { callProjectService, projectErrorMessage, showProjectError } from './service';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
@@ -60,6 +61,7 @@ import {
 	parseProjectDeletePreview,
 	projectDeleteQuestion,
 	restoredName,
+	type ArchitectureDeletePreview,
 	type DeletedArchitecture,
 	type DeleteQuestion
 } from './deletion';
@@ -104,7 +106,9 @@ export interface GraphHost {
 	/** Hands a template's layout.json to the canvas for one architecture. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
 	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
-	architectureRenamed?(architectureId: string, name: string): void;
+	architectureRenamed?(architectureId: string, name: string, previousName: string): void;
+	/** The canvas pictures of this project's architectures. */
+	readonly pictures?: CanvasPictures;
 	/** The canvas tab of an architecture has edits that are not in its Terraform files. */
 	hasUnsavedCanvas?(scope: ArchitectureScopeRef): boolean;
 	/** Saves open text files and records the last steps. False when a file could not be saved. */
@@ -335,6 +339,13 @@ export class ProjectController implements Disposable {
 		}
 		this.setProject(undefined);
 		void window.showInformationMessage(l10n.t('CloudForge will ask again before reading this project.'));
+	}
+
+	/** What Terraform state lists as deployed for one architecture, or undefined when it cannot be read. */
+	async deploymentsOf(architectureId: string): Promise<Pick<ArchitectureDeletePreview, 'deployments' | 'remoteState'> | undefined> {
+		const workspaceId = this.project?.workspaceId;
+		const result = workspaceId ? await callProjectService('previewArchitectureDelete', { workspaceId, architectureId }) : undefined;
+		return result?.ok ? parseArchitectureDeletePreview(result.value, architectureId) : undefined;
 	}
 
 	/** Architectures kept after a deletion, newest first. */
@@ -570,6 +581,7 @@ export class ProjectController implements Disposable {
 					showProjectError(purged.code);
 					return;
 				}
+				await this.graph.pictures?.clear();
 			}
 			await workspace.fs.delete(folder, { recursive: true, useTrash: choice === recycle });
 		} catch {
@@ -676,7 +688,7 @@ export class ProjectController implements Disposable {
 		if (architecture.architectureId === this.activeArchitectureIdValue) {
 			void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, next);
 		}
-		this.graph.architectureRenamed?.(architecture.architectureId, next);
+		this.graph.architectureRenamed?.(architecture.architectureId, next, architecture.displayName);
 		return { ok: true };
 	}
 

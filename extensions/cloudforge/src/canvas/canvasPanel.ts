@@ -109,6 +109,8 @@ export interface CanvasPanelHost {
 	/** A backup of unsaved edits from an earlier session that the person chose to review, if any. */
 	takeCanvasBackup?(graph: CanvasGraphSnapshot): Promise<{ readonly files: readonly SaveAllFile[]; readonly savedMs: number } | undefined>;
 	/** Publish Studio checks for this architecture. */
+	/** The canvas as it was last seen, for the project dashboard. */
+	onCanvasPicture?(graph: CanvasGraphSnapshot, picture: Uint8Array): void;
 	onCanvasChecks?(graph: CanvasGraphSnapshot, findings: readonly CanvasCheckFinding[]): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
@@ -997,7 +999,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'canvasPicture' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -1094,6 +1096,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'sessionSteps':
 				this.session = { steps: message.steps, pins: message.pins };
 				this.host.onSessionSteps?.();
+				return;
+			case 'canvasPicture':
+				if (this.graph?.architectureId === message.architectureId) {
+					this.host.onCanvasPicture?.(this.graph, Buffer.from(message.content, 'base64'));
+				}
 				return;
 			case 'canvasBackup':
 				if (this.graph) {

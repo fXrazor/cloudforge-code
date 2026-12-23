@@ -231,6 +231,7 @@ import { placementsFromInputs, type AccountRegions, type Placement } from './dep
 import { parseCostInputs } from './finops/inputs';
 import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
 import { costByAddress } from './finops/model';
+import { CanvasPictures } from './project/canvasPictures';
 import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
 import type { FinOpsService } from './finops/view';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
@@ -2912,6 +2913,8 @@ export function activate(context: ExtensionContext): void {
 	let revealHistoryFile = async (_architectureId: string, _fileName: string, _stepId?: string): Promise<void> => undefined;
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
+	const canvasPictures = new CanvasPictures(context.storageUri && Uri.joinPath(context.storageUri, 'canvas-pictures'));
+	context.subscriptions.push(canvasPictures);
 	const heldBackups = new Set<string>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
 	const canvasReadyForBadges: { current?: () => void } = {};
@@ -2974,6 +2977,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			return { ok: true };
 		},
+		onCanvasPicture: (graph, picture) => void canvasPictures.save(`name:${graph.architectureName}`, picture),
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
 			if (heldBackups.has(key)) {
@@ -8258,7 +8262,9 @@ export function activate(context: ExtensionContext): void {
 		async bringInSharedLayout(folder, workspaceId, architectureId, name) {
 			await sharingRef.current?.layouts.bringInFrom(folder, { workspaceId, architectureId, name });
 		},
-		architectureRenamed(architectureId, name) {
+		pictures: canvasPictures,
+		architectureRenamed(architectureId, name, oldName) {
+			void canvasPictures.move(`name:${oldName}`, `name:${name}`);
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
 				return;
@@ -8300,11 +8306,16 @@ export function activate(context: ExtensionContext): void {
 			void canvasBackups.discard(scope.workspaceId, scope.architectureId);
 			if (deletedId) {
 				await canvas.moveViewState([scope.architectureId, `name:${name}`], deletedId);
+				await canvasPictures.move(`name:${name}`, deletedId);
 			}
 		},
-		architectureRestored: (deletedId, name) => canvas.moveViewState([deletedId], `name:${name}`),
+		async architectureRestored(deletedId, name) {
+			await canvas.moveViewState([deletedId], `name:${name}`);
+			await canvasPictures.move(deletedId, `name:${name}`);
+		},
 		async architectureDiscarded(deletedId, name) {
 			await canvas.moveViewState([deletedId]);
+			await canvasPictures.remove(deletedId);
 			if (name) {
 				await context.workspaceState.update(baselineKey(name), undefined);
 			}

@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { parseWebviewMessage } from '../src/canvas/protocol.ts';
 import { buildGalleryCards, parseArchitectureSummaries, providerLabel, relativeTime } from '../src/project/gallery.ts';
 import { buildGalleryHtml } from '../src/project/galleryHtml.ts';
 import type { ProjectResult } from '../src/project/model.ts';
@@ -85,4 +86,25 @@ test('gallery HTML shows error and warning counts on the card and wraps long nam
 	assert.match(html, /-webkit-line-clamp: 2/);
 	assert.match(html, /overflow-wrap: anywhere/);
 	assert.match(html, /@media \(hover: none\)/);
+});
+
+test('lists what an architecture contains, most used first, and drops malformed types', () => {
+	const id = `${workspaceId}-architecture-2`;
+	const parsed = parseArchitectureSummaries({ workspaceId, architectures: [{ architectureId: id, status: 'available', resourceTypes: [
+		{ type: 'azurerm_resource_group', count: 1, names: ['main'] },
+		{ type: 'azurerm_subnet', count: 2, names: ['web', 7, 'data'] },
+		{ type: '<b>', count: 1, names: [] }, { type: 'aws_vpc', count: 0, names: [] }, null,
+	] }] }, workspaceId);
+	const card = buildGalleryCards(project, parsed).find(item => item.architectureId === id)!;
+	assert.deepEqual(card.resourceTypes, [{ type: 'azurerm_subnet', count: 2, names: ['web', 'data'] }, { type: 'azurerm_resource_group', count: 1, names: ['main'] }]);
+	assert.deepEqual(buildGalleryCards(project, undefined)[0].resourceTypes, []);
+});
+
+test('only a WebP picture of a known canvas reaches the dashboard', () => {
+	const picture = (content: unknown) => parseWebviewMessage({ type: 'canvasPicture', architectureId: 'architecture-1', content });
+	assert.deepEqual(picture('UklGRgAA'), { type: 'canvasPicture', architectureId: 'architecture-1', content: 'UklGRgAA' });
+	assert.equal((picture('') as { content?: string }).content, '');
+	for (const content of ['iVBORw0KGgo=', '<svg/>', undefined]) {
+		assert.equal(picture(content), undefined);
+	}
 });

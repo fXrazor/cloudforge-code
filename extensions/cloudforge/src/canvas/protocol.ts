@@ -1561,6 +1561,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'saveActivity'; readonly active: boolean }
 	| { readonly type: 'sessionSteps'; readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[] }
 	/** Unsaved canvas edits as Save All files (empty when the canvas is clean again). Kept as a local backup. */
+	/** The canvas as it was last seen, as base64 WebP, for the project dashboard. Empty: nothing on it. */
+	| { readonly type: 'canvasPicture'; readonly architectureId: string; readonly content: string }
 	| { readonly type: 'canvasBackup'; readonly files: readonly SaveAllFile[]; readonly recovered?: true }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
 	/** The canvas's own checks (fields, ranges, rules) so the project, side bar and Problems count what the canvas counts. */
@@ -1794,6 +1796,7 @@ const MAX_BLOCK_MOVES = 256;
 const BLOCK_ADDRESS = /^(?:data\.|module\.)?[A-Za-z_][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,127})?$/;
 const TF_MOVE_TARGET = /^(?!\.)[A-Za-z0-9._-]{1,120}\.tf$/i;
 const MAX_SAVE_ALL_CHARS = 1_800_000;
+const MAX_PICTURE_CHARS = 4 * 1024 * 1024;
 const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
 const MAX_FRAMES = 48;
 const MAX_ANNOTATIONS = 64;
@@ -2390,6 +2393,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return Array.isArray(value.steps) && Array.isArray(value.pins)
 				? { type: 'sessionSteps', steps: parseSessionSteps(value.steps), pins: parseSessionPins(value.pins) }
 				: undefined;
+		case 'canvasPicture':
+			// "UklGR" is how a WebP file starts in base64.
+			return isOpaqueId(value.architectureId) && typeof value.content === 'string' && value.content.length <= MAX_PICTURE_CHARS && /^(?:UklGR[A-Za-z0-9+/]+={0,2})?$/.test(value.content)
+				? { type: 'canvasPicture', architectureId: value.architectureId, content: value.content } : undefined;
 		case 'canvasBackup': {
 			if (Array.isArray(value.files) && value.files.length === 0) {
 				return value.recovered === true ? { type: 'canvasBackup', files: [], recovered: true } : { type: 'canvasBackup', files: [] };
