@@ -14,7 +14,8 @@ Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided
 - **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in fXrazor/orca and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
 - Open pull requests that touch the same lines: 112 (`DesignCanvas.tsx`, the test list in studio/package.json) and 113 (`cloudForgeService.ts`, its channel and its contribution).
 - Checks: extension type check and 666 tests, Studio type check and 834 tests, service 547 tests under Wine (9 fail only there, as before), context package 52, plugin 6, Orca's own `check:changed`. Seen in Chromium with the real service, server and agent engine, and stand-ins for VS Code.
-- Not run: the packaged app, Windows, core type check and core unit tests, a real model, Claude Code or Codex signed in, live editing by two real agents, a question document from Dale.
+- Desktop core: the tests of the service channel ran on Linux, 43 pass and 6 fail on Windows paths, the same 6 as on main. The core type check was not run.
+- Not run: the packaged app, Windows, a real model, Claude Code or Codex signed in, live editing by two real agents, a question document from Dale.
 
 ## Everything merged, 23 December 2026
 
