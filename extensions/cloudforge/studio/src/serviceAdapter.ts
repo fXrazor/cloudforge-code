@@ -25,6 +25,7 @@ import type { Architecture, DesignConnection, Position, Provider, Resource, Reso
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
+import { fieldAliases } from './fieldBindings.ts';
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { containerRules } from './containerRules.ts';
@@ -192,6 +193,11 @@ function friendlyLabelForType(resourceType: string): string {
 		.join(' ');
 }
 
+/** A display-name key ("Size") and its Terraform argument ("size") are one setting: keep the argument, so the form lists it once. */
+function oneSettingPerArgument<T>(settings: Record<string, T>): Record<string, T> {
+	return Object.fromEntries(Object.entries(settings).filter(([key]) => !Object.hasOwn(fieldAliases, key) || !Object.hasOwn(settings, fieldAliases[key])));
+}
+
 function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Position, preserved?: Resource, defaultProvider: Provider = 'azure'): Resource {
 	const provider = inferProvider(node.resourceType, defaultProvider);
 	const isModule = node.kind === 'module';
@@ -257,7 +263,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(node.sourceLine !== undefined ? { sourceLine: node.sourceLine } : preserved?.sourceLine !== undefined ? { sourceLine: preserved.sourceLine } : {}),
 		...(node.label && node.label !== node.name ? { label: node.label } : {}),
 		region: preserved?.region ?? '',
-		settings: { ...defaultSettings, ...preservedSettings },
+		settings: oneSettingPerArgument({ ...defaultSettings, ...preservedSettings }),
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
 		...(preserved?.meta ? { meta: structuredClone(preserved.meta) } : {}),

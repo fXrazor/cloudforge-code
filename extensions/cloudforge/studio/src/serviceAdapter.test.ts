@@ -1442,3 +1442,13 @@ test('a Windows VM keeps its own Terraform type, so layouts, issues and links fi
 	});
 	assert.equal(resourceIdentity(architecture.resources[0]), 'azurerm_windows_virtual_machine.web');
 });
+
+test('a reloaded virtual machine has one size setting, not the display name beside the argument', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Vm', sourceRevision: '4'.repeat(64), status: 'complete', edges: [], diagnostics: [],
+		nodes: [{ id: 'vm-1', kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'vm', label: 'vm', hasSource: true }],
+	};
+	const { architecture } = projectGraphSnapshotToArchitecture(snapshot);
+	const placed = { ...architecture, resources: architecture.resources.map(item => ({ ...item, settings: { size: 'Standard_B2s' } })) };
+	assert.deepEqual(projectGraphSnapshotToArchitecture(snapshot, { previousArchitecture: placed }).architecture.resources[0].settings, { size: 'Standard_B2s' });
+});
