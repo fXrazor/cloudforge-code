@@ -103,7 +103,9 @@ Write-Step "Installed app: $app"
 
 if ($Status) {
 	Write-Host "    Extension: $(Read-Stamp $extension)"
-	Write-Host "    Service:   $(Read-Stamp $serviceFolder)"
+	$stamp = "$serviceFolder.dev-update.json"
+	$manifest = Get-Content -LiteralPath (Join-Path $serviceFolder 'manifest.json') -Raw | ConvertFrom-Json
+	Write-Host "    Service:   $($manifest.serviceCommit)$(if (Test-Path -LiteralPath $stamp) { " (dev update at $((Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json).updated))" })"
 	return
 }
 
@@ -177,11 +179,21 @@ if ($Service -or $ServiceOnly) {
 		Copy-Item -LiteralPath $serviceFolder -Destination "$serviceFolder.installer" -Recurse
 	}
 	$sha = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+	# Staging only writes a folder that does not exist yet, so move the current one aside until it succeeds.
+	$previous = "$serviceFolder.previous"
+	if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+	Rename-Item -LiteralPath $serviceFolder -NewName (Split-Path $previous -Leaf)
 	Push-Location $repo
 	try {
 		& node 'build/cloudforge/serviceArtifact.ts' --artifact $exe.FullName --sha256 $sha --service-commit $serviceCommit --protocol $manifest.protocolVersion --desktop-commit $desktopCommit --app-directory $app
 		if ($LASTEXITCODE -ne 0) { throw "Service staging failed (exit $LASTEXITCODE)." }
+	} catch {
+		if (Test-Path -LiteralPath $serviceFolder) { Remove-Item -LiteralPath $serviceFolder -Recurse -Force }
+		Rename-Item -LiteralPath $previous -NewName (Split-Path $serviceFolder -Leaf)
+		throw
 	} finally { Pop-Location }
-	Write-Stamp $serviceFolder (Get-Commit $ServiceRepo)
+	Remove-Item -LiteralPath $previous -Recurse -Force
+	# Beside the folder: it must hold only the executable and its manifest.
+	@{ commit = (Get-Commit $ServiceRepo); updated = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content -LiteralPath "$serviceFolder.dev-update.json" -Encoding utf8
 	Write-Step 'Service updated. Start CloudForge.'
 }

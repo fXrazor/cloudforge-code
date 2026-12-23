@@ -573,6 +573,9 @@ suite('CloudForgeServiceChannel', () => {
 			validateCloudForgeServiceParams('previewFocusedSaveBatch', { ...batchBase, files: [{ fileName: 'main.tf', contents: 'a', baseContents: 'b' }, { fileName: 'net.tf', contents: 'c', renames: [{ from: 'a.b', to: 'a.c' }] }] }),
 			{ ...batchBase, files: [{ fileName: 'main.tf', contents: 'a', baseContents: 'b' }, { fileName: 'net.tf', contents: 'c', renames: [{ from: 'a.b', to: 'a.c' }] }] }
 		);
+		const additions = { ...batchBase, files: [{ fileName: 'main.tf', contents: 'a', additionsOnly: true }] };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('previewFocusedSaveBatch', additions), additions);
+		assert.strictEqual(validateCloudForgeServiceParams('previewFocusedSaveBatch', { ...batchBase, files: [{ fileName: 'main.tf', contents: 'a', additionsOnly: 'yes' }] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('previewFocusedSaveBatch', { ...batchBase, files: [] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('previewFocusedSaveBatch', { ...batchBase, files: [{ fileName: 'main.tf', contents: 'a' }, { fileName: 'MAIN.tf', contents: 'b' }] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('previewFocusedSaveBatch', { ...batchBase, files: [{ fileName: '../x.tf', contents: 'a' }] }), undefined);

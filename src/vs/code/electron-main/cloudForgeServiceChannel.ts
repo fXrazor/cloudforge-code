@@ -959,8 +959,13 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				if (!isRecord(file) || Object.hasOwn(file, 'workspaceId') || Object.hasOwn(file, 'architectureId') || Object.hasOwn(file, 'expectedSourceRevision')) {
 					return undefined;
 				}
+				// Only the batch takes `additionsOnly`, so it is checked here and put back afterwards.
+				const { additionsOnly, ...focused } = file;
+				if (additionsOnly !== undefined && typeof additionsOnly !== 'boolean') {
+					return undefined;
+				}
 				const checked = validateCloudForgeServiceParams('previewFocusedSave', {
-					...file,
+					...focused,
 					workspaceId: value.workspaceId,
 					architectureId: value.architectureId,
 					expectedSourceRevision: value.expectedSourceRevision
@@ -973,7 +978,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				delete checked.workspaceId;
 				delete checked.architectureId;
 				delete checked.expectedSourceRevision;
-				files.push(checked);
+				files.push(additionsOnly === undefined ? checked : { ...checked, additionsOnly });
 			}
 			if (total > maxBatchBytes) {
 				return undefined;

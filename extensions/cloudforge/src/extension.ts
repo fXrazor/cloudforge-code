@@ -8437,9 +8437,9 @@ export function activate(context: ExtensionContext): void {
 			files: files.map(file => ({ fileName: file.fileName, contents: file.contents, additionsOnly: true })),
 		}));
 		if (!previewed.result.ok) {
-			// The names were checked above, so a refused request means the service predates `additionsOnly`.
+			// The names were checked above, so a refused request means the app or its service predates `additionsOnly`.
 			if (previewed.result.error.code === 'INVALID_PARAMS') {
-				return { ok: false as const, message: l10n.t('The CloudForge service is older than this version of the app. Update CloudForge, then try again.') };
+				return { ok: false as const, message: l10n.t('This CloudForge installation is too old to add this. Install the latest CloudForge, then try again.') };
 			}
 			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
 		}
