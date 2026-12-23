@@ -3,9 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { memo, useMemo, useState, type DragEvent } from 'react';
-import { LayoutGrid, Search, X } from 'lucide-react';
+import { LayoutGrid, Search, Workflow, X } from 'lucide-react';
 import { ComponentThumbnail } from './ComponentLibrary.tsx';
-import { diagramDrawing, diagramGroups, diagramTemplates, favouriteDiagrams, findDiagrams } from './diagramTemplates.ts';
+import { diagramDrawing, diagramGroups, diagramTemplates, findDiagrams } from './diagramTemplates.ts';
+import { MindMapIcon } from './MindMapMenu.tsx';
 import type { Architecture } from './model.ts';
 
 const Picture = memo(function Picture({ id }: { id: string }) {
@@ -14,12 +15,14 @@ const Picture = memo(function Picture({ id }: { id: string }) {
 });
 const placing = (id: string, onAdd: (ready: string) => void) => ({ draggable: true, onDragStart: (event: DragEvent) => event.dataTransfer.setData('application/x-cloudforge-ready', 'diagram:' + id), onClick: () => onAdd('diagram:' + id) });
 
-/** The Diagrams section of the library: the everyday ones as tiles, and the way to all of them. */
+const everyday = [{ id: 'mind-map', name: 'Mind map', Icon: MindMapIcon }, { id: 'flowchart', name: 'Flowchart', Icon: Workflow }] as const;
+
+/** Tiles for the Design section of the library: the two diagrams people reach for most, and the way to all of them. */
 export function DiagramTiles({ onAdd, onAll }: { onAdd: (ready: string) => void; onAll: () => void }) {
-	return <div className="resource-grid diagram-grid">
-		{favouriteDiagrams.map(id => { const item = diagramTemplates.find(entry => entry.id === id)!; return <div className="resource-tile" key={id}><button type="button" className="tile-pick" aria-label={'Add ' + item.title.toLowerCase()} title={item.title + ': ' + item.detail.toLowerCase() + ' · click to add, or drag onto the canvas'} {...placing(id, onAdd)}><Picture id={id}/><span className="t-name">{item.title}</span></button></div>; })}
-		<div className="resource-tile"><button type="button" className="tile-pick" title={'All ' + diagramTemplates.length + ' diagrams'} onClick={onAll}><LayoutGrid size={26}/><span className="t-name">All {diagramTemplates.length}</span></button></div>
-	</div>;
+	return <>
+		{everyday.map(({ id, name, Icon }) => <div className="resource-tile" key={id}><button type="button" className="tile-pick" title={name + ' · click to add, or drag onto the canvas'} {...placing(id, onAdd)}><Icon size={26}/><span className="t-name">{name}</span></button></div>)}
+		<div className="resource-tile"><button type="button" className="tile-pick" title={'All ' + diagramTemplates.length + ' diagrams: org chart, sequence, swimlanes, timeline and more'} onClick={onAll}><LayoutGrid size={26}/><span className="t-name">Diagrams</span></button></div>
+	</>;
 }
 
 /** Diagrams that match the library's search. */

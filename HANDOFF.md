@@ -4,7 +4,7 @@
 
 Claude, branch `claude/project-thread-4k12dp`. Studio only. Not merged, not installed (Dale: no installer until asked).
 
-- Diagrams: studio/src/diagramTemplates.ts holds 29 diagrams made of ordinary shapes, notes, lines and mind-map nodes. DiagramLibrary.tsx shows them as tiles under Design and in a panel. They are placed through `addReady('diagram:<id>')`, the library search and prompt bar find them, and `add_pattern` offers them to the linked AI.
+- Diagrams: studio/src/diagramTemplates.ts holds 29 diagrams made of ordinary shapes, notes, lines and mind-map nodes. The Design section of the library has tiles for Mind map, Flowchart and Diagrams, which opens a panel with all of them (DiagramLibrary.tsx); Dale does not want a section of its own. They are placed through `addReady('diagram:<id>')`, the library search and prompt bar find them, and `add_pattern` offers them to the linked AI.
 - Guide lines were switched off by Snap to grid. They now show with it on, without moving anything (`fixed` in alignmentGuides.ts), and while resizing (`resizeGuides`). React Flow reports the pointer's own size at the end of a resize, so resizeSnap.ts hands over the size the guides settled on.
 - Lines: hover adds 1.5 px, the area to hit is the same at every zoom, new lines take the last chosen thickness (lineLook.ts, 2 px at first). Lines saved without a width still draw at 1.5 px.
 - Mind maps: click a line to edit it, thickness for one line or the whole map (`weight`), add a node in between, Shift+Enter adds before, Alt+arrows reorder, fold all.

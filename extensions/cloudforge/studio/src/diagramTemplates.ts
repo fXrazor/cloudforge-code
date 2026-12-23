@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// Starting diagrams for the Diagrams section of the library: every one is made of ordinary shapes,
+// Starting diagrams, opened from the Design section of the library: every one is made of ordinary shapes,
 // notes, lines and mind-map nodes, so all of it can be edited. They are drawings and deploy nothing.
 
 import type { ArrowHeadId } from './arrowHeads.ts';
@@ -163,9 +163,6 @@ export const diagramTemplates: readonly DiagramTemplate[] = [
 		['Went well', 'Went badly', 'Try next'].forEach((theme, column) => { pen.text(column * 250, 0, 220, 40, theme, { bold: true, fontSize: 18, textAlign: 'center' }); [0, 1].forEach(row => pen.note(column * 250 + 25, 55 + row * 160, 170, 140, '', { fill: ['#c9efb8', '#ffc8d8', '#d8ecff'][column] })); });
 	} },
 ];
-
-/** The ones shown as tiles in the library, before the panel with all of them. */
-export const favouriteDiagrams = ['mind-map', 'flowchart', 'org-chart', 'swimlanes', 'sequence', 'erd', 'timeline'] as const;
 
 export const isDiagram = (id: string) => diagramTemplates.some(item => item.id === id);
 

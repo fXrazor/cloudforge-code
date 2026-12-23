@@ -17,7 +17,7 @@ export function MindThumbnail({ template }: { template: MindTemplate }) {
 }
 
 /** A topic with three branches, so the button reads as a mind map and not as a flowchart. */
-const MindMapIcon = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="9" width="7" height="6" rx="3"/><path d="M9 12h6M9 12c4 0 2-7 6-7M9 12c4 0 2 7 6 7"/><path d="M17.5 5H21M17.5 12H21M17.5 19H21" strokeWidth="3.5"/></svg>;
+export const MindMapIcon = ({ size = 24 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="9" width="7" height="6" rx="3"/><path d="M9 12h6M9 12c4 0 2-7 6-7M9 12c4 0 2 7 6 7"/><path d="M17.5 5H21M17.5 12H21M17.5 19H21" strokeWidth="3.5"/></svg>;
 
 /** The mind-map button on the creation toolbar, where Miro keeps it too: six ways to start one. */
 export function MindMapMenu({ onAdd, onDiagrams }: { onAdd: (template: MindTemplate) => void; /** Opens every other kind of diagram. */ onDiagrams?: () => void }) {

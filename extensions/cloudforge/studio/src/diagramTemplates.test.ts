@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connectionElementIds, endpointElementId } from './connectionEndpoints.ts';
-import { diagramDrawing, diagramGroups, diagramTemplates, favouriteDiagrams, findDiagrams, isDiagram } from './diagramTemplates.ts';
+import { diagramDrawing, diagramGroups, diagramTemplates, findDiagrams, isDiagram } from './diagramTemplates.ts';
 import { resizeGuides, alignmentGuides } from './alignmentGuides.ts';
 import { rememberLineWidth, storedLineWidth } from './lineLook.ts';
 import { createHistory, historyReducer, type Architecture } from './model.ts';
@@ -23,7 +23,7 @@ test('every diagram is whole, editable and survives being added', () => {
 		const added = historyReducer(createHistory(empty), { type: 'canvas', command: { kind: 'addItems', items } }).present;
 		assert.equal(added.items.length, items.length, template.id + ' is added in full');
 	}
-	assert.ok(favouriteDiagrams.every(isDiagram)); assert.equal(diagramDrawing('nothing', () => 'x'), undefined);
+	assert.ok(['mind-map', 'flowchart'].every(isDiagram), 'the library shows these as tiles'); assert.equal(diagramDrawing('nothing', () => 'x'), undefined);
 });
 
 test('diagrams are found by what people call them', () => {
