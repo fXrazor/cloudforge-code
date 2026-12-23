@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Everything merged, 23 December 2026, 20:15
+
+Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.
+
 ## Changes made in the cloud (drift check), 23 December 2026
 
 Branch claude/project-thread-4k12dp, paired with cloudforge-backend. User guide: docs/cloudforge/user-guide/cloud-changes.md.
