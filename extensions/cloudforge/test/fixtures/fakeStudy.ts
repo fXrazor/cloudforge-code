@@ -15,7 +15,7 @@ type Request = { op: string } & Record<string, unknown>;
 export function fakeStudy() {
 	const banks = new Map<string, { id: string; name: string; certification: string | null; questions: Map<string, Saved> }>();
 	const imports = new Map<string, { document: string; list: Saved[] }>();
-	const sessions = new Map<string, { id: string; mode: StudyMode; title: string; finishedAt: string | null; items: Item[] }>();
+	const sessions = new Map<string, { id: string; mode: StudyMode; title: string; certification: string | null; finishedAt: string | null; items: Item[] }>();
 	const mine = new Map<string, { note: string; bookmarked: boolean; lab: string | null }>();
 	let next = 0;
 	const at = '2026-12-23T12:00:00Z';
@@ -34,7 +34,7 @@ export function fakeStudy() {
 		const marked = items.filter(item => item.mark !== null);
 		const right = marked.filter(item => item.mark === 1).length;
 		return {
-			id, mode: session.mode, title: session.title, certification: null, startedAt: at, minutes: null, secondsLeft: null, finishedAt: session.finishedAt, items,
+			id, mode: session.mode, title: session.title, certification: session.certification, startedAt: at, minutes: null, secondsLeft: null, finishedAt: session.finishedAt, items,
 			result: session.finishedAt ? { right, marked: marked.length, answered: items.filter(item => item.answer).length, helped: 0, certainButWrong: marked.filter(item => item.mark === 0 && item.sure === 3).length, questions: items.length, percent: marked.length ? right / marked.length * 100 : null, domains: [] } : null
 		};
 	};
@@ -87,7 +87,7 @@ export function fakeStudy() {
 				const id = `s-${++next}`;
 				const wanted = request.questions as string[] | undefined;
 				const items = (request.banks as string[]).flatMap(name => [...banks.get(name)!.questions.keys()].map(question => ({ bank: name, id: question }))).filter(({ id }) => !wanted || wanted.includes(id));
-				sessions.set(id, { id, mode: request.mode as StudyMode, title: banks.get((request.banks as string[])[0])!.name, finishedAt: null, items: items.map(place => ({ ...place, answer: null, sure: null, flagged: false, hints: 0, ruledOut: [], shown: false })) });
+				sessions.set(id, { id, mode: request.mode as StudyMode, title: banks.get((request.banks as string[])[0])!.name, certification: banks.get((request.banks as string[])[0])!.certification, finishedAt: null, items: items.map(place => ({ ...place, answer: null, sure: null, flagged: false, hints: 0, ruledOut: [], shown: false })) });
 				return view(id);
 			}
 			case 'session': break;
