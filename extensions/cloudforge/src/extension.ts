@@ -2933,6 +2933,7 @@ export function activate(context: ExtensionContext): void {
 		}
 	};
 	let canvasAsk: ((ask: import('./canvas/protocol').CanvasAsk) => Promise<import('./canvas/protocol').CanvasAnswer>) | undefined;
+	let selectedNode: string | undefined;
 	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		sketches: {
@@ -3059,8 +3060,9 @@ export function activate(context: ExtensionContext): void {
 			// Dismissed: the backup stays and is offered again next time the canvas opens.
 			return undefined;
 		},
-		onSelectNode() {
-			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
+		onSelectNode(nodeId) {
+			// Only for the AI Studio; native tree selection stays non-destructive.
+			selectedNode = nodeId ?? undefined;
 		},
 		onDirtyChanged(graph) {
 			workingChanged(graph?.architectureId);
@@ -8955,6 +8957,7 @@ export function activate(context: ExtensionContext): void {
 	context.subscriptions.push(activateAiStudio(context, {
 		bindStudio: handler => { studioRequest = handler; },
 		bindCanvasAsk: handler => { canvasAsk = handler; },
+		selectedNode: () => selectedNode,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,
 		getGraph: () => provider.getGraph(),

@@ -90,14 +90,16 @@ const quizTemplate = {
 
 let found: () => unknown = () => ({ ok: false, error: { code: 'X' } });
 
+let selected: string | undefined;
+
 async function open(workspaceState = memento()) {
 	engine.prompts = []; engine.switched = []; asked.length = 0; answers = []; bridgeModels = ['one', 'two']; engine.keepsSessions = true;
-	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] };
+	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app' }] as object[], edges: [], diagnostics: [] };
 	const changed = new Emitter();
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
-		setGuidedPreview() { }, getGraph: () => graph as never, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		setGuidedPreview() { }, getGraph: () => graph as never, selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -276,5 +278,18 @@ test('an exam question is asked without pages when none can be found', async () 
 	await s.until('it is sent', () => engine.prompts.length === 1);
 	assert.match(engine.prompts[0].text, /three short clues/);
 	assert.ok(!engine.prompts[0].text.includes('<page'));
+	s.studio.dispose();
+});
+
+test('the block selected on the canvas goes with the message, unless it is not in this architecture', async () => {
+	const s = await open();
+	selected = 'n1';
+	await s.chat('Why is this here?');
+	assert.match(engine.prompts[0].text, /^Why is this here\?[^]*Selected on the canvas: azurerm_subnet\.app\./);
+	assert.ok(!s.text().includes('Selected on the canvas'));
+	selected = 'of-another-canvas';
+	await s.chat('And now?');
+	assert.equal(engine.prompts[1].text, 'And now?');
+	selected = undefined;
 	s.studio.dispose();
 });

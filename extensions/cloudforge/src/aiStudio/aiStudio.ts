@@ -119,6 +119,8 @@ export interface AiStudioHost {
 	setGuidedPreview(scope: Scope, data: GuidedPreview | null): void;
 	callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>>;
 	getGraph(): GraphScope | undefined;
+	/** The graph id of the block selected on the canvas. */
+	selectedNode?(): string | undefined;
 	architectureName(): string | undefined;
 	readonly onDidChangeGraph: Event<unknown>;
 	/** Draws comment pins on the canvas tab of this architecture, if one is open. */
@@ -1043,13 +1045,21 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'pages', id: `pages-${this.transcript.items.length}`, pages: found.pages }] };
 				this.render();
 			}
-			await live.connection.prompt(sessionID, attach(text, [quizContext, guidance, found?.text]));
+			await live.connection.prompt(sessionID, attach(text, [this.selection(), quizContext, guidance, found?.text]));
 		} catch (error) {
 			if (!current() || live !== this.live) { return; }
 			this.paused = true;
 			this.transcript = { ...this.transcript, busy: false };
 			this.notice(error instanceof Error ? error.message : String(error), 'error', true);
 		}
+	}
+
+	/** What "this" is, when the person asks about the block they selected on the canvas. */
+	private selection(): string | undefined {
+		const id = this.host.selectedNode?.();
+		const node = id ? this.host.getGraph()?.nodes.find(node => node.id === id) : undefined;
+		const address = node && nodeAddress(node);
+		return address ? `Selected on the canvas: ${address}. "This" or "it" may mean that block; ignore it when the message is about something else.` : undefined;
 	}
 
 	/**
