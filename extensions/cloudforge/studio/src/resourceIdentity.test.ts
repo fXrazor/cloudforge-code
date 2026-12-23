@@ -97,3 +97,17 @@ test('reopening follows saved positions by address when the service has renumber
 	assert.notDeepEqual(projected.resources.find(resource => resource.id === 'node-2')!.positions.visual, { x: 900, y: 600 });
 	assert.deepEqual(Object.fromEntries(viewStateIdMap(reopened.nodes, viewState.addresses)), { 'node-2': 'node-3' });
 });
+
+test('a block an agent renamed in the files keeps its place on the canvas', () => {
+	const at = { x: 640, y: 320 };
+	const loaded = projectGraphSnapshotToArchitecture(snapshot([node('node-1', 'azurerm_subnet', 'web')], 'a')).architecture;
+	const placed = { ...loaded, resources: loaded.resources.map(item => ({ ...item, positions: { visual: at, technical: at } })) };
+	const renamed = [['azurerm_subnet.web', 'azurerm_subnet.frontend'], ['azurerm_subnet.frontend', 'azurerm_subnet.edge']] as const;
+	const next = [node('node-7', 'azurerm_subnet', 'edge')];
+	const map = snapshotIdMap(next, [placed], renamed);
+	assert.deepEqual([...map], [['node-1', 'node-7']]);
+	assert.deepEqual(projectGraphSnapshotToArchitecture(snapshot(next, 'b'), { previousArchitecture: createRekeyer(map)(placed) }).architecture.resources[0].positions.visual, at);
+	// Without the rename it would be a new block.
+	assert.equal(snapshotIdMap(next, [placed]).size, 0);
+	assert.deepEqual([...viewStateIdMap(next, { 'node-1': 'azurerm_subnet.web' }, renamed)], [['node-1', 'node-7']]);
+});

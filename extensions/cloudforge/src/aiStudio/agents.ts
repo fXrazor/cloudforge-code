@@ -9,11 +9,13 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { agentCalls, agentConfig, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
+import type { CanvasAgents } from '../canvas/protocol.ts';
 
 const POLL_MS = 2000;
+const KEPT_RENAMES = 100;
 /** A shared architecture is good for a day. It is shared again well before that. */
 const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
 
@@ -41,8 +43,8 @@ export interface AgentsHost {
 	model(): string | undefined;
 	confirmLive(architecture: string): Promise<boolean>;
 	changed(): void;
-	/** What agents hold and did on the open architecture, for the canvas. */
-	room?(architecture: AgentsArchitecture, room: LiveRoom, events: readonly LiveEvent[]): void;
+	/** Draws what agents hold and just changed on the canvas of this architecture. */
+	draw?(architecture: AgentsArchitecture, agents: CanvasAgents): void;
 }
 
 /** One architecture that agents can reach. Kept on disk, so what a crash left behind is taken away at the next start. */
@@ -60,6 +62,8 @@ export class Agents {
 	private worktree: string | undefined;
 	private live: AgentsArchitecture | undefined;
 	private known: LiveRoom = EMPTY_ROOM;
+	private renamed: CanvasAgents['renamed'] = [];
+	private drawn = '';
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly host: AgentsHost;
 
@@ -274,27 +278,43 @@ export class Agents {
 		this.live = undefined;
 		this.known = EMPTY_ROOM;
 		clearTimeout(this.timer);
-		if (was) { this.host.room?.(was, EMPTY_ROOM, []); }
+		if (was) { this.draw(was); }
 	}
 
 	private poll(): void {
 		clearTimeout(this.timer);
 		const target = this.live;
 		if (!target) { return; }
-		void this.host.call('readLiveAgents', { workspaceId: target.workspaceId, architectureId: target.architectureId, sinceSequence: this.known.sequence }).then(result => {
+		void this.sync().finally(() => {
+			if (this.live === target) { this.timer = setTimeout(() => this.poll(), POLL_MS); }
+		});
+	}
+
+	/** Reads what agents did since the last time. The canvas waits for it before it shows files agents changed. */
+	async sync(): Promise<void> {
+		const target = this.live;
+		if (!target) { return; }
+		await this.host.call('readLiveAgents', { workspaceId: target.workspaceId, architectureId: target.architectureId, sinceSequence: this.known.sequence }).then(result => {
 			if (this.live !== target) { return; }
 			const next = result.ok ? parseLiveRoom(result.value) : undefined;
 			if (next) {
 				const before = this.known;
 				this.known = mergeRoom(before, next);
 				if (next.events.length || JSON.stringify(before.agents) !== JSON.stringify(next.agents)) {
-					this.host.room?.(target, this.known, next.events);
 					this.host.changed();
 				}
+				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
+				this.draw(target);
 			}
-		}, () => undefined).finally(() => {
-			if (this.live === target) { this.timer = setTimeout(() => this.poll(), POLL_MS); }
-		});
+		}, () => undefined);
+	}
+
+	private draw(architecture: AgentsArchitecture): void {
+		const agents = { marks: canvasMarks(this.known, Date.now()), renamed: this.renamed };
+		const drawn = JSON.stringify(agents);
+		if (drawn === this.drawn) { return; }
+		this.drawn = drawn;
+		this.host.draw?.(architecture, agents);
 	}
 
 	// ----- end

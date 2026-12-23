@@ -71,7 +71,7 @@ import { locateAgents } from './agentsServer.ts';
 import { renderAgents } from './agentsView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
-import { canvasCommentActions, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
+import { canvasCommentActions, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
 import type { StudioRequest, StudioState } from '../canvas/studioAi.ts';
@@ -131,6 +131,10 @@ export interface AiStudioHost {
 	readonly onDidChangeGraph: Event<unknown>;
 	/** Draws comment pins on the canvas tab of this architecture, if one is open. */
 	setCanvasComments?(scope: { workspaceId: string; architectureId: string }, data: CanvasComments | null): void;
+	/** Marks the blocks agents work on, on the canvas tab of this architecture. */
+	setCanvasAgents?(scope: { workspaceId: string; architectureId: string; name: string }, data: CanvasAgents): void;
+	/** What must be known before changed files are drawn. */
+	bindBeforeRefresh?(ready: () => Promise<void>): void;
 	/** Shows the canvas of the open architecture and makes it the active editor. */
 	revealCanvas?(): Promise<boolean>;
 }
@@ -429,7 +433,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 					detail: l10n.t('They change the Terraform files, one block at a time, without asking for each change. Each change is checked first and can be undone in Restore Center. Nothing is planned, deployed or destroyed. This ends when you turn it off or close CloudForge.')
 				}, yes) === yes;
 			},
-			changed: () => this.scheduleRender()
+			changed: () => this.scheduleRender(),
+			draw: (architecture, agents) => this.host.setCanvasAgents?.(architecture, agents)
 		});
 	}
 
@@ -497,6 +502,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
 		this.currentScope = scopeKey(host.getGraph());
 		this.chat = conversationKey(host.getGraph());
+		host.bindBeforeRefresh?.(() => this.agentStudio.sync());
 		host.bindCanvasAsk?.(ask => this.askOnCanvas(ask));
 		host.bindStudio?.(message => { void this.handleStudio(message); });
 		this.disposables.push(lm.onDidChangeChatModels(() => { queueMicrotask(() => { void this.refreshModels().catch(() => this.notice('Could not refresh models.', 'warning')); }); }));

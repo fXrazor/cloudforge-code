@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { agentConfig, agentsLayout, loopbackUrl, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { agentConfig, agentsLayout, loopbackUrl, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -82,6 +82,17 @@ function bench(environment: NodeJS.ProcessEnv = {}, root = mkdtempSync(path.join
 	};
 	return Object.assign(self, { agents: new Agents(host) });
 }
+
+test('agents: the canvas marks what an agent holds, and for a moment what it changed', () => {
+	const at = '2026-12-23T12:00:00Z';
+	const known = parseLiveRoom({
+		sequence: 2,
+		agents: [{ id: '1', name: 'Planner', claims: [{ address: 'azurerm_subnet.app' }] }, { id: '2', name: 'Builder', claims: [] }],
+		events: [{ sequence: 1, at, agent: 'Builder', kind: 'edited', addresses: ['azurerm_subnet.app', 'azurerm_subnet.db'] }, { sequence: 2, at, agent: 'Builder', kind: 'refused', addresses: ['azurerm_subnet.x'] }]
+	})!;
+	assert.deepEqual(canvasMarks(known, Date.parse(at) + 5000).map(m => [m.address, m.agent, m.state, m.colour]), [['azurerm_subnet.app', 'Planner', 'working', 0], ['azurerm_subnet.db', 'Builder', 'changed', 1]]);
+	assert.deepEqual(canvasMarks(known, Date.parse(at) + 60_000).map(m => m.address), ['azurerm_subnet.app']);
+});
 
 test('agents: start, share, live editing and stop leave nothing behind', async () => {
 	const b = bench();

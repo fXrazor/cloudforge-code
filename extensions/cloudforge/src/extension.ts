@@ -3926,6 +3926,7 @@ export function activate(context: ExtensionContext): void {
 	});
 	// Live reverse sync: saving a Terraform source file in Code OSS refreshes the open CloudForge Canvas.
 	let tfSaveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+	let beforeRefresh: (() => Promise<void>) | undefined;
 	const isTerraformUri = (uri: Uri) => {
 		const lower = uri.path.toLowerCase();
 		// `terraform init` writes module copies under .terraform; they are not the architecture's files.
@@ -3948,7 +3949,8 @@ export function activate(context: ExtensionContext): void {
 			if (!active) {
 				return;
 			}
-			void showGraph(provider, treeView, active.workspaceId, active.architectureId).then(refreshed => {
+			void showGraph(provider, treeView, active.workspaceId, active.architectureId).then(async refreshed => {
+				await beforeRefresh?.();
 				if (refreshed) {
 					updateStatusBar(refreshed);
 					syncProblems(refreshed);
@@ -8921,6 +8923,8 @@ export function activate(context: ExtensionContext): void {
 			canvas.setGuidedPreview(scope, data);
 		},
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
+		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
+		bindBeforeRefresh: ready => { beforeRefresh = ready; },
 		async revealCanvas() {
 			const graph = provider.getGraph();
 			if (!graph) {

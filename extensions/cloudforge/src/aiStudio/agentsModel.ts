@@ -8,6 +8,7 @@
 
 import * as path from 'node:path';
 import { BRIDGE_PROVIDER_ID, bridgeProviderConfig, type BridgeModel } from './aiStudioModel.ts';
+import type { CanvasAgentMark } from '../canvas/protocol.ts';
 
 export interface AgentsLayout {
 	readonly dir: string;
@@ -242,6 +243,26 @@ export interface LiveEvent {
 	readonly renamed: readonly (readonly [string, string])[];
 }
 export interface LiveRoom { readonly sequence: number; readonly agents: readonly LiveAgent[]; readonly events: readonly LiveEvent[] }
+
+/** How long a block stays marked after an agent changed it. */
+const CHANGED_MS = 15_000;
+const COLOURS = 6;
+
+/** The marks for the canvas: what each agent holds, then what was changed a moment ago. One mark per block. */
+export function canvasMarks(room: LiveRoom, now: number): CanvasAgentMark[] {
+	const colour = new Map(room.agents.map((agent, index) => [agent.name, index % COLOURS]));
+	const marks = new Map<string, CanvasAgentMark>();
+	for (const agent of room.agents) {
+		for (const address of agent.claims) { marks.set(address, { address, agent: agent.name, colour: colour.get(agent.name)!, state: 'working' }); }
+	}
+	for (const event of room.events.toReversed()) {
+		if (event.kind !== 'edited' || !(now - Date.parse(event.at) < CHANGED_MS)) { continue; }
+		for (const address of event.addresses) {
+			if (!marks.has(address)) { marks.set(address, { address, agent: event.agent, colour: colour.get(event.agent) ?? 0, state: 'changed' }); }
+		}
+	}
+	return [...marks.values()];
+}
 
 export const EMPTY_ROOM: LiveRoom = { sequence: 0, agents: [], events: [] };
 const EVENT_KINDS = new Set(['joined', 'edited', 'refused', 'left']);
