@@ -12,6 +12,7 @@ import './cloudlab-layout.css';
 import './editor-refinement.css';
 import './technical-graph.css';
 import './deployment-centre.css';
+import './controls.css';
 
 const root = document.getElementById('root');
 if (!root) { throw new Error('Studio preview root is missing.'); }

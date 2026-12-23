@@ -1,3 +1,4 @@
+import { ControlTips } from './ControlTips.tsx';
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
 import { looksLikeTerraform } from '../../src/templates/pastedTerraform.ts';
@@ -3180,6 +3181,7 @@ export function Studio() {
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
+			<ControlTips/>
 		</div></MakeReal.Provider></OpenDoc.Provider></OpenComments.Provider>
 		</InputContext.Provider>
 	);

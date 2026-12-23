@@ -2,9 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { PlusHandle } from './PlusHandle.tsx';
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
-import { LayoutGrid, Plus } from 'lucide-react';
+import { LayoutGrid } from 'lucide-react';
 import { detectSpacingLayout, dragScale, selectionUnitBoxes, type Bounds, type SelectionUnitBox, type SpacingHandle } from './selectionGeometry.ts';
 import { resizeAnchors, type ConnectedCopyDirection, type ResizeAnchor } from './canvasOperations.ts';
 import { projectResize, type ResizeBox } from './resizeGeometry.ts';
@@ -189,14 +190,12 @@ export function ConnectedCopyHandles({ id, onSpawn, only }: { id: string; /** Th
 			if (only && !only[dir]) { return null; }
 			const label = only?.[dir] ?? item.label;
 			const cx = x + w * item.ox + item.dx / zoom;
-			const cy = y + h * item.oy + item.dy / zoom;
-			return <button key={dir} type="button" className="connected-copy-handle nodrag nopan" data-dir={dir}
-				aria-label={label} title={label}
-				style={{ translate: `${cx - size / 2}px ${cy - size / 2}px`, width: size, height: size, borderWidth: 1.5 / zoom }}
+			// Mind map nodes have no rotate handle below them, so every side is as near.
+			const cy = y + h * item.oy + (only && item.dy > 0 ? 26 : item.dy) / zoom;
+			return <PlusHandle key={dir} className="connected-copy-handle" data-dir={dir} label={label} size={size}
+				style={{ translate: `${cx - size / 2}px ${cy - size / 2}px` }}
 				onPointerDown={event => event.stopPropagation()}
-				onClick={event => { event.stopPropagation(); onSpawn(dir); }}>
-				<Plus size={11 / zoom} strokeWidth={2.5} aria-hidden="true" />
-			</button>;
+				onClick={event => { event.stopPropagation(); onSpawn(dir); }}/>;
 		})}
 	</ViewportPortal>;
 }

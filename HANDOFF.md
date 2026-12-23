@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## One dropdown, one tooltip and one + handle, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, in the same pull request as the diagrams below. Studio only. Not merged, not installed.
+
+- studio/src/controls.css is loaded last and holds the shared look of small controls. Every `<select>` gets the edit bar's menu look through `appearance: base-select`; keep using a plain `<select>`, do not build a list by hand. `select.font-select` shows each font in its own letters.
+- ControlTips.tsx is the only tooltip. Give a control `data-tip` or `title` and it is centred on that control; do not add `::after` tooltips. Placement rules and tests: tipPlacement.ts.
+- PlusHandle.tsx is the round + next to an element (connected copies, mind map nodes, swimlanes). Circle and plus are one drawing, because a border and an icon laid out apart are rounded separately and drift off centre when zoomed.
+- Icon-only buttons with an `aria-label` are centred by a rule without specificity, so class rules still win.
+- Pull request 111 also restyles the tool rail; the two do not touch the same lines.
+- Not tested: the Windows app.
+
 ## Diagrams in the library, guide lines and line thickness, 23 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`. Studio only. Not merged, not installed (Dale: no installer until asked).

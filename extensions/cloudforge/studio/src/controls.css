@@ -1,0 +1,42 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/* Shared look of small controls, for the whole Studio: dropdowns, tooltips, + handles and icons beside text.
+   Loaded last. The icon rules have no specificity, so any class rule still wins over them. */
+
+/* Icons: in the exact middle of an icon button, and on the middle of the text beside them. Only the icon buttons
+   become flex boxes: rows that lay themselves out keep their own alignment. */
+:where(.studio, .canvas-context-menu) :where(button, summary):where([aria-label]:has(> svg:only-child)) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+:where(.studio, .canvas-context-menu) :where(button, summary, label) > :where(svg) { flex: none; vertical-align: middle; }
+
+/* Dropdowns: the browser's select with the look of the edit bar's menus (.strip-panel, .strip-list-item).
+   Where a browser does not know base-select, it keeps its own list. */
+@supports (appearance: base-select) {
+	select:where(:not([multiple], [size])), select:where(:not([multiple], [size]))::picker(select) { appearance: base-select; }
+	/* A block, so a long choice ends in an ellipsis and the text stays in the middle whatever the height. */
+	select:where(:not([multiple], [size])) { position: relative; display: inline-block; align-content: center; overflow: hidden; padding-inline-end: 24px !important; line-height: 1.3; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+	select:where(:not([multiple], [size]))::picker-icon { content: ''; position: absolute; inset-block-start: calc(50% - 5px); inset-inline-end: 10px; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; opacity: .7; transition: none; }
+	select:where(:not([multiple], [size])):open::picker-icon { inset-block-start: calc(50% - 2px); rotate: 225deg; }
+	select::picker(select) { margin-block: 6px; min-width: max(anchor-size(self-inline), 96px); max-width: min(420px, 90vw); max-height: min(320px, 60vh); padding: 6px; overflow: hidden auto; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-solid); color: var(--text); box-shadow: 0 1px 2px #0000000f, 0 14px 32px -12px #00000055; }
+	select:where(:not([multiple], [size])) option { display: block; align-content: center; min-height: 30px; padding: 4px 10px; border-radius: 6px; overflow: hidden; background: transparent; color: var(--text); font-size: 13px; line-height: 1.35; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+	select:where(:not([multiple], [size])) option::checkmark { display: none; }
+	select:where(:not([multiple], [size])) option:is(:hover, :focus-visible):not(:disabled) { outline: none; background: var(--hover); }
+	select:where(:not([multiple], [size])) option:checked { background: var(--selection); color: var(--accent); }
+	select:where(:not([multiple], [size])) option:focus-visible { box-shadow: inset 0 0 0 1.5px var(--focus); }
+	select:where(:not([multiple], [size])) option:disabled { opacity: .5; }
+	select:where(:not([multiple], [size])) optgroup { padding: 0; color: var(--muted); font-size: 11px; font-weight: 600; }
+	select.font-select option { min-height: 34px; font-size: 16px; }
+}
+.strip-list { gap: 0; }
+.strip-size-value { white-space: nowrap; }
+
+/* Tooltips: one for every control, see ControlTips.tsx. */
+.control-tip { position: fixed; inset: auto; margin: 0; width: max-content; max-width: 240px; padding: 5px 9px; border: 0; border-radius: 6px; background: var(--text); color: var(--panel-solid); font-size: 11.5px; font-weight: 500; line-height: 1.35; text-align: center; text-wrap: balance; white-space: normal; overflow: hidden; pointer-events: none; box-shadow: 0 4px 14px -4px #0006; }
+
+/* The round + beside an element, see PlusHandle.tsx. */
+.studio .plus-handle, .plus-handle { display: block; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--accent); cursor: pointer; box-shadow: 0 2px 6px #00000020; }
+.plus-handle > svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.plus-handle > svg > circle { fill: var(--panel-solid); stroke: color-mix(in srgb, var(--accent) 65%, var(--border)); transition: fill .14s ease; }
+.plus-handle:hover, .plus-handle:focus-visible { color: #fff; }
+.plus-handle:hover > svg > circle, .plus-handle:focus-visible > svg > circle { fill: var(--accent-solid); stroke: var(--accent-solid); }

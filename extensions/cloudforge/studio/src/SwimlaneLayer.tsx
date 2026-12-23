@@ -2,8 +2,9 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { PlusHandle } from './PlusHandle.tsx';
 import { useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X } from 'lucide-react';
 import type { Action, BoardItem } from './model.ts';
 import { laneBoxes, laneTitleSize, type LaneEdit } from './swimlanes.ts';
 
@@ -36,6 +37,6 @@ export function SwimlaneLayer({ item, selected, editable, dispatch }: { item: Bo
 				onPointerUp={() => { if (drag.current && sizing && Math.abs(sizing.by) >= 1) { edit({ op: 'size', at: lane.index, size: Math.round((rows ? lane.height : lane.width) + sizing.by) }); } drag.current = undefined; setSizing(undefined); }}
 				onPointerCancel={() => { drag.current = undefined; setSizing(undefined); }}/>}
 		</div>)}
-		{editable && selected && <button type="button" className="swimlane-add nodrag nopan" aria-label="Add a lane" title="Add a lane" onClick={event => { event.stopPropagation(); edit({ op: 'add' }); }}><Plus size={14}/></button>}
+		{editable && selected && <PlusHandle className="swimlane-add" size={24} label="Add a lane" onClick={event => { event.stopPropagation(); edit({ op: 'add' }); }}/>}
 	</div>;
 }
