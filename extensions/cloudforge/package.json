@@ -321,6 +321,22 @@
 					"type": "boolean",
 					"default": true,
 					"description": "%config.aiStudio.titleBar%"
+				},
+				"cloudforge.docs.lookup": {
+					"type": "string",
+					"enum": ["online", "offline", "off"],
+					"enumDescriptions": ["%config.docs.lookup.online%", "%config.docs.lookup.offline%", "%config.docs.lookup.off%"],
+					"default": "online",
+					"scope": "machine",
+					"description": "%config.docs.lookup%"
+				},
+				"cloudforge.docs.cacheMegabytes": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 200,
+					"default": 20,
+					"scope": "machine",
+					"description": "%config.docs.cacheMegabytes%"
 				}
 			}
 		},

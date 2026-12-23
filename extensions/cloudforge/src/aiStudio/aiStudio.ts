@@ -35,6 +35,7 @@ import {
 	type WebviewView,
 	type WebviewViewProvider
 } from 'vscode';
+import { DOCS_SETTINGS, docsEnvironment } from '../learning/docsSettings';
 import { buildMcpServerLaunchConfig, parseIssuedMcpGrant } from '../learning/model';
 import {
 	BRIDGE_KEY_ENV,
@@ -722,7 +723,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (!grant) {
 			return undefined;
 		}
-		const launch = buildMcpServerLaunchConfig(grant);
+		const launch = buildMcpServerLaunchConfig(grant, docsEnvironment());
 		const environment = Object.fromEntries(Object.entries(launch.env).flatMap(([k, v]) => v === null ? [] : [[k, String(v)]]));
 		return { grantId: grant.grantId, command: [launch.command, ...launch.args], environment };
 	}
@@ -1467,6 +1468,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
+	/** A running engine was started with the old documentation settings; the chat stays. */
+	async docsChanged(): Promise<void> {
+		if (this.live) { await this.restart(); }
+	}
+
 	async restart(): Promise<void> {
 		this.generation++;
 		this.starting = undefined;
@@ -1637,6 +1643,9 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('cloudforge.aiStudio.statusBar')) {
 				showStatus();
+			}
+			if (e.affectsConfiguration(DOCS_SETTINGS)) {
+				void provider.docsChanged();
 			}
 		}),
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
