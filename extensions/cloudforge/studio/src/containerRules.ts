@@ -13,7 +13,7 @@ import { resourceDefinition } from './fixture.ts';
 import type { CatalogueField, Resource } from './model.ts';
 
 export interface ContainerRule extends InheritRule {
-	/** Sibling arguments that rule this one out: a public load balancer frontend has no subnet. */
+	/** Sibling arguments that rule this one out, set or inherited: a public load balancer frontend has no subnet, and a subnetwork already says which network. */
 	readonly unless?: readonly string[];
 }
 export interface ContainerRules {
@@ -75,7 +75,7 @@ const notAContainer: Readonly<Record<string, readonly string[]>> = {
 
 /** Container arguments whose names do not say so. A nested one applies to the blocks the resource already has. */
 const additional: Readonly<Record<string, readonly ContainerRule[]>> = {
-	azurerm_application_gateway: [{ attr: 'gateway_ip_configuration.subnet_id', fromType: SUBNET, fromAttr: 'id' }],
+	azurerm_application_gateway: [{ attr: 'gateway_ip_configuration.subnet_id', fromType: SUBNET, fromAttr: 'id' }, { attr: 'frontend_ip_configuration.subnet_id', fromType: SUBNET, fromAttr: 'id', unless: ['public_ip_address_id'] }],
 	azurerm_bastion_host: [{ attr: 'ip_configuration.subnet_id', fromType: SUBNET, fromAttr: 'id' }],
 	azurerm_container_app_environment: [{ attr: 'infrastructure_subnet_id', fromType: SUBNET, fromAttr: 'id' }],
 	azurerm_firewall: [{ attr: 'ip_configuration.subnet_id', fromType: SUBNET, fromAttr: 'id' }],
@@ -115,7 +115,7 @@ export function deriveContainerRules(type: string, fields: readonly Field[]): re
 		for (const field of list) {
 			if (field.readOnly) { continue; }
 			const target = Object.hasOwn(names, field.name) ? names[field.name] : undefined; const attr = prefix + field.name;
-			if (target && field.type === 'string' && target[0] !== type && !skipped.includes(field.name) && !rules.some(rule => rule.attr === attr)) { rules.push({ attr, fromType: target[0], fromAttr: target[1] }); }
+			if (target && field.type === 'string' && target[0] !== type && !skipped.includes(field.name) && !rules.some(rule => rule.attr === attr)) { rules.push({ attr, fromType: target[0], fromAttr: target[1], ...(attr.endsWith('network_interface.network') ? { unless: ['subnetwork'] } : {}) }); }
 			if (field.type === 'block' && field.required && field.children) { visit(field.children, attr + '.'); }
 		}
 	};

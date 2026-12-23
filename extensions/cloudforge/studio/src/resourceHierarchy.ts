@@ -223,6 +223,8 @@ export function inheritedReferences(architecture: Architecture, resource: Resour
 		const source = ancestors.find(item=>resourceDefinition(item).type===rule.fromType);
 		if (!source) { return []; }
 		const path=rule.attr.split('.');
+		const nearer = rule.unless?.map(name => [...path.slice(0,-1),name].join('.'));
+		if (nearer && rules.some(item => nearer.includes(item.attr) && !resource.inheritanceOverrides?.includes(item.attr) && ancestors.some(box => resourceDefinition(box).type===item.fromType))) { return []; }
 		const free = path.length === 1 ? takesFrom(architecture, resource, rule, source) : Object.hasOwn(resource.settings, rule.attr) ? !resource.settings[rule.attr].trim()
 			: leafBlocks(resource.blocks, path.slice(0, -1)).some(block => takesFrom(architecture, resource, rule, source, block));
 		return free ? [{path,source,attribute:rule.fromAttr,expression:resourceAddress(source)+'.'+rule.fromAttr,...(rule.unless?{unless:rule.unless}:{})}] : [];
