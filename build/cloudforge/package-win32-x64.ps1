@@ -13,7 +13,10 @@ param(
     [switch]$UseBuiltDesktop,
     # CloudForge AI Studio engine: cloudforge-agent/packages/cloudforge/dist after `bun run build` and
     # `bun run bundle` (cloudforge-agent.exe, studio/, plugin/, context/). Copied to resources/app/cloudforge-agent.
-    [string]$AgentEngineDir = ''
+    [string]$AgentEngineDir = '',
+    # Agents tab of AI Studio: the folder that `pnpm run build:cloudforge-agents` in fXrazor/orca prints as "bundle",
+    # built on Windows x64. Copied to resources/app/cloudforge-agents. Without it the tab says it is not installed.
+    [string]$AgentStudioDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -240,6 +243,32 @@ try {
         }
     }
 
+    if ($AgentStudioDir) {
+        $studioSource = (Resolve-Path -LiteralPath $AgentStudioDir).ProviderPath
+        $studioManifest = Get-Content -LiteralPath (Join-Path $studioSource 'cloudforge-agents.json') -Raw | ConvertFrom-Json
+        if ($studioManifest.target -cne 'win32-x64') {
+            throw "Agent Studio was built for $($studioManifest.target), not win32-x64."
+        }
+        $studioNode = "runtimes/node-$($studioManifest.nodeSha256)/node.exe"
+        foreach ($requiredRel in @('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'orcad/orcad.js', 'web/web-index.html', $studioNode)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $studioSource $requiredRel) -PathType Leaf)) {
+                throw "Missing Agent Studio file: $requiredRel in $studioSource"
+            }
+        }
+        $studioTarget = Join-Path $app 'cloudforge-agents'
+        if (Test-Path -LiteralPath $studioTarget) { Remove-Item -LiteralPath $studioTarget -Recurse -Force }
+        New-Item -ItemType Directory -Path $studioTarget | Out-Null
+        foreach ($item in @('cloudforge-agents.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'orcad', 'runtimes', 'web')) {
+            Copy-Item -LiteralPath (Join-Path $studioSource $item) -Destination $studioTarget -Recurse
+        }
+        foreach ($copied in @(@($studioNode, $studioManifest.nodeSha256), @('orcad/orcad.js', $studioManifest.serverSha256))) {
+            $copiedHash = (Get-FileHash -LiteralPath (Join-Path $studioTarget $copied[0])).Hash.ToLowerInvariant()
+            if ($copiedHash -cne $copied[1]) {
+                throw "The copied Agent Studio file $($copied[0]) has SHA-256 $copiedHash. Expected $($copied[1])."
+            }
+        }
+    }
+
     # Gate the payload immediately before Inno packages it. Any step that rewrites the staged
     # executable (such as the optional Authenticode signing pass above) must run before this check,
     # which fails if the executable no longer matches its manifest or the pinned build inputs.
@@ -263,6 +292,7 @@ try {
         ServiceSha256 = $hash
         ServiceSigned = $serviceSigned
         AgentEngineSha256 = if ($AgentEngineDir) { $agentHash } else { '' }
+        AgentStudioCommit = if ($AgentStudioDir) { $studioManifest.commit } else { '' }
         VsixSha256 = $vsixHash
         JsonCrackSha256 = $jsonCrackHash
     } | ConvertTo-Json

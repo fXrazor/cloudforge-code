@@ -28,7 +28,7 @@ import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { containerRules } from './containerRules.ts';
-import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+import { drawnDimensions, fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
 import { variableTerraformEdits } from './projectFiles.ts';
@@ -360,27 +360,28 @@ function visuallyInside(resource: Resource, containerId: string, byId: ReadonlyM
 	return false;
 }
 
-/** Lay the new resources out at icon scale, then move that cluster onto `target` (its top-left). */
-function placeNewCluster(architecture: Architecture, members: readonly Resource[], target: { x: number; y: number }): void {
-	if (!members.length) {
-		return;
-	}
-	const ids = new Set(members.map(resource => resource.id));
-	const arranged = arrangeArchitecture({
+/** The new resources laid out at icon scale, ready to be put somewhere as one. */
+function arrangeNewCluster(architecture: Architecture, members: readonly Resource[]): { readonly resources: readonly Resource[]; readonly box: CanvasBounds } | undefined {
+	const resources = members.length ? arrangeArchitecture({
 		...architecture,
 		resources: members.map(resource => structuredClone(resource)),
 		items: [],
-	}, { origin: { x: 0, y: 0 }, refineContainers: false }).resources;
-	const box = unionBounds(arranged);
-	if (!box) {
+	}, { origin: { x: 0, y: 0 }, refineContainers: false }).resources : [];
+	const box = unionBounds(resources);
+	return box ? { resources, box } : undefined;
+}
+
+/** Moves an arranged cluster onto `target` (its top-left). */
+function placeNewCluster(architecture: Architecture, cluster: ReturnType<typeof arrangeNewCluster>, target: Position): void {
+	if (!cluster) {
 		return;
 	}
-	const dx = target.x - box.left;
-	const dy = target.y - box.top;
-	const laid = new Map(arranged.map(resource => [resource.id, resource]));
+	const dx = target.x - cluster.box.left;
+	const dy = target.y - cluster.box.top;
+	const laid = new Map(cluster.resources.map(resource => [resource.id, resource]));
 	for (const resource of architecture.resources) {
 		const next = laid.get(resource.id);
-		if (!next || !ids.has(resource.id)) {
+		if (!next) {
 			continue;
 		}
 		const x = Math.round(next.positions.visual.x + dx);
@@ -392,11 +393,69 @@ function placeNewCluster(architecture: Architecture, members: readonly Resource[
 	}
 }
 
+const union = (a: CanvasBounds, b: CanvasBounds): CanvasBounds => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) });
+/** The area two boxes share. */
+const shared = (a: CanvasBounds, b: CanvasBounds) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+
+/**
+ * Where a new cluster goes in a box that already holds something. Nothing that is there moves, so the box may only
+ * grow over empty canvas: first a free place inside it, beside or below what it holds; then growing to the right or
+ * down, whichever covers less of the boxes around it.
+ */
+function placeInContainer(architecture: Architecture, container: Resource, size: { readonly width: number; readonly height: number }, preserved: readonly Resource[], byId: ReadonlyMap<string, Resource>): Position {
+	// Measured without the newcomers, which have no place yet.
+	const standing: Architecture = { ...architecture, resources: [...preserved] };
+	const boxOf = (resource: Resource): CanvasBounds => {
+		if (!isResourceContainer(resource)) { return resourceCanvasBounds(resource); }
+		const { x, y } = resource.positions.visual;
+		const { width, height } = drawnDimensions(standing, resource, 'visual');
+		return { left: x, top: y, right: x + width, bottom: y + height };
+	};
+	const own = boxOf(container);
+	const origin = { x: own.left + LAYOUT.padX, y: own.top + LAYOUT.padTop };
+	const drawings = architecture.items.filter(item => item.kind !== 'frame').map((item): CanvasBounds => ({ left: item.positions.visual.x, top: item.positions.visual.y, right: item.positions.visual.x + item.width, bottom: item.positions.visual.y + item.height }));
+	const inside = [...preserved.filter(resource => visuallyInside(resource, container.id, byId)).map(boxOf), ...drawings.filter(area => shared(area, own) > 0)];
+	if (!inside.length) {
+		return origin;
+	}
+	const at = ({ x, y }: Position): CanvasBounds => ({ left: x, top: y, right: x + size.width, bottom: y + size.height });
+	const free = (spot: Position) => inside.every(area => shared(area, at(spot)) === 0);
+	const fits = (spot: Position) => { const area = at(spot); return area.right + LAYOUT.padX <= own.right && area.bottom + LAYOUT.padBottom <= own.bottom; };
+	const content = inside.reduce(union);
+	const beside = { x: content.right + LAYOUT.columnGap, y: Math.max(origin.y, content.top) };
+	const below = { x: Math.max(origin.x, content.left), y: content.bottom + LAYOUT.rowGap };
+	const slots = [beside, ...[origin.y, ...inside.map(area => area.bottom + LAYOUT.rowGap)].sort((a, b) => a - b).flatMap(y => [origin.x, ...inside.map(area => area.right + LAYOUT.rowGap)].sort((a, b) => a - b).map(x => ({ x, y })))];
+	const slot = slots.find(spot => spot.x >= origin.x && spot.y >= origin.y && fits(spot) && free(spot));
+	if (slot) {
+		return slot;
+	}
+	/** How much this box, grown around the cluster, would newly cover of what stands around it, and so on outwards. */
+	const covers = (spot: Position): number => {
+		let covered = 0;
+		let grown = union(own, { left: spot.x, top: spot.y, right: spot.x + size.width + LAYOUT.padX, bottom: spot.y + size.height + LAYOUT.padBottom });
+		let current: Resource | undefined = container;
+		const seen = new Set<string>();
+		while (current && !seen.has(current.id)) {
+			seen.add(current.id);
+			const before = boxOf(current);
+			const parent: string | undefined = visualParentId(current);
+			for (const other of preserved) {
+				if (other.id !== current.id && visualParentId(other) === parent) { covered += shared(grown, boxOf(other)) - shared(before, boxOf(other)); }
+			}
+			for (const area of drawings) { covered += shared(grown, area) - shared(before, area); }
+			current = parent ? byId.get(parent) : undefined;
+			if (current) { grown = union(boxOf(current), { ...grown, right: grown.right + LAYOUT.padX, bottom: grown.bottom + LAYOUT.padBottom }); }
+		}
+		return covered;
+	};
+	return covers(below) < covers(beside) ? below : beside;
+}
+
 /**
  * Place resources added since the last refresh.
  * Reads where the open diagram actually sits and puts the new cluster just to its right,
  * at the same icon spacing as a newly opened architecture. Existing positions stay put.
- * A new resource drawn inside an existing container sits beside that container's current icons.
+ * A new resource drawn inside an existing container takes a free place in it.
  */
 export function layoutNewResources(architecture: Architecture, preservedIds: ReadonlySet<string>): void {
 	const newcomers = architecture.resources.filter(resource => !preservedIds.has(resource.id));
@@ -432,17 +491,21 @@ export function layoutNewResources(architecture: Architecture, preservedIds: Rea
 		attached.set(containerId, list);
 	}
 
-	for (const [containerId, members] of attached) {
+	// Innermost first: a box that grows because of what is added to it is then in the way at its new size.
+	const depth = (id: string) => { let count = 0; const seen = new Set<string>(); for (let at: string | undefined = id; at && !seen.has(at); at = byId.has(at) ? visualParentId(byId.get(at)!) : undefined) { seen.add(at); count++; } return count; };
+	for (const [containerId, members] of [...attached].sort((a, b) => depth(b[0]) - depth(a[0]))) {
 		const container = byId.get(containerId);
 		if (!container) {
 			free.push(...members);
 			continue;
 		}
-		const content = unionBounds(preserved.filter(resource => visuallyInside(resource, containerId, byId)));
-		const target = content
-			? { x: content.right + LAYOUT.columnGap, y: content.top }
-			: { x: container.positions.visual.x + LAYOUT.padX, y: container.positions.visual.y + LAYOUT.padTop };
-		placeNewCluster(architecture, members, target);
+		const cluster = arrangeNewCluster(architecture, members);
+		if (cluster) {
+			const size = { width: cluster.box.right - cluster.box.left, height: cluster.box.bottom - cluster.box.top };
+			placeNewCluster(architecture, cluster, placeInContainer(architecture, container, size, preserved, byId));
+			// What is placed now is in the way of the next cluster.
+			preserved.push(...members);
+		}
 	}
 
 	if (!free.length) {
@@ -450,7 +513,7 @@ export function layoutNewResources(architecture: Architecture, preservedIds: Rea
 	}
 	const freeIds = new Set(free.map(resource => resource.id));
 	const occupied = unionBounds(architecture.resources.filter(resource => !freeIds.has(resource.id)), architecture.items);
-	placeNewCluster(architecture, free, occupied
+	placeNewCluster(architecture, arrangeNewCluster(architecture, free), occupied
 		? { x: occupied.right + LAYOUT.columnGap, y: occupied.top }
 		: { x: 60, y: 60 });
 }

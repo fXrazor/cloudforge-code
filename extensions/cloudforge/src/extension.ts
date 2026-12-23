@@ -48,6 +48,7 @@ import { buildStartScreenContext, isPathComponent } from './project/model';
 import { isArchitectureSourceName } from './templates/importPlan';
 import { ResourceIconIndex } from './resourceIcons';
 import { activateTemplates } from './templates/index';
+import type { TemplateLayoutSeed } from './templates/libraryPanel';
 import { isValidArchitectureName } from './importSelections';
 import { StartupSequence } from './startup/startupSequence';
 import { showStartupStatus } from './startup/startupStatus';
@@ -3926,6 +3927,7 @@ export function activate(context: ExtensionContext): void {
 	});
 	// Live reverse sync: saving a Terraform source file in Code OSS refreshes the open CloudForge Canvas.
 	let tfSaveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+	let beforeRefresh: (() => Promise<void>) | undefined;
 	const isTerraformUri = (uri: Uri) => {
 		const lower = uri.path.toLowerCase();
 		// `terraform init` writes module copies under .terraform; they are not the architecture's files.
@@ -3948,7 +3950,8 @@ export function activate(context: ExtensionContext): void {
 			if (!active) {
 				return;
 			}
-			void showGraph(provider, treeView, active.workspaceId, active.architectureId).then(refreshed => {
+			void showGraph(provider, treeView, active.workspaceId, active.architectureId).then(async refreshed => {
+				await beforeRefresh?.();
 				if (refreshed) {
 					updateStatusBar(refreshed);
 					syncProblems(refreshed);
@@ -8472,6 +8475,25 @@ export function activate(context: ExtensionContext): void {
 			? { ok: true, message: l10n.t('Added {0}.', planned.plan.summary) + (planned.secrets.length ? ' ' + l10n.t('Set {0} under Variables before you deploy.', planned.secrets.join(', ')) : ''), addresses: planned.addresses }
 			: { ok: false, message: applied.message };
 	};
+	const createGeneratedArchitecture = async (name: string, files: readonly { readonly fileName: string; readonly contents: string }[], layout?: TemplateLayoutSeed): Promise<boolean> => {
+		const created = await templatesController.createArchitectureFromTemplateFiles(name, files, layout);
+		if (created) {
+			const createdArchitecture = projectControllerRef.current?.current?.architectures.find(item => item.displayName === name);
+			const createdProject = projectControllerRef.current?.current;
+			if (createdArchitecture && createdProject) {
+				await changeRecorder.recordNow({ workspaceId: createdProject.workspaceId, architectureId: createdArchitecture.architectureId }, {
+					origin: 'import', operation: 'architecture-create', authoring: 'generated', label: l10n.t('Created {0} from a template', name), subsystems: ['files'],
+				});
+			}
+			await forgeHistory?.recordOperation({
+				architectureName: name,
+				label: l10n.t('Created {0} from a template', name),
+				createdFiles: files.map(file => file.fileName),
+				snapshotIds: [],
+			});
+		}
+		return created;
+	};
 	activateTemplates(context, {
 		callService,
 		project: () => {
@@ -8484,25 +8506,7 @@ export function activate(context: ExtensionContext): void {
 			} : undefined;
 		},
 		onDidChangeProject: projectChanged.event,
-		createArchitecture: async (name, files, layout) => {
-			const created = await templatesController.createArchitectureFromTemplateFiles(name, files, layout);
-			if (created) {
-				const createdArchitecture = projectControllerRef.current?.current?.architectures.find(item => item.displayName === name);
-				const createdProject = projectControllerRef.current?.current;
-				if (createdArchitecture && createdProject) {
-					await changeRecorder.recordNow({ workspaceId: createdProject.workspaceId, architectureId: createdArchitecture.architectureId }, {
-						origin: 'import', operation: 'architecture-create', authoring: 'generated', label: l10n.t('Created {0} from a template', name), subsystems: ['files'],
-					});
-				}
-				await forgeHistory?.recordOperation({
-					architectureName: name,
-					label: l10n.t('Created {0} from a template', name),
-					createdFiles: files.map(file => file.fileName),
-					snapshotIds: [],
-				});
-			}
-			return created;
-		},
+		createArchitecture: createGeneratedArchitecture,
 		readActiveArchitecture,
 		applyNewArchitectureFiles,
 		isValidArchitectureName,
@@ -8921,6 +8925,14 @@ export function activate(context: ExtensionContext): void {
 			canvas.setGuidedPreview(scope, data);
 		},
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
+		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
+		async createArchitecture(wanted, files, layout) {
+			const taken = new Set(templatesController.current?.architectures.map(item => item.displayName.toLowerCase()));
+			let name = wanted;
+			for (let n = 2; taken.has(name.toLowerCase()); n++) { name = `${wanted} ${n}`; }
+			return createGeneratedArchitecture(name, files, { templateName: name, layout, remaps: {}, placement: 'asIs' });
+		},
+		bindBeforeRefresh: ready => { beforeRefresh = ready; },
 		async revealCanvas() {
 			const graph = provider.getGraph();
 			if (!graph) {

@@ -256,6 +256,11 @@ label.view-row:hover { background: var(--hover); }
 .canvas-grid { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; background: var(--canvas); pointer-events: none; }
 .canvas-grid path { fill: none; stroke: var(--grid-line); stroke-width: 1; }
 .canvas-grid circle { fill: var(--grid-dot); }
+/* What the agents in Agent Studio hold or just changed. */
+.agent-mark { --agent: #6d4bd8; position: absolute; left: 0; top: 0; transform-origin: 0 0; border: 2px solid var(--agent); pointer-events: none; }
+.agent-mark.is-changed { border-style: dashed; }
+.agent-mark.colour-1 { --agent: #0f766e; } .agent-mark.colour-2 { --agent: #a8480b; } .agent-mark.colour-3 { --agent: #be185d; } .agent-mark.colour-4 { --agent: #1d4ed8; } .agent-mark.colour-5 { --agent: #4d7c0f; }
+.agent-mark > span { position: absolute; left: -2px; top: 0; transform-origin: 0 0; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px 4px 4px 0; background: var(--agent); color: #fff; font-size: 11px; line-height: 1.3; white-space: nowrap; }
 .object-dimensions { position: absolute; left: 0; top: 0; transform-origin: 0 0; padding: 2px 6px; border-radius: 4px; background: var(--accent-solid); color: #fff; font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: none; }
 .container-style-switch { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); pointer-events: auto; cursor: pointer; }
 .container-style-switch:hover, .container-style-switch:focus-visible { background: var(--selection); color: var(--accent); }
@@ -2082,3 +2087,12 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .comment-mentions { position: absolute; left: 14px; right: 14px; bottom: calc(100% - 6px); z-index: 2; display: grid; padding: 5px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-solid); box-shadow: 0 8px 28px rgb(0 0 0 / .22); }
 .comment-panel .comment-mentions button { width: 100%; border: 0; text-align: left; } .comment-mentions button[aria-selected='true'] { background: color-mix(in srgb, var(--accent) 14%, transparent); } .comment-mentions img { width: 16px; height: 16px; } .comment-mentions span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .comment-mentions small { color: var(--muted); }
 .node-comment-pin.is-on-drawing { position: absolute; left: 0; top: -30px; z-index: 5; margin: 0; } .resource-node.visual .node-comment-pin + .doc-badge { left: 24px; }
+
+/* A proposed design, before anything is applied. The colour of the edge says what happens to a resource. */
+.react-flow__node.guided-box, .react-flow__node.guided-card { padding: 0; border: 1px solid var(--change); border-radius: 9px; color: var(--text); background: var(--panel-solid); font-size: 13px; text-align: left; }
+.react-flow__node.guided-box { background: color-mix(in srgb, var(--change) 5%, transparent); } .react-flow__node.guided-card { border-left-width: 4px; }
+.react-flow__node.selected.guided-box, .react-flow__node.selected.guided-card { box-shadow: 0 0 0 2px var(--accent); }
+.guided-card span { display: grid; gap: 3px; align-content: center; height: 100%; padding: 6px 10px; } .guided-box span { display: flex; align-items: baseline; gap: 8px; padding: 12px 14px; }
+.guided-card strong, .guided-box strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .guided-card small, .guided-box small { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
+.guided-card em, .guided-box em { color: var(--change); font-size: 11.5px; font-style: normal; font-weight: 600; } .guided-box em { margin-left: auto; }
+.guided-card .react-flow__handle, .guided-box .react-flow__handle { opacity: 0; }

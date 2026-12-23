@@ -1,0 +1,301 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// AI Studio, Agents tab: the pure parts. The tab shows Orca's interface (MIT, Lovecast Inc.) from the server
+// CloudForge ships in `cloudforge-agents`, with CloudForge's own agent engine as one of its agents.
+
+import * as path from 'node:path';
+import { BRIDGE_PROVIDER_ID, bridgeProviderConfig, type BridgeModel } from './aiStudioModel.ts';
+import type { CanvasAgentMark } from '../canvas/protocol.ts';
+
+export interface AgentsLayout {
+	readonly dir: string;
+	/** The Node.js the server was built with. It refuses to start on another one. */
+	readonly node: string;
+	readonly server: string;
+	readonly web: string;
+}
+
+/** Folders to look in, first match wins: the setting, then the copy CloudForge ships in its app folder. */
+export function agentsCandidates(setting: string | undefined, appRoot: string): string[] {
+	const trimmed = setting?.trim();
+	return [...(trimmed ? [trimmed] : []), path.join(appRoot, 'cloudforge-agents')];
+}
+
+/** `runtimes` is what the `runtimes` folder holds: one `node-<sha256>` folder per shipped runtime. */
+export function agentsLayout(dir: string, platform: NodeJS.Platform, runtimes: readonly string[]): AgentsLayout | undefined {
+	const runtime = runtimes.find(name => /^node-[0-9a-f]{64}$/.test(name));
+	return runtime ? {
+		dir,
+		node: path.join(dir, 'runtimes', runtime, ...(platform === 'win32' ? ['node.exe'] : ['bin', 'node'])),
+		server: path.join(dir, 'orcad', 'orcad.js'),
+		web: path.join(dir, 'web')
+	} : undefined;
+}
+
+/** Loopback only. `port` is the one used last time, so the interface keeps its own settings; 0 takes any free one. */
+export function serverArgs(layout: AgentsLayout, port: number): string[] {
+	return [layout.server, '--json', '--bind', '127.0.0.1', '--refuse-public', '--port', String(port), '--web-client-root', layout.web];
+}
+
+const OWN_VARIABLES = /^(CLOUDFORGE_|ELECTRON_|VSCODE_|ORCA_|OPENCODE_)/i;
+/** Sign-ins kept for Terraform and the cloud command lines. An agent has no use for them here. */
+const CLOUD_CREDENTIALS = /^(AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|WEB_IDENTITY_TOKEN_FILE|CONTAINER_)|ARM_|AZURE_(CLIENT_|TENANT_ID|USERNAME|PASSWORD|FEDERATED_)|GOOGLE_(CREDENTIALS|APPLICATION_CREDENTIALS|OAUTH_ACCESS_TOKEN)|CLOUDSDK_AUTH_|TF_VAR_|TF_TOKEN_|VAULT_TOKEN|OCI_|TF_CLI_ARGS)/i;
+
+/** CloudForge's own switches and cloud sign-ins never reach the server, because every agent inherits what it has. */
+export function serverEnvironment(base: NodeJS.ProcessEnv, dataDir: string): NodeJS.ProcessEnv {
+	const kept = Object.entries(base).filter(([name]) => !OWN_VARIABLES.test(name) && !CLOUD_CREDENTIALS.test(name));
+	return {
+		...Object.fromEntries(kept),
+		ORCA_USER_DATA: dataDir,
+		ORCA_BACKGROUND_LAUNCH: '1',
+		// Closing our end of the channel stops the server cleanly, also when CloudForge itself goes away.
+		ORCA_BUNDLED_LAUNCHER_CHANNEL: '1',
+		// Without this Orca keeps agents working in the background after the app that shows them has closed.
+		ORCAD_END_TERMINALS_ON_STOP: '1',
+		ORCA_TELEMETRY_DISABLED: '1',
+		DO_NOT_TRACK: '1'
+	};
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** An address in the server's own answer, only when it is this computer. */
+export function loopbackUrl(value: unknown): string | undefined {
+	if (typeof value !== 'string' || value.length > 8192) { return undefined; }
+	try {
+		const url = new URL(value);
+		return url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The first line the server prints once it accepts connections. Other lines are not for us. */
+export function parseReady(line: string): { readonly url: string; readonly port: number } | undefined {
+	if (!line.startsWith('{')) { return undefined; }
+	try {
+		const value: unknown = JSON.parse(line);
+		const pairing = isRecord(value) && value.type === 'orca_server_ready' && isRecord(value.pairing) ? value.pairing : undefined;
+		const url = loopbackUrl(pairing?.webClientUrl);
+		return url ? { url, port: Number(new URL(url).port) } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export interface Runtime {
+	/** The local pipe or socket. */
+	readonly endpoint: string;
+	readonly authToken: string;
+	readonly pid: number;
+	/** Where the interface connects, such as `ws://127.0.0.1:40841`. */
+	readonly address: string;
+}
+
+/** `orca-runtime.json`, which the server writes for programs of the same user: its local pipe and key. */
+export function parseRuntime(value: unknown): Runtime | undefined {
+	if (!isRecord(value) || typeof value.authToken !== 'string' || typeof value.pid !== 'number' || !Array.isArray(value.transports)) { return undefined; }
+	const local = value.transports.find(t => isRecord(t) && t.kind !== 'websocket' && typeof t.endpoint === 'string') as { endpoint: string } | undefined;
+	const address = value.transports.find(t => isRecord(t) && t.kind === 'websocket' && typeof t.endpoint === 'string' && /^ws:\/\/127\.0\.0\.1:\d+$/.test(t.endpoint)) as { endpoint: string } | undefined;
+	return local && address ? { endpoint: local.endpoint, authToken: value.authToken, pid: value.pid, address: address.endpoint } : undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// CloudForge Agent as one of the agents
+
+/** Orca knows the OpenCode 2 agent by its file name, so our engine is offered under that name. */
+export function agentLink(dataRoot: string, platform: NodeJS.Platform): string {
+	return path.join(dataRoot, 'bin', platform === 'win32' ? 'opencode2.exe' : 'opencode2');
+}
+
+/** Which engine file the link points at. A new build has another size or date, and the link is made again. */
+export function engineStamp(stat: { readonly size: number; readonly mtimeMs: number }): string {
+	return `${stat.size}:${Math.round(stat.mtimeMs)}`;
+}
+
+/** Engine config for CloudForge Agent in the Agents tab: the engine's own rules, our plugin and the connected models. */
+export function agentConfig(input: {
+	readonly rules: Record<string, unknown>;
+	readonly plugin: string;
+	readonly scopesFile: string;
+	readonly baseURL: string;
+	readonly keyFile: string;
+	readonly models: readonly BridgeModel[];
+	/** Signed-in subscriptions the engine may use besides CloudForge's own models. */
+	readonly subscriptions: readonly string[];
+	/** `provider/model` of the chat, so a new agent starts with the model the user already chose. */
+	readonly model?: string;
+}): Record<string, unknown> {
+	const providers = bridgeProviderConfig(input.baseURL, input.models) as Record<string, { env?: unknown; settings: Record<string, unknown> }>;
+	for (const provider of Object.values(providers)) {
+		// The key is read from a private file. In the environment every agent could print it into a transcript.
+		delete provider.env;
+		provider.settings = { ...provider.settings, apiKey: `{file:${input.keyFile}}` };
+	}
+	// The engine finds credentials by itself, such as AWS keys kept for Terraform. Prompts must never go there by surprise.
+	const use = (resource: string, effect: 'allow' | 'deny') => ({ action: 'provider.use', resource, effect });
+	const allowed = [BRIDGE_PROVIDER_ID, ...input.subscriptions];
+	return {
+		...input.rules,
+		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
+		default_agent: 'architect',
+		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
+		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile } }],
+		...(input.models.length ? { providers } : {})
+	};
+}
+
+export interface RpcCall { readonly method: string; readonly params: Record<string, unknown> }
+
+/** What CloudForge Agent needs each time the server starts: its command, and folders apart from any other OpenCode. */
+export function agentCalls(link: string, configFile: string, dataRoot: string): RpcCall[] {
+	const environment: Record<string, string> = {
+		// The chat's sign-ins and conversations are here too. Orca writes a status plugin into the config folder, so that one is apart.
+		XDG_DATA_HOME: path.join(dataRoot, 'data'),
+		XDG_CACHE_HOME: path.join(dataRoot, 'cache'),
+		XDG_CONFIG_HOME: path.join(dataRoot, 'agents-setup', 'config'),
+		XDG_STATE_HOME: path.join(dataRoot, 'agents-setup', 'state'),
+		OPENCODE_CONFIG: configFile,
+		OPENCODE_DISABLE_AUTOUPDATE: '1',
+		OPENCODE_DISABLE_MODELS_FETCH: '1',
+		OPENCODE_DISABLE_FREE_MODELS: '1',
+		OPENCODE_DISABLE_CLAUDE_CODE: '1',
+		OPENCODE_DISABLE_PROJECT_CONFIG: '1'
+	};
+	const mutate = (params: Record<string, unknown>): RpcCall => ({ method: 'settings.mutateAgentLaunch', params });
+	return [
+		mutate({ type: 'command', agent: 'opencode2', value: `"${link}" --standalone` }),
+		...Object.entries(environment).map(([name, value]) => mutate({ type: 'environment-set', agent: 'opencode2', name, value }))
+	];
+}
+
+/** Applied once. Afterwards these are the user's own choices in Agent Studio's settings. */
+export const FIRST_START_CALLS: readonly RpcCall[] = [
+	// Orca starts agents with full access. Here they ask before they run a command or change a file.
+	{ method: 'settings.mutateAgentLaunch', params: { type: 'permission', choice: 'ask' } },
+	{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: 'opencode2' } },
+	{ method: 'settings.update', params: { botsEnabled: false } }
+];
+
+// ---------------------------------------------------------------------------------------------
+// Architectures as projects
+
+export interface AgentScope { readonly engineFile?: string; readonly commentsFile?: string; readonly cache?: string }
+
+/** The name agents see before each CloudForge tool. Two architectures with one name stay apart by their id. */
+export function mcpServerName(architecture: string | undefined, architectureId: string): string {
+	const slug = (architecture ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
+	const id = architectureId.replace(/[^A-Za-z0-9]/g, '').slice(-4).toLowerCase();
+	return ['cloudforge', slug, id].filter(Boolean).join('-');
+}
+
+export function mcpServerParams(name: string, launch: { readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }, repoId: string): Record<string, unknown> {
+	return {
+		config: { name, command: launch.command, args: [...launch.args], env: Object.entries(launch.env).map(([key, value]) => ({ key, value })) },
+		workspaces: { later: false, on: [repoId], off: [] }
+	};
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the tab shows
+
+export type AgentsState = 'off' | 'missing' | 'starting' | 'ready' | 'failed';
+
+export interface AgentsView {
+	readonly state: AgentsState;
+	/** Another number means another server, and every frame needs a new address. */
+	readonly generation: number;
+	readonly message: string;
+	readonly searched: readonly string[];
+	/** The architecture open in CloudForge. */
+	readonly architecture?: string;
+	/** Set while the agents on screen belong to another architecture than the open one. */
+	readonly elsewhere?: string;
+	readonly live: boolean;
+	readonly room: LiveRoom;
+	/** Another CloudForge window started the server. */
+	readonly shared: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Agents at work (readLiveAgents)
+
+export interface LiveAgent {
+	readonly id: string;
+	readonly name: string;
+	readonly doing: string;
+	/** Blocks it holds, so no other agent changes them. */
+	readonly claims: readonly string[];
+	readonly recent: readonly string[];
+}
+export interface LiveEvent {
+	readonly sequence: number;
+	readonly at: string;
+	readonly agent: string;
+	readonly kind: 'joined' | 'edited' | 'refused' | 'left';
+	readonly text: string;
+	readonly addresses: readonly string[];
+	readonly renamed: readonly (readonly [string, string])[];
+}
+export interface LiveRoom { readonly sequence: number; readonly agents: readonly LiveAgent[]; readonly events: readonly LiveEvent[] }
+
+/** How long a block stays marked after an agent changed it. */
+const CHANGED_MS = 15_000;
+const COLOURS = 6;
+
+/** The marks for the canvas: what each agent holds, then what was changed a moment ago. One mark per block. */
+export function canvasMarks(room: LiveRoom, now: number): CanvasAgentMark[] {
+	const colour = new Map(room.agents.map((agent, index) => [agent.name, index % COLOURS]));
+	const marks = new Map<string, CanvasAgentMark>();
+	for (const agent of room.agents) {
+		for (const address of agent.claims) { marks.set(address, { address, agent: agent.name, colour: colour.get(agent.name)!, state: 'working' }); }
+	}
+	for (const event of room.events.toReversed()) {
+		if (event.kind !== 'edited' || !(now - Date.parse(event.at) < CHANGED_MS)) { continue; }
+		for (const address of event.addresses) {
+			if (!marks.has(address)) { marks.set(address, { address, agent: event.agent, colour: colour.get(event.agent) ?? 0, state: 'changed' }); }
+		}
+	}
+	return [...marks.values()];
+}
+
+export const EMPTY_ROOM: LiveRoom = { sequence: 0, agents: [], events: [] };
+const EVENT_KINDS = new Set(['joined', 'edited', 'refused', 'left']);
+const KEPT_EVENTS = 60;
+
+const text = (value: unknown, max: number): string => typeof value === 'string' ? value.slice(0, max) : '';
+const texts = (value: unknown, max = 60): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length <= 300).slice(0, max) : [];
+
+export function parseLiveRoom(value: unknown): LiveRoom | undefined {
+	if (!isRecord(value) || typeof value.sequence !== 'number' || !Array.isArray(value.agents) || !Array.isArray(value.events)) { return undefined; }
+	return {
+		sequence: value.sequence,
+		agents: value.agents.filter(isRecord).slice(0, 32).map(a => ({
+			id: text(a.id, 64),
+			name: text(a.name, 80),
+			doing: text(a.doing, 200),
+			claims: Array.isArray(a.claims) ? texts(a.claims.map(c => isRecord(c) ? c.address : undefined)) : [],
+			recent: texts(a.recent)
+		})),
+		events: value.events.filter(isRecord).flatMap(e => typeof e.sequence === 'number' && EVENT_KINDS.has(String(e.kind)) ? [{
+			sequence: e.sequence,
+			at: text(e.at, 40),
+			agent: text(e.agent, 80),
+			kind: e.kind as LiveEvent['kind'],
+			text: text(e.text, 400),
+			addresses: texts(e.addresses),
+			renamed: Array.isArray(e.renamed) ? e.renamed.filter((r): r is [string, string] => Array.isArray(r) && r.length === 2 && r.every(v => typeof v === 'string')) : []
+		}] : [])
+	};
+}
+
+/** The room as it is now, with the new events after the ones already known. */
+export function mergeRoom(known: LiveRoom, next: LiveRoom): LiveRoom {
+	const events = next.sequence < known.sequence ? next.events : [...known.events, ...next.events.filter(e => e.sequence > known.sequence)];
+	return { sequence: next.sequence, agents: next.agents, events: events.slice(-KEPT_EVENTS) };
+}

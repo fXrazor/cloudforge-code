@@ -39,3 +39,13 @@ See the [20 December handoff](../HANDOFF.md) for implementation and check result
 - [x] Connect a selected local Orca context and gate the three isolated roles on dependent tasks.
 - [x] Test offline and ambiguous runtime states, cancellation, stale scope, provider failure, negative assessment and safe cleanup.
 - [x] Run native Codex and Claude Code together in the staged desktop, inspect explanations and Terraform, confirm one pending receipt, and compare the source after shutdown.
+
+### Agents and Quiz tabs, 23 December
+- [x] Show Orca's interface and CloudForge Agent as the Agents tab of the same panel. Keep guided design, history, fork, rewind and comments.
+- [x] Let several agents change one saved architecture: grant switch, claims, expected text, Restore Center entry per edit, marks on the canvas.
+- [x] Quiz tab: question banks from PDF, text and Markdown, sessions, hints, tutor, practice architecture.
+- [x] `cloudforge_superpower`: seven workflows instead of loading every skill.
+- [x] One command for the Agents tab's folder and a parameter in the packaging script.
+- [ ] Build the folder on Windows and package it. Open the Agents tab in the installed app.
+- [ ] Two real agents (Claude Code and Codex) changing one architecture with the switch on.
+- [ ] A real question PDF from Dale, start to finish, with a real model as tutor.

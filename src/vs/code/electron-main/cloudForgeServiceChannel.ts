@@ -62,13 +62,13 @@ const coordinatorShutdownRpcTimeoutMs = 3000;
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures', 'installGit',
+	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
+	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts', 'listLiveCloudRegions', 'listCloudIdentities',
 	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
@@ -80,13 +80,21 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
-	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant',
+	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'readLiveAgents', 'searchKnowledge', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
 	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory'
 ]);
+
+/** What Quiz Studio can ask for in one `study` request. */
+const studyOperations: ReadonlySet<string> = new Set([
+	'certifications', 'importText', 'readImport', 'importKeys', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
+	'startSession', 'sessions', 'session', 'answer', 'flag', 'hint', 'reveal', 'finish', 'progress', 'remember'
+]);
+/** Below the service's own limit of 2 MiB for a request. */
+const maxStudyRequestChars = 1_500_000;
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;
@@ -232,6 +240,10 @@ function validateSaveLocalTemplate(value: Record<string, unknown>): Record<strin
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
 	return Object.keys(value).every(key => keys.includes(key));
+}
+
+function isCount(value: unknown, maximum: number): value is number {
+	return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= maximum;
 }
 
 /** A Terraform provider alias (`west` in `azurerm.west`), as the service accepts it. */
@@ -708,6 +720,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'summarizeArchitectures': {
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
 		}
+		case 'deleteArchitecture': {
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId)
+				? { workspaceId: value.workspaceId, architectureId: value.architectureId } : undefined;
+		}
 		case 'renameArchitecture': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'name']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) || !isPathComponent(value.name)) {
 				return undefined;
@@ -1168,6 +1184,14 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				provider: value.provider,
 				...(value.intent !== undefined ? { intent: value.intent } : {}),
 			};
+		}
+		case 'listAzureExistingResources': {
+			if (typeof value.resourceType !== 'string' || !/^azurerm_[a-z0-9_]{1,96}$/.test(value.resourceType)) {
+				return undefined;
+			}
+			const { resourceType, ...scope } = value;
+			const rest = validateCloudForgeServiceParams('listAzureResourceGroups', scope);
+			return rest && { ...rest, resourceType };
 		}
 		case 'listAzureResourceGroups':
 		case 'listAzureKeyVaults': {
@@ -2378,6 +2402,27 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			}
 			return { grantId: value.grantId };
 		}
+		case 'setMcpGrantLive': {
+			return hasOnlyKeys(value, ['grantId', 'live']) && isOpaqueId(value.grantId) && typeof value.live === 'boolean'
+				? { grantId: value.grantId, live: value.live } : undefined;
+		}
+		case 'readLiveAgents': {
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'sinceSequence']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId) && isCount(value.sinceSequence, Number.MAX_SAFE_INTEGER)
+				? { workspaceId: value.workspaceId, architectureId: value.architectureId, sinceSequence: value.sinceSequence } : undefined;
+		}
+		case 'study': {
+			// Banks and sessions belong to the person, not to a workspace. The service checks the rest of each request.
+			return typeof value.op === 'string' && studyOperations.has(value.op) && JSON.stringify(value).length <= maxStudyRequestChars ? value : undefined;
+		}
+		case 'importStudyDocument': {
+			// `path` is broker-owned: it comes from the Electron-main native picker only.
+			return hasOnlyKeys(value, []) ? {} : undefined;
+		}
+		case 'searchKnowledge': {
+			return hasOnlyKeys(value, ['query', 'mode', 'cacheMegabytes', 'tokens']) && typeof value.query === 'string' && value.query.trim().length > 0 && value.query.length <= 6000
+				&& (value.mode === 'online' || value.mode === 'offline' || value.mode === 'off') && isCount(value.cacheMegabytes, 200) && isCount(value.tokens, 6000)
+				? { query: value.query, mode: value.mode, cacheMegabytes: value.cacheMegabytes, tokens: value.tokens } : undefined;
+		}
 	}
 }
 
@@ -2706,6 +2751,8 @@ export interface ICloudForgeRequestContext {
 	pickExportDestination?(): Promise<string | undefined>;
 	/** Opens a native template package `.zip` picker owned by the calling window. `undefined` when cancelled. */
 	pickTemplatePackage?(): Promise<string | undefined>;
+	/** A document with questions, for Quiz Studio. */
+	pickStudyDocument?(): Promise<string | undefined>;
 }
 
 export type CloudForgeResolvedRequest =
@@ -2798,6 +2845,13 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
 				return { kind: 'failure', code: 'SCOPE_DENIED' };
 			}
 			return { kind: 'call', params: { ...params, destinationPath } };
+		}
+		case 'importStudyDocument': {
+			const path = await context.pickStudyDocument?.();
+			if (path === undefined) {
+				return { kind: 'failure', code: 'CANCELLED' };
+			}
+			return isLocalPath(path) ? { kind: 'call', params: { path } } : { kind: 'failure', code: 'SCOPE_DENIED' };
 		}
 		case 'importTemplatePackageFile': {
 			const archivePath = await context.pickTemplatePackage?.();
@@ -3232,7 +3286,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				pickSchemaFile: () => this.pickSchemaFile(window.win ?? undefined),
 				pickMirrorArchive: () => this.pickMirrorArchive(window.win ?? undefined),
 				pickExportDestination: () => this.pickExportDestination(window.win ?? undefined),
-				pickTemplatePackage: () => this.pickTemplatePackage(window.win ?? undefined)
+				pickTemplatePackage: () => this.pickTemplatePackage(window.win ?? undefined),
+				pickStudyDocument: () => this.pickStudyDocument(window.win ?? undefined)
 			});
 			if (request.kind === 'failure') {
 				return safeFailure(new CloudForgeServiceError(request.code)) as T;
@@ -3646,7 +3701,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		if (
 			method === 'openProject' || method === 'grantProject' || (method === 'adoptProject' && params?.pickFolder !== true) ||
 			method === 'importRepository' || method === 'importArchitectureFiles' ||
-			method === 'removeRepository' || method === 'createArchitecture' || method === 'renameArchitecture'
+			method === 'removeRepository' || method === 'createArchitecture' || method === 'renameArchitecture' || method === 'deleteArchitecture'
 		) {
 			if (isRecord(value) && value.kind === 'project') {
 				if (isOpaqueId(value.workspaceId)) {
@@ -3882,6 +3937,19 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			buttonLabel: localize('cloudForge.importTemplatePackage', "Import Template"),
 			properties: ['openFile'],
 			filters: [{ name: localize('cloudForge.templateZipFilter', "CloudForge Template Package (.zip)"), extensions: ['zip'] }]
+		}, window);
+		if (result.canceled || result.filePaths.length !== 1) {
+			return undefined;
+		}
+		return result.filePaths[0];
+	}
+
+	private async pickStudyDocument(window: electron.BrowserWindow | undefined): Promise<string | undefined> {
+		const result = await this.dialogMainService.showOpenDialog({
+			title: localize('cloudForge.pickStudyDocument', "Choose a Document with Questions"),
+			buttonLabel: localize('cloudForge.readStudyDocument', "Read Questions"),
+			properties: ['openFile'],
+			filters: [{ name: localize('cloudForge.studyDocumentFilter', "Questions (PDF, text, Markdown, CSV, JSON)"), extensions: ['pdf', 'txt', 'md', 'markdown', 'csv', 'json'] }]
 		}, window);
 		if (result.canceled || result.filePaths.length !== 1) {
 			return undefined;
