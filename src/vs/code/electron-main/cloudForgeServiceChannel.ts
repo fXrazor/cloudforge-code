@@ -80,7 +80,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
-	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'study', 'importStudyDocument',
+	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'renewMcpGrant', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
@@ -2407,6 +2407,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'setMcpGrantLive': {
 			return hasOnlyKeys(value, ['grantId', 'live']) && isOpaqueId(value.grantId) && typeof value.live === 'boolean'
 				? { grantId: value.grantId, live: value.live } : undefined;
+		}
+		case 'renewMcpGrant': {
+			return hasOnlyKeys(value, ['grantId', 'ttlMinutes']) && isOpaqueId(value.grantId) && isCount(value.ttlMinutes, 1440) && value.ttlMinutes >= 5
+				? { grantId: value.grantId, ttlMinutes: value.ttlMinutes } : undefined;
 		}
 		case 'readLiveAgents': {
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'sinceSequence']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId) && isCount(value.sinceSequence, Number.MAX_SAFE_INTEGER)

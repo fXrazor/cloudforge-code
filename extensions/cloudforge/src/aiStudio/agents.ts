@@ -22,6 +22,9 @@ const STARTS_AGAIN_MS = 60_000;
 const KEPT_RENAMES = 100;
 /** A shared architecture is good for a day. It is shared again well before that. */
 const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
+/** How often a running Agent Studio looks whether an architecture needs that. */
+const LOOK_AGAIN_MS = 60 * 60 * 1000;
+const SHARED_MINUTES = 24 * 60;
 
 export interface AgentsArchitecture {
 	readonly workspaceId: string;
@@ -128,6 +131,9 @@ export class Agents {
 					await writeFile(this.file('first-start'), '', 'utf8');
 				}
 			}
+			const renewing = setInterval(() => { void this.renewAll().catch(() => undefined); }, LOOK_AGAIN_MS);
+			renewing.unref();
+			void server.closed.then(() => clearInterval(renewing));
 			void server.closed.then(said => { if (this.server === server) { this.ended(said || 'Agent Studio stopped by itself.'); } });
 			this.generation++;
 			this.startedAt = Date.now();
@@ -244,7 +250,7 @@ export class Agents {
 	private async shareWith(server: AgentsServer, architecture: AgentsArchitecture, repoId: string): Promise<Shared> {
 		const all = await this.read<Shared>('shared.json');
 		const known = all[architecture.architectureId];
-		if (known && Date.now() - known.at < SHARE_AGAIN_MS) { return known; }
+		if (known && (Date.now() - known.at < SHARE_AGAIN_MS || await this.renew(architecture.architectureId, known))) { return known; }
 		const issued = await this.host.share(architecture);
 		if (!issued) { throw new Error('CloudForge could not share this architecture with the agents.'); }
 		if (known) { await this.takeAway(server, known); }
@@ -260,6 +266,20 @@ export class Agents {
 		} catch (error) {
 			await this.host.call('revokeMcpGrant', { grantId: issued.grantId });
 			throw error;
+		}
+	}
+
+	/** More time for the same access, so an agent that is at work keeps its tools. */
+	private async renew(architectureId: string, shared: Shared): Promise<boolean> {
+		if (!(await this.host.call('renewMcpGrant', { grantId: shared.grantId, ttlMinutes: SHARED_MINUTES })).ok) { return false; }
+		await this.replace('shared.json', { ...await this.read<Shared>('shared.json'), [architectureId]: { ...shared, at: Date.now() } });
+		return true;
+	}
+
+	/** Agents can work for days without anyone opening their tab. */
+	async renewAll(): Promise<void> {
+		for (const [architectureId, shared] of Object.entries(await this.read<Shared>('shared.json'))) {
+			if (this.server?.owned && Date.now() - shared.at >= SHARE_AGAIN_MS) { await this.renew(architectureId, shared); }
 		}
 	}
 

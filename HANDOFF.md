@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Agents that work for longer than half a day, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Needs cloudforge-backend pull request 49 (`renewMcpGrant`).
+
+Before this, the access given to agents ended after a day, and opening the Agents tab after half a day replaced it, so agents that were still running lost their CloudForge tools. extensions/cloudforge/src/aiStudio/agents.ts now renews the same access, from the tab and once an hour while the Agent Studio server runs. When the service refuses (a week after it was given, or revoked) it gives new access, as before. Not tested with a real agent.
+
 ## Project documents and work tracking, 23 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Not merged, not installed. User guide: docs/cloudforge/user-guide/project-documents.md.

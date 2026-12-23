@@ -207,6 +207,8 @@ suite('CloudForgeServiceChannel', () => {
 		const architectureId = 'architecture-1';
 		assert.deepStrictEqual(validateCloudForgeServiceParams('setMcpGrantLive', { grantId: 'cfmcp-1234', live: true }), { grantId: 'cfmcp-1234', live: true });
 		assert.strictEqual(validateCloudForgeServiceParams('setMcpGrantLive', { grantId: 'cfmcp-1234', live: 'yes' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('renewMcpGrant', { grantId: 'cfmcp-1234', ttlMinutes: 1440 }), { grantId: 'cfmcp-1234', ttlMinutes: 1440 });
+		assert.strictEqual(validateCloudForgeServiceParams('renewMcpGrant', { grantId: 'cfmcp-1234', ttlMinutes: 1441 }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: 0 }), { workspaceId, architectureId, sinceSequence: 0 });
 		assert.strictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: -1 }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: { applied: true } }), { workspaceId, architectureId, id: 3, answer: { applied: true } });

@@ -155,18 +155,38 @@ test('agents: the canvas carries out what agents ask for once, in order, and say
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
 
-test('agents: sharing again after half a day keeps live editing on for the new grant', async () => {
+test('agents: after half a day a running agent keeps the same access, and gets new access when that is refused', async () => {
 	const b = bench();
-	try {
-		await b.agents.show();
-		await b.agents.setLive(true);
-		const file = path.join(b.root, 'agents-setup', 'shared.json');
+	const host = (b.agents as unknown as { host: AgentsHost }).host;
+	const call = host.call;
+	let renews = true;
+	host.call = async (method, params) => { const result = await call(method, params); return method === 'renewMcpGrant' && !renews ? { ...result, ok: false } as Awaited<ReturnType<AgentsHost['call']>> : result; };
+	const file = path.join(b.root, 'agents-setup', 'shared.json');
+	const later = () => {
 		const all = JSON.parse(readFileSync(file, 'utf8'));
 		all.arch_0001.at -= 13 * 60 * 60 * 1000;
 		writeFileSync(file, JSON.stringify(all));
+	};
+	const calls = (name: string) => b.service.filter(([method]) => method === name).map(([, p]) => p);
+	try {
+		await b.agents.show();
+		await b.agents.setLive(true);
+		later();
+		await b.agents.renewAll();
+		await b.agents.renewAll();
+		assert.deepEqual(calls('renewMcpGrant'), [{ grantId: 'grant1', ttlMinutes: 1440 }]);
+		later();
+		await b.agents.show();
+		assert.equal(calls('renewMcpGrant').length, 2);
+		assert.deepEqual([calls('revokeMcpGrant'), calls('setMcpGrantLive')], [[], [{ grantId: 'grant1', live: true }]]);
+
+		// A week after it was given, or with an older service: new access, and live editing stays on.
+		renews = false;
+		later();
 		await b.agents.show();
 		assert.equal(b.agents.view.live, true);
-		assert.deepEqual(b.service.filter(([method]) => method === 'setMcpGrantLive').map(([, p]) => p), [{ grantId: 'grant1', live: true }, { grantId: 'grant2', live: true }]);
+		assert.deepEqual(calls('revokeMcpGrant'), [{ grantId: 'grant1' }]);
+		assert.deepEqual(calls('setMcpGrantLive'), [{ grantId: 'grant1', live: true }, { grantId: 'grant2', live: true }]);
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
 
