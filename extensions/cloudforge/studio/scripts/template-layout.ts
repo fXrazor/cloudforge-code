@@ -15,6 +15,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { arrangeArchitecture } from '../src/autoLayout.ts';
+import { boardProblems } from '../src/boardQuality.ts';
 import { ensureTypes, getDef, setCatalogReader } from '../src/cloudlab-core/catalog/index.ts';
 import { parseHcl } from '../src/cloudlab-core/hcl.ts';
 import type { HclBlock } from '../src/cloudlab-core/hcl.ts';
@@ -62,7 +63,6 @@ const text = (value: unknown): string | undefined => value === undefined ? undef
 export function templateProblems(architecture: Architecture, bodies: ReadonlyMap<string, HclBlock>, layout: TemplateLayout): string[] {
 	const problems: string[] = []; const entries = layout.resources;
 	const boxes = (address: string) => { const out: string[] = []; let parent = entries[address]?.visualParent; while (parent && !out.includes(parent)) { out.push(parent); parent = entries[parent]?.visualParent; } return out; };
-	const size = (address: string) => entries[address].containerSize ?? { width: 64, height: 84 };
 	for (const resource of architecture.resources) {
 		const address = resourceIdentity(resource); const entry = entries[address]; const body = bodies.get(address);
 		if (resource.kind === 'module' || resource.blockKind === 'data') { continue; }
@@ -77,15 +77,11 @@ export function templateProblems(architecture: Architecture, bodies: ReadonlyMap
 				else if (value?.startsWith(rule.fromType + '.') && box && value.split(/[.[]/).slice(0, 2).join('.') !== box) { problems.push(address + '.' + rule.attr + ' is ' + value + ', but it is drawn in ' + box); }
 			}
 		}
-		const parent = entry.visualParent ? entries[entry.visualParent] : undefined;
-		if (parent?.position) { const outer = size(entry.visualParent!); const inner = size(address); if (entry.position.x < parent.position.x || entry.position.y < parent.position.y || entry.position.x + inner.width > parent.position.x + outer.width || entry.position.y + inner.height > parent.position.y + outer.height) { problems.push(address + ' is outside ' + entry.visualParent); } }
 	}
-	const placed = Object.entries(entries).filter(([, entry]) => entry.position);
-	placed.forEach(([address, entry], index) => placed.slice(index + 1).forEach(([other, second]) => {
-		if ((entry.visualParent ?? null) !== (second.visualParent ?? null)) { return; }
-		const a = { ...entry.position!, ...size(address) }; const b = { ...second.position!, ...size(other) };
-		if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) { problems.push(address + ' overlaps ' + other); }
-	}));
+	const drawn = applyTemplateLayout(architecture, layout, { placement: 'asIs' }).architecture;
+	const names = new Map(drawn.resources.map(resource => [resource.id, resourceIdentity(resource)]));
+	const says = { overlap: 'overlaps', outside: 'is outside', title: 'covers the title of', crossed: 'is crossed by' };
+	for (const { kind, id, with: other } of boardProblems(drawn)) { problems.push(`${names.get(id) ?? id} ${says[kind]} ${names.get(other) ?? other}`); }
 	return problems;
 }
 

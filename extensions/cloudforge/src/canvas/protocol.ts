@@ -56,6 +56,21 @@ export interface CanvasComments {
 	readonly model?: string;
 }
 
+/** What the agents in Agent Studio are doing to this architecture now. Drawn over the canvas, never part of it. */
+export interface CanvasAgents {
+	readonly marks: readonly CanvasAgentMark[];
+	/** Terraform addresses agents renamed, so a block keeps its place under its new name. */
+	readonly renamed: readonly (readonly [string, string])[];
+}
+export interface CanvasAgentMark {
+	readonly address: string;
+	readonly agent: string;
+	/** 0 to 5: every agent has its own colour. */
+	readonly colour: number;
+	/** `working`: it holds the block, so no other agent changes it. `changed`: it changed the block just now. */
+	readonly state: 'working' | 'changed';
+}
+
 /** A comment written on the canvas, and what to ask the model about it. */
 export interface CanvasAsk {
 	readonly requestId: number;
@@ -1211,6 +1226,8 @@ export type ExtensionToWebviewMessage =
 		 * keeps unsaved edits when something else changes the files.
 		 */
 		readonly historyCheckpoint?: boolean;
+		/** Addresses agents renamed in the files since the canvas last read them. */
+		readonly renamed?: CanvasAgents['renamed'];
 	}
 	| {
 		readonly type: 'selectNode';
@@ -1327,6 +1344,7 @@ export type ExtensionToWebviewMessage =
 	| import('./studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
+	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks'] }
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
 	| {
 		readonly type: 'azureVmSizes';

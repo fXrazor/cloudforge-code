@@ -312,6 +312,12 @@
 					"scope": "machine",
 					"markdownDescription": "%config.aiStudio.enginePath%"
 				},
+				"cloudforge.aiStudio.agentsPath": {
+					"type": "string",
+					"default": "",
+					"scope": "machine",
+					"markdownDescription": "%config.aiStudio.agentsPath%"
+				},
 				"cloudforge.aiStudio.codexModel": {
 					"type": "string",
 					"default": "",
@@ -1177,6 +1183,12 @@
 				"title": "%command.aiStudio.whatIf%",
 				"category": "%displayName%",
 				"icon": "$(question)"
+			},
+			{
+				"command": "cloudforge.aiStudio.agents",
+				"title": "%command.aiStudio.agents%",
+				"category": "%displayName%",
+				"icon": "$(organization)"
 			},
 			{
 				"command": "cloudforge.aiStudio.openInEditor",

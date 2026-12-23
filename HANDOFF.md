@@ -4,12 +4,31 @@
 
 Claude, branch `claude/project-thread-c6nssm` here and in cloudforge-backend. Merge the backend first. Not merged, not installed.
 
-- Cause of the old problem: deleting a folder reports only the folder, so the watcher on `**/architectures/*/cloudforge.architecture.json` never fired. `src/project/index.ts` now watches the folders too. CloudForge's own Delete was refused because `deleteArchitecture` was missing from the desktop allow-lists. The unmerged branch `claude/project-thread-u99pc1` adds the same lines; keep one copy when merging.
+- Cause of the old problem: deleting a folder reports only the folder, so the watcher on `**/architectures/*/cloudforge.architecture.json` never fired. `src/project/index.ts` now watches the folders too. CloudForge's own Delete was refused because `deleteArchitecture` was missing from the desktop allow-lists.
 - Dale's decisions: something still deployed needs its name typed; deleted architectures are kept until Dale removes them, with no expiry.
 - One place for deleted things: `<project>/.cloudforge-deleted`, listed on the project dashboard and in the CloudForge panel. The Restore Center only links to it; it stays the place for earlier versions of an architecture that still exists.
 - The Explorer hands folders under `architectures` to `_cloudforge.deleteArchitectureFolder` (`fileActions.ts`) before its own dialog. The folder is moved, never copied, because state ownership follows the directory identity.
 - Wording and result parsing: `src/project/deletion.ts`. Flow: `controller.ts`. Tabs, canvas layout and baselines: the host methods in `extension.ts`.
+- **Dashboard**: each card shows the canvas as it was last seen. Studio draws it again from the design (`studio/src/canvasPicture.ts`, `useCanvasPicture.ts`) 1.5 s after the last change or pan, because a closing tab gives no time to draw, and sends `canvasPicture`. `src/project/canvasPictures.ts` keeps it in the window's storage under the architecture's name, and it follows rename, delete and restore. It is never written to the project.
+- What is in each architecture comes from the new `resourceTypes` in `summarizeArchitectures`. View Details shows the picture, all resources with their names, problems and what Terraform state lists as deployed (`previewArchitectureDelete`).
 - Checks: extension type check and tests, type check of the three changed core files (Electron types missing), the new request validators run directly. Not run: the app itself, the core test runner. Checklist: project files safe-delete/TEST-CHECKLIST.md.
+
+## Agents tab and Quiz tab in AI Studio (Phase II), 23 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/orca. Merged on 23 December (backend 48, agent 13, orca 1, code 114), not installed.
+
+Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided design stays, what is extended and what is replaced (Dale: "overwrite what needs to be overwritten but keep what is needed"), where everything is, the decisions, the trust boundaries, limits and measurements. The service methods are in docs/protocol/cloudforge-service-v1.md in the backend.
+
+- **AI Studio is still one panel**, now with Chat, Quiz and Agents. Codex's guided design, history, fork, rewind, queue and comments are unchanged. Replaced: the connection behind Coordinate with Orca (CloudForge's own server instead of a separate Orca app) and the quiz card between chat messages (the Quiz tab).
+- **Agents tab**: Orca's interface from Orca's own server (`src/aiStudio/agents*.ts`), with CloudForge Agent (OpenCode), Claude Code, Codex and the other agents Orca knows. "Live editing" is a switch per architecture and per run. With it on, agents change names, networks and machines in the saved files through `cloudforge_live_*`, one agent for each block, each call an entry in the Restore Center. Without it they can only propose.
+- **Quiz tab**: question banks from PDF, text, Markdown, CSV and JSON; guided study, practice and exam; hints, answers checked against official pages, the chat as tutor beside the question, a practice architecture for questions about what can be connected with what; progress for each certification and domain.
+- **CloudForge Superpower** (`cloudforge_superpower` in cloudforge-context): picks one of seven workflows and gives the model one step at a time.
+- The desktop's allow-lists refused `searchKnowledge`, `listAzureExistingResources` and `deleteArchitecture`, so the documentation lookup, "use an existing resource" and deleting an architecture failed without a message. Fixed here. PR 113 changes the same lists; keep both sides when they meet.
+- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in fXrazor/orca and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
+- Open pull requests that touch the same lines: 112 (`DesignCanvas.tsx`, the test list in studio/package.json) and 113 (`cloudForgeService.ts`, its channel and its contribution).
+- Checks: extension type check and 666 tests, Studio type check and 834 tests, service 547 tests under Wine (9 fail only there, as before), context package 52, plugin 6, Orca's own `check:changed`. Seen in Chromium with the real service, server and agent engine, and stand-ins for VS Code.
+- Desktop core: the tests of the service channel ran on Linux, 43 pass and 6 fail on Windows paths, the same 6 as on main. The core type check was not run.
+- Not run: the packaged app, Windows, a real model, Claude Code or Codex signed in, live editing by two real agents, a question document from Dale.
 
 ## Everything merged, 23 December 2026
 

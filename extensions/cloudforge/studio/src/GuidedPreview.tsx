@@ -3,8 +3,11 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, ReactFlow, type Node, type Edge } from '@xyflow/react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Background, BaseEdge, Controls, getBezierPath, ReactFlow, type Edge, type EdgeProps, type Node } from '@xyflow/react';
+import { floatingAnchors } from './connectionGeometry.ts';
+import { guidedProjection } from './guidedProjection.ts';
+import type { Architecture } from './model.ts';
 
 export interface Preview {
 	workspaceId: string;
@@ -14,66 +17,50 @@ export interface Preview {
 	nodes: { address: string; change: string; why: string; tradeoff: string; dependsOn: string[] }[];
 }
 
+const CHANGE: Record<string, string> = { Added: '#2b8a3e', 'Updated file': '#b7791f', Removed: '#d65757' };
+
 // Keep proposed nodes outside the canvas reducer and autosave path.
-function projection(preview: Preview): { nodes: Node[]; edges: Edge[] } {
-	const ids = new Set(preview.nodes.map((n) => n.address));
-	const levels = new Map<string, number>();
-	const rows = new Map<number, number>();
-	const edges: Edge[] = [];
-	for (let level = 0; level < preview.nodes.length; level++) {
-		const ready = preview.nodes.filter((n) => !levels.has(n.address) && n.dependsOn.every((d) => !ids.has(d) || levels.has(d)));
-		if (!ready.length) {
-			break;
-		}
-		for (const n of ready) {
-			levels.set(n.address, level);
-		}
-	}
-	const nodes = preview.nodes.map((n) => {
-		const level = levels.get(n.address) ?? 0;
-		const row = rows.get(level) ?? 0;
-		rows.set(level, row + 1);
-		for (const dependency of new Set(n.dependsOn)) {
-			if (ids.has(dependency)) {
-				edges.push({
-					id: dependency + '>' + n.address,
-					source: dependency,
-					target: n.address,
-					style: { stroke: '#9874ed', strokeWidth: 2 }
-				});
-			}
-		}
-		return {
-			id: n.address,
-			position: { x: row * 294, y: level * 162 },
+function projection(preview: Preview, current: Architecture): { nodes: Node[]; edges: Edge[] } {
+	const { boxes, lines } = guidedProjection(preview.nodes, current);
+	const change = new Map(preview.nodes.map((n) => [n.address, n.change]));
+	return {
+		nodes: boxes.map((box) => ({
+			id: box.address,
+			position: { x: box.x, y: box.y },
+			// Lines run over boxes and under cards.
+			zIndex: box.container ? box.depth : 40,
+			className: box.container ? 'guided-box' : 'guided-card',
+			style: { width: box.width, height: box.height, '--change': CHANGE[change.get(box.address) ?? ''] ?? '#7d8590' } as CSSProperties,
 			data: {
 				label: (
-					<>
-						<small>{n.change}</small>
-						<br />
-						<strong>{n.address}</strong>
-					</>
+					<span title={box.address}>
+						<strong>{box.name}</strong>
+						<small>{box.type.replace(/^[a-z]+_/, '').replaceAll('_', ' ')}</small>
+						<em>{change.get(box.address)}</em>
+					</span>
 				)
-			},
-			style: {
-				width: 248,
-				padding: 16,
-				overflowWrap: 'anywhere' as const,
-				borderRadius: 9,
-				borderColor: n.change === 'Removed' ? '#d65757' : '#9673da'
 			}
-		};
-	});
-	return { nodes, edges };
+		})),
+		edges: lines.map(({ source, target }) => {
+			const ends = floatingAnchors(boxes.find((box) => box.address === source)!, boxes.find((box) => box.address === target)!);
+			return { id: source + '>' + target, source, target, type: 'proposed', zIndex: 20, data: { path: getBezierPath(ends)[0] } };
+		})
+	};
 }
+
+// Nothing can be dragged here, so a line's path is known when it is made.
+const edgeTypes = { proposed: ({ id, data, style }: EdgeProps<Edge<{ path: string }>>) => <BaseEdge id={id} path={data!.path} style={style} /> };
 
 export function GuidedPreview({
 	preview,
+	current,
 	theme,
 	close,
 	dirty
 }: {
 	preview: Preview;
+	/** What is on the canvas, which keeps its place. */
+	current: Architecture;
 	theme: 'dark' | 'light';
 	close: () => void;
 	dirty: boolean;
@@ -81,7 +68,7 @@ export function GuidedPreview({
 	const ref = useRef<HTMLDialogElement>(null);
 	const [visible, setVisible] = useState(false);
 	const [selected, select] = useState(preview.nodes[0]?.address);
-	const graph = useMemo(() => projection(preview), [preview]);
+	const graph = useMemo(() => projection(preview, current), [preview, current]);
 	const node = preview.nodes.find((n) => n.address === selected) ?? preview.nodes[0];
 	useEffect(() => {
 		const dialog = ref.current!;
@@ -116,7 +103,9 @@ export function GuidedPreview({
 				</div>
 				{visible && (
 					<ReactFlow
-						{...graph}
+						nodes={graph.nodes}
+						edges={graph.edges.map((edge) => ({ ...edge, style: { stroke: '#9874ed', strokeWidth: 1.5, opacity: edge.source === node?.address || edge.target === node?.address ? 1 : 0.45 } }))}
+						edgeTypes={edgeTypes}
 						className={theme}
 						fitView
 						fitViewOptions={{ maxZoom: 1.35 }}

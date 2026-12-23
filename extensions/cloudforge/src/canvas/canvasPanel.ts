@@ -72,6 +72,7 @@ import {
 	type CanvasComponentList,
 	type ExportFormat,
 	type CanvasCostBadges,
+	type CanvasAgents,
 	type CanvasComments,
 	type CanvasAnswer,
 	type CanvasAsk,
@@ -986,6 +987,14 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	private agents: CanvasAgents = { marks: [], renamed: [] };
+
+	/** The blocks agents hold or just changed. Renames stay known, so the next refresh keeps every position. */
+	setCanvasAgents(data: CanvasAgents): void {
+		this.agents = data;
+		if (this.ready) { this.post({ type: 'canvasAgents', marks: data.marks }); }
+	}
+
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const cloud of ['azure', 'aws', 'google'] as const) {
 			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; this.regionRequest[cloud]++; }
@@ -1019,6 +1028,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.canvasComments !== undefined) {
 					this.post({ type: 'canvasComments', data: this.canvasComments });
 				}
+				if (this.agents.marks.length) { this.post({ type: 'canvasAgents', marks: this.agents.marks }); }
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
 				}
@@ -2264,6 +2274,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			viewState,
 			notice: this.notice,
 			...(this.historyCheckpoint ? { historyCheckpoint: true } : {}),
+			...(this.agents.renamed.length ? { renamed: this.agents.renamed } : {}),
 		});
 		this.historyCheckpoint = false;
 		this.flushBundleLayout(this.graph.architectureId);
@@ -2424,7 +2435,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 }
 
-function viewStateNameKey(graph: CanvasGraphSnapshot): string {
+function viewStateNameKey(graph: { readonly architectureName: string }): string {
 	return `name:${graph.architectureName}`;
 }
 
@@ -2503,6 +2514,23 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	setGuidedPreview(scope: ArchitectureScope, data: import('./protocol.ts').GuidedPreview | null): void {
 		this.tabs.get(this.key(scope))?.panel.setGuidedPreview(data);
+	}
+
+	setCanvasAgents(scope: ArchitectureScope & { readonly name: string }, data: CanvasAgents): void {
+		const panel = this.tabs.get(this.key(scope))?.panel;
+		if (panel) { panel.setCanvasAgents(data); } else { void this.followRenames(scope, data.renamed); }
+	}
+
+	/** Nobody has the canvas open: rename in what it saved, so every block is still in its place when it opens. */
+	private async followRenames(scope: ArchitectureScope & { readonly name: string }, renamed: CanvasAgents['renamed']): Promise<void> {
+		const states = this.context.workspaceState.get<Record<string, CanvasViewState>>(VIEW_STATE_KEY, {});
+		const follow = (address: string) => renamed.reduce((at, [from, to]) => at === from ? to : at, address);
+		const changed = Object.fromEntries([scope.architectureId, viewStateNameKey({ architectureName: scope.name })].flatMap(key => {
+			const { addresses } = states[key] ?? {};
+			if (!addresses || !Object.values(addresses).some(address => follow(address) !== address)) { return []; }
+			return [[key, { ...states[key], addresses: Object.fromEntries(Object.entries(addresses).map(([id, address]) => [id, follow(address)])) }]];
+		}));
+		if (Object.keys(changed).length) { await this.context.workspaceState.update(VIEW_STATE_KEY, { ...states, ...changed }); }
 	}
 
 	setCanvasComments(scope: ArchitectureScope, data: CanvasComments | null): void {
