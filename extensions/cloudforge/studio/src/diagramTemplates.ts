@@ -6,6 +6,7 @@
 // Starting diagrams, opened from the Design section of the library: every one is made of ordinary shapes,
 // notes, lines and mind-map nodes, so all of it can be edited. They are drawings and deploy nothing.
 
+import { kanbanItem, newKanban } from './kanban.ts';
 import type { ArrowHeadId } from './arrowHeads.ts';
 import { elementEndpoint, type EndpointPort } from './connectionEndpoints.ts';
 import { drawFlowchart, parseFlowchart } from './mermaid.ts';
@@ -44,6 +45,9 @@ class Pen {
 		const rows = direction === 'rows';
 		this.put('frame', x, y, rows ? length : size * titles.length, rows ? size * titles.length : length, title, { lanes: { direction, lanes: titles.map(lane => ({ title: lane, size })) } }); const frame = this.items.pop()!;
 		this.items.unshift({ ...frame, members: this.items.map(item => item.id) });
+	}
+	board(title: string, columns: readonly string[], cards: readonly string[]) {
+		const kanban = newKanban(columns, this.makeId); this.items.push(kanbanItem(title, { ...kanban, cards: cards.map(card => ({ id: this.makeId(), column: kanban.columns[0].id, title: card })) }, this.makeId(), { x: 0, y: 0 }));
 	}
 	line(from: string, to: string, { from: out = 'output', to: into = 'input', fromAt, toAt, ...look }: LineLook = {}) {
 		const end = (id: string, port: EndpointPort, at?: number) => elementEndpoint(id, port, at === undefined ? undefined : port === 'input' || port === 'output' ? { x: port === 'input' ? 0 : 1, y: at } : { x: at, y: port === 'top' ? 0 : 1 });
@@ -137,9 +141,8 @@ export const diagramTemplates: readonly DiagramTemplate[] = [
 		for (let week = 0; week < 6; week++) { pen.shape('rectangle', 180 + week * 100, 0, 100, 40, 'Week ' + (week + 1), 'grey', { fontSize: 13 }); }
 		([['Design', 0, 2, 'blue'], ['Network', 1, 2, 'teal'], ['Move apps', 2, 3, 'violet'], ['Test', 4, 1, 'yellow'], ['Go live', 5, 1, 'green']] as const).forEach(([task, start, weeks, look], at) => { pen.text(0, 56 + at * 52, 170, 40, task); pen.box(180 + start * 100, 58 + at * 52, weeks * 100, 36, '', look); });
 	} },
-	{ id: 'kanban', title: 'Kanban board', detail: 'To do, doing and done', group: 'Plans and teams', words: 'board tasks columns sprint agile', draw: pen => {
-		([[0, 0, 'Pick a region'], [0, 1, 'Name the owners'], [1, 0, 'Build the network'], [2, 0, 'Agree the budget']] as const).forEach(([column, row, text]) => pen.note(30 + column * 240, 60 + row * 150, 180, 130, text, { fill: ['#ffc8d8', '#ffe39a', '#c9efb8'][column] })); pen.lanes(0, 0, 'Board', 'columns', ['To do', 'Doing', 'Done'], 240, 420);
-	} },
+	{ id: 'kanban', title: 'Kanban board', detail: 'Cards you drag from to do to done', group: 'Plans and teams', words: 'board tasks columns sprint agile trello tickets', draw: pen => pen.board('Kanban board', ['To do', 'Doing', 'Done'], []) },
+	{ id: 'kanban-rollout', title: 'Cloud rollout board', detail: 'From design to live, ready filled in', group: 'Plans and teams', words: 'kanban deploy release tasks landing zone checklist plan', draw: pen => pen.board('Cloud rollout', ['To do', 'Building', 'Review', 'Live'], ['Agree the region and names', 'Create the network', 'Set who has access', 'Deploy to test', 'Check cost and alerts']) },
 	{ id: 'journey', title: 'Customer journey', detail: 'Stages, actions and feelings', group: 'Plans and teams', words: 'user experience map stages touchpoints story', draw: pen => {
 		['Finds us', 'Signs up', 'First use', 'Needs help'].forEach((stage, at) => { pen.shape('arrow-tag', 130 + at * 190, 0, 180, 60, stage, 'violet'); pen.note(135 + at * 190, 80, 165, 100, ['Reads a page', 'Fills in a form', 'Draws a design', 'Opens a ticket'][at], { fill: '#d8ecff' }); });
 		pen.text(0, 100, 120, 50, 'Does'); pen.text(0, 230, 120, 50, 'Feels'); const faces = ['🙂', '😐', '😀', '🙁'].map((face, at) => pen.shape('ellipse', 185 + at * 190, [230, 270, 200, 290][at], 60, 60, face, 'yellow', { fontSize: 24 })); for (let at = 1; at < faces.length; at++) { pen.line(faces[at - 1], faces[at], { routing: 'curve', ...none }); }

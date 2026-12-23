@@ -6,6 +6,7 @@
 // Documentation on the canvas: every element can carry a page of Markdown, and a documentation card
 // is a drawing that shows its page. Frames and containers are the sections of the document view.
 
+import { withPlainBoards } from './kanban.ts';
 import type { Architecture, BoardItem, Position, Resource } from './model.ts';
 import { componentBoxes } from './components.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -44,8 +45,9 @@ export function plainDoc(body: string): string {
 		.replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_, row: string) => row.split('|').map(cell => cell.trim()).join('   ')).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|`)/g, '').replace(/(^|[^\\*\w])\*(?=\S)([^*\n]+)\*/g, '$1$2').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** Cards as plain shapes with their text written out, for exports that know nothing of cards. */
-export function withCardText(architecture: Architecture): Architecture {
+/** Cards and boards as plain shapes with their text written out, for exports that know nothing of them. */
+export function withCardText(whole: Architecture): Architecture {
+	const architecture = withPlainBoards(whole);
 	if (!architecture.items.some(item => item.card)) { return architecture; }
 	return { ...architecture, items: architecture.items.map(item => {
 		if (!item.card || !item.doc) { return item; }

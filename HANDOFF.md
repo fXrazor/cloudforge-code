@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Kanban boards on the canvas, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the two entries below. Studio only. Not merged, not installed.
+
+- studio/src/kanban.ts (rules, saving, exports) and KanbanBoard.tsx (the board). A board is one drawing: a shape with `kanban` (columns and cards), so select, copy, lock, comment and undo work as for any shape. It grows with its cards and never shrinks on its own.
+- A card can be about a resource or drawing (`about`, the same references as page links): click it to go there. "Add issues" makes a card for each resource with an error. Sticky notes dropped on a column become cards; a card dragged off the board becomes a sticky note.
+- Exports, PowerPoint and thumbnails get plain shapes from `withPlainBoards`; add new card fields there too.
+- The linked AI has `add_board` and `edit_board`. After changing abilities run `pnpm abilities <agent repo file>`.
+
 ## One dropdown, one tooltip and one + handle, 23 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, in the same pull request as the diagrams below. Studio only. Not merged, not installed.

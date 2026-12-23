@@ -7,6 +7,7 @@
 // never guessed: a name that fits nothing, or more than one thing, becomes a problem instead of an edit. The result
 // is a new design and a plain sentence for every change, which a person reads before anything is applied.
 
+import { cardsIn, kanbanItem, newKanban, nextColumn, tagLabels, type KanbanCard, type KanbanEdit } from './kanban.ts';
 import { providerNames } from './fixture.ts';
 import { blockItem, blocks, blocksIn, blockTypes, realBlocks, type BlockId } from './blocks.ts';
 import { ability, canvasAbilities, type AbilityInput, type ElementKind } from './canvasAbilities.ts';
@@ -59,7 +60,7 @@ export function colourValue(value: string, use: 'fill' | 'line'): string | undef
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0].slice(0, 80);
-export const drawingName = (item: BoardItem) => item.mind ? 'mind map node' : item.card ? 'documentation card' : item.lanes ? 'swimlanes' : item.slide ? 'slide' : { note: 'sticky note', ink: 'pen stroke', icon: 'icon', frame: 'frame', text: 'text', shape: 'shape' }[item.kind];
+export const drawingName = (item: BoardItem) => item.mind ? 'mind map node' : item.card ? 'documentation card' : item.kanban ? 'Kanban board' : item.lanes ? 'swimlanes' : item.slide ? 'slide' : { note: 'sticky note', ink: 'pen stroke', icon: 'icon', frame: 'frame', text: 'text', shape: 'shape' }[item.kind];
 /** What an element is called in a sentence. */
 export function elementName(architecture: Architecture, id: string): string {
 	const resource = architecture.resources.find(item => item.id === id); if (resource) { return resource.label || resource.name || resourceIdentity(resource); }
@@ -68,7 +69,7 @@ export function elementName(architecture: Architecture, id: string): string {
 export function elementKind(architecture: Architecture, id: string): ElementKind {
 	const resource = architecture.resources.find(item => item.id === id); if (resource) { return isResourceContainer(resource) ? 'container' : 'resource'; }
 	const item = architecture.items.find(entry => entry.id === id);
-	return !item ? 'design' : item.mind ? 'mind' : item.card ? 'card' : item.kind === 'frame' || item.kind === 'note' || item.kind === 'text' ? item.kind : 'shape';
+	return !item ? 'design' : item.mind ? 'mind' : item.card ? 'card' : item.kanban ? 'board' : item.kind === 'frame' || item.kind === 'note' || item.kind === 'text' ? item.kind : 'shape';
 }
 
 /** The Terraform types that a list of edits adds, so that their catalogue and forms can be loaded first. */
@@ -291,6 +292,29 @@ const runs: Readonly<Record<string, Run>> = {
 		editor.canvas({ kind: 'lanes', id, edit: change === 'add' ? { op: 'add' } : change === 'remove' ? { op: 'remove', at } : change === 'rename' ? { op: 'title', at, title: title as string ?? fail('The new title is missing.') } : change === 'resize' ? { op: 'size', at, size: size as number ?? fail('The new size is missing.') } : { op: 'move', at, by: change === 'earlier' ? -1 : 1 } }, 'The lanes could not be changed like that.');
 		if (change === 'add' && title) { editor.canvas({ kind: 'lanes', id, edit: { op: 'title', at: lanes.lanes.length, title: title as string } }, 'The new lane could not be named.'); }
 		editor.say(change === 'add' ? `Add a lane${title ? ` “${title}”` : ''}` : change === 'rename' ? `Rename the lane ${name} to “${title}”` : change === 'remove' ? `Remove the lane ${name}` : change === 'resize' ? `Resize the lane ${name}` : `Move the lane ${name} ${change}`);
+	},
+	add_board(editor, given) {
+		const titles = (given.columns as string ?? 'To do, Doing, Done').split(/[,\n]/).map(title => title.trim()).filter(Boolean); if (!titles.length) { fail('The column titles are missing.'); } let kanban = newKanban(titles, () => editor.id());
+		const cards = (given.cards as string ?? '').split('\n').map(card => card.trim()).filter(Boolean).map((title): KanbanCard => ({ id: editor.id(), column: kanban.columns[0].id, title })); kanban = { ...kanban, cards };
+		const { id: _id, positions: _positions, members: _members, ...item } = kanbanItem(given.title as string ?? 'Kanban board', kanban, '', { x: 0, y: 0 }); editor.add(item, given); editor.say(`Add the Kanban board “${plain(item.text)}” with the columns ${list(kanban.columns.map(column => column.title))}${cards.length ? ` and ${cards.length} ${cards.length === 1 ? 'card' : 'cards'}` : ''}`);
+	},
+	edit_board(editor, { on, change, card, column, to, note, owner, due, about, tags, limit }) {
+		const id = on as string; const kanban = editor.item(id).kanban ?? fail(`${editor.name(id)} is not a Kanban board.`); const same = (a: string, b: unknown) => a.trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+		const columnCalled = (name: unknown) => kanban.columns.find(entry => same(entry.title, name)) ?? fail(`There is no column “${plain(String(name ?? ''))}”. The columns are ${list(kanban.columns.map(entry => entry.title))}.`);
+		const cardCalled = () => kanban.cards.find(entry => same(entry.title, card)) ?? fail(`There is no card “${plain(String(card ?? ''))}”.`);
+		if (due !== undefined && (!/^\d{4}-\d\d-\d\d$/.test(due as string) || Number.isNaN(Date.parse(due as string)))) { fail('The due date must be written as 2026-01-31.'); }
+		const refOf = (element: string) => { const resource = editor.architecture.resources.find(item => item.id === element); return resource ? resourceIdentity(resource) : element; };
+		const more = { ...(note !== undefined ? { note: note as string } : {}), ...(owner !== undefined ? { owner: owner as string } : {}), ...(due !== undefined ? { due: due as string } : {}), ...(about !== undefined ? { about: refOf(about as string) } : {}), ...(tags !== undefined ? { tags: tagLabels(tags as string).map(label => resolveTag(editor.architecture.items, label)) } : {}) };
+		const run = (edit: KanbanEdit) => editor.canvas({ kind: 'kanban', id, edit }, 'The board already looks like that, or is locked.');
+		switch (change) {
+			case 'add card': { const into = column ? columnCalled(column) : kanban.columns[0]; run({ op: 'add', card: { id: editor.id(), column: into.id, title: card as string ?? fail('The title of the card is missing.'), ...more } }); editor.say(`Add the card “${plain(card as string)}” to ${into.title}`); break; }
+			case 'move card': { const moved = cardCalled(); const into = columnCalled(column); run({ op: 'move', id: moved.id, column: into.id }); editor.say(`Move the card “${plain(moved.title)}” to ${into.title}`); break; }
+			case 'change card': { const changed = cardCalled(); run({ op: 'card', id: changed.id, patch: { ...more, ...(to ? { title: to as string } : {}) } }); editor.say(`Change the card “${plain(changed.title)}”`); break; }
+			case 'delete card': { const gone = cardCalled(); run({ op: 'remove', id: gone.id }); editor.say(`Delete the card “${plain(gone.title)}”`); break; }
+			case 'add column': { const title = column as string ?? fail('The title of the column is missing.'); const next = nextColumn(kanban, title, editor.id()); run({ op: 'addColumn', column: { ...next, ...(limit ? { limit: limit as number } : {}) } }); editor.say(`Add the column “${plain(title)}”`); break; }
+			case 'change column': { const changed = columnCalled(column); run({ op: 'column', id: changed.id, patch: { ...(to ? { title: to as string } : {}), ...(limit !== undefined ? { limit: limit as number } : {}) } }); editor.say(`Change the column “${plain(changed.title)}”`); break; }
+			case 'delete column': { const gone = columnCalled(column); run({ op: 'removeColumn', id: gone.id }); editor.say(`Delete the column “${plain(gone.title)}”${cardsIn(kanban, gone.id).length ? '; its cards go to the column beside it' : ''}`); break; }
+		}
 	},
 	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart or a mindmap.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
 	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? diagramDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },

@@ -786,6 +786,11 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const positions = Object.fromEntries(moved.map(node => [node.id, absolutePosition(current.get(node.id)!, current)]));
 		setDropFeedback(undefined);
 		if (!altClone && moved.length && dropMindBranch(moved, positions, !!(event?.ctrlKey || event?.metaKey))) { return; }
+		const boardAt = !altClone && event && moved.length && moved.every(node => architecture.items.some(item => item.id === node.id && item.kind === 'note')) ? document.elementsFromPoint(event.clientX, event.clientY).find(element => element.closest('.kanban-column'))?.closest<HTMLElement>('.kanban-column') : undefined;
+		const board = boardAt?.closest<HTMLElement>('.react-flow__node')?.dataset.id;
+		if (board && !architecture.items.find(item => item.id === board)?.canvasLocked) {
+			dispatch({ type: 'canvas', command: { kind: 'kanbanTake', id: board, notes: moved.map(node => node.id), column: boardAt!.dataset.column! } }); onSelectionChange([board]); return;
+		}
 		if (altClone && moved.length > 0) {
 			const lead = moved[0];
 			const original = canvasElements(architecture).find(item => item.id === lead.id);

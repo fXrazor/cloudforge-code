@@ -1,3 +1,5 @@
+import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
+import { resolveTag } from './noteTags.ts';
 import { ControlTips } from './ControlTips.tsx';
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
@@ -2919,6 +2921,15 @@ export function Studio() {
 	const openDiagrams = useCallback(() => { openPatterns(); setDiagramsPicked(true); }, [openPatterns]);
 	const showOnCanvas = (id: string) => { setSelectedIds([id]); void flow?.fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.2, duration: 240 }); };
 	const linkable = useMemo(() => docId || commentId ? pageElements(architecture) : [], [architecture, docId, commentId]);
+	const hasBoard = architecture.items.some(item => item.kanban);
+	const kanbanHost = useMemo((): KanbanHost => {
+		const elements = hasBoard ? pageElements(architecture).filter(element => !architecture.items.some(item => item.id === element.id && item.kanban)) : [];
+		return {
+			elements, tag: label => resolveTag(architecture.items, label), toCanvas: at => flow?.screenToFlowPosition(at),
+			show: id => { setSelectedIds([id]); void flow?.fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.2, duration: 240 }); },
+			problems: hasBoard ? architecture.resources.flatMap(resource => { const own = findings.filter(item => item.resourceId === resource.id && item.severity === 'error'); const element = elements.find(item => item.id === resource.id); return own.length && element ? [{ ref: element.ref, title: element.title, message: own[0].message + (own.length > 1 ? ` (and ${own.length - 1} more)` : '') }] : []; }) : []
+		};
+	}, [hasBoard, architecture, findings, flow]);
 	const openElement = (ref: string) => { const id = findElement(architecture, ref); if (!id) { setMessage('That element is no longer in this design.'); return; } setDocumentOpen(false); showOnCanvas(id); };
 	const documented = docId ? architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId) : undefined;
 	const discussed = commentId && hostBridge.isHosted ? architecture.resources.find(item => item.id === commentId) ?? architecture.items.find(item => item.id === commentId) : undefined;
@@ -3004,7 +3015,7 @@ export function Studio() {
 	</ul>;
 	return (
 		<InputContext.Provider value={studioInputs}>
-		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><KanbanContext.Provider value={kanbanHost}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
@@ -3187,7 +3198,7 @@ export function Studio() {
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
 			<ControlTips/>
-		</div></MakeReal.Provider></OpenDoc.Provider></OpenComments.Provider>
+		</div></MakeReal.Provider></KanbanContext.Provider></OpenDoc.Provider></OpenComments.Provider>
 		</InputContext.Provider>
 	);
 }

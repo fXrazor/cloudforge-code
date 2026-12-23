@@ -17,6 +17,7 @@ import type { BlockId } from './blocks.ts';
 import type { SavedView } from './savedViews.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import type { Swimlanes } from './swimlanes.ts';
+import type { Kanban } from './kanban.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
@@ -212,6 +213,8 @@ export interface BoardItem {
 	terraform?: string;
 	/** Shapes only: a documentation card, which shows its page. */
 	card?: true;
+	/** Shapes only: a Kanban board, with its columns and cards. */
+	kanban?: Kanban;
 	/** Frames only: split into titled lanes. */
 	lanes?: Swimlanes;
 	/** Text drawings only: a node of a mind map. */

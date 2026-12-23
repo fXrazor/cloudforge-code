@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { cardFromNote, editKanban, withKanban, type KanbanEdit } from './kanban.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import { editLanes, type LaneEdit } from './swimlanes.ts';
 import { connectionPath } from './connectionGeometry.ts';
@@ -54,6 +55,12 @@ export type CanvasCommand =
 	| { kind: 'cutInk'; pieces: Record<string, BoardItem[]> }
 	/** Add, remove, move, resize or rename a lane; what lies in the lanes moves with them. */
 	| { kind: 'lanes'; id: string; edit: LaneEdit }
+	/** One change to a Kanban board. */
+	| { kind: 'kanban'; id: string; edit: KanbanEdit }
+	/** Sticky notes dropped on a board become cards of that column. */
+	| { kind: 'kanbanTake'; id: string; notes: string[]; column: string }
+	/** A card dragged out of its board becomes a sticky note. */
+	| { kind: 'kanbanOut'; id: string; card: string; item: BoardItem }
 	/** Put a new shape in the middle of a line, which becomes two lines. */
 	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
 	/** Write, replace or (without `doc`) remove the page of one element, or retitle a drawing. */
@@ -564,7 +571,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				const nextShape = command.targetKind === 'shape' ? (command.shape ?? item.shape ?? 'rectangle') : undefined;
 				if (item.kind === command.targetKind && item.shape === nextShape) { return item; }
 				changed = true;
-				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block;
+				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block; delete next.kanban;
 				if (nextShape) { next.shape = nextShape; } else { delete next.shape; }
 				if (command.targetKind === 'note' && (!next.fill || next.fill === 'transparent')) { next.fill = '#fff0b5'; }
 				if (command.targetKind === 'text' && next.fill === '#fff0b5') { next.fill = 'transparent'; }
@@ -633,6 +640,13 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			}));
 			const next = { ...architecture, items: architecture.items.map(item => item === frame ? edit.item : item) };
 			return moves.size ? applyCanvasCommand(next, { kind: 'move', mode: 'visual', positions: Object.fromEntries(moves), fit: false }) : next;
+		}
+		case 'kanban': case 'kanbanTake': case 'kanbanOut': {
+			const board = architecture.items.find(item => item.id === command.id && item.kanban && !item.canvasLocked); if (!board?.kanban) { return architecture; }
+			const notes = command.kind === 'kanbanTake' ? architecture.items.filter(item => item.kind === 'note' && !item.canvasLocked && command.notes.includes(item.id)) : [];
+			const kanban = editKanban(board.kanban, command.kind === 'kanban' ? command.edit : command.kind === 'kanbanOut' ? { op: 'remove', id: command.card } : { op: 'addMany', cards: notes.map(note => cardFromNote(note, command.column, note.id)) }); if (!kanban) { return architecture; }
+			const next = { ...architecture, items: architecture.items.map(item => item === board ? withKanban(board, kanban) : item) };
+			return notes.length ? applyCanvasCommand(next, { kind: 'delete', ids: notes.map(note => note.id) }) : command.kind === 'kanbanOut' ? applyCanvasCommand(next, { kind: 'addItems', items: [command.item] }) : next;
 		}
 		case 'doc': {
 			const write = <T extends { id: string; doc?: ElementDoc }>(element: T): T => {

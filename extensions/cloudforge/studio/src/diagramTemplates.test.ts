@@ -16,7 +16,7 @@ test('every diagram is whole, editable and survives being added', () => {
 	assert.equal(new Set(diagramTemplates.map(item => item.id)).size, diagramTemplates.length);
 	for (const template of diagramTemplates) {
 		let serial = 0; const { items, connections } = diagramDrawing(template.id, () => template.id + ++serial)!;
-		assert.ok(items.length >= 3 && diagramGroups.includes(template.group), template.id);
+		assert.ok((items.length >= 3 || items[0].kanban) && diagramGroups.includes(template.group), template.id);
 		const ids = new Set(items.map(item => item.id)); assert.equal(ids.size, items.length, template.id);
 		for (const item of items) { assert.ok(item.width > 0 && item.height > 0 && [item.positions.visual.x, item.positions.visual.y].every(Number.isFinite), template.id); }
 		for (const line of connections) { assert.ok(connectionElementIds(line).every(id => ids.has(id)) && endpointElementId(line.source) !== endpointElementId(line.target), template.id); }

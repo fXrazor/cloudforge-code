@@ -10,13 +10,14 @@ import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import { mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
+import { withPlainBoards } from './kanban.ts';
 import { connectionPath } from './connectionGeometry.ts';
 import type { Architecture } from './model.ts';
 import { shapeDefinition } from './shapes.ts';
 
 /** A small drawing of what is in a component. */
 export const ComponentThumbnail = memo(function ComponentThumbnail({ architecture }: { architecture: Architecture }) {
-	const part = withoutHiddenNodes(architecture); const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
+	const part = withPlainBoards(withoutHiddenNodes(architecture)); const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
 	const boxes = new Map(componentBoxes(part).map(box => [box.id, box]));
 	return <svg className="component-thumbnail" viewBox={`${bounds.x - pad} ${bounds.y - pad} ${bounds.width + pad * 2} ${bounds.height + pad * 2}`} aria-hidden="true">
 		{part.items.filter(item => item.kind === 'frame').map(item => <rect key={item.id} {...position(boxes.get(item.id)!)} rx={8} className="thumbnail-container"/>)}
