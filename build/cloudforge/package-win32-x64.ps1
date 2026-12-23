@@ -261,6 +261,8 @@ try {
         foreach ($item in @('cloudforge-agents.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'orcad', 'runtimes', 'web')) {
             Copy-Item -LiteralPath (Join-Path $studioSource $item) -Destination $studioTarget -Recurse
         }
+        # The server is CommonJS; without this Node reads it as a module because of resources/app/package.json.
+        Set-Content -LiteralPath (Join-Path $studioTarget 'package.json') -Value '{ "type": "commonjs", "private": true }'
         foreach ($copied in @(@($studioNode, $studioManifest.nodeSha256), @('orcad/orcad.js', $studioManifest.serverSha256))) {
             $copiedHash = (Get-FileHash -LiteralPath (Join-Path $studioTarget $copied[0])).Hash.ToLowerInvariant()
             if ($copiedHash -cne $copied[1]) {
