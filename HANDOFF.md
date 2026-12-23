@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Terraform file links and tool rail spacing, 23 December 2026
+
+Claude, branch `claude/project-thread-q9p0so`. Desktop only, no backend change. Not merged, not installed.
+
+- The links above a .tf file opened whatever architecture was already open. They now name the architecture that owns the file, open it, and plan it. `architectureForFile` in src/project/model.ts decides the owner; `architectureOfDocument` in src/extension.ts adds the open-graph cases.
+- Reveal in Canvas, Explain, hovers and completions use the open graph only for files of the open architecture. Before, a same-named resource in another architecture matched.
+- A repository with several linked architectures cannot be told apart by path, so its links offer the open architecture, by name.
+- src/vs/editor/contrib/codelens/browser/codelensWidget.css: `gap` between an icon and its text (upstream file, keep on the next sync).
+- Tool rail and pen options: icons were 24px and 2px off centre; now 20px, centred, with even space round the dividers.
+- Not run: the packaged app.
+
 ## Everything merged, 23 December 2026
 
 Dale asked to merge only: no installer was built or installed. Merged: CloudForge-Backend PR 46 (`13e5ef2`), cloudforge-agent PR 11 into `dev` (`91752f7`, its CI jobs never got a runner), cloudforge-code PR 109 (`1cc95a0`), then PR 106 together with the template add, variable and dev-update fixes from `claude/project-thread-dun4ng`. Sections below that say "not merged" are older than this one. The installed app needs a new installer to get the desktop core changes. Not run: core type check, core unit tests, a full app build.

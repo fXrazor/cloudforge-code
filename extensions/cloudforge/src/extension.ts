@@ -44,7 +44,7 @@ import {
 import { askSecret } from './secretInput';
 import { activateProjects } from './project/index';
 import { activateSharing, type Sharing } from './sharing/index';
-import { buildStartScreenContext, isPathComponent } from './project/model';
+import { architectureForFile, buildStartScreenContext, isPathComponent } from './project/model';
 import { isArchitectureSourceName } from './templates/importPlan';
 import { ResourceIconIndex } from './resourceIcons';
 import { activateTemplates } from './templates/index';
@@ -3699,7 +3699,33 @@ export function activate(context: ExtensionContext): void {
 	});
 	canvasRef.current = canvas;
 
+	/** The architecture a document's file belongs to, which is often not the open one. */
+	function architectureOfDocument(uri: Uri): { readonly architectureId: string; readonly name: string } | undefined {
+		const graph = provider.getGraph();
+		const open = graph ? { architectureId: graph.architectureId, name: currentArchitectureName } : undefined;
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		if (uri.scheme === 'untitled' || (uri.scheme === 'file' && !project)) {
+			return open;
+		}
+		if (uri.scheme !== 'file' || !project) {
+			return undefined;
+		}
+		const owner = architectureForFile(uri.fsPath, project, controller?.projectFolder()?.fsPath, index => {
+			const folder = workspace.workspaceFolders?.[index]?.uri;
+			return folder?.scheme === 'file' ? folder.fsPath : undefined;
+		});
+		if (owner) {
+			// After a reconnect the open graph keeps its old ids until its next save; match it by name.
+			return graph && graph.workspaceId !== project.workspaceId && owner.displayName === currentArchitectureName
+				? open : { architectureId: owner.architectureId, name: owner.displayName };
+		}
+		// A repository with several architectures: the path cannot tell which, so offer the open one, by name.
+		return graph && isLinkedArchitecture(graph) ? open : undefined;
+	}
+
 	const terraformProviders = registerTerraformEditorProviders({
+		getArchitectureOf: architectureOfDocument,
 		getActiveSnapshot() {
 			const graph = provider.getGraph();
 			return graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined;
@@ -3730,6 +3756,9 @@ export function activate(context: ExtensionContext): void {
 		const doc = editor.document;
 		const lowerPath = doc.uri.path.toLowerCase();
 		if (!lowerPath.endsWith('.tf') && !lowerPath.endsWith('.tofu') && doc.languageId !== 'terraform' && doc.languageId !== 'hcl') {
+			return undefined;
+		}
+		if (architectureOfDocument(doc.uri)?.architectureId !== graph.architectureId) {
 			return undefined;
 		}
 		const pos = editor.selection.active;
@@ -8307,6 +8336,7 @@ export function activate(context: ExtensionContext): void {
 			void loadDeployAccounts();
 		}
 		projectChanged.fire();
+		terraformProviders.refresh();
 		refreshCoordinatorView();
 		canvas.refreshStartScreen();
 	}));
