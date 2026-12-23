@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import {
+	architectureForFile,
 	describeImportCopies,
 	findingSummary,
 	parseImportCopies,
@@ -298,4 +299,27 @@ test('import copies report what was copied, left behind and missing', () => {
 	assert.match(outcome.warning ?? '', /Module sources in main\.tf point outside the copied folder/);
 	assert.deepStrictEqual(parseImportCopies({}), []);
 	assert.deepStrictEqual(describeImportCopies([{ architectureId: 'a', copiedFiles: 1, skippedReasons: [], outsideModuleSources: [] }]), { info: 'Copied 1 file into the project.' });
+});
+
+test('architectureForFile finds the architecture whose folder holds the file, not the open one', () => {
+	const local = (architectureId: string, displayName: string) => ({ architectureId, displayName, source: 'local' as const });
+	const linked = (architectureId: string, repositoryId: string) => ({ architectureId, displayName: architectureId, source: 'repository' as const, repositoryId });
+	const repository = (repositoryId: string, workspaceFolderIndex: number) => ({ repositoryId, displayName: repositoryId, location: 'external' as const, status: 'available' as const, workspaceFolderIndex });
+	const project = {
+		architectures: [local('vm', 'linux-vm'), local('one', 'Project One Architecture 1'), linked('net', 'r1'), linked('a', 'r2'), linked('b', 'r2')],
+		repositories: [repository('r1', 1), repository('r2', 2)],
+	};
+	const folders = ['E:\\Work\\architectures\\Test', 'E:\\repos\\net', 'E:\\repos\\pair'];
+	const find = (file: string) => architectureForFile(file, project, folders[0], index => folders[index])?.architectureId;
+
+	assert.equal(find('E:\\Work\\architectures\\Test\\architectures\\Project One Architecture 1\\providers.tf'), 'one');
+	assert.equal(find('e:\\work\\architectures\\test\\Architectures\\linux-vm\\modules\\disk\\main.tf'), 'vm');
+	assert.equal(find('E:\\repos\\net\\infra\\main.tf'), 'net');
+	// Two architectures share this repository, so the path alone cannot tell.
+	assert.equal(find('E:\\repos\\pair\\main.tf'), undefined);
+	assert.equal(find('E:\\repos\\network\\main.tf'), undefined);
+	assert.equal(find('E:\\Work\\architectures\\Test\\architectures\\gone\\main.tf'), undefined);
+	assert.equal(find('E:\\Elsewhere\\architectures\\linux-vm\\main.tf'), undefined);
+	assert.equal(architectureForFile('/p/architectures/linux-vm/main.tf', project, '/p', () => undefined)?.architectureId, 'vm');
+	assert.equal(architectureForFile('/p/architectures/linux-vm/main.tf', project, undefined, () => undefined), undefined);
 });

@@ -5,9 +5,9 @@
 
 // Template Library wiring: the shared store, the Templates view, the library page and commands.
 
-import { existsSync } from 'node:fs';
 import { commands, env, l10n, Uri, window, workspace, type Event, type ExtensionContext } from 'vscode';
 import { loadIconCatalogue } from './iconCatalogue';
+import { studioAssets } from './studioAssets';
 import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo, type TemplateLayoutSeed } from './libraryPanel';
 import { createTemplateClient, isTemplateId, isTemplateVersion, type CatalogueAutoRefresh, type CatalogueRefreshReport, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
 import type { CatalogueLookup } from './preview';
@@ -42,17 +42,6 @@ function selectionArgs(value: unknown): string[] | undefined {
 		return undefined;
 	}
 	return [...new Set(value as string[])];
-}
-
-/** Studio's staged assets in a build, or its source assets in a development checkout. */
-function studioAssets(extensionUri: Uri): Uri | undefined {
-	for (const parts of [['media', 'studio', 'assets'], ['studio', 'assets']]) {
-		const uri = Uri.joinPath(extensionUri, ...parts);
-		if (uri.scheme === 'file' && existsSync(Uri.joinPath(uri, 'catalogue').fsPath)) {
-			return uri;
-		}
-	}
-	return undefined;
 }
 
 /** id and version from a command argument: a Templates view node, or the two strings. */

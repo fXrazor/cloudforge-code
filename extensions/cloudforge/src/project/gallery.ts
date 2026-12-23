@@ -10,6 +10,13 @@ import type { ProjectArchitecture, ProjectResult } from './model';
 
 export type ArchitectureSummaryStatus = 'available' | 'empty' | 'unavailable' | 'skipped';
 
+/** Managed resources of one type. `names` are Terraform block names and may be fewer than `count`. */
+export interface ArchitectureResourceType {
+	readonly type: string;
+	readonly count: number;
+	readonly names: readonly string[];
+}
+
 /** One entry of the service's `summarizeArchitectures` result. */
 export interface ArchitectureSummary {
 	readonly architectureId: string;
@@ -20,6 +27,7 @@ export interface ArchitectureSummary {
 	readonly dataSourceCount?: number;
 	readonly moduleCount?: number;
 	readonly providers?: readonly string[];
+	readonly resourceTypes?: readonly ArchitectureResourceType[];
 	/** RFC 3339 UTC. */
 	readonly lastModified?: string;
 }
@@ -35,6 +43,8 @@ export interface GalleryCard {
 	readonly moduleCount?: number;
 	readonly fileCount?: number;
 	readonly providers: readonly string[];
+	/** Most used first. Absent from an older service. */
+	readonly resourceTypes: readonly ArchitectureResourceType[];
 	readonly lastModified?: string;
 }
 
@@ -48,6 +58,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function count(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1_000_000 ? value : undefined;
+}
+
+function parseResourceTypes(value: unknown): ArchitectureResourceType[] | undefined {
+	if (!Array.isArray(value)) {
+		return undefined;
+	}
+	return value.slice(0, 100).flatMap(item => {
+		const total = isRecord(item) ? count(item.count) : undefined;
+		return isRecord(item) && typeof item.type === 'string' && /^[a-z0-9_]{1,128}$/.test(item.type) && total
+			? [{
+				type: item.type, count: total,
+				names: Array.isArray(item.names) ? item.names.filter((name): name is string => typeof name === 'string' && name.length > 0 && name.length <= 128).slice(0, 50) : [],
+			}]
+			: [];
+	});
 }
 
 /** Validates a `summarizeArchitectures` result for the given grant; anything malformed is dropped. */
@@ -72,6 +97,7 @@ export function parseArchitectureSummaries(value: unknown, workspaceId: string):
 			dataSourceCount: count(item.dataSourceCount),
 			moduleCount: count(item.moduleCount),
 			providers,
+			resourceTypes: parseResourceTypes(item.resourceTypes),
 			lastModified: typeof item.lastModified === 'string' && timestamp.test(item.lastModified) ? item.lastModified : undefined,
 		});
 	}
@@ -96,6 +122,7 @@ export function buildGalleryCards(project: ProjectResult, summaries: ReadonlyMap
 			moduleCount: summary?.moduleCount,
 			fileCount: summary?.fileCount,
 			providers: summary?.providers ?? [],
+			resourceTypes: [...summary?.resourceTypes ?? []].sort((a, b) => b.count - a.count || a.type.localeCompare(b.type)),
 			lastModified: summary?.lastModified,
 		};
 	});

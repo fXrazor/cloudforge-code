@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { fontChoices } from './fonts.ts';
+import { fontChoices, fontStack } from './fonts.ts';
 import type { Dispatch } from 'react';
 import { Bold, Italic, Underline } from 'lucide-react';
 import type { Action, BoardItem } from './model.ts';
@@ -30,6 +30,13 @@ const fillSwatches = [
 	{ hex: '#f3ead8', label: 'Warm sand' },
 	{ hex: '#ffffff', label: 'White' },
 ] as const;
+
+/** Every font shown in its own letters, as in the edit bar's font menu. */
+function FontSelect({ value = 'sans', onChange }: { value?: BoardItem['fontFamily']; onChange: (font: BoardItem['fontFamily']) => void }) {
+	return <select className="font-select" aria-label="Element font family" value={value} style={{ fontFamily: fontStack(value) }} onChange={event => onChange(event.target.value as BoardItem['fontFamily'])}>
+		{fontChoices.map(font => <option key={font.id} value={font.id} style={{ fontFamily: fontStack(font.id) }}>{font.label}</option>)}
+	</select>;
+}
 
 /** `extrasOnly`: just the settings the one-line appearance strip does not show (size, rotation, opacity, vertical alignment). */
 export function ElementAppearance({ item, ids, dispatch, extrasOnly = false }: { item: BoardItem; ids: string[]; dispatch: Dispatch<Action>; extrasOnly?: boolean }) {
@@ -68,7 +75,7 @@ export function ElementAppearance({ item, ids, dispatch, extrasOnly = false }: {
 			{single && item.kind === 'note' && <div className="appearance-wide appearance-toggle-row" role="group" aria-label="Sticky note size presets">
 				{noteSizePresets.map(preset => <button key={preset.label} type="button" title={preset.title} aria-label={preset.title} aria-pressed={Math.round(item.width) === preset.width && Math.round(item.height) === preset.height} onClick={() => dispatch({ type: 'updateItem', id: item.id, patch: { width: preset.width, height: preset.height } })}>{preset.label}</button>)}
 			</div>}
-			{item.kind !== 'ink' && <label>Font<select aria-label="Element font family" value={item.fontFamily??'sans'} onChange={event=>style({fontFamily:event.target.value as BoardItem['fontFamily']})}>{fontChoices.map(font=><option key={font.id} value={font.id}>{font.label}</option>)}</select></label>}
+			{item.kind !== 'ink' && <label>Font<FontSelect value={item.fontFamily} onChange={fontFamily => style({ fontFamily })}/></label>}
 			{item.kind !== 'ink' && <label>Vertical alignment<select aria-label="Element vertical alignment" value={item.verticalAlign??(item.kind==='shape'?'middle':'top')} onChange={event=>style({verticalAlign:event.target.value as BoardItem['verticalAlign']})}><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>}
 			{opacitySelect}{rotation}{dimensions}{resizeHelp}{multiHelp}
 		</div>;
@@ -106,7 +113,7 @@ export function ElementAppearance({ item, ids, dispatch, extrasOnly = false }: {
 		{single && item.kind === 'note' && <div className="appearance-wide appearance-toggle-row" role="group" aria-label="Sticky note size presets">
 			{noteSizePresets.map(preset => <button key={preset.label} type="button" title={preset.title} aria-label={preset.title} aria-pressed={Math.round(item.width) === preset.width && Math.round(item.height) === preset.height} onClick={() => dispatch({ type: 'updateItem', id: item.id, patch: { width: preset.width, height: preset.height } })}>{preset.label}</button>)}
 		</div>}
-		<label>Font<select aria-label="Element font family" value={item.fontFamily??'sans'} onChange={event=>style({fontFamily:event.target.value as BoardItem['fontFamily']})}>{fontChoices.map(font=><option key={font.id} value={font.id}>{font.label}</option>)}</select></label>
+		<label>Font<FontSelect value={item.fontFamily} onChange={fontFamily => style({ fontFamily })}/></label>
 		<label>Size<select aria-label="Element font size" value={item.fontSize === undefined ? (item.kind === 'note' ? 'auto' : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16) : item.fontSize} onChange={event => style({ fontSize: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
 			{item.kind === 'note' && <option value="auto">Auto</option>}
 			{[10,12,14,16,18,20,24,32,40,64,96,128].map(size=><option key={size} value={size}>{size}</option>)}

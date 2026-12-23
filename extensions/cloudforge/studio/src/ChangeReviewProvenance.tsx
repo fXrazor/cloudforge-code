@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Breakable } from './Breakable.tsx';
 import { FileCheck2, LockKeyhole, ShieldAlert, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { ChangeReviewSummary, ReviewChangeItem } from './changeReview.ts';
 
@@ -95,14 +96,14 @@ export function ChangeReviewProvenance({
 						{review.changes.map(item => (
 							<li key={item.id}>
 								<div className="change-review-row-head">
-									<code>{item.resourceAddress}.{item.fieldPath}</code>
+									<code><Breakable text={item.resourceAddress + '.' + item.fieldPath}/></code>
 									<span className={'change-review-origin is-' + item.origin}>{changeOriginLabel(item)}</span>
 									<span className="change-review-file">{item.fileName}</span>
 								</div>
 								{(item.before !== undefined || item.after !== undefined) && (
 									<div className="change-review-values">
-										{item.before !== undefined && <span>from <code>{item.before}</code></span>}
-										{item.after !== undefined && <span>to <code>{item.after}</code></span>}
+										{item.before !== undefined && <span>from <code><Breakable text={item.before}/></code></span>}
+										{item.after !== undefined && <span>to <code><Breakable text={item.after}/></code></span>}
 									</div>
 								)}
 							</li>
@@ -122,7 +123,7 @@ export function ChangeReviewProvenance({
 						{review.preservedUnsupported.map(item => (
 							<li key={item.id}>
 								<div className="change-review-row-head">
-									<code>{item.resourceAddress}.{item.construct}</code>
+									<code><Breakable text={item.resourceAddress + '.' + item.construct}/></code>
 									<span className="change-review-origin is-preserved">Kept untouched ({item.kind})</span>
 									<span className="change-review-file">{item.fileName}</span>
 								</div>
@@ -146,7 +147,7 @@ export function ChangeReviewProvenance({
 									{group.sourceRevision && <code>rev {group.sourceRevision.slice(0, 8)}</code>}
 									{group.stale && <span className="change-review-badge is-stale">Stale</span>}
 								</div>
-								<p>{group.summary}</p>
+								<p><Breakable text={group.summary}/></p>
 								<small>{group.boundaryNote}</small>
 								{group.items.length > 0 && (
 									<ul className="change-review-diag-items">
@@ -154,8 +155,8 @@ export function ChangeReviewProvenance({
 											<li key={diag.id}>
 												<TriangleAlert size={11} aria-hidden="true" />
 												<span>
-													{diag.location ? <><code>{diag.location}</code> · </> : null}
-													{diag.message}
+													{diag.location ? <><code><Breakable text={diag.location}/></code> · </> : null}
+													<Breakable text={diag.message}/>
 												</span>
 											</li>
 										))}

@@ -147,7 +147,7 @@
 .studio .library-hint { padding: 10px 8px; flex: none; font-size: 10px; color: var(--muted); border-top: 1px solid var(--border); text-align: center; }
 .studio .tile-pick:focus-visible, .studio .fav:focus-visible, .studio .lab-category > summary:focus-visible, .studio .summary-heading:focus-visible, .studio .summary-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .studio .lab-category > summary > svg:last-child { transition: none; }
-.studio .lib-provider { display: flex; gap: 6px; }
+.studio .lib-provider { display: flex; align-items: center; gap: 6px; }
 .studio .lib-provider .select { height: 30px; }
 .studio .lib-provider .lib-version { width: 104px; flex: none; font-family: var(--font-code); font-size: 12px; }
 .studio .lib-docs { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

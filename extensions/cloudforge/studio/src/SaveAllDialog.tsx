@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Breakable } from './Breakable.tsx';
 import { useEffect, useRef } from 'react';
 import { FileCode2, FilePlus2, Save, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import type { HostDraftSaveError, HostSaveAllPreview } from './webviewBridge.ts';
@@ -119,7 +120,7 @@ export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, p
 								<li key={file.fileName}>
 									<FilePlus2 size={13} />
 									<strong>{file.fileName}</strong>
-									<span>{file.purpose} · {file.exists ? 'adds to the existing file' : 'new file'} · {file.blocks.map(blockLabel).join(', ')}</span>
+									<span>{file.purpose} · {file.exists ? 'adds to the existing file' : 'new file'} · <Breakable text={file.blocks.map(blockLabel).join(', ')}/></span>
 								</li>
 							))}
 						</ul>
@@ -169,7 +170,7 @@ export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, p
 									</div>
 									{file.merge && file.changed && (
 										<ul className="draft-save-merge">
-											{describeMerge(file.merge).map(line => <li key={line}>{line}</li>)}
+											{describeMerge(file.merge).map(line => <li key={line}><Breakable text={line}/></li>)}
 										</ul>
 									)}
 									{file.findings.length > 0 && (

@@ -8,6 +8,7 @@
 
 import { readPastedTerraform } from '../../src/templates/pastedTerraform.ts';
 import type { Architecture, CatalogueEntry, Provider } from './model.ts';
+import { diagramDrawing, diagramTemplates } from './diagramTemplates.ts';
 import { cardGrid, designPatterns, patternDrawing } from './designPatterns.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
 import { diagramFromMermaid, drawFlowchart, isMermaid, type Flowchart } from './mermaid.ts';
@@ -43,6 +44,7 @@ export function commandChoices(text: string, catalogues: Catalogues, provider: P
 	}
 	const out: CommandChoice[] = []; const lower = query.toLowerCase(); const words = lower.split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 1 && !/^(?:the|an|for|and|with|of|to|create|make|add|draw|diagram|template|new|me)$/.test(word));
 	for (const pattern of designPatterns) { const known = (pattern.title + ' ' + pattern.words).toLowerCase().split(/[^\p{L}\p{N}]+/u); if (words.length && words.every(word => known.some(entry => entry.startsWith(word)))) { out.push({ id: pattern.id, title: pattern.title, detail: 'Template · ' + pattern.detail, icon: 'pattern', draw: () => patternDrawing(pattern.id, makeId) }); } }
+	for (const diagram of diagramTemplates) { const known = (diagram.title + ' ' + diagram.words).toLowerCase().split(/[^\p{L}\p{N}]+/u); if (diagram.id !== 'mind-map' && words.length && words.every(word => known.includes(word))) { out.push({ id: 'diagram-' + diagram.id, title: diagram.title, detail: 'Diagram · ' + diagram.detail, icon: 'pattern', draw: () => diagramDrawing(diagram.id, makeId) }); } }
 	const card = /^(?:(?:create|make|add|write|new|an?)\s+)*(runbook|adr|decision(?: record)?|api(?: spec(?:ification)?)?|slo|policy|note)\b\s*(?:for|about|on|:|-)?\s*([^\n]{0,160})$/i.exec(query);
 	if (card) { const word = card[1].toLowerCase(); const kind: DocKind = word.startsWith('decision') ? 'adr' : word.startsWith('api') ? 'api' : word as DocKind; const title = card[2].trim() || docKinds[kind].card; out.push({ id: 'card', title: docKinds[kind].card + (card[2].trim() ? ': ' + title : ''), detail: 'Documentation card', icon: 'card', draw: () => ({ items: [docCard(kind, makeId(), { x: 0, y: 0 }, title[0].toUpperCase() + title.slice(1))], connections: [] }) }); }
 	const mind = /\bmind ?map\b\s*(?:for|about|of|on|:|-)?\s*([^\n]{0,120})/i.exec(query);

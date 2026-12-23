@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Breakable } from './Breakable.tsx';
 import { useEffect, useRef } from 'react';
 import { ShieldCheck, TriangleAlert, X, Save } from 'lucide-react';
 import type { HostDraftSaveError, HostDraftSaveMerge, HostDraftSavePreview } from './webviewBridge.ts';
@@ -208,7 +209,7 @@ export function DraftSaveDialog({
 function MergeSummary({ merge }: { readonly merge: HostDraftSaveMerge }) {
 	return (
 		<ul className="draft-save-merge" aria-label="What this save changes">
-			{describeMerge(merge).map(line => <li key={line}>{line}</li>)}
+			{describeMerge(merge).map(line => <li key={line}><Breakable text={line}/></li>)}
 		</ul>
 	);
 }

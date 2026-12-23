@@ -35,6 +35,44 @@ export interface ProjectResult {
 	readonly importedArchitectureIds: readonly string[];
 }
 
+/**
+ * The architecture a file on disk belongs to: the one whose folder under `<project>/architectures/`
+ * holds it, or the only architecture linked to the repository that holds it. Undefined when the
+ * file is in neither place, or when a repository has several architectures and the path cannot
+ * tell them apart. `repositoryFolder` gives the open folder of a repository, by workspace index.
+ */
+export function architectureForFile(
+	filePath: string,
+	project: Pick<ProjectResult, 'architectures' | 'repositories'>,
+	projectFolder: string | undefined,
+	repositoryFolder: (workspaceFolderIndex: number) => string | undefined
+): ProjectArchitecture | undefined {
+	const parts = (value: string) => value.split(/[\\/]/).filter(Boolean);
+	const file = parts(filePath);
+	/** The file's path below `folder`, or undefined when it is not inside. Case is ignored, as on Windows. */
+	const below = (folder: string): readonly string[] | undefined => {
+		const base = parts(folder);
+		return base.length < file.length && base.every((part, index) => part.toLowerCase() === file[index].toLowerCase())
+			? file.slice(base.length) : undefined;
+	};
+	const inProject = projectFolder === undefined ? undefined : below(projectFolder);
+	if (inProject && inProject.length > 2 && inProject[0].toLowerCase() === 'architectures') {
+		const local = project.architectures.filter(item => item.source === 'local');
+		return local.find(item => item.displayName === inProject[1])
+			?? local.find(item => item.displayName.toLowerCase() === inProject[1].toLowerCase());
+	}
+	for (const repository of project.repositories) {
+		const folder = repository.workspaceFolderIndex === undefined ? undefined : repositoryFolder(repository.workspaceFolderIndex);
+		if (folder !== undefined && below(folder)) {
+			const linked = project.architectures.filter(item => item.source === 'repository' && item.repositoryId === repository.repositoryId);
+			if (linked.length > 0) {
+				return linked.length === 1 ? linked[0] : undefined;
+			}
+		}
+	}
+	return undefined;
+}
+
 export type FindingCode = 'TFVARS_FILE' | 'STATE_FILE' | 'PROVIDER_CACHE' | 'SENSITIVE_LITERAL';
 
 export interface Finding {

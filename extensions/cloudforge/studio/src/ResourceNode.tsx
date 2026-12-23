@@ -2,6 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Breakable } from './Breakable.tsx';
+import { KanbanBoard } from './KanbanBoard.tsx';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { shapeDefaults, shapeDefinition, shapeStrokeDash } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
@@ -99,7 +101,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 				{commentPin}{docBadge}
 				{technical && <span title={metadata.label}>{metadata.label}</span>}
 			</div>
-			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??data.resource.name}>{technical&&boundName ? boundName : data.resource.label || data.resource.name || 'Unnamed resource'}</strong>
+			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??data.resource.name}><Breakable text={(technical && boundName) || data.resource.label || data.resource.name || 'Unnamed resource'}/></strong>
 			<span className="resource-node-caption" title={technical ? metadata.type : metadata.label}>{technical ? metadata.type : metadata.label}</span>
 			{costBadge}
 			{technical && (
@@ -141,7 +143,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const mindStyle: CSSProperties | undefined = item.mind && { ...(live ? { width: live.width, height: live.height, left: data.mind?.side === 'left' ? item.width - live.width : data.mind?.side === 'down' ? (item.width - live.width) / 2 : 0, top: data.mind?.side === 'down' ? 0 : (item.height - live.height) / 2 } : {}),
 		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder, borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
 	return (<>
-		<ElementResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
+		<ElementResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kanban ? item.kanban.columns.length * 160 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kanban ? 220 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
 		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.card ? ' is-card' : '') + (item.slide ? ' is-slide' : '') + (item.mind ? ' is-mind mind-' + (item.mind.shape ?? 'none') : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}), ...mindStyle }}>
@@ -150,17 +152,18 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
    {data.slide !== undefined && <span className="slide-number" title={'Slide ' + data.slide + ' in the PowerPoint export. Slides run left to right, then down.'}>{data.slide}</span>}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}
    {scopeIcon && <img className="frame-scope-icon" src={'./assets/' + scopeIcon} alt="" title="Subscription" draggable={false}/>}
-			{item.kind === 'shape' && !item.card && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} style={{ fill: item.fill ?? shapeDefaults(item.shape, 'var(--text)').fill, stroke: item.strokeColor ?? shapeDefaults(item.shape, 'var(--text)').stroke }} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
+			{item.kind === 'shape' && !item.card && !item.kanban && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} style={{ fill: item.fill ?? shapeDefaults(item.shape, 'var(--text)').fill, stroke: item.strokeColor ?? shapeDefaults(item.shape, 'var(--text)').stroke }} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
 {drawingIcon(item) && <img className="board-icon-graphic" src={iconUrl(drawingIcon(item)!)} alt="" draggable={false}/>}
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? 'var(--text)'} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.card && item.doc && <DocCard id={item.id} title={item.text} doc={item.doc}/>}
+   {item.kanban && <KanbanBoard item={item} editable={data.mode === 'visual' && !item.canvasLocked} dispatch={dispatch}/>}
    {!item.card && <DocBadge id={item.id} doc={item.doc}/>}
    <DrawingPin id={item.id}/>
-{item.kind !== 'ink' && !item.card && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} onDraft={item.mind ? setDraft : undefined} keepEmpty={!!data.mind?.below || data.mind?.centre} onAdd={item.mind && data.onMindAdd ? as => data.onMindAdd!(item.id, as) : undefined} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
+{item.kind !== 'ink' && !item.card && !item.kanban && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} onDraft={item.mind ? setDraft : undefined} keepEmpty={!!data.mind?.below || data.mind?.centre} onAdd={item.mind && data.onMindAdd ? as => data.onMindAdd!(item.id, as) : undefined} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}
    {data.mode === 'visual' && !!data.mind?.below && !data.mind.centre && !item.canvasLocked && <button type="button" className={'mind-fold nodrag nopan is-' + data.mind.side} data-folded={item.mind?.collapsed || undefined} aria-expanded={!item.mind?.collapsed}
 		aria-label={(item.mind?.collapsed ? 'Unfold ' : 'Fold ') + data.mind.below + ' below ' + (item.text || 'node')} title={item.mind?.collapsed ? 'Show ' + data.mind.below + ' hidden' : 'Fold this branch'} style={{ '--mind-colour': item.strokeColor ?? 'var(--text)' } as CSSProperties}
 		onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); dispatch({ type: 'canvas', command: { kind: 'mind', edit: { op: 'collapse', id: item.id, on: !item.mind?.collapsed } } }); }}>{item.mind?.collapsed ? data.mind.below : <Minus size={10} strokeWidth={3} aria-hidden="true"/>}</button>}
-   {data.mode === 'visual' && selected && !item.mind && !item.canvasLocked && item.kind !== 'frame' && <RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/>}
+   {data.mode === 'visual' && selected && !item.mind && !item.kanban && !item.canvasLocked && item.kind !== 'frame' && <RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/>}
 		</div>
 	</>);
 });

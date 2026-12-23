@@ -63,6 +63,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
 	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
+	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
@@ -74,13 +75,13 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
 	'detectEngines', 'runEngineValidate', 'runEnginePlan', 'runEngineFmt',
-	'prepareDeployment', 'startDeployment', 'pollDeployment',
+	'prepareDeployment', 'startDeployment', 'pollDeployment', 'checkCloudDrift',
 	'listMirrorPackages', 'checkOfflineMirrorReadiness', 'runEngineInit', 'runEngineInitOffline', 'extractProviderSchemaFromMirror',
 	'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
-	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'readLiveAgents', 'searchKnowledge', 'study', 'importStudyDocument',
+	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'renewMcpGrant', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
@@ -95,6 +96,8 @@ const studyOperations: ReadonlySet<string> = new Set([
 ]);
 /** Below the service's own limit of 2 MiB for a request. */
 const maxStudyRequestChars = 1_500_000;
+/** The service keeps 160 KB of an answer to an agent, counted in bytes. */
+const maxLiveCanvasAnswerChars = 60 * 1024;
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;
@@ -156,6 +159,7 @@ const serviceErrorMessages: Readonly<Record<string, string>> = {
 	RESTORE_BLOCKED: 'This restore has conflicts that must be resolved first.',
 	RESTORE_ROLLED_BACK: 'The restore could not finish, so every file it changed was put back.',
 	HISTORY_BUSY: 'Another CloudForge window is updating this history. Try again in a moment.',
+	STILL_DEPLOYED: 'Resources are still deployed. Destroy them before deleting their files for good.',
 	IDEMPOTENCY_CONFLICT: 'This deployment request key was already used with different inputs.',
 	PLAN_MISMATCH: 'The deployment plan changed and must be reviewed again before approving.',
 	DEPLOYMENT_UNSAFE: 'CloudForge blocked this deployment because its targets or state could not be verified safely.',
@@ -240,6 +244,11 @@ function validateSaveLocalTemplate(value: Record<string, unknown>): Record<strin
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
 	return Object.keys(value).every(key => keys.includes(key));
+}
+
+/** A folder name under `.cloudforge-deleted`, as the service hands it out. */
+function isDeletedId(value: unknown): value is string {
+	return typeof value === 'string' && /^deleted-[0-9a-f]{16}$/.test(value);
 }
 
 function isCount(value: unknown, maximum: number): value is number {
@@ -723,6 +732,25 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'deleteArchitecture': {
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId)
 				? { workspaceId: value.workspaceId, architectureId: value.architectureId } : undefined;
+		}
+		case 'previewArchitectureDelete': {
+			return validateCloudForgeServiceParams('deleteArchitecture', value);
+		}
+		case 'listDeletedArchitectures':
+		case 'previewProjectDelete': {
+			return validateCloudForgeServiceParams('summarizeArchitectures', value);
+		}
+		case 'restoreDeletedArchitecture': {
+			return hasOnlyKeys(value, ['workspaceId', 'deletedId', 'name']) && isOpaqueId(value.workspaceId) && isDeletedId(value.deletedId) && (value.name === undefined || isPathComponent(value.name))
+				? { workspaceId: value.workspaceId, deletedId: value.deletedId, ...(value.name !== undefined ? { name: value.name } : {}) } : undefined;
+		}
+		case 'discardDeletedArchitecture': {
+			return hasOnlyKeys(value, ['workspaceId', 'deletedId', 'force']) && isOpaqueId(value.workspaceId) && isDeletedId(value.deletedId) && (value.force === undefined || typeof value.force === 'boolean')
+				? { workspaceId: value.workspaceId, deletedId: value.deletedId, ...(value.force !== undefined ? { force: value.force } : {}) } : undefined;
+		}
+		case 'purgeProjectData': {
+			return hasOnlyKeys(value, ['workspaceId', 'force']) && isOpaqueId(value.workspaceId) && (value.force === undefined || typeof value.force === 'boolean')
+				? { workspaceId: value.workspaceId, ...(value.force !== undefined ? { force: value.force } : {}) } : undefined;
 		}
 		case 'renameArchitecture': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'name']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) || !isPathComponent(value.name)) {
@@ -1536,9 +1564,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			};
 		}
 		case 'prepareDeployment':
+		case 'checkCloudDrift':
 		case 'startDeployment': {
-			const allowed = method === 'prepareDeployment'
-				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders', 'destroy', 'varFile', 'inputRevision']
+			const allowed = method !== 'startDeployment'
+				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders', ...(method === 'prepareDeployment' ? ['destroy'] : []), 'varFile', 'inputRevision']
 				: ['workspaceId', 'architectureId', 'expectedSourceRevision', 'deploymentId', 'cloudProviders'];
 			// `confirmationToken` is never accepted from a renderer: the broker adds it after the native confirmation.
 			if (!hasOnlyKeys(value, allowed) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
@@ -1551,7 +1580,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			if (providers !== undefined && (!Array.isArray(providers) || providers.length > 3 || new Set(providers).size !== providers.length || !providers.every(provider => typeof provider === 'string' && cloudProviders.has(provider)))) {
 				return undefined;
 			}
-			if (method === 'prepareDeployment') {
+			if (method !== 'startDeployment') {
 				if (value.inputRevision !== undefined && (typeof value.inputRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.inputRevision))) { return undefined; }
 				if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
 					return undefined;
@@ -1574,7 +1603,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(value.engine === undefined ? {} : { engine: value.engine }),
 				...(value.destroy === true ? { destroy: true } : {}),
 				...(Array.isArray(providers) && providers.length > 0 ? { cloudProviders: [...providers] } : {}),
-				...(method === 'prepareDeployment' && value.varFile !== undefined ? { varFile: value.varFile } : {})
+				...(method !== 'startDeployment' && value.varFile !== undefined ? { varFile: value.varFile } : {})
 			};
 		}
 		case 'pollDeployment': {
@@ -2406,9 +2435,18 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			return hasOnlyKeys(value, ['grantId', 'live']) && isOpaqueId(value.grantId) && typeof value.live === 'boolean'
 				? { grantId: value.grantId, live: value.live } : undefined;
 		}
+		case 'renewMcpGrant': {
+			return hasOnlyKeys(value, ['grantId', 'ttlMinutes']) && isOpaqueId(value.grantId) && isCount(value.ttlMinutes, 1440) && value.ttlMinutes >= 5
+				? { grantId: value.grantId, ttlMinutes: value.ttlMinutes } : undefined;
+		}
 		case 'readLiveAgents': {
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'sinceSequence']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId) && isCount(value.sinceSequence, Number.MAX_SAFE_INTEGER)
 				? { workspaceId: value.workspaceId, architectureId: value.architectureId, sinceSequence: value.sinceSequence } : undefined;
+		}
+		case 'answerLiveCanvas': {
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'id', 'answer']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId) && isCount(value.id, Number.MAX_SAFE_INTEGER)
+				&& isRecord(value.answer) && JSON.stringify(value.answer).length <= maxLiveCanvasAnswerChars
+				? { workspaceId: value.workspaceId, architectureId: value.architectureId, id: value.id, answer: value.answer } : undefined;
 		}
 		case 'study': {
 			// Banks and sessions belong to the person, not to a workspace. The service checks the rest of each request.
@@ -3296,7 +3334,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				? installGitTimeoutMs
 				: method === 'runEnginePlan'
 					? enginePlanTimeoutMs
-					: method === 'prepareDeployment'
+					: method === 'prepareDeployment' || method === 'checkCloudDrift'
 						? prepareDeploymentTimeoutMs
 						: method === 'startDeployment'
 							? startDeploymentTimeoutMs
@@ -3701,7 +3739,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		if (
 			method === 'openProject' || method === 'grantProject' || (method === 'adoptProject' && params?.pickFolder !== true) ||
 			method === 'importRepository' || method === 'importArchitectureFiles' ||
-			method === 'removeRepository' || method === 'createArchitecture' || method === 'renameArchitecture' || method === 'deleteArchitecture'
+			method === 'removeRepository' || method === 'createArchitecture' || method === 'renameArchitecture' || method === 'deleteArchitecture' ||
+			method === 'restoreDeletedArchitecture'
 		) {
 			if (isRecord(value) && value.kind === 'project') {
 				if (isOpaqueId(value.workspaceId)) {

@@ -71,7 +71,7 @@ import { locateAgents } from './agentsServer.ts';
 import { renderAgents } from './agentsView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
-import { canvasCommentActions, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
+import { canvasCommentActions, type AgentCanvasCall, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
 import type { StudioRequest, StudioState } from '../canvas/studioAi.ts';
@@ -142,6 +142,8 @@ export interface AiStudioHost {
 	setCanvasComments?(scope: { workspaceId: string; architectureId: string }, data: CanvasComments | null): void;
 	/** Marks the blocks agents work on, on the canvas tab of this architecture. */
 	setCanvasAgents?(scope: { workspaceId: string; architectureId: string; name: string }, data: CanvasAgents): void;
+	/** An agent looks at the open drawing or changes it; `undefined` when no canvas answers. */
+	agentCanvas?(scope: { workspaceId: string; architectureId: string }, call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined>;
 	/** What must be known before changed files are drawn. */
 	bindBeforeRefresh?(ready: () => Promise<void>): void;
 	/** Shows the canvas of the open architecture and makes it the active editor. */
@@ -449,7 +451,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				}, yes) === yes;
 			},
 			changed: () => this.scheduleRender(),
-			draw: (architecture, agents) => this.host.setCanvasAgents?.(architecture, agents)
+			draw: (architecture, agents) => this.host.setCanvasAgents?.(architecture, agents),
+			canvas: (architecture, call) => this.host.agentCanvas?.(architecture, call) ?? Promise.resolve(undefined)
 		});
 	}
 
@@ -1723,10 +1726,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		await this.ensure();
 	}
 
-	async reveal(prompt?: string): Promise<void> {
+	/** Opens AI Studio. A `draft` is put in the message box for the person to read, change and send. */
+	async reveal(prompt?: string, draft = false): Promise<void> {
 		const webview = await this.show();
 		await this.ensure();
-		if (prompt) {
+		if (prompt && draft) {
+			this.giveBack(prompt);
+		} else if (prompt) {
 			if (this.guide) { await this.newChat(); }
 			await this.send(prompt);
 		} else {
@@ -1900,7 +1906,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 			}
 		}),
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
-		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined)),
+		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown, draft?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined, draft === true)),
 		commands.registerCommand('cloudforge.aiStudio.newChat', () => provider.newChat()),
 		commands.registerCommand('cloudforge.aiStudio.quiz', (template?: unknown) => provider.openQuiz(typeof template === 'string' ? template : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.labAdded', (architectureId: unknown, lab: unknown) => {

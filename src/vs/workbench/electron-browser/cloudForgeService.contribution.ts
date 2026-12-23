@@ -39,14 +39,14 @@ type CloudForgeServiceMethod =
 	| 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones'
 	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listAwsVpcs' | 'listGcpNetworks'
 	| 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets'
-	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
+	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment' | 'checkCloudDrift'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInit' | 'runEngineInitOffline'
-	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'readLiveAgents' | 'checkTemplateCompatibility'
+	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'readLiveAgents' | 'answerLiveCanvas' | 'checkTemplateCompatibility'
 	| 'agentArchitectureBrief' | 'agentReadResource' | 'agentReadFile' | 'agentVerifyChangeSet'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
 	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
-type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'agentDescribeSchema' | 'agentSearchTypes' | 'listMcpGrants' | 'revokeMcpGrant' | 'setMcpGrantLive' | 'searchKnowledge' | 'study' | 'importStudyDocument' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'templateStorePath' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage' | 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage';
-type CloudForgeProjectMethod = 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'installGit';
+type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'agentDescribeSchema' | 'agentSearchTypes' | 'listMcpGrants' | 'revokeMcpGrant' | 'setMcpGrantLive' | 'renewMcpGrant' | 'searchKnowledge' | 'study' | 'importStudyDocument' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'templateStorePath' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage' | 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage';
+type CloudForgeProjectMethod = 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'installGit' | 'previewArchitectureDelete' | 'listDeletedArchitectures' | 'restoreDeletedArchitecture' | 'discardDeletedArchitecture' | 'previewProjectDelete' | 'purgeProjectData';
 type CloudForgeCoordinatorMethod = 'coordinatorStartRun' | 'coordinatorStartBatch' | 'coordinatorApprovePlan' | 'coordinatorListRuns' | 'coordinatorGetRun' | 'coordinatorPollRun' | 'coordinatorCancelRun';
 
 const coordinatorMethods: ReadonlySet<string> = new Set<CloudForgeCoordinatorMethod>([
@@ -56,7 +56,7 @@ const coordinatorMethods: ReadonlySet<string> = new Set<CloudForgeCoordinatorMet
 
 const catalogueMethods: ReadonlySet<string> = new Set<CloudForgeCatalogueMethod>([
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot', 'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft', 'listCloudRegions', 'diffCatalogueSnapshots', 'detectEngines', 'listMirrorPackages', 'extractProviderSchemaFromMirror', 'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
-	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint', 'agentDescribeSchema', 'agentSearchTypes', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'searchKnowledge', 'study', 'importStudyDocument',
+	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint', 'agentDescribeSchema', 'agentSearchTypes', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'renewMcpGrant', 'searchKnowledge', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage'
 ]);
@@ -68,9 +68,10 @@ const catalogueMethods: ReadonlySet<string> = new Set<CloudForgeCatalogueMethod>
  */
 const projectMethods: ReadonlySet<string> = new Set<CloudForgeProjectMethod>([
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit'
+	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
+	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData'
 ]);
-const scopedProjectMethods: ReadonlySet<string> = new Set<CloudForgeProjectMethod>(['createWorkspaceFile', 'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures']);
+const scopedProjectMethods: ReadonlySet<string> = new Set<CloudForgeProjectMethod>(['createWorkspaceFile', 'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData']);
 
 interface WorkspaceChoice {
 	readonly workspaceId: string;
@@ -236,6 +237,7 @@ async function callProjectMethod(accessor: ServicesAccessor, method: CloudForgeP
 		case 'createArchitecture':
 		case 'renameArchitecture':
 		case 'deleteArchitecture':
+		case 'restoreDeletedArchitecture':
 			if (!applyProjectResult(workspaceContext, result.value)) {
 				clearActiveGrant();
 				return failure('SERVICE_ERROR', 'The CloudForge service returned an invalid project.');
@@ -365,9 +367,9 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
 		method !== 'runEngineValidate' &&
 		method !== 'runEnginePlan' && method !== 'runEngineFmt' &&
-		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInit' && method !== 'runEngineInitOffline' &&
+		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkCloudDrift' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInit' && method !== 'runEngineInitOffline' &&
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
-		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'readLiveAgents' && method !== 'checkTemplateCompatibility' &&
+		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'readLiveAgents' && method !== 'answerLiveCanvas' && method !== 'checkTemplateCompatibility' &&
 		method !== 'agentArchitectureBrief' && method !== 'agentReadResource' && method !== 'agentReadFile' && method !== 'agentVerifyChangeSet' &&
 		method !== 'listRecoverySnapshots' && method !== 'previewRestoreSnapshot' && method !== 'applyRestoreSnapshot' &&
 		method !== 'getArchitectureHistory' && method !== 'getHistoryRevision' && method !== 'readHistoryFile' && method !== 'readHistoryCanvas' && method !== 'compareHistoryRevisions' && method !== 'recordHistoryRevision' && method !== 'nameHistoryRevision' && method !== 'planHistoryRestore' && method !== 'applyHistoryRestore' && method !== 'recoverHistoryRestore' && method !== 'verifyArchitectureHistory'
@@ -415,6 +417,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'reviewProposal':
 		case 'issueMcpGrant':
 		case 'readLiveAgents':
+		case 'answerLiveCanvas':
 		case 'checkTemplateCompatibility':
 		case 'agentArchitectureBrief':
 		case 'agentReadResource':
@@ -435,6 +438,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'previewRestoreSnapshot':
 		case 'applyRestoreSnapshot':
 		case 'prepareDeployment':
+		case 'checkCloudDrift':
 		case 'startDeployment':
 			if (!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId || typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)) {
 				return failure('SCOPE_DENIED', 'The requested architecture is not active in this window.');

@@ -7,6 +7,7 @@
 // never guessed: a name that fits nothing, or more than one thing, becomes a problem instead of an edit. The result
 // is a new design and a plain sentence for every change, which a person reads before anything is applied.
 
+import { cardsIn, kanbanItem, newKanban, nextColumn, tagLabels, type KanbanCard, type KanbanEdit } from './kanban.ts';
 import { providerNames } from './fixture.ts';
 import { blockItem, blocks, blocksIn, blockTypes, realBlocks, type BlockId } from './blocks.ts';
 import { ability, canvasAbilities, type AbilityInput, type ElementKind } from './canvasAbilities.ts';
@@ -14,6 +15,7 @@ import { canvasElements, selectionFragment, type CanvasCommand, type TextAppeara
 import { clearSpot, componentBounds, componentBoxes, placeComponent } from './components.ts';
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { patternDrawing } from './designPatterns.ts';
+import { diagramDrawing } from './diagramTemplates.ts';
 import { docCard, docLimit, type DocKind } from './elementDocs.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition, fieldPath, type FieldTarget } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -58,7 +60,7 @@ export function colourValue(value: string, use: 'fill' | 'line'): string | undef
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0].slice(0, 80);
-export const drawingName = (item: BoardItem) => item.mind ? 'mind map node' : item.card ? 'documentation card' : item.lanes ? 'swimlanes' : item.slide ? 'slide' : { note: 'sticky note', ink: 'pen stroke', icon: 'icon', frame: 'frame', text: 'text', shape: 'shape' }[item.kind];
+export const drawingName = (item: BoardItem) => item.mind ? 'mind map node' : item.card ? 'documentation card' : item.kanban ? 'Kanban board' : item.lanes ? 'swimlanes' : item.slide ? 'slide' : { note: 'sticky note', ink: 'pen stroke', icon: 'icon', frame: 'frame', text: 'text', shape: 'shape' }[item.kind];
 /** What an element is called in a sentence. */
 export function elementName(architecture: Architecture, id: string): string {
 	const resource = architecture.resources.find(item => item.id === id); if (resource) { return resource.label || resource.name || resourceIdentity(resource); }
@@ -67,7 +69,7 @@ export function elementName(architecture: Architecture, id: string): string {
 export function elementKind(architecture: Architecture, id: string): ElementKind {
 	const resource = architecture.resources.find(item => item.id === id); if (resource) { return isResourceContainer(resource) ? 'container' : 'resource'; }
 	const item = architecture.items.find(entry => entry.id === id);
-	return !item ? 'design' : item.mind ? 'mind' : item.card ? 'card' : item.kind === 'frame' || item.kind === 'note' || item.kind === 'text' ? item.kind : 'shape';
+	return !item ? 'design' : item.mind ? 'mind' : item.card ? 'card' : item.kanban ? 'board' : item.kind === 'frame' || item.kind === 'note' || item.kind === 'text' ? item.kind : 'shape';
 }
 
 /** The Terraform types that a list of edits adds, so that their catalogue and forms can be loaded first. */
@@ -291,8 +293,31 @@ const runs: Readonly<Record<string, Run>> = {
 		if (change === 'add' && title) { editor.canvas({ kind: 'lanes', id, edit: { op: 'title', at: lanes.lanes.length, title: title as string } }, 'The new lane could not be named.'); }
 		editor.say(change === 'add' ? `Add a lane${title ? ` “${title}”` : ''}` : change === 'rename' ? `Rename the lane ${name} to “${title}”` : change === 'remove' ? `Remove the lane ${name}` : change === 'resize' ? `Resize the lane ${name}` : `Move the lane ${name} ${change}`);
 	},
+	add_board(editor, given) {
+		const titles = (given.columns as string ?? 'To do, Doing, Done').split(/[,\n]/).map(title => title.trim()).filter(Boolean); if (!titles.length) { fail('The column titles are missing.'); } let kanban = newKanban(titles, () => editor.id());
+		const cards = (given.cards as string ?? '').split('\n').map(card => card.trim()).filter(Boolean).map((title): KanbanCard => ({ id: editor.id(), column: kanban.columns[0].id, title })); kanban = { ...kanban, cards };
+		const { id: _id, positions: _positions, members: _members, ...item } = kanbanItem(given.title as string ?? 'Kanban board', kanban, '', { x: 0, y: 0 }); editor.add(item, given); editor.say(`Add the Kanban board “${plain(item.text)}” with the columns ${list(kanban.columns.map(column => column.title))}${cards.length ? ` and ${cards.length} ${cards.length === 1 ? 'card' : 'cards'}` : ''}`);
+	},
+	edit_board(editor, { on, change, card, column, to, note, owner, due, about, tags, limit }) {
+		const id = on as string; const kanban = editor.item(id).kanban ?? fail(`${editor.name(id)} is not a Kanban board.`); const same = (a: string, b: unknown) => a.trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+		const columnCalled = (name: unknown) => kanban.columns.find(entry => same(entry.title, name)) ?? fail(`There is no column “${plain(String(name ?? ''))}”. The columns are ${list(kanban.columns.map(entry => entry.title))}.`);
+		const cardCalled = () => kanban.cards.find(entry => same(entry.title, card)) ?? fail(`There is no card “${plain(String(card ?? ''))}”.`);
+		if (due !== undefined && (!/^\d{4}-\d\d-\d\d$/.test(due as string) || Number.isNaN(Date.parse(due as string)))) { fail('The due date must be written as 2026-01-31.'); }
+		const refOf = (element: string) => { const resource = editor.architecture.resources.find(item => item.id === element); return resource ? resourceIdentity(resource) : element; };
+		const more = { ...(note !== undefined ? { note: note as string } : {}), ...(owner !== undefined ? { owner: owner as string } : {}), ...(due !== undefined ? { due: due as string } : {}), ...(about !== undefined ? { about: refOf(about as string) } : {}), ...(tags !== undefined ? { tags: tagLabels(tags as string).map(label => resolveTag(editor.architecture.items, label)) } : {}) };
+		const run = (edit: KanbanEdit) => editor.canvas({ kind: 'kanban', id, edit }, 'The board already looks like that, or is locked.');
+		switch (change) {
+			case 'add card': { const into = column ? columnCalled(column) : kanban.columns[0]; run({ op: 'add', card: { id: editor.id(), column: into.id, title: card as string ?? fail('The title of the card is missing.'), ...more } }); editor.say(`Add the card “${plain(card as string)}” to ${into.title}`); break; }
+			case 'move card': { const moved = cardCalled(); const into = columnCalled(column); run({ op: 'move', id: moved.id, column: into.id }); editor.say(`Move the card “${plain(moved.title)}” to ${into.title}`); break; }
+			case 'change card': { const changed = cardCalled(); run({ op: 'card', id: changed.id, patch: { ...more, ...(to ? { title: to as string } : {}) } }); editor.say(`Change the card “${plain(changed.title)}”`); break; }
+			case 'delete card': { const gone = cardCalled(); run({ op: 'remove', id: gone.id }); editor.say(`Delete the card “${plain(gone.title)}”`); break; }
+			case 'add column': { const title = column as string ?? fail('The title of the column is missing.'); const next = nextColumn(kanban, title, editor.id()); run({ op: 'addColumn', column: { ...next, ...(limit ? { limit: limit as number } : {}) } }); editor.say(`Add the column “${plain(title)}”`); break; }
+			case 'change column': { const changed = columnCalled(column); run({ op: 'column', id: changed.id, patch: { ...(to ? { title: to as string } : {}), ...(limit !== undefined ? { limit: limit as number } : {}) } }); editor.say(`Change the column “${plain(changed.title)}”`); break; }
+			case 'delete column': { const gone = columnCalled(column); run({ op: 'removeColumn', id: gone.id }); editor.say(`Delete the column “${plain(gone.title)}”${cardsIn(kanban, gone.id).length ? '; its cards go to the column beside it' : ''}`); break; }
+		}
+	},
 	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart or a mindmap.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
-	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
+	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? diagramDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
 	add_block(editor, given) { const id = given.block as BlockId; const { id: _id, positions: _positions, members: _members, ...item } = blockItem(id, '', { x: 0, y: 0 }, given.name as string | undefined); editor.add(item, given); editor.say(`Add a ${blocks[id].label.toLowerCase()} block “${plain(item.text)}”`); },
 	make_real(editor, { on, cloud }) {
 		const provider = cloud as Provider; const ids = on as string[]; if (!blocksIn(editor.architecture, ids).length) { fail(`${editor.name(ids[0])} is not a cloud-neutral block.`); }
@@ -342,9 +367,10 @@ const runs: Readonly<Record<string, Run>> = {
 	add_card(editor, given) { const card = docCard(given.kind as DocKind, '', { x: 0, y: 0 }, given.title as string, given.markdown as string | undefined); editor.add({ kind: 'shape', shape: 'rectangle', card: true, doc: card.doc, text: card.text, width: card.width, height: card.height }, given); editor.say(`Add the documentation card “${plain(card.text)}”`); },
 	add_branch(editor, { on, items }) { const lines = outlineFromText(items as string, () => editor.id(), 100); editor.mind({ op: 'outline', to: on as string, lines }, `${editor.name(on as string)} is not part of a mind map.`); lines.forEach(line => editor.call(line.id, line.text)); editor.say(`Add ${lines.length === 1 ? `“${plain(lines[0].text)}”` : lines.length + ' nodes'} below ${editor.name(on as string)}`); },
 	mind_move(editor, { on, to }) { const id = on as string; const name = editor.name(id); if (to) { editor.mind({ op: 'reparent', ids: [id], to: to as string }, `${name} cannot hang from that.`); editor.say(`Move the branch ${name} below ${editor.name(to as string)}`); } else { const box = componentBounds(editor.architecture); editor.mind({ op: 'detach', id, position: { x: box.x, y: box.y + box.height + 80 } }, `${name} is not a branch.`); editor.say(`Break ${name} off as a map of its own`); } },
-	mind_layout(editor, { on, layout, line, shape, colourful, tidy, fold }) {
-		const id = on as string; const name = editor.name(id); if ([layout, line, shape, colourful, tidy, fold].every(value => value === undefined)) { fail('Nothing about the mind map was given to change.'); } const same = `The map with ${name} is already like that.`;
+	mind_layout(editor, { on, layout, line, thickness, shape, colourful, tidy, fold }) {
+		const id = on as string; const name = editor.name(id); if ([layout, line, thickness, shape, colourful, tidy, fold].every(value => value === undefined)) { fail('Nothing about the mind map was given to change.'); } const same = `The map with ${name} is already like that.`;
 		if (layout || line || colourful !== undefined) { editor.mind({ op: 'map', id, ...(layout ? { layout: layout as MindLayout } : {}), ...(line ? { line: line as MindLine } : {}), ...(colourful !== undefined ? { colours: colourful ? 'colourful' : 'plain' } : {}) }, same); }
+		if (thickness !== undefined) { editor.mind({ op: 'weight', ids: [id], width: thickness as number }, same); }
 		if (shape) { editor.mind({ op: 'shape', ids: [id], shape: shape as MindShape }, same); } if (fold !== undefined) { editor.mind({ op: 'collapse', id, on: fold as boolean }, same); } if (tidy) { editor.mind({ op: 'tidy', id }, same); } editor.say(`Change the mind map with ${name}`);
 	}
 };

@@ -1138,6 +1138,11 @@ export function draftSaveErrorMessage(code: string): DraftSaveError {
 				code,
 				message: 'Enter a single top-level .tf filename (letters, numbers, underscores, hyphens, or dots, not starting with a dot).',
 			};
+		case 'WORKSPACE_UNAVAILABLE':
+			return {
+				code,
+				message: 'The folder of this architecture is missing or in use, so nothing was saved. If it was deleted, restore it from Deleted architectures on the project dashboard, or from the Windows Recycle Bin.',
+			};
 		default:
 			return {
 				code,

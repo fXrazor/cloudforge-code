@@ -6,6 +6,7 @@
 import { commands, EventEmitter, l10n, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, workspace, type CancellationToken, type DataTransfer, type Event, type TreeDataProvider, type TreeDragAndDropController } from 'vscode';
 import { parseTemplateDrop, TEMPLATE_TREE_MIME } from '../templates/libraryProtocol';
 import type { ProjectController } from './controller';
+import type { DeletedArchitecture } from './deletion';
 import { providerLabel, relativeTime } from './gallery';
 import { architectureBoardDescription, describeArchitectureMarker, type ProjectArchitecture, type ProjectRepository } from './model';
 
@@ -13,6 +14,8 @@ type ProjectNode =
 	| { readonly type: 'repository'; readonly repository: ProjectRepository }
 	| { readonly type: 'local' }
 	| { readonly type: 'architecture'; readonly architecture: ProjectArchitecture; readonly readable: boolean }
+	| { readonly type: 'deletedGroup' }
+	| { readonly type: 'deleted'; readonly deleted: DeletedArchitecture }
 	| { readonly type: 'folders' }
 	| { readonly type: 'folder'; readonly index: number };
 
@@ -47,6 +50,9 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 		if (!element) {
 			const nodes: ProjectNode[] = project.repositories.map(repository => ({ type: 'repository', repository }));
 			nodes.push({ type: 'local' });
+			if (this.controller.deletedArchitectures.length > 0) {
+				nodes.push({ type: 'deletedGroup' });
+			}
 			if (project.unimportedFolders.length > 0) {
 				nodes.push({ type: 'folders' });
 			}
@@ -61,6 +67,8 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 				return project.architectures
 					.filter(architecture => architecture.source === 'local')
 					.map(architecture => ({ type: 'architecture', architecture, readable: true }));
+			case 'deletedGroup':
+				return this.controller.deletedArchitectures.map(deleted => ({ type: 'deleted', deleted }));
 			case 'folders':
 				return project.unimportedFolders.map(index => ({ type: 'folder', index }));
 			default:
@@ -124,6 +132,23 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 					tip.push(l10n.t('Last edited {0}', edited));
 				}
 				item.tooltip = tip.join('\n');
+				return item;
+			}
+			case 'deletedGroup': {
+				const item = new TreeItem(l10n.t('Deleted architectures'), TreeItemCollapsibleState.Collapsed);
+				item.iconPath = new ThemeIcon('trash');
+				item.description = String(this.controller.deletedArchitectures.length);
+				item.tooltip = l10n.t('Kept with their files, state, canvas and history until you delete them permanently.');
+				return item;
+			}
+			case 'deleted': {
+				const { deleted } = element;
+				const item = new TreeItem(deleted.displayName, TreeItemCollapsibleState.None);
+				item.id = deleted.deletedId;
+				item.iconPath = new ThemeIcon(deleted.deployedResources ? 'warning' : 'type-hierarchy');
+				const when = l10n.t('deleted {0}', relativeTime(new Date(deleted.deletedMs).toISOString(), Date.now()) ?? '');
+				item.description = deleted.deployedResources ? `${when} · ${l10n.t('{0} still deployed', deleted.deployedResources)}` : when;
+				item.contextValue = 'cloudforge.deletedArchitecture';
 				return item;
 			}
 			case 'folders': {

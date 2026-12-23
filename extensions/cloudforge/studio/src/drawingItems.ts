@@ -10,6 +10,7 @@
 // member ids followed to their current resource ids — without touching the architecture model.
 // Zero React/DOM imports; tested directly in Node.
 
+import { parseKanban } from './kanban.ts';
 import { isBlockId } from './blocks.ts';
 import type { BoardItem, DesignMode, Position } from './model.ts';
 import { parseMindNode } from './mindMap.ts';
@@ -86,6 +87,8 @@ export function parseItem(value: unknown): BoardItem | undefined {
 	if (isBlockId(value.block) && (value.kind === 'shape' || value.kind === 'frame')) { item.block = value.block; }
 	const lanes = value.kind === 'frame' ? parseLanes(value.lanes) : undefined;
 	if (lanes) { item.lanes = lanes; }
+	const kanban = value.kind === 'shape' ? parseKanban(value.kanban) : undefined;
+	if (kanban) { item.kanban = kanban; }
 	const mind = value.kind === 'text' ? parseMindNode(value.mind) : undefined;
 	if (mind) { item.mind = mind; }
 	const tags = parseNoteTags(value.tags);

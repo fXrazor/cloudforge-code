@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'reac
 import { ArrowRightLeft, CopyPlus, MoreHorizontal, RotateCcw, Shapes, Trash2, Type, X } from 'lucide-react';
 import type { Action, DesignConnection } from './model.ts';
 import { shapeDefinition, type ShapeId } from './shapes.ts';
+import { rememberLineWidth } from './lineLook.ts';
 import { arrowHeads, lineHead, type ArrowHeadId } from './arrowHeads.ts';
 
 /** Miro-style single edit bar for a line: type, colour, style, weight, arrows, label, then less common options behind menus. */
 export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, onClose, children }: { /** Put a shape in the middle of the line. */ onInsert?: (shape: ShapeId) => void; connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
 	const update = (patch: Partial<DesignConnection>) => dispatch({ type: 'updateConnection', id: connection.id, patch });
 	const service = !!connection.origin;
-	return <section className="connection-tools line-bar nodrag nopan" role="toolbar" aria-label="Edit design connection" title={service ? 'Source graph connection · ' + connection.origin!.edgeKind + ' · appearance only' : 'Design connection · visual link, no Terraform dependency'}
+	return <section className="connection-tools line-bar nodrag nopan" role="toolbar" aria-label="Edit design connection" aria-description={service ? 'Source graph connection · ' + connection.origin!.edgeKind + ' · appearance only' : 'Design connection · visual link, no Terraform dependency'}
 		onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
 		<LineStyleControls prefix="Connection" value={connection} onChange={update}/>
 		<span className="line-bar-divider" aria-hidden="true"/>
@@ -56,11 +57,11 @@ export function LineStyleControls({ prefix, value, fallbackColour, defaultPatter
 	const pattern = value.pattern ?? defaultPattern; const routing = value.routing ?? 'elbow'; const width = value.width ?? 1.5;
 	const [sliding, setSliding] = useState<number>();
 	// The slider previews its number and writes once, on release, so a drag is one undo step.
-	const commit = () => { if (sliding !== undefined && sliding !== width) { onChange({ width: sliding }); } setSliding(undefined); };
+	const commit = () => { if (sliding !== undefined && sliding !== width) { onChange({ width: sliding }); if (prefix === 'Connection') { rememberLineWidth(sliding); } } setSliding(undefined); };
 	return <>
 		<LineMenu className="line-type-menu" label="Line type" trigger={<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d={paths.find(path => path.value === routing)!.d} fill="none" stroke="currentColor" strokeWidth={Math.min(4, Math.max(1.4, width))} strokeDasharray={patterns.find(item => item.value === pattern)!.dash} strokeLinecap="round" strokeLinejoin="round"/></svg>}>
 			<div className="line-bar-panel line-type-panel">
-				<label className="line-type-width"><input type="range" aria-label={prefix + ' weight'} min={1} max={8} step={0.5} value={sliding ?? width} onChange={event => setSliding(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}/><span>{sliding ?? width} px</span></label>
+				<label className="line-type-width"><input type="range" aria-label={prefix + ' weight'} min={1} max={12} step={0.5} value={sliding ?? width} onChange={event => setSliding(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}/><span>{sliding ?? width} px</span></label>
 				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' path'}>{paths.map(path => <button key={path.value} type="button" role="radio" aria-checked={routing === path.value} aria-label={path.label} title={path.label} onClick={() => onChange({ routing: path.value })}>
 					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={path.d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></button>)}</div>
 				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' stroke style'}>{patterns.map(item => <button key={item.value} type="button" role="radio" aria-checked={pattern === item.value} aria-label={item.label} title={item.label} onClick={() => onChange({ pattern: item.value })}>

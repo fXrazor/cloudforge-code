@@ -1,0 +1,76 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// What an agent in Agent Studio may do on the drawing while the person watches: look where everything stands, look up
+// an edit, and carry edits out as one step. Terraform goes through the service's own live editing, with its checks.
+
+import { canvasAbilities, describeAbility, findAbilities } from './canvasAbilities.ts';
+import { applyEdits, drawingName, elementKind, elementName, type EditSetup } from './canvasEdits.ts';
+import { componentBoxes } from './components.ts';
+import { endpointElementId } from './connectionEndpoints.ts';
+import { boardText } from './kanban.ts';
+import type { Architecture } from './model.ts';
+import { visualAncestors } from './resourceHierarchy.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
+import type { HostCanvasAgentMark } from './webviewBridge.ts';
+
+export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown } }
+export interface AgentCanvasResult { readonly answer: Readonly<Record<string, unknown>>; /** The drawing afterwards, when something changed. */ readonly architecture?: Architecture; readonly note?: string; readonly touched?: readonly string[] }
+
+/** What fits in an answer to an agent. */
+const answerLimit = 48_000;
+const text = (value: unknown, most: number) => typeof value === 'string' ? value.trim().slice(0, most) : '';
+
+/** How agents name an element: a Terraform address, or the id of a drawing. */
+export function agentRef(architecture: Architecture, id: string): string {
+	const resource = architecture.resources.find(item => item.id === id); return resource ? resourceIdentity(resource) : id;
+}
+
+function look(architecture: Architecture, words: string, marks: readonly HostCanvasAgentMark[], selected: readonly string[]) {
+	const boxes = new Map(componentBoxes(architecture).map(box => [box.id, box])); const held = new Map(marks.filter(mark => mark.state === 'working').map(mark => [mark.address, mark.agent]));
+	const wanted = words.toLowerCase().split(/[\s,]+/).filter(Boolean); const locked = new Set([...architecture.resources, ...architecture.items].filter(item => item.canvasLocked).map(item => item.id));
+	const rows = [...architecture.resources, ...architecture.items].filter(item => !('kind' in item && item.kind === 'ink' && 'path' in item)).flatMap(item => {
+		const box = boxes.get(item.id); if (!box) { return []; }
+		const resource = architecture.resources.find(entry => entry.id === item.id); const drawing = resource ? undefined : architecture.items.find(entry => entry.id === item.id)!;
+		const parent = resource ? visualAncestors(architecture, resource)[0]?.id : architecture.items.find(entry => entry.kind === 'frame' && entry.members.includes(item.id))?.id; const ref = agentRef(architecture, item.id);
+		const row = { on: ref, name: elementName(architecture, item.id).slice(0, 80), kind: drawing ? drawingName(drawing) : elementKind(architecture, item.id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), ...(parent ? { in: agentRef(architecture, parent) } : {}), ...(locked.has(item.id) ? { locked: true } : {}), ...(held.has(ref) ? { heldBy: held.get(ref) } : {}), ...(drawing?.kanban ? { board: boardText(drawing.kanban).slice(0, 4_000) } : {}) };
+		const said = `${row.on} ${row.name} ${row.kind}`.toLowerCase(); return !wanted.length || wanted.some(word => said.includes(word)) ? [row] : [];
+	});
+	const lines = architecture.connections.flatMap(link => { const from = endpointElementId(link.source); const to = endpointElementId(link.target); return from && to ? [{ from: agentRef(architecture, from), to: agentRef(architecture, to), ...(link.label ? { label: link.label.slice(0, 80) } : {}) }] : []; }).slice(0, 200);
+	const answer = (count: number) => ({ design: architecture.name, axes: 'x grows to the right, y grows downwards; x and y are the top left corner', selected: selected.slice(0, 20).map(id => agentRef(architecture, id)), elements: rows.slice(0, count), lines, ...(count < rows.length ? { more: `${rows.length - count} more elements. Use words to narrow the list down.` } : {}) });
+	let count = Math.min(rows.length, 400); while (count > 1 && JSON.stringify(answer(count)).length > answerLimit) { count = Math.floor(count * 0.7); }
+	return answer(count);
+}
+
+export function agentOnCanvas(architecture: Architecture, call: AgentCanvasCall, setup: EditSetup, marks: readonly HostCanvasAgentMark[] = [], selected: readonly string[] = []): AgentCanvasResult {
+	const words = text(call.request.words, 300); const refuse = (reason: string, problems?: readonly string[]): AgentCanvasResult => ({ answer: { applied: false, reason, ...(problems ? { problems: problems.slice(0, 20) } : {}) } });
+	switch (call.request.op) {
+		case 'look': return { answer: look(architecture, words, marks, selected) };
+		case 'how': {
+			const drawn = canvasAbilities.filter(item => !item.terraform); const found = (words ? findAbilities(words, 'design', 12) : []).filter(item => !item.terraform).slice(0, 8);
+			return { answer: { ...(found.length ? { edits: found.map(describeAbility) } : {}), all: drawn.map(item => item.id).join(', '), naming: 'Name an element by "on" from look. A new element can be given a short name with "as" and used in later edits of the same call.' } };
+		}
+		case 'edit': {
+			const edits = Array.isArray(call.request.edits) ? call.request.edits : []; if (!edits.length) { return refuse('There are no edits.'); }
+			const result = applyEdits(architecture, edits, setup);
+			if (result.problems.length) { return refuse('Nothing was changed, because some edits cannot be done.', result.problems); }
+			const terraform = result.lines.find(line => line.terraform); if (terraform) { return refuse(`“${terraform.text}” changes Terraform. Use cloudforge_live_edit for that, and this tool for the drawing.`); }
+			const before = new Set([...architecture.resources, ...architecture.items].map(item => item.id)); const after = new Set([...result.architecture.resources, ...result.architecture.items].map(item => item.id));
+			const changed = [...result.touched, ...[...before].filter(id => !after.has(id))]; const holder = marks.find(mark => mark.state === 'working' && mark.agent !== call.agent && changed.some(id => agentRef(architecture, id) === mark.address));
+			if (holder) { return refuse(`${holder.agent} is working on ${holder.address}. Leave it where it is, or try again when it is released.`); }
+			if (result.architecture === architecture) { return refuse('It already looks like that.'); }
+			const boxes = new Map(componentBoxes(result.architecture).map(box => [box.id, box]));
+			return {
+				architecture: result.architecture, touched: result.touched, note: text(call.request.note, 160) || result.lines[0]?.text || 'Changed the drawing',
+				answer: {
+					applied: true, done: result.lines.map(line => line.text).slice(0, 40), touched: result.touched.slice(0, 60).map(id => agentRef(result.architecture, id)),
+					now: result.touched.slice(0, 40).flatMap(id => { const box = boxes.get(id); return box ? [{ on: agentRef(result.architecture, id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }] : []; }),
+					note: 'Shown on the canvas. The person can take it back with one undo.'
+				}
+			};
+		}
+		default: return refuse('The canvas does not know this request.');
+	}
+}

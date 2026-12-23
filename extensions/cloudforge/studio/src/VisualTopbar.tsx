@@ -36,10 +36,10 @@ export interface TopbarHostProps {
 	readonly onSaveAsTemplate?: () => void;
 }
 
-export function VisualTopbar({ mode, onMode, architecture, exported, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onImportDrawing, onToggleLibrary, onToggleInspector, canPresent, onPresent, documentOpen, onDocument, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, onDeployPanel, host }: {
+export function VisualTopbar({ mode, onMode, architecture, exported, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onImportDrawing, onOpenDocument, onToggleLibrary, onToggleInspector, canPresent, onPresent, documentOpen, onDocument, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, onDeployPanel, host }: {
  mode: DesignMode; onMode: (mode: DesignMode) => void; architecture: Architecture; /** What pictures and slides show: the saved view that is open. */ exported: Architecture; name: string;
  onRename: (name: string) => Promise<string | undefined>; onTechnical: () => void; onExport: () => void;
- onExportBundle?: () => void; onImportBundle?: (file: File) => void; /** A draw.io file, drawn on the canvas. */ onImportDrawing: (file: File) => void;
+ onExportBundle?: () => void; onImportBundle?: (file: File) => void; /** A draw.io file, drawn on the canvas. */ onImportDrawing: (file: File) => void; /** An encrypted document from somebody else. */ onOpenDocument: (file: File) => void;
  /** Frames or slides one at a time, full size. */
  canPresent: boolean; onPresent: () => void; documentOpen: boolean; onDocument: () => void;
  onToggleLibrary: () => void; onToggleInspector: () => void; revisions: number;
@@ -50,7 +50,7 @@ export function VisualTopbar({ mode, onMode, architecture, exported, name, onRen
 }) {
  const providersPresent = architectureProviders(architecture);
  const providerBadge = providersPresent.length > 1 ? providersPresent.map(provider => provider === 'azure' ? 'Azure' : provider === 'aws' ? 'AWS' : 'GCP').join(' + ') : undefined;
- const bundleInput = useRef<HTMLInputElement>(null); const drawingInput = useRef<HTMLInputElement>(null);
+ const bundleInput = useRef<HTMLInputElement>(null); const drawingInput = useRef<HTMLInputElement>(null); const documentInput = useRef<HTMLInputElement>(null);
  const closeMenus = (target: Element) => { const menu = target.closest('details'); if (menu) { (menu as HTMLDetailsElement).open = false; } };
  const liveSuffix = host?.liveProjection ? formatLiveProjectionPillSuffix(host.liveProjection) : undefined;
  const liveStatus = host?.liveProjection?.status;
@@ -99,6 +99,7 @@ export function VisualTopbar({ mode, onMode, architecture, exported, name, onRen
     {onExportBundle && <button title="Terraform, canvas layout, drawings, variables and diagram in one portable .zip" onClick={event => { closeMenus(event.currentTarget); onExportBundle(); }}>Project bundle (.zip)</button>}
     {onImportBundle && <button title="Open a CloudForge project bundle (.cloudforge.zip)" onClick={event => { closeMenus(event.currentTarget); bundleInput.current?.click(); }}>Import project bundle…</button>}
     <button title="Draw a .drawio file on the canvas as shapes and lines you can edit" onClick={event => { closeMenus(event.currentTarget); drawingInput.current?.click(); }}>Import draw.io…</button>
+    <button title="Open an encrypted document that somebody sent you, and add its pages to this design" onClick={event => { closeMenus(event.currentTarget); documentInput.current?.click(); }}>Open encrypted document…</button>
     {host?.onOrganiseFiles && <button title="Split a large .tf file into files by purpose (network.tf, compute.tf…), keeping comments" onClick={event => { closeMenus(event.currentTarget); host.onOrganiseFiles?.(); }}>Organise Terraform files…</button>}
     {host?.isHosted && host.sourceRevision && host.onSaveAsTemplate && <button title="Save this architecture's Terraform to My Library as a reusable template. Account ids, credentials and state settings are left out." onClick={event => { closeMenus(event.currentTarget); host.onSaveAsTemplate?.(); }}>Save as template…</button>}
     {(onExportBundle || onImportBundle || host?.onOrganiseFiles || (host?.isHosted && host.sourceRevision && (host.onExportPortableBundle || host.onSaveAsTemplate))) && <hr aria-hidden="true" />}
@@ -121,10 +122,11 @@ export function VisualTopbar({ mode, onMode, architecture, exported, name, onRen
    <button onClick={onTheme}>Switch to {theme === 'dark' ? 'light' : 'dark'} theme</button>
    {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button onClick={host.onExportPortableBundle}>Export portable Terraform bundle…</button>}
    {onExportBundle && <button onClick={onExportBundle}>Export project bundle (.zip)</button>}{onImportBundle && <button onClick={() => bundleInput.current?.click()}>Import project bundle…</button>}
-   <button onClick={() => drawingInput.current?.click()}>Import draw.io…</button>
+   <button onClick={() => drawingInput.current?.click()}>Import draw.io…</button><button onClick={() => documentInput.current?.click()}>Open encrypted document…</button>
    <button onClick={onExport}>Export graph JSON</button><button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('svg'); } else { void exportPresentation(exported, 'svg'); } }}>Export SVG</button>
    <button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('png'); } else { void exportPresentation(exported, 'png'); } }}>Export PNG</button><button title="Each presentation slide on the canvas becomes a PowerPoint slide you can edit; without slides, the whole design goes on one" onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('pptx'); } else { void exportPresentation(exported, 'pptx'); } }}>Export PowerPoint</button><button onClick={() => { void exportPresentation(exported, 'pdf'); }}>Print / Save PDF</button>
   </div></details>
+  <input ref={documentInput} type="file" accept=".html,.htm,text/html" hidden aria-hidden="true" tabIndex={-1} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) { onOpenDocument(file); } }} />
   <input ref={drawingInput} type="file" accept=".drawio,.dio,.xml,.svg" hidden aria-hidden="true" tabIndex={-1} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) { onImportDrawing(file); } }} />
   {onImportBundle && <input ref={bundleInput} type="file" accept=".zip,application/zip" hidden aria-hidden="true" tabIndex={-1} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) { onImportBundle(file); } }} />}
  </header>;

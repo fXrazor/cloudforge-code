@@ -1,8 +1,101 @@
 # CloudForge Code OSS handoff
 
+## Everything merged, 23 December 2026, 20:15
+
+Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.
+
+## Changes made in the cloud (drift check), 23 December 2026
+
+Branch claude/project-thread-4k12dp, paired with cloudforge-backend. User guide: docs/cloudforge/user-guide/cloud-changes.md.
+
+- Deploy panel, "Changes made in the cloud": `studio/src/CloudChanges.tsx` (list and canvas outlines) and `studio/src/cloudDrift.ts` (Keep, Ignore, what is still open). What is decided is read from the design each time, so undo works and nothing extra is stored.
+- Keep goes through `applyTerraformDraft`, the same way as the Code tab. It refuses values that come from a variable or that the design does not show, and says where to change them. Rules and other blocks are changed in the form.
+- The service method is `checkCloudDrift`. `reviewSavedInputs` in `extension.ts` holds the checks that a plan and this check share. No token and no plan is kept, so a plan that waits for approval stays valid.
+- Fixed on the way: AWS and Google Cloud resources read from files got Azure's default settings (`address_space` on a VPC, `size` on an EC2 instance). The Code tab showed them and refused to apply.
+- `cloudForgeServiceChannel.test.ts` runs without a full build when bundled with esbuild and given `suite`/`test` from `node:test`: 44 of 50 pass on Linux, the other 6 need Windows paths.
+- Not run: the Windows app, a real cloud account.
+
+## Agents that work for longer than half a day, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Needs cloudforge-backend pull request 49 (`renewMcpGrant`).
+
+Before this, the access given to agents ended after a day, and opening the Agents tab after half a day replaced it, so agents that were still running lost their CloudForge tools. extensions/cloudforge/src/aiStudio/agents.ts now renews the same access, from the tab and once an hour while the Agent Studio server runs. When the service refuses (a week after it was given, or revoked) it gives new access, as before. Not tested with a real agent.
+
+## Project documents and work tracking, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Not merged, not installed. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- A page is a real Markdown file with YAML properties, in `docs/<type>/` (setting `cloudforge.documents.folder`). There is no database and no index file, so Git, Codex and any agent can read and write pages directly.
+- Host code: extensions/cloudforge/src/documents. Files without a `vscode` import (pageModel, pageTypes, pageLibrary, pageViews, pageProtocol) are shared with the page and have the tests (test/pageModel.test.ts, test/pageLibrary.test.ts). documentIndex.ts reads and watches the files, documentsView.ts is the side panel, documentTabs.ts holds the custom editor `cloudforge.page` (priority `option`: Markdown still opens as text by default) and the "Project documents" tab.
+- Page code: extensions/cloudforge/studio/src/documents. It uses the same page editor as the canvas. keepSource.ts writes only the blocks that changed, so the rest of a file keeps its own formatting. Do not save the editor's Markdown for the whole file.
+- Every edit carries the count of the text it was made on (`rev`). An edit made on an older text is not taken, so a change by an agent or Git is never overwritten.
+- A page of the canvas becomes a file with "Keep in the project documents" (message `keepPage`, checked by `keptPage`). The two are then separate; nothing keeps them in step.
+- "Give to AI Studio" puts a message about the page in the message box; it is never sent by itself.
+- Statuses of work are fixed (Backlog, To do, In progress, Done, Cancelled); `finished` is set and cleared with them.
+- `studio/documents.html` in the browser build is a stand-in workbench to try all of it without VS Code (src/documents/preview).
+- Checked in VS Code 1.151 on Linux with a small extension around this code: list, new page, edit, undo, outside change, rename with links, board with drag, encrypted send. Not tested: the CloudForge app itself, Windows.
+- Ideas behind it come from the public documentation of Capacities, Obsidian and Plane. Plane is AGPL: nothing of its code is used, and none may be copied.
+
+## Toolbar size, size badge and long names, 23 December 2026
+
+Studio only. The size under a selected resource sits below its name, whether the name takes one line or two. The size button of the toolbar stays on one line. Long Terraform names break after dots, slashes and underscores in the save and review windows (Breakable.tsx).
+
+## Live agents on the drawing, and documents you can send encrypted, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Needs cloudforge-backend pull request 49, which merges first. Not merged, not installed.
+
+- Agents: studio/src/agentCanvas.ts answers `cloudforge_live_canvas` (look, how, edit). It waits while the person drags, refuses what another agent holds, and never changes Terraform. One edit is one undo step. Moves glide (glide.ts), off with reduced motion.
+- Document view: every page is written where it is read (`PageInPlace`), New page adds a documentation card. The saving rules live in pageDraft.ts, shared with the page beside the canvas. "Linked from" comes from `pageBacklinks`. "Make a page from this" (pageFrom.ts) turns notes, maps and boards into one page and links the resources.
+- Encrypted documents: securePackage.ts (PBKDF2-SHA256 with 600,000 rounds, AES-256-GCM, header authenticated) and secureViewer.ts (the page around it: no connections, one script named by its hash). CloudForge reads only the checked pages back, never the HTML inside. Pages that are left out are also left out of the picture (`withoutPages`).
+- pageSecrets.ts notices passwords and keys before a plain Markdown copy or download.
+- Not tested: the Windows app, a real agent, the core tests under src/vs.
+
+## Kanban boards on the canvas, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the two entries below. Studio only. Not merged, not installed.
+
+- studio/src/kanban.ts (rules, saving, exports) and KanbanBoard.tsx (the board). A board is one drawing: a shape with `kanban` (columns and cards), so select, copy, lock, comment and undo work as for any shape. It grows with its cards and never shrinks on its own.
+- A card can be about a resource or drawing (`about`, the same references as page links): click it to go there. "Add issues" makes a card for each resource with an error. Sticky notes dropped on a column become cards; a card dragged off the board becomes a sticky note.
+- Exports, PowerPoint and thumbnails get plain shapes from `withPlainBoards`; add new card fields there too.
+- The linked AI has `add_board` and `edit_board`. After changing abilities run `pnpm abilities <agent repo file>`.
+
+## One dropdown, one tooltip and one + handle, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, in the same pull request as the diagrams below. Studio only. Not merged, not installed.
+
+- studio/src/controls.css is loaded last and holds the shared look of small controls. Every `<select>` gets the edit bar's menu look through `appearance: base-select`; keep using a plain `<select>`, do not build a list by hand. `select.font-select` shows each font in its own letters.
+- ControlTips.tsx is the only tooltip. Give a control `data-tip` or `title` and it is centred on that control; do not add `::after` tooltips. Placement rules and tests: tipPlacement.ts.
+- PlusHandle.tsx is the round + next to an element (connected copies, mind map nodes, swimlanes). Circle and plus are one drawing, because a border and an icon laid out apart are rounded separately and drift off centre when zoomed.
+- Icon-only buttons with an `aria-label` are centred by a rule without specificity, so class rules still win.
+- Pull request 111 also restyles the tool rail; the two do not touch the same lines.
+- Not tested: the Windows app.
+
+## Diagrams in the library, guide lines and line thickness, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`. Studio only. Not merged, not installed (Dale: no installer until asked).
+
+- Diagrams: studio/src/diagramTemplates.ts holds 29 diagrams made of ordinary shapes, notes, lines and mind-map nodes. The Design section of the library has tiles for Mind map, Flowchart and Diagrams, which opens a panel with all of them (DiagramLibrary.tsx); Dale does not want a section of its own. They are placed through `addReady('diagram:<id>')`, the library search and prompt bar find them, and `add_pattern` offers them to the linked AI.
+- Guide lines were switched off by Snap to grid. They now show with it on, without moving anything (`fixed` in alignmentGuides.ts), and while resizing (`resizeGuides`). React Flow reports the pointer's own size at the end of a resize, so resizeSnap.ts hands over the size the guides settled on.
+- Lines: hover adds 1.5 px, the area to hit is the same at every zoom, new lines take the last chosen thickness (lineLook.ts, 2 px at first). Lines saved without a width still draw at 1.5 px.
+- Mind maps: click a line to edit it, thickness for one line or the whole map (`weight`), add a node in between, Shift+Enter adds before, Alt+arrows reorder, fold all.
+- Checks: Studio type check and full Studio tests; library, all 29 diagrams, guides and mind maps seen in the browser version. Not run: the Windows app.
+
+## Safe, recoverable deletion, 23 December 2026
+
+Claude, branch `claude/project-thread-c6nssm` here and in cloudforge-backend. Merge the backend first. Not merged, not installed.
+
+- Cause of the old problem: deleting a folder reports only the folder, so the watcher on `**/architectures/*/cloudforge.architecture.json` never fired. `src/project/index.ts` now watches the folders too. CloudForge's own Delete was refused because `deleteArchitecture` was missing from the desktop allow-lists.
+- Dale's decisions: something still deployed needs its name typed; deleted architectures are kept until Dale removes them, with no expiry.
+- One place for deleted things: `<project>/.cloudforge-deleted`, listed on the project dashboard and in the CloudForge panel. The Restore Center only links to it; it stays the place for earlier versions of an architecture that still exists.
+- The Explorer hands folders under `architectures` to `_cloudforge.deleteArchitectureFolder` (`fileActions.ts`) before its own dialog. The folder is moved, never copied, because state ownership follows the directory identity.
+- Wording and result parsing: `src/project/deletion.ts`. Flow: `controller.ts`. Tabs, canvas layout and baselines: the host methods in `extension.ts`.
+- **Dashboard**: each card shows the canvas as it was last seen. Studio draws it again from the design (`studio/src/canvasPicture.ts`, `useCanvasPicture.ts`) 1.5 s after the last change or pan, because a closing tab gives no time to draw, and sends `canvasPicture`. `src/project/canvasPictures.ts` keeps it in the window's storage under the architecture's name, and it follows rename, delete and restore. It is never written to the project.
+- What is in each architecture comes from the new `resourceTypes` in `summarizeArchitectures`. View Details shows the picture, all resources with their names, problems and what Terraform state lists as deployed (`previewArchitectureDelete`).
+- Checks: extension type check and tests, type check of the three changed core files (Electron types missing), the new request validators run directly. Not run: the app itself, the core test runner. Checklist: project files safe-delete/TEST-CHECKLIST.md.
+
 ## Agents tab and Quiz tab in AI Studio (Phase II), 23 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/orca. Not merged, not installed. Merge the backend first, then the agent (into `dev`), then orca, then this.
+Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/orca. Merged on 23 December (backend 48, agent 13, orca 1, code 114), not installed.
 
 Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided design stays, what is extended and what is replaced (Dale: "overwrite what needs to be overwritten but keep what is needed"), where everything is, the decisions, the trust boundaries, limits and measurements. The service methods are in docs/protocol/cloudforge-service-v1.md in the backend.
 
@@ -16,6 +109,17 @@ Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided
 - Checks: extension type check and 666 tests, Studio type check and 834 tests, service 547 tests under Wine (9 fail only there, as before), context package 52, plugin 6, Orca's own `check:changed`. Seen in Chromium with the real service, server and agent engine, and stand-ins for VS Code.
 - Desktop core: the tests of the service channel ran on Linux, 43 pass and 6 fail on Windows paths, the same 6 as on main. The core type check was not run.
 - Not run: the packaged app, Windows, a real model, Claude Code or Codex signed in, live editing by two real agents, a question document from Dale.
+
+## Terraform file links and tool rail spacing, 23 December 2026
+
+Claude, branch `claude/project-thread-q9p0so`. Desktop only, no backend change. Not merged, not installed.
+
+- The links above a .tf file opened whatever architecture was already open. They now name the architecture that owns the file, open it, and plan it. `architectureForFile` in src/project/model.ts decides the owner; `architectureOfDocument` in src/extension.ts adds the open-graph cases.
+- Reveal in Canvas, Explain, hovers and completions use the open graph only for files of the open architecture. Before, a same-named resource in another architecture matched.
+- A repository with several linked architectures cannot be told apart by path, so its links offer the open architecture, by name.
+- src/vs/editor/contrib/codelens/browser/codelensWidget.css: `gap` between an icon and its text (upstream file, keep on the next sync).
+- Tool rail and pen options: icons were 24px and 2px off centre; now 20px, centred, with even space round the dividers.
+- Not run: the packaged app.
 
 ## Everything merged, 23 December 2026
 

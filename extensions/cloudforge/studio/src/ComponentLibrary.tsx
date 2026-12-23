@@ -9,23 +9,33 @@ import { frameScopeIcon } from './frameScope.ts';
 import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
-import { mindBranches, withoutHiddenNodes } from './mindMap.ts';
+import { mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
+import { withPlainBoards } from './kanban.ts';
+import { connectionPath } from './connectionGeometry.ts';
 import type { Architecture } from './model.ts';
 import { shapeDefinition } from './shapes.ts';
 
 /** A small drawing of what is in a component. */
 export const ComponentThumbnail = memo(function ComponentThumbnail({ architecture }: { architecture: Architecture }) {
-	const part = withoutHiddenNodes(architecture); const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
+	const part = withPlainBoards(withoutHiddenNodes(architecture)); const bounds = componentBounds(part); const pad = Math.max(bounds.width, bounds.height, 60) * 0.06;
 	const boxes = new Map(componentBoxes(part).map(box => [box.id, box]));
 	return <svg className="component-thumbnail" viewBox={`${bounds.x - pad} ${bounds.y - pad} ${bounds.width + pad * 2} ${bounds.height + pad * 2}`} aria-hidden="true">
 		{part.items.filter(item => item.kind === 'frame').map(item => <rect key={item.id} {...position(boxes.get(item.id)!)} rx={8} className="thumbnail-container"/>)}
 		{[...part.resources].sort((a, b) => boxes.get(b.id)!.width - boxes.get(a.id)!.width).map(resource => isResourceContainer(resource)
 			? <rect key={resource.id} {...position(boxes.get(resource.id)!)} rx={8} className="thumbnail-container"/>
 			: <image key={resource.id} {...position(boxes.get(resource.id)!)} href={'./assets/' + resourceGraphic(resource).icon}/>)}
-		{mindBranches(part.items, item => boxes.get(item.id)).map(branch => <path key={'branch-' + branch.id} d={branch.path} fill="none" stroke={branch.colour ?? 'var(--muted)'} strokeWidth={branch.width}/>)}
+		{mindBranches(part.items, item => boxes.get(item.id)).map(branch => <path key={'branch-' + branch.id} d={branch.path} fill="none" stroke={branch.colour ?? 'var(--muted)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke"/>)}
+		{part.connections.map(link => {
+			const [from, to] = ([['source', 'output'], ['target', 'input']] as const).map(([side, standard]) => {
+				const end = link[side]; if (end.kind === 'point') { return end.position; } const box = boxes.get(end.elementId); if (!box) { return undefined; }
+				const [x, y] = end.anchor ? [end.anchor.x, end.anchor.y] : { input: [0, 0.5], output: [1, 0.5], top: [0.5, 0], bottom: [0.5, 1] }[end.port ?? standard]; return { x: box.x + box.width * x, y: box.y + box.height * y };
+			});
+			return from && to && <path key={link.id} d={connectionPath(link, from.x, from.y, to.x, to.y)[0]} fill="none" stroke={link.stroke ?? 'var(--muted)'} vectorEffect="non-scaling-stroke"/>;
+		})}
 		{part.items.filter(item => item.kind !== 'frame').map(item => {
 			const box = boxes.get(item.id)!; const icon = drawingIcon(item) ?? frameScopeIcon(item);
 			if (icon) { return <image key={item.id} {...position(box)} href={iconUrl(icon)}/>; }
+			if (item.mind) { return item.mind.shape ? <rect key={item.id} {...position(box)} rx={mindCorner(item)} fill={item.fill ?? 'var(--panel-solid)'} stroke={item.strokeColor ?? 'currentColor'} vectorEffect="non-scaling-stroke"/> : null; }
 			const path = item.kind === 'ink' ? item.path : item.kind === 'shape' ? shapeDefinition(item.shape).path : 'M0 0H100V100H0Z';
 			return <svg key={item.id} {...position(box)} viewBox="0 0 100 100" preserveAspectRatio="none" overflow="visible"><path d={path} vectorEffect="non-scaling-stroke" fill={item.kind === 'ink' ? 'none' : item.fill ?? (item.kind === 'note' ? '#fff0b5' : 'none')} stroke={item.kind === 'text' ? 'none' : item.strokeColor ?? 'currentColor'}/></svg>;
 		})}

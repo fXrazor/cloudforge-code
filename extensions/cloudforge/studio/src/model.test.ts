@@ -41,7 +41,7 @@ test('alignment guides use a six screen pixel tolerance and never mutate source 
 	const before = JSON.stringify(boxes);
 	assert.equal(alignmentGuides(boxes,['moving'],1).dx,5);
 	assert.equal(alignmentGuides(boxes,['moving'],2).dx,0);
-	assert.equal(alignmentGuides(boxes,['moving'],0.5).lines.length,1);
+	assert.equal(alignmentGuides(boxes,['moving'],0.5).lines.length,2,'one line for each edge that lines up');
 	assert.equal(JSON.stringify(boxes),before);
 });
 

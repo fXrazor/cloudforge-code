@@ -13,6 +13,7 @@
  */
 
 import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
+import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import type { ResourceDraft } from './resourceDraft.ts';
 import type { HostFormSchema } from './liveSchema.ts';
 
@@ -952,6 +953,8 @@ export type HostInboundMessage =
 	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
 	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[] }
+	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
+	| { readonly type: 'agentCanvas'; readonly requestId: string; readonly agent: string; readonly request: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasAnswer'; readonly requestId: number; readonly id?: string; readonly problem?: string }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
@@ -980,6 +983,7 @@ export type HostInboundMessage =
 	| { readonly type: 'engineValidateReport'; readonly report: HostEngineValidateReport | null; readonly error?: string }
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
 	| { readonly type: 'deployment'; readonly deployment: HostDeploymentView }
+	| { readonly type: 'cloudDrift'; readonly drift: CloudDriftView }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
 	| {
@@ -1049,7 +1053,7 @@ export interface HostProjectSetup {
 	readonly layout?: unknown;
 }
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift';
 
 export type HostOutboundMessage =
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
@@ -1083,6 +1087,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'saveActivity'; readonly active: boolean }
 	| { readonly type: 'sessionSteps'; readonly steps: readonly { readonly index: number; readonly label: string; readonly at: number; readonly state: 'done' | 'current' | 'undone' }[]; readonly pins: readonly { readonly id: string; readonly label: string; readonly at: number }[] }
 	| { readonly type: 'canvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly recovered?: true }
+	| { readonly type: 'canvasPicture'; readonly architectureId: string; readonly content: string }
 	| { readonly type: 'canvasChecks'; readonly findings: readonly { readonly resourceId: string; readonly severity: 'error' | 'warning'; readonly message: string; readonly path?: string; readonly draft?: { readonly type: string; readonly name: string; readonly file?: string } }[] }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: ResourceDraft }
 	| { readonly type: 'openSourceLocation'; readonly sourceRevision: string; readonly fileName: string; readonly line?: number; readonly column?: number }
@@ -1123,7 +1128,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'pptx' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
+	| { readonly type: 'keepPage'; readonly page: { readonly pageType: string; readonly title: string; readonly body: string; readonly about?: string } }
+	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
@@ -1133,6 +1139,7 @@ export type HostOutboundMessage =
 	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */
 	| import('../../src/canvas/studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask' | 'applied' | 'dismiss' | 'stop'; readonly id: string }
+	| { readonly type: 'agentCanvasAnswer'; readonly requestId: string; readonly answer: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasAsk'; readonly requestId: number; readonly target: string; readonly text: string; readonly prompt?: string; readonly id?: string }
 	| { readonly type: 'canvasModel' }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */

@@ -7,7 +7,7 @@ import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload 
 import { randomBytes } from 'node:crypto';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
-import { draftIssueFile, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
+import { draftIssueFile, issueAddress, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
 import {
 	CodeAction,
 	CodeActionKind,
@@ -31,6 +31,7 @@ import {
 	TextDocumentSaveReason,
 	Uri,
 	ViewColumn,
+	TabInputText,
 	window,
 	workspace,
 	type Event,
@@ -44,7 +45,7 @@ import {
 import { askSecret } from './secretInput';
 import { activateProjects } from './project/index';
 import { activateSharing, type Sharing } from './sharing/index';
-import { buildStartScreenContext, isPathComponent } from './project/model';
+import { architectureForFile, buildStartScreenContext, isPathComponent } from './project/model';
 import { isArchitectureSourceName } from './templates/importPlan';
 import { ResourceIconIndex } from './resourceIcons';
 import { activateTemplates } from './templates/index';
@@ -111,6 +112,7 @@ import { RestoreCenterPanel } from './history/restoreCenterPanel';
 import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './history/revisionModel';
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
+import { activateDocuments, type ProjectDocuments } from './documents';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
@@ -197,6 +199,7 @@ import { normalizeLintFindings } from './lint/tflintScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStudioInputInventory, stripSignedInFromVerification, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress, type StudioInputInventory, type TargetVerification } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { parseCloudDrift, type CloudDriftView } from './deploy/cloudDrift';
 import { deployedText, environmentOfVarFile, isEnvironmentUndecided, type EnvironmentStates } from './deploy/environmentState';
 import { varFileChoices } from './deploy/varFileChoice';
 import { planPastedTerraform } from './templates/pastedTerraform';
@@ -231,6 +234,7 @@ import { placementsFromInputs, type AccountRegions, type Placement } from './dep
 import { parseCostInputs } from './finops/inputs';
 import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
 import { costByAddress } from './finops/model';
+import { CanvasPictures } from './project/canvasPictures';
 import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
 import type { FinOpsService } from './finops/view';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
@@ -572,7 +576,7 @@ function errorMessage(code: string): string {
 	switch (code) {
 		case 'STALE_SOURCE': return l10n.t(staleUserMessage(false));
 		case 'UNSUPPORTED_FORMAT': return l10n.t('This workspace format is not supported.');
-		case 'WORKSPACE_UNAVAILABLE': return l10n.t('The selected workspace is not available.');
+		case 'WORKSPACE_UNAVAILABLE': return l10n.t('That folder is missing or in use. If you deleted this architecture, restore it from Deleted architectures on the project dashboard, or from the Windows Recycle Bin.');
 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
 		case 'SCOPE_DENIED': return l10n.t('This workspace is no longer active in this window.');
 		case 'REGISTRY_UNAVAILABLE': return l10n.t('The provider registry could not be reached, or it has no release for that version and platform.');
@@ -793,6 +797,7 @@ export function activate(context: ExtensionContext): void {
 	statusBar.name = l10n.t('CloudForge Architecture');
 	let currentArchitectureName = l10n.t('Architecture');
 	let forgeHistory: ForgeHistory | undefined;
+	let documents: ProjectDocuments | undefined;
 	let restoreCenter: { refresh(): void } | undefined;
 	// Restore Center (Stage 17): the service keeps architecture history; this records why things changed.
 	const historyConfig = () => workspace.getConfiguration('cloudforge.history');
@@ -2912,6 +2917,8 @@ export function activate(context: ExtensionContext): void {
 	let revealHistoryFile = async (_architectureId: string, _fileName: string, _stepId?: string): Promise<void> => undefined;
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
+	const canvasPictures = new CanvasPictures(context.storageUri && Uri.joinPath(context.storageUri, 'canvas-pictures'));
+	context.subscriptions.push(canvasPictures);
 	const heldBackups = new Set<string>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
 	const canvasReadyForBadges: { current?: () => void } = {};
@@ -2974,6 +2981,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			return { ok: true };
 		},
+		onCanvasPicture: (graph, picture) => void canvasPictures.save(`name:${graph.architectureName}`, picture),
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
 			if (heldBackups.has(key)) {
@@ -3466,6 +3474,7 @@ export function activate(context: ExtensionContext): void {
 		onSelectVarFile: (architectureId, varFile) => onVarFileSelectedHook?.(architectureId, varFile),
 		onSetEngineChoice: (architectureId, choice) => { void setEngineChoice(architectureId, choice); },
 		onOpenCloudAccounts: async targetProvider => { await commands.executeCommand('cloudforge.openCloudAccounts', targetProvider); },
+		onKeepPage: async page => { await documents?.keep(page); },
 		async onExportArtifact(format, suggestedFileName, content, encoding) {
 			const folder = workspace.workspaceFolders?.[0]?.uri;
 			const defaultUri = folder ? Uri.joinPath(folder, suggestedFileName) : Uri.file(suggestedFileName);
@@ -3475,6 +3484,8 @@ export function activate(context: ExtensionContext): void {
 				? { 'SVG Diagram': ['svg'] }
 				: format === 'pptx'
 				? { [l10n.t('PowerPoint Presentation')]: ['pptx'] }
+				: format === 'html'
+				? { [l10n.t('Encrypted Document')]: ['html'] }
 				: format === 'png'
 					? { 'PNG Image': ['png'] }
 					: format === 'bicep'
@@ -3503,7 +3514,8 @@ export function activate(context: ExtensionContext): void {
 				const openAction = l10n.t('Open File');
 				void window.showInformationMessage(l10n.t('Exported {0}.', suggestedFileName), openAction).then(choice => {
 					if (choice === openAction) {
-						void commands.executeCommand('vscode.open', target);
+						// A web page is for the browser; as text it is only its encrypted form.
+						void (format === 'html' ? env.openExternal(target) : commands.executeCommand('vscode.open', target));
 					}
 				});
 				return { ok: true, message: l10n.t('Saved {0}.', target.path.split('/').pop() ?? suggestedFileName) };
@@ -3639,6 +3651,9 @@ export function activate(context: ExtensionContext): void {
 				case 'destroyDeployment':
 					await commands.executeCommand('cloudforge.destroyDeployment', varFile ?? null);
 					return;
+				case 'checkCloudDrift':
+					await commands.executeCommand('cloudforge.checkCloudDrift', varFile ?? null);
+					return;
 			}
 		},
 		async onSaveSelectionAsTemplate(addresses) {
@@ -3700,7 +3715,33 @@ export function activate(context: ExtensionContext): void {
 	});
 	canvasRef.current = canvas;
 
+	/** The architecture a document's file belongs to, which is often not the open one. */
+	function architectureOfDocument(uri: Uri): { readonly architectureId: string; readonly name: string } | undefined {
+		const graph = provider.getGraph();
+		const open = graph ? { architectureId: graph.architectureId, name: currentArchitectureName } : undefined;
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		if (uri.scheme === 'untitled' || (uri.scheme === 'file' && !project)) {
+			return open;
+		}
+		if (uri.scheme !== 'file' || !project) {
+			return undefined;
+		}
+		const owner = architectureForFile(uri.fsPath, project, controller?.projectFolder()?.fsPath, index => {
+			const folder = workspace.workspaceFolders?.[index]?.uri;
+			return folder?.scheme === 'file' ? folder.fsPath : undefined;
+		});
+		if (owner) {
+			// After a reconnect the open graph keeps its old ids until its next save; match it by name.
+			return graph && graph.workspaceId !== project.workspaceId && owner.displayName === currentArchitectureName
+				? open : { architectureId: owner.architectureId, name: owner.displayName };
+		}
+		// A repository with several architectures: the path cannot tell which, so offer the open one, by name.
+		return graph && isLinkedArchitecture(graph) ? open : undefined;
+	}
+
 	const terraformProviders = registerTerraformEditorProviders({
+		getArchitectureOf: architectureOfDocument,
 		getActiveSnapshot() {
 			const graph = provider.getGraph();
 			return graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined;
@@ -3731,6 +3772,9 @@ export function activate(context: ExtensionContext): void {
 		const doc = editor.document;
 		const lowerPath = doc.uri.path.toLowerCase();
 		if (!lowerPath.endsWith('.tf') && !lowerPath.endsWith('.tofu') && doc.languageId !== 'terraform' && doc.languageId !== 'hcl') {
+			return undefined;
+		}
+		if (architectureOfDocument(doc.uri)?.architectureId !== graph.architectureId) {
 			return undefined;
 		}
 		const pos = editor.selection.active;
@@ -4068,6 +4112,7 @@ export function activate(context: ExtensionContext): void {
 	/** Set once the FinOps center is active; the Deployment Studio reads list-price costs from it. */
 	let deployCosts: FinOpsService | undefined;
 	let deployPhase: DeploymentPhase = 'idle';
+	let driftCheckRunning = false;
 	let deployReviewed: ReviewedPlan | undefined;
 	let deployProgress: DeploymentProgress | undefined;
 	let deployFinished: RunRecord | undefined;
@@ -5300,22 +5345,27 @@ export function activate(context: ExtensionContext): void {
 		refreshDeployCenter();
 	}
 
-	/** Step 1: plan and keep it for review. Returns the reviewed plan when there is something to apply. */
-	async function planDeployment(
+	/**
+	 * What a plan and a check of the cloud both start from: saved files, complete inputs, known targets and
+	 * a state that belongs to this architecture. Undefined when it was refused or overtaken.
+	 */
+	async function reviewSavedInputs(
 		graph: ArchitectureGraph,
-		destroy: boolean,
-		options: { readonly varFile?: string; readonly varFileExplicit?: boolean; readonly standaloneCommand?: boolean } = {},
-	): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
-		const verb = destroy ? l10n.t('destroy') : l10n.t('deploy');
-		const refuse = (text: string) => { setDeployPhase('idle', { tone: 'warn', text }); void window.showWarningMessage(text); return undefined; };
+		verb: string,
+		options: { readonly varFile?: string; readonly varFileExplicit?: boolean },
+		refuse: (text: string, tone: 'info' | 'warn' | 'error') => void,
+	): Promise<{ inventory: StudioInputInventory; effectiveVarFile: string | undefined; isStale: () => boolean } | undefined> {
 		if (canvas.hasSaveInFlight(graph)) {
-			return refuse(l10n.t('Wait for the save to finish before you {0}.', verb));
+			refuse(l10n.t('Wait for the save to finish before you {0}.', verb), 'warn');
+			return undefined;
 		}
 		if (canvas.hasUnsavedChangesFor(graph)) {
-			return refuse(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only deploys saved files.', verb));
+			refuse(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only uses saved files.', verb), 'warn');
+			return undefined;
 		}
 		if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
-			return refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
+			refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb), 'warn');
+			return undefined;
 		}
 		const effectiveVarFile = options.varFileExplicit
 			? normalizeVarFileName(options.varFile)
@@ -5334,29 +5384,28 @@ export function activate(context: ExtensionContext): void {
 		if (!inputs.ok) { showServiceError(inputs.error); return undefined; }
 		const inventory = parseStudioInputInventory(inputs.value);
 		if (!inventory) {
-			return refuse(l10n.t('CloudForge could not parse the deployment input review.'));
+			refuse(l10n.t('CloudForge could not parse the deployment input review.'), 'warn');
+			return undefined;
 		}
 		deployTargetInventory = inventory;
 		refreshDeployCenter();
 		canvas.postDeployContext(graph.architectureId, buildCanvasDeployContext(graph.workspaceId, graph.architectureId, inventory));
-		const { review, reviewRevision, targetSummary, stateSummary } = inventory;
+		const { review, targetSummary, stateSummary } = inventory;
 		const linkedAccountsDisabled = !workspace.getConfiguration('cloudforge').get<boolean>('plan.useLinkedCloudAccounts', true);
 		if (linkedAccountsDisabled && targetSummary?.status !== 'localOnly') {
-			return refuse(l10n.t('Linked cloud accounts are disabled in settings. Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.'));
+			refuse(l10n.t('Linked cloud accounts are disabled in settings. Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.'), 'warn');
+			return undefined;
 		}
 		if (effectiveVarFile && isEnvironmentUndecided(stateSummary)) {
 			const decision = await decideEnvironment(graph, effectiveVarFile, inventory);
 			if (decision === 'decided') {
-				return planDeployment(graph, destroy, options);
+				return reviewSavedInputs(graph, verb, options, refuse);
 			}
-			setDeployPhase('idle', { tone: 'info', text: l10n.t('No plan was made. First say whether the deployed resources are {0}.', environmentOfVarFile(effectiveVarFile) ?? effectiveVarFile) });
+			refuse(l10n.t('No plan was made. First say whether the deployed resources are {0}.', environmentOfVarFile(effectiveVarFile) ?? effectiveVarFile), 'info');
 			return undefined;
 		}
 		if (stateSummary && isStateSummaryBlocked(stateSummary)) {
-			const firstBlocker = stateSummary.blockers[0]?.message ?? l10n.t('Local state safety verification failed.');
-			const text = l10n.t('Local state safety check blocked planning: {0}', firstBlocker);
-			setDeployPhase('idle', { tone: 'error', text });
-			void window.showWarningMessage(text);
+			refuse(l10n.t('Local state safety check blocked planning: {0}', stateSummary.blockers[0]?.message ?? l10n.t('Local state safety verification failed.')), 'error');
 			return undefined;
 		}
 		if (review.conflicts.length || review.missing.length) {
@@ -5367,18 +5416,87 @@ export function activate(context: ExtensionContext): void {
 				conflictLines.length ? l10n.t('Conflicting inputs — {0}', conflictLines.join('; ')) : '',
 				review.missing.length ? l10n.t('Missing inputs — {0}', review.missing.join(', ')) : '',
 			].filter(Boolean);
-			const text = l10n.t('Check Studio Variables before planning. {0}', details.join('. '));
-			setDeployPhase('idle', { tone: 'warn', text });
-			void window.showWarningMessage(text);
+			refuse(l10n.t('Check Studio Variables before planning. {0}', details.join('. ')), 'warn');
 			return undefined;
 		}
 		if (targetSummary && (targetSummary.status === 'unresolved' || targetSummary.blockers.length > 0)) {
-			const firstBlocker = targetSummary.blockers[0]?.message ?? l10n.t('Deployment targets could not be verified.');
-			const text = l10n.t('Deployment target verification blocked planning: {0}', firstBlocker);
-			setDeployPhase('idle', { tone: 'error', text });
-			void window.showWarningMessage(text);
+			refuse(l10n.t('Deployment target verification blocked planning: {0}', targetSummary.blockers[0]?.message ?? l10n.t('Deployment targets could not be verified.')), 'error');
 			return undefined;
 		}
+		return { inventory, effectiveVarFile, isStale };
+	}
+
+	/**
+	 * Asks the cloud whether anything differs from what was deployed. The plan behind it is thrown away by the
+	 * service, so nothing changes and a plan that waits for approval stays valid.
+	 */
+	async function checkCloudDrift(graph: ArchitectureGraph, options: { readonly varFile?: string; readonly varFileExplicit?: boolean }): Promise<void> {
+		let answered = false;
+		const show = (drift: Omit<CloudDriftView, 'architectureId' | 'resources'> & { readonly resources?: CloudDriftView['resources'] }) => {
+			answered = drift.stage !== 'checking';
+			canvas.postCloudDrift({ architectureId: graph.architectureId, resources: [], ...drift });
+		};
+		const refuse = (message: string) => { show({ stage: 'failed', message }); void window.showWarningMessage(message); };
+		if (driftCheckRunning || deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') {
+			refuse(l10n.t('Wait for the plan, deployment or check that is running, then check the cloud again.'));
+			return;
+		}
+		driftCheckRunning = true;
+		try {
+			show({ stage: 'checking' });
+			const saved = await reviewSavedInputs(graph, l10n.t('check the cloud'), options, refuse);
+			if (!saved) { return; }
+			const { inventory, effectiveVarFile, isStale } = saved;
+			if (inventory.stateSummary?.ownershipStatus === 'new') {
+				refuse(l10n.t('Nothing has been deployed from this architecture yet, so there is nothing to compare.'));
+				return;
+			}
+			const cloudProviders = await linkedPlanProviders(graph.workspaceId, inventory.targetSummary);
+			const engine = effectiveEngine(engineChoiceFor(graph.architectureId));
+			const checked = await window.withProgress(
+				{ location: { viewId: 'cloudforge.deploy' }, title: l10n.t('CloudForge: Checking the cloud for {0}…', currentArchitectureName) },
+				() => callService<unknown>('checkCloudDrift', {
+					inputRevision: inventory.reviewRevision,
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					expectedSourceRevision: graph.sourceRevision,
+					...(cloudProviders.length ? { cloudProviders } : {}),
+					...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
+					...(engine ? { engine } : {}),
+				})
+			);
+			if (isStale() || (!checked.ok && checked.error.code === 'STALE_SOURCE')) { return; }
+			if (!checked.ok) {
+				refuse(checked.error.code === 'SCOPE_DENIED' ? l10n.t('The cloud can be checked for project architectures, not for linked repositories.')
+					: checked.error.code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or its answer was unusable. Initialise providers first.')
+						: checked.error.code === 'LIMIT_EXCEEDED' ? l10n.t('The check exceeded its time or output limit.')
+							: l10n.t('CloudForge could not check the cloud. Check that the linked cloud account is signed in and that no deployment is running.'));
+				return;
+			}
+			const answer = parseCloudDrift(checked.value);
+			if (!answer) { refuse(l10n.t('The CloudForge service returned an answer that could not be read.')); return; }
+			if (answer.failed) { refuse(answer.problem ? l10n.t('The check failed: {0}', answer.problem) : l10n.t('The check failed. Initialise providers and try again.')); return; }
+			const environment = environmentOfVarFile(effectiveVarFile);
+			show({ stage: 'checked', checkedAt: Date.now(), resources: answer.resources, ...(answer.truncated ? { truncated: true } : {}), ...(environment ? { environment } : {}) });
+		} finally {
+			driftCheckRunning = false;
+			if (!answered) { show({ stage: 'failed', message: l10n.t('The check stopped because the files or the linked account changed. Check again.') }); }
+		}
+	}
+
+	/** Step 1: plan and keep it for review. Returns the reviewed plan when there is something to apply. */
+	async function planDeployment(
+		graph: ArchitectureGraph,
+		destroy: boolean,
+		options: { readonly varFile?: string; readonly varFileExplicit?: boolean; readonly standaloneCommand?: boolean } = {},
+	): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
+		const saved = await reviewSavedInputs(graph, destroy ? l10n.t('destroy') : l10n.t('deploy'), options, (text, tone) => {
+			setDeployPhase('idle', { tone, text });
+			if (tone !== 'info') { void window.showWarningMessage(text); }
+		});
+		if (!saved) { return undefined; }
+		const { inventory, effectiveVarFile, isStale } = saved;
+		const { review, reviewRevision, targetSummary, stateSummary } = inventory;
 		const autoFiles = inventory.files.filter(f => f.autoLoaded).map(f => f.file);
 		if (review.rows.length || options.standaloneCommand) {
 			const sectionLines: string[] = [];
@@ -6053,6 +6171,14 @@ export function activate(context: ExtensionContext): void {
 		const varFile = normalizeVarFileName(varFileArg);
 		const standaloneCommand = !varFileExplicit && !selectedVarFileByArch.has(graph.architectureId);
 		await deployArchitecture(graph, true, { varFile, varFileExplicit, standaloneCommand });
+	}));
+	context.subscriptions.push(commands.registerCommand('cloudforge.checkCloudDrift', async (varFileArg?: unknown) => {
+		const graph = provider.getGraph();
+		if (!graph) {
+			void window.showInformationMessage(l10n.t('Open an architecture before checking the cloud.'));
+			return;
+		}
+		await checkCloudDrift(graph, { varFile: normalizeVarFileName(varFileArg), varFileExplicit: varFileArg !== undefined });
 	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.runEnginePlan', async () => {
 		const graph = provider.getGraph();
@@ -7638,6 +7764,8 @@ export function activate(context: ExtensionContext): void {
 		}
 		return provider.getGraph()?.architectureId === architectureId ? workspace.workspaceFolders?.[0]?.uri : undefined;
 	};
+	const isInFolder = (uri: Uri, folder: Uri): boolean => uri.scheme === folder.scheme
+		&& uri.path.toLowerCase().startsWith(`${folder.path.toLowerCase()}/`);
 	const historyProject = () => {
 		const project = projectControllerRef.current?.current;
 		return project ? { workspaceId: project.workspaceId, displayName: project.displayName, architectures: project.architectures } : undefined;
@@ -8258,7 +8386,9 @@ export function activate(context: ExtensionContext): void {
 		async bringInSharedLayout(folder, workspaceId, architectureId, name) {
 			await sharingRef.current?.layouts.bringInFrom(folder, { workspaceId, architectureId, name });
 		},
-		architectureRenamed(architectureId, name) {
+		pictures: canvasPictures,
+		architectureRenamed(architectureId, name, oldName) {
+			void canvasPictures.move(`name:${oldName}`, `name:${name}`);
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
 				return;
@@ -8270,6 +8400,49 @@ export function activate(context: ExtensionContext): void {
 			// Re-send the same graph with the new title; Studio keeps its unsaved canvas edits.
 			canvas.updateIfOpen(toCanvasSnapshot(graph, name));
 			projectChanged.fire();
+		},
+		hasUnsavedCanvas: scope => canvas.hasUnsavedChangesFor(scope),
+		async beforeArchitectureDelete(scope) {
+			const folder = architectureFolder(scope.architectureId);
+			const dirty = folder ? workspace.textDocuments.filter(document => document.isDirty && isInFolder(document.uri, folder)) : [];
+			const saved = await Promise.all(dirty.map(document => document.save()));
+			await changeRecorder.flushArchitecture(scope);
+			return saved.every(Boolean);
+		},
+		async architectureDeleted(scope, name, deletedId) {
+			const project = projectControllerRef.current?.projectFolder();
+			const folder = project && isPathComponent(name) ? Uri.joinPath(project, 'architectures', name) : undefined;
+			await canvas.closeFor(scope);
+			restorePanel.closeFor(scope.architectureId);
+			if (folder) {
+				const tabs = window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof TabInputText && isInFolder(tab.input.uri, folder) && !tab.isDirty);
+				await window.tabGroups.close(tabs, true);
+			}
+			const graph = provider.getGraph();
+			if (graph?.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId) {
+				provider.selectScope();
+				updateStatusBar(undefined);
+				syncProblems(undefined);
+			}
+			for (const counts of [architectureDiagnosticsById, lintDiagnosticsByArchId, canvasChecksByArchId]) {
+				counts.delete(scope.architectureId);
+			}
+			void canvasBackups.discard(scope.workspaceId, scope.architectureId);
+			if (deletedId) {
+				await canvas.moveViewState([scope.architectureId, `name:${name}`], deletedId);
+				await canvasPictures.move(`name:${name}`, deletedId);
+			}
+		},
+		async architectureRestored(deletedId, name) {
+			await canvas.moveViewState([deletedId], `name:${name}`);
+			await canvasPictures.move(deletedId, `name:${name}`);
+		},
+		async architectureDiscarded(deletedId, name) {
+			await canvas.moveViewState([deletedId]);
+			await canvasPictures.remove(deletedId);
+			if (name) {
+				await context.workspaceState.update(baselineKey(name), undefined);
+			}
 		},
 		getArchitectureDiagnostics(workspaceId, architectureId) {
 			if (architectureDiagnosticsWorkspace !== workspaceId) {
@@ -8310,6 +8483,7 @@ export function activate(context: ExtensionContext): void {
 			void loadDeployAccounts();
 		}
 		projectChanged.fire();
+		terraformProviders.refresh();
 		refreshCoordinatorView();
 		canvas.refreshStartScreen();
 	}));
@@ -8549,6 +8723,19 @@ export function activate(context: ExtensionContext): void {
 			renderCloudOps();
 		},
 		openCloudTerminal: (targetProvider, intent, overrideCommand) => openGuardedCloudTerminal(targetProvider, intent, overrideCommand),
+	});
+	documents = activateDocuments(context, {
+		resources: () => (provider.getGraph()?.nodes ?? []).flatMap(node => node.resourceType ? [{ address: issueAddress({ id: node.id, resourceType: node.resourceType, name: node.name }), label: node.label, type: node.resourceType }] : []),
+		onDidChangeResources: listener => provider.onDidChangeGraph(() => listener()),
+		reveal: async address => {
+			const node = nodeForAddress((provider.getGraph()?.nodes ?? []).map(item => ({ id: item.id, resourceType: item.resourceType ?? null, name: item.name })), address);
+			if (!node) {
+				return false;
+			}
+			await commands.executeCommand('cloudforge.revealNodeInCanvas', node.id);
+			return true;
+		},
+		projectName: () => projectControllerRef.current?.current?.displayName,
 	});
 
 	// CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas) & Status Bar indicator
@@ -8926,6 +9113,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
 		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
+		agentCanvas: (scope, call) => canvas.agentCanvas(scope, call),
 		async createArchitecture(wanted, files, layout) {
 			const taken = new Set(templatesController.current?.architectures.map(item => item.displayName.toLowerCase()));
 			let name = wanted;

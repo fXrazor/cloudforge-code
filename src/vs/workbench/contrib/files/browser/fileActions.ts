@@ -1037,22 +1037,39 @@ export const renameHandler = async (accessor: ServicesAccessor) => {
 	});
 };
 
-export const moveFileToTrashHandler = async (accessor: ServicesAccessor) => {
-	const explorerService = accessor.get(IExplorerService);
-	const stats = explorerService.getContext(true).filter(s => !s.isRoot);
-	if (stats.length) {
-		await deleteFiles(accessor.get(IExplorerService), accessor.get(IWorkingCopyFileService), accessor.get(IDialogService), accessor.get(IConfigurationService), accessor.get(IFilesConfigurationService), stats, true);
+/**
+ * Folders of CloudForge architectures go through CloudForge, which warns about deployed resources and
+ * keeps them restorable. Returns what is left for the Explorer to delete.
+ */
+async function withoutArchitectures(commandService: ICommandService, elements: ExplorerItem[]): Promise<ExplorerItem[]> {
+	const rest: ExplorerItem[] = [];
+	for (const element of elements) {
+		const candidate = element.isDirectory && element.resource.scheme === Schemas.file
+			&& resources.basename(resources.dirname(element.resource)).toLowerCase() === 'architectures';
+		const handled = candidate && await commandService.executeCommand<boolean>('_cloudforge.deleteArchitectureFolder', element.resource).catch(() => false);
+		if (!handled) {
+			rest.push(element);
+		}
 	}
-};
+	return rest;
+}
 
-export const deleteFileHandler = async (accessor: ServicesAccessor) => {
+async function deleteSelection(accessor: ServicesAccessor, useTrash: boolean): Promise<void> {
 	const explorerService = accessor.get(IExplorerService);
-	const stats = explorerService.getContext(true).filter(s => !s.isRoot);
-
+	const workingCopyFileService = accessor.get(IWorkingCopyFileService);
+	const dialogService = accessor.get(IDialogService);
+	const configurationService = accessor.get(IConfigurationService);
+	const filesConfigurationService = accessor.get(IFilesConfigurationService);
+	const commandService = accessor.get(ICommandService);
+	const stats = await withoutArchitectures(commandService, resources.distinctParents(explorerService.getContext(true).filter(s => !s.isRoot), s => s.resource));
 	if (stats.length) {
-		await deleteFiles(accessor.get(IExplorerService), accessor.get(IWorkingCopyFileService), accessor.get(IDialogService), accessor.get(IConfigurationService), accessor.get(IFilesConfigurationService), stats, false);
+		await deleteFiles(explorerService, workingCopyFileService, dialogService, configurationService, filesConfigurationService, stats, useTrash);
 	}
-};
+}
+
+export const moveFileToTrashHandler = (accessor: ServicesAccessor) => deleteSelection(accessor, true);
+
+export const deleteFileHandler = (accessor: ServicesAccessor) => deleteSelection(accessor, false);
 
 let pasteShouldMove = false;
 export const copyFileHandler = async (accessor: ServicesAccessor) => {

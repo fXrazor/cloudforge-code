@@ -1,5 +1,5 @@
 import { withJumps } from './lineJumps.ts';
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
 import { BaseEdge, useInternalNode, type Edge, type EdgeProps, type InternalNode } from '@xyflow/react';
 import type { DesignConnection } from './model.ts';
 import { connectionDash, connectionPath, floatingAnchors, type ElementBox } from './connectionGeometry.ts';
@@ -35,6 +35,6 @@ export const DesignEdge = memo(function DesignEdge(props: EdgeProps<DesignEdgeTy
 	const quiet = dependency && !props.data?.flowing && !props.selected;
 	const dash = props.data?.flowing ? '2 7' : props.data?.category === 'attachment' ? '6 5' : props.data?.category === 'ownership' ? undefined : dependency ? (connection.pattern === 'dotted' ? '2 6' : connection.pattern ? connectionDash(connection) : undefined) : connectionDash(connection);
 	return <BaseEdge id={props.id} path={path} markerStart={props.markerStart} markerEnd={props.markerEnd} interactionWidth={24}
-		style={{ stroke: connection.stroke ?? (quiet ? 'var(--dependency-quiet)' : dependency ? 'var(--dependency)' : 'var(--text)'), strokeWidth: connection.width ?? (props.data?.flowing ? 2 : quiet ? 1 : 1.5), strokeDasharray: dash, strokeLinecap: 'round' }}
+		style={{ '--line-width': (connection.width ?? (props.data?.flowing ? 2 : quiet ? 1 : 1.5)) + 'px', stroke: connection.stroke ?? (quiet ? 'var(--dependency-quiet)' : dependency ? 'var(--dependency)' : 'var(--text)'), strokeWidth: connection.width ?? (props.data?.flowing ? 2 : quiet ? 1 : 1.5), strokeDasharray: dash, strokeLinecap: 'round' } as CSSProperties}
 		label={props.data!.showLabel || props.selected ? connection.label : undefined} labelX={labelX} labelY={labelY + (connection.labelPosition === 'above' ? -18 : connection.labelPosition === 'below' ? 18 : 0)} labelStyle={{ fill: connection.labelColor ?? 'var(--text)', fontSize: connection.labelFontSize ?? 11 }} labelBgStyle={{ fill: 'var(--panel-solid)' }} labelBgPadding={[6, 3]} labelBgBorderRadius={4}/>;
 });

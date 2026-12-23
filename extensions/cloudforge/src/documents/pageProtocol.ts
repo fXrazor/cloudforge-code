@@ -1,0 +1,82 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// The messages between the documents pages (a page in a tab, and the tab with the board and the graph) and the
+// extension. The extension reads and writes the files; everything that comes from a page is checked here.
+
+import type { PageProperty, PropertyValue } from './pageModel.ts';
+import type { PageSummary } from './pageLibrary.ts';
+
+export const libraryViews = ['board', 'table', 'timeline', 'calendar', 'todos', 'graph'] as const;
+export type LibraryViewId = typeof libraryViews[number];
+export interface ResourceRef { readonly address: string; readonly label: string; readonly type: string }
+
+/** The page that is open in a tab. */
+export interface OpenPage {
+	/** Counts the changes that were made outside this tab. An edit made on an older count is not taken. */ readonly rev: number;
+	readonly path: string; readonly title: string; readonly type: string; /** The Markdown below the properties. */ readonly body: string; readonly properties: readonly PageProperty[];
+	readonly created: number; readonly updated: number; readonly mentions: readonly string[]; readonly readOnly: boolean;
+}
+export type ToPage =
+	| { readonly type: 'library'; readonly pages: readonly PageSummary[]; readonly folder: string; readonly resources: readonly ResourceRef[]; /** The folder of the open page, which pictures are read from; ends with a slash. */ readonly root: string; readonly project: string }
+	| { readonly type: 'page'; readonly page: OpenPage }
+	| { readonly type: 'show'; readonly view: LibraryViewId; readonly pageType?: string }
+	| { readonly type: 'picture'; readonly id: string; /** Relative to the page. */ readonly link?: string }
+	| { readonly type: 'do'; readonly action: 'send' };
+
+export type FromPage =
+	| { readonly type: 'ready' | 'save' | 'text' | 'reveal' | 'ask' }
+	| { readonly type: 'edit'; readonly rev: number; readonly body: string }
+	| { readonly type: 'property'; /** Missing for the page that is open. */ readonly path?: string; readonly key: string; readonly value?: PropertyValue }
+	| { readonly type: 'rename'; readonly title: string }
+	| { readonly type: 'open'; readonly path?: string; /** A name that a page links to, for a page that may not exist yet. */ readonly name?: string; readonly beside?: boolean }
+	| { readonly type: 'file'; readonly link: string }
+	| { readonly type: 'resource'; readonly address: string }
+	| { readonly type: 'create'; readonly pageType: string; readonly title?: string; readonly properties?: Readonly<Record<string, PropertyValue>>; /** Made without opening it. */ readonly quiet?: boolean }
+	| { readonly type: 'tick'; readonly path: string; readonly line: number; readonly text: string; readonly done: boolean }
+	| { readonly type: 'picture'; readonly id: string; readonly name: string; /** base64 */ readonly data: string }
+	| { readonly type: 'download'; readonly name: string; readonly html: string };
+
+export const MAX_BODY = 300_000; const MAX_PICTURE = 14_000_000; const MAX_FILE = 20_000_000;
+const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
+const propertyValue = (value: unknown): value is PropertyValue => text(value, 2000) || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value) || Array.isArray(value) && value.length <= 200 && value.every(item => text(item, 500));
+const propertyKey = (value: unknown): value is string => typeof value === 'string' && /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,59}$/u.test(value);
+const inProject = (value: unknown): value is string => text(value, 1000) && !!value && !/[\u0000-\u001f]/.test(value) && !value.split(/[\\/]/).includes('..');
+
+/** The message when it is one the extension knows, with nothing else in it. */
+export function fromPage(raw: unknown): FromPage | undefined {
+	if (typeof raw !== 'object' || raw === null) { return undefined; } const message = raw as Record<string, unknown>; const { type, path, key, value, title, name } = message;
+	switch (type) {
+		case 'ready': case 'save': case 'text': case 'reveal': case 'ask': return { type };
+		case 'edit': return text(message.body, MAX_BODY) && Number.isInteger(message.rev) ? { type, rev: message.rev as number, body: message.body } : undefined;
+		case 'property': return propertyKey(key) && (value === undefined || propertyValue(value)) && (path === undefined || inProject(path)) ? { type, key, ...(value === undefined ? {} : { value }), ...(path === undefined ? {} : { path }) } : undefined;
+		case 'rename': return text(title, 200) && title.trim() ? { type, title } : undefined;
+		case 'open': return (path === undefined || inProject(path)) && (name === undefined || text(name, 300) && !!name.trim()) && (path !== undefined || name !== undefined) ? { type, ...(path === undefined ? {} : { path }), ...(name === undefined ? {} : { name }), beside: message.beside === true } : undefined;
+		case 'file': return text(message.link, 2000) && message.link ? { type, link: message.link } : undefined;
+		case 'resource': return text(message.address, 300) && /^[a-z][\w-]*(?:\.[\w-]+)+(?:\[[^\]\n]*\])?$/i.test(message.address) ? { type, address: message.address } : undefined;
+		case 'create': {
+			const properties = message.properties ?? {}; if (!text(message.pageType, 40) || !/^[\p{L}][\p{L}\p{N} _-]*$/u.test(message.pageType) || title !== undefined && !text(title, 200) || typeof properties !== 'object' || Object.keys(properties).length > 40 || !Object.entries(properties).every(([item, held]) => propertyKey(item) && propertyValue(held))) { return undefined; }
+			return { type, pageType: message.pageType, ...(typeof title === 'string' ? { title } : {}), properties: { ...properties } as Record<string, PropertyValue>, ...(message.quiet === true ? { quiet: true } : {}) };
+		}
+		case 'tick': return inProject(path) && Number.isInteger(message.line) && (message.line as number) >= 0 && text(message.text, 5000) && typeof message.done === 'boolean' ? { type, path, line: message.line as number, text: message.text, done: message.done } : undefined;
+		case 'picture': return text(message.id, 60) && text(name, 200) && text(message.data, MAX_PICTURE) && /^[A-Za-z0-9+/]+=*$/.test(message.data) ? { type, id: message.id, name, data: message.data } : undefined;
+		case 'download': return text(name, 200) && text(message.html, MAX_FILE) && message.html.startsWith('<!') ? { type, name, html: message.html } : undefined;
+		default: return undefined;
+	}
+}
+
+/** A picture by its first bytes. A name can say anything, and SVG can carry scripts, so only these are taken. */
+export function pictureKind(bytes: Uint8Array): 'png' | 'jpg' | 'gif' | 'webp' | undefined {
+	const starts = (...sign: number[]) => sign.every((byte, at) => bytes[at] === byte);
+	return starts(0x89, 0x50, 0x4e, 0x47) ? 'png' : starts(0xff, 0xd8, 0xff) ? 'jpg' : starts(0x47, 0x49, 0x46, 0x38) ? 'gif' : starts(0x52, 0x49, 0x46, 0x46) && [0x57, 0x45, 0x42, 0x50].every((byte, at) => bytes[8 + at] === byte) ? 'webp' : undefined;
+}
+
+/** A page of the canvas on its way to a file. `about` is the address of the resource it was written on. */
+export interface KeptPage { readonly pageType: string; readonly title: string; readonly body: string; readonly about?: string }
+export function keptPage(value: unknown): KeptPage | undefined {
+	const page = value as Partial<Record<keyof KeptPage, unknown>> | null | undefined; if (!page || typeof page !== 'object') { return undefined; } const { pageType, title, body, about } = page;
+	if (typeof pageType !== 'string' || !/^[a-z]{1,30}$/.test(pageType) || typeof title !== 'string' || !title.trim() || title.length > 200 || typeof body !== 'string' || body.length > MAX_BODY) { return undefined; }
+	return { pageType, title: title.trim(), body, ...(typeof about === 'string' && /^[a-z][a-z0-9_]*\.[\w-]+$/i.test(about) && about.length <= 300 ? { about } : {}) };
+}

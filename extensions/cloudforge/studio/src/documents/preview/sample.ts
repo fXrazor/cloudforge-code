@@ -1,0 +1,20 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/** A small project to try the documents with. `{n}` is a day, counted from today. */
+export const sampleFiles: Readonly<Record<string, string>> = {
+	'docs/work/Move the shop to Azure.md': '---\ntype: work\nstatus: In progress\npriority: High\nowner: Sam\nstart: {-12}\ndue: {18}\n---\n\n## What is needed\nThe shop runs in one region with its own network. See [[Hub and spoke network]] for the layout and [[Use private endpoints]] for the decision behind it.\n\n## Done when\n- [x] Network and subnets are deployed\n- [ ] The shop answers on the new address\n- [ ] [[Restore the database]] has been tested once\n',
+	'docs/work/Private endpoint for the key vault.md': '---\ntype: work\nstatus: Done\npriority: High\nowner: Alex\nstart: {-10}\ndue: {-4}\nfinished: {-5}\npart of: "[[Move the shop to Azure]]"\nabout: azurerm_key_vault.main\n---\n\nThe vault only answers inside the network.\n',
+	'docs/work/Load test the checkout.md': '---\ntype: work\nstatus: To do\npriority: Medium\nowner: Sam\nstart: {4}\ndue: {11}\npart of: "[[Move the shop to Azure]]"\nblocked by:\n  - "[[Autoscale rules]]"\n---\n\n- [ ] Write the test\n- [ ] Run it against staging\n',
+	'docs/work/Autoscale rules.md': '---\ntype: work\nstatus: In progress\npriority: Urgent\nowner: Alex\nstart: {-3}\ndue: {-1}\npart of: "[[Move the shop to Azure]]"\nabout: azurerm_linux_virtual_machine_scale_set.shop\n---\n\nScale on CPU above 70% for five minutes.\n',
+	'docs/work/Budget alert.md': '---\ntype: work\nstatus: Backlog\npriority: Low\ntags:\n  - finops\n---\n\nMail the team at 80% of the monthly budget.\n',
+	'docs/runbooks/Restore the database.md': '---\ntype: runbook\nservice: Shop\nowner: Alex\nlast tested: {-40}\n---\n\n**Use when:** the orders database is lost or damaged.\n\n## Steps\n- [ ] Stop the shop\n- [ ] Restore the newest backup\n- [ ] Check the last ten orders\n\n```sh\naz sql db restore --name orders --time "2026-01-01T00:00:00Z"\n```\n\n## Roll back\nPoint the shop at the old database again.\n',
+	'docs/decisions/Use private endpoints.md': '---\ntype: decision\nstatus: Accepted\ndate: {-20}\npeople:\n  - Alex\n  - Sam\n---\n\n## Context\nThe storage account and the [key vault](#azurerm_key_vault.main) were open to the internet.\n\n## Decision\nEvery data service gets a private endpoint in the [[Hub and spoke network]].\n\n## Consequences\n- Nothing is reachable from outside\n- Deployments need an agent inside the network\n',
+	'docs/concepts/Hub and spoke network.md': '---\ntype: concept\ndomain: Network\nlast reviewed: {-14}\nnext review: {-1}\ncompleted: false\ntags:\n  - network\n  - az-104\n---\n\n## In one sentence\nOne network holds what everyone shares, and the others connect to it.\n\n## How it works\n| Part | Holds |\n| --- | --- |\n| Hub | Firewall, VPN, DNS |\n| Spoke | One application |\n\n> [!TIP]\n> Spokes do not see each other unless the hub lets them.\n\n## Easy to get wrong\nPeering is not passed on: see [[Network peering]].\n',
+	'docs/meetings/Weekly platform meeting.md': '---\ntype: meeting\ndate: {-2}\npeople:\n  - Alex\n  - Sam\n---\n\n## Actions\n- [ ] Sam asks for more quota in UK South\n- [x] Alex shares the [[Budget alert]] idea\n',
+	'docs/daily/{0}.md': '---\ntype: daily\ndate: {0}\n---\n\n## Today\n- [ ] Look at [[Autoscale rules]]\n',
+	'README.md': '# Shop\n\nTerraform for the shop. Start with [the plan](docs/work/Move%20the%20shop%20to%20Azure.md).\n',
+};
+export const sampleResources = [{ address: 'azurerm_key_vault.main', label: 'kv-shop', type: 'Key vault' }, { address: 'azurerm_linux_virtual_machine_scale_set.shop', label: 'vmss-shop', type: 'Virtual machine scale set' }, { address: 'azurerm_virtual_network.hub', label: 'vnet-hub', type: 'Virtual network' }];

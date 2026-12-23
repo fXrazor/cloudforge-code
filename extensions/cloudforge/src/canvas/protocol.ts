@@ -10,7 +10,9 @@
 import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
+import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
+import type { CloudDriftView } from '../deploy/cloudDrift';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 
@@ -71,6 +73,14 @@ export interface CanvasAgentMark {
 	readonly state: 'working' | 'changed';
 }
 
+/** What an agent asks of the open drawing. The Studio checks and carries it out. */
+export interface AgentCanvasCall {
+	readonly agent: string;
+	readonly request: Readonly<Record<string, unknown>>;
+}
+/** The service refuses longer answers to an agent. */
+export const MAX_AGENT_CANVAS_ANSWER = 60 * 1024;
+
 /** A comment written on the canvas, and what to ask the model about it. */
 export interface CanvasAsk {
 	readonly requestId: number;
@@ -100,7 +110,7 @@ export type CanvasGridMode = 'lines' | 'dots' | 'none';
 export type ArchitectureLayer = 'infrastructure' | 'platforms' | 'applications' | 'security' | 'operations';
 export type CanvasFrameColor = 'blue' | 'emerald' | 'amber' | 'violet' | 'slate';
 export type CanvasAnnotationColor = 'amber' | 'blue' | 'emerald' | 'rose';
-export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
+export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
 
 export const ARCHITECTURE_LAYERS: readonly ArchitectureLayer[] = [
 	'infrastructure',
@@ -1345,6 +1355,8 @@ export type ExtensionToWebviewMessage =
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
 	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks'] }
+	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
+	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
 	| {
 		readonly type: 'azureVmSizes';
@@ -1466,6 +1478,11 @@ export type ExtensionToWebviewMessage =
 		readonly deployment: DeploymentView;
 	}
 	| {
+		/** What somebody changed in the cloud outside the files, from the last check the person asked for. */
+		readonly type: 'cloudDrift';
+		readonly drift: CloudDriftView;
+	}
+	| {
 		readonly type: 'offlineMirrorReadiness';
 		readonly report: CanvasOfflineMirrorReadiness | null;
 	}
@@ -1544,7 +1561,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift';
 
 export type WebviewToExtensionMessage =
 	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
@@ -1579,6 +1596,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'saveActivity'; readonly active: boolean }
 	| { readonly type: 'sessionSteps'; readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[] }
 	/** Unsaved canvas edits as Save All files (empty when the canvas is clean again). Kept as a local backup. */
+	/** The canvas as it was last seen, as base64 WebP, for the project dashboard. Empty: nothing on it. */
+	| { readonly type: 'canvasPicture'; readonly architectureId: string; readonly content: string }
 	| { readonly type: 'canvasBackup'; readonly files: readonly SaveAllFile[]; readonly recovered?: true }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
 	/** The canvas's own checks (fields, ranges, rules) so the project, side bar and Problems count what the canvas counts. */
@@ -1622,6 +1641,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
+	/** A page of the canvas that becomes a Markdown file among the project documents. */
+	| { readonly type: 'keepPage'; readonly page: KeptPage }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. `file` saves to its file, or asks for one. */
@@ -1649,6 +1670,7 @@ export type WebviewToExtensionMessage =
 	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
 	| ({ readonly type: 'canvasAsk' } & CanvasAsk)
+	| { readonly type: 'agentCanvasAnswer'; readonly requestId: string; readonly answer: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasModel' }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
@@ -1812,6 +1834,7 @@ const MAX_BLOCK_MOVES = 256;
 const BLOCK_ADDRESS = /^(?:data\.|module\.)?[A-Za-z_][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,127})?$/;
 const TF_MOVE_TARGET = /^(?!\.)[A-Za-z0-9._-]{1,120}\.tf$/i;
 const MAX_SAVE_ALL_CHARS = 1_800_000;
+const MAX_PICTURE_CHARS = 4 * 1024 * 1024;
 const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
 const MAX_FRAMES = 48;
 const MAX_ANNOTATIONS = 64;
@@ -1843,6 +1866,7 @@ export function isValidExportFileName(value: unknown, format: ExportFormat): val
 		case 'png': return lower.endsWith('.png');
 		case 'pptx': return lower.endsWith('.pptx');
 		case 'markdown': return lower.endsWith('.md');
+		case 'html': return lower.endsWith('.html');
 		case 'bundle': return lower.endsWith('.zip');
 		case 'bicep': return lower.endsWith('.bicep');
 		case 'arm': return lower.endsWith('.json');
@@ -2408,6 +2432,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return Array.isArray(value.steps) && Array.isArray(value.pins)
 				? { type: 'sessionSteps', steps: parseSessionSteps(value.steps), pins: parseSessionPins(value.pins) }
 				: undefined;
+		case 'canvasPicture':
+			// "UklGR" is how a WebP file starts in base64.
+			return isOpaqueId(value.architectureId) && typeof value.content === 'string' && value.content.length <= MAX_PICTURE_CHARS && /^(?:UklGR[A-Za-z0-9+/]+={0,2})?$/.test(value.content)
+				? { type: 'canvasPicture', architectureId: value.architectureId, content: value.content } : undefined;
 		case 'canvasBackup': {
 			if (Array.isArray(value.files) && value.files.length === 0) {
 				return value.recovered === true ? { type: 'canvasBackup', files: [], recovered: true } : { type: 'canvasBackup', files: [] };
@@ -2660,12 +2688,17 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return value.engine ? { type: 'requestEngineInitOffline', engine: value.engine } : { type: 'requestEngineInitOffline' };
 		}
+		case 'keepPage': {
+			const page = keptPage(value.page);
+			return page && { type: 'keepPage', page };
+		}
 		case 'exportArtifact': {
 			if (
 				value.format !== 'svg'
 				&& value.format !== 'png'
 				&& value.format !== 'pptx'
 				&& value.format !== 'markdown'
+				&& value.format !== 'html'
 				&& value.format !== 'bicep'
 				&& value.format !== 'arm'
 				&& value.format !== 'cloudformation'
@@ -2738,6 +2771,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.action !== 'saveAsTemplate'
 				&& value.action !== 'deployArchitecture'
 				&& value.action !== 'destroyDeployment'
+				&& value.action !== 'checkCloudDrift'
 			) {
 				return undefined;
 			}
@@ -2833,6 +2867,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				: undefined;
 		case 'canvasModel':
 			return { type: 'canvasModel' };
+		case 'agentCanvasAnswer':
+			return typeof value.requestId === 'string' && /^[0-9a-f]{24}$/.test(value.requestId) && isRecord(value.answer) && JSON.stringify(value.answer).length <= MAX_AGENT_CANVAS_ANSWER
+				? { type: 'agentCanvasAnswer', requestId: value.requestId, answer: value.answer } : undefined;
 		case 'canvasAsk': {
 			const { requestId, target, text, prompt, id } = value;
 			if (typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || typeof target !== 'string' || !/^[\w.:"\[\]/-]{1,300}$/.test(target) || typeof text !== 'string' || text.length > 2000

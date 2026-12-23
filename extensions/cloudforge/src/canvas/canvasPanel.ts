@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { SaveReview } from './saveReview';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
+import type { CloudDriftView } from '../deploy/cloudDrift';
 import type { DeploymentView } from '../deploy/deployment';
 import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
 import {
@@ -72,7 +73,7 @@ import {
 	type CanvasComponentList,
 	type ExportFormat,
 	type CanvasCostBadges,
-	type CanvasAgents,
+	type AgentCanvasCall, CanvasAgents,
 	type CanvasComments,
 	type CanvasAnswer,
 	type CanvasAsk,
@@ -81,6 +82,7 @@ import {
 	type WebviewToExtensionMessage
 } from './protocol';
 import type { FormSchema } from './schemaForm';
+import type { KeptPage } from '../documents/pageProtocol';
 import type { ValidationRun } from './validationRunner';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 
@@ -110,6 +112,8 @@ export interface CanvasPanelHost {
 	/** A backup of unsaved edits from an earlier session that the person chose to review, if any. */
 	takeCanvasBackup?(graph: CanvasGraphSnapshot): Promise<{ readonly files: readonly SaveAllFile[]; readonly savedMs: number } | undefined>;
 	/** Publish Studio checks for this architecture. */
+	/** The canvas as it was last seen, for the project dashboard. */
+	onCanvasPicture?(graph: CanvasGraphSnapshot, picture: Uint8Array): void;
 	onCanvasChecks?(graph: CanvasGraphSnapshot, findings: readonly CanvasCheckFinding[]): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
@@ -261,6 +265,8 @@ export interface CanvasPanelHost {
 		content: string,
 		encoding: 'utf8' | 'base64'
 	): Promise<{ readonly ok: boolean; readonly message: string }>;
+	/** Writes a page of the canvas as a Markdown file among the project documents. */
+	onKeepPage?(page: KeptPage): Promise<void>;
 	/** What the start screen shows when no architecture is open (project name and openable architectures). */
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
@@ -326,12 +332,15 @@ class PendingCanvasLayouts {
 /** Owns one architecture canvas and its webview state for the life of the tab. */
 
 const LAYOUT_REQUEST_TIMEOUT_MS = 4000;
+/** The service stops waiting after 12 seconds. */
+const AGENT_CANVAS_TIMEOUT_MS = 8_000;
 
 export class CloudForgeCanvasPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
 	/** Kept so a reloaded Studio shows the deployment again without waiting for the next poll. */
 	private deployment: DeploymentView | undefined;
+	private cloudDrift: CloudDriftView | undefined;
 	private dirty = false;
 	private activation: Promise<boolean> | undefined;
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
@@ -625,8 +634,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	postCloudDrift(drift: CloudDriftView): void {
+		this.cloudDrift = drift;
+		if (this.ready) {
+			this.post({ type: 'cloudDrift', drift });
+		}
+	}
+
 	postDeployment(deployment: DeploymentView): void {
 		this.deployment = deployment;
+		// The cloud is as the files say again, so the last check is out of date.
+		if (deployment.stage === 'succeeded') { this.cloudDrift = undefined; }
 		if (this.ready) {
 			this.post({ type: 'deployment', deployment });
 		}
@@ -719,6 +737,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private settleLayoutRequests(): void {
+		for (const settle of [...this.agentCalls.values()]) { settle(undefined); }
 		for (const [requestId, request] of this.layoutRequests) {
 			clearTimeout(request.timer);
 			request.resolve(undefined);
@@ -993,6 +1012,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (this.ready) { this.post({ type: 'canvasAgents', marks: data.marks }); }
 	}
 
+	private readonly agentCalls = new Map<string, (answer: Readonly<Record<string, unknown>> | undefined) => void>();
+
+	/** Hands an agent's request to the drawing; `undefined` when it is not there to answer. */
+	agentCanvas(call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined> {
+		if (!this.ready || !this.graph) { return Promise.resolve(undefined); }
+		const requestId = randomBytes(12).toString('hex');
+		return new Promise(resolve => {
+			const settle = (answer: Readonly<Record<string, unknown>> | undefined) => { clearTimeout(timer); this.agentCalls.delete(requestId); resolve(answer); };
+			const timer = setTimeout(settle, AGENT_CANVAS_TIMEOUT_MS, undefined);
+			this.agentCalls.set(requestId, settle);
+			this.post({ type: 'agentCanvas', requestId, ...call });
+		});
+	}
+
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const cloud of ['azure', 'aws', 'google'] as const) {
 			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; this.regionRequest[cloud]++; }
@@ -1006,7 +1039,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'canvasPicture' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -1033,6 +1066,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.offerBackup();
 				if (this.deployment) {
 					this.post({ type: 'deployment', deployment: this.deployment });
+				}
+				if (this.cloudDrift) {
+					this.post({ type: 'cloudDrift', drift: this.cloudDrift });
 				}
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
@@ -1104,6 +1140,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'sessionSteps':
 				this.session = { steps: message.steps, pins: message.pins };
 				this.host.onSessionSteps?.();
+				return;
+			case 'canvasPicture':
+				if (this.graph?.architectureId === message.architectureId) {
+					this.host.onCanvasPicture?.(this.graph, Buffer.from(message.content, 'base64'));
+				}
 				return;
 			case 'canvasBackup':
 				if (this.graph) {
@@ -1927,6 +1968,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'keepPage':
+				await this.host.onKeepPage?.(message.page);
+				return;
 			case 'exportArtifact': {
 				if (!this.host.onExportArtifact) {
 					this.post({ type: 'exportResult', ok: false, message: l10n.t('Export is not available in this window.') });
@@ -2059,6 +2103,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'canvasModel':
 				await this.host.onCanvasModel?.();
+				return;
+			case 'agentCanvasAnswer':
+				this.agentCalls.get(message.requestId)?.(message.answer);
 				return;
 			case 'canvasAsk': {
 				const { type: _type, ...ask } = message;
@@ -2514,6 +2561,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 		if (panel) { panel.setCanvasAgents(data); } else { void this.followRenames(scope, data.renamed); }
 	}
 
+	agentCanvas(scope: ArchitectureScope, call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined> {
+		return this.tabs.get(this.key(scope))?.panel.agentCanvas(call) ?? Promise.resolve(undefined);
+	}
+
 	/** Nobody has the canvas open: rename in what it saved, so every block is still in its place when it opens. */
 	private async followRenames(scope: ArchitectureScope & { readonly name: string }, renamed: CanvasAgents['renamed']): Promise<void> {
 		const states = this.context.workspaceState.get<Record<string, CanvasViewState>>(VIEW_STATE_KEY, {});
@@ -2613,6 +2664,33 @@ export class CloudForgeCanvasTabs implements Disposable {
 		return entry !== undefined;
 	}
 
+	/** Closes the tab of an architecture that left the project. Its last layout is saved first. */
+	async closeFor(scope: ArchitectureScope): Promise<void> {
+		const entry = this.tabs.get(this.key(scope));
+		if (entry) {
+			this.tabs.delete(this.key(scope));
+			entry.panel.dispose();
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+	}
+
+	/**
+	 * Moves a saved layout from the first key that has one, and clears those keys. A deleted
+	 * architecture's layout waits under its deleted id, so a new architecture with the same name
+	 * starts empty and a restored one looks as it did. No `to` forgets the layout.
+	 */
+	async moveViewState(from: readonly string[], to?: string): Promise<void> {
+		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
+		const kept = from.map(key => current[key]).find(value => value !== undefined);
+		for (const key of from) {
+			delete current[key];
+		}
+		if (to && kept !== undefined) {
+			current[to] = kept;
+		}
+		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
+	}
+
 	hasSaveInFlight(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.hasSaveInFlight === true;
 	}
@@ -2658,6 +2736,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	postDirectoryLookup(architectureId:string, sourceRevision:string, typeName:string, selector:string, version:string): void {
 		this.byArchitecture(architectureId)?.postDirectoryLookup(architectureId, sourceRevision, typeName, selector, version);
 	}
+	postCloudDrift(drift: CloudDriftView): void { this.byArchitecture(drift.architectureId)?.postCloudDrift(drift); }
 	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
 	postDeployContext(architectureId: string, context: CanvasDeployContext): void { this.byArchitecture(architectureId)?.postDeployContext(context); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }

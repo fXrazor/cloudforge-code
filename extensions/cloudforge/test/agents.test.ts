@@ -129,6 +129,67 @@ test('agents: start, share, live editing and stop leave nothing behind', async (
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
 
+test('agents: the canvas carries out what agents ask for once, in order, and says when it is closed', async () => {
+	const b = bench();
+	const asked: string[] = [];
+	const host = (b.agents as unknown as { host: AgentsHost }).host;
+	const waiting = [1, 2].map(id => ({ id, agent: 'Codex', request: { op: 'edit', note: `step ${id}` } }));
+	const call = host.call;
+	host.call = async (method, params) => method === 'readLiveAgents' ? { ok: true, value: { sequence: 0, agents: [], events: [], canvas: waiting } } : call(method, params);
+	host.canvas = async (_architecture, { request }) => {
+		asked.push(`${request.note} starts`);
+		await new Promise(resolve => setTimeout(resolve, 10));
+		asked.push(`${request.note} ends`);
+		return request.note === 'step 1' ? { applied: true } : undefined;
+	};
+	try {
+		await b.agents.show();
+		await b.agents.setLive(true);
+		await b.agents.sync();
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 60));
+		assert.deepEqual(asked, ['step 1 starts', 'step 1 ends', 'step 2 starts', 'step 2 ends']);
+		const answers = b.service.filter(([method]) => method === 'answerLiveCanvas').map(([, p]) => p);
+		assert.deepEqual(answers[0], { workspaceId: 'ws', architectureId: 'arch_0001', id: 1, answer: { applied: true } });
+		assert.match(JSON.stringify(answers[1]), /not open on the canvas/);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
+test('agents: after half a day a running agent keeps the same access, and gets new access when that is refused', async () => {
+	const b = bench();
+	const host = (b.agents as unknown as { host: AgentsHost }).host;
+	const call = host.call;
+	let renews = true;
+	host.call = async (method, params) => { const result = await call(method, params); return method === 'renewMcpGrant' && !renews ? { ...result, ok: false } as Awaited<ReturnType<AgentsHost['call']>> : result; };
+	const file = path.join(b.root, 'agents-setup', 'shared.json');
+	const later = () => {
+		const all = JSON.parse(readFileSync(file, 'utf8'));
+		all.arch_0001.at -= 13 * 60 * 60 * 1000;
+		writeFileSync(file, JSON.stringify(all));
+	};
+	const calls = (name: string) => b.service.filter(([method]) => method === name).map(([, p]) => p);
+	try {
+		await b.agents.show();
+		await b.agents.setLive(true);
+		later();
+		await b.agents.renewAll();
+		await b.agents.renewAll();
+		assert.deepEqual(calls('renewMcpGrant'), [{ grantId: 'grant1', ttlMinutes: 1440 }]);
+		later();
+		await b.agents.show();
+		assert.equal(calls('renewMcpGrant').length, 2);
+		assert.deepEqual([calls('revokeMcpGrant'), calls('setMcpGrantLive')], [[], [{ grantId: 'grant1', live: true }]]);
+
+		// A week after it was given, or with an older service: new access, and live editing stays on.
+		renews = false;
+		later();
+		await b.agents.show();
+		assert.equal(b.agents.view.live, true);
+		assert.deepEqual(calls('revokeMcpGrant'), [{ grantId: 'grant1' }]);
+		assert.deepEqual(calls('setMcpGrantLive'), [{ grantId: 'grant1', live: true }, { grantId: 'grant2', live: true }]);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
 test('agents: a second window joins the running server and does not end it', async () => {
 	const first = bench();
 	const second = bench({}, first.root);

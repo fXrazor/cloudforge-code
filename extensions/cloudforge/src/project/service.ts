@@ -35,8 +35,9 @@ export function projectErrorMessage(code: string): string {
 		case 'ALREADY_EXISTS': return l10n.t('A project, architecture, or workspace file with that name already exists.');
 		case 'STALE_SOURCE': return l10n.t('The project changed on disk. CloudForge reloaded it; try again.');
 		case 'UNSUPPORTED_FORMAT': return l10n.t('CloudForge did not find a supported project or Terraform configuration there.');
-		case 'WORKSPACE_UNAVAILABLE': return l10n.t('That folder is not available or has changed.');
+		case 'WORKSPACE_UNAVAILABLE': return l10n.t('That folder is missing, in use or has changed.');
 		case 'LIMIT_EXCEEDED': return l10n.t('The folder is larger than CloudForge can inspect.');
+		case 'STILL_DEPLOYED': return l10n.t('Resources are still deployed. Destroy them before deleting their files for good.');
 		case 'SCOPE_DENIED': return l10n.t('That folder is not part of this window, or the project is no longer active.');
 		case 'INVALID_STATE': return l10n.t('Open a CloudForge project in this window first.');
 		case 'INVALID_PARAMS': return l10n.t('CloudForge could not use those details. Check the names and try again.');

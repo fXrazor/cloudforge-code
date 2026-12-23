@@ -17,6 +17,7 @@ import type { BlockId } from './blocks.ts';
 import type { SavedView } from './savedViews.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import type { Swimlanes } from './swimlanes.ts';
+import type { Kanban } from './kanban.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
@@ -212,6 +213,8 @@ export interface BoardItem {
 	terraform?: string;
 	/** Shapes only: a documentation card, which shows its page. */
 	card?: true;
+	/** Shapes only: a Kanban board, with its columns and cards. */
+	kanban?: Kanban;
 	/** Frames only: split into titled lanes. */
 	lanes?: Swimlanes;
 	/** Text drawings only: a node of a mind map. */
@@ -311,7 +314,7 @@ export type Edit =
 	| { type: 'renameArchitecture'; name: string }
 	| { type: 'setDefaultRegion'; provider: Provider; region?: string }
 	| { type: 'resolveSourceConflicts'; conflicts: readonly SourceFieldConflict[] }
-	| { type: 'connect'; source: string; target: string };
+	| { type: 'connect'; source: string; target: string; style?: Pick<DesignConnection, 'width'> };
 
 export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'replace'; architecture: Architecture }
 	/** Session step list: go to the state after step `index` (0 = before any step), undoing or redoing as needed. */
@@ -664,7 +667,8 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				connections: [...architecture.connections, {
 					id: action.source + '-' + action.target,
 					source: elementEndpoint(action.source),
-					target: elementEndpoint(action.target)
+					target: elementEndpoint(action.target),
+					...action.style
 				}]
 			};
 	}

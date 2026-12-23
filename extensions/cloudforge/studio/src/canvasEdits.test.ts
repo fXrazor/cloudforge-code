@@ -34,8 +34,8 @@ const resource = (architecture: Architecture, name: string) => architecture.reso
 test('every ability has code, and every edit of the canvas is an ability or is left out on purpose', () => {
 	assert.deepEqual(missingAbilities(), []); assert.equal(new Set(canvasAbilities.map(item => item.id)).size, canvasAbilities.length);
 	const commands: Record<CanvasCommand['kind'], string> = {
-		move: 'move', style: 'style', tag: 'tag', lock: 'lock', delete: 'delete', group: 'group', ungroup: 'group', arrange: 'layer', duplicate: 'duplicate', resize: 'match_size', rotate: 'rotate', frameSelection: 'add_frame', fitFrame: 'fit_frame', convertItem: 'change_shape', spawnConnected: 'add_shape', slide: 'slide', containerStyle: 'box_or_icon', lanes: 'edit_lane', insertOnLine: 'insert_on_line', doc: 'write_page', mind: 'mind_layout', addItems: 'add_note',
-		cutInk: '-the eraser follows a hand'
+		move: 'move', style: 'style', tag: 'tag', lock: 'lock', delete: 'delete', group: 'group', ungroup: 'group', arrange: 'layer', duplicate: 'duplicate', resize: 'match_size', rotate: 'rotate', frameSelection: 'add_frame', fitFrame: 'fit_frame', convertItem: 'change_shape', spawnConnected: 'add_shape', slide: 'slide', containerStyle: 'box_or_icon', lanes: 'edit_lane', kanban: 'edit_board', insertOnLine: 'insert_on_line', doc: 'write_page', mind: 'mind_layout', addItems: 'add_note',
+		cutInk: '-the eraser follows a hand', kanbanTake: '-notes dropped on a board by hand', kanbanOut: '-a card dragged off a board by hand'
 	};
 	const actions: Record<Action['type'], string> = {
 		placeResource: 'put_in', resizeContainer: 'resize', canvas: 'move', resizeResource: 'resize', bindResourceRef: 'refer', updateConnection: 'line', reverseConnection: 'line', deleteConnection: 'disconnect', connectEndpoints: 'connect', connect: 'connect', update: 'set', move: 'move', add: 'add_resource', delete: 'delete', addItem: 'add_shape', addConnectedItem: 'connect', updateItem: 'rename', moveItem: 'move', resizeItem: 'resize', deleteItem: 'delete', renameArchitecture: 'rename', insert: 'duplicate',
@@ -50,7 +50,7 @@ test('the example of every ability works', async () => {
 	await ensureTypes(['azurerm_linux_virtual_machine', 'azurerm_network_interface', 'azurerm_storage_account', 'azurerm_virtual_network', 'azurerm_resource_group', 'azurerm_subnet']).catch(() => undefined);
 	const targets: Record<string, string> = { connect: nic, tag: 'n1', style: 's1', change_shape: 's1', rotate: 's1', mind_layout: '', rename: nic, move: nic, put_in: 's1', resize: 's1', make_real: 'b1' };
 	for (const item of canvasAbilities) {
-		const start = design(); const before = item.id === 'refer' || !/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? start : applyEdits(start, [{ do: 'connect', from: nic, to: vm }], setup()).architecture;
+		const start = item.id === 'edit_board' ? applyEdits(design(), [canvasAbilities.find(other => other.id === 'add_board')!.example], setup(vm)).architecture : design(); const before = item.id === 'refer' || !/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? start : applyEdits(start, [{ do: 'connect', from: nic, to: vm }], setup()).architecture;
 		const target = targets[item.id] ?? (/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? nic : vm);
 		const result = applyEdits(before, [item.example], setup(target)); assert.deepEqual(result.problems, [], item.id); assert.notEqual(result.architecture, before, item.id); assert.ok(result.lines.length, item.id); assert.equal(result.lines.some(line => line.terraform), !!item.terraform && item.id !== 'put_in', item.id + ' says whether Terraform changes');
 	}

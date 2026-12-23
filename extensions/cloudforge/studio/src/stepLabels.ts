@@ -59,9 +59,12 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'style': return many(before, command.ids, 'Styled');
 				case 'tag': return many(before, command.ids, command.on ? 'Tagged' : 'Removed a tag from');
 				case 'lanes': return { add: 'Added a lane', remove: 'Removed a lane', move: 'Moved a lane', title: 'Renamed a lane', size: 'Resized a lane' }[command.edit.op];
+				case 'kanban': return { add: 'Added a card', addMany: 'Added cards', card: 'Changed a card', move: 'Moved a card', remove: 'Deleted a card', addColumn: 'Added a column', column: 'Changed a column', moveColumn: 'Moved a column', removeColumn: 'Deleted a column' }[command.edit.op];
+				case 'kanbanTake': return 'Put sticky notes on a board';
+				case 'kanbanOut': return 'Took a card off a board';
 				case 'doc': return command.title !== undefined ? 'Renamed a page' : command.doc ? 'Wrote documentation' : 'Removed documentation';
 				case 'insertOnLine': return 'Put a shape on a connector';
-				case 'mind': return { add: 'Added a mind-map node', reparent: 'Moved a mind-map branch', detach: 'Split a mind map', collapse: 'Folded a mind-map branch', map: 'Changed a mind map', tidy: 'Tidied a mind map', shape: 'Changed mind-map nodes', outline: 'Added mind-map branches' }[command.edit.op];
+				case 'mind': return { add: 'Added a mind-map node', reparent: 'Moved a mind-map branch', detach: 'Split a mind map', collapse: 'Folded a mind-map branch', foldAll: 'Folded a mind map', step: 'Moved a mind-map node', map: 'Changed a mind map', weight: 'Changed the thickness of mind-map lines', tidy: 'Tidied a mind map', shape: 'Changed mind-map nodes', outline: 'Added mind-map branches' }[command.edit.op];
 				case 'lock': return many(before, command.ids, command.locked ? 'Locked' : 'Unlocked');
 				case 'delete': return many(before, command.ids, 'Deleted');
 				case 'group': return many(before, command.ids, 'Grouped');

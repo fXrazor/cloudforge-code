@@ -8,7 +8,7 @@
 
 import * as path from 'node:path';
 import { BRIDGE_PROVIDER_ID, bridgeProviderConfig, type BridgeModel } from './aiStudioModel.ts';
-import type { CanvasAgentMark } from '../canvas/protocol.ts';
+import type { AgentCanvasCall, CanvasAgentMark } from '../canvas/protocol.ts';
 
 export interface AgentsLayout {
 	readonly dir: string;
@@ -292,6 +292,14 @@ export function parseLiveRoom(value: unknown): LiveRoom | undefined {
 			renamed: Array.isArray(e.renamed) ? e.renamed.filter((r): r is [string, string] => Array.isArray(r) && r.length === 2 && r.every(v => typeof v === 'string')) : []
 		}] : [])
 	};
+}
+
+export interface LiveCanvasCall extends AgentCanvasCall { readonly id: number }
+
+/** What agents ask of the drawing and nobody has answered yet. */
+export function parseCanvasCalls(value: unknown): LiveCanvasCall[] {
+	const calls = isRecord(value) && Array.isArray(value.canvas) ? value.canvas : [];
+	return calls.filter(isRecord).slice(0, 16).flatMap(call => Number.isSafeInteger(call.id) && isRecord(call.request) ? [{ id: call.id as number, agent: text(call.agent, 80), request: call.request }] : []);
 }
 
 /** The room as it is now, with the new events after the ones already known. */

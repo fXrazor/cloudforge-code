@@ -236,9 +236,10 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 
 	const defaultSettings = isModule
 		? { Source: node.label || node.name, 'Source type': 'local', Version: 'Workspace' }
-		: mappedKind !== 'generic'
-			? { ...resourceTypes[mappedKind].defaults }
-			: {};
+		: resourceDefinition({ kind: mappedKind, provider }).defaults;
+	// Earlier versions gave AWS and Google Cloud resources Azure's defaults (an address_space on a VPC).
+	const preservedSettings = provider === 'azure' || !preserved ? preserved?.settings
+		: Object.fromEntries(Object.entries(preserved.settings).filter(([key]) => isModule || !Object.hasOwn(resourceTypes[mappedKind].defaults, key)));
 
 	const positions = preserved
 		? { visual: { ...preserved.positions.visual }, technical: { ...preserved.positions.technical } }
@@ -256,7 +257,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(node.sourceLine !== undefined ? { sourceLine: node.sourceLine } : preserved?.sourceLine !== undefined ? { sourceLine: preserved.sourceLine } : {}),
 		...(node.label && node.label !== node.name ? { label: node.label } : {}),
 		region: preserved?.region ?? '',
-		settings: preserved ? { ...defaultSettings, ...preserved.settings } : defaultSettings,
+		settings: { ...defaultSettings, ...preservedSettings },
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
 		...(preserved?.meta ? { meta: structuredClone(preserved.meta) } : {}),

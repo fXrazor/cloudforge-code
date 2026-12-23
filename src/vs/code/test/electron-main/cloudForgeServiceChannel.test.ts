@@ -121,6 +121,30 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 suite('CloudForgeServiceChannel', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
+	test('accepts the delete, restore and permanent delete requests only in their exact form', () => {
+		const architectureId = 'architecture-1';
+		const deletedId = 'deleted-0123456789abcdef';
+		const accepted: readonly [string, Record<string, unknown>][] = [
+			['deleteArchitecture', { workspaceId, architectureId }],
+			['previewArchitectureDelete', { workspaceId, architectureId }],
+			['listDeletedArchitectures', { workspaceId }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId, name: 'linux-vm restored' }],
+			['discardDeletedArchitecture', { workspaceId, deletedId, force: true }],
+			['previewProjectDelete', { workspaceId }],
+			['purgeProjectData', { workspaceId, force: false }],
+		];
+		assert.deepStrictEqual(accepted.map(([method, params]) => validateCloudForgeServiceParams(method, params)), accepted.map(([, params]) => params));
+		const rejected: readonly [string, Record<string, unknown>][] = [
+			['deleteArchitecture', { workspaceId, architectureId, force: true }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId: '..' }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId, name: '../outside' }],
+			['discardDeletedArchitecture', { workspaceId, deletedId, force: 'yes' }],
+			['purgeProjectData', { workspaceId, path: 'C:\\' }],
+		];
+		assert.deepStrictEqual(rejected.map(([method, params]) => validateCloudForgeServiceParams(method, params)), rejected.map(() => undefined));
+	});
+
 	test('accepts only absolute, bounded open-workspace paths', () => {
 		assert.ok(validateCloudForgeServiceParams('openWorkspace', { rootPath: process.cwd() }));
 		assert.strictEqual(validateCloudForgeServiceParams('openWorkspace', { rootPath: 'relative\\folder' }), undefined);
@@ -207,8 +231,13 @@ suite('CloudForgeServiceChannel', () => {
 		const architectureId = 'architecture-1';
 		assert.deepStrictEqual(validateCloudForgeServiceParams('setMcpGrantLive', { grantId: 'cfmcp-1234', live: true }), { grantId: 'cfmcp-1234', live: true });
 		assert.strictEqual(validateCloudForgeServiceParams('setMcpGrantLive', { grantId: 'cfmcp-1234', live: 'yes' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('renewMcpGrant', { grantId: 'cfmcp-1234', ttlMinutes: 1440 }), { grantId: 'cfmcp-1234', ttlMinutes: 1440 });
+		assert.strictEqual(validateCloudForgeServiceParams('renewMcpGrant', { grantId: 'cfmcp-1234', ttlMinutes: 1441 }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: 0 }), { workspaceId, architectureId, sinceSequence: 0 });
 		assert.strictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: -1 }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: { applied: true } }), { workspaceId, architectureId, id: 3, answer: { applied: true } });
+		assert.strictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: 'yes' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: { text: 'x'.repeat(70_000) } }), undefined);
 		const search = { query: 'Which subnets can this NSG use?', mode: 'online', cacheMegabytes: 20, tokens: 1000 };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('searchKnowledge', search), search);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, mode: 'https://example.com' }), undefined);
@@ -1514,6 +1543,25 @@ suite('CloudForgeServiceChannel', () => {
 			...validPayload,
 			buffers: [{ relativePath: 'huge.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: 'x'.repeat(1_900_001) }],
 		}), undefined);
+	});
+
+	test('a check of the cloud takes the inputs of a plan, never a destroy, and leaves a waiting plan alone', async () => {
+		const check = { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: 'b'.repeat(64) };
+		const inputs = { ...check, engine: 'openTofu', cloudProviders: ['aws'], varFile: 'dev.tfvars', inputRevision: 'c'.repeat(64) };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudDrift', inputs), inputs);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudDrift', { ...check, destroy: true }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudDrift', { ...check, varFile: '../dev.tfvars' }), undefined);
+		const deploymentId = 'a'.repeat(32);
+		const { broker, call, callsByWindow, messageBoxes } = createBroker([contosoWindow], {
+			reply: method => method === 'prepareDeployment' ? { status: 'ready', deploymentId, confirmationToken: 'd'.repeat(32), destroy: false, summary: { create: 1, update: 0, replace: 0, delete: 0 }, resourceChanges: [], cloudTargets: [] }
+				: { status: 'checked', resources: [] },
+		});
+		await call(1, 'prepareDeployment', check);
+		assert.deepStrictEqual(await call(1, 'checkCloudDrift', check), { ok: true, value: { status: 'checked', resources: [] } });
+		await call(1, 'startDeployment', { ...check, deploymentId });
+		assert.strictEqual(messageBoxes.length, 1);
+		assert.deepStrictEqual(callsByWindow()[1].map(item => item.method).slice(0, 2), ['prepareDeployment', 'checkCloudDrift']);
+		await broker.stop();
 	});
 
 	test('maps DEPLOYMENT_UNSAFE error and builds multi-target, local-only and unverified native confirmations safely', async () => {

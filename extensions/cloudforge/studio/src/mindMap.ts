@@ -29,6 +29,8 @@ export interface MindNode {
 	// The rest is kept on the centre and applies to the whole map.
 	readonly layout?: MindLayout;
 	readonly line?: MindLine;
+	/** How thick the lines of the main branches are; those further out are a little thinner. */
+	readonly weight?: number;
 	/** Automatic layout is off: nodes stay where they are put. */
 	readonly free?: true;
 	/** New main branches each get their own colour. */
@@ -37,16 +39,24 @@ export interface MindNode {
 
 export const mindPalette = ['#8b6cf0', '#2f9be8', '#17a589', '#e8940c', '#e5484d', '#d6409f', '#5b7c2e', '#4361ee'] as const;
 
+export type MindPlace = 'child' | 'sibling' | 'before' | 'parent';
+
 export type MindCommand =
-	/** A new, empty node: below `of`, or beside it. */
-	| { op: 'add'; id: string; of: string; as: 'child' | 'sibling'; side?: 'left' | 'right' }
+	/** A new, empty node: below `of`, after it, before it, or between it and the node it hangs from. */
+	| { op: 'add'; id: string; of: string; as: MindPlace; side?: 'left' | 'right' }
 	/** Hang nodes, with everything below them, from another node; `before` is the node they go in front of. */
 	| { op: 'reparent'; ids: string[]; to: string; before?: string; side?: 'left' | 'right' }
 	/** Break a branch off as a map of its own. */
 	| { op: 'detach'; id: string; position: Position }
 	| { op: 'collapse'; id: string; on: boolean }
+	/** Fold the whole map to its main branches, or open all of it. */
+	| { op: 'foldAll'; id: string; on: boolean }
+	/** Swap a node with the one before or after it. */
+	| { op: 'step'; id: string; by: -1 | 1 }
 	/** Settings of the whole map that `id` belongs to. */
 	| { op: 'map'; id: string; layout?: MindLayout; line?: MindLine; free?: boolean; colours?: 'colourful' | 'plain' }
+	/** How thick lines are: of the whole map for its centre, else of the line to each node. */
+	| { op: 'weight'; ids: string[]; width: number }
 	| { op: 'tidy'; id: string }
 	| { op: 'shape'; ids: string[]; shape: MindShape }
 	/** Lines of text, each with its indent, as new branches below a node. */
@@ -216,8 +226,8 @@ function inLoop(index: MindIndex, item: BoardItem): boolean {
 }
 
 function asCentre(item: BoardItem, from?: BoardItem): MindNode {
-	const { shape, collapsed } = item.mind ?? {}; const { layout, line, free, colourful } = from?.mind ?? {};
-	return { shape: shape ?? 'pill', ...(collapsed ? { collapsed } : {}), layout: layout ?? 'right', line: line ?? 'curve', ...(free ? { free } : {}), ...(colourful ? { colourful } : {}) };
+	const { shape, collapsed } = item.mind ?? {}; const { layout, line, weight, free, colourful } = from?.mind ?? {};
+	return { shape: shape ?? 'pill', ...(collapsed ? { collapsed } : {}), layout: layout ?? 'right', line: line ?? 'curve', ...(weight ? { weight } : {}), ...(free ? { free } : {}), ...(colourful ? { colourful } : {}) };
 }
 
 // ---- Edits --------------------------------------------------------------------------------------
@@ -265,10 +275,16 @@ export function applyMindCommand(items: readonly BoardItem[], command: MindComma
 	switch (command.op) {
 		case 'add': {
 			const of = get(command.of); if (!of || !command.id || items.some(item => item.id === command.id)) { return items; }
-			const parent = command.as === 'sibling' ? get(of.mind?.parent ?? '') ?? of : of;
+			if (command.as === 'parent') {
+				const above = get(of.mind?.parent ?? ''); if (!above) { return items; }
+				const node = { ...newNode(index, command.id, '', above, of.mind?.side), ...(of.strokeColor ? { strokeColor: of.strokeColor } : {}) };
+				const between = withMind(node, { side: of.mind?.side }); const below = withMind(of, { parent: node.id, side: undefined });
+				return items.flatMap(item => item === of ? [between, below] : [item]);
+			}
+			const parent = command.as === 'child' ? of : get(of.mind?.parent ?? '') ?? of;
 			const beside = parent !== of; const siblings = index.children(parent.id);
 			const node = newNode(index, command.id, '', parent, beside ? of.mind?.side ?? 'right' : command.side);
-			const following = beside ? siblings[siblings.indexOf(of) + 1]?.id : undefined;
+			const following = beside ? command.as === 'before' ? of.id : siblings[siblings.indexOf(of) + 1]?.id : undefined;
 			const open = items.map(item => item.id === parent.id && item.mind?.collapsed ? withMind(item, { collapsed: undefined }) : item);
 			return reorder([...open, node], new Set([node.id]), following);
 		}
@@ -284,7 +300,7 @@ export function applyMindCommand(items: readonly BoardItem[], command: MindComma
 				const item = get(id)!; const stays = item.mind?.parent === to.id;
 				const left = main && root.mind?.layout === 'both' && (command.side ? command.side === 'left' : item.mind?.side === 'left');
 				const colour = stays ? item.strokeColor : main ? nextColour(index, root) : to.strokeColor;
-				patch.set(id, { ...withMind(item, { parent: to.id, side: left ? 'left' : undefined, layout: undefined, line: undefined, free: undefined, colourful: undefined }) });
+				patch.set(id, { ...withMind(item, { parent: to.id, side: left ? 'left' : undefined, layout: undefined, line: undefined, weight: undefined, free: undefined, colourful: undefined }) });
 				if (!stays) {
 					for (const node of [patch.get(id)!, ...index.descendants(id)]) { const next = { ...node }; if (colour) { next.strokeColor = colour; } else { delete next.strokeColor; } patch.set(node.id, next); }
 				}
@@ -302,6 +318,22 @@ export function applyMindCommand(items: readonly BoardItem[], command: MindComma
 			const item = get(command.id); if (!item || !!item.mind?.collapsed === command.on || (command.on && !index.children(item.id).length)) { return items; }
 			return items.map(node => node === item ? withMind(node, { collapsed: command.on || undefined }) : node);
 		}
+		case 'foldAll': {
+			const root = index.root(command.id); if (!root) { return items; } const nodes = new Set(index.descendants(root.id).map(item => item.id));
+			const next = items.map(item => {
+				const fold = command.on && item.mind?.parent === root.id && index.children(item.id).length > 0;
+				return !nodes.has(item.id) || !!item.mind?.collapsed === fold || (command.on && item.mind?.parent !== root.id) ? item : withMind(item, { collapsed: fold || undefined });
+			});
+			return next.some((item, at) => item !== items[at]) ? next : items;
+		}
+		case 'step': {
+			const item = get(command.id); if (!item?.mind?.parent || index.root(item.id)?.mind?.free) { return items; }
+			const row = index.children(item.mind.parent).filter(other => (other.mind?.side ?? '') === (item.mind?.side ?? '')); const at = row.indexOf(item); const other = row[at + command.by];
+			if (!other) { return items; }
+			// A fresh copy marks the map as changed, so it is laid out again.
+			const touched = items.map(node => node === item ? withMind(node, {}) : node);
+			return command.by < 0 ? reorder(touched, new Set([item.id]), other.id) : reorder(touched, new Set([other.id]), item.id);
+		}
 		case 'map': {
 			const root = index.root(command.id); if (!root) { return items; }
 			const mains = index.children(root.id); const patch = new Map<string, BoardItem>();
@@ -318,6 +350,15 @@ export function applyMindCommand(items: readonly BoardItem[], command: MindComma
 			const next = items.map(item => patch.get(item.id) ?? item);
 			// Turning automatic layout back on, or another direction, puts every node in its place.
 			return command.layout ? layoutMindMap(next, root.id, true) : next;
+		}
+		case 'weight': {
+			const width = Math.min(maxMindWeight, Math.max(1, command.width)); if (!Number.isFinite(width)) { return items; }
+			const centres = new Set(command.ids.filter(id => get(id) && !get(id)!.mind!.parent)); const whole = new Set([...centres].flatMap(id => index.descendants(id).map(item => item.id)));
+			return items.map(item => {
+				if (centres.has(item.id)) { return withMind(item, { weight: width }); }
+				if (whole.has(item.id)) { const { strokeWidth: _own, ...rest } = item; return rest; }
+				return item.mind && command.ids.includes(item.id) ? { ...item, strokeWidth: width } : item;
+			});
 		}
 		case 'tidy': { const root = index.root(command.id); return root ? layoutMindMap(items, root.id, true) : items; }
 		case 'shape': {
@@ -367,7 +408,9 @@ export function spreadMindStyle(before: readonly BoardItem[], after: readonly Bo
 export interface MindBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 export interface MindBranch { readonly id: string; readonly path: string; readonly colour?: string; readonly width: number; readonly dash?: BoardItem['strokeStyle'] }
 
-const branchWidth = (item: BoardItem, depth: number) => item.strokeWidth ?? (depth === 1 ? 3 : 2);
+export const maxMindWeight = 16;
+/** How thick the line to a node is: its own choice, else the map's, else thinner further out. */
+export const branchWidth = (item: BoardItem, depth: number, weight = 3) => item.strokeWidth ?? (depth === 1 ? weight : Math.max(1, Math.round(weight * 1.34) / 2));
 
 /** The border of a boxed node, when nobody chose another. */
 export const mindBorder = 2;
@@ -399,7 +442,7 @@ export function mindBranches(items: readonly BoardItem[], boxOf: (item: BoardIte
 	return [...index.byId.values()].flatMap(item => {
 		const parent = index.byId.get(item.mind!.parent ?? ''); if (!parent || hidden.has(item.id)) { return []; }
 		const from = boxOf(parent); const to = boxOf(item); const root = index.root(item.id)!; if (!from || !to) { return []; }
-		return [{ id: item.id, path: branchPath(parent, from, item, to, root.mind?.layout ?? 'right', root.mind?.line ?? 'curve'), colour: item.strokeColor, width: branchWidth(item, index.depth(item.id)), dash: item.strokeStyle }];
+		return [{ id: item.id, path: branchPath(parent, from, item, to, root.mind?.layout ?? 'right', root.mind?.line ?? 'curve'), colour: item.strokeColor, width: branchWidth(item, index.depth(item.id), root.mind?.weight), dash: item.strokeStyle }];
 	});
 }
 
@@ -503,6 +546,6 @@ export function parseMindNode(value: unknown): MindNode | undefined {
 	const shape = one(mindShapes, raw.shape); const layout = one(mindLayouts, raw.layout); const line = one(mindLines, raw.line);
 	return {
 		...(typeof raw.parent === 'string' && raw.parent ? { parent: raw.parent } : {}), ...(shape && shape !== 'none' ? { shape } : {}), ...(raw.side === 'left' ? { side: 'left' } : {}), ...(raw.collapsed === true ? { collapsed: true } : {}),
-		...(layout ? { layout } : {}), ...(line ? { line } : {}), ...(raw.free === true ? { free: true } : {}), ...(raw.colourful === true ? { colourful: true } : {}),
+		...(layout ? { layout } : {}), ...(line ? { line } : {}), ...(typeof raw.weight === 'number' && raw.weight >= 1 && raw.weight <= maxMindWeight ? { weight: raw.weight } : {}), ...(raw.free === true ? { free: true } : {}), ...(raw.colourful === true ? { colourful: true } : {}),
 	};
 }
