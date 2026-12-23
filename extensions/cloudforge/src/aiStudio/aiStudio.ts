@@ -329,7 +329,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			await writeFile(file, JSON.stringify({ ...context, limited: true, graph: { nodes, edges: context.graph.edges, diagnostics: [] } }));
 			if (scope !== this.currentScope || this.dead || !workspace.isTrusted) { await unlink(file); return; }
 			const ttl = 30 * 60 * 1000;
-			const args = [layout.contextMcp, '--root', dir, '--engine', file, '--author', 'Agent Host', '--lease', file, String(Date.now() + ttl)];
+			const args = [layout.contextMcp, '--root', dir, '--engine', file, '--skills', path.join(layout.plugin, 'skills'), '--author', 'Agent Host', '--lease', file, String(Date.now() + ttl)];
 			const { sharing } = answer;
 			if (sharing === 'comments') { args.push('--comments', this.commentsFile(graph.architectureId)); }
 			const server = new McpStdioServerDefinition('cloudforge_architecture', process.execPath, args, { ELECTRON_RUN_AS_NODE: '1' }, id);
