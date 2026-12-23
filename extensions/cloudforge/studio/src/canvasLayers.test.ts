@@ -90,3 +90,8 @@ test('the canvas is the direct child of its right-click menu', () => {
 	// The menu hands its handler to that child. A context provider in between dropped it, and the menu never opened.
 	assert.match(readFileSync(new URL('./DesignCanvas.tsx', import.meta.url), 'utf8'), /<CanvasActionMenu [^\n]*>\n\s*<main /);
 });
+
+test('no picture on the canvas starts a browser drag', () => {
+	// Dragging a locked element dragged its picture instead, and the canvas took the drop as a new icon.
+	for (const [picture] of readFileSync(new URL('./ResourceNode.tsx', import.meta.url), 'utf8').matchAll(/<img [^\n]*?\/>/g)) { assert.match(picture, /draggable=\{false\}/); }
+});
