@@ -80,6 +80,8 @@ registerHooks({
 	}
 });
 const { activateAiStudio } = await import('../src/aiStudio/aiStudio.ts');
+const { fakeStudy } = await import('./fixtures/fakeStudy.ts');
+const study = fakeStudy();
 
 function memento(start: Record<string, unknown> = {}) { const values = new Map(Object.entries(start)); return { get: (key: string, fallback?: unknown) => values.get(key) ?? fallback, update: async (key: string, value: unknown) => { values.set(key, value); }, values }; }
 
@@ -100,34 +102,42 @@ async function open(workspaceState = memento()) {
 	const storage = join(root, 'data' + Math.random());
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
 		setGuidedPreview() { }, getGraph: () => graph as never, selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
-		callService: async (method: string) => {
+		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
 			if (method === 'searchKnowledge') { return found() as never; }
+			if (method === 'study') { return { ok: true, value: study(params as { op: string }) } as never; }
 			return { ok: false, error: { code: 'X' } } as never;
 		}
 	});
 	let post: (message: Message) => void = () => undefined;
 	let last: Message = {};
 	const parts = new Map<string, string>();
+	const quiz = new Map<string, string>();
 	const given: string[] = [];
 	provider.resolveWebviewView({ onDidDispose: () => new Disposable(() => undefined), webview: {
 		cspSource: 'x', onDidReceiveMessage: (fn: typeof post) => { post = fn; return new Disposable(() => undefined); },
 		postMessage: async (message: Message) => {
 			if (message.type === 'prefill') { given.push(String(message.text)); }
+			// As the page does: opening a tab is said back.
+			if (message.type === 'tab') { post({ type: 'tab', text: message.tab }); }
 			if (message.type !== 'render') { return; }
 			last = message;
-			const order = message.order as string[];
-			for (const key of [...parts.keys()]) { if (!order.includes(key)) { parts.delete(key); } }
-			for (const [key, html] of Object.entries(message.changed as Record<string, string>)) { parts.set(key, html); }
+			const take = (into: Map<string, string>, { order, changed }: { order: string[]; changed: Record<string, string> }) => {
+				for (const key of [...into.keys()]) { if (!order.includes(key)) { into.delete(key); } }
+				for (const [key, html] of Object.entries(changed)) { into.set(key, html); }
+			};
+			take(parts, message as never);
+			if (message.study) { take(quiz, message.study as never); }
 		}
 	} });
 	const until = async (what: string, ok: () => boolean) => { for (let i = 0; i < 300; i++) { if (ok()) { return; } await wait(10); } assert.fail(`${what}; thread: ${[...parts.values()].join('\n').slice(0, 600)}`); };
 	const say = (message: Message) => post({ scope: last.scope, modelKey: last.modelKey, session: last.sessionId, ...message });
 	const text = () => [...parts.values()].join('\n');
+	const quizText = () => [...quiz.values()].join('\n');
 	await until('the engine is ready', () => last.canSend === true);
 	return {
-		studio, storage, text, say, until, given, contexts, workspaceState,
+		studio, storage, text, quizText, say, until, given, contexts, workspaceState,
 		get last() { return last; },
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
 		save(revision: string) { graph = { ...graph, sourceRevision: revision }; changed.fire(); },
@@ -206,32 +216,44 @@ test('a long conversation sends only what is new', async () => {
 	s.studio.dispose();
 });
 
-test('a lab brings its quiz, a message during it asks for a hint, and the last chat is offered after a restart', async () => {
+test('a lab opens its quiz in the Quiz tab, the tutor gets the question without its answer, and both are there after a restart', async () => {
 	const s = await open();
 	await commands.get('cloudforge.aiStudio.labAdded')!('arch', { id: 'cloudforge.azure.lab-vault', name: 'Lab: Vault', questions: 1 });
 	await s.until('the quiz is offered', () => s.text().includes('Quiz me on Lab: Vault'));
 	s.say({ type: 'action', action: 'quizLab', id: 'cloudforge.azure.lab-vault' });
-	await s.until('the quiz opens', () => s.text().includes('Question 1 of 1'));
+	await s.until('the quiz opens', () => s.quizText().includes('1 of 1'));
+	assert.doesNotMatch(s.quizText(), /So\./, 'the reason is held back');
 	await s.chat('help me');
-	assert.match(engine.prompts[0].text, /do not tell me the answer/);
-	assert.doesNotMatch(s.text(), /do not tell me the answer/);
+	assert.match(engine.prompts[0].text, /Why\?[^]*Do not tell me which option is right or wrong/);
+	assert.doesNotMatch(engine.prompts[0].text, /So\.|right answer is/i);
+	assert.doesNotMatch(s.text(), /Do not tell me which option/, 'what CloudForge adds is not shown as the person\'s words');
+	await s.chat('and now?');
+	assert.match(engine.prompts[1].text, /is the same as before/);
+	assert.ok(engine.prompts[1].text.length < 400, 'the question is not sent again');
+	s.say({ type: 'action', action: 'studyReveal' });
+	await s.until('the answer shows', () => s.quizText().includes('So.'));
+	await s.chat('explain');
+	assert.match(engine.prompts[2].text, /The right answer is: .*\ba\b[^]*So\./);
+	s.say({ type: 'tab', text: 'chat' });
+	await s.chat('Thanks');
+	assert.equal(engine.prompts[3].text, 'Thanks', 'on the Chat tab a message goes as it is');
 	s.studio.dispose();
 	const again = await open(s.workspaceState);
-	assert.match(again.text(), /Question 1 of 1/, 'the quiz is still open');
-	again.say({ type: 'action', action: 'quizClose' });
 	await again.until('the last chat is offered', () => again.text().includes('Continue: help me'));
+	again.say({ type: 'tab', text: 'study' });
+	await again.until('the quiz is still open', () => again.quizText().includes('1 of 1'));
 	again.studio.dispose();
 });
 
-test('a quiz the Teach agent writes opens once, above the chat', async () => {
+test('a quiz the Teach agent writes opens once, in the Quiz tab', async () => {
 	const s = await open();
 	await s.chat('quiz me');
 	const file = join(s.storage, 'agent', 'comments', 'arch.quiz.json');
 	const question = { question: 'Why a subnet?', options: ['Private range', 'Public range'], answer: 0, why: 'It is private.' };
 	writeFileSync(file + '.tmp', JSON.stringify({ version: 1, title: 'Subnets', author: 'Teach', questions: [question, { ...question, answer: 7 }] }));
 	renameSync(file + '.tmp', file);
-	await s.until('the quiz opens', () => s.text().includes('Question 1 of 1'));
-	assert.match(s.text(), /Written by Teach from your architecture; it can be wrong/);
+	await s.until('the quiz opens', () => s.quizText().includes('1 of 1') && s.quizText().includes('Why a subnet?'));
+	assert.match(s.quizText(), /Written by Teach from your architecture; it can be wrong/);
 	assert.match(s.text(), /Answer to quiz me/);
 	assert.equal(existsSync(file), false);
 	s.studio.dispose();

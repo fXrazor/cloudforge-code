@@ -72,7 +72,7 @@ export type CloudForgeServiceMethod =
 	| 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal'
 	| 'agentArchitectureBrief' | 'agentReadResource' | 'agentReadFile' | 'agentDescribeSchema' | 'agentSearchTypes' | 'agentVerifyChangeSet'
-	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant' | 'setMcpGrantLive' | 'readLiveAgents' | 'searchKnowledge'
+	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant' | 'setMcpGrantLive' | 'readLiveAgents' | 'searchKnowledge' | 'study' | 'importStudyDocument'
 	| 'listTemplates' | 'getTemplateDetails' | 'checkTemplateCompatibility' | 'listTemplateSources' | 'templateStorePath' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage'
 	| 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'

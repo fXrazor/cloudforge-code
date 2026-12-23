@@ -80,13 +80,21 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
-	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'readLiveAgents', 'searchKnowledge',
+	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'readLiveAgents', 'searchKnowledge', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
 	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory'
 ]);
+
+/** What Quiz Studio can ask for in one `study` request. */
+const studyOperations: ReadonlySet<string> = new Set([
+	'certifications', 'importText', 'readImport', 'importKeys', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
+	'startSession', 'sessions', 'session', 'answer', 'flag', 'hint', 'reveal', 'finish', 'progress', 'remember'
+]);
+/** Below the service's own limit of 2 MiB for a request. */
+const maxStudyRequestChars = 1_500_000;
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;
@@ -2402,6 +2410,14 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'sinceSequence']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId) && isCount(value.sinceSequence, Number.MAX_SAFE_INTEGER)
 				? { workspaceId: value.workspaceId, architectureId: value.architectureId, sinceSequence: value.sinceSequence } : undefined;
 		}
+		case 'study': {
+			// Banks and sessions belong to the person, not to a workspace. The service checks the rest of each request.
+			return typeof value.op === 'string' && studyOperations.has(value.op) && JSON.stringify(value).length <= maxStudyRequestChars ? value : undefined;
+		}
+		case 'importStudyDocument': {
+			// `path` is broker-owned: it comes from the Electron-main native picker only.
+			return hasOnlyKeys(value, []) ? {} : undefined;
+		}
 		case 'searchKnowledge': {
 			return hasOnlyKeys(value, ['query', 'mode', 'cacheMegabytes', 'tokens']) && typeof value.query === 'string' && value.query.trim().length > 0 && value.query.length <= 6000
 				&& (value.mode === 'online' || value.mode === 'offline' || value.mode === 'off') && isCount(value.cacheMegabytes, 200) && isCount(value.tokens, 6000)
@@ -2735,6 +2751,8 @@ export interface ICloudForgeRequestContext {
 	pickExportDestination?(): Promise<string | undefined>;
 	/** Opens a native template package `.zip` picker owned by the calling window. `undefined` when cancelled. */
 	pickTemplatePackage?(): Promise<string | undefined>;
+	/** A document with questions, for Quiz Studio. */
+	pickStudyDocument?(): Promise<string | undefined>;
 }
 
 export type CloudForgeResolvedRequest =
@@ -2827,6 +2845,13 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
 				return { kind: 'failure', code: 'SCOPE_DENIED' };
 			}
 			return { kind: 'call', params: { ...params, destinationPath } };
+		}
+		case 'importStudyDocument': {
+			const path = await context.pickStudyDocument?.();
+			if (path === undefined) {
+				return { kind: 'failure', code: 'CANCELLED' };
+			}
+			return isLocalPath(path) ? { kind: 'call', params: { path } } : { kind: 'failure', code: 'SCOPE_DENIED' };
 		}
 		case 'importTemplatePackageFile': {
 			const archivePath = await context.pickTemplatePackage?.();
@@ -3261,7 +3286,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				pickSchemaFile: () => this.pickSchemaFile(window.win ?? undefined),
 				pickMirrorArchive: () => this.pickMirrorArchive(window.win ?? undefined),
 				pickExportDestination: () => this.pickExportDestination(window.win ?? undefined),
-				pickTemplatePackage: () => this.pickTemplatePackage(window.win ?? undefined)
+				pickTemplatePackage: () => this.pickTemplatePackage(window.win ?? undefined),
+				pickStudyDocument: () => this.pickStudyDocument(window.win ?? undefined)
 			});
 			if (request.kind === 'failure') {
 				return safeFailure(new CloudForgeServiceError(request.code)) as T;
@@ -3911,6 +3937,19 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			buttonLabel: localize('cloudForge.importTemplatePackage', "Import Template"),
 			properties: ['openFile'],
 			filters: [{ name: localize('cloudForge.templateZipFilter', "CloudForge Template Package (.zip)"), extensions: ['zip'] }]
+		}, window);
+		if (result.canceled || result.filePaths.length !== 1) {
+			return undefined;
+		}
+		return result.filePaths[0];
+	}
+
+	private async pickStudyDocument(window: electron.BrowserWindow | undefined): Promise<string | undefined> {
+		const result = await this.dialogMainService.showOpenDialog({
+			title: localize('cloudForge.pickStudyDocument', "Choose a Document with Questions"),
+			buttonLabel: localize('cloudForge.readStudyDocument', "Read Questions"),
+			properties: ['openFile'],
+			filters: [{ name: localize('cloudForge.studyDocumentFilter', "Questions (PDF, text, Markdown, CSV, JSON)"), extensions: ['pdf', 'txt', 'md', 'markdown', 'csv', 'json'] }]
 		}, window);
 		if (result.canceled || result.filePaths.length !== 1) {
 			return undefined;

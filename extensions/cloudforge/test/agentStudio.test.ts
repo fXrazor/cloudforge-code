@@ -132,6 +132,16 @@ test('markdown renderer escapes HTML and marks unknown addresses', () => {
 	assert.match(html, /<pre><code>&lt;b&gt;x&lt;\/b&gt;<\/code><\/pre>/);
 });
 
+test('markdown renderer draws tables and colours commands and Terraform, all of it escaped', () => {
+	const table = renderMarkdown('Look:\n| Name | Region |\n|---|:-:|\n| `TDVnet3` | <East> Asia |\n| Only |\nAfter');
+	assert.match(table, /<th>Name<\/th><th>Region<\/th>.*<td><code>TDVnet3<\/code><\/td><td>&lt;East&gt; Asia<\/td><\/tr><tr><td>Only<\/td><td><\/td><\/tr>.*<p>After<\/p>/);
+	const code = renderMarkdown('```hcl\nresource "azurerm_subnet" "a" { # <b>\n  name = "x"\n}\n```\n```bash\naz network nsg show --name "a&b"\n```');
+	assert.match(code, /<span class="hl-k">resource<\/span> <span class="hl-s">&quot;azurerm_subnet&quot;<\/span>/);
+	assert.match(code, /<span class="hl-c"># &lt;b&gt;<\/span>/);
+	assert.match(code, /<span class="hl-k">az<\/span> network nsg show <span class="hl-f">--name<\/span> <span class="hl-s">&quot;a&amp;b&quot;<\/span>/);
+	assert.doesNotMatch(code, /<b>/);
+});
+
 test('panel HTML uses a nonce CSP and escapes items', () => {
 	const html = buildAgentViewHtml('NONCE', 'vscode-resource:');
 	assert.match(html, /script-src 'nonce-NONCE'/);

@@ -219,6 +219,28 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId, path: 'x' }), undefined);
 	});
 
+	test('accepts Quiz Studio requests by name, without a path, and picks the document itself', async () => {
+		const answer = { op: 'answer', sessionId: 's-1', index: 0, answer: { type: 'options', ids: ['D'] } };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('study', answer), answer);
+		assert.strictEqual(validateCloudForgeServiceParams('study', { op: 'readFile', path: 'C:/x' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('study', { sessionId: 's-1' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('study', { op: 'importText', name: 'x', text: 'x'.repeat(1_500_001) }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('importStudyDocument', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('importStudyDocument', { path: 'C:\\x.pdf' }), undefined);
+
+		const cancelled = createBroker([contosoWindow]);
+		assert.strictEqual((await cancelled.call(1, 'importStudyDocument', {})).ok, false);
+		assert.deepStrictEqual(cancelled.dialogs.map(dialog => dialog.properties), [['openFile']]);
+		assert.deepStrictEqual(cancelled.callsByWindow(), { 1: [] });
+		const unc = createBroker([contosoWindow], { picked: ['\\\\server\\share\\bank.pdf'] });
+		assert.strictEqual((await unc.call(1, 'importStudyDocument', {})).ok, false);
+		assert.deepStrictEqual(unc.callsByWindow(), { 1: [] });
+		const local = createBroker([contosoWindow], { picked: ['D:\\Study\\az-104.pdf'], reply: () => ({ importId: 'i-1' }) });
+		assert.deepStrictEqual(await local.call(1, 'importStudyDocument', {}), { ok: true, value: { importId: 'i-1' } });
+		assert.deepStrictEqual(local.callsByWindow(), { 1: [{ method: 'importStudyDocument', params: { path: 'D:\\Study\\az-104.pdf' } }] });
+		await Promise.all([cancelled, unc, local].map(item => item.broker.stop()));
+	});
+
 	test('accepts renameArchitecture with a valid name and rejects anything else', () => {
 		const architectureId = workspaceId + '-architecture-2';
 		assert.deepStrictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: 'Hub network' }), { workspaceId, architectureId, name: 'Hub network' });

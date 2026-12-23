@@ -79,11 +79,12 @@ import { codexModelId, nativeModels, requestNative, type NativeModel } from './n
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
 import { matchesTarget, sameModels, scopeKey, editQueue, type Scope } from './guidedDesign.ts';
 import { escapeHtml } from '../agent/agentModel.ts';
-import { QuizFlow } from './quizFlow.ts';
+import { StudyFlow } from './studyFlow.ts';
+import { renderStudy } from './studyView.ts';
+import { readPages } from '../learning/studyCheck.ts';
 import { EXAM_NAMES } from '../learning/templateLearning.ts';
 import { parseTemplateDetails, parseTemplateList } from '../templates/model.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
-import type { QuizRecord } from '../learning/quiz.ts';
 
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
 const AI_STUDIO_PANEL_TYPE = 'cloudforge.aiStudioPanel';
@@ -93,8 +94,15 @@ const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
 const LABS_KEY = 'cloudforge.learning.labs';
-const QUIZ_KEY = 'cloudforge.learning.quiz';
-const QUIZ_HISTORY_KEY = 'cloudforge.learning.quizHistory';
+const STUDY_OPEN_KEY = 'cloudforge.study.open';
+const STUDY_PROFILE_KEY = 'cloudforge.study.profile';
+/** Why the service could not do something in the Quiz tab, in words. */
+const STUDY_ERRORS: Readonly<Record<string, string>> = {
+	NOT_FOUND: 'That is no longer here, or no question matches this choice.',
+	LIMIT_EXCEEDED: 'That is too large, or there are too many question banks. Split it, or delete a bank you no longer need.',
+	INVALID_STATE: 'That is not possible in this session any more. Answers in an exam are shown when it is finished.',
+	INVALID_PARAMS: 'None of this can be saved yet. Each question needs its text and its options.'
+};
 const GRANT_LABEL = 'cloudforge-ai-studio';
 const AGENTS_GRANT_LABEL = 'Agent Studio';
 /** The service grant lasts 24 hours; the engine is renewed before that, between two messages. */
@@ -239,12 +247,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private quiet = false;
 	private readonly sent = new WeakMap<Webview, Map<string, string>>();
 	private readonly drawn = new WeakMap<StudioItem, string>();
-	private readonly quiz: QuizFlow;
+	private readonly study: StudyFlow;
+	private readonly sentStudy = new WeakMap<Webview, Map<string, string>>();
+	/** What the tutor was last told about the question on screen, so the same text is not sent with every message. */
+	private told?: { readonly sessionID?: string; readonly context: string };
 	private readonly agentStudio: Agents;
-	/** The places that show the Agents tab now. */
+	/** The tab each place shows now, when it is not the chat. */
 	private readonly onAgents = new WeakSet<Webview>();
+	private readonly onStudy = new WeakSet<Webview>();
 	/** The tab an editor shows once its page has loaded. */
-	private firstTab?: 'chat' | 'agents';
+	private firstTab?: 'chat' | 'agents' | 'study';
 	private canvasOpen = false;
 	private canvasSelection = '';
 	private canvasVersion = 0;
@@ -492,7 +504,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private readonly disposables: Disposable[] = [];
 
 	constructor(private readonly context: ExtensionContext, private readonly host: AiStudioHost) {
-		this.quiz = this.createQuiz();
+		this.study = this.createStudy();
 		this.agentStudio = this.createAgents();
 		this.agentId = context.globalState.get<string>(AGENT_STATE_KEY);
 		this.model = context.globalState.get<string>(MODEL_STATE_KEY);
@@ -527,9 +539,25 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.render();
 	}
 
-	private createQuiz(): QuizFlow {
+	private createStudy(): StudyFlow {
 		const { workspaceState, globalState } = this.context;
-		return new QuizFlow({
+		const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+			const result = await this.host.callService<T>(method, params);
+			if (!result.ok) { throw new Error(STUDY_ERRORS[result.error.code] ?? l10n.t('The CloudForge service did not answer. Try again in a moment.')); }
+			return result.value;
+		};
+		return new StudyFlow({
+			call: (op, params) => call('study', { op, ...params }),
+			importFile: async () => {
+				const result = await this.host.callService<{ importId: string }>('importStudyDocument', {});
+				if (!result.ok && result.error.code !== 'CANCELLED') { throw new Error(result.error.code === 'LIMIT_EXCEEDED' ? l10n.t('This document is too large. Split it, or import the part you need.') : l10n.t('This document could not be opened. Use a PDF, text, Markdown, CSV or JSON file.')); }
+				return result.ok ? result.value : undefined;
+			},
+			pages: async query => {
+				const result = await this.host.callService<unknown>('searchKnowledge', { query: query.slice(0, MAX_QUESTION), ...docsSettings() });
+				return result.ok ? readPages(result.value) : [];
+			},
+			confirm: async (message, yes) => await window.showInformationMessage(message, { modal: true }, yes) === yes,
 			labs: () => this.labs(),
 			architecture: () => {
 				const graph = this.host.getGraph();
@@ -549,22 +577,30 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				};
 			},
 			model: () => this.quizModel()?.label,
-			ask: async (prompt, signal) => {
+			ask: (prompt, signal) => {
 				const model = this.quizModel();
-				const yes = l10n.t('Write the quiz');
-				if (!model || await window.showInformationMessage(l10n.t('Send the resource names and connections of {0} to {1} to write a quiz? No Terraform text or values are sent.', this.host.architectureName() ?? '', model.label), { modal: true }, yes) !== yes || signal.aborted) {
-					return undefined;
-				}
+				if (!model) { throw new Error(l10n.t('Connect a model first.')); }
 				return this.guidedRequest(prompt, signal, model.native ?? null);
 			},
-			questions: source => this.templateQuestions(source),
-			history: () => globalState.get<QuizRecord[]>(QUIZ_HISTORY_KEY, []),
-			addHistory: record => { void globalState.update(QUIZ_HISTORY_KEY, [...globalState.get<QuizRecord[]>(QUIZ_HISTORY_KEY, []), record].slice(-50)); },
-			save: session => { void workspaceState.update(QUIZ_KEY, session); },
-			explain: prompt => this.quick('teach', prompt, true),
+			templateQuestions: source => this.templateQuestions(source),
+			tutor: message => this.tutor(message),
+			profile: () => globalState.get(STUDY_PROFILE_KEY),
+			saveProfile: profile => { void globalState.update(STUDY_PROFILE_KEY, profile); },
+			open: () => workspaceState.get(STUDY_OPEN_KEY),
+			keepOpen: value => { void workspaceState.update(STUDY_OPEN_KEY, value); },
 			changed: () => this.render()
-		}, workspaceState.get(QUIZ_KEY));
+		});
 	}
+
+	/** A message from the Quiz tab to the chat beside it. A new conversation starts with the Teach agent. */
+	private async tutor(message: string): Promise<void> {
+		if (this.guide && !this.guide.busy) { this.guide.clear(); this.guide = undefined; }
+		if (!this.transcript.items.length && this.agents.some(agent => agent.id === 'teach')) { this.agentId = 'teach'; }
+		for (const webview of this.webviews()) { if (this.onStudy.has(webview)) { void webview.postMessage({ type: 'tutor' }); } }
+		await this.send(message);
+	}
+
+	private get studying(): boolean { return this.webviews().some(webview => this.onStudy.has(webview)); }
 
 	/** Who writes a quiz: the selected model. A subscription is asked through its own command line, as guided design does. */
 	private quizModel(): { readonly label: string; readonly native?: NativeModel } | undefined {
@@ -591,11 +627,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return { name: EXAM_NAMES[source.exam] ?? source.exam, questions: found.flatMap(item => item?.learning?.quiz ?? []) };
 	}
 
-	/** Opens a quiz: a template's own, or the choices. */
-	async openQuiz(template?: string): Promise<void> {
-		if (this.guide && !this.guide.busy) { this.guide.clear(); this.guide = undefined; }
-		await this.show();
-		await this.quiz.open(template);
+	/** Opens the Quiz tab, or a template's own quiz in it: where the button was pressed, or where AI Studio is open. */
+	async openQuiz(template?: string, from?: Webview): Promise<void> {
+		void (from ?? await this.show())?.postMessage({ type: 'tab', tab: 'study' });
+		await this.study.quizFor(template);
+	}
+
+	/** Quiz Studio beside the canvas, where question, list and tutor fit next to each other. */
+	private openStudyPanel(): void {
+		if (!this.panel) { this.firstTab = 'study'; }
+		this.openPanel();
+		void this.panel?.webview.postMessage({ type: 'tab', tab: 'study' });
 	}
 
 	private async show(): Promise<Webview | undefined> {
@@ -689,7 +731,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const graph = this.host.getGraph();
 		this.comments = graph ? readComments(this.commentsFile(graph.architectureId)) : [];
 		const quiz = graph && takeQuiz(this.commentsFile(graph.architectureId));
-		if (quiz) { this.quiz.fromAgent(quiz); }
+		if (quiz) {
+			for (const webview of this.webviews().slice(-1)) { void webview.postMessage({ type: 'tab', tab: 'study' }); }
+			void this.study.fromAgent(quiz);
+		}
 		if (graph) {
 			this.host.setCanvasComments?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasComments(this.comments, this.commentModel = this.activeModelLabel));
 		}
@@ -1134,7 +1179,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.giveBack(text);
 			return;
 		}
-		const quizContext = this.quiz.context();
+		const studying = this.studying;
+		const context = studying || this.study.examining ? this.study.context() : undefined;
+		const again = !!context && this.told?.context === context && this.told.sessionID === this.transcript.sessionID;
 		const guidance = examGuidance(text);
 		try {
 			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text }] };
@@ -1151,13 +1198,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await live.connection.switchModel(sessionID, model);
 			}
 			this.sessionModel = modelKey(model);
-			const found = await this.officialPages(text);
+			this.told = context ? { sessionID, context } : undefined;
+			const found = await this.officialPages(text, studying && !again ? this.study.lookup : undefined);
 			if (!current() || live !== this.live || !this.transcript.busy) { return; }
 			if (found) {
 				this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'pages', id: `pages-${this.transcript.items.length}`, pages: found.pages }] };
 				this.render();
 			}
-			await live.connection.prompt(sessionID, attach(text, [this.selection(), quizContext, guidance, found?.text]));
+			await live.connection.prompt(sessionID, attach(text, [this.selection(), again ? '[The question on my screen is the same as before, and so is what you may tell me about it.]' : context, guidance, found?.text]));
 		} catch (error) {
 			if (!current() || live !== this.live) { return; }
 			this.paused = true;
@@ -1178,9 +1226,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	 * The official pages for a pasted exam question, or for any question when no architecture is open and the agent has no
 	 * tools. Found before the model starts, which saves it a turn and works with small models that use tools badly.
 	 */
-	private async officialPages(text: string): Promise<FoundPages | undefined> {
-		if (!isExamQuestion(text) && (this.host.getGraph() || !text.includes('?'))) { return undefined; }
-		const search = this.host.callService<unknown>('searchKnowledge', { query: text.slice(0, MAX_QUESTION), ...docsSettings() });
+	private async officialPages(text: string, onScreen?: string): Promise<FoundPages | undefined> {
+		if (!onScreen && !isExamQuestion(text) && (this.host.getGraph() || !text.includes('?'))) { return undefined; }
+		const search = this.host.callService<unknown>('searchKnowledge', { query: (onScreen ?? text).slice(0, MAX_QUESTION), ...docsSettings() });
 		// Late or failed pages never hold up the answer.
 		const result = await Promise.race([search, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), DOCS_WAIT_MS))]).catch(() => undefined);
 		return result?.ok ? parseFoundPages(result.value) : undefined;
@@ -1236,11 +1284,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (agents.type === 'agentsReady') { return this.agentStudio.focus().catch(() => undefined); }
 		if (agents.type === 'tab' && from) {
 			if (agents.text === 'agents') { this.onAgents.add(from); } else { this.onAgents.delete(from); }
-			return;
+			if (agents.text !== 'study') { this.onStudy.delete(from); return; }
+			this.onStudy.add(from);
+			this.render();
+			return this.study.open();
 		}
 		if (agents.type === 'agentsOpen') { return typeof agents.text === 'string' ? this.openLink(agents.text) : undefined; }
 		if (agents.type === 'action' && typeof agents.action === 'string' && agents.action.startsWith('agents')) { return this.agentsAction(agents.action); }
-		const m = message as { scope?: unknown; modelKey?: unknown; session?: unknown; type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown; fields?: unknown };
+		if (agents.type === 'action' && typeof agents.action === 'string' && /^(study|quiz)/.test(agents.action)) { return this.studyAction(agents.action, message as Record<string, unknown>, from); }
+		const m = message as { scope?: unknown; modelKey?: unknown; session?: unknown; type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown };
 		const live = this.live;
 		const sessionID = this.transcript.sessionID;
 		if (m.type !== 'ready' && !matchesTarget(m, {scope: this.guide ? this.currentScope : this.chat, modelKey:this.activeModelKey, session:sessionID})) {
@@ -1249,7 +1301,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		switch (m.type) {
 			case 'ready':
-				for (const webview of this.webviews()) { this.sent.delete(webview); }
+				for (const webview of this.webviews()) { this.sent.delete(webview); this.sentStudy.delete(webview); }
 				this.render();
 				if (this.firstTab && from && from === this.panel?.webview) {
 					void from.postMessage({ type: 'tab', tab: this.firstTab });
@@ -1299,7 +1351,23 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			}
 			case 'action':
-				return this.onAction(String(m.action), typeof m.id === 'string' ? m.id : undefined, m.answer, m.fields);
+				return this.onAction(String(m.action), typeof m.id === 'string' ? m.id : undefined, m.answer);
+		}
+	}
+
+	/** The Quiz tab, and the buttons elsewhere that lead to it. */
+	private async studyAction(action: string, message: Record<string, unknown>, from?: Webview): Promise<void> {
+		const id = typeof message.id === 'string' ? message.id : undefined;
+		switch (action) {
+			case 'quizLab': return this.openQuiz(id, from);
+			case 'quizNew': return this.openQuiz(undefined, from);
+			case 'studyWide': return this.openStudyPanel();
+			case 'studyPasted': {
+				const pasted = this.transcript.items.findLast(item => item.kind === 'user' && isExamQuestion(item.text));
+				void from?.postMessage({ type: 'tab', tab: 'study' });
+				return pasted?.kind === 'user' ? this.study.fromText(pasted.text) : undefined;
+			}
+			default: return this.study.action(action, id, typeof message.fields === 'object' && message.fields !== null ? message.fields as Record<string, unknown> : {}, message.answer);
 		}
 	}
 
@@ -1362,10 +1430,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
-	private async onAction(action: string, id: string | undefined, answer: unknown, fields?: unknown): Promise<void> {
-		if (action === 'quizLab') { await this.openQuiz(id); return; }
-		if (action === 'quizNew') { await this.openQuiz(); return; }
-		if (action.startsWith('quiz')) { await this.quiz.action(action, id, typeof fields === 'object' && fields !== null ? fields as Record<string, unknown> : undefined); return; }
+	private async onAction(action: string, id: string | undefined, answer: unknown): Promise<void> {
 		if (action === 'resumeBrief' && !this.transcript.busy && !this.guide?.busy) {
 			const saved = await this.context.secrets.get(BRIEF_KEY);
 			this.startGuide(saved);
@@ -1602,17 +1667,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	/** Starts a fresh chat with an agent and a prompt, as the quick actions and commands do. */
-	async quick(agent: string, prompt: string, keepQuiz = false): Promise<void> {
+	async quick(agent: string, prompt: string): Promise<void> {
 		await this.show();
-		await this.newChat(keepQuiz);
+		await this.newChat();
 		if (this.agents.some(a => a.id === agent)) {
 			this.agentId = agent;
 		}
 		await this.send(prompt);
 	}
 
-	async newChat(keepQuiz = false): Promise<void> {
-		if (!keepQuiz) { this.quiz.close(); }
+	async newChat(): Promise<void> {
 		this.chatGeneration++;
 		this.guide?.clear();
 		this.guide = undefined;
@@ -1705,17 +1769,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (guided) {
 			add('guide', guided);
 		} else {
-			const quiz = this.quiz.html();
 			add('comments', comments);
-			if (quiz && this.quiz.aboveChat) { add('quiz', quiz); }
+			if (this.studying) { add('onscreen', '<p class="onscreen muted small">Your tutor. It sees the question on the left, and the answer only once you do.</p>'); }
 			for (const item of items) { add(item.kind + ':' + item.id, this.drawItem(item)); }
 			// A stopped engine is said below the conversation, not instead of it.
-			if (state) { add('state', quiz && !items.length && this.engine.state !== 'recovering' ? '' : state); }
-			else if (!items.length && !quiz) { add('empty', renderStudioEmpty(!!architecture, accountsHtml, this.labs(), this.lastSession?.title)); }
+			if (state) { add('state', state); }
+			else if (!items.length) { add('empty', renderStudioEmpty(!!architecture, accountsHtml, this.labs(), this.lastSession?.title)); }
 			// Building and quizzes need the tools of an open architecture.
 			if (!state && !this.transcript.busy) { add('exam', renderExamSteps(examSteps(items).filter(step => graph || step.id === 'answer'))); }
 			if (this.quiet && this.transcript.busy) { add('quiet', '<div class="notice" role="status">No reply yet. Local models can take a while. <button class="small-btn" data-action="stop">Stop</button></div>'); }
-			if (quiz && !this.quiz.aboveChat) { add('quiz', quiz); }
 			add('queue', queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : '');
 		}
 		const agentsView = this.agentStudio.view;
@@ -1728,7 +1790,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			sessionId: this.transcript.sessionID,
 			scope: this.guide ? this.currentScope : this.chat,
 			chat: this.chat,
-			quizzing: !guided && this.quiz.active,
 			canSend: this.guide?.acceptsText ?? (this.engine.state === 'ready' && this.models.length > 0 && this.queue.length < 20),
 			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [], sharing: this.lease?.sharing }),
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
@@ -1747,10 +1808,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				chatting: !!this.guide?.chatting, history: this.guide?.history ?? []
 			});
 		}
+		let studyPage: ReturnType<typeof renderStudy> | undefined;
 		for (const webview of webviews) {
 			const { order, changed, next } = threadDelta(this.sent.get(webview) ?? new Map(), parts);
 			this.sent.set(webview, next);
-			void webview.postMessage({ ...message, order, changed });
+			let study: Record<string, unknown> | undefined;
+			if (this.onStudy.has(webview)) {
+				const page = studyPage ??= renderStudy(this.study.state);
+				const delta = threadDelta(this.sentStudy.get(webview) ?? new Map(), page.parts);
+				this.sentStudy.set(webview, delta.next);
+				study = { order: delta.order, changed: delta.changed, tutor: page.tutor, examining: page.examining, seconds: page.seconds };
+			}
+			void webview.postMessage({ ...message, order, changed, study });
 		}
 	}
 

@@ -8,6 +8,8 @@
 // small safe Markdown renderer used by the agent panel. Zero `vscode` imports so every function
 // is unit-tested directly with `node --test`.
 
+import { colourCode } from './codeColours.ts';
+
 export type AgentMode = 'ask' | 'build';
 
 export interface AgentToolDef {
@@ -434,12 +436,15 @@ function inline(text: string, unknown: ReadonlySet<string>): string {
 	return out;
 }
 
-/** Renders a small, safe Markdown subset: headings, lists, code blocks, inline code, bold. */
+const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
+
+/** Renders a small, safe Markdown subset: headings, lists, tables, code blocks, inline code, bold. */
 export function renderMarkdown(markdown: string, unknown: ReadonlySet<string> = new Set()): string {
 	const lines = markdown.replace(/\r\n/g, '\n').split('\n');
 	const html: string[] = [];
 	let inCode = false;
 	let code: string[] = [];
+	let language = '';
 	let list: 'ul' | 'ol' | undefined;
 	let paragraph: string[] = [];
 	const flushParagraph = () => {
@@ -454,21 +459,36 @@ export function renderMarkdown(markdown: string, unknown: ReadonlySet<string> = 
 			list = undefined;
 		}
 	};
-	for (const line of lines) {
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
 		if (line.trim().startsWith('```')) {
 			if (inCode) {
-				html.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+				html.push(`<pre><code>${colourCode(code.join('\n'), language)}</code></pre>`);
 				code = [];
 				inCode = false;
 			} else {
 				flushParagraph();
 				closeList();
 				inCode = true;
+				language = /^\s*```\s*([\w-]*)/.exec(line)?.[1] ?? '';
 			}
 			continue;
 		}
 		if (inCode) {
 			code.push(line);
+			continue;
+		}
+		if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] ?? '')) {
+			flushParagraph();
+			closeList();
+			const head = cells(line);
+			const rows: string[] = [];
+			for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) {
+				const row = cells(lines[i]);
+				rows.push(`<tr>${head.map((_, at) => `<td>${inline(row[at] ?? '', unknown)}</td>`).join('')}</tr>`);
+			}
+			i--;
+			html.push(`<div class="table"><table><thead><tr>${head.map(cell => `<th>${inline(cell, unknown)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`);
 			continue;
 		}
 		const heading = /^(#{1,4})\s+(.*)$/.exec(line);
@@ -497,7 +517,7 @@ export function renderMarkdown(markdown: string, unknown: ReadonlySet<string> = 
 		}
 	}
 	if (inCode) {
-		html.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+		html.push(`<pre><code>${colourCode(code.join('\n'), language)}</code></pre>`);
 	}
 	flushParagraph();
 	closeList();

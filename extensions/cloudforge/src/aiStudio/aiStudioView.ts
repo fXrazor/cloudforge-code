@@ -7,8 +7,9 @@
 // Every piece of text is escaped here; the webview only inserts this HTML.
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
-import { QUIZ_CSS } from '../learning/quizView.ts';
+import { CODE_CSS } from '../agent/codeColours.ts';
 import { AGENTS_CSS } from './agentsView.ts';
+import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { toolLabel, toolSubject, type StudioAccount, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
@@ -79,7 +80,7 @@ export function renderStudioItem(item: StudioItem): string {
 
 /** What to do next with a pasted exam question. */
 export function renderExamSteps(steps: readonly { readonly id: string; readonly label: string }[]): string {
-	return steps.length ? `<div class="chips" role="group" aria-label="Next with this question">${steps.map(step => `<button class="chip" data-action="examStep" data-id="${escapeHtml(step.id)}">${escapeHtml(step.label)}</button>`).join('')}</div>` : '';
+	return steps.length ? `<div class="chips" role="group" aria-label="Next with this question">${steps.map(step => `<button class="chip" data-action="examStep" data-id="${escapeHtml(step.id)}">${escapeHtml(step.label)}</button>`).join('')}<button class="chip" data-action="studyPasted">Study it in the Quiz tab</button></div>` : '';
 }
 
 export function renderStudioHeader(header: StudioHeader): string {
@@ -274,17 +275,21 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
-${QUIZ_CSS}${AGENTS_CSS}</style>
+${AGENTS_CSS}${CODE_CSS}${STUDY_CSS}</style>
 </head>
 <body>
 <div class="tabs" role="tablist" aria-label="AI Studio">
 	<button role="tab" id="tab-chat" data-tab="chat" aria-controls="chat">Chat</button>
+	<button role="tab" id="tab-study" data-tab="study" aria-controls="study">Quiz</button>
 	<button role="tab" id="tab-agents" data-tab="agents" aria-controls="agents">Agents</button>
+	<span class="grow"></span><button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
 </div>
+<div class="panes">
 <section id="agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
 	<div id="agentsHead"></div>
 	<div id="agentsWide" hidden><p>Agents need more room than this side bar.</p><button class="primary" data-action="agentsWide">Open beside the canvas</button></div>
 </section>
+${STUDY_HTML}
 <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
 <div class="top">
 	<div class="row">
@@ -294,7 +299,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 		<button id="tab" class="icon-btn" data-action="openInEditor" title="Open AI Studio in an editor tab" aria-label="Open AI Studio in an editor tab">⧉</button>
 		<button class="icon-btn" data-action="detach" title="AI Studio and the canvas together in a new window" aria-label="Open AI Studio and the canvas in a new window">⇱</button>
 	</div>
-	<div id="header"></div><div class="row"><button id="guide" data-action="guide">Design with AI</button><button id="quiz" data-action="quizNew" title="Test yourself on this architecture, a lab or an exam">Quiz</button><button id="history" data-action="history">History</button><button id="branch" data-action="branch">Fork</button><button id="rewind" data-action="rewind">Rewind</button><button id="stop" data-action="stop" hidden>Stop</button></div>
+	<div id="header"></div><div class="row"><button id="guide" data-action="guide">Design with AI</button><button id="quiz" data-action="quizNew" title="Study, practise or take an exam">Quiz</button><button id="history" data-action="history">History</button><button id="branch" data-action="branch">Fork</button><button id="rewind" data-action="rewind">Rewind</button><button id="stop" data-action="stop" hidden>Stop</button></div>
 </div>
 <main id="thread" aria-live="polite"></main>
 <div class="composer">
@@ -308,6 +313,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 	</div>
 </div>
 </div>
+</div>
 <script nonce="${nonce}">
 (function () {
 	const vscode = acquireVsCodeApi();
@@ -318,24 +324,31 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
 	let busy = false, guiding = false, chat, targetState = {}, canSend = false;
-	const parts = new Map();
-	/** Replaces only the parts that changed, so selected text, open details and scrolling survive a stream. */
-	function draw(order, changed) {
-		for (const [key, node] of parts) { if (!order.includes(key)) { node.remove(); parts.delete(key); } }
-		order.forEach((key, i) => {
-			let node = parts.get(key);
-			if (!node) { node = document.createElement('div'); node.className = 'part'; parts.set(key, node); }
-			if (changed[key] !== undefined) {
-				const held = node.contains(document.activeElement);
-				node.innerHTML = changed[key];
-				if (key === 'quiz') {
-					if (held) { (node.querySelector('button.primary, button.option:not(:disabled), button') || node).focus({ preventScroll: true }); }
-					node.scrollIntoView({ block: 'nearest' });
+	/** Replaces only the parts that changed, so selected text, open details, what was typed and scrolling survive. */
+	function pane(place) {
+		const parts = new Map();
+		return (order, changed) => {
+			const root = place();
+			for (const [key, node] of parts) { if (!order.includes(key)) { node.remove(); parts.delete(key); } }
+			order.forEach((key, i) => {
+				let node = parts.get(key);
+				if (!node) { node = document.createElement('div'); node.className = 'part'; node.dataset.part = key; parts.set(key, node); }
+				if (changed[key] !== undefined) {
+					const held = node.contains(document.activeElement) ? document.activeElement : undefined;
+					const same = held && (held.id ? '#' + CSS.escape(held.id) : held.dataset.action ? '[data-action="' + held.dataset.action + '"]' + (held.dataset.id ? '[data-id="' + CSS.escape(held.dataset.id) + '"]' : '') : '');
+					const typed = held && /^(text|search|textarea)$/.test(held.type) ? [held.value, held.selectionStart, held.selectionEnd] : undefined;
+					node.innerHTML = changed[key];
+					const next = same && node.querySelector(same + ':not(:disabled)');
+					if (next) {
+						if (typed && next.type === held.type) { next.value = typed[0]; next.setSelectionRange(typed[1], typed[2]); }
+						next.focus({ preventScroll: true });
+					}
 				}
-			}
-			if (thread.children[i] !== node) { thread.insertBefore(node, thread.children[i] || null); }
-		});
+				if (root.children[i] !== node) { root.insertBefore(node, root.children[i] || null); }
+			});
+		};
 	}
+	const draw = pane(() => thread);
 	let commentsOpen;
 	let stick = true;
 	const saved = vscode.getState();
@@ -344,7 +357,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 
 	// Tabs. Each place that shows AI Studio has its own, so the chat can stay in the side bar while the agents have an editor.
 	const tabs = [...document.querySelectorAll('[role=tab]')];
-	let tab = saved && saved.tab === 'agents' ? 'agents' : 'chat';
+	let tab = saved && (saved.tab === 'agents' || saved.tab === 'study') ? saved.tab : 'chat';
 	function showTab(next, focus) {
 		tab = next;
 		for (const item of tabs) {
@@ -354,6 +367,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 			document.getElementById(item.dataset.tab).hidden = !on;
 			if (on && focus) { item.focus(); }
 		}
+		placeStudy(tab === 'study');
 		remember({ tab });
 		vscode.postMessage({ type: 'tab', text: tab });
 		frameAgents();
@@ -366,6 +380,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 		});
 	}
 
+${STUDY_SCRIPT}
 	// Agent Studio's own page, from this computer. One frame per server; a new server needs a new address.
 	const agentsPane = document.getElementById('agents');
 	const NARROW = 560;
@@ -423,8 +438,9 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
 		if (action === 'send') { submit(); return; }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
-		const form = action === 'quizStart' ? target.closest('.quiz') : null;
-		const fields = form ? Object.fromEntries([...form.querySelectorAll('[data-field]')].map(f => [f.getAttribute('data-field'), f.value])) : undefined;
+		if (action === 'studySubmit') { clearTimeout(typing); act(action, undefined, picked()); return; }
+		if (action === 'studyAsk') { openTutor(); }
+		const fields = action.startsWith('study') ? fieldsOf(target.closest('[data-form]')) : undefined;
 		vscode.postMessage({ ...targetState, type: 'action', action, fields, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
 	});
 	window.addEventListener('message', event => {
@@ -439,6 +455,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 		}
 		if (m.type === 'tab') { showTab(m.tab); return; }
 		if (m.type === 'agentsFrame') { openFrame(m); return; }
+		if (m.type === 'tutor') { openTutor(); return; }
 		if (m.type === 'focus') { showTab('chat'); input.focus(); return; }
 		if (m.type === 'prefill') { if (!input.value.trim()) { input.value = m.text || ''; remember({ draft: input.value, chat }); } input.focus(); return; }
 		if (m.type !== 'render') { return; }
@@ -452,6 +469,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 		}
 		studio = m.agentStudio;
 		frameAgents();
+		if (m.study) { drawStudy(m.study); }
 		busy = !!m.busy;
 		guiding = m.guiding;
 		// A draft belongs to one architecture. Saving that architecture must not clear it.
@@ -490,7 +508,7 @@ ${QUIZ_CSS}${AGENTS_CSS}</style>
 		}
 		fill(agent, m.agents, m.agentId, 'No agents');
 		fill(model, guiding && !m.modelKey ? [{ value: '', label: 'Choose a provider' }, ...m.models] : m.models, m.modelKey, 'No model connected');
-		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow && !m.quizzing) { thread.scrollTop = thread.scrollHeight; }
+		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow) { thread.scrollTop = thread.scrollHeight; }
 	});
 	showTab(tab);
 	vscode.postMessage({ ...targetState, type: 'ready' });
