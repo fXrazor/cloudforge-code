@@ -74,7 +74,6 @@ const KNOWN_TYPE_TO_KIND: Readonly<Record<string, ResourceKind>> = {
 	azurerm_storage_account: 'storage',
 	azurerm_log_analytics_workspace: 'monitor',
 	azurerm_linux_virtual_machine: 'compute',
-	azurerm_windows_virtual_machine: 'compute',
 	azurerm_mssql_database: 'database',
 	aws_resourcegroups_group: 'group',
 	aws_vpc: 'network',

@@ -20,7 +20,12 @@ import {
 	redactSensitiveText,
 	sanitizeCustomModels,
 	sanitizeProvidersConfig,
-	validateProviderEndpointUrl
+	validateProviderEndpointUrl,
+	modelFailure,
+	providerMessage,
+	retryAfterMs,
+	streamError,
+	toolInput
 } from '../src/ai/model.ts';
 
 test('validates AI provider endpoints: allows loopback HTTP and remote HTTPS, blocks remote HTTP and embedded credentials', () => {
@@ -165,4 +170,28 @@ test('only a sole custom model without a configured provider owns its stored key
 	assert.equal(ownsCustomModelKey(models, [], 'missing', 'a'), false);
 	assert.equal(ownsCustomModelKey([{ ...models[0], providerId: 'openai' }], [], 'openai', 'a'), false);
 	assert.equal(ownsCustomModelKey(models.slice(0, 1), sanitizeProvidersConfig([{ id: 'custom-a', name: 'Custom', baseUrl: 'https://example.org' }]), 'custom-a', 'a'), false);
+});
+
+test('a provider failure says what the provider said, without the key', () => {
+	const text = modelFailure('OpenAI', 401, JSON.stringify({ error: { message: 'Incorrect API key provided: sk-abc123456789xyz.' } }));
+	assert.match(text, /did not accept the key.*Incorrect API key provided: \[key\].*\(HTTP 401\)$/);
+	assert.match(modelFailure('Ollama', 404, '<html>nope</html>'), /does not have this model\. Choose another one\. \(HTTP 404\)$/);
+	assert.equal(providerMessage('{"error":"model is loading"}'), 'model is loading');
+	assert.equal(providerMessage('{"ok":true}'), undefined);
+});
+
+test('a busy provider is asked again, a refusal or a long wait is not', () => {
+	assert.equal(retryAfterMs(429, '2', 0), 2000);
+	assert.equal(retryAfterMs(503, null, 1), 3000);
+	assert.equal(retryAfterMs(429, '3600', 0), undefined);
+	assert.equal(retryAfterMs(429, '1', 2), undefined);
+	assert.equal(retryAfterMs(401, null, 0), undefined);
+});
+
+test('errors inside a stream and cut-off tool calls are not taken for answers', () => {
+	assert.equal(streamError('data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'), 'Overloaded');
+	assert.equal(streamError('data: {"choices":[{"delta":{"content":"the \\"error\\" word"}}]}'), undefined);
+	assert.equal(streamError('data: [DONE]'), undefined);
+	assert.deepEqual(toolInput('a', ''), {});
+	assert.throws(() => toolInput('cloudforge_node', '{"ref":"azurerm'), /cut off while it was calling cloudforge_node/);
 });

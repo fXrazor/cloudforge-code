@@ -1104,6 +1104,12 @@
 				"icon": "$(target)"
 			},
 			{
+				"command": "cloudforge.aiStudio.quiz",
+				"title": "%command.aiStudio.quiz%",
+				"category": "%displayName%",
+				"icon": "$(target)"
+			},
+			{
 				"command": "cloudforge.aiStudio.whatIf",
 				"title": "%command.aiStudio.whatIf%",
 				"category": "%displayName%",

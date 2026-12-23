@@ -208,6 +208,7 @@
 	"command.aiStudio.improve": "AI Studio: Improve This Architecture",
 	"command.aiStudio.teach": "AI Studio: Teach Me This Architecture",
 	"command.aiStudio.challenge": "AI Studio: Give Me a Challenge",
+	"command.aiStudio.quiz": "AI Studio: Quiz Me…",
 	"command.aiStudio.whatIf": "AI Studio: What If I Remove…",
 	"command.aiStudio.openInEditor": "AI Studio: Open in Editor Tab",
 	"command.aiStudio.detachWithCanvas": "AI Studio: Open with Canvas in New Window",

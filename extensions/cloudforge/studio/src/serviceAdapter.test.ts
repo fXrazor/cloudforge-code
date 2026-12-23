@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { resourceIdentity } from './resourceIdentity.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHistory, historyReducer } from './model.ts';
@@ -1432,4 +1433,12 @@ test('a sole project region is suggested and changing a provider region in Terra
 	const resources = applyTerraformDraft(architecture, code.replace('"swedencentral"', '"australiaeast"'), group.id);
 	assert.ok(terraformCode({ ...architecture, resources }, group.id).includes('"australiaeast"'));
 	assert.equal(defaultRegionFor({ ...architecture, resources: [group, { ...group, id: 'other', region: 'Canada Central' }] }, 'azure'), '');
+});
+
+test('a Windows VM keeps its own Terraform type, so layouts, issues and links find it', () => {
+	const { architecture } = projectGraphSnapshotToArchitecture({
+		workspaceId: 'ws', architectureId: 'a', architectureName: 'A', sourceRevision: '1'.repeat(64), status: 'complete', edges: [], diagnostics: [],
+		nodes: [{ id: 'vm', kind: 'resource', resourceType: 'azurerm_windows_virtual_machine', name: 'web', label: 'web', hasSource: true }],
+	});
+	assert.equal(resourceIdentity(architecture.resources[0]), 'azurerm_windows_virtual_machine.web');
 });

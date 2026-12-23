@@ -258,3 +258,15 @@ test('template positions stay exact (0px shift) across restart (renumbered ids) 
 		assert.deepEqual(after.positions.visual, before.positions.visual, `${addr} visual position stays exact on refresh`);
 	}
 });
+
+test('a resource page travels with the template, and one the user wrote is kept', () => {
+	const source = sampleArchitecture();
+	const written = { ...source, resources: source.resources.map(resource => resourceIdentity(resource) === VM ? { ...resource, doc: { kind: 'note' as const, body: 'Runs the app.' } } : resource) };
+	const layout = parseTemplateLayout(JSON.parse(JSON.stringify(buildTemplateLayout(written))))!;
+	assert.deepEqual(layout.resources[VM].doc, { kind: 'note', body: 'Runs the app.' });
+	assert.equal(byAddress(applyTemplateLayout(freshlyLoaded(source), layout, { placement: 'asIs' }).architecture, VM).doc?.body, 'Runs the app.');
+	const own = freshlyLoaded(source);
+	own.resources = own.resources.map(resource => resourceIdentity(resource) === VM ? { ...resource, doc: { kind: 'runbook', body: 'Mine.' } } : resource);
+	assert.equal(byAddress(applyTemplateLayout(own, layout, { placement: 'asIs' }).architecture, VM).doc?.body, 'Mine.');
+	assert.equal(parseTemplateLayout({ schemaVersion: '1.0.0', resources: { [VM]: { doc: { kind: 'evil', body: 'x' } } } })!.resources[VM].doc, undefined);
+});

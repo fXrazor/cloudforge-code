@@ -45,9 +45,13 @@ import {
 	parseOllamaTagsResponse,
 	parseOpenAiModelsResponse,
 	parseOpenAiSseLine,
+	modelFailure,
 	redactNormalizedMessages,
+	retryAfterMs,
 	sanitizeCustomModels,
 	sanitizeProvidersConfig,
+	streamError,
+	toolInput,
 	validateProviderEndpointUrl,
 	type AiApiFormat,
 	type AiAuthKind,
@@ -137,6 +141,45 @@ function normalizeTools(options: ProvideLanguageModelChatResponseOptions): Norma
 		description: t.description,
 		inputSchema: (t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} }) as Record<string, unknown>
 	}));
+}
+
+/** Opens a streamed answer. A busy provider is asked again, before anything has been shown. */
+async function openStream(name: string, url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal): Promise<Response> {
+	for (let attempt = 0; ; attempt++) {
+		let response: Response;
+		try {
+			response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+		} catch (error) {
+			if (signal.aborted) { throw error; }
+			throw new Error(l10n.t('CloudForge could not reach {0} at {1}. Check that it is running and that this computer is online.', name, new URL(url).origin));
+		}
+		if (response.ok && response.body) { return response; }
+		const wait = retryAfterMs(response.status, response.headers.get('retry-after'), attempt);
+		if (wait === undefined) { throw new Error(modelFailure(name, response.status, (await response.text().catch(() => '')).slice(0, 20_000))); }
+		await response.body?.cancel().catch(() => undefined);
+		await new Promise<void>((resolve, reject) => {
+			const stop = () => { clearTimeout(timer); reject(signal.reason); };
+			const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, wait);
+			signal.addEventListener('abort', stop, { once: true });
+		});
+	}
+}
+
+/** The lines of a streamed answer, up to the last one. An error sent inside the stream is thrown. */
+async function* streamLines(name: string, response: Response): AsyncGenerator<string> {
+	const decoder = new TextDecoder();
+	let buffer = '';
+	for await (const chunk of response.body!) {
+		buffer += decoder.decode(chunk, { stream: true });
+		const lines = buffer.split(/\r?\n/);
+		buffer = lines.pop() ?? '';
+		for (const line of lines) {
+			const problem = streamError(line);
+			if (problem) { throw new Error(l10n.t('{0} stopped answering: {1}', name, problem)); }
+			yield line;
+		}
+	}
+	if (buffer) { yield buffer; }
 }
 
 export class CloudForgeAiManager implements LanguageModelChatProvider, Disposable {
@@ -591,50 +634,29 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			headers.Authorization = `Bearer ${bearer}`;
 		}
 		const body = buildOpenAiChatPayload(target.modelId, messages, tools, target.maxOutputTokens);
-		const response = await fetch(`${target.baseUrl}/chat/completions`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify(body),
-			signal
-		});
-		if (!response.ok || !response.body) {
-			throw new Error(`Model endpoint returned HTTP ${response.status}.`);
-		}
-
-		const reader = response.body.getReader();
-		const decoder = new TextDecoder();
-		let buffer = '';
+		const response = await openStream(target.displayName, `${target.baseUrl}/chat/completions`, headers, body, signal);
 		const pendingToolCalls = new Map<number, { id: string; name: string; args: string }>();
 
-		while (true) {
-			const { value, done } = await reader.read();
-			if (done) {
-				break;
+		for await (const line of streamLines(target.displayName, response)) {
+			const parsed = parseOpenAiSseLine(line);
+			if (!parsed) {
+				continue;
 			}
-			buffer += decoder.decode(value, { stream: true });
-			const lines = buffer.split(/\r?\n/);
-			buffer = lines.pop() ?? '';
-			for (const line of lines) {
-				const parsed = parseOpenAiSseLine(line);
-				if (!parsed) {
-					continue;
+			if (parsed.text) {
+				progress.report(new LanguageModelTextPart(parsed.text));
+			}
+			for (const tc of parsed.toolCallDeltas ?? []) {
+				const acc = pendingToolCalls.get(tc.index) ?? { id: tc.id ?? `call-${tc.index}`, name: tc.name ?? '', args: '' };
+				if (tc.id) {
+					acc.id = tc.id;
 				}
-				if (parsed.text) {
-					progress.report(new LanguageModelTextPart(parsed.text));
+				if (tc.name) {
+					acc.name = tc.name;
 				}
-				for (const tc of parsed.toolCallDeltas ?? []) {
-					const acc = pendingToolCalls.get(tc.index) ?? { id: tc.id ?? `call-${tc.index}`, name: tc.name ?? '', args: '' };
-					if (tc.id) {
-						acc.id = tc.id;
-					}
-					if (tc.name) {
-						acc.name = tc.name;
-					}
-					if (tc.argumentsChunk) {
-						acc.args += tc.argumentsChunk;
-					}
-					pendingToolCalls.set(tc.index, acc);
+				if (tc.argumentsChunk) {
+					acc.args += tc.argumentsChunk;
 				}
+				pendingToolCalls.set(tc.index, acc);
 			}
 		}
 
@@ -642,16 +664,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			if (!tc.name) {
 				continue;
 			}
-			let input: object = {};
-			try {
-				const parsed: unknown = JSON.parse(tc.args || '{}');
-				if (parsed && typeof parsed === 'object') {
-					input = parsed;
-				}
-			} catch {
-				input = {};
-			}
-			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, input));
+			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, toolInput(tc.name, tc.args)));
 		}
 	}
 
@@ -664,64 +677,34 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		signal: AbortSignal
 	): Promise<void> {
 		const body = buildAnthropicChatPayload(target.modelId, messages, tools, target.maxOutputTokens);
-		const response = await fetch(`${target.baseUrl}/messages`, {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				'x-api-key': apiKey,
-				'anthropic-version': '2023-06-01'
-			},
-			body: JSON.stringify(body),
-			signal
-		});
-		if (!response.ok || !response.body) {
-			throw new Error(`Anthropic endpoint returned HTTP ${response.status}.`);
-		}
-
-		const reader = response.body.getReader();
-		const decoder = new TextDecoder();
-		let buffer = '';
+		const response = await openStream(target.displayName, `${target.baseUrl}/messages`, {
+			'Content-Type': 'application/json',
+			'x-api-key': apiKey,
+			'anthropic-version': '2023-06-01'
+		}, body, signal);
 		const pendingTools = new Map<number, { id: string; name: string; args: string }>();
 
-		while (true) {
-			const { value, done } = await reader.read();
-			if (done) {
-				break;
+		for await (const line of streamLines(target.displayName, response)) {
+			const evt = parseAnthropicSseLine(line);
+			if (!evt) {
+				continue;
 			}
-			buffer += decoder.decode(value, { stream: true });
-			const lines = buffer.split(/\r?\n/);
-			buffer = lines.pop() ?? '';
-			for (const line of lines) {
-				const evt = parseAnthropicSseLine(line);
-				if (!evt) {
-					continue;
-				}
-				if (evt.text) {
-					progress.report(new LanguageModelTextPart(evt.text));
-				}
-				if (evt.toolStart) {
-					pendingTools.set(evt.toolStart.index, { id: evt.toolStart.id, name: evt.toolStart.name, args: '' });
-				}
-				if (evt.toolInputDelta) {
-					const acc = pendingTools.get(evt.toolInputDelta.index);
-					if (acc) {
-						acc.args += evt.toolInputDelta.partialJson;
-					}
+			if (evt.text) {
+				progress.report(new LanguageModelTextPart(evt.text));
+			}
+			if (evt.toolStart) {
+				pendingTools.set(evt.toolStart.index, { id: evt.toolStart.id, name: evt.toolStart.name, args: '' });
+			}
+			if (evt.toolInputDelta) {
+				const acc = pendingTools.get(evt.toolInputDelta.index);
+				if (acc) {
+					acc.args += evt.toolInputDelta.partialJson;
 				}
 			}
 		}
 
 		for (const tc of pendingTools.values()) {
-			let input: object = {};
-			try {
-				const parsed: unknown = JSON.parse(tc.args || '{}');
-				if (parsed && typeof parsed === 'object') {
-					input = parsed;
-				}
-			} catch {
-				input = {};
-			}
-			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, input));
+			progress.report(new LanguageModelToolCallPart(tc.id, tc.name, toolInput(tc.name, tc.args)));
 		}
 	}
 

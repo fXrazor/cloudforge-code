@@ -40,7 +40,19 @@ export async function templateArchitecture(folder: string): Promise<{ architectu
 	const nodes = [...bodies].map(([address, block]) => ({ id: address, kind: block.type, resourceType: block.type === 'module' ? null : block.labels[0], name: block.labels.at(-1)!, label: address, hasSource: true, sourceFile: 'main.tf' }));
 	const edges = [...bodies].flatMap(([address, block]) => { const text = JSON.stringify(block); return [...bodies.keys()].filter(other => other !== address && new RegExp('(?<![\\w.])' + other.replace(/\./g, '\\.') + '(?![\\w-])').test(text)).map(other => ({ fromId: address, toId: other, kind: 'reference' })); });
 	const { architecture } = projectGraphSnapshotToArchitecture({ workspaceId: 'template', architectureId: 'template', architectureName: 'template', sourceRevision: '0'.repeat(64), status: 'complete', nodes, edges, diagnostics: [] }, {});
-	return { architecture, bodies };
+	// The edges say what a resource refers to, not through which field, so a peering could be drawn in either network.
+	const byAddress = new Map(architecture.resources.map(resource => [resourceIdentity(resource), resource]));
+	const resources = architecture.resources.map(resource => {
+		const body = bodies.get(resourceIdentity(resource));
+		if (!body || !resource.visualParentId || resource.blockKind === 'data' || !getDef(body.labels[0])) { return resource; }
+		for (const rule of containerRules(resource).inherit) {
+			const target = byAddress.get(text(at([body], rule.attr.split('.').slice(0, -1))[0]?.attrs[rule.attr.split('.').at(-1)!])?.split(/[.[]/).slice(0, 2).join('.') ?? '');
+			const drawn = architecture.resources.find(item => item.id === resource.visualParentId);
+			if (target && drawn && target !== drawn && resourceIdentity(drawn).startsWith(rule.fromType + '.')) { return { ...resource, visualParentId: target.id }; }
+		}
+		return resource;
+	});
+	return { architecture: { ...architecture, resources }, bodies };
 }
 
 const at = (bodies: readonly HclBlock[], blocks: readonly string[]): readonly HclBlock[] => blocks.reduce((list, name) => list.flatMap(block => block.blocks.filter(child => child.type === name)), bodies);

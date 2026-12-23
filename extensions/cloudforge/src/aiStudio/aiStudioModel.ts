@@ -308,6 +308,31 @@ export function parseBridgeRequest(body: unknown): BridgeRequest | string {
 
 export type BridgePart = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'toolCall'; readonly id: string; readonly name: string; readonly input: unknown };
 
+export interface BridgeUsage { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
+
+/**
+ * Tokens of one exchange, estimated from its length: the VS Code model API reports none. The engine shortens a long
+ * conversation before it outgrows the model only when it knows how full the model is, so this errs on the high side.
+ */
+export function bridgeUsage(request: BridgeRequest, parts: readonly BridgePart[]): BridgeUsage {
+	const tokens = (value: unknown) => Math.ceil((typeof value === 'string' ? value : JSON.stringify(value) ?? '').length / 3.5);
+	const prompt_tokens = tokens(request.messages) + (request.tools.length ? tokens(request.tools) : 0);
+	const completion_tokens = parts.reduce((sum, part) => sum + tokens(part.kind === 'text' ? part.text : [part.name, part.input]), 0);
+	return { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+}
+
+/** The HTTP status that makes the engine do the right thing with a model failure: wait, shorten the chat, or stop. */
+export function bridgeFailure(error: unknown): { readonly status: number; readonly message: string } {
+	const message = error instanceof Error && error.message ? error.message : 'The model failed.';
+	const said = Number(/\(HTTP (\d{3})\)$/.exec(message)?.[1]);
+	if (said >= 400) { return { status: said === 401 ? 403 : said, message }; }
+	const code = String((error as { code?: unknown } | null)?.code ?? '');
+	const status = code === 'NoPermissions' ? 403 : code === 'NotFound' ? 404 : code === 'Blocked' ? 400
+		: /quota|rate.?limit/i.test(code + ' ' + message) ? 429
+			: /context.{0,20}(length|window|limit)|too many tokens|too long|token limit/i.test(message) ? 400 : 502;
+	return { status, message };
+}
+
 /** Server-sent event lines for one streamed answer, in OpenAI's chunk format. */
 export class BridgeStream {
 	private toolIndex = 0;
@@ -323,8 +348,8 @@ export class BridgeStream {
 		this.created = created;
 	}
 
-	private chunk(delta: Record<string, unknown>, finish: string | null): string {
-		return `data: ${JSON.stringify({ id: this.id, object: 'chat.completion.chunk', created: this.created, model: this.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+	private chunk(delta: Record<string, unknown>, finish: string | null, usage?: BridgeUsage): string {
+		return `data: ${JSON.stringify({ id: this.id, object: 'chat.completion.chunk', created: this.created, model: this.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
 	}
 
 	part(part: BridgePart): string {
@@ -338,13 +363,18 @@ export class BridgeStream {
 		return this.chunk({ ...role, tool_calls: [{ index, id: part.id, type: 'function', function: { name: part.name, arguments: JSON.stringify(part.input ?? {}) } }] }, null);
 	}
 
-	end(): string {
-		return `${this.chunk({}, this.sawTool ? 'tool_calls' : 'stop')}data: [DONE]\n\n`;
+	end(usage?: BridgeUsage): string {
+		return `${this.chunk({}, this.sawTool ? 'tool_calls' : 'stop', usage)}data: [DONE]\n\n`;
+	}
+
+	/** A failure after the answer started. Without it a cut-off answer looks finished. */
+	error(failure: { readonly status: number; readonly message: string }): string {
+		return `data: ${JSON.stringify({ error: { message: failure.message, code: failure.status } })}\n\n`;
 	}
 }
 
 /** The non-streamed answer, for callers such as title generation. */
-export function bridgeCompletion(id: string, model: string, parts: readonly BridgePart[]): object {
+export function bridgeCompletion(id: string, model: string, parts: readonly BridgePart[], usage: BridgeUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }): object {
 	const content = parts.filter(p => p.kind === 'text').map(p => (p as { text: string }).text).join('');
 	const toolCalls = parts.flatMap(p => p.kind === 'toolCall' ? [{ id: p.id, type: 'function', function: { name: p.name, arguments: JSON.stringify(p.input ?? {}) } }] : []);
 	return {
@@ -353,7 +383,7 @@ export function bridgeCompletion(id: string, model: string, parts: readonly Brid
 		created: Math.floor(Date.now() / 1000),
 		model,
 		choices: [{ index: 0, message: { role: 'assistant', content: content || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls.length ? 'tool_calls' : 'stop' }],
-		usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+		usage
 	};
 }
 
@@ -388,7 +418,7 @@ export type StudioItem =
 	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
 	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
 	| { readonly kind: 'permission'; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; readonly answer?: 'once' | 'always' | 'reject' }
-	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error' };
+	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error'; /** The message before it can be sent again. */ readonly retry?: boolean };
 
 export interface Transcript {
 	readonly sessionID?: string;
@@ -410,10 +440,17 @@ function upsert(items: readonly StudioItem[], id: string, kind: StudioItem['kind
 	return next;
 }
 
+/** A tool still running when its turn ends never reports back; it must not spin forever. */
+function settled(items: readonly StudioItem[]): readonly StudioItem[] {
+	return items.some(item => item.kind === 'tool' && item.status === 'running')
+		? items.map(item => item.kind === 'tool' && item.status === 'running' ? { ...item, status: 'failed' as const } : item)
+		: items;
+}
+
 /** Folds one engine event into the transcript of the session on screen. Events for other sessions are ignored. */
 export function applyEvent(transcript: Transcript, event: StudioEvent): Transcript {
 	if (event.type === 'disconnected') {
-		return { ...transcript, busy: false, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: `The AI engine stopped: ${event.message}`, tone: 'error' }] };
+		return { ...transcript, busy: false, items: [...settled(transcript.items), { kind: 'notice', id: `notice-${transcript.items.length}`, text: `The AI engine stopped: ${event.message}`, tone: 'error', retry: transcript.busy }] };
 	}
 	if (!transcript.sessionID || event.sessionID !== transcript.sessionID) {
 		return transcript;
@@ -422,9 +459,9 @@ export function applyEvent(transcript: Transcript, event: StudioEvent): Transcri
 		case 'busy':
 			return { ...transcript, busy: true };
 		case 'idle':
-			return { ...transcript, busy: false };
+			return { ...transcript, busy: false, items: settled(transcript.items) };
 		case 'failed':
-			return { ...transcript, busy: false, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: event.message, tone: 'error' }] };
+			return { ...transcript, busy: false, items: [...settled(transcript.items), { kind: 'notice', id: `notice-${transcript.items.length}`, text: event.message, tone: 'error', retry: true }] };
 		case 'text':
 		case 'reasoning':
 			return {
@@ -516,4 +553,34 @@ export function toolSubject(input: unknown): string | undefined {
 export function sessionTitle(prompt: string): string {
 	const line = prompt.trim().split(/\r?\n/)[0].replace(/\s+/g, ' ');
 	return line.length > 60 ? `${line.slice(0, 57)}…` : line || 'New chat';
+}
+
+// ---------------------------------------------------------------------------------------------
+// Staying up: recovery after a crash, and drawing only what changed
+
+const RECOVERY_DELAYS_MS = [500, 3000, 10_000];
+/** Crashes further apart than this do not count together. */
+export const RECOVERY_WINDOW_MS = 5 * 60 * 1000;
+
+/** How long to wait before starting the engine again after its nth crash in a row, or undefined to stop trying. */
+export function recoveryDelay(crashes: number): number | undefined {
+	return RECOVERY_DELAYS_MS[crashes - 1];
+}
+
+/** The conversation belongs to the architecture, not to one saved revision of it. */
+export function conversationKey(scope: { readonly workspaceId: string; readonly architectureId: string } | undefined): string {
+	return scope ? JSON.stringify([scope.workspaceId, scope.architectureId]) : 'scratch';
+}
+
+export interface ThreadPart { readonly key: string; readonly html: string }
+
+/** What a panel that shows `previous` needs to show `parts`: the order, and the parts that are new or different. */
+export function threadDelta(previous: ReadonlyMap<string, string>, parts: readonly ThreadPart[]): { readonly order: string[]; readonly changed: Record<string, string>; readonly next: Map<string, string> } {
+	const next = new Map<string, string>();
+	const changed: Record<string, string> = {};
+	for (const { key, html } of parts) {
+		if (previous.get(key) !== html) { changed[key] = html; }
+		next.set(key, html);
+	}
+	return { order: [...next.keys()], changed, next };
 }

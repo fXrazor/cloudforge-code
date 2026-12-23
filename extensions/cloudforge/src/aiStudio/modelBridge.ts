@@ -25,7 +25,9 @@ import {
 	BridgeStream,
 	bearerMatches,
 	bridgeCompletion,
+	bridgeFailure,
 	bridgeModelKey,
+	bridgeUsage,
 	parseBridgeRequest,
 	type BridgeMessage,
 	type BridgeModel,
@@ -33,6 +35,7 @@ import {
 } from './aiStudioModel.ts';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const SSE = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' };
 
 export interface ModelBridge {
 	readonly baseURL: string;
@@ -165,17 +168,14 @@ export async function startModelBridge(): Promise<ModelBridge> {
 			const cts = new CancellationTokenSource();
 			res.on('close', () => cts.cancel());
 			const id = `chatcmpl-cf${nextId++}`;
+			const stream = request.stream ? new BridgeStream(id, request.model) : undefined;
+			const parts: BridgePart[] = [];
 			try {
 				const response = await chat.sendRequest(
 					toChatMessages(request.messages),
 					{ tools: request.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), justification: 'CloudForge AI Studio runs your request with this model.' },
 					cts.token
 				);
-				const stream = request.stream ? new BridgeStream(id, request.model) : undefined;
-				const parts: BridgePart[] = [];
-				if (stream) {
-					res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
-				}
 				for await (const part of response.stream) {
 					const mapped: BridgePart | undefined = part instanceof LanguageModelTextPart
 						? { kind: 'text', text: part.value }
@@ -185,20 +185,27 @@ export async function startModelBridge(): Promise<ModelBridge> {
 					if (!mapped) {
 						continue;
 					}
+					parts.push(mapped);
 					if (stream) {
+						// The head goes out with the first words, so a failure before them keeps its HTTP status.
+						if (!res.headersSent) { res.writeHead(200, SSE); }
 						res.write(stream.part(mapped));
-					} else {
-						parts.push(mapped);
 					}
 				}
+				if (!parts.length && !cts.token.isCancellationRequested) {
+					throw new Error('The model returned an empty answer. Try again, or choose another model.');
+				}
+				const usage = bridgeUsage(request, parts);
 				if (stream) {
-					res.end(stream.end());
+					if (!res.headersSent) { res.writeHead(200, SSE); }
+					res.end(stream.end(usage));
 				} else {
 					res.writeHead(200, { 'content-type': 'application/json' });
-					res.end(JSON.stringify(bridgeCompletion(id, request.model, parts)));
+					res.end(JSON.stringify(bridgeCompletion(id, request.model, parts, usage)));
 				}
 			} catch (error) {
-				fail(res, 502, error instanceof Error ? error.message : 'The model failed.');
+				const failure = bridgeFailure(error);
+				if (stream && res.headersSent) { res.end(stream.error(failure)); } else { fail(res, failure.status, failure.message); }
 			} finally {
 				cts.dispose();
 			}
