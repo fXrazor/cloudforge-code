@@ -112,6 +112,8 @@ export interface CanvasPanelHost {
 	/** A backup of unsaved edits from an earlier session that the person chose to review, if any. */
 	takeCanvasBackup?(graph: CanvasGraphSnapshot): Promise<{ readonly files: readonly SaveAllFile[]; readonly savedMs: number } | undefined>;
 	/** Publish Studio checks for this architecture. */
+	/** The canvas as it was last seen, for the project dashboard. */
+	onCanvasPicture?(graph: CanvasGraphSnapshot, picture: Uint8Array): void;
 	onCanvasChecks?(graph: CanvasGraphSnapshot, findings: readonly CanvasCheckFinding[]): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
@@ -1037,7 +1039,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'canvasPicture' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -1138,6 +1140,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'sessionSteps':
 				this.session = { steps: message.steps, pins: message.pins };
 				this.host.onSessionSteps?.();
+				return;
+			case 'canvasPicture':
+				if (this.graph?.architectureId === message.architectureId) {
+					this.host.onCanvasPicture?.(this.graph, Buffer.from(message.content, 'base64'));
+				}
 				return;
 			case 'canvasBackup':
 				if (this.graph) {
@@ -2655,6 +2662,33 @@ export class CloudForgeCanvasTabs implements Disposable {
 		}
 		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
 		return entry !== undefined;
+	}
+
+	/** Closes the tab of an architecture that left the project. Its last layout is saved first. */
+	async closeFor(scope: ArchitectureScope): Promise<void> {
+		const entry = this.tabs.get(this.key(scope));
+		if (entry) {
+			this.tabs.delete(this.key(scope));
+			entry.panel.dispose();
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+	}
+
+	/**
+	 * Moves a saved layout from the first key that has one, and clears those keys. A deleted
+	 * architecture's layout waits under its deleted id, so a new architecture with the same name
+	 * starts empty and a restored one looks as it did. No `to` forgets the layout.
+	 */
+	async moveViewState(from: readonly string[], to?: string): Promise<void> {
+		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
+		const kept = from.map(key => current[key]).find(value => value !== undefined);
+		for (const key of from) {
+			delete current[key];
+		}
+		if (to && kept !== undefined) {
+			current[to] = kept;
+		}
+		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
 	}
 
 	hasSaveInFlight(scope: ArchitectureScope): boolean {

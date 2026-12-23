@@ -121,6 +121,30 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 suite('CloudForgeServiceChannel', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
+	test('accepts the delete, restore and permanent delete requests only in their exact form', () => {
+		const architectureId = 'architecture-1';
+		const deletedId = 'deleted-0123456789abcdef';
+		const accepted: readonly [string, Record<string, unknown>][] = [
+			['deleteArchitecture', { workspaceId, architectureId }],
+			['previewArchitectureDelete', { workspaceId, architectureId }],
+			['listDeletedArchitectures', { workspaceId }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId, name: 'linux-vm restored' }],
+			['discardDeletedArchitecture', { workspaceId, deletedId, force: true }],
+			['previewProjectDelete', { workspaceId }],
+			['purgeProjectData', { workspaceId, force: false }],
+		];
+		assert.deepStrictEqual(accepted.map(([method, params]) => validateCloudForgeServiceParams(method, params)), accepted.map(([, params]) => params));
+		const rejected: readonly [string, Record<string, unknown>][] = [
+			['deleteArchitecture', { workspaceId, architectureId, force: true }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId: '..' }],
+			['restoreDeletedArchitecture', { workspaceId, deletedId, name: '../outside' }],
+			['discardDeletedArchitecture', { workspaceId, deletedId, force: 'yes' }],
+			['purgeProjectData', { workspaceId, path: 'C:\\' }],
+		];
+		assert.deepStrictEqual(rejected.map(([method, params]) => validateCloudForgeServiceParams(method, params)), rejected.map(() => undefined));
+	});
+
 	test('accepts only absolute, bounded open-workspace paths', () => {
 		assert.ok(validateCloudForgeServiceParams('openWorkspace', { rootPath: process.cwd() }));
 		assert.strictEqual(validateCloudForgeServiceParams('openWorkspace', { rootPath: 'relative\\folder' }), undefined);

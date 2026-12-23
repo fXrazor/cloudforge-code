@@ -34,7 +34,7 @@ export interface RestoreCenterPanelHost {
 }
 
 type Inbound =
-	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' } | { type: 'saveAll' } | { type: 'more' } | { type: 'verify' }
+	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' } | { type: 'saveAll' } | { type: 'more' } | { type: 'verify' } | { type: 'showDeleted' }
 	| { type: 'openFile'; fileName: string }
 	| { type: 'changes'; from: string; to: string }
 	| { type: 'architecture'; architectureId: string }
@@ -63,7 +63,7 @@ function parseInbound(value: unknown): Inbound | undefined {
 	const side = (key: string) => message[key] === 'working' || revision(key);
 	const file = (key: string) => typeof message[key] === 'string' && FILE.test(message[key] as string) && !(message[key] as string).includes('..');
 	switch (message.type) {
-		case 'ready': case 'refresh': case 'snapshot': case 'capture': case 'saveAll': case 'more': case 'verify':
+		case 'ready': case 'refresh': case 'snapshot': case 'capture': case 'saveAll': case 'more': case 'verify': case 'showDeleted':
 			return { type: message.type };
 		case 'openFile':
 			return file('fileName') ? { type: 'openFile', fileName: message.fileName as string } : undefined;
@@ -175,6 +175,14 @@ export class RestoreCenterPanel {
 		}
 		panel.webview.options = { enableScripts: true, localResourceRoots: [Uri.joinPath(this.context.extensionUri, 'resources')] };
 		this.attach(panel);
+	}
+
+	/** Closes the tab when it shows an architecture that left the project. */
+	closeFor(architectureId: string): void {
+		if (this.architectureId === architectureId) {
+			this.architectureId = undefined;
+			this.panel?.dispose();
+		}
 	}
 
 	private attach(panel: WebviewPanel): void {
@@ -307,6 +315,9 @@ export class RestoreCenterPanel {
 			case 'ready':
 			case 'refresh':
 				await this.refresh();
+				return;
+			case 'showDeleted':
+				await commands.executeCommand('cloudforge.showDeletedArchitectures');
 				return;
 			case 'verify':
 				await this.verify();

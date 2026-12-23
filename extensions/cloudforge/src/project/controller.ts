@@ -47,11 +47,25 @@ import {
 	type FindingCode,
 	type ProjectResult
 } from './model';
+import type { CanvasPictures } from './canvasPictures';
 import { SecretFindings } from './secretFindings';
 import { callProjectService, projectErrorMessage, showProjectError } from './service';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 import { pendingDraftMatches, type PendingCanvasDraft } from './pendingCanvasDraft';
-import { parseArchitectureSummaries, type ArchitectureSummary } from './gallery';
+import {
+	architectureDeleteQuestion,
+	discardQuestion,
+	goneArchitectures,
+	parseArchitectureDeletePreview,
+	parseDeletedArchitectures,
+	parseProjectDeletePreview,
+	projectDeleteQuestion,
+	restoredName,
+	type ArchitectureDeletePreview,
+	type DeletedArchitecture,
+	type DeleteQuestion
+} from './deletion';
+import { parseArchitectureSummaries, relativeTime, type ArchitectureSummary } from './gallery';
 
 const PROJECT_MARKER = 'cloudforge.project.json';
 const REPOSITORIES_FOLDER = 'repos';
@@ -68,6 +82,11 @@ const PENDING_CANVAS_DRAFT_KEY = 'cloudforge.pendingCanvasDraft';
 /** Drafts larger than this stay on the canvas; the user saves them into a project opened first. Room for the largest layout and files the canvas sends. */
 const PENDING_CANVAS_DRAFT_MAX_CHARS = 8 * 1024 * 1024;
 const WORKSPACE_FOLDER_ADD_TIMEOUT_MS = 5000;
+
+interface ArchitectureScopeRef {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+}
 
 /** Shows an architecture's graph in the Stage 1 graph view and Architecture Canvas. */
 export interface GraphHost {
@@ -87,7 +106,19 @@ export interface GraphHost {
 	/** Hands a template's layout.json to the canvas for one architecture. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
 	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
-	architectureRenamed?(architectureId: string, name: string): void;
+	architectureRenamed?(architectureId: string, name: string, previousName: string): void;
+	/** The canvas pictures of this project's architectures. */
+	readonly pictures?: CanvasPictures;
+	/** The canvas tab of an architecture has edits that are not in its Terraform files. */
+	hasUnsavedCanvas?(scope: ArchitectureScopeRef): boolean;
+	/** Saves open text files and records the last steps. False when a file could not be saved. */
+	beforeArchitectureDelete?(scope: ArchitectureScopeRef): Promise<boolean>;
+	/** Closes every tab of an architecture that left the project, and sets its canvas aside under `deletedId`. */
+	architectureDeleted?(scope: ArchitectureScopeRef, name: string, deletedId: string | undefined): Promise<void>;
+	/** Gives a restored architecture its canvas back. */
+	architectureRestored?(deletedId: string, name: string): Promise<void>;
+	/** Forgets what this window kept. `name` is set when no other architecture uses it. */
+	architectureDiscarded?(deletedId: string, name: string | undefined): Promise<void>;
 	/** The architecture the canvas is showing, when one is open. */
 	currentArchitecture?(): { readonly workspaceId: string; readonly architectureId: string } | undefined;
 	/** Last-read error/warning counts for a project architecture (graph + CLI validate). */
@@ -147,6 +178,10 @@ export class ProjectController implements Disposable {
 	private summaries: Map<string, ArchitectureSummary> | undefined;
 	private summaryWorkspaceId: string | undefined;
 	private summaryTicket = 0;
+	private deleted: readonly DeletedArchitecture[] = [];
+	/** Architectures this window deleted itself, so their disappearance needs no second message. */
+	private readonly handled = new Set<string>();
+	private deletingProject = false;
 	readonly secrets: SecretFindings;
 
 	constructor(private readonly context: ExtensionContext, private readonly graph: GraphHost) {
@@ -213,6 +248,9 @@ export class ProjectController implements Disposable {
 	}
 
 	private async doConnect(): Promise<void> {
+		if (this.deletingProject) {
+			return;
+		}
 		const folder = this.projectFolder();
 		if (!folder || !(await exists(Uri.joinPath(folder, PROJECT_MARKER)))) {
 			this.setProject(undefined);
@@ -303,10 +341,51 @@ export class ProjectController implements Disposable {
 		void window.showInformationMessage(l10n.t('CloudForge will ask again before reading this project.'));
 	}
 
+	/** What Terraform state lists as deployed for one architecture, or undefined when it cannot be read. */
+	async deploymentsOf(architectureId: string): Promise<Pick<ArchitectureDeletePreview, 'deployments' | 'remoteState'> | undefined> {
+		const workspaceId = this.project?.workspaceId;
+		const result = workspaceId ? await callProjectService('previewArchitectureDelete', { workspaceId, architectureId }) : undefined;
+		return result?.ok ? parseArchitectureDeletePreview(result.value, architectureId) : undefined;
+	}
+
+	/** Architectures kept after a deletion, newest first. */
+	get deletedArchitectures(): readonly DeletedArchitecture[] {
+		return this.deleted;
+	}
+
+	private async refreshDeleted(): Promise<void> {
+		const workspaceId = this.project?.workspaceId;
+		const result = workspaceId ? await callProjectService('listDeletedArchitectures', { workspaceId }) : undefined;
+		if (workspaceId !== this.project?.workspaceId) {
+			return;
+		}
+		// Old service or an unreadable folder: show none rather than an error on every refresh.
+		const next = workspaceId && result?.ok ? parseDeletedArchitectures(result.value, workspaceId) ?? [] : [];
+		if (JSON.stringify(next) !== JSON.stringify(this.deleted)) {
+			this.deleted = next;
+			this.changeEmitter.fire();
+		}
+	}
+
+	/** True when a click is enough, or when the person typed the name of something still deployed. */
+	private async confirmDelete(question: DeleteQuestion, name: string, actions: readonly string[], typeNameFor: (action: string) => boolean = () => question.typeName): Promise<string | undefined> {
+		const choice = await window.showWarningMessage(question.message, { modal: true, detail: question.detail }, ...actions);
+		if (!choice || !typeNameFor(choice)) {
+			return choice;
+		}
+		const typed = await window.showInputBox({
+			title: question.message,
+			prompt: l10n.t('Type {0} to confirm.', name),
+			placeHolder: name,
+			ignoreFocusOut: true,
+			validateInput: value => value.trim() === name ? undefined : l10n.t('Type the name exactly: {0}', name),
+		});
+		return typed?.trim() === name ? choice : undefined;
+	}
+
 	/**
-	 * Deletes one architecture and its stored files as a unit (service `deleteArchitecture`), after a
-	 * confirmation that names exactly what is removed. On success the project reloads, an open canvas
-	 * for it is cleared, and a truthful message is shown; on failure the board is left unchanged.
+	 * Deletes one architecture after a question that says what goes and what stays deployed. Its folder
+	 * moves to the project's deleted architectures; a linked one only leaves the project.
 	 */
 	async deleteArchitecture(architectureId: string): Promise<void> {
 		const project = this.project;
@@ -315,31 +394,208 @@ export class ProjectController implements Disposable {
 			return;
 		}
 		const name = architecture.displayName;
-		const remove = l10n.t('Delete');
-		const choice = await window.showWarningMessage(
-			l10n.t('Delete {0}?', name),
-			{ modal: true, detail: l10n.t('This permanently removes the architecture and all of its Terraform files from this PC. Other architectures are not changed. This cannot be undone.') },
-			remove,
-		);
-		if (choice !== remove) {
+		const scope = { workspaceId: project.workspaceId, architectureId };
+		const checked = await callProjectService('previewArchitectureDelete', scope);
+		const preview = checked.ok ? parseArchitectureDeletePreview(checked.value, architectureId) : undefined;
+		if (!preview) {
+			await this.refresh();
+			showProjectError(checked.ok ? 'SERVICE_ERROR' : checked.code);
 			return;
 		}
-		const result = await callProjectService('deleteArchitecture', { workspaceId: project.workspaceId, architectureId });
+		const question = architectureDeleteQuestion(preview, this.graph.hasUnsavedCanvas?.(scope) ?? false);
+		const remove = preview.removes === 'link' ? l10n.t('Remove from Project') : l10n.t('Delete');
+		if (await this.confirmDelete(question, name, [remove]) !== remove) {
+			return;
+		}
+		// Unsaved text goes with the files, and the last steps go into the history that comes back.
+		if (preview.removes === 'files' && !await this.graph.beforeArchitectureDelete?.(scope)) {
+			void window.showErrorMessage(l10n.t('{0} was not deleted, because its unsaved files could not be saved.', name));
+			return;
+		}
+		this.handled.add(architectureId);
+		const result = await callProjectService('deleteArchitecture', scope);
 		if (!result.ok) {
-			if (result.code === 'STALE_SOURCE') {
-				await this.refresh();
+			this.handled.delete(architectureId);
+			if (result.code === 'WORKSPACE_UNAVAILABLE') {
+				void window.showErrorMessage(l10n.t('{0} was not deleted, because something is using its folder. Close terminals and programs that have it open, wait for a running deployment, and try again.', name));
+			} else {
+				showProjectError(result.code);
 			}
-			showProjectError(result.code);
+			await this.refresh();
 			return;
 		}
-		// Clear an open canvas for the deleted architecture before the project reloads.
-		const open = this.graph.currentArchitecture?.();
-		if (open && open.workspaceId === project.workspaceId && open.architectureId === architectureId) {
-			this.activeArchitectureIdValue = undefined;
-			await this.graph.show(project.workspaceId, project.architectures.find(item => item.architectureId !== architectureId)?.architectureId ?? '', undefined, false).catch(() => false);
-		}
+		const deletedId = (result.value as { deletedId?: unknown } | undefined)?.deletedId;
+		await this.graph.architectureDeleted?.(scope, name, typeof deletedId === 'string' ? deletedId : undefined);
 		this.accept(result.value);
-		void window.showInformationMessage(l10n.t('Deleted {0}.', name));
+		this.handled.delete(architectureId);
+		if (typeof deletedId !== 'string') {
+			void window.showInformationMessage(l10n.t('Removed {0} from this project.', name));
+			return;
+		}
+		const restore = l10n.t('Restore');
+		void window.showInformationMessage(l10n.t('Deleted {0}. It is kept under Deleted architectures.', name), restore).then(choice => {
+			if (choice === restore) {
+				void this.restoreDeletedArchitecture(deletedId);
+			}
+		});
+	}
+
+	/**
+	 * The Explorer is about to delete a folder. For an architecture of this project, CloudForge asks and
+	 * deletes it instead. Returns false when the folder is not one, so the Explorer goes on by itself.
+	 */
+	async deleteArchitectureFolder(uri: Uri): Promise<boolean> {
+		const id = this.architectureAt(uri);
+		if (!id) {
+			return false;
+		}
+		await this.deleteArchitecture(id);
+		return true;
+	}
+
+	private architectureAt(uri: Uri): string | undefined {
+		const folder = this.projectFolder();
+		return folder && this.project?.architectures.find(item => item.source === 'local' && isPathComponent(item.displayName)
+			&& Uri.joinPath(folder, ARCHITECTURES_FOLDER, item.displayName).fsPath.toLowerCase() === uri.fsPath.toLowerCase())?.architectureId;
+	}
+
+	/** Restores a deleted architecture, or lets the person pick one. */
+	async restoreDeletedArchitecture(deletedId?: string): Promise<void> {
+		const project = this.project;
+		if (!project) {
+			void window.showInformationMessage(l10n.t('Open a CloudForge project to see its deleted architectures.'));
+			return;
+		}
+		await this.refreshDeleted();
+		const item = await this.pickDeleted(deletedId, l10n.t('Restore a Deleted Architecture'));
+		if (!item) {
+			return;
+		}
+		const taken = project.architectures.map(architecture => architecture.displayName);
+		let name = item.displayName;
+		if (restoredName(name, taken) !== name) {
+			const picked = await window.showInputBox({
+				title: l10n.t('Restore {0}', item.displayName),
+				prompt: l10n.t('Another architecture now has this name. Choose a name for the restored one.'),
+				value: restoredName(name, taken),
+				validateInput: value => !isValidArchitectureName(value.trim())
+					? l10n.t('Use a valid Windows folder name.')
+					: taken.some(other => other.toLowerCase() === value.trim().toLowerCase()) ? l10n.t('Another architecture in this project already uses that name.') : undefined,
+			});
+			if (picked === undefined) {
+				return;
+			}
+			name = picked.trim();
+		}
+		const result = await callProjectService('restoreDeletedArchitecture', { workspaceId: project.workspaceId, deletedId: item.deletedId, ...(name === item.displayName ? {} : { name }) });
+		if (!result.ok) {
+			showProjectError(result.code);
+			await this.refresh();
+			return;
+		}
+		await this.graph.architectureRestored?.(item.deletedId, name);
+		const restoredId = (result.value as { restoredArchitectureId?: unknown } | undefined)?.restoredArchitectureId;
+		if (this.accept(result.value) && typeof restoredId === 'string') {
+			await this.openArchitectureCanvas(restoredId);
+			void window.showInformationMessage(l10n.t('Restored {0}.', name));
+		}
+	}
+
+	/** Removes a deleted architecture, and everything CloudForge kept about it, for good. */
+	async discardDeletedArchitecture(deletedId?: string): Promise<void> {
+		const project = this.project;
+		if (!project) {
+			return;
+		}
+		await this.refreshDeleted();
+		const item = await this.pickDeleted(deletedId, l10n.t('Delete an Architecture Permanently'));
+		if (!item) {
+			return;
+		}
+		const remove = l10n.t('Delete Permanently');
+		if (await this.confirmDelete(discardQuestion(item), item.displayName, [remove]) !== remove) {
+			return;
+		}
+		const result = await callProjectService('discardDeletedArchitecture', { workspaceId: project.workspaceId, deletedId: item.deletedId, force: item.deployedResources > 0 });
+		if (!result.ok) {
+			showProjectError(result.code);
+		} else {
+			await this.graph.architectureDiscarded?.(item.deletedId, project.architectures.some(other => other.displayName.toLowerCase() === item.displayName.toLowerCase()) ? undefined : item.displayName);
+			void window.showInformationMessage(l10n.t('Deleted {0} permanently.', item.displayName));
+		}
+		await this.refreshDeleted();
+	}
+
+	private async pickDeleted(deletedId: string | undefined, title: string): Promise<DeletedArchitecture | undefined> {
+		if (deletedId) {
+			const known = this.deleted.find(item => item.deletedId === deletedId);
+			if (!known) {
+				void window.showInformationMessage(l10n.t('That deleted architecture is no longer kept.'));
+			}
+			return known;
+		}
+		if (!this.deleted.length) {
+			void window.showInformationMessage(l10n.t('This project has no deleted architectures. One deleted outside CloudForge may be in the Windows Recycle Bin.'));
+			return undefined;
+		}
+		const picked = await window.showQuickPick(this.deleted.map(item => ({
+			label: item.displayName,
+			description: l10n.t('deleted {0}', relativeTime(new Date(item.deletedMs).toISOString(), Date.now()) ?? ''),
+			detail: item.deployedResources ? l10n.t('Still deployed: {0}', item.deployedResources) : undefined,
+			item,
+		})), { title });
+		return picked?.item;
+	}
+
+	/** Deletes the open project's folder: to the Recycle Bin, or for good with what CloudForge kept about it. */
+	async deleteProject(): Promise<void> {
+		const project = this.project;
+		const folder = this.projectFolder();
+		if (!project || !folder) {
+			void window.showInformationMessage(l10n.t('Open the CloudForge project you want to delete first.'));
+			return;
+		}
+		const checked = await callProjectService('previewProjectDelete', { workspaceId: project.workspaceId });
+		const preview = checked.ok ? parseProjectDeletePreview(checked.value, project.workspaceId) : undefined;
+		if (!preview) {
+			showProjectError(checked.ok ? 'SERVICE_ERROR' : checked.code);
+			return;
+		}
+		const recycle = l10n.t('Move to Recycle Bin');
+		const permanent = l10n.t('Delete Permanently');
+		const question = projectDeleteQuestion(preview);
+		const choice = await this.confirmDelete(question, preview.displayName, [recycle, permanent], action => question.typeName || action === permanent);
+		if (!choice) {
+			return;
+		}
+		if (!await workspace.saveAll(false)) {
+			void window.showErrorMessage(l10n.t('The project was not deleted, because some files could not be saved.'));
+			return;
+		}
+		// The folder disappears under this window: no reconnect, and no offer to adopt what is left.
+		this.deletingProject = true;
+		try {
+			if (choice === permanent) {
+				const purged = await callProjectService('purgeProjectData', { workspaceId: project.workspaceId, force: preview.deployed.length > 0 });
+				if (!purged.ok) {
+					showProjectError(purged.code);
+					return;
+				}
+				await this.graph.pictures?.clear();
+			}
+			await workspace.fs.delete(folder, { recursive: true, useTrash: choice === recycle });
+		} catch {
+			void window.showErrorMessage(l10n.t('Windows could not delete the whole project folder, because something is using it. Close terminals and programs that have it open, then delete what is left in File Explorer: {0}', folder.fsPath));
+			return;
+		} finally {
+			this.deletingProject = false;
+		}
+		for (const path of [workspace.workspaceFile, folder]) {
+			if (path) {
+				await commands.executeCommand('vscode.removeFromRecentlyOpened', path).then(undefined, () => undefined);
+			}
+		}
+		await commands.executeCommand('workbench.action.closeFolder');
 	}
 
 	openArchitecture(architectureId: string, openTab = true): Promise<boolean> {
@@ -432,7 +688,7 @@ export class ProjectController implements Disposable {
 		if (architecture.architectureId === this.activeArchitectureIdValue) {
 			void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, next);
 		}
-		this.graph.architectureRenamed?.(architecture.architectureId, next);
+		this.graph.architectureRenamed?.(architecture.architectureId, next, architecture.displayName);
 		return { ok: true };
 	}
 
@@ -1728,6 +1984,31 @@ export class ProjectController implements Disposable {
 		return project;
 	}
 
+	/**
+	 * An architecture's folder went away outside CloudForge: close its tabs and say how to get it back.
+	 * `replaced`: another one appeared at the same moment, which is what renaming a folder looks like.
+	 */
+	private reportGone(workspaceId: string, gone: ProjectResult['architectures'], replaced: boolean): void {
+		for (const { architectureId, displayName, source } of gone) {
+			if (this.handled.has(architectureId)) {
+				continue;
+			}
+			const scope = { workspaceId, architectureId };
+			// Unsaved canvas work exists nowhere else, so that tab stays until the person closes it.
+			const kept = this.graph.hasUnsavedCanvas?.(scope) ?? false;
+			if (!kept) {
+				void this.graph.architectureDeleted?.(scope, displayName, undefined);
+			}
+			if (source === 'local') {
+				void window.showWarningMessage(replaced && !kept
+					? l10n.t('The folder of {0} was renamed or replaced outside CloudForge, so its old tabs were closed. Open it again from the project list.', displayName)
+					: kept
+					? l10n.t('The folder of {0} was deleted or moved. Its canvas stays open because it has unsaved changes, but it cannot be saved. To get the files back, restore the folder from the Windows Recycle Bin.', displayName)
+					: l10n.t('{0} was deleted or moved outside CloudForge, so its tabs were closed. To get it back, restore its folder from the Windows Recycle Bin.', displayName));
+			}
+		}
+	}
+
 	private setProject(project: ProjectResult | undefined): void {
 		const previous = this.project?.architectures ?? [];
 		const previousWorkspaceId = this.project?.workspaceId;
@@ -1751,7 +2032,12 @@ export class ProjectController implements Disposable {
 		}
 		void commands.executeCommand('setContext', 'cloudforge.projectOpen', !!project);
 		this.changeEmitter.fire();
+		void this.refreshDeleted();
 		if (project) {
+			if (project.workspaceId === previousWorkspaceId) {
+				const known = new Set(previous.map(item => item.architectureId));
+				this.reportGone(project.workspaceId, goneArchitectures(previous, project.architectures), project.architectures.some(item => !known.has(item.architectureId)));
+			}
 			this.scheduleSummaries(project.workspaceId);
 		}
 	}

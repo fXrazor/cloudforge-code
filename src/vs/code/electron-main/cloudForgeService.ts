@@ -55,6 +55,7 @@ export type CloudForgeServiceMethod =
 	| 'openWorkspace' | 'chooseTerraformRoot' | 'selectArchitecture' | 'readArchitecture'
 	| 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile'
 	| 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'installGit'
+	| 'previewArchitectureDelete' | 'listDeletedArchitectures' | 'restoreDeletedArchitecture' | 'discardDeletedArchitecture' | 'previewProjectDelete' | 'purgeProjectData'
 	| 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot'
 	| 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft'
 	| 'startValidationRun' | 'pollValidationRun' | 'cancelValidationRun'
@@ -250,7 +251,7 @@ export function safeServiceError(error: unknown): CloudForgeServiceError {
 		case -32002: return new CloudForgeServiceError('SERVICE_COMMIT_MISMATCH', 'SERVICE_COMMIT_MISMATCH');
 		// Restore Center refinements of INVALID_STATE / WORKSPACE_UNAVAILABLE keep their own code, so the
 		// desktop can say "interrupted restore" or "rolled back" instead of a generic failure.
-		case -32003: return kind === 'RECOVERY_REQUIRED' || kind === 'RESTORE_BLOCKED' || kind === 'HISTORY_BUSY' ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE');
+		case -32003: return kind === 'RECOVERY_REQUIRED' || kind === 'RESTORE_BLOCKED' || kind === 'HISTORY_BUSY' || kind === 'STILL_DEPLOYED' ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE');
 		case -32004: return new CloudForgeServiceError('SCOPE_DENIED', 'SCOPE_DENIED');
 		case -32005: return new CloudForgeServiceError('STALE_SOURCE', 'STALE_SOURCE');
 		case -32006: return new CloudForgeServiceError('UNSUPPORTED_FORMAT', 'UNSUPPORTED_FORMAT');

@@ -37,6 +37,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 		<span class="save-state" id="saveState" role="status" aria-live="polite"></span>
 		<span class="divider" aria-hidden="true"></span>
 		<button type="button" class="action secondary" id="howto" aria-expanded="false" aria-controls="guide" title="Step-by-step: how a restore works and what it never touches">How restore works</button>
+		<button type="button" class="action secondary" id="show-deleted" title="Architectures you deleted are kept on the project dashboard. The Restore Center brings back earlier versions of one that is still here.">Deleted architectures</button>
 		<button type="button" class="icon" id="verify" title="Check history: test every stored copy and repair what can be repaired. Changes no project file." aria-label="Check history"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1 2 3.5V8c0 3.3 2.6 6.2 6 7 3.4-.8 6-3.7 6-7V3.5L8 1Zm-1 10.4L4.3 8.7l1-1L7 9.4l3.7-3.7 1 1L7 11.4Z"/></svg></button>
 		<button type="button" class="action" id="snapshot" title="Name the current state so you can come back to it">Create snapshot</button>
 		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.45 5.17A6 6 0 1 0 14 8h-1.2a4.8 4.8 0 1 1-.6-2.33L10.5 7.4H14.5V3.4z"/></svg></button>
@@ -689,6 +690,7 @@ $('architecture').addEventListener('change', () => vscode.postMessage({ type: 'a
 $('refresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
 $('more').addEventListener('click', () => { $('more').disabled = true; $('more').textContent = 'Loading older revisions…'; vscode.postMessage({ type: 'more' }); });
 $('snapshot').addEventListener('click', () => vscode.postMessage({ type: 'snapshot' }));
+$('show-deleted').addEventListener('click', () => vscode.postMessage({ type: 'showDeleted' }));
 $('verify').addEventListener('click', () => { $('verify').disabled = true; vscode.postMessage({ type: 'verify' }); });
 function toggleGuide(force) {
 	const open = force === undefined ? $('guide').hidden : force;

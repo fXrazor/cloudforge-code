@@ -164,7 +164,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, agentMarks, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	canvasComments, agentMarks, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -182,6 +182,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onOpenDetails: (id: string) => void;
 	onInit: (instance: ReactFlowInstance<CanvasNode, DesignEdgeType>) => void;
 	viewports: RefObject<Partial<Record<DesignMode, Viewport>>>;
+	/** The person panned or zoomed, and stopped. */
+	onViewMoved?: () => void;
  onOpenShapes: () => void;
 	/** Writes one documentation page out of these elements. */
 	onMakePage: (ids: string[]) => void;
@@ -1168,7 +1170,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				onNodeDragStop={(event, node, moved) => commitDrag(moved.length ? moved : [node], 'clientX' in event ? event : undefined)}
 				onSelectionDragStart={event => { dragFrom.current = new Map(nodes.map(item => [item.id, item.position])); altCloneDrag.current = 'altKey' in event && !!event.altKey; }}
 				onSelectionDragStop={(event, moved) => commitDrag(moved,'clientX' in event?event:undefined)}
-				onMoveEnd={(_, next) => { viewports.current[mode] = next; setZoom(next.zoom); }}
+				onMoveEnd={(_, next) => { viewports.current[mode] = next; setZoom(next.zoom); onViewMoved?.(); }}
 				onViewportChange={next => { setZoom(next.zoom); }}
 				panOnDrag={hand ? true : [1, 2]} panActivationKeyCode="Space"
 				nodesDraggable={mode === 'visual' && !hand} nodesConnectable={mode === 'visual'} selectionOnDrag={!hand} selectionMode={SelectionMode.Partial}

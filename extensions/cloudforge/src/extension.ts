@@ -31,6 +31,7 @@ import {
 	TextDocumentSaveReason,
 	Uri,
 	ViewColumn,
+	TabInputText,
 	window,
 	workspace,
 	type Event,
@@ -233,6 +234,7 @@ import { placementsFromInputs, type AccountRegions, type Placement } from './dep
 import { parseCostInputs } from './finops/inputs';
 import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
 import { costByAddress } from './finops/model';
+import { CanvasPictures } from './project/canvasPictures';
 import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
 import type { FinOpsService } from './finops/view';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
@@ -574,7 +576,7 @@ function errorMessage(code: string): string {
 	switch (code) {
 		case 'STALE_SOURCE': return l10n.t(staleUserMessage(false));
 		case 'UNSUPPORTED_FORMAT': return l10n.t('This workspace format is not supported.');
-		case 'WORKSPACE_UNAVAILABLE': return l10n.t('The selected workspace is not available.');
+		case 'WORKSPACE_UNAVAILABLE': return l10n.t('That folder is missing or in use. If you deleted this architecture, restore it from Deleted architectures on the project dashboard, or from the Windows Recycle Bin.');
 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
 		case 'SCOPE_DENIED': return l10n.t('This workspace is no longer active in this window.');
 		case 'REGISTRY_UNAVAILABLE': return l10n.t('The provider registry could not be reached, or it has no release for that version and platform.');
@@ -2915,6 +2917,8 @@ export function activate(context: ExtensionContext): void {
 	let revealHistoryFile = async (_architectureId: string, _fileName: string, _stepId?: string): Promise<void> => undefined;
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
+	const canvasPictures = new CanvasPictures(context.storageUri && Uri.joinPath(context.storageUri, 'canvas-pictures'));
+	context.subscriptions.push(canvasPictures);
 	const heldBackups = new Set<string>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
 	const canvasReadyForBadges: { current?: () => void } = {};
@@ -2977,6 +2981,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			return { ok: true };
 		},
+		onCanvasPicture: (graph, picture) => void canvasPictures.save(`name:${graph.architectureName}`, picture),
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
 			if (heldBackups.has(key)) {
@@ -7730,6 +7735,8 @@ export function activate(context: ExtensionContext): void {
 		}
 		return provider.getGraph()?.architectureId === architectureId ? workspace.workspaceFolders?.[0]?.uri : undefined;
 	};
+	const isInFolder = (uri: Uri, folder: Uri): boolean => uri.scheme === folder.scheme
+		&& uri.path.toLowerCase().startsWith(`${folder.path.toLowerCase()}/`);
 	const historyProject = () => {
 		const project = projectControllerRef.current?.current;
 		return project ? { workspaceId: project.workspaceId, displayName: project.displayName, architectures: project.architectures } : undefined;
@@ -8350,7 +8357,9 @@ export function activate(context: ExtensionContext): void {
 		async bringInSharedLayout(folder, workspaceId, architectureId, name) {
 			await sharingRef.current?.layouts.bringInFrom(folder, { workspaceId, architectureId, name });
 		},
-		architectureRenamed(architectureId, name) {
+		pictures: canvasPictures,
+		architectureRenamed(architectureId, name, oldName) {
+			void canvasPictures.move(`name:${oldName}`, `name:${name}`);
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
 				return;
@@ -8362,6 +8371,49 @@ export function activate(context: ExtensionContext): void {
 			// Re-send the same graph with the new title; Studio keeps its unsaved canvas edits.
 			canvas.updateIfOpen(toCanvasSnapshot(graph, name));
 			projectChanged.fire();
+		},
+		hasUnsavedCanvas: scope => canvas.hasUnsavedChangesFor(scope),
+		async beforeArchitectureDelete(scope) {
+			const folder = architectureFolder(scope.architectureId);
+			const dirty = folder ? workspace.textDocuments.filter(document => document.isDirty && isInFolder(document.uri, folder)) : [];
+			const saved = await Promise.all(dirty.map(document => document.save()));
+			await changeRecorder.flushArchitecture(scope);
+			return saved.every(Boolean);
+		},
+		async architectureDeleted(scope, name, deletedId) {
+			const project = projectControllerRef.current?.projectFolder();
+			const folder = project && isPathComponent(name) ? Uri.joinPath(project, 'architectures', name) : undefined;
+			await canvas.closeFor(scope);
+			restorePanel.closeFor(scope.architectureId);
+			if (folder) {
+				const tabs = window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof TabInputText && isInFolder(tab.input.uri, folder) && !tab.isDirty);
+				await window.tabGroups.close(tabs, true);
+			}
+			const graph = provider.getGraph();
+			if (graph?.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId) {
+				provider.selectScope();
+				updateStatusBar(undefined);
+				syncProblems(undefined);
+			}
+			for (const counts of [architectureDiagnosticsById, lintDiagnosticsByArchId, canvasChecksByArchId]) {
+				counts.delete(scope.architectureId);
+			}
+			void canvasBackups.discard(scope.workspaceId, scope.architectureId);
+			if (deletedId) {
+				await canvas.moveViewState([scope.architectureId, `name:${name}`], deletedId);
+				await canvasPictures.move(`name:${name}`, deletedId);
+			}
+		},
+		async architectureRestored(deletedId, name) {
+			await canvas.moveViewState([deletedId], `name:${name}`);
+			await canvasPictures.move(deletedId, `name:${name}`);
+		},
+		async architectureDiscarded(deletedId, name) {
+			await canvas.moveViewState([deletedId]);
+			await canvasPictures.remove(deletedId);
+			if (name) {
+				await context.workspaceState.update(baselineKey(name), undefined);
+			}
 		},
 		getArchitectureDiagnostics(workspaceId, architectureId) {
 			if (architectureDiagnosticsWorkspace !== workspaceId) {
