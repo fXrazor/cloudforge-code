@@ -203,6 +203,22 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(rejected.map(([method, params]) => validateCloudForgeServiceParams(method, params)), rejected.map(() => undefined));
 	});
 
+	test('accepts the agent, documentation and existing-resource requests only in their exact form', () => {
+		const architectureId = 'architecture-1';
+		assert.deepStrictEqual(validateCloudForgeServiceParams('setMcpGrantLive', { grantId: 'cfmcp-1234', live: true }), { grantId: 'cfmcp-1234', live: true });
+		assert.strictEqual(validateCloudForgeServiceParams('setMcpGrantLive', { grantId: 'cfmcp-1234', live: 'yes' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: 0 }), { workspaceId, architectureId, sinceSequence: 0 });
+		assert.strictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: -1 }), undefined);
+		const search = { query: 'Which subnets can this NSG use?', mode: 'online', cacheMegabytes: 20, tokens: 1000 };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('searchKnowledge', search), search);
+		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, mode: 'https://example.com' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, query: 'x'.repeat(6001) }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: 'azurerm_subnet' }), { workspaceId, resourceType: 'azurerm_subnet' });
+		assert.strictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: '--query' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId }), { workspaceId, architectureId });
+		assert.strictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId, path: 'x' }), undefined);
+	});
+
 	test('accepts renameArchitecture with a valid name and rejects anything else', () => {
 		const architectureId = workspaceId + '-architecture-2';
 		assert.deepStrictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: 'Hub network' }), { workspaceId, architectureId, name: 'Hub network' });
