@@ -167,3 +167,28 @@ test('a saved node is checked, and damaged links are repaired', () => {
 	const index = new MindIndex(settleMindMaps(map.design(), broken).items);
 	assert.equal(index.root(first.id)?.mind?.parent, undefined);
 });
+
+test('a node can go in between, before another, and swap with its neighbours', () => {
+	const map = board(); const names = (of: string) => map.index().children(of).map(item => item.id); const [one, two, three] = names(map.root); const details = names(one);
+	map.mind({ op: 'add', id: 'mid', of: one, as: 'parent' }); assert.deepEqual(names(map.root), ['mid', two, three]); assert.deepEqual(names('mid'), [one]); assert.deepEqual(names(one), details); assert.equal(map.get('mid').strokeColor, map.get(one).strokeColor);
+	map.mind({ op: 'add', id: 'top', of: two, as: 'before' }); assert.deepEqual(names(map.root), ['mid', 'top', two, three]);
+	map.mind({ op: 'step', id: two, by: -1 }); assert.deepEqual(names(map.root), ['mid', two, 'top', three]); assert.ok(map.get(two).positions.visual.y < map.get('top').positions.visual.y);
+	map.mind({ op: 'step', id: two, by: 1 }); map.mind({ op: 'step', id: three, by: 1 }); assert.deepEqual(names(map.root), ['mid', 'top', two, three]);
+	map.mind({ op: 'add', id: 'none', of: map.root, as: 'parent' }); assert.equal(map.get('none'), undefined, 'nothing goes above the centre');
+	assert.equal(overlaps(map.items()), false);
+});
+
+test('a whole map folds to its main branches and opens again', () => {
+	const map = board('curve-both'); map.mind({ op: 'foldAll', id: map.root, on: true });
+	assert.deepEqual([...hiddenMindIds(map.items())].length, map.index().descendants(map.root).length - map.index().children(map.root).length);
+	map.mind({ op: 'foldAll', id: map.root, on: false }); assert.equal(hiddenMindIds(map.items()).size, 0);
+});
+
+test('line thickness is set for the whole map from its centre, or for one line', () => {
+	const map = board(); const [main] = map.index().children(map.root); const width = (id: string) => mindBranches(map.items()).find(line => line.id === id)!.width;
+	assert.equal(width(main.id), 3);
+	map.mind({ op: 'weight', ids: [main.id], width: 9 }); assert.equal(width(main.id), 9);
+	const detail = map.index().children(main.id)[0]; assert.equal(width(detail.id), 2);
+	map.mind({ op: 'weight', ids: [map.root], width: 6 }); assert.equal(width(main.id), 6); assert.equal(width(detail.id), 4); assert.equal(map.get(map.root).mind?.weight, 6);
+	assert.equal(parseMindNode({ weight: 6 })?.weight, 6); assert.equal(parseMindNode({ weight: 99 })?.weight, undefined);
+});

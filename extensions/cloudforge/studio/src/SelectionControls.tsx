@@ -8,6 +8,7 @@ import { ArrowDownToLine, ArrowUpToLine, BookmarkPlus, BoxSelect, BringToFront, 
 import { OpenComments, OpenDoc } from './DocCard.tsx';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, useContext, type Dispatch, type ReactNode } from 'react';
+import type { MindPlace } from './mindMap.ts';
 import type { Action, Architecture } from './model.ts';
 import { canvasElements, resizeTargets } from './canvasOperations.ts';
 import { MindTools } from './MindTools.tsx';
@@ -118,9 +119,9 @@ export function resizable(architecture: Architecture, ids: string[], mode: Desig
 	return items.length + icons.length;
 }
 
-export function SelectionControls({ architecture, ids, dispatch, run, hasClipboard, hasStyleClipboard = false, canSaveTemplate = false, mode, onInspect, container }: {
+export function SelectionControls({ architecture, ids, dispatch, run, hasClipboard, hasStyleClipboard = false, canSaveTemplate = false, mode, onInspect, onMindAdd, container }: {
  architecture: Architecture; ids: string[]; dispatch: Dispatch<Action>; run: (action: SelectionAction) => void; hasClipboard: boolean; hasStyleClipboard?: boolean; canSaveTemplate?: boolean;
- mode: DesignMode; onInspect: (id: string) => void; container: HTMLElement | null;
+ mode: DesignMode; onInspect: (id: string) => void; onMindAdd?: (of: string, as: MindPlace) => void; container: HTMLElement | null;
 }) {
  const openDoc = useContext(OpenDoc); const openComments = useContext(OpenComments);
  const selected = canvasElements(architecture).filter(item => ids.includes(item.id));
@@ -140,7 +141,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
    {!locked && resource && <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>}
    {!locked && mode === 'visual' && <MakeRealMenu architecture={architecture} ids={ids} container={container}/>}
-   {!locked && allDrawings && drawings.every(item => item.mind) && mode === 'visual' && <MindTools items={architecture.items} ids={ids} dispatch={dispatch}/>}
+   {!locked && allDrawings && drawings.every(item => item.mind) && mode === 'visual' && <MindTools items={architecture.items} ids={ids} dispatch={dispatch} onAdd={onMindAdd}/>}
    {!locked && allDrawings && !drawings.every(item => item.card) && <AppearanceStrip item={first} items={architecture.items} ids={ids} dispatch={dispatch}/>}
    {!locked && mode === 'visual' && realBoxes.length > 0 && realBoxes.length === selected.length && <ContainerColours boxes={realBoxes} dispatch={dispatch}/>}
    {allDrawings && !locked && <button className="strip-button" aria-label="Duplicate" data-tip="Duplicate (Ctrl+D)" onClick={() => run('duplicate')}><CopyPlus size={16}/></button>}

@@ -65,6 +65,7 @@ h3 { font-size: 13px; font-weight: 650; }
 	--success: #24724d;
 	--danger: #ba3545;
 	--warning: #94610b;
+	--guide: #e0218a;
 	--dependency: #4b5468;
 	/* Unselected Terraform dependency lines: barely there, so the diagram reads first. */
 	--dependency-quiet: #b4bccb;
@@ -94,6 +95,7 @@ h3 { font-size: 13px; font-weight: 650; }
 	--success: #9eceb0;
 	--danger: #ff9ca6;
 	--warning: #eac173;
+	--guide: #ff6fb5;
 	--dependency: #d3d7e2;
 	--dependency-quiet: #596276;
 }
@@ -879,7 +881,7 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .inspector-content-code { display: flex; flex-direction: column; overflow: hidden; }
 .studio .inspector-content-code > .code-panel { flex: 1; min-height: 0; }
 .alignment-guides { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; overflow: hidden; }
-.alignment-guides line { stroke: var(--accent-ink); stroke-width: 1; stroke-dasharray: 4 3; }
+.alignment-guides line { stroke: var(--guide); stroke-width: 1.5; }
 /* Above selected nodes and React Flow's connection-line tier (1001), so group corners win hit tests. */
 .selection-resize { position: absolute; left: 0; top: 0; z-index: 1002; box-sizing: border-box; border: 1px dashed var(--accent-ink); pointer-events: none; transform-origin: 0 0; }
 .selection-resize[data-active] { border-style: solid; background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -1701,7 +1703,7 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .strip-panel.is-above { top: auto; bottom: calc(100% + 10px); }
 .strip-align { display: grid; grid-template-columns: repeat(4, 32px); gap: 2px; } .strip-align > button:disabled { opacity: .35; }
 .strip-list { display: grid; gap: 1px; max-height: 260px; min-width: 150px; overflow: hidden auto; }
-.strip-panel .strip-list > button.strip-list-item { flex: none; min-height: 28px; padding: 3px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; white-space: nowrap; cursor: pointer; } .strip-panel .strip-list > button.strip-list-item:hover { background: var(--hover); } .strip-panel .strip-list > button.strip-list-item[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
+.strip-panel .strip-list > button.strip-list-item { flex: none; min-height: 34px; font-size: 16px; justify-content: flex-start; justify-items: start; padding: 3px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; white-space: nowrap; cursor: pointer; } .strip-panel .strip-list > button.strip-list-item:hover { background: var(--hover); } .strip-panel .strip-list > button.strip-list-item[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
 .strip-stepper { display: flex; align-items: center; } .strip-size-value { min-width: 28px; font-size: 12px; } .strip-font-name { font-size: 14px; }
 .strip-steps { display: grid; } .selection-controls .selection-quick-actions .strip-steps > button, .strip-steps > button { display: grid; place-items: center; width: 16px; height: 14px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; } .strip-steps > button:hover { color: var(--text); }
 .strip-panel { position: absolute; z-index: 45; top: calc(100% + 10px); left: 50%; translate: -50% 0; display: grid; gap: 10px; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-solid); color: var(--text); box-shadow: 0 1px 2px #0000000f, 0 14px 32px -12px #00000055; animation: cf-pop .14s cubic-bezier(.2, .8, .3, 1); }
@@ -1777,7 +1779,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .react-flow__node:not(.selected) .board-item.note:hover { filter: brightness(.985); box-shadow: 0 8px 18px -10px #00000059; }
 .react-flow__node:not(.selected) .resource-node:hover img { filter: drop-shadow(0 4px 8px #00000033); }
 .loose-connection .react-flow__edge-path, .react-flow__edge-design .react-flow__edge-path { transition: stroke-width .12s ease, filter .12s ease; }
-.loose-connection:hover .react-flow__edge-path, .react-flow__edge-design:hover .react-flow__edge-path { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent)); }
+.loose-connection:hover .react-flow__edge-path, .react-flow__edge-design:hover .react-flow__edge-path { stroke-width: calc(var(--line-width, 1.5px) + 1.5px) !important; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent)); }
+/* As easy to hit zoomed out as zoomed in. */
+.react-flow__edge-design .react-flow__edge-interaction { vector-effect: non-scaling-stroke; }
 .quick-add-list li[role="option"] { transition: background-color .1s ease, box-shadow .1s ease; }
 .quick-add-providers button:hover { border-color: var(--accent); color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
@@ -1856,7 +1860,11 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 /* Mind maps */
 .mind-branches { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .mind-branches path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.mind-branches path[data-moving] { opacity: .25; }
+.mind-menu-panel .shape-menu-more { width: 100%; }
+.mind-branches path.mind-branch-line { transition: stroke-width .12s ease; }
+.mind-branches path.mind-branch-hit { stroke: transparent; stroke-width: 18px; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
+.mind-branches g:hover > .mind-branch-line { stroke-width: calc(var(--line-width, 2px) + 1.5px); }
+.mind-branches g[data-moving] { opacity: .25; }
 .mind-branches .mind-drop-target { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); }
 .mind-branches .mind-drop-line { stroke: var(--accent); }
 .board-item.is-mind { border: 0 solid transparent; border-radius: 6px; padding: 0; }
@@ -1873,6 +1881,7 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .mind-menu-panel { width: 292px; }
 .mind-menu-panel > strong { font-size: 13px; }
 .mind-menu-panel > p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.mind-thickness { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; white-space: nowrap; }
 .mind-templates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .canvas-tools .mind-templates > button { width: auto; height: 92px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
 .canvas-tools .mind-templates > button:hover { border-color: var(--accent); }
@@ -1959,6 +1968,7 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .shape-group > .pack-more { width: 100%; min-height: 28px; margin-top: 2px; border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .pack-more:hover { color: var(--accent); }
 .pattern-library h3 { margin: 10px 0 8px; font-size: 12px; font-weight: 600; }
+.diagram-grid .component-thumbnail { width: 100%; height: 38px; }
 .pattern-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .pattern-list button { display: flex; flex-direction: column; gap: 3px; width: 100%; height: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--text); text-align: left; cursor: grab; }
 .pattern-list button:hover { border-color: var(--accent); }

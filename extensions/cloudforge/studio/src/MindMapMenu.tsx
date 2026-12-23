@@ -20,7 +20,7 @@ export function MindThumbnail({ template }: { template: MindTemplate }) {
 const MindMapIcon = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="9" width="7" height="6" rx="3"/><path d="M9 12h6M9 12c4 0 2-7 6-7M9 12c4 0 2 7 6 7"/><path d="M17.5 5H21M17.5 12H21M17.5 19H21" strokeWidth="3.5"/></svg>;
 
 /** The mind-map button on the creation toolbar, where Miro keeps it too: six ways to start one. */
-export function MindMapMenu({ onAdd }: { onAdd: (template: MindTemplate) => void }) {
+export function MindMapMenu({ onAdd, onDiagrams }: { onAdd: (template: MindTemplate) => void; /** Opens every other kind of diagram. */ onDiagrams?: () => void }) {
 	const [open, setOpen] = useState(false); const root = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (!open) { return; }
@@ -34,7 +34,8 @@ export function MindMapMenu({ onAdd }: { onAdd: (template: MindTemplate) => void
 			<strong>Mind maps</strong>
 			<div className="mind-templates">{mindTemplates.map(template => <button key={template.id} type="button" aria-label={'Add mind map: ' + template.label.toLowerCase()} title={template.label + ' · click to add or drag to place'} draggable
 				onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-mind', template.id)} onDragEnd={() => setOpen(false)} onClick={() => { setOpen(false); onAdd(template); }}><MindThumbnail template={template}/></button>)}</div>
-			<p><kbd>Tab</kbd> adds a branch, <kbd>Enter</kbd> adds one beside it. Paste a list onto a node to turn it into branches.</p>
+			<p><kbd>Tab</kbd> adds a branch, <kbd>Enter</kbd> adds one after it and <kbd>Shift</kbd>+<kbd>Enter</kbd> one before. <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> moves a node. Click a line to change it. Paste a list onto a node to turn it into branches.</p>
+			{onDiagrams && <button type="button" className="shape-menu-more" onClick={() => { setOpen(false); onDiagrams(); }}>More diagrams</button>}
 		</div>}
 	</div>;
 }

@@ -46,8 +46,63 @@ export function spacingSnap(moving: Span, targets: Span[], threshold: number): S
 }
 
 
-/** Presentation geometry only. A selection moves as one unit; container descendants never snap to themselves. */
-export function alignmentGuides(boxes: GuideBox[], ids: string[], zoom: number) {
+type Box = Pick<GuideBox, 'x' | 'y' | 'width' | 'height'>;
+
+/** One line for each edge or centre of `box` that others share, running past everything that lines up on it. */
+function matchingLines(box: Box, targets: readonly Box[], axis: 'x' | 'y', padding: number, edges: readonly number[] = [0, 0.5, 1]): GuideLine[] {
+	const flat = axis === 'x'; const start = (item: Box) => flat ? item.x : item.y; const size = (item: Box) => flat ? item.width : item.height;
+	const cross = (item: Box) => flat ? item.y : item.x; const crossEnd = (item: Box) => cross(item) + (flat ? item.height : item.width);
+	const shared = (at: number, target: Box) => [0, 0.5, 1].some(part => Math.abs(start(target) + size(target) * part - at) < 0.5);
+	// Where both edges line up the centre does too, which goes without saying.
+	const both = edges.length === 3 && targets.some(target => shared(start(box), target)) && targets.some(target => shared(start(box) + size(box), target));
+	const lines: GuideLine[] = [];
+	for (const edge of edges) {
+		if (both && edge === 0.5) { continue; }
+		const at = start(box) + size(box) * edge; let low = cross(box); let high = crossEnd(box); let found = false;
+		for (const target of targets) {
+			if (!shared(at, target)) { continue; }
+			found = true; low = Math.min(low, cross(target)); high = Math.max(high, crossEnd(target));
+		}
+		if (found) { lines.push(flat ? { x1: at, x2: at, y1: low - padding, y2: high + padding } : { y1: at, y2: at, x1: low - padding, x2: high + padding }); }
+	}
+	return lines;
+}
+
+/**
+ * Guides while one element is resized. Only the edges that moved since `from` can snap: to the edges and
+ * centres of other elements, or to the size of another one. `fixed` shows the lines without snapping.
+ */
+export function resizeGuides(boxes: GuideBox[], id: string, from: Box, zoom: number, fixed = false): { box: Box; lines: GuideLine[] } {
+	const byId = new Map(boxes.map(box => [box.id, box])); const box = byId.get(id);
+	if (!box) { return { box: from, lines: [] }; }
+	const inside = (item: GuideBox | undefined, outer: string) => { const seen = new Set<string>(); for (let at = item?.parentId; at && !seen.has(at); at = byId.get(at)?.parentId) { if (at === outer) { return true; } seen.add(at); } return false; };
+	const targets = boxes.filter(item => item.id !== id && item.width > 0 && item.height > 0 && !inside(item, id));
+	const scale = Math.max(0.1, Number.isFinite(zoom) ? zoom : 1); const threshold = 6 / scale; const next = { x: box.x, y: box.y, width: box.width, height: box.height }; const lines: GuideLine[] = [];
+	for (const axis of ['x', 'y'] as const) {
+		const size = axis === 'x' ? 'width' : 'height'; const low = Math.abs(box[axis] - from[axis]) > 0.01; const high = Math.abs(box[axis] + box[size] - from[axis] - from[size]) > 0.01;
+		if (!low && !high) { continue; }
+		if (!fixed) {
+			const edge = low ? box[axis] : box[axis] + box[size]; const other = low ? box[axis] + box[size] : box[axis]; let best: number | undefined;
+			const offer = (at: number) => { if (Math.abs(at - edge) <= threshold && (best === undefined || Math.abs(at - edge) < Math.abs(best - edge))) { best = at; } };
+			for (const item of targets) {
+				for (const part of [0, 0.5, 1]) { offer(item[axis] + item[size] * part); }
+				if (item.parentId === box.parentId) { offer(low ? other - item[size] : other + item[size]); }
+			}
+			if (best !== undefined && Math.abs(best - other) > 1) { next[size] = Math.abs(other - best); if (low) { next[axis] = best; } }
+		}
+	}
+	for (const axis of ['x', 'y'] as const) {
+		const size = axis === 'x' ? 'width' : 'height'; const low = Math.abs(box[axis] - from[axis]) > 0.01; const high = Math.abs(box[axis] + box[size] - from[axis] - from[size]) > 0.01;
+		if (low || high) { lines.push(...matchingLines(next, targets, axis, 8 / scale, [...(low ? [0] : []), ...(high ? [1] : [])])); }
+		// The same size as a neighbour: a measure across both.
+		const twin = (low || high) && targets.filter(item => item.parentId === box.parentId && Math.abs(item[size] - next[size]) < 0.5).sort((a, b) => Math.hypot(a.x - next.x, a.y - next.y) - Math.hypot(b.x - next.x, b.y - next.y))[0];
+		if (twin) { for (const item of [next, twin]) { lines.push(axis === 'x' ? { x1: item.x, x2: item.x + item.width, y1: item.y - 8 / scale, y2: item.y - 8 / scale, kind: 'spacing' } : { y1: item.y, y2: item.y + item.height, x1: item.x - 8 / scale, x2: item.x - 8 / scale, kind: 'spacing' }); } }
+	}
+	return { box: next, lines };
+}
+
+/** Presentation geometry only. `fixed` shows what lines up without moving anything, for when the grid decides. A selection moves as one unit; container descendants never snap to themselves. */
+export function alignmentGuides(boxes: GuideBox[], ids: string[], zoom: number, fixed = false) {
 	const selected = new Set(ids); const byId = new Map(boxes.map(box => [box.id, box]));
 	function ancestors(box: GuideBox) {
 		const result = new Set<string>(); let parent = box.parentId;
@@ -63,7 +118,7 @@ export function alignmentGuides(boxes: GuideBox[], ids: string[], zoom: number) 
 	const x = Math.min(...moving.map(box => box.x)); const y = Math.min(...moving.map(box => box.y));
 	const width = Math.max(...moving.map(box => box.x + box.width)) - x; const height = Math.max(...moving.map(box => box.y + box.height)) - y;
 	const scale = Math.max(0.1, Number.isFinite(zoom) ? zoom : 1);
-	const threshold = 6 / scale;
+	const threshold = fixed ? 0.5 : 6 / scale;
 	let horizontal: { delta: number; at: number; box: GuideBox } | undefined;
 	let vertical: { delta: number; at: number; box: GuideBox } | undefined;
 	for (const box of targets) {
@@ -85,7 +140,7 @@ export function alignmentGuides(boxes: GuideBox[], ids: string[], zoom: number) 
 	const ySpacing = spacingSnap({ start: y, size: height, cross: x, crossSize: width }, targets.map(box => ({ start: box.y, size: box.height, cross: box.x, crossSize: box.width })), threshold);
 	if (xSpacing && (!vertical || Math.abs(xSpacing.delta) < Math.abs(vertical.delta))) { vertical = undefined; } else if (xSpacing) { xSpacing.pairs = []; }
 	if (ySpacing && (!horizontal || Math.abs(ySpacing.delta) < Math.abs(horizontal.delta))) { horizontal = undefined; } else if (ySpacing) { ySpacing.pairs = []; }
-	const dx = vertical?.delta ?? (xSpacing?.pairs.length ? xSpacing.delta : 0); const dy = horizontal?.delta ?? (ySpacing?.pairs.length ? ySpacing.delta : 0); const padding = 8 / scale;
+	const dx = fixed ? 0 : vertical?.delta ?? (xSpacing?.pairs.length ? xSpacing.delta : 0); const dy = fixed ? 0 : horizontal?.delta ?? (ySpacing?.pairs.length ? ySpacing.delta : 0); const padding = 8 / scale;
 	const lines: GuideLine[] = [];
 	// Gap markers sit midway across the overlap of each pair; the moving span also takes the other axis's snap.
 	const markers = (snap: SpacingSnap, crossShift: number, horizontalAxis: boolean) => snap.pairs.map(([a, b]): GuideLine => {
@@ -95,7 +150,8 @@ export function alignmentGuides(boxes: GuideBox[], ids: string[], zoom: number) 
 	});
 	if (xSpacing?.pairs.length) { lines.push(...markers(xSpacing, dy, true)); }
 	if (ySpacing?.pairs.length) { lines.push(...markers(ySpacing, dx, false)); }
-	if (vertical) { lines.push({ x1: vertical.at, x2: vertical.at, y1: Math.min(y + dy, vertical.box.y) - padding, y2: Math.max(y + dy + height, vertical.box.y + vertical.box.height) + padding }); }
-	if (horizontal) { lines.push({ y1: horizontal.at, y2: horizontal.at, x1: Math.min(x + dx, horizontal.box.x) - padding, x2: Math.max(x + dx + width, horizontal.box.x + horizontal.box.width) + padding }); }
+	const moved = { x: x + dx, y: y + dy, width, height };
+	if (vertical) { lines.push(...matchingLines(moved, targets, 'x', padding)); }
+	if (horizontal) { lines.push(...matchingLines(moved, targets, 'y', padding)); }
 	return { dx, dy, roots, lines };
 }

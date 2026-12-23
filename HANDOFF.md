@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Diagrams in the library, guide lines and line thickness, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`. Studio only. Not merged, not installed (Dale: no installer until asked).
+
+- Diagrams: studio/src/diagramTemplates.ts holds 29 diagrams made of ordinary shapes, notes, lines and mind-map nodes. DiagramLibrary.tsx shows them as tiles under Design and in a panel. They are placed through `addReady('diagram:<id>')`, the library search and prompt bar find them, and `add_pattern` offers them to the linked AI.
+- Guide lines were switched off by Snap to grid. They now show with it on, without moving anything (`fixed` in alignmentGuides.ts), and while resizing (`resizeGuides`). React Flow reports the pointer's own size at the end of a resize, so resizeSnap.ts hands over the size the guides settled on.
+- Lines: hover adds 1.5 px, the area to hit is the same at every zoom, new lines take the last chosen thickness (lineLook.ts, 2 px at first). Lines saved without a width still draw at 1.5 px.
+- Mind maps: click a line to edit it, thickness for one line or the whole map (`weight`), add a node in between, Shift+Enter adds before, Alt+arrows reorder, fold all.
+- Checks: Studio type check and full Studio tests; library, all 29 diagrams, guides and mind maps seen in the browser version. Not run: the Windows app.
+
 ## Everything merged, 23 December 2026
 
 Dale asked to merge only: no installer was built or installed. Merged: CloudForge-Backend PR 46 (`13e5ef2`), cloudforge-agent PR 11 into `dev` (`91752f7`, its CI jobs never got a runner), cloudforge-code PR 109 (`1cc95a0`), then PR 106 together with the template add, variable and dev-update fixes from `claude/project-thread-dun4ng`. Sections below that say "not merged" are older than this one. The installed app needs a new installer to get the desktop core changes. Not run: core type check, core unit tests, a full app build.

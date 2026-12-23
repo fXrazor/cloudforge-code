@@ -14,6 +14,7 @@ import { canvasElements, selectionFragment, type CanvasCommand, type TextAppeara
 import { clearSpot, componentBounds, componentBoxes, placeComponent } from './components.ts';
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { patternDrawing } from './designPatterns.ts';
+import { diagramDrawing } from './diagramTemplates.ts';
 import { docCard, docLimit, type DocKind } from './elementDocs.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition, fieldPath, type FieldTarget } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -292,7 +293,7 @@ const runs: Readonly<Record<string, Run>> = {
 		editor.say(change === 'add' ? `Add a lane${title ? ` “${title}”` : ''}` : change === 'rename' ? `Rename the lane ${name} to “${title}”` : change === 'remove' ? `Remove the lane ${name}` : change === 'resize' ? `Resize the lane ${name}` : `Move the lane ${name} ${change}`);
 	},
 	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart or a mindmap.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
-	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
+	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? diagramDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
 	add_block(editor, given) { const id = given.block as BlockId; const { id: _id, positions: _positions, members: _members, ...item } = blockItem(id, '', { x: 0, y: 0 }, given.name as string | undefined); editor.add(item, given); editor.say(`Add a ${blocks[id].label.toLowerCase()} block “${plain(item.text)}”`); },
 	make_real(editor, { on, cloud }) {
 		const provider = cloud as Provider; const ids = on as string[]; if (!blocksIn(editor.architecture, ids).length) { fail(`${editor.name(ids[0])} is not a cloud-neutral block.`); }
@@ -342,9 +343,10 @@ const runs: Readonly<Record<string, Run>> = {
 	add_card(editor, given) { const card = docCard(given.kind as DocKind, '', { x: 0, y: 0 }, given.title as string, given.markdown as string | undefined); editor.add({ kind: 'shape', shape: 'rectangle', card: true, doc: card.doc, text: card.text, width: card.width, height: card.height }, given); editor.say(`Add the documentation card “${plain(card.text)}”`); },
 	add_branch(editor, { on, items }) { const lines = outlineFromText(items as string, () => editor.id(), 100); editor.mind({ op: 'outline', to: on as string, lines }, `${editor.name(on as string)} is not part of a mind map.`); lines.forEach(line => editor.call(line.id, line.text)); editor.say(`Add ${lines.length === 1 ? `“${plain(lines[0].text)}”` : lines.length + ' nodes'} below ${editor.name(on as string)}`); },
 	mind_move(editor, { on, to }) { const id = on as string; const name = editor.name(id); if (to) { editor.mind({ op: 'reparent', ids: [id], to: to as string }, `${name} cannot hang from that.`); editor.say(`Move the branch ${name} below ${editor.name(to as string)}`); } else { const box = componentBounds(editor.architecture); editor.mind({ op: 'detach', id, position: { x: box.x, y: box.y + box.height + 80 } }, `${name} is not a branch.`); editor.say(`Break ${name} off as a map of its own`); } },
-	mind_layout(editor, { on, layout, line, shape, colourful, tidy, fold }) {
-		const id = on as string; const name = editor.name(id); if ([layout, line, shape, colourful, tidy, fold].every(value => value === undefined)) { fail('Nothing about the mind map was given to change.'); } const same = `The map with ${name} is already like that.`;
+	mind_layout(editor, { on, layout, line, thickness, shape, colourful, tidy, fold }) {
+		const id = on as string; const name = editor.name(id); if ([layout, line, thickness, shape, colourful, tidy, fold].every(value => value === undefined)) { fail('Nothing about the mind map was given to change.'); } const same = `The map with ${name} is already like that.`;
 		if (layout || line || colourful !== undefined) { editor.mind({ op: 'map', id, ...(layout ? { layout: layout as MindLayout } : {}), ...(line ? { line: line as MindLine } : {}), ...(colourful !== undefined ? { colours: colourful ? 'colourful' : 'plain' } : {}) }, same); }
+		if (thickness !== undefined) { editor.mind({ op: 'weight', ids: [id], width: thickness as number }, same); }
 		if (shape) { editor.mind({ op: 'shape', ids: [id], shape: shape as MindShape }, same); } if (fold !== undefined) { editor.mind({ op: 'collapse', id, on: fold as boolean }, same); } if (tidy) { editor.mind({ op: 'tidy', id }, same); } editor.say(`Change the mind map with ${name}`);
 	}
 };
