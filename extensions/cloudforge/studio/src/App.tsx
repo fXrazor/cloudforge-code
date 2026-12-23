@@ -127,7 +127,7 @@ import type { EditResult } from './canvasEdits.ts';
 import { DocPanel } from './DocPanel.tsx';
 import { DocumentView } from './DocumentView.tsx';
 import { isPackedDocument, type PackedDocument } from './securePackage.ts';
-import { findElement, pageBacklinks, pageElements, pageRef } from './pageLinks.ts';
+import { findElement, pageBacklinks, pageElements, pageRef, type ProjectPage } from './pageLinks.ts';
 import { pageFrom } from './pageFrom.ts';
 import { resizeBounds } from './resizeGeometry.ts';
 import { PatternLibrary } from './PatternLibrary.tsx';
@@ -3134,7 +3134,7 @@ export function Studio() {
 						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} sketch={canSketchTerraform} onAddTerraform={canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
 							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
 						{documentOpen && canvasShown && <DocumentView architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
-						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} {...(hostBridge.isHosted ? { onKeep: (page: ProjectPage) => hostBridge.post({ type: 'keepPage', page }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						<Suspense fallback={null}>{sending && <SendDocument architecture={shownDesign} only={sending.only} picture={presentationSvg} onFile={(name, text) => saveTextFile('html', name, text)} onClose={() => setSending(undefined)}/>}
 							{received && <OpenDocument text={received} onAdd={addPackedPages} onClose={() => setReceived('')}/>}</Suspense>
 						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}

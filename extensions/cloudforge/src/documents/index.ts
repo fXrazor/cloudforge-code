@@ -10,10 +10,13 @@ import { DocumentsView, nodeUri, type DocumentNode } from './documentsView.ts';
 import { DocumentTabs, type DocumentsHost } from './documentTabs.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { nameOf, newPageText } from './pageModel.ts';
-import { libraryViews, type LibraryViewId } from './pageProtocol.ts';
+import { libraryViews, type KeptPage, type LibraryViewId } from './pageProtocol.ts';
+
+/** What the rest of CloudForge can do with the project documents. */
+export interface ProjectDocuments { /** Writes a page of the canvas as a file, and offers to open it. */ keep(page: KeptPage): Promise<void> }
 
 /** Project documents: the list in the side panel, pages as tabs, and the tab with the work of the project. */
-export function activateDocuments(context: ExtensionContext, host: DocumentsHost): void {
+export function activateDocuments(context: ExtensionContext, host: DocumentsHost): ProjectDocuments {
 	const index = new DocumentIndex(); const actions = new DocumentActions(index); const view = new DocumentsView(index, context.workspaceState); const tabs = new DocumentTabs(context, actions, host);
 	const tree = window.createTreeView('cloudforge.documents', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true, canSelectMany: false });
 	const pageOf = (target: unknown): PageSummary | undefined => { const node = target as DocumentNode | undefined; if (node?.kind === 'page') { return index.page(node.page.path) ?? node.page; } const uri = target instanceof Uri ? target : tree.selection[0]?.kind === 'page' ? undefined : activePage(); const path = uri && index.pathOf(uri); const [selected] = tree.selection; return path ? index.page(path) : selected?.kind === 'page' ? selected.page : undefined; };
@@ -41,6 +44,7 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	};
 	// A page that was only just made is in the list after the next scan.
 	context.subscriptions.push(window.tabGroups.onDidChangeTabs(follow), index.onDidChange(follow), tree.onDidChangeVisibility(follow));
+	return { keep: page => actions.keep(page) };
 }
 
 /** VS Code opens a renamed Markdown file as text. A file that was open as a page stays open as a page. */

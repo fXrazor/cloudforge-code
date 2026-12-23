@@ -41,6 +41,7 @@ export const pageTypes: readonly PageType[] = [
 	{ id: 'daily', label: 'Daily note', plural: 'Daily notes', icon: 'calendar', colour: '#b3541e', folder: 'daily', properties: ['date'], body: '## Today\n- [ ] \n\n## Notes\n' },
 	{ id: 'concept', label: 'Concept', plural: 'Concepts', icon: 'mortar-board', colour: '#2b8a3e', folder: 'concepts', properties: ['domain', 'last reviewed', 'next review', 'completed', 'source', 'tags'], body: '## In one sentence\n\n## How it works\n\n## When to use it\n\n## Easy to get wrong\n' },
 	{ id: 'api', label: 'API', plural: 'APIs', icon: 'symbol-interface', colour: '#1769c2', folder: 'apis', properties: ['service', 'owner', 'tags'], body: pageTemplates.api },
+	{ id: 'slo', label: 'SLO', plural: 'SLOs', icon: 'pulse', colour: '#2b8a3e', folder: 'slos', properties: ['service', 'owner', 'about', 'tags'], body: pageTemplates.slo },
 	{ id: 'policy', label: 'Policy', plural: 'Policies', icon: 'shield', colour: '#b3541e', folder: 'policies', properties: ['owner', 'about', 'tags'], body: pageTemplates.policy },
 ];
 

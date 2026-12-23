@@ -81,6 +81,7 @@ import {
 	type WebviewToExtensionMessage
 } from './protocol';
 import type { FormSchema } from './schemaForm';
+import type { KeptPage } from '../documents/pageProtocol';
 import type { ValidationRun } from './validationRunner';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 
@@ -261,6 +262,8 @@ export interface CanvasPanelHost {
 		content: string,
 		encoding: 'utf8' | 'base64'
 	): Promise<{ readonly ok: boolean; readonly message: string }>;
+	/** Writes a page of the canvas as a Markdown file among the project documents. */
+	onKeepPage?(page: KeptPage): Promise<void>;
 	/** What the start screen shows when no architecture is open (project name and openable architectures). */
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
@@ -1944,6 +1947,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'keepPage':
+				await this.host.onKeepPage?.(message.page);
+				return;
 			case 'exportArtifact': {
 				if (!this.host.onExportArtifact) {
 					this.post({ type: 'exportResult', ok: false, message: l10n.t('Export is not available in this window.') });

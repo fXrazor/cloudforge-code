@@ -39,3 +39,9 @@ export function pageBacklinks(architecture: Architecture): Map<string, PageEleme
 	}
 	return found;
 }
+
+/** A page of the canvas as a file of the project. Resources keep their links; a file cannot point at a drawing, so those links become words. */
+export interface ProjectPage { readonly pageType: string; readonly title: string; readonly body: string; readonly about?: string }
+export function projectPage(kind: string, title: string, body: string, about?: string): ProjectPage {
+	return { pageType: kind === 'adr' ? 'decision' : kind, title, body: body.replace(/\[((?:\\.|[^\]\\])+)\]\(#([^\s()]+)\)/g, (link, words: string, ref: string) => /^[a-z][a-z0-9_]*\.[\w-]+$/i.test(ref) ? link : words), ...(about ? { about } : {}) };
+}

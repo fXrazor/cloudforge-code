@@ -10,6 +10,7 @@
 import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
+import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
@@ -1632,6 +1633,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
+	/** A page of the canvas that becomes a Markdown file among the project documents. */
+	| { readonly type: 'keepPage'; readonly page: KeptPage }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. `file` saves to its file, or asks for one. */
@@ -2671,6 +2674,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return undefined;
 			}
 			return value.engine ? { type: 'requestEngineInitOffline', engine: value.engine } : { type: 'requestEngineInitOffline' };
+		}
+		case 'keepPage': {
+			const page = keptPage(value.page);
+			return page && { type: 'keepPage', page };
 		}
 		case 'exportArtifact': {
 			if (

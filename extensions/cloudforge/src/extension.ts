@@ -111,7 +111,7 @@ import { RestoreCenterPanel } from './history/restoreCenterPanel';
 import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './history/revisionModel';
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
-import { activateDocuments } from './documents';
+import { activateDocuments, type ProjectDocuments } from './documents';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
@@ -794,6 +794,7 @@ export function activate(context: ExtensionContext): void {
 	statusBar.name = l10n.t('CloudForge Architecture');
 	let currentArchitectureName = l10n.t('Architecture');
 	let forgeHistory: ForgeHistory | undefined;
+	let documents: ProjectDocuments | undefined;
 	let restoreCenter: { refresh(): void } | undefined;
 	// Restore Center (Stage 17): the service keeps architecture history; this records why things changed.
 	const historyConfig = () => workspace.getConfiguration('cloudforge.history');
@@ -3467,6 +3468,7 @@ export function activate(context: ExtensionContext): void {
 		onSelectVarFile: (architectureId, varFile) => onVarFileSelectedHook?.(architectureId, varFile),
 		onSetEngineChoice: (architectureId, choice) => { void setEngineChoice(architectureId, choice); },
 		onOpenCloudAccounts: async targetProvider => { await commands.executeCommand('cloudforge.openCloudAccounts', targetProvider); },
+		onKeepPage: async page => { await documents?.keep(page); },
 		async onExportArtifact(format, suggestedFileName, content, encoding) {
 			const folder = workspace.workspaceFolders?.[0]?.uri;
 			const defaultUri = folder ? Uri.joinPath(folder, suggestedFileName) : Uri.file(suggestedFileName);
@@ -8554,7 +8556,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		openCloudTerminal: (targetProvider, intent, overrideCommand) => openGuardedCloudTerminal(targetProvider, intent, overrideCommand),
 	});
-	activateDocuments(context, {
+	documents = activateDocuments(context, {
 		resources: () => (provider.getGraph()?.nodes ?? []).flatMap(node => node.resourceType ? [{ address: issueAddress({ id: node.id, resourceType: node.resourceType, name: node.name }), label: node.label, type: node.resourceType }] : []),
 		onDidChangeResources: listener => provider.onDidChangeGraph(() => listener()),
 		reveal: async address => {

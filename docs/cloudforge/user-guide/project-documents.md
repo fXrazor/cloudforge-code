@@ -20,7 +20,7 @@ New pages go to the `docs` folder. The setting `cloudforge.documents.folder` cha
 | Incident | What went wrong and when | `docs/incidents` |
 | Meeting | Notes and actions | `docs/meetings` |
 | Daily note | A page for each day | `docs/daily` |
-| Concept, API, Policy, Note | Everything else | their own folders |
+| Concept, API, SLO, Policy, Note | Everything else | their own folders |
 
 Each type starts with its own headings and properties. **Change Page Templates** lets a project use its own.
 
@@ -33,6 +33,10 @@ Each type starts with its own headings and properties. **Change Page Templates**
 - Renaming a page renames the file, and links to it follow.
 
 Pages save shortly after you stop typing. Turn that off with `cloudforge.documents.autoSave`. If a file changes outside CloudForge, the open page shows the new text.
+
+## From the canvas
+
+A page written on the canvas can become a file: open it and choose **Keep in the project documents**. Links to resources stay links. A page with the same name is never replaced without asking.
 
 ## Tracking work
 

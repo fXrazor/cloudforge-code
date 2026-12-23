@@ -8,6 +8,7 @@ import { applyCanvasCommand } from './canvasOperations.ts';
 import { restoreBoard, serializeBoard } from './boardState.ts';
 import { designPatterns, patternDrawing } from './designPatterns.ts';
 import { docCard, docKindIds, documentMarkdown, documentSections, parseDoc, plainDoc, withCardText, type DocSection } from './elementDocs.ts';
+import { projectPage } from './pageLinks.ts';
 import type { Architecture, BoardItem } from './model.ts';
 import { powerPointSlides } from './powerPoint.ts';
 
@@ -47,4 +48,9 @@ test('every pattern draws, with all of it inside its frame', () => {
 		for (const icon of Object.values(pattern.icons ?? {})) { assert.ok(items.some(item => item.icon === icon)); }
 	}
 	assert.equal(docKindIds.length, 6);
+});
+
+test('a page kept with the project keeps links to resources, and turns links to drawings into words', () => {
+	assert.deepEqual(projectPage('adr', 'Private endpoints', 'The [vault](#azurerm_key_vault.shop) and the [\\[old\\] map](#item-4). Not [a page](docs/a.md).', 'azurerm_key_vault.shop'), { pageType: 'decision', title: 'Private endpoints', body: 'The [vault](#azurerm_key_vault.shop) and the \\[old\\] map. Not [a page](docs/a.md).', about: 'azurerm_key_vault.shop' });
+	assert.equal('about' in projectPage('note', 'A', ''), false);
 });

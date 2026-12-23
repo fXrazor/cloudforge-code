@@ -8,8 +8,9 @@
 
 import { commands, env, l10n, Range, ThemeIcon, Uri, ViewColumn, window, workspace, WorkspaceEdit, type TextDocument } from 'vscode';
 import type { DocumentIndex } from './documentIndex.ts';
-import { folderOf, joinPath, nameOf, newPageText, pageBody, pageFileName, propertyOf, readProperties, relinkPage, smallestChange, withHeading, withProperty, withStatus, withTask, type PropertyValue } from './pageModel.ts';
+import { folderOf, joinPath, nameOf, newPageText, pageBody, pageFileName, propertyOf, readProperties, relinkPage, smallestChange, withBody, withHeading, withProperty, withStatus, withTask, type PropertyValue } from './pageModel.ts';
 import type { PageSummary } from './pageLibrary.ts';
+import type { KeptPage } from './pageProtocol.ts';
 import { firstProperties, pageTypes, typeOf, type PageType } from './pageTypes.ts';
 import { localDay, searchPages, sortPages, valueText } from './pageViews.ts';
 
@@ -43,14 +44,24 @@ export class DocumentActions {
 	}
 
 	/** Makes a page and gives its path back. */
-	async create(type: PageType, title: string, properties: Readonly<Record<string, PropertyValue>> = {}): Promise<string | undefined> {
+	async create(type: PageType, title: string, properties: Readonly<Record<string, PropertyValue>> = {}, body?: string): Promise<string | undefined> {
 		const { home } = this.index; if (!home) { void window.showInformationMessage(l10n.t('Open or make a project first. Its documents are kept with it.')); return undefined; }
 		const folder = [this.index.folder, type.folder].filter(Boolean).join('/'); const name = pageFileName(title);
 		const own = this.index.template(type.label); const start = { ...Object.fromEntries(readProperties(own ?? '').flatMap(item => item.value === undefined ? [] : [[item.key, item.value]])), ...firstProperties(type, today()), ...properties };
 		try {
 			let path = ''; for (let count = 1; count < 1000; count++) { path = `${folder}/${name}${count > 1 ? ' ' + count : ''}.md`; const uri = this.index.uriOf(path); if (!uri) { return undefined; } if (!await workspace.fs.stat(uri).then(() => true, () => false)) { break; } }
-			await workspace.fs.writeFile(this.index.uriOf(path)!, new TextEncoder().encode(newPageText(title, start, own === undefined ? type.body : pageBody(own)))); return path;
+			await workspace.fs.writeFile(this.index.uriOf(path)!, new TextEncoder().encode(newPageText(title, start, body ?? (own === undefined ? type.body : pageBody(own))))); return path;
 		} catch { void window.showErrorMessage(l10n.t('CloudForge could not make the page in {0}. Check that you may write to that folder.', folder)); return undefined; }
+	}
+	/** Writes a page of the canvas as a file. A page of the same name is never overwritten without asking. */
+	async keep({ pageType, title, body, about }: KeptPage): Promise<void> {
+		await this.index.ready; const type = typeOf(pageType); const known = this.index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase()); let path: string | undefined;
+		if (known) {
+			const replace = l10n.t('Replace its text'); const both = l10n.t('Keep both'); const picked = await window.showInformationMessage(l10n.t('The project documents already have a page named “{0}”.', known.title), { modal: true, detail: l10n.t('Replacing keeps its properties and can be undone in its tab.') }, replace, both); if (!picked) { return; }
+			if (picked === replace) { if (await this.change(known.path, text => withBody(text, body))) { path = known.path; } else { return; } }
+		}
+		path ??= await this.create(type, title, about ? { about } : {}, body); if (!path) { return; }
+		const open = l10n.t('Open'); if (await window.showInformationMessage(l10n.t('Kept in {0}.', path), open) === open) { await this.open(path); }
 	}
 	private types(): PageType[] { const known = new Set(pageTypes.map(type => type.id)); return [...pageTypes, ...[...new Set(this.index.pages.map(page => page.type))].filter(id => id && !known.has(id)).sort().map(typeOf)]; }
 	async pickType(title: string): Promise<PageType | undefined> { return (await window.showQuickPick(this.types().map(type => ({ label: type.label, iconPath: new ThemeIcon(type.icon), type })), { title, placeHolder: l10n.t('What kind of page?') }))?.type; }

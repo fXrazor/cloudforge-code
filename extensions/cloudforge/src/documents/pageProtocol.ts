@@ -72,3 +72,11 @@ export function pictureKind(bytes: Uint8Array): 'png' | 'jpg' | 'gif' | 'webp' |
 	const starts = (...sign: number[]) => sign.every((byte, at) => bytes[at] === byte);
 	return starts(0x89, 0x50, 0x4e, 0x47) ? 'png' : starts(0xff, 0xd8, 0xff) ? 'jpg' : starts(0x47, 0x49, 0x46, 0x38) ? 'gif' : starts(0x52, 0x49, 0x46, 0x46) && [0x57, 0x45, 0x42, 0x50].every((byte, at) => bytes[8 + at] === byte) ? 'webp' : undefined;
 }
+
+/** A page of the canvas on its way to a file. `about` is the address of the resource it was written on. */
+export interface KeptPage { readonly pageType: string; readonly title: string; readonly body: string; readonly about?: string }
+export function keptPage(value: unknown): KeptPage | undefined {
+	const page = value as Partial<Record<keyof KeptPage, unknown>> | null | undefined; if (!page || typeof page !== 'object') { return undefined; } const { pageType, title, body, about } = page;
+	if (typeof pageType !== 'string' || !/^[a-z]{1,30}$/.test(pageType) || typeof title !== 'string' || !title.trim() || title.length > 200 || typeof body !== 'string' || body.length > MAX_BODY) { return undefined; }
+	return { pageType, title: title.trim(), body, ...(typeof about === 'string' && /^[a-z][a-z0-9_]*\.[\w-]+$/i.test(about) && about.length <= 300 ? { about } : {}) };
+}

@@ -3,24 +3,25 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { lazy, Suspense, useState, type Dispatch } from 'react';
-import { FileCode2, LocateFixed, LockKeyhole, Maximize2, Minimize2, PencilLine, Trash2, X } from 'lucide-react';
+import { BookPlus, FileCode2, LocateFixed, LockKeyhole, Maximize2, Minimize2, PencilLine, Trash2, X } from 'lucide-react';
 import type { Action, BoardItem, Resource } from './model.ts';
 import { docKindIds, docKinds, docLimit, type DocKind } from './elementDocs.ts';
 import { resourceDefinition } from './fixture.ts';
 import { usePageDraft } from './pageDraft.ts';
 import { PageBacklinks } from './PageBacklinks.tsx';
-import type { PageElement } from './pageLinks.ts';
+import { projectPage, type PageElement, type ProjectPage } from './pageLinks.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
 
 // The editor is only fetched once somebody opens a page.
 export const PageEditor = lazy(() => import('./pageEditor/PageEditor.tsx'));
 export const pageTemplates = docKindIds.filter(id => docKinds[id].body).map(id => ({ label: docKinds[id].card, body: docKinds[id].body }));
 
 /** The page beside the canvas: the Markdown documentation of one element. */
-export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLocate, onOpenElement, onSend }: { element: Resource | BoardItem; dispatch: Dispatch<Action>; onClose: () => void; onLocate: () => void;
+export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLocate, onOpenElement, onSend, onKeep }: { element: Resource | BoardItem; dispatch: Dispatch<Action>; onClose: () => void; onLocate: () => void;
 	/** What a page can link to, and what following such a link does. */
 	elements: readonly PageElement[]; onOpenElement: (ref: string) => void;
 	/** The pages and boards that mention this element. */
-	backlinks: readonly PageElement[]; onSend: () => void }) {
+	backlinks: readonly PageElement[]; onSend: () => void; /** Writes this page as a file of the project. */ onKeep?: (page: ProjectPage) => void }) {
 	const { draft, setDraft, saved, kind, card, flush, write } = usePageDraft(element, dispatch); const resource = 'provider' in element ? element : undefined;
 	const [source, setSource] = useState(false); const [wide, setWide] = useState(false); const title = resource ? resource.label || resource.name : (element as BoardItem).text;
 	return <aside className={'doc-panel nodrag nopan nowheel' + (wide ? ' is-wide' : '')} aria-label="Documentation" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onClose(); } }} onPaste={event => event.stopPropagation()}>
@@ -28,6 +29,7 @@ export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLo
 			<div>{resource ? <strong title={title}>{title || 'Unnamed resource'}</strong> : <input key={title} aria-label="Title" className="doc-title" defaultValue={title} placeholder="Untitled" maxLength={200} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.closest('.doc-panel')?.querySelector<HTMLElement>('.page-text, .doc-editor')?.focus(); } }} onBlur={event => { const next = event.target.value.trim(); if (next !== title) { dispatch({ type: 'canvas', command: { kind: 'doc', id: element.id, title: next } }); } }}/>}
 				<small>{resource ? resourceDefinition(resource).label : card ? 'Documentation card' : (element as BoardItem).kind === 'frame' ? 'Frame' : 'Drawing'}</small></div>
 			<button type="button" aria-label={wide ? 'Make the page narrow' : 'Make the page wide'} title={wide ? 'Beside the canvas' : 'Over the canvas'} aria-pressed={wide} onClick={() => setWide(!wide)}>{wide ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
+			{onKeep && <button type="button" aria-label="Keep in the project documents" title="Save as a Markdown file in the project documents" disabled={!draft.trim()} onClick={() => { flush(); onKeep(projectPage(kind, title.trim() || 'Untitled', draft, resource && resourceIdentity(resource))); }}><BookPlus size={14}/></button>}
 			<button type="button" aria-label="Send this page encrypted" title="Send this page as an encrypted file" disabled={!draft.trim()} onClick={() => { flush(); onSend(); }}><LockKeyhole size={14}/></button>
 			<button type="button" aria-label="Show on canvas" title="Show on canvas" onClick={onLocate}><LocateFixed size={15}/></button>
 			<button type="button" aria-label="Close documentation" title="Close (Esc)" onClick={onClose}><X size={16}/></button>

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { editorRef, fromEditorLinks, joinPath, newPageText, pageBody, pageFileName, pageLinks, PageNames, pictureRef, readPageText, readProperties, relativePath, relinkPage, smallestChange, toEditorLinks, wikiRef, withBody, withHeading, withProperty, withStatus, withTask } from '../src/documents/pageModel.ts';
+import { keptPage } from '../src/documents/pageProtocol.ts';
 
 const page = '---\n# kept\ntype: runbook\ntags:\n  - azure\n  - net\nowner: "Sam: ops"\ndue: 2026-12-31\ndone: false\npoints: 3\nlinks: [a, "b, c"]\nodd:\n  deep: 1\n---\n\n# Restart\n\nSee [[Key rotation|keys]] and [plan](../plans/My%20plan.md#top). #urgent\n\n- [ ] Check [[Key rotation]]\n- [x] Done\n\n```sh\n- [ ] not a task [[no]]\n```\n';
 
@@ -78,6 +79,11 @@ test('a new page says its title only when the file name cannot', () => {
 test('properties that point to a renamed page follow it', () => {
 	const names = new PageNames([{ path: 'docs/A.md', title: 'A' }, { path: 'docs/B.md', title: 'B' }]); const text = '---\npart of: "[[A]]"\nblocked by:\n  - "[[B]]"\n  - "[[a|first]]"\nowner: A\n---\nText';
 	assert.equal(relinkPage(text, 'docs/B.md', { before: 'docs/A.md', after: 'docs/Bob\'s.md' }, names), '---\npart of: "[[Bob\'s]]"\nblocked by:\n  - "[[B]]"\n  - "[[Bob\'s|first]]"\nowner: A\n---\nText');
+});
+test('a page of the canvas is only taken when it is one', () => {
+	assert.deepEqual(keptPage({ pageType: 'runbook', title: ' Restore ', body: 'Text', about: 'azurerm_key_vault.shop', other: 1 }), { pageType: 'runbook', title: 'Restore', body: 'Text', about: 'azurerm_key_vault.shop' });
+	assert.deepEqual(keptPage({ pageType: 'note', title: 'A', body: '', about: '../x' }), { pageType: 'note', title: 'A', body: '' });
+	for (const wrong of [undefined, null, 'x', {}, { pageType: '../x', title: 'A', body: '' }, { pageType: 'note', title: ' ', body: '' }, { pageType: 'note', title: 'A' }]) { assert.equal(keptPage(wrong), undefined); }
 });
 test('the heading that repeats the title follows a rename, other headings stay', () => {
 	assert.equal(withHeading('---\ntype: note\n---\n\n# Old name\n\n# Old name\n', 'Old name', 'New'), '---\ntype: note\n---\n\n# New\n\n# Old name\n');
