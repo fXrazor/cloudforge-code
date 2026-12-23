@@ -3475,6 +3475,8 @@ export function activate(context: ExtensionContext): void {
 				? { 'SVG Diagram': ['svg'] }
 				: format === 'pptx'
 				? { [l10n.t('PowerPoint Presentation')]: ['pptx'] }
+				: format === 'html'
+				? { [l10n.t('Encrypted Document')]: ['html'] }
 				: format === 'png'
 					? { 'PNG Image': ['png'] }
 					: format === 'bicep'
@@ -3503,7 +3505,8 @@ export function activate(context: ExtensionContext): void {
 				const openAction = l10n.t('Open File');
 				void window.showInformationMessage(l10n.t('Exported {0}.', suggestedFileName), openAction).then(choice => {
 					if (choice === openAction) {
-						void commands.executeCommand('vscode.open', target);
+						// A web page is for the browser; as text it is only its encrypted form.
+						void (format === 'html' ? env.openExternal(target) : commands.executeCommand('vscode.open', target));
 					}
 				});
 				return { ok: true, message: l10n.t('Saved {0}.', target.path.split('/').pop() ?? suggestedFileName) };

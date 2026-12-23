@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { cardFromNote, editKanban, withKanban, type KanbanEdit } from './kanban.ts';
 import type { ElementDoc } from './elementDocs.ts';
+import { relinked } from './pageLinks.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
 import { editLanes, type LaneEdit } from './swimlanes.ts';
 import { connectionPath } from './connectionGeometry.ts';
 import { applyMindCommand, MindIndex, spreadMindStyle, type MindCommand, type MindNode } from './mindMap.ts';
@@ -489,7 +491,10 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				}
 				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
 			});
-			const items = structuredClone(fragment.items).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean), ...(item.mind ? { mind: copiedMind(item.mind, idMap, !!command.keepNames) } : {}) }));
+			// Copied pages and board cards link to the copies of what was copied with them.
+			const copies = new Map([...fragment.items.map(item => [item.id, idMap[item.id]] as const), ...fragment.resources.map((resource, index) => [resourceIdentity(resource), resourceIdentity(resources[index])] as const)]);
+			const docs = <T extends { doc?: ElementDoc }>(element: T): T => element.doc ? { ...element, doc: { ...element.doc, body: relinked(element.doc.body, copies) } } : element;
+			const items = structuredClone(fragment.items).map(docs).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean), ...(item.mind ? { mind: copiedMind(item.mind, idMap, !!command.keepNames) } : {}), ...(item.kanban ? { kanban: { ...item.kanban, cards: item.kanban.cards.map(card => card.about && copies.has(card.about) ? { ...card, about: copies.get(card.about)! } : card) } } : {}) }));
 			const groups = (fragment.groups ?? []).map(group => ({ ...group, id: idMap[group.id], members: group.members.map(id => idMap[id]).filter(Boolean) })).filter(group => group.id && group.members.length > 1);
 			const connections = fragment.connections.flatMap(link => {
 				const source = remapEndpoint(link.source, idMap, dx, dy); const target = remapEndpoint(link.target, idMap, dx, dy);
@@ -499,7 +504,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				return [{ ...link, id: idMap[link.id] ?? (sourceId && targetId ? sourceId + '-' + targetId : link.id + '-copy'), source, target, ...(waypoint ? { waypoint } : {}), ...(link.points ? { points: link.points.map(point => ({ x: point.x + dx, y: point.y + dy })) } : {}) }];
 			});
 			if ((!source.length && !connections.length) || new Set(connections.map(link => link.id)).size !== connections.length || connections.some(link => architecture.connections.some(existing => existing.id === link.id))) { return architecture; }
-			return { ...architecture, ...(command.variables?.length ? { variables: [...(architecture.variables ?? []), ...command.variables] } : {}), ...(fragment.terraform?.length ? { terraform: [...(architecture.terraform ?? []), ...fragment.terraform] } : {}), resources: [...architecture.resources, ...resources], items: [...architecture.items, ...items], groups: [...(architecture.groups ?? []), ...groups], connections: [...architecture.connections, ...connections], layerOrder: [...sceneOrder(architecture), ...sceneOrder(fragment).map(id => idMap[id])] };
+			return { ...architecture, ...(command.variables?.length ? { variables: [...(architecture.variables ?? []), ...command.variables] } : {}), ...(fragment.terraform?.length ? { terraform: [...(architecture.terraform ?? []), ...fragment.terraform] } : {}), resources: [...architecture.resources, ...resources.map(docs)], items: [...architecture.items, ...items], groups: [...(architecture.groups ?? []), ...groups], connections: [...architecture.connections, ...connections], layerOrder: [...sceneOrder(architecture), ...sceneOrder(fragment).map(id => idMap[id])] };
 		}
 		case 'frameSelection': {
 			if (!command.id || byId.has(command.id)) { return architecture; }

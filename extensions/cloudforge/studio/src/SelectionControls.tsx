@@ -16,13 +16,13 @@ import { elementTitle } from './canvasHit.ts';
 import { AppearanceStrip, ContainerColours, StripMenu } from './AppearanceStrip.tsx';
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, FlipHorizontal2, FlipVertical2, Scaling } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MessageSquarePlus, Check, MoreHorizontal, Pencil, PanelRight, SquareStack } from 'lucide-react';
+import { MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack } from 'lucide-react';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
 import { selectionUnits } from './selectionGeometry.ts';
 
-export type SelectionAction = 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
+export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
 /** The alignment grid, row by row: across then down, each ending with its even spacing. */
 const alignChoices = [
 	['left', 'Align left', AlignStartVertical], ['center', 'Align horizontal centres', AlignCenterVertical], ['right', 'Align right', AlignEndVertical], ['horizontal', 'Equal horizontal gaps', AlignHorizontalDistributeCenter],
@@ -53,6 +53,7 @@ export function selectionActions(architecture: Architecture, ids: string[], hasC
 		{ id: 'frameSelection', label: 'Wrap in frame', enabled: canWrapFrame, shortcut: 'Ctrl+Alt+F', section: 'structure', icon: Frame },
 		...(singleFrame ? [{ id: 'fitFrame' as const, label: 'Fit frame to contents', enabled: true, section: 'structure' as const, icon: Maximize2 }] : []),
 		{ id: locked ? 'unlock' : 'lock', label: locked ? 'Unlock' : 'Lock', enabled: !!selected.length, shortcut: 'Ctrl+L', section: 'structure', icon: locked ? LockOpen : Lock },
+		{ id: 'makePage', label: 'Make a page from this', enabled: selected.some(item => !('kind' in item) || item.kind !== 'ink'), section: 'structure', icon: NotebookPen },
 		{ id: 'saveAsComponent', label: 'Save as component', enabled: !!selected.length, section: 'structure', icon: ComponentIcon },
 		...(canSaveTemplate ? [{ id: 'saveAsTemplate' as const, label: 'Save selection as template…', enabled: architecture.resources.some(resource => ids.includes(resource.id)), section: 'structure' as const, icon: BookmarkPlus }] : []),
 		{ id: 'align-tidy', label: 'Tidy up spacing', enabled: units > 1 && editable, section: 'arrange', icon: LayoutGrid },
@@ -158,6 +159,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
     <div className="strip-list">{[...(resizable(architecture, ids, mode) > 1 ? [['width', 'Match widths'], ['height', 'Match heights'], ['size', 'Match sizes']] : []), ...['0.5', '0.75', '1.25', '1.5', '2'].map(scale => [scale, 'Scale ' + Number(scale) * 100 + '%'])].map(([id, name]) => <button key={id} type="button" className="strip-list-item" onClick={() => run(('size-' + id) as SelectionAction)}>{name}</button>)}</div>
    </StripMenu>}
    {selected.length > 1 && !locked && <button onClick={() => run(grouped?'ungroup':'group')}>{grouped?<Ungroup size={14}/>:<Group size={14}/>} {grouped?'Ungroup':'Group'}</button>}
+   {selected.length > 1 && mode === 'visual' && selected.some(item => 'kind' in item && item.kind === 'note') && <button className="strip-button" aria-label="Make a page from this" data-tip="Make one page from these" onClick={() => run('makePage')}><NotebookPen size={16}/></button>}
    {(selected.length > 1 || resource) && mode === 'visual' && <button className="strip-button" aria-label="Save as component" data-tip="Save as a reusable component" onClick={() => run('saveAsComponent')}><ComponentIcon size={16}/></button>}
    {selected.length === 1 && mode === 'visual' && !(first?.kind === 'ink') && <button className="strip-button" aria-label="Documentation" data-tip={selected[0].doc ? 'Open its page' : 'Write documentation'} aria-pressed={!!selected[0].doc} onClick={() => openDoc(selected[0].id)}><BookOpenText size={16}/></button>}
    {selected.length === 1 && mode === 'visual' && openComments && <button className="strip-button" aria-label="Comment or ask AI" data-tip="Comment, or ask the AI to change it" onClick={() => openComments(selected[0].id)}><MessageSquarePlus size={16}/></button>}

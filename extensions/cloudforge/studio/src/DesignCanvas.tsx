@@ -162,7 +162,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, agentMarks, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	canvasComments, agentMarks, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -181,6 +181,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onInit: (instance: ReactFlowInstance<CanvasNode, DesignEdgeType>) => void;
 	viewports: RefObject<Partial<Record<DesignMode, Viewport>>>;
  onOpenShapes: () => void;
+	/** Writes one documentation page out of these elements. */
+	onMakePage: (ids: string[]) => void;
 	onSaveComponent: (ids: string[]) => void; onOpenComponents: () => void; onPlaceComponent: (id: string, position: { x: number; y: number }) => void;
 	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string, slide?: boolean) => string | undefined;
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
@@ -654,6 +656,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	function run(action: SelectionAction) {
 		const ids = expandGroups(architecture, selectedIds);
 		if (action === 'saveAsComponent') { onSaveComponent(ids); }
+		else if (action === 'makePage') { onMakePage(selectedIds); }
 		else if (action === 'saveAsTemplate') { onSaveSelectionAsTemplate?.(ids); }
 		else if (action === 'clear') { repeatStep.current = null; onSelectionChange([]); setSelectedConnectionId(''); setDependencyPick(undefined); setCreatingConnection(false); setAdditiveSelection(false); bounds.current?.focus(); }
 		else if (action === 'selectAll') { repeatStep.current = null; const folded = hiddenMindIds(architecture.items); onSelectionChange(canvasElements(architecture).filter(item => !folded.has(item.id)).map(item => item.id)); }
@@ -1024,7 +1027,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
 			onDrop={event => {
 				event.preventDefault(); if (mode !== 'visual') { return; }
-    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio)$/i.test(entry.name));
+    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio|html?)$/i.test(entry.name));
     if (file && flow) { const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }); void file.text().then(text => onPlaceDrawing(text, point)); return; }
     const ready = event.dataTransfer.getData('application/x-cloudforge-ready');
     if (ready && ready.length < 80 && flow) { onAddReady(ready, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }

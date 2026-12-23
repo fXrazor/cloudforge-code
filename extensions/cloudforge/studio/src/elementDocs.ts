@@ -6,7 +6,7 @@
 // Documentation on the canvas: every element can carry a page of Markdown, and a documentation card
 // is a drawing that shows its page. Frames and containers are the sections of the document view.
 
-import { withPlainBoards } from './kanban.ts';
+import { cardsIn, isFinished, withPlainBoards, type Kanban } from './kanban.ts';
 import type { Architecture, BoardItem, Position, Resource } from './model.ts';
 import { componentBoxes } from './components.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -45,6 +45,12 @@ export function plainDoc(body: string): string {
 		.replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_, row: string) => row.split('|').map(cell => cell.trim()).join('   ')).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|`)/g, '').replace(/(^|[^\\*\w])\*(?=\S)([^*\n]+)\*/g, '$1$2').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** A Kanban board as Markdown: a heading and a task list for each column. */
+export const boardMarkdown = (board: Kanban) => board.columns.map(column => { const cards = cardsIn(board, column.id); return `**${column.title}**${column.limit ? ` (${cards.length} of at most ${column.limit})` : ` (${cards.length})`}\n\n` + (cards.map(card => {
+	const facts = [card.owner, card.due && 'due ' + card.due, ...(card.tags ?? []).map(tag => tag.label)].filter(Boolean).join(', '); const title = card.title.replace(/\s*\n\s*/g, ' ').replace(/([\\[\]])/g, '\\$1');
+	return `- [${isFinished(board, card) ? 'x' : ' '}] ${card.about && !/[\s()<>"]/.test(card.about) ? `[${title}](#${card.about})` : title}${facts ? ` (${facts})` : ''}`;
+}).join('\n') || '*Nothing here*'); }).join('\n\n');
+
 /** Cards and boards as plain shapes with their text written out, for exports that know nothing of them. */
 export function withCardText(whole: Architecture): Architecture {
 	const architecture = withPlainBoards(whole);
@@ -61,7 +67,9 @@ export interface DocSection {
 	readonly id: string; readonly title: string;
 	/** What the element is: "Virtual network", "Frame", "Runbook". */
 	readonly type: string;
-	readonly doc?: ElementDoc; readonly container: boolean; readonly children: readonly DocSection[];
+	readonly doc?: ElementDoc;
+	/** Its text comes from the drawing itself (a note, a map, a board), so it is not a page to write on here. */
+	readonly drawn?: boolean; readonly container: boolean; readonly children: readonly DocSection[];
 }
 
 /** The design as a document: containers and frames are sections, and what is in them follows in reading order. */
@@ -81,7 +89,7 @@ export function documentSections(architecture: Architecture): DocSection[] {
 	for (const item of architecture.items) {
 		if (item.kind === 'ink' || item.mind?.parent) { continue; }
 		// Loose shapes and labels are part of the picture; they join the document once they have something to say.
-		if (item.kind === 'frame' || item.doc || item.mind || (item.kind === 'note' && item.text.trim())) { place(around(item.id), item); }
+		if (item.kind === 'frame' || item.doc || item.mind || item.kanban || (item.kind === 'note' && item.text.trim())) { place(around(item.id), item); }
 	}
 	const seen = new Set<string>();
 	const section = (element: Resource | BoardItem): DocSection[] => {
@@ -89,8 +97,9 @@ export function documentSections(architecture: Architecture): DocSection[] {
 		seen.add(element.id); const inside = list(element.id);
 		if ('provider' in element) { return [{ id: element.id, title: element.label || element.name || 'Unnamed resource', type: resourceDefinition(element).label, ...(element.doc ? { doc: element.doc } : {}), container: isResourceContainer(element), children: inside }]; }
 		const first = element.text.trim().split('\n')[0];
-		if (element.mind) { return [{ id: element.id, title: first || 'Mind map', type: 'Mind map', doc: { kind: 'note', body: [element.doc?.body, outline(mind, element.id, 0)].filter(Boolean).join('\n\n') }, container: false, children: [] }]; }
-		if (element.kind === 'note' && !element.doc) { return [{ id: element.id, title: first, type: 'Sticky note', doc: { kind: 'note', body: element.text.trim().slice(first.length).trim() }, container: false, children: [] }]; }
+		if (element.kanban) { return [{ id: element.id, title: first || 'Kanban board', type: 'Kanban board', doc: { kind: 'note', body: [element.doc?.body, boardMarkdown(element.kanban)].filter(Boolean).join('\n\n') }, drawn: true, container: false, children: [] }]; }
+		if (element.mind) { return [{ id: element.id, title: first || 'Mind map', type: 'Mind map', doc: { kind: 'note', body: [element.doc?.body, outline(mind, element.id, 0)].filter(Boolean).join('\n\n') }, drawn: true, container: false, children: [] }]; }
+		if (element.kind === 'note' && !element.doc) { return [{ id: element.id, title: first, type: 'Sticky note', doc: { kind: 'note', body: element.text.trim().slice(first.length).trim() }, drawn: true, container: false, children: [] }]; }
 		return [{ id: element.id, title: first || (element.kind === 'frame' ? 'Untitled frame' : 'Untitled'), type: element.kind === 'frame' ? element.slide ? 'Slide' : 'Frame' : element.doc ? docKinds[element.doc.kind].label : 'Drawing', ...(element.doc ? { doc: element.doc } : {}), container: element.kind === 'frame', children: inside }];
 	};
 	const list = (parent: string | undefined): DocSection[] => [...below.get(parent) ?? []].sort((a, b) => {

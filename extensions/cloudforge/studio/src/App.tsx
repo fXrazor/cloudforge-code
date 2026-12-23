@@ -114,7 +114,7 @@ import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { ComponentLibrary } from './ComponentLibrary.tsx';
-import { clearSpot, componentBounds, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
+import { clearSpot, componentBounds, componentBoxes, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
 import { fitArchitecture } from './fitCanvas.ts';
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
@@ -126,8 +126,10 @@ import { commentTarget } from './canvasAsk.ts';
 import type { EditResult } from './canvasEdits.ts';
 import { DocPanel } from './DocPanel.tsx';
 import { DocumentView } from './DocumentView.tsx';
-import { findElement, pageElements } from './pageLinks.ts';
-import { OpenElement } from './Markdown.tsx';
+import { isPackedDocument, type PackedDocument } from './securePackage.ts';
+import { findElement, pageBacklinks, pageElements, pageRef } from './pageLinks.ts';
+import { pageFrom } from './pageFrom.ts';
+import { resizeBounds } from './resizeGeometry.ts';
 import { PatternLibrary } from './PatternLibrary.tsx';
 import { patternDrawing } from './designPatterns.ts';
 import { DiagramLibrary } from './DiagramLibrary.tsx';
@@ -143,6 +145,8 @@ import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArc
 
 // Loaded on first use so they stay out of the code the Studio parses when it opens.
 const TechnicalGraph = lazy(() => import('./TechnicalGraph.tsx').then(module => ({ default: module.TechnicalGraph })));
+const SendDocument = lazy(() => import('./SecureShare.tsx').then(module => ({ default: module.SendDocument })));
+const OpenDocument = lazy(() => import('./SecureShare.tsx').then(module => ({ default: module.OpenDocument })));
 const DeploymentCentre = lazy(() => import('./DeploymentCentre.tsx').then(module => ({ default: module.DeploymentCentre })));
 
 /** A template layout from the host, waiting for the resources the template added. */
@@ -226,7 +230,7 @@ export function Studio() {
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
 	const [assistantStart, setAssistantStart] = useState('');
-	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [patternsOpen, setPatternsOpen] = useState(false); const [diagramsPicked, setDiagramsPicked] = useState(false); const [presenting, setPresenting] = useState(false);
+	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [sending, setSending] = useState<{ only?: string }>(); const [received, setReceived] = useState(''); const [patternsOpen, setPatternsOpen] = useState(false); const [diagramsPicked, setDiagramsPicked] = useState(false); const [presenting, setPresenting] = useState(false);
 	const closeAssistant = () => {
 		setAssistantOpen(false); setAssistantStart('');
 		document.querySelector<HTMLButtonElement>('.sa-trigger')?.focus();
@@ -2849,13 +2853,13 @@ export function Studio() {
 
 	/** Puts a ready-made drawing in the middle of the view, or at a point. */
 	const placeDrawing = (drawing: Partial<Pick<Architecture, 'items' | 'connections' | 'terraform'>>, position?: Position) => {
-		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return false; }
+		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
 		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, views: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [], terraform: drawing.terraform };
 		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect(); const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
-		const at = position ?? (middle && clearSpot(part, architectureRef.current, middle)); if (!at) { return false; }
+		const at = position ?? (middle && clearSpot(part, architectureRef.current, middle)); if (!at) { return undefined; }
 		const { ids, command } = placeComponent(part, architectureRef.current, at, () => crypto.randomUUID()); dispatch({ type: 'canvas', command }); setSelectedIds(ids);
 		const { width, height } = componentBounds(part); if (!position || width > 700 || height > 500) { const wide = Math.max(width * 1.3, 900); const tall = Math.max(height * 1.3, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 240 }); }
-		return true;
+		return ids;
 	};
 	/** Draws a draw.io file. Returns what is wrong with it, or nothing when it was added. */
 	const addDrawio = async (text: string, position?: Position): Promise<string | undefined> => {
@@ -2935,6 +2939,22 @@ export function Studio() {
 			problems: hasBoard ? architecture.resources.flatMap(resource => { const own = findings.filter(item => item.resourceId === resource.id && item.severity === 'error'); const element = elements.find(item => item.id === resource.id); return own.length && element ? [{ ref: element.ref, title: element.title, message: own[0].message + (own.length > 1 ? ` (and ${own.length - 1} more)` : '') }] : []; }) : []
 		};
 	}, [hasBoard, architecture, findings, flow]);
+	const mentions = useMemo(() => { const element = docId && (architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId)); return element ? pageBacklinks(architecture).get(pageRef(element)) ?? [] : []; }, [architecture, docId]);
+	const newPage = (kind: DocKind) => { const placed = placeDrawing({ items: [docCard(kind, 'page', { x: 0, y: 0 }, kind === 'note' ? 'New page' : undefined)] }); return placed ? placed[0] : undefined; };
+	/** Writes one page out of the selection and puts it beside what it came from, which stays as it is. */
+	const makePage = (ids: string[]) => {
+		const page = pageFrom(architecture, ids); if (!page) { setMessage('Select notes, topics or resources to make a page from.'); return; }
+		const card = docCard('note', 'page', { x: 0, y: 0 }, page.title, page.body); const chosen = componentBoxes(architecture).filter(box => ids.includes(box.id)); const box = resizeBounds(chosen);
+		const at = box && clearSpot({ ...architecture, resources: [], connections: [], groups: [], items: [card] }, architecture, { x: box.x + box.width + 48 + card.width / 2, y: box.y + card.height / 2 });
+		const placed = placeDrawing({ items: [card] }, at); if (placed) { setDocId(placed[0]); setMessage(`Made a page from ${ids.length === 1 ? 'the selected element' : ids.length + ' elements'}. They stay on the canvas.`); }
+	};
+	/** Saves text the person asked for: through the desktop's save dialog, or as a browser download. */
+	const saveTextFile = (format: 'markdown' | 'html', name: string, text: string) => {
+		if (hostBridge.isHosted) { hostBridge.post({ type: 'exportArtifact', format, suggestedFileName: name, content: text, encoding: 'utf8' }); return; }
+		const url = URL.createObjectURL(new Blob([text], { type: format === 'html' ? 'text/html' : 'text/markdown' })); const link = document.createElement('a'); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+	};
+	const receiveDocument = (text: string) => { if (isPackedDocument(text)) { setReceived(text); } else { setMessage('That is not an encrypted CloudForge document.'); } };
+	const addPackedPages = (document: PackedDocument) => { void import('./packedPages.ts').then(({ packedCards }) => { if (!placeDrawing({ items: packedCards(document, () => crypto.randomUUID()) })) { return; } setReceived(''); setDocumentOpen(false); setMessage(`Added ${document.pages.length === 1 ? 'the page' : document.pages.length + ' pages'} of “${document.title}” as documentation cards.`); }); };
 	const openElement = (ref: string) => { const id = findElement(architecture, ref); if (!id) { setMessage('That element is no longer in this design.'); return; } setDocumentOpen(false); showOnCanvas(id); };
 	const documented = docId ? architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId) : undefined;
 	const discussed = commentId && hostBridge.isHosted ? architecture.resources.find(item => item.id === commentId) ?? architecture.items.find(item => item.id === commentId) : undefined;
@@ -3044,7 +3064,7 @@ export function Studio() {
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
 				onRename={renameArchitecture}
-				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle} onImportDrawing={file => { void file.text().then(text => isDrawio(text) ? addDrawio(text) : 'That is not a draw.io file.').then(wrong => { if (wrong) { setMessage(wrong); } }); }}
+				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle} onOpenDocument={file => { void file.text().then(receiveDocument); }} onImportDrawing={file => { void file.text().then(text => isDrawio(text) ? addDrawio(text) : 'That is not a draw.io file.').then(wrong => { if (wrong) { setMessage(wrong); } }); }}
 				canPresent={canvasShown} onPresent={() => { setDocumentOpen(false); setPresenting(true); }} documentOpen={documentOpen} onDocument={() => { if (mode !== 'visual') { switchMode('visual'); } setDocumentOpen(value => !value); }} onToggleLibrary={() => { setPatternsOpen(false); setLibraryOpen(value => !value); }} onToggleInspector={() => setInspectorOpen(value => !value)}
 				host={hostBridge.isHosted ? {
 					isHosted: true,
@@ -3106,15 +3126,17 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
 						<DesignCanvas agentMarks={agentMarks} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
-							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
+							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
 						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} sketch={canSketchTerraform} onAddTerraform={canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
 							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
-						{documentOpen && canvasShown && <OpenElement.Provider value={openElement}><DocumentView architecture={shownDesign} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }}/></OpenElement.Provider>}
-						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} onOpenElement={openElement} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						{documentOpen && canvasShown && <DocumentView architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
+						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						<Suspense fallback={null}>{sending && <SendDocument architecture={shownDesign} only={sending.only} picture={presentationSvg} onFile={(name, text) => saveTextFile('html', name, text)} onClose={() => setSending(undefined)}/>}
+							{received && <OpenDocument text={received} onAdd={addPackedPages} onClose={() => setReceived('')}/>}</Suspense>
 						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}
 							onAct={(action, id) => hostBridge.post({ type: 'canvasComment', action, id })} onChooseModel={() => hostBridge.post({ type: 'canvasModel' })} onApply={applyModelEdits} onClose={() => { setCommentId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => showOnCanvas(discussed.id)}/>}
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} draft={sketch.draft} file={sketch.file} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onKeep={() => keepSketch()} onSaveAs={() => keepSketch(true)} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}

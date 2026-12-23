@@ -108,7 +108,7 @@ export type CanvasGridMode = 'lines' | 'dots' | 'none';
 export type ArchitectureLayer = 'infrastructure' | 'platforms' | 'applications' | 'security' | 'operations';
 export type CanvasFrameColor = 'blue' | 'emerald' | 'amber' | 'violet' | 'slate';
 export type CanvasAnnotationColor = 'amber' | 'blue' | 'emerald' | 'rose';
-export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
+export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
 
 export const ARCHITECTURE_LAYERS: readonly ArchitectureLayer[] = [
 	'infrastructure',
@@ -1854,6 +1854,7 @@ export function isValidExportFileName(value: unknown, format: ExportFormat): val
 		case 'png': return lower.endsWith('.png');
 		case 'pptx': return lower.endsWith('.pptx');
 		case 'markdown': return lower.endsWith('.md');
+		case 'html': return lower.endsWith('.html');
 		case 'bundle': return lower.endsWith('.zip');
 		case 'bicep': return lower.endsWith('.bicep');
 		case 'arm': return lower.endsWith('.json');
@@ -2677,6 +2678,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.format !== 'png'
 				&& value.format !== 'pptx'
 				&& value.format !== 'markdown'
+				&& value.format !== 'html'
 				&& value.format !== 'bicep'
 				&& value.format !== 'arm'
 				&& value.format !== 'cloudformation'

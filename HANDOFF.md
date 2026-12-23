@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Live agents on the drawing, and documents you can send encrypted, 23 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Needs cloudforge-backend pull request 49, which merges first. Not merged, not installed.
+
+- Agents: studio/src/agentCanvas.ts answers `cloudforge_live_canvas` (look, how, edit). It waits while the person drags, refuses what another agent holds, and never changes Terraform. One edit is one undo step. Moves glide (glide.ts), off with reduced motion.
+- Document view: every page is written where it is read (`PageInPlace`), New page adds a documentation card. The saving rules live in pageDraft.ts, shared with the page beside the canvas. "Linked from" comes from `pageBacklinks`. "Make a page from this" (pageFrom.ts) turns notes, maps and boards into one page and links the resources.
+- Encrypted documents: securePackage.ts (PBKDF2-SHA256 with 600,000 rounds, AES-256-GCM, header authenticated) and secureViewer.ts (the page around it: no connections, one script named by its hash). CloudForge reads only the checked pages back, never the HTML inside. Pages that are left out are also left out of the picture (`withoutPages`).
+- pageSecrets.ts notices passwords and keys before a plain Markdown copy or download.
+- Not tested: the Windows app, a real agent, the core tests under src/vs.
+
 ## Kanban boards on the canvas, 23 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, same pull request as the two entries below. Studio only. Not merged, not installed.
