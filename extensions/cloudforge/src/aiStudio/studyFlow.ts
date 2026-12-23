@@ -9,6 +9,7 @@
 // import, so it is unit-tested with `node --test`.
 
 import { conceptHints, findConcept, solve, wordHint } from '../learning/conceptRules.ts';
+import { labConcept } from '../learning/studyLab.ts';
 import { MAX_QUESTIONS, parseAgentQuiz, parseModelQuiz, parseQuizSource, pickQuestions, quizPrompt, type QuizQuestion } from '../learning/quiz.ts';
 import {
 	answerText, complete, IMPORT_FAILURES, isRecord, parseAnswer, parseProfile, profileText, questionText, quizDocument, readEdit, weakDomains,
@@ -33,8 +34,8 @@ export interface StudyHost {
 	templateQuestions(source: { readonly template: string } | { readonly exam: string }): Promise<{ readonly name: string; readonly questions: readonly QuizQuestion[] }>;
 	/** Sends a message to the chat beside the question. */
 	tutor(message: string): Promise<void>;
-	/** Builds a practice architecture from the question on the canvas. False when nothing was built. */
-	build?(question: StudyQuestion, shown: boolean): Promise<boolean>;
+	/** Builds a practice architecture from the question on the canvas, with the answer in it once that was shown. False when nothing was built. */
+	build?(question: StudyQuestion, shown: boolean, exam?: string): Promise<boolean>;
 	profile(): unknown;
 	saveProfile(profile: StudyProfile): void;
 	/** What was open, kept for after a restart. */
@@ -134,7 +135,7 @@ export class StudyFlow {
 			draftAnswer: this.drafts.get(this.draftKey)?.answer ?? item?.answer ?? undefined,
 			sure: this.drafts.get(this.draftKey)?.sure ?? item?.sure ?? undefined,
 			hints: item ? hints.slice(0, item.hints) : [], canHint: !!item && this.canHint(item, hints),
-			canBuild: !!this.host.build && !!item?.question && !!findConcept(item.question),
+			canBuild: !!this.host.build && !!item?.question && !!labConcept(item.question),
 			pictures: this.pictures, pages: item ? this.found.get(place(item)) : undefined
 		};
 	}
@@ -667,7 +668,7 @@ export class StudyFlow {
 			case 'studyBuild':
 				if (exam && !session.finishedAt) { return true; }
 				await this.run('Building the practice architecture…', async () => {
-					if (await this.host.build?.(question, item.shown)) { this.done = 'The practice architecture is open on the canvas. Nothing was deployed.'; }
+					if (await this.host.build?.(question, item.shown, session.certification?.toUpperCase())) { this.done = 'The practice architecture is open on the canvas. Nothing was deployed.'; }
 				});
 				return true;
 			default: return false;

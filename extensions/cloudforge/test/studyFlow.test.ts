@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { StudyFlow, type StudyHost } from '../src/aiStudio/studyFlow.ts';
 import { renderStudy } from '../src/aiStudio/studyView.ts';
+import { studyLab } from '../src/learning/studyLab.ts';
 import { fakeStudy } from './fixtures/fakeStudy.ts';
 
 const NSG = {
@@ -93,6 +94,20 @@ test('guided study: hints in steps, the tutor never has an answer that is not on
 	assert.match(log.tutor[1], /0 of 2 right[^]*I answered: A[^]*Right: D/);
 	await flow.action('studyRetry', undefined);
 	assert.match(html(), /1 of 2/);
+});
+
+test('the practice architecture has the answer in it only once that was shown, and not every question has one', async () => {
+	const built: { name: string; code: string }[] = [];
+	const { flow, html } = await start('guided', { build: async (question, shown, exam) => { const lab = studyLab(question, shown, exam)!; built.push({ name: lab.name, code: lab.files[0].contents }); return true; } });
+	assert.match(html(), /See it on the canvas/);
+	await flow.action('studyBuild', undefined);
+	assert.match(html(), /open on the canvas\. Nothing was deployed/);
+	await flow.action('studySubmit', undefined, { answer: { type: 'options', ids: ['A'] } });
+	assert.match(html(), /Build it on the canvas/);
+	await flow.action('studyBuild', undefined);
+	assert.deepEqual(built.map(lab => [lab.name.startsWith('AZ-104'), /association"/.test(lab.code)]), [[true, false], [true, true]]);
+	await flow.action('studyNext', undefined);
+	assert.doesNotMatch(html(), /on the canvas/);
 });
 
 test('an exam gives no hints, no tutor and no answers until it is finished', async () => {

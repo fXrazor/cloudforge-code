@@ -111,6 +111,7 @@ import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInve
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { ComponentLibrary } from './ComponentLibrary.tsx';
 import { clearSpot, componentBounds, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
+import { fitArchitecture } from './fitCanvas.ts';
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
@@ -618,7 +619,7 @@ export function Studio() {
 		const result = applyBundleLayout(history.present, bundled);
 		dispatch({ type: 'applyContent', architecture: result.architecture });
 		setMessage('Restored the bundle layout: ' + result.matched + ' resources placed, ' + result.drawings + ' drawings, ' + result.connectors + ' connectors' + (result.unmatched ? '; ' + result.unmatched + ' could not be matched to the Terraform' : '') + '.');
-		requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
+		fitArchitecture(flow, result.architecture);
 	}, [history.present, pendingLayoutTick, flow]);
 	// Templates added to (or created as) this architecture: lay each template's layout over the resources it
 	// added once the graph has them. A layout that never finds all of them is applied to those it found after
@@ -656,7 +657,7 @@ export function Studio() {
 			flushViewStateNowRef.current = true;
 			dispatch({ type: 'applyContent', architecture: next });
 			setMessage(notes.join(' '));
-			requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
+			fitArchitecture(flow, next);
 		}
 		if (keep.length) {
 			const timer = setTimeout(() => setPendingLayoutTick(tick => tick + 1), TEMPLATE_LAYOUT_WAIT_MS + 50);
@@ -2627,7 +2628,7 @@ export function Studio() {
 					setSelectedIds(incoming.resources.map(resource => resource.id));
 					setMessage('Imported ' + incoming.resources.length + ' resources and ' + incoming.items.length + ' drawings from ' + incoming.name + '. Use Save to preview and write the Terraform files.' + note);
 				}
-				requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
+				fitArchitecture(flow, incoming);
 			} catch (err) {
 				setMessage(err instanceof Error ? err.message : 'Unable to import that bundle');
 			}
@@ -3002,7 +3003,7 @@ export function Studio() {
 		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
-			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
+			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
 				setIdentityReviewAction(undefined);
 				if (accepted) hostBridge.post({type:'runHostAction',action:identityReviewAction,...(selectedVarFile?{varFile:selectedVarFile}:{})});

@@ -46,6 +46,7 @@ import { LineCapture } from './LineCapture.tsx';
 import { blockArrowBox, lineToolStyle, type LineTool } from './lineTools.ts';
 import { CanvasGrid } from './CanvasGrid.tsx';
 import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
+import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import { AgentMarks } from './AgentMarks.tsx';
 import { ObjectDimensions } from './ObjectDimensions.tsx';
@@ -157,9 +158,6 @@ const canvasShortcuts = [
 
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
-/** Fit inside the floating chrome: tool rail (left), View options (top) and zoom controls (bottom). */
-const canvasFitInsets = { top: 76, right: 28, bottom: 92, left: 84 };
-const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 export const DesignCanvas = memo(function DesignCanvas({
 	canvasComments, agentMarks, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {

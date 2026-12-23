@@ -82,6 +82,7 @@ import { escapeHtml } from '../agent/agentModel.ts';
 import { StudyFlow } from './studyFlow.ts';
 import { renderStudy } from './studyView.ts';
 import { readPages } from '../learning/studyCheck.ts';
+import { studyLab, type StudyLab } from '../learning/studyLab.ts';
 import { EXAM_NAMES } from '../learning/templateLearning.ts';
 import { parseTemplateDetails, parseTemplateList } from '../templates/model.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
@@ -145,6 +146,8 @@ export interface AiStudioHost {
 	bindBeforeRefresh?(ready: () => Promise<void>): void;
 	/** Shows the canvas of the open architecture and makes it the active editor. */
 	revealCanvas?(): Promise<boolean>;
+	/** Creates a new architecture in the open project, under this name or this name with a number, and opens it. False when it was not created. */
+	createArchitecture?(name: string, files: StudyLab['files'], layout: unknown): Promise<boolean>;
 }
 
 // The parts of the bundled engine module (cloudforge-agent-studio.cjs) used here.
@@ -584,6 +587,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			},
 			templateQuestions: source => this.templateQuestions(source),
 			tutor: message => this.tutor(message),
+			...(this.host.createArchitecture ? { build: async (question, shown, exam) => {
+				const lab = studyLab(question, shown, exam);
+				return !!lab && await this.host.createArchitecture!(lab.name, lab.files, lab.layout);
+			} } : {}),
 			profile: () => globalState.get(STUDY_PROFILE_KEY),
 			saveProfile: profile => { void globalState.update(STUDY_PROFILE_KEY, profile); },
 			open: () => workspaceState.get(STUDY_OPEN_KEY),
