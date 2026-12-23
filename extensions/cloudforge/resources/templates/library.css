@@ -410,3 +410,11 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1p
 .exercises summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .notes dt { margin-top: 8px; }
 .notes dd { margin: 2px 0 0; }
+/* Learn tab: sections clearly apart, their parts close together. */
+.learn { display: grid; gap: 28px; }
+.learn h3 { margin: 16px 0 4px; font-size: 13px; font-weight: 600; color: var(--fg-strong); }
+.learn h2 + h3 { margin-top: 10px; }
+.learn p { margin: 6px 0; }
+.learn ul { margin: 4px 0; }
+.learn .btn { margin: 8px 8px 0 0; }
+.learn .two { gap: 28px; }

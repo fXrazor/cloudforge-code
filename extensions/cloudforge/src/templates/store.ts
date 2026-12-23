@@ -19,6 +19,7 @@ export interface TemplateView {
 }
 
 const LIST_LIMIT = 200;
+const MAX_LISTED = 1000;
 /** The online catalogue's status is read again at most this often unless asked. */
 const STATUS_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -128,7 +129,13 @@ export class TemplateStore {
 			return;
 		}
 		const run = (async () => {
-			const result = await this.client.list({ limit: LIST_LIMIT });
+			let result = await this.client.list({ limit: LIST_LIMIT });
+			// The service answers at most 200 at a time; a full My Library must not cut the list short.
+			while (result.ok && result.value.templates.length < Math.min(result.value.total, MAX_LISTED)) {
+				const next = await this.client.list({ limit: LIST_LIMIT, offset: result.value.templates.length });
+				if (!next.ok || !next.value.templates.length) { break; }
+				result = { ok: true, value: { ...result.value, templates: [...result.value.templates, ...next.value.templates] } };
+			}
 			if (result.ok) {
 				this.page = result.value;
 				this.pageError = undefined;

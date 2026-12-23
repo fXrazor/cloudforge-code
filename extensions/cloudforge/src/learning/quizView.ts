@@ -27,7 +27,7 @@ export function renderQuizSetup(setup: QuizSetup): string {
 		return `<section class="card quiz" aria-label="Quiz"><h2>Writing your quiz…</h2><p><span class="spin"></span> ${escapeHtml(setup.model ?? 'The model')} is writing questions about ${escapeHtml(setup.architecture ?? 'this architecture')}.</p><div class="actions">${button('quizClose', 'Cancel')}</div></section>`;
 	}
 	const sources = [
-		...setup.labs.map(lab => ({ value: 'lab:' + lab.id, label: 'This lab: ' + lab.name })),
+		...setup.labs.map(lab => ({ value: 'lab:' + lab.id, label: lab.name })),
 		...(setup.architecture ? [{ value: 'architecture', label: `This architecture: ${setup.architecture}` + (setup.model ? ` (written by ${setup.model})` : ' (connect a model first)') }] : []),
 		...setup.exams.map(exam => ({ value: 'exam:' + exam.id, label: exam.name })),
 	];
@@ -82,6 +82,8 @@ export function renderQuiz(session: QuizSession): string {
 }
 
 export const QUIZ_CSS = `
+.quiz .actions button:not(.primary) { background: transparent; color: var(--vscode-foreground); border-color: var(--vscode-widget-border, var(--vscode-panel-border)); }
+.quiz .actions button:not(.primary):hover { background: var(--vscode-list-hoverBackground); }
 .quiz h2 { font-size: 14px; margin: 0; }
 .quiz h3 { font-size: 12px; margin: 12px 0 6px; }
 .quiz header { flex-wrap: wrap; gap: 2px 8px; }

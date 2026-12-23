@@ -510,7 +510,7 @@
 			const exam = (det.exams || []).find(e => e.id === c.exam);
 			return '<li>' + (exam ? extLink(exam.name, exam.url) : esc(EXAMS[c.exam] || c.exam)) + '<br><span class="note">' + esc(c.skills.join('; ')) + (exam && exam.skillsAsOf ? ' (skills as of ' + esc(exam.skillsAsOf) + ')' : '') + '</span></li>';
 		}).join('');
-		return '<div class="panel"><h2>What you will learn</h2>' + (l.scenario ? '<p>' + esc(l.scenario) + '</p>' : '') + list('Objectives', l.objectives) +
+		return '<div class="learn"><div class="panel"><h2>What you will learn</h2>' + (l.scenario ? '<p>' + esc(l.scenario) + '</p>' : '') + list('Objectives', l.objectives) +
 			(l.quiz.length ? '<p><button type="button" class="btn primary" data-quiz="' + esc(keyOf(t)) + '">Take the quiz (' + plural(l.quiz.length, 'question', 'questions') + ')</button> <span class="note">Opens in AI Studio. No AI model is needed.</span></p>' : '') + '</div>' +
 			(l.exercises.length ? '<div class="panel"><h2>Exercises</h2><ol class="exercises">' + l.exercises.map(x => '<li><strong>' + esc(x.title) + '</strong>' + (x.detail ? '<p>' + esc(x.detail) + '</p>' : '') + (x.expected ? '<details><summary>Show the expected result</summary><p>' + esc(x.expected) + '</p></details>' : '') + '</li>').join('') + '</ol></div>' : '') +
 			'<div class="two"><div class="panel"><h2>Before you deploy</h2><p><strong>' + esc(label) + '.</strong> ' + esc(meaning) + '</p>' +
@@ -520,7 +520,7 @@
 			'<div class="panel"><h2>Why it is built this way</h2>' + l.decisions.map(x => '<h3>' + esc(x.title) + '</h3><p>' + esc(x.detail) + '</p>').join('') + list('Security', l.security) + '</div></div>' +
 			(Object.keys(l.notes).length ? '<div class="panel"><h2>Resource by resource</h2><p class="note">These notes are on the resources when you open the template on the canvas.</p><dl class="notes">' + Object.entries(l.notes).map(([a, n]) => '<dt class="mono">' + esc(a) + '</dt><dd>' + esc(n) + '</dd>').join('') + '</dl></div>' : '') +
 			(exams ? '<div class="panel"><h2>Exam skills it touches</h2><ul class="doc-list">' + exams + '</ul><p class="note">Matched by CloudForge to the published skills. Not endorsed by the exam providers.</p></div>' : '') +
-			(l.links.length ? '<div class="panel"><h2>Official documentation</h2><ul class="doc-list">' + l.links.map(x => '<li>' + extLink(x.title, x.url) + (x.checkedAt ? ' <span class="note">checked ' + esc(shortDate(x.checkedAt)) + '</span>' : '') + '</li>').join('') + '</ul></div>' : '');
+			(l.links.length ? '<div class="panel"><h2>Official documentation</h2><ul class="doc-list">' + l.links.map(x => '<li>' + extLink(x.title, x.url) + (x.checkedAt ? ' <span class="note">checked ' + esc(shortDate(x.checkedAt)) + '</span>' : '') + '</li>').join('') + '</ul></div>' : '') + '</div>';
 	}
 	function listHtml(list) {
 		return '<div class="list"><table><thead><tr><th>Name</th><th>Provider</th><th>Type</th><th>Level</th><th class="num">Resources</th><th>Constraint</th><th>Fit</th></tr></thead><tbody>' +
@@ -1227,6 +1227,16 @@
 		const cat = (catalogue || []).map(c => c.templateId + '@' + c.version).join('|');
 		return ts + '#' + cat + '#' + catalogueTotal;
 	}
+	/** With an architecture open, each card shows whether the template fits it, checked as the card comes near the screen. */
+	const fitWatcher = new IntersectionObserver(entries => {
+		for (const entry of entries) {
+			if (entry.isIntersecting) { fitWatcher.unobserve(entry.target); needCompat(entry.target.dataset.cs); }
+		}
+	}, { rootMargin: '400px' });
+	function watchFit() {
+		fitWatcher.disconnect();
+		if (S.project && S.project.activeName) { document.querySelectorAll('[data-cs]').forEach(el => fitWatcher.observe(el)); }
+	}
 	function render() {
 		const guide = $('.lib-guide');
 		if (guide) { S.guideOpen = guide.open; }
@@ -1235,6 +1245,7 @@
 		const pos = typing ? q.selectionStart : null;
 		if (S.route === 'details') { renderDetails(); } else { renderLibrary(); }
 		sizePanAreas();
+		watchFit();
 		if (typing) { const again = $('#q'); if (again) { again.focus(); again.setSelectionRange(pos, pos); } }
 		remember();
 	}
@@ -1274,7 +1285,6 @@
 			case 'project':
 				S.project = m.project;
 				S.compat = {};
-				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
 				render();
 				if (S.modal) { refreshModal(); }
 				break;
@@ -1287,8 +1297,6 @@
 				S.catalogueTotal = Number.isFinite(m.catalogueTotal) ? m.catalogueTotal : S.catalogue.length;
 				S.fetching = undefined;
 				if (S.route === 'details' && S.key) { needDetails(S.key); needCompat(S.key); }
-				// With an architecture open, each card shows whether the template fits it.
-				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
 				if (S.pendingFocus) { const f = S.pendingFocus; S.pendingFocus = undefined; applyFocus(f); }
 				const nextSig = listSignature(S.page, S.catalogue, S.catalogueTotal);
 				const sameList = !wasLoading && S.route === 'library' && nextSig === S.listSig && !S.error && $('.lib');
