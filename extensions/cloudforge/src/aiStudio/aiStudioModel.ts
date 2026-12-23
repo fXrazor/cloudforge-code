@@ -418,6 +418,7 @@ export type StudioItem =
 	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
 	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
 	| { readonly kind: 'permission'; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; readonly answer?: 'once' | 'always' | 'reject' }
+	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }
 	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error'; /** The message before it can be sent again. */ readonly retry?: boolean };
 
 export interface Transcript {

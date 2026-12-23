@@ -69,9 +69,16 @@ export function renderStudioItem(item: StudioItem): string {
 				: `<div class="actions"><button class="primary" data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="once">Allow once</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="always">Allow for this chat</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="reject">Deny</button></div>`;
 			return `<section class="card permission" aria-label="Permission request"><header><span class="shield">${ICON.shield}</span><strong>The agent wants to ${escapeHtml(what)}</strong></header>${item.message ? `<p>${escapeHtml(item.message)}</p>` : ''}${resources || more ? `<ul class="resources">${resources}${more}</ul>` : ''}${answer}</section>`;
 		}
+		case 'pages':
+			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
 		case 'notice':
 			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button>' : ''}</div>`;
 	}
+}
+
+/** What to do next with a pasted exam question. */
+export function renderExamSteps(steps: readonly { readonly id: string; readonly label: string }[]): string {
+	return steps.length ? `<div class="chips" role="group" aria-label="Next with this question">${steps.map(step => `<button class="chip" data-action="examStep" data-id="${escapeHtml(step.id)}">${escapeHtml(step.label)}</button>`).join('')}</div>` : '';
 }
 
 export function renderStudioHeader(header: StudioHeader): string {
@@ -221,6 +228,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .empty { padding: 16px 4px; }
 .empty h2 { font-size: 14px; margin: 0 0 6px; }
 .empty p { color: var(--vscode-descriptionForeground); margin: 0 0 12px; line-height: 1.5; }
+.pages ul { margin: 4px 0 0; padding-left: 18px; }
 .chips { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .small { font-size: 11px; margin-top: 10px !important; }
 .chip.quick { border-color: var(--violet); }

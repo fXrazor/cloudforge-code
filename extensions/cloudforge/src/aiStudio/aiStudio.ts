@@ -35,7 +35,7 @@ import {
 	type WebviewView,
 	type WebviewViewProvider
 } from 'vscode';
-import { DOCS_SETTINGS, docsEnvironment } from '../learning/docsSettings';
+import { DOCS_SETTINGS, docsEnvironment, docsSettings } from '../learning/docsSettings';
 import { buildMcpServerLaunchConfig, parseIssuedMcpGrant } from '../learning/model';
 import {
 	BRIDGE_KEY_ENV,
@@ -62,7 +62,8 @@ import {
 	type StudioEvent,
 	type Transcript
 } from './aiStudioModel.ts';
-import { QUICK_ACTIONS, renderAccounts, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
+import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFoundPages, withoutAttached, type FoundPages } from './examQuestion.ts';
+import { QUICK_ACTIONS, renderAccounts, buildStudioHtml, renderEngineState, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
 import { canvasCommentActions, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
@@ -94,6 +95,9 @@ const GRANT_LABEL = 'cloudforge-ai-studio';
 const GRANT_RENEW_MS = 22 * 60 * 60 * 1000;
 /** Local models can take long to answer, so this only offers to stop. */
 const QUIET_MS = 90_000;
+/** How long a question waits for its official pages. A page found later is kept for the next time. */
+const DOCS_WAIT_MS = 4000;
+const MAX_QUESTION = 6000;
 const STOP_ENGINE_MS = 8000;
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
@@ -1017,6 +1021,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return;
 		}
 		const quizContext = this.quiz.context();
+		const guidance = examGuidance(text);
 		try {
 			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text }] };
 			this.watchQuiet();
@@ -1032,13 +1037,31 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await live.connection.switchModel(sessionID, model);
 			}
 			this.sessionModel = modelKey(model);
-			await live.connection.prompt(sessionID, quizContext ? `${text}\n\n${quizContext}` : text);
+			const found = await this.officialPages(text);
+			if (!current() || live !== this.live || !this.transcript.busy) { return; }
+			if (found) {
+				this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'pages', id: `pages-${this.transcript.items.length}`, pages: found.pages }] };
+				this.render();
+			}
+			await live.connection.prompt(sessionID, attach(text, [quizContext, guidance, found?.text]));
 		} catch (error) {
 			if (!current() || live !== this.live) { return; }
 			this.paused = true;
 			this.transcript = { ...this.transcript, busy: false };
 			this.notice(error instanceof Error ? error.message : String(error), 'error', true);
 		}
+	}
+
+	/**
+	 * The official pages for a pasted exam question, or for any question when no architecture is open and the agent has no
+	 * tools. Found before the model starts, which saves it a turn and works with small models that use tools badly.
+	 */
+	private async officialPages(text: string): Promise<FoundPages | undefined> {
+		if (!isExamQuestion(text) && (this.host.getGraph() || !text.includes('?'))) { return undefined; }
+		const search = this.host.callService<unknown>('searchKnowledge', { query: text.slice(0, MAX_QUESTION), ...docsSettings() });
+		// Late or failed pages never hold up the answer.
+		const result = await Promise.race([search, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), DOCS_WAIT_MS))]).catch(() => undefined);
+		return result?.ok ? parseFoundPages(result.value) : undefined;
 	}
 
 	/** The last conversation of each architecture, offered again after CloudForge restarts. */
@@ -1189,7 +1212,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.agentId = restored.agent;
 			this.queue = [];
 			this.paused = false;
-			this.transcript = {sessionID: session, items: restored.items, busy: false};
+			this.transcript = {sessionID: session, items: restored.items.map(item => item.kind === 'user' ? { ...item, text: withoutAttached(item.text) } : item), busy: false};
 			this.sessionModel = this.model;
 			this.rememberSession(session, sessionTitle(restored.items.find(item => item.kind === 'user')?.text ?? ''));
 			this.render();
@@ -1256,6 +1279,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'resumeQueue':
 				if (!this.transcript.busy && this.queue.length) { this.paused = false; await this.send(this.queue.shift()!); }
 				return;
+			case 'examStep': {
+				const step = EXAM_STEPS.find(step => step.id === id);
+				if (step && !this.transcript.busy) { await this.send(step.prompt); }
+				return;
+			}
 			case 'quick': {
 				const quick = QUICK_ACTIONS.find(q => q.id === id);
 				if (quick) {
@@ -1542,6 +1570,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			// A stopped engine is said below the conversation, not instead of it.
 			if (state) { add('state', quiz && !items.length && this.engine.state !== 'recovering' ? '' : state); }
 			else if (!items.length && !quiz) { add('empty', renderStudioEmpty(!!architecture, accountsHtml, this.labs(), this.lastSession?.title)); }
+			// Building and quizzes need the tools of an open architecture.
+			if (!state && !this.transcript.busy) { add('exam', renderExamSteps(examSteps(items).filter(step => graph || step.id === 'answer'))); }
 			if (this.quiet && this.transcript.busy) { add('quiet', '<div class="notice" role="status">No reply yet. Local models can take a while. <button class="small-btn" data-action="stop">Stop</button></div>'); }
 			if (quiz && !this.quiz.aboveChat) { add('quiz', quiz); }
 			add('queue', queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : '');

@@ -337,6 +337,14 @@
 					"default": 20,
 					"scope": "machine",
 					"description": "%config.docs.cacheMegabytes%"
+				},
+				"cloudforge.docs.tokens": {
+					"type": "integer",
+					"minimum": 200,
+					"maximum": 6000,
+					"default": 1000,
+					"scope": "machine",
+					"description": "%config.docs.tokens%"
 				}
 			}
 		},
