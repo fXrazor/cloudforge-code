@@ -41,7 +41,7 @@ type CloudForgeServiceMethod =
 	| 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets'
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInit' | 'runEngineInitOffline'
-	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'readLiveAgents' | 'checkTemplateCompatibility'
+	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'readLiveAgents' | 'answerLiveCanvas' | 'checkTemplateCompatibility'
 	| 'agentArchitectureBrief' | 'agentReadResource' | 'agentReadFile' | 'agentVerifyChangeSet'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
 	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
@@ -367,7 +367,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'runEnginePlan' && method !== 'runEngineFmt' &&
 		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInit' && method !== 'runEngineInitOffline' &&
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
-		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'readLiveAgents' && method !== 'checkTemplateCompatibility' &&
+		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'readLiveAgents' && method !== 'answerLiveCanvas' && method !== 'checkTemplateCompatibility' &&
 		method !== 'agentArchitectureBrief' && method !== 'agentReadResource' && method !== 'agentReadFile' && method !== 'agentVerifyChangeSet' &&
 		method !== 'listRecoverySnapshots' && method !== 'previewRestoreSnapshot' && method !== 'applyRestoreSnapshot' &&
 		method !== 'getArchitectureHistory' && method !== 'getHistoryRevision' && method !== 'readHistoryFile' && method !== 'readHistoryCanvas' && method !== 'compareHistoryRevisions' && method !== 'recordHistoryRevision' && method !== 'nameHistoryRevision' && method !== 'planHistoryRestore' && method !== 'applyHistoryRestore' && method !== 'recoverHistoryRestore' && method !== 'verifyArchitectureHistory'
@@ -415,6 +415,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'reviewProposal':
 		case 'issueMcpGrant':
 		case 'readLiveAgents':
+		case 'answerLiveCanvas':
 		case 'checkTemplateCompatibility':
 		case 'agentArchitectureBrief':
 		case 'agentReadResource':

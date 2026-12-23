@@ -8926,6 +8926,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
 		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
+		agentCanvas: (scope, call) => canvas.agentCanvas(scope, call),
 		async createArchitecture(wanted, files, layout) {
 			const taken = new Set(templatesController.current?.architectures.map(item => item.displayName.toLowerCase()));
 			let name = wanted;

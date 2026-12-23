@@ -80,7 +80,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
-	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'readLiveAgents', 'searchKnowledge', 'study', 'importStudyDocument',
+	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
@@ -95,6 +95,8 @@ const studyOperations: ReadonlySet<string> = new Set([
 ]);
 /** Below the service's own limit of 2 MiB for a request. */
 const maxStudyRequestChars = 1_500_000;
+/** The service keeps 160 KB of an answer to an agent, counted in bytes. */
+const maxLiveCanvasAnswerChars = 60 * 1024;
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;
@@ -2409,6 +2411,11 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'readLiveAgents': {
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'sinceSequence']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId) && isCount(value.sinceSequence, Number.MAX_SAFE_INTEGER)
 				? { workspaceId: value.workspaceId, architectureId: value.architectureId, sinceSequence: value.sinceSequence } : undefined;
+		}
+		case 'answerLiveCanvas': {
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'id', 'answer']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId) && isCount(value.id, Number.MAX_SAFE_INTEGER)
+				&& isRecord(value.answer) && JSON.stringify(value.answer).length <= maxLiveCanvasAnswerChars
+				? { workspaceId: value.workspaceId, architectureId: value.architectureId, id: value.id, answer: value.answer } : undefined;
 		}
 		case 'study': {
 			// Banks and sessions belong to the person, not to a workspace. The service checks the rest of each request.

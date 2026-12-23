@@ -129,6 +129,47 @@ test('agents: start, share, live editing and stop leave nothing behind', async (
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
 
+test('agents: the canvas carries out what agents ask for once, in order, and says when it is closed', async () => {
+	const b = bench();
+	const asked: string[] = [];
+	const host = (b.agents as unknown as { host: AgentsHost }).host;
+	const waiting = [1, 2].map(id => ({ id, agent: 'Codex', request: { op: 'edit', note: `step ${id}` } }));
+	const call = host.call;
+	host.call = async (method, params) => method === 'readLiveAgents' ? { ok: true, value: { sequence: 0, agents: [], events: [], canvas: waiting } } : call(method, params);
+	host.canvas = async (_architecture, { request }) => {
+		asked.push(`${request.note} starts`);
+		await new Promise(resolve => setTimeout(resolve, 10));
+		asked.push(`${request.note} ends`);
+		return request.note === 'step 1' ? { applied: true } : undefined;
+	};
+	try {
+		await b.agents.show();
+		await b.agents.setLive(true);
+		await b.agents.sync();
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 60));
+		assert.deepEqual(asked, ['step 1 starts', 'step 1 ends', 'step 2 starts', 'step 2 ends']);
+		const answers = b.service.filter(([method]) => method === 'answerLiveCanvas').map(([, p]) => p);
+		assert.deepEqual(answers[0], { workspaceId: 'ws', architectureId: 'arch_0001', id: 1, answer: { applied: true } });
+		assert.match(JSON.stringify(answers[1]), /not open on the canvas/);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
+test('agents: sharing again after half a day keeps live editing on for the new grant', async () => {
+	const b = bench();
+	try {
+		await b.agents.show();
+		await b.agents.setLive(true);
+		const file = path.join(b.root, 'agents-setup', 'shared.json');
+		const all = JSON.parse(readFileSync(file, 'utf8'));
+		all.arch_0001.at -= 13 * 60 * 60 * 1000;
+		writeFileSync(file, JSON.stringify(all));
+		await b.agents.show();
+		assert.equal(b.agents.view.live, true);
+		assert.deepEqual(b.service.filter(([method]) => method === 'setMcpGrantLive').map(([, p]) => p), [{ grantId: 'grant1', live: true }, { grantId: 'grant2', live: true }]);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
 test('agents: a second window joins the running server and does not end it', async () => {
 	const first = bench();
 	const second = bench({}, first.root);

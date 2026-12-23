@@ -9,12 +9,16 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
-import type { CanvasAgents } from '../canvas/protocol.ts';
+import type { AgentCanvasCall, CanvasAgents } from '../canvas/protocol.ts';
 
 const POLL_MS = 2000;
+/** While agents are here they may be waiting for the canvas. */
+const BUSY_POLL_MS = 400;
+/** A server that ran this long and then stopped is started again, once in this time. */
+const STARTS_AGAIN_MS = 60_000;
 const KEPT_RENAMES = 100;
 /** A shared architecture is good for a day. It is shared again well before that. */
 const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
@@ -45,6 +49,8 @@ export interface AgentsHost {
 	changed(): void;
 	/** Draws what agents hold and just changed on the canvas of this architecture. */
 	draw?(architecture: AgentsArchitecture, agents: CanvasAgents): void;
+	/** Lets an agent look at the drawing or change it; `undefined` when the canvas is not open. */
+	canvas?(architecture: AgentsArchitecture, call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined>;
 }
 
 /** One architecture that agents can reach. Kept on disk, so what a crash left behind is taken away at the next start. */
@@ -64,6 +70,10 @@ export class Agents {
 	private known: LiveRoom = EMPTY_ROOM;
 	private renamed: CanvasAgents['renamed'] = [];
 	private drawn = '';
+	/** Agents take turns on the canvas, in the order they asked. */
+	private canvasTurn: Promise<void> = Promise.resolve();
+	private readonly canvasTaken = new Set<number>();
+	private startedAt = 0;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly host: AgentsHost;
 
@@ -120,6 +130,7 @@ export class Agents {
 			}
 			void server.closed.then(said => { if (this.server === server) { this.ended(said || 'Agent Studio stopped by itself.'); } });
 			this.generation++;
+			this.startedAt = Date.now();
 			this.set('ready');
 			return server;
 		} catch (error) {
@@ -137,12 +148,20 @@ export class Agents {
 		this.host.changed();
 	}
 
+	/** It stopped by itself. One that worked until now is started again; one that keeps stopping is left for the person. */
 	private ended(message: string): void {
+		const again = !!this.server?.owned && Date.now() - this.startedAt >= STARTS_AGAIN_MS;
 		this.server = undefined;
 		this.forgetLive();
 		this.shown = undefined;
 		this.worktree = undefined;
 		this.set('failed', message);
+		if (!again) { return; }
+		void this.show().then(() => {
+			if (!this.running || this.message) { return; }
+			this.message = 'Agent Studio stopped by itself and was started again. Open a conversation to go on with it, and turn on live editing again if you need it.';
+			this.host.changed();
+		});
 	}
 
 	// ----- CloudForge Agent
@@ -201,7 +220,10 @@ export class Agents {
 		if (!server || !architecture) { return; }
 		try {
 			const repoId = await this.project(server, architecture);
-			await this.shareWith(server, architecture, repoId);
+			const before = (await this.read<Shared>('shared.json'))[architecture.architectureId]?.grantId;
+			const shared = await this.shareWith(server, architecture, repoId);
+			// Shared again after half a day: what the person allowed for this run moves to the new grant.
+			if (this.live?.architectureId === architecture.architectureId && shared.grantId !== before && !(await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: true })).ok) { this.forgetLive(); }
 			const { worktrees } = await server.call<{ worktrees: { id: string; repoId: string }[] }>('worktree.list', {});
 			this.worktree = worktrees.find(w => w.repoId === repoId)?.id;
 			await this.focus();
@@ -280,6 +302,7 @@ export class Agents {
 		const was = this.live;
 		this.live = undefined;
 		this.known = EMPTY_ROOM;
+		this.canvasTaken.clear();
 		clearTimeout(this.timer);
 		if (was) { this.draw(was); }
 	}
@@ -289,7 +312,7 @@ export class Agents {
 		const target = this.live;
 		if (!target) { return; }
 		void this.sync().finally(() => {
-			if (this.live === target) { this.timer = setTimeout(() => this.poll(), POLL_MS); }
+			if (this.live === target) { this.timer = setTimeout(() => this.poll(), this.known.agents.length ? BUSY_POLL_MS : POLL_MS); }
 		});
 	}
 
@@ -308,8 +331,21 @@ export class Agents {
 				}
 				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
 				this.draw(target);
+				for (const call of parseCanvasCalls(result.ok && result.value)) { this.onCanvas(target, call); }
 			}
 		}, () => undefined);
+	}
+
+	/** The canvas carries it out while this goes on listening. A call is taken once, however often it is seen. */
+	private onCanvas(architecture: AgentsArchitecture, { id, agent, request }: LiveCanvasCall): void {
+		const { canvas } = this.host;
+		if (!canvas || this.canvasTaken.has(id)) { return; }
+		this.canvasTaken.add(id);
+		this.canvasTurn = this.canvasTurn.then(async () => {
+			if (this.live !== architecture) { return; }
+			const answer = await canvas(architecture, { agent, request }).catch(() => undefined) ?? { applied: false, reason: 'The architecture is not open on the canvas. Ask the person to open it in CloudForge.' };
+			await this.host.call('answerLiveCanvas', { workspaceId: architecture.workspaceId, architectureId: architecture.architectureId, id, answer });
+		}).catch(() => undefined);
 	}
 
 	private draw(architecture: AgentsArchitecture): void {

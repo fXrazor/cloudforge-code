@@ -71,6 +71,14 @@ export interface CanvasAgentMark {
 	readonly state: 'working' | 'changed';
 }
 
+/** What an agent asks of the open drawing. The Studio checks and carries it out. */
+export interface AgentCanvasCall {
+	readonly agent: string;
+	readonly request: Readonly<Record<string, unknown>>;
+}
+/** The service refuses longer answers to an agent. */
+export const MAX_AGENT_CANVAS_ANSWER = 60 * 1024;
+
 /** A comment written on the canvas, and what to ask the model about it. */
 export interface CanvasAsk {
 	readonly requestId: number;
@@ -1345,6 +1353,8 @@ export type ExtensionToWebviewMessage =
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
 	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks'] }
+	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
+	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
 	| {
 		readonly type: 'azureVmSizes';
@@ -1649,6 +1659,7 @@ export type WebviewToExtensionMessage =
 	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
 	| ({ readonly type: 'canvasAsk' } & CanvasAsk)
+	| { readonly type: 'agentCanvasAnswer'; readonly requestId: string; readonly answer: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasModel' }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
@@ -2833,6 +2844,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				: undefined;
 		case 'canvasModel':
 			return { type: 'canvasModel' };
+		case 'agentCanvasAnswer':
+			return typeof value.requestId === 'string' && /^[0-9a-f]{24}$/.test(value.requestId) && isRecord(value.answer) && JSON.stringify(value.answer).length <= MAX_AGENT_CANVAS_ANSWER
+				? { type: 'agentCanvasAnswer', requestId: value.requestId, answer: value.answer } : undefined;
 		case 'canvasAsk': {
 			const { requestId, target, text, prompt, id } = value;
 			if (typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || typeof target !== 'string' || !/^[\w.:"\[\]/-]{1,300}$/.test(target) || typeof text !== 'string' || text.length > 2000

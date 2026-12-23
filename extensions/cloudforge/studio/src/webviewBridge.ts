@@ -952,6 +952,8 @@ export type HostInboundMessage =
 	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
 	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[] }
+	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
+	| { readonly type: 'agentCanvas'; readonly requestId: string; readonly agent: string; readonly request: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasAnswer'; readonly requestId: number; readonly id?: string; readonly problem?: string }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
@@ -1133,6 +1135,7 @@ export type HostOutboundMessage =
 	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */
 	| import('../../src/canvas/studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask' | 'applied' | 'dismiss' | 'stop'; readonly id: string }
+	| { readonly type: 'agentCanvasAnswer'; readonly requestId: string; readonly answer: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasAsk'; readonly requestId: number; readonly target: string; readonly text: string; readonly prompt?: string; readonly id?: string }
 	| { readonly type: 'canvasModel' }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */

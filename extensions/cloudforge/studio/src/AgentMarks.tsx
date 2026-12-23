@@ -6,18 +6,18 @@ import { useMemo } from 'react';
 import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
 import { Bot } from 'lucide-react';
 import type { Architecture } from './model.ts';
-import { resourceIdentity } from './resourceIdentity.ts';
+import { agentRef } from './agentCanvas.ts';
 import type { HostCanvasAgentMark } from './webviewBridge.ts';
 
 /** Below this width on screen the name does not fit, and the outline alone is left. */
 const NAME_WIDTH = 48;
 
-/** An outline with the agent's name around every block an agent holds or has just changed. Never part of the design. */
+/** An outline with the agent's name around every block or drawing an agent holds or has just changed. Never part of the design. */
 export function AgentMarks({ architecture, marks }: { architecture: Architecture; marks: readonly HostCanvasAgentMark[] }) {
 	const { zoom } = useViewport();
 	const byId = useMemo(() => {
 		const byAddress = new Map(marks.map(mark => [mark.address, mark]));
-		return new Map(architecture.resources.flatMap(resource => { const mark = byAddress.get(resourceIdentity(resource)); return mark ? [[resource.id, mark] as const] : []; }));
+		return new Map([...architecture.resources, ...architecture.items].flatMap(({ id }) => { const mark = byAddress.get(agentRef(architecture, id)); return mark ? [[id, mark] as const] : []; }));
 	}, [architecture, marks]);
 	const nodes = useInternalNodes(useMemo(() => [...byId.keys()], [byId]));
 	return <ViewportPortal>{nodes.map(node => {

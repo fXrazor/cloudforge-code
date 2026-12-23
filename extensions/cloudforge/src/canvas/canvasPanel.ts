@@ -72,7 +72,7 @@ import {
 	type CanvasComponentList,
 	type ExportFormat,
 	type CanvasCostBadges,
-	type CanvasAgents,
+	type AgentCanvasCall, CanvasAgents,
 	type CanvasComments,
 	type CanvasAnswer,
 	type CanvasAsk,
@@ -326,6 +326,8 @@ class PendingCanvasLayouts {
 /** Owns one architecture canvas and its webview state for the life of the tab. */
 
 const LAYOUT_REQUEST_TIMEOUT_MS = 4000;
+/** The service stops waiting after 12 seconds. */
+const AGENT_CANVAS_TIMEOUT_MS = 8_000;
 
 export class CloudForgeCanvasPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
@@ -719,6 +721,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private settleLayoutRequests(): void {
+		for (const settle of [...this.agentCalls.values()]) { settle(undefined); }
 		for (const [requestId, request] of this.layoutRequests) {
 			clearTimeout(request.timer);
 			request.resolve(undefined);
@@ -991,6 +994,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 	setCanvasAgents(data: CanvasAgents): void {
 		this.agents = data;
 		if (this.ready) { this.post({ type: 'canvasAgents', marks: data.marks }); }
+	}
+
+	private readonly agentCalls = new Map<string, (answer: Readonly<Record<string, unknown>> | undefined) => void>();
+
+	/** Hands an agent's request to the drawing; `undefined` when it is not there to answer. */
+	agentCanvas(call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined> {
+		if (!this.ready || !this.graph) { return Promise.resolve(undefined); }
+		const requestId = randomBytes(12).toString('hex');
+		return new Promise(resolve => {
+			const settle = (answer: Readonly<Record<string, unknown>> | undefined) => { clearTimeout(timer); this.agentCalls.delete(requestId); resolve(answer); };
+			const timer = setTimeout(settle, AGENT_CANVAS_TIMEOUT_MS, undefined);
+			this.agentCalls.set(requestId, settle);
+			this.post({ type: 'agentCanvas', requestId, ...call });
+		});
 	}
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
@@ -2060,6 +2077,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'canvasModel':
 				await this.host.onCanvasModel?.();
 				return;
+			case 'agentCanvasAnswer':
+				this.agentCalls.get(message.requestId)?.(message.answer);
+				return;
 			case 'canvasAsk': {
 				const { type: _type, ...ask } = message;
 				// A model can take minutes, so the canvas keeps handling other messages meanwhile.
@@ -2512,6 +2532,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 	setCanvasAgents(scope: ArchitectureScope & { readonly name: string }, data: CanvasAgents): void {
 		const panel = this.tabs.get(this.key(scope))?.panel;
 		if (panel) { panel.setCanvasAgents(data); } else { void this.followRenames(scope, data.renamed); }
+	}
+
+	agentCanvas(scope: ArchitectureScope, call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined> {
+		return this.tabs.get(this.key(scope))?.panel.agentCanvas(call) ?? Promise.resolve(undefined);
 	}
 
 	/** Nobody has the canvas open: rename in what it saved, so every block is still in its place when it opens. */

@@ -1,3 +1,4 @@
+import { agentOnCanvas, type AgentCanvasCall } from './agentCanvas.ts';
 import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
 import { resolveTag } from './noteTags.ts';
 import { ControlTips } from './ControlTips.tsx';
@@ -64,7 +65,7 @@ import { loadCatalogue, paletteEntries, registerServiceTypes, withCatalogueIcons
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
-import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2, LogOut, Rocket, History, Trash2 } from 'lucide-react';
+import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2, LogOut, Rocket, History, Trash2, PanelLeft } from 'lucide-react';
 import { ElementAppearance } from './ElementAppearance.tsx';
 
 function drawingKindLabel(item: BoardItem): string {
@@ -300,6 +301,7 @@ export function Studio() {
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [guided, setGuided] = useState<Preview | null>(null);
 	const [agentMarks, setAgentMarks] = useState<readonly HostCanvasAgentMark[]>([]);
+	const agentCall = useRef<(call: AgentCanvasCall & { readonly requestId: string }, waited?: number) => void>(undefined);
 	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null); const canvasCommentsRef = useRef(canvasComments); canvasCommentsRef.current = canvasComments;
 	const [commentId, setCommentId] = useState(''); const [asking, setAsking] = useState<CanvasAsking>(); const [answered, setAnswered] = useState<CanvasAnswered>(); const askingRef = useRef(asking); askingRef.current = asking; const askCount = useRef(0);
 	const openComments = useCallback((id: string) => { setDocId(''); setCommentId(id); }, []);
@@ -1264,6 +1266,9 @@ export function Studio() {
 					break;
 				case 'canvasAgents':
 					setAgentMarks(incoming.marks);
+					break;
+				case 'agentCanvas':
+					agentCall.current?.(incoming);
 					break;
 				case 'canvasAnswer':
 					if (askingRef.current?.requestId === incoming.requestId) { setAnswered({ ...askingRef.current, id: incoming.id, problem: incoming.problem }); setAsking(undefined); }
@@ -2948,6 +2953,17 @@ export function Studio() {
 		dispatchLiveCanvasEdit({ type: 'applyContent', architecture: result.architecture, label: 'AI: ' + (result.lines.length === 1 ? result.lines[0].text.slice(0, 80) : result.lines.length + ' changes') });
 		setSelectedIds([...result.touched]); hostBridge.post({ type: 'canvasComment', action: 'applied', id }); setMessage(result.lines.length + (result.lines.length === 1 ? ' change' : ' changes') + ' applied. Ctrl+Z takes it back.');
 	};
+	agentCall.current = (call, waited = 0) => {
+		const answer = (value: Readonly<Record<string, unknown>>) => hostBridge.post({ type: 'agentCanvasAnswer', requestId: call.requestId, answer: value });
+		// A person who is moving something finishes first.
+		if (call.request.op === 'edit' && document.querySelector('.react-flow__node.dragging')) {
+			if (waited < 40) { setTimeout(() => agentCall.current?.(call, waited + 1), 150); } else { answer({ applied: false, reason: 'The person is moving something on the canvas now. Look again and retry.' }); }
+			return;
+		}
+		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds);
+		if (result.architecture) { dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}. Ctrl+Z takes it back.`); }
+		answer(result.answer);
+	};
 	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
 	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
 
@@ -3069,6 +3085,7 @@ export function Studio() {
 					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={346} onCommit={setLibraryWidth} />} />
 				<div className="design-area">
 					<div className="canvas-shell">
+						{!libraryOpen && !centreShown && !presenting && !documentOpen && <div className="canvas-tools library-opener"><button type="button" aria-label="Open the left panel" title="Open the left panel" aria-controls="resource-library" aria-expanded={false} onClick={() => { setPatternsOpen(false); setLibraryOpen(true); }}><PanelLeft size={18} aria-hidden="true"/></button></div>}
 						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && (
 							<aside className="organise-advice" role="status" aria-label="Organise Terraform files">
 								<p><strong>{organiseAdvice.fileName} has {organiseAdvice.count} blocks.</strong> Terraform style guides suggest splitting a file this size by purpose, such as network.tf and compute.tf. You choose what moves; comments are kept and nothing changes in your infrastructure.</p>

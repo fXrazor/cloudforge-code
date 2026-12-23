@@ -209,6 +209,9 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('setMcpGrantLive', { grantId: 'cfmcp-1234', live: 'yes' }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: 0 }), { workspaceId, architectureId, sinceSequence: 0 });
 		assert.strictEqual(validateCloudForgeServiceParams('readLiveAgents', { workspaceId, architectureId, sinceSequence: -1 }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: { applied: true } }), { workspaceId, architectureId, id: 3, answer: { applied: true } });
+		assert.strictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: 'yes' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: { text: 'x'.repeat(70_000) } }), undefined);
 		const search = { query: 'Which subnets can this NSG use?', mode: 'online', cacheMegabytes: 20, tokens: 1000 };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('searchKnowledge', search), search);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, mode: 'https://example.com' }), undefined);
