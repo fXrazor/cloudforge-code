@@ -1,0 +1,35 @@
+# ADR: cloud documentation from the providers' MCP servers, with a small file cache
+
+Accepted by Dale, 23 December 2026 ("assess the overengineering of this ... or just use the MCP for the cloud providers").
+
+## Context
+
+The AI should answer from current official documentation, quickly, with few tokens, on small models too. An outside proposal suggested a SQLite file for each cloud with full-text and vector search, a graph database, 512 MB to 8 GB of memory and downloaded documentation.
+
+## Decision
+
+- Ask the providers' own servers: Microsoft Learn (Azure, Entra, Microsoft 365, PowerShell), AWS Knowledge and Google Developer Knowledge. Terraform types are read from the provider's repository at the locked version. All three search without a key.
+- Route with fixed rules. Clean the query before it is sent.
+- Keep answers as JSON files with address, date and hash, 20 MB by default.
+- Keep relationships in memory, built from the built-in templates. No graph database.
+- For a pasted exam question the desktop fetches the pages before the model starts.
+
+## Why not a database
+
+Ten self-written exam questions (7 AWS, 3 Google) against the live servers:
+
+| Token limit | Average used | Answer in the pages | New question | Same question again |
+| --- | --- | --- | --- | --- |
+| 1000 | 853 | 9 of 10 | 0.07 to 1.4 s | up to 4.5 ms |
+| 600 | 535 | 8 of 10 | 0.3 to 1.8 s | up to 5.3 ms |
+
+A model needs seconds to answer, so a faster index would not be felt. A SQLite FTS5 version with study packs was started and removed for that reason: it adds a native dependency, a schema to migrate and stale copies.
+
+## Look again when
+
+- People use offline mode for study and miss pages: add study packs.
+- The cache grows past a few hundred answers: the first offline search reads them all (512 ms for 500) and an index starts to pay off.
+
+## Consequences
+
+A new question needs the internet. The servers can change or limit requests: tool names are read from each server, a failing source is left alone for a minute, and older copies are used and marked.

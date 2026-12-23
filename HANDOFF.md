@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Template Library 2.0, documentation lookup and learning AI, 23 December 2026
+
+Claude, branch `claude/project-thread-7u02f9` here, in cloudforge-backend and in cloudforge-agent. Not merged, not installed. Merge the backend first, then the agent, then this. It contains the unmerged commits of `claude/project-thread-dun4ng` (variables, and the fix that makes adding a template work).
+
+- What, why and where: docs/cloudforge/template-library-2.md. Decision on databases: docs/cloudforge/adr-knowledge-engine.md. Checks for the AI: docs/cloudforge/ai-evaluation.md.
+- Containers: `containerRules.ts` is the only place that decides what a resource takes from its container.
+- AI Studio: a pasted exam question gets its official pages before the model starts (`examQuestion.ts`), then clues, then buttons for the answer, a build or a quiz. The selected block goes with each message.
+- Checks: extension type check and 625 tests, Studio type check and 814 tests.
+- Not run: the installed app, a real model, a real cloud. Next: Dale's test checklist.
+
 ## Variable form, 22 December 2026
 
 Claude, branch `claude/project-thread-dun4ng`. Merged as PR 108 and installed. A new required variable stays open after Create so its value or secret can be set; an empty name now says so. Studio type check and 794 tests; not seen in the app.
