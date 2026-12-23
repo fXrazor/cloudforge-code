@@ -8,6 +8,9 @@ import { getDef } from './cloudlab-core/catalog/index.ts';
 import { containerIconSize, resourceIconSize } from './resourceGeometry.ts';
 import { bindingTarget, fieldTargetPath } from './fieldBindings.ts';
 import { forgetReferenceIndex } from './exclusiveReferences.ts';
+import { containerRules, type ContainerRule } from './containerRules.ts';
+import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
+import type { TerraformExtraBody } from './additionalTerraform.ts';
 
 const containerCache = new WeakMap<Resource, boolean>();
 const isTerraformContainer = (resource: Resource) => resource.blockKind !== 'data' && !!getDef(resourceDefinition(resource).type)?.container;
@@ -34,6 +37,7 @@ interface HierarchyIndex {
 	readonly visualAncestors: Map<string, Resource[]>;
 	visualDescendants?: ReadonlyMap<string, readonly Resource[]>;
 }
+const addressCache = new WeakMap<readonly Resource[], Map<string, Resource>>();
 const hierarchyCache = new WeakMap<readonly Resource[], HierarchyIndex>();
 function hierarchy(resources: readonly Resource[]): HierarchyIndex {
 	const cached = hierarchyCache.get(resources);
@@ -52,6 +56,7 @@ function forgetLinks(index: HierarchyIndex) { index.visualChildren = undefined; 
 export function forgetResourceIndex(resources: readonly Resource[]): void {
 	const index = hierarchyCache.get(resources);
 	if (index) { forgetLinks(index); }
+	addressCache.delete(resources);
 	forgetReferenceIndex(resources);
 }
 /** Replaces `resources[at]` in a working array with a copy whose parents are unchanged, keeping its index current. */
@@ -146,27 +151,157 @@ export function resourcePlacement(architecture: Architecture, child: Resource, p
 	if (!parent || !isResourceContainer(parent)) { return {ok:false,reason:'Choose an infrastructure container.'}; }
 	if (parent.id===child.id || resourceAncestors(architecture,parent).some(item=>item.id===child.id)) { return {ok:false,reason:'A resource cannot be nested inside itself or its descendants.'}; }
 	if (child.provider!==parent.provider) { return {ok:false,reason:'Resources from different cloud providers cannot share an infrastructure container.'}; }
-	const definition = getDef(resourceDefinition(child).type);
+	const { parents } = containerRules(child);
 	const candidates = [parent,...resourceAncestors(architecture,parent)];
-	const accepted = candidates.find(candidate=>isTerraformContainer(candidate) && candidate.provider===child.provider && (child.kind==='module' || definition?.parents.includes(resourceDefinition(candidate).type) || !definition && resourceDefinition(candidate).type==='azurerm_resource_group'));
+	const accepted = candidates.find(candidate=>isTerraformContainer(candidate) && candidate.provider===child.provider && (child.kind==='module' || parents.includes(resourceDefinition(candidate).type)));
 	if (accepted) { return {ok:true,parentId:accepted.id,reason:'Place inside '+(accepted.label||accepted.name)+(accepted.id!==parent.id?' (nearest compatible ancestor)':'')}; }
-	return {ok:false,reason:definition ? resourceDefinition(child).label+' cannot be placed inside '+resourceDefinition(parent).label+'.'+(definition.parents.length?' Choose '+definition.parents.map(type=>getDef(type)?.displayName??type).join(' or ')+'.':' This resource belongs at the top level.') : 'No nesting rule is available for this resource. Use a visual frame instead.'};
+	return {ok:false,reason:resourceDefinition(child).label+' cannot be placed inside '+resourceDefinition(parent).label+'.'+(parents.length?' Choose '+parents.map(type=>getDef(type)?.displayName??type).join(' or ')+'.':' This resource belongs at the top level.')};
 }
 
-export type InheritedReference = { path: string[]; source: Resource; attribute: string; expression: string };
+export type InheritedReference = { path: string[]; source: Resource; attribute: string; expression: string; /** Sibling arguments that rule it out in one block. */ unless?: readonly string[] };
+/** What a resource itself says for a container argument, ahead of anything it could inherit. */
+export type ExplicitContainerValue = { kind: 'reference'; source: Resource; attribute: string } | { kind: 'value'; value: string } | { kind: 'other' };
+
+function resourceAtAddress(architecture: Architecture, address: string): Resource | undefined {
+	let index = addressCache.get(architecture.resources);
+	if (!index) { index = new Map(architecture.resources.map(resource => [resourceAddress(resource), resource])); addressCache.set(architecture.resources, index); }
+	return index.get(address);
+}
+/** A Terraform expression that is exactly one attribute of a resource on the canvas. */
+function referencedResource(architecture: Architecture, value: Value): { source: Resource; attribute: string } | undefined {
+	if (isRef(value)) { const source = resourceById(architecture, value.$ref); return source && { source, attribute: value.attr }; }
+	const match = isExpr(value) ? /^((?:data\.)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*)\.([a-z][a-z0-9_]*)$/.exec(value.$expr.trim()) : null;
+	const source = match ? resourceAtAddress(architecture, match[1]) : undefined;
+	return source && { source, attribute: match![2] };
+}
+const blockBody = (body: TerraformExtraBody | undefined, blockId: string): TerraformExtraBody | undefined => {
+	for (const block of body?.blocks ?? []) { if (block.resourceBlockId === blockId) { return block.body; } const found = blockBody(block.body, blockId); if (found) { return found; } }
+	return undefined;
+};
+/** The blocks a nested argument (`network_interface.ip_configuration.subnet_id`) lives in. */
+function leafBlocks(blocks: Resource['blocks'], path: readonly string[]): Resource['blocks'] {
+	if (path.length === 0) { return []; }
+	const found = blocks.filter(block => block.type === path[0]);
+	return path.length === 1 ? found : found.flatMap(block => leafBlocks(block.blocks, path.slice(1)));
+}
+/** Binding keys (see `bindingKey` in fieldBindings.ts) of one container argument. */
+const keysOf = (rule: ContainerRule, blockId?: string) => blockId ? [JSON.stringify(['block', blockId, rule.attr.split('.').at(-1)])]
+	: rule.attr === 'location' ? [JSON.stringify(['region']), JSON.stringify(['setting', 'location'])] : [JSON.stringify(['setting', rule.attr])];
+function explicitContainerValue(architecture: Architecture, resource: Resource, rule: ContainerRule, block?: Resource['blocks'][number]): ExplicitContainerValue | undefined {
+	const name = rule.attr.split('.').at(-1)!;
+	for (const key of keysOf(rule, block?.id)) {
+		const binding = resource.resourceRefs?.[key];
+		if (binding?.refs.length === 1 && !binding.items?.length) { const source = resourceById(architecture, binding.refs[0].resourceId); if (source) { return { kind: 'reference', source, attribute: binding.refs[0].attribute }; } }
+		if (binding?.items?.length || resource.fieldBindings?.[key]) { return { kind: 'other' }; }
+	}
+	const written = (block ? blockBody(resource.terraformExtras, block.id) : resource.terraformExtras)?.attrs[block ? name : rule.attr];
+	if (written !== undefined) { const found = referencedResource(architecture, written); return found ? { kind: 'reference', ...found } : { kind: 'other' }; }
+	// The region is always filled in, so a plain one only counts as chosen once "Use own value" recorded it.
+	const text = (block ? block.values[name] : rule.attr === 'location' ? undefined : resource.settings[rule.attr])?.trim();
+	return text ? { kind: 'value', value: text } : undefined;
+}
+/** A data source looks an existing resource up, so it only takes the arguments that lookup accepts. */
+function rulesOf(resource: Resource): readonly ContainerRule[] {
+	const { inherit } = containerRules(resource);
+	if (resource.blockKind !== 'data' || !inherit.length) { return inherit; }
+	const lookup = getDef(resourceDefinition(resource).type)?.dataArgs;
+	return inherit.filter(rule => lookup?.includes(rule.attr));
+}
+const sameReference = (value: ExplicitContainerValue | undefined, source: Resource, rule: ContainerRule) => value?.kind === 'reference' && value.source.id === source.id && value.attribute === rule.fromAttr;
+
+/**
+ * Container arguments a resource takes from the boxes that own it. Order of precedence: "Use own value",
+ * then anything the resource sets itself (a value, variable, reference or expression), then the container,
+ * then the provider's default. A container never overwrites what someone set.
+ */
 export function inheritedReferences(architecture: Architecture, resource: Resource): InheritedReference[] {
+	const rules = rulesOf(resource);
+	if (!rules.length || !resource.parentId) { return []; }
 	const ancestors = resourceAncestors(architecture,resource).filter(item=>item.provider===resource.provider);
-	return (getDef(resourceDefinition(resource).type)?.inherit??[]).flatMap(rule=>{
+	return rules.flatMap(rule=>{
 		if (resource.inheritanceOverrides?.includes(rule.attr)) { return []; }
-		const path=rule.attr.split('.');
-		const materialized=(blocks:Resource['blocks'],parts:string[]):boolean=>parts.length===0||blocks.some(block=>block.type===parts[0]&&materialized(block.blocks,parts.slice(1)));
-		if(path.length>1&&!Object.hasOwn(resource.settings,rule.attr)&&!materialized(resource.blocks,path.slice(0,-1))){return [];}
 		const source = ancestors.find(item=>resourceDefinition(item).type===rule.fromType);
-		return source ? [{path,source,attribute:rule.fromAttr,expression:resourceAddress(source)+'.'+rule.fromAttr}] : [];
+		if (!source) { return []; }
+		const path=rule.attr.split('.');
+		const free = path.length === 1 ? takesFrom(architecture, resource, rule, source) : Object.hasOwn(resource.settings, rule.attr) ? !resource.settings[rule.attr].trim()
+			: leafBlocks(resource.blocks, path.slice(0, -1)).some(block => takesFrom(architecture, resource, rule, source, block));
+		return free ? [{path,source,attribute:rule.fromAttr,expression:resourceAddress(source)+'.'+rule.fromAttr,...(rule.unless?{unless:rule.unless}:{})}] : [];
 	});
 }
-export function inheritedReference(architecture: Architecture, resource: Resource, path: string[]): InheritedReference | undefined {
-	return inheritedReferences(architecture,resource).find(reference=>reference.path.join('.')===path.filter(part=>!/^\d+$/.test(part)).join('.'));
+function takesFrom(architecture: Architecture, resource: Resource, rule: ContainerRule, source: Resource, block?: Resource['blocks'][number]): boolean {
+	const own = explicitContainerValue(architecture, resource, rule, block);
+	if (own) { return sameReference(own, source, rule); }
+	const sibling = (name: string) => { const values = block ? block.values : resource.settings; const key = JSON.stringify(block ? ['block', block.id, name] : ['setting', name]); return !!values[name]?.trim() || !!resource.resourceRefs?.[key]?.refs.length || !!resource.fieldBindings?.[key] || (block ? blockBody(resource.terraformExtras, block.id) : resource.terraformExtras)?.attrs[name] !== undefined; };
+	return !rule.unless?.some(sibling);
+}
+/** `blockId` tells apart repeated blocks, where one entry may be set and another inherited. */
+export function inheritedReference(architecture: Architecture, resource: Resource, path: string[], blockId?: string): InheritedReference | undefined {
+	const attr = path.filter(part=>!/^\d+$/.test(part)).join('.');
+	const reference = inheritedReferences(architecture,resource).find(reference=>reference.path.join('.')===attr);
+	if (!reference || !blockId || reference.path.length === 1) { return reference; }
+	const block = leafBlocks(resource.blocks, reference.path.slice(0, -1)).find(item => item.id === blockId);
+	const rule = containerRules(resource).inherit.find(item => item.attr === attr)!;
+	return block && takesFrom(architecture, resource, rule, reference.source, block) ? reference : undefined;
+}
+
+/** What the container would supply if the resource set nothing itself; the form offers it as "Use inherited". */
+export function availableContainerReference(architecture: Architecture, resource: Resource, path: string[]): InheritedReference | undefined {
+	const attr = path.filter(part=>!/^\d+$/.test(part)).join('.');
+	const rule = rulesOf(resource).find(item => item.attr === attr); if (!rule) { return undefined; }
+	const source = resourceAncestors(architecture, resource).find(item => item.provider === resource.provider && resourceDefinition(item).type === rule.fromType);
+	return source && { path: rule.attr.split('.'), source, attribute: rule.fromAttr, expression: resourceAddress(source) + '.' + rule.fromAttr };
+}
+
+/** A container argument that points somewhere other than the box the resource is drawn in. */
+export interface ContainerConflict { readonly path: string; readonly container: Resource; readonly expression: string; readonly own: ExplicitContainerValue }
+export function containerConflicts(architecture: Architecture, resource: Resource): ContainerConflict[] {
+	const rules = rulesOf(resource);
+	if (!rules.length || !resource.parentId && !visualParentId(resource)) { return []; }
+	const boxes = [...resourceAncestors(architecture, resource), ...visualAncestors(architecture, resource)];
+	return rules.flatMap(rule => {
+		// Being in another region than the group is allowed, and has its own check.
+		if (rule.attr === 'location') { return []; }
+		const container = boxes.find(item => resourceDefinition(item).type === rule.fromType);
+		if (!container) { return []; }
+		const path = rule.attr.split('.');
+		const owns = path.length === 1 ? [explicitContainerValue(architecture, resource, rule)] : leafBlocks(resource.blocks, path.slice(0, -1)).map(block => explicitContainerValue(architecture, resource, rule, block));
+		const own = owns.find(value => value?.kind === 'reference' ? resourceDefinition(value.source).type === rule.fromType && value.source.blockKind !== 'data' && value.source.id !== container.id
+			: value?.kind === 'value' && value.value !== container.settings[rule.fromAttr] && !(rule.fromAttr === 'name' && value.value === container.name));
+		return own ? [{ path: rule.attr, container, expression: resourceAddress(container) + '.' + rule.fromAttr, own }] : [];
+	});
+}
+
+/** The resource with nothing of its own in a container argument, so the container supplies it. `which` limits it to some values. */
+export function withoutOwnContainerValue(architecture: Architecture, resource: Resource, attr: string, which?: (own: ExplicitContainerValue) => boolean): Resource {
+	const rule = containerRules(resource).inherit.find(item => item.attr === attr);
+	if (!rule) { return resource; }
+	const path = attr.split('.'); const name = path.at(-1)!;
+	let next = resource;
+	for (const block of path.length === 1 ? [undefined] : leafBlocks(resource.blocks, path.slice(0, -1))) {
+		const own = explicitContainerValue(architecture, resource, rule, block);
+		if (!own || which && !which(own)) { continue; }
+		const drop = <T,>(record: Record<string, T> | undefined) => { if (!record || !keysOf(rule, block?.id).some(key => Object.hasOwn(record, key))) { return record; } const kept = { ...record }; for (const key of keysOf(rule, block?.id)) { delete kept[key]; } return kept; };
+		const clear = (body: TerraformExtraBody): TerraformExtraBody => { const attrs = { ...body.attrs }; delete attrs[name]; return { ...body, attrs }; };
+		const inBlock = (body: TerraformExtraBody): TerraformExtraBody => ({ ...body, blocks: body.blocks.map(item => ({ ...item, body: item.resourceBlockId === block?.id ? clear(item.body) : inBlock(item.body) })) });
+		const blank = (blocks: Resource['blocks']): Resource['blocks'] => blocks.map(item => item.id === block?.id ? { ...item, values: { ...item.values, [name]: '' } } : { ...item, blocks: blank(item.blocks) });
+		const settings = { ...next.settings }; if (!block && attr !== 'location') { delete settings[attr]; }
+		next = { ...next, settings, blocks: block ? blank(next.blocks) : next.blocks, ...(next.resourceRefs ? { resourceRefs: drop(next.resourceRefs) } : {}), ...(next.fieldBindings ? { fieldBindings: drop(next.fieldBindings) } : {}), ...(next.terraformExtras ? { terraformExtras: block ? inBlock(next.terraformExtras) : clear(next.terraformExtras) } : {}) };
+	}
+	// A value that stays keeps its "Use own value" mark.
+	if (next === resource && which || !resource.inheritanceOverrides?.includes(attr)) { return next; }
+	return { ...next, inheritanceOverrides: resource.inheritanceOverrides.filter(item => item !== attr) };
+}
+/**
+ * A resource put in another box: a reference to the box it left follows the move, because the person just
+ * moved it. A typed value, a variable or any other expression stays, and shows as a conflict if it disagrees.
+ */
+function withMovedContainer(architecture: Architecture, resource: Resource, parentId: string): Resource {
+	const moved = { ...resource, parentId };
+	const boxes = resourceAncestors({ ...architecture, resources: architecture.resources.map(item => item.id === resource.id ? moved : item) }, moved);
+	return containerRules(resource).inherit.reduce((next, rule) => {
+		const box = boxes.find(item => resourceDefinition(item).type === rule.fromType);
+		return box ? withoutOwnContainerValue(architecture, next, rule.attr, own => own.kind === 'reference' && own.source.id !== box.id && own.source.blockKind !== 'data' && resourceDefinition(own.source).type === rule.fromType) : next;
+	}, resource);
 }
 export function explicitResourceReferences(architecture: Architecture, resource: Resource): InheritedReference[] {
 	const out: InheritedReference[] = [];
@@ -279,6 +414,6 @@ export function reparentResource(architecture: Architecture, id: string, parentI
 	if (visualContainerId && !visualResourcePlacement(architecture, child, visualContainerId).ok) { return architecture; }
 	const visual = visualContainerId === placement.parentId ? undefined : visualContainerId;
 	if (child.parentId===placement.parentId && child.visualParentId===visual && !architecture.items.some(item=>item.members.includes(id))) { return architecture; }
-	const next = {...architecture,resources:architecture.resources.map(resource=>resource.id===id?{...resource,parentId:placement.parentId,visualParentId:visual}:resource),items:architecture.items.map(item=>item.members.includes(id)&&!staysInFrame(item,child,visualContainerId??placement.parentId)?{...item,members:item.members.filter(member=>member!==id)}:item)};
+	const next = {...architecture,resources:architecture.resources.map(resource=>resource.id===id?{...(placement.parentId&&placement.parentId!==child.parentId?withMovedContainer(architecture,resource,placement.parentId):resource),parentId:placement.parentId,visualParentId:visual}:resource),items:architecture.items.map(item=>item.members.includes(id)&&!staysInFrame(item,child,visualContainerId??placement.parentId)?{...item,members:item.members.filter(member=>member!==id)}:item)};
 	return fitResourceContainers(next);
 }

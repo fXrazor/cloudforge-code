@@ -19,6 +19,7 @@
 import type { Architecture, CatalogueEntry, Resource } from './model.ts';
 import { bindingKey, type ResourceRefBinding } from './fieldBindings.ts';
 import { catalogEntries, getDef, type AttrDef, type ProviderId } from './cloudlab-core/catalog/index.ts';
+import { containerRules } from './containerRules.ts';
 import { withInferredReferenceTypes } from './referenceInference.ts';
 import { resourceDefinition } from './fixture.ts';
 import { inheritedReferences } from './resourceHierarchy.ts';
@@ -186,10 +187,10 @@ export function associationConflictReason(
  * reference by inheritance; otherwise beside `resource`, in the same container.
  */
 export function buildAssociation(architecture: Architecture, resource: Resource, option: AssociationOption, target: Resource | undefined, entry: CatalogueEntry, id: string): Resource {
-	const def = getDef(option.type);
+	const rules = containerRules({ id, kind: 'generic', catalogue: entry, provider: resource.provider, name: '', region: '', settings: {}, blocks: [], positions: resource.positions });
 	const ends = [{ end: option.self, with: resource }, ...(option.other && target ? [{ end: option.other, with: target }] : [])];
-	const container = ends.map(item => item.with).find(item => def?.parents.includes(resourceDefinition(item).type));
-	const inheritedField = (field: string) => !!container && !!def?.inherit.some(rule => rule.attr === field && rule.fromType === resourceDefinition(container).type);
+	const container = ends.map(item => item.with).find(item => rules.parents.includes(resourceDefinition(item).type));
+	const inheritedField = (field: string) => !!container && rules.inherit.some(rule => rule.attr === field && rule.fromType === resourceDefinition(container).type);
 	const resourceRefs: Record<string, ResourceRefBinding> = {};
 	const settings: Record<string, string> = {};
 	for (const item of ends) {

@@ -27,6 +27,7 @@ import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
+import { containerRules } from './containerRules.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
@@ -300,14 +301,10 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 	const parentType = resourceDefinition(parent).type;
 	const childType = resourceDefinition(child).type;
 	if (childType.startsWith('kubernetes_')) { return false; } // Namespace membership uses source metadata.
-	const childDef = getDef(childType);
 	if (child.kind === 'module') {
 		return parentType === 'azurerm_resource_group' || parentType === 'aws_resourcegroups_group' || parentType === 'google_project';
 	}
-	if (!childDef) {
-		return parentType === 'azurerm_resource_group';
-	}
-	return childDef.parents.includes(parentType);
+	return containerRules(child).parents.includes(parentType);
 }
 
 interface CanvasBounds { left: number; top: number; right: number; bottom: number }

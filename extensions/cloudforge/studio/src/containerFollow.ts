@@ -1,6 +1,6 @@
 import type { Architecture, Position, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
-import { getDef } from './cloudlab-core/catalog/index.ts';
+import { containerRules } from './containerRules.ts';
 import { bindingKey, type FieldTarget } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, resourceAncestors, resourceById, resourceDimensions, resourcePlacement, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
 
@@ -63,7 +63,7 @@ function chosenContainer(architecture: Architecture, resource: Resource, rule: {
 export function followContainerField(architecture: Architecture, id: string): Architecture {
 	const resource = resourceById(architecture, id);
 	if (!resource || resource.canvasLocked) { return architecture; }
-	const curated = getDef(resourceDefinition(resource).type)?.inherit ?? [];
+	const curated = containerRules(resource).inherit;
 	// Catalogue types without curated inheritance hold their container as a typed reference
 	// (`resource_group_name`, `vpc_id`, `network`): those count too, and keep the reference.
 	const referenced = Object.entries(resource.resourceRefs ?? {}).flatMap(([key, binding]) => {

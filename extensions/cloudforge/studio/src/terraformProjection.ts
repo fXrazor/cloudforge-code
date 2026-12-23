@@ -167,13 +167,16 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 			}; blocks(resource.blocks, node.config, []); node.optional = Object.keys(node.config);
 		}
 		// Inherited references are typed generator values, not editable copies of parent values.
-		const inherit = (config: Record<string,Value>, path: string[], value: Value) => {
-			if (path.length===1) { config[path[0]]=value; return; }
+		// In repeated blocks, an entry that sets its own value keeps it.
+		const inherit = (config: Record<string,Value>, path: string[], value: Value, unless?: readonly string[], nested = false) => {
+			if (path.length===1) { if (!nested || config[path[0]] === undefined && !unless?.some(name => config[name] !== undefined)) { config[path[0]]=value; } return; }
 			const parent = config[path[0]];
-			if (Array.isArray(parent)) { for (const entry of parent) { if (entry&&typeof entry==='object'&&!isExpr(entry)&&!isRef(entry)) { inherit(entry as Record<string,Value>,path.slice(1),value); } } }
-			else if (parent&&typeof parent==='object'&&!isExpr(parent)&&!isRef(parent)) { inherit(parent as Record<string,Value>,path.slice(1),value); }
+			if (Array.isArray(parent)) { for (const entry of parent) { if (entry&&typeof entry==='object'&&!isExpr(entry)&&!isRef(entry)) { inherit(entry as Record<string,Value>,path.slice(1),value,unless,true); } } }
+			else if (parent&&typeof parent==='object'&&!isExpr(parent)&&!isRef(parent)) { inherit(parent as Record<string,Value>,path.slice(1),value,unless,true); }
 		};
-		for (const reference of inheritedReferences(architecture,resource)) { inherit(node.config,reference.path,{$ref:reference.source.id,attr:reference.attribute,inherited:true}); }
+		for (const reference of inheritedReferences(architecture,resource)) { inherit(node.config,reference.path,{$ref:reference.source.id,attr:reference.attribute,inherited:true},reference.unless); }
+		// Written even when the provider calls the argument optional: a security group without its VPC lands in the default one.
+		if (resource.kind !== 'module') { node.optional = Object.keys(node.config); }
 		project.nodes.push(node); bindings.set(resource.id, list);
 	}
 	if (selected) {

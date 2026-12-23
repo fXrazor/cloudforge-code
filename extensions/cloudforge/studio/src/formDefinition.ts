@@ -99,7 +99,7 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 				const prefix = path + definition.type + '[' + (index + 1) + '].';
 				for (const field of definition.attributes ?? []) {
 					if (extraFieldValue(resource, {kind:'block',blockId:block.id,name:field.name}) !== undefined) { continue; }
-					if(architecture&&inheritedReference(architecture,resource,fieldTargetPath(resource,{kind:'block',blockId:block.id,name:field.name}))){continue;}
+					if(architecture&&inheritedReference(architecture,resource,fieldTargetPath(resource,{kind:'block',blockId:block.id,name:field.name}),block.id)){continue;}
 					const key = bindingKey({kind:'block',blockId:block.id,name:field.name});
 					const issue = resource.fieldBindings?.[key] || hasRefBinding(resource.resourceRefs?.[key]) ? undefined : fieldIssue(block.values[field.name] ?? '', field);
 					if (issue) { issues.push(prefix + field.name + ': ' + issue); }

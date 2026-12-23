@@ -137,7 +137,7 @@ export function boundVariable(architecture: Architecture, resource: Resource, ta
 }
 
 export function fieldExpression(resource: Resource, target: FieldTarget, variables?: VariableDefinition[], architecture?: Architecture): string | undefined {
-	const inherited = architecture && inheritedReference(architecture,resource,fieldTargetPath(resource,target));
+	const inherited = architecture && inheritedReference(architecture,resource,fieldTargetPath(resource,target),target.kind==='block'?target.blockId:undefined);
 	if (inherited) { return inherited.expression; }
 	const key = bindingKey(target);
 	const refBinding = resource.resourceRefs?.[key];
