@@ -27,7 +27,7 @@ export type ToPage =
 	| { readonly type: 'do'; readonly action: 'send' };
 
 export type FromPage =
-	| { readonly type: 'ready' | 'save' | 'text' | 'reveal' }
+	| { readonly type: 'ready' | 'save' | 'text' | 'reveal' | 'ask' }
 	| { readonly type: 'edit'; readonly rev: number; readonly body: string }
 	| { readonly type: 'property'; /** Missing for the page that is open. */ readonly path?: string; readonly key: string; readonly value?: PropertyValue }
 	| { readonly type: 'rename'; readonly title: string }
@@ -49,7 +49,7 @@ const inProject = (value: unknown): value is string => text(value, 1000) && !!va
 export function fromPage(raw: unknown): FromPage | undefined {
 	if (typeof raw !== 'object' || raw === null) { return undefined; } const message = raw as Record<string, unknown>; const { type, path, key, value, title, name } = message;
 	switch (type) {
-		case 'ready': case 'save': case 'text': case 'reveal': return { type };
+		case 'ready': case 'save': case 'text': case 'reveal': case 'ask': return { type };
 		case 'edit': return text(message.body, MAX_BODY) && Number.isInteger(message.rev) ? { type, rev: message.rev as number, body: message.body } : undefined;
 		case 'property': return propertyKey(key) && (value === undefined || propertyValue(value)) && (path === undefined || inProject(path)) ? { type, key, ...(value === undefined ? {} : { value }), ...(path === undefined ? {} : { path }) } : undefined;
 		case 'rename': return text(title, 200) && title.trim() ? { type, title } : undefined;

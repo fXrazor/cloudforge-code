@@ -49,6 +49,8 @@ A work item has a status: Backlog, To do, In progress, Done or Cancelled.
 - **Part of** puts a work item under a bigger one, which then shows how much of it is done.
 - **Blocked by** marks work that waits for other work.
 
+**Give to AI Studio** on a page writes a message about it in AI Studio. You read it and send it. Agents know these pages and keep the status and the steps of a work item up to date.
+
 Search by word, or by property such as `status:done` or `owner:sam`.
 
 ## Sending a page

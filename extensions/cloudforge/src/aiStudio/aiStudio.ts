@@ -1726,10 +1726,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		await this.ensure();
 	}
 
-	async reveal(prompt?: string): Promise<void> {
+	/** Opens AI Studio. A `draft` is put in the message box for the person to read, change and send. */
+	async reveal(prompt?: string, draft = false): Promise<void> {
 		const webview = await this.show();
 		await this.ensure();
-		if (prompt) {
+		if (prompt && draft) {
+			this.giveBack(prompt);
+		} else if (prompt) {
 			if (this.guide) { await this.newChat(); }
 			await this.send(prompt);
 		} else {
@@ -1903,7 +1906,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 			}
 		}),
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
-		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined)),
+		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown, draft?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined, draft === true)),
 		commands.registerCommand('cloudforge.aiStudio.newChat', () => provider.newChat()),
 		commands.registerCommand('cloudforge.aiStudio.quiz', (template?: unknown) => provider.openQuiz(typeof template === 'string' ? template : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.labAdded', (architectureId: unknown, lab: unknown) => {

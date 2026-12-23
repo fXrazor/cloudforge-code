@@ -101,6 +101,7 @@ export class DocumentTabs implements CustomTextEditorProvider {
 				case 'property': if (message.path !== undefined && message.path !== path) { break; } if (!readOnly) { void change(text => message.key.toLowerCase() === 'status' ? withStatus(text, valueText(message.value), today()) : withProperty(text, message.key, message.value === '' ? undefined : message.value)); } return;
 				case 'save': void work.then(() => { clearTimeout(timer); return document.save(); }); return;
 				case 'text': void work.then(() => commands.executeCommand('vscode.openWith', document.uri, 'default', { viewColumn: panel.viewColumn, preview: false })); return;
+				case 'ask': { const page = this.actions.index.pathOf(document.uri); if (page) { void this.actions.ask(page); } return; }
 				case 'reveal': void commands.executeCommand('revealInExplorer', document.uri); return;
 				case 'rename': void work.then(async () => { const known = this.index.page(path); if (known) { if (await this.actions.rename({ ...known, title: page().title }, message.title) === undefined) { tab.post({ type: 'page', page: page() }); } } else { await change(text => withProperty(text, 'title', message.title.trim())); } }); return;
 				case 'picture': void this.keepPicture(path, message.name, message.data).then(link => tab.post({ type: 'picture', id: message.id, ...(link ? { link } : {}) })); return;

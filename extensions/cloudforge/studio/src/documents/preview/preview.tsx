@@ -42,6 +42,7 @@ function Shell() {
 			case 'rename': { const name = pageFileName(message.title); const to = tab.replace(/[^/]*$/, name + '.md'); if (to !== tab && files.has(to)) { setNote('There is already a page with this name.'); return; } const next = new Map<string, Held>(); for (const [path, file] of files) { const linked = relinkPage(file.text, path, { before: tab, after: to }, held.names); next.set(path === tab ? to : path, { ...file, text: path === tab ? withProperty(linked, 'title', name === message.title ? undefined : message.title) : linked, rev: linked === file.text ? file.rev : file.rev + 1 }); } files = next; setTabs(before => before.map(path => path === tab ? to : path)); setTab(to); setTurn(now => now + 1); return; }
 			case 'resource': setNote(`In the app, this selects ${message.address} on the canvas.`); return;
 			case 'download': { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([message.html], { type: 'text/html' })); link.download = pageFileName(message.name) + '.html'; link.click(); return; }
+			case 'ask': setNote('In the app, this opens AI Studio with a message about this page.'); return;
 			case 'text': setNote('In the app, this opens the Markdown text of the file.'); return;
 			case 'picture': tell({ type: 'picture', id: message.id }); setNote('In the app, the picture is saved in docs/assets.'); return;
 		}

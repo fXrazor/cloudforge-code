@@ -1360,6 +1360,12 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "cloudforge.documents.ask",
+				"title": "%command.documents.ask%",
+				"category": "%displayName%",
+				"icon": "$(sparkle)"
+			},
+			{
 				"command": "cloudforge.documents.send",
 				"title": "%command.documents.send%",
 				"category": "%displayName%",
@@ -1879,6 +1885,10 @@
 				{
 					"command": "cloudforge.documents.templates",
 					"when": "workspaceFolderCount != 0"
+				},
+				{
+					"command": "cloudforge.documents.ask",
+					"when": "false"
 				}
 			],
 			"webview/context": [
@@ -2519,27 +2529,27 @@
 				{
 					"command": "cloudforge.documents.copyLink",
 					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
-					"group": "2_share@1"
+					"group": "3_share@1"
 				},
 				{
 					"command": "cloudforge.documents.send",
 					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
-					"group": "2_share@2"
+					"group": "3_share@2"
 				},
 				{
 					"command": "cloudforge.documents.reveal",
 					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
-					"group": "3_file@1"
+					"group": "4_file@1"
 				},
 				{
 					"command": "cloudforge.documents.rename",
 					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
-					"group": "4_change@1"
+					"group": "5_change@1"
 				},
 				{
 					"command": "cloudforge.documents.delete",
 					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
-					"group": "4_change@2"
+					"group": "5_change@2"
 				},
 				{
 					"command": "cloudforge.documents.new",
@@ -2560,6 +2570,11 @@
 					"command": "cloudforge.documents.reveal",
 					"when": "view == cloudforge.documents && viewItem == cloudforge.document.folder",
 					"group": "1_open@1"
+				},
+				{
+					"command": "cloudforge.documents.ask",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
+					"group": "2_ai@1"
 				}
 			],
 			"timeline/title": [

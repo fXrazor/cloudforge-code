@@ -53,6 +53,12 @@ export class DocumentActions {
 			await workspace.fs.writeFile(this.index.uriOf(path)!, new TextEncoder().encode(newPageText(title, start, body ?? (own === undefined ? type.body : pageBody(own))))); return path;
 		} catch { void window.showErrorMessage(l10n.t('CloudForge could not make the page in {0}. Check that you may write to that folder.', folder)); return undefined; }
 	}
+	/** Puts the page in front of the AI. The person reads the message and sends it. */
+	async ask(path: string): Promise<void> {
+		const page = this.index.page(path); if (!page) { return; } const name = `“${page.title}” (${path})`;
+		const text = page.type === 'work' ? l10n.t('Do the work item {0}. Read the page first, and keep its status and steps true while you work.', name) : l10n.t('Read the page {0}. ', name);
+		try { await commands.executeCommand('cloudforge.aiStudio.open', text, true); } catch { void window.showInformationMessage(l10n.t('AI Studio is not available in this window.')); }
+	}
 	/** Writes a page of the canvas as a file. A page of the same name is never overwritten without asking. */
 	async keep({ pageType, title, body, about }: KeptPage): Promise<void> {
 		await this.index.ready; const type = typeOf(pageType); const known = this.index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase()); let path: string | undefined;

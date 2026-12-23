@@ -9,6 +9,7 @@ Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries 
 - Page code: extensions/cloudforge/studio/src/documents. It uses the same page editor as the canvas. keepSource.ts writes only the blocks that changed, so the rest of a file keeps its own formatting. Do not save the editor's Markdown for the whole file.
 - Every edit carries the count of the text it was made on (`rev`). An edit made on an older text is not taken, so a change by an agent or Git is never overwritten.
 - A page of the canvas becomes a file with "Keep in the project documents" (message `keepPage`, checked by `keptPage`). The two are then separate; nothing keeps them in step.
+- "Give to AI Studio" puts a message about the page in the message box; it is never sent by itself.
 - Statuses of work are fixed (Backlog, To do, In progress, Done, Cancelled); `finished` is set and cleared with them.
 - `studio/documents.html` in the browser build is a stand-in workbench to try all of it without VS Code (src/documents/preview).
 - Checked in VS Code 1.151 on Linux with a small extension around this code: list, new page, edit, undo, outside change, rename with links, board with drag, encrypted send. Not tested: the CloudForge app itself, Windows.

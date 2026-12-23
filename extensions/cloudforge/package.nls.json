@@ -255,5 +255,6 @@
 	"view.documents.welcome": "Write the project's documentation as pages: notes, runbooks, decisions and work to track. Each page is a Markdown file in the project's docs folder.\n[New Page](command:cloudforge.documents.new)\n[New Work Item](command:cloudforge.documents.newWork)\n[Open Today's Note](command:cloudforge.documents.daily)",
 	"view.documents.noFolder": "Open a project to see and write its documents.",
 	"config.documents.folder": "Folder of the project for new pages. Markdown files elsewhere in the project are listed too.",
-	"config.documents.autoSave": "Save a page shortly after you stop typing. Turn it off to save pages yourself."
+	"config.documents.autoSave": "Save a page shortly after you stop typing. Turn it off to save pages yourself.",
+	"command.documents.ask": "Give to AI Studio"
 }
