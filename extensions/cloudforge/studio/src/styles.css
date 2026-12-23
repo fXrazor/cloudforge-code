@@ -1478,7 +1478,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .canvas-find-bar button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .canvas-find-bar button:disabled { opacity: .35; cursor: default; }
 /* Miro floating "+" quick-add connected copy dots around a single selected upright drawing. */
-.connected-copy-handle { position: absolute; z-index: 18; pointer-events: auto; opacity: .85; }
+.connected-copy-handle { position: absolute; pointer-events: auto; opacity: .85; }
+/* The viewport portal shares a stacking context with the elements, whose z-index is their layer: controls and marks must stay above all of them. */
+.connected-copy-handle, .selection-spacing-handle, .selection-spacing-badge, .selection-tidy-button, .object-dimensions, .agent-mark, .cloud-change-mark { z-index: 1002; }
 .connected-copy-handle:hover, .connected-copy-handle:focus-visible { opacity: 1; outline: none; }
 
 .studio-root-shell {
