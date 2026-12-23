@@ -16,12 +16,12 @@ The AI should answer from current official documentation, quickly, with few toke
 
 ## Why not a database
 
-Ten self-written exam questions (7 AWS, 3 Google) against the live servers:
+Twenty self-written exam questions (10 Microsoft, 7 AWS, 3 Google) against the live servers. "Answer found" means the deciding term is in the pages' titles or text:
 
-| Token limit | Average used | Answer in the pages | New question | Same question again |
+| Token limit | Average used | Answer found | New question | Same question again |
 | --- | --- | --- | --- | --- |
-| 1000 | 853 | 9 of 10 | 0.07 to 1.4 s | up to 4.5 ms |
-| 600 | 535 | 8 of 10 | 0.3 to 1.8 s | up to 5.3 ms |
+| 1000 | 901 | 19 of 20 | 0.1 to 1.5 s, half under 1 s | up to 3.2 ms |
+| 600 | 522 | 15 of 20 | 0.3 to 2.1 s | up to 2.1 ms |
 
 A model needs seconds to answer, so a faster index would not be felt. A SQLite FTS5 version with study packs was started and removed for that reason: it adds a native dependency, a schema to migrate and stale copies.
 
