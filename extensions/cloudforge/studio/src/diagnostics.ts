@@ -11,7 +11,7 @@ import { resourceDefinition } from './fixture.ts';
 import { editableFields, fieldIssue, resourceFormIssues } from './formDefinition.ts';
 import { bindingKey, fieldTargetPath, hasRefBinding } from './fieldBindings.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
-import { inheritedReferences, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
+import { containerConflicts, inheritedReferences, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
@@ -26,7 +26,9 @@ import { isSensitiveExpression, isSensitiveProperty, type VariableValue } from '
 export type DiagnosticTarget = {resourceId:string;path?:string};
 /** A Terraform source position reported by the engine, relative to the architecture root. */
 export type DiagnosticLocation = {fileName:string;line?:number;column?:number};
-export type Diagnostic = {id:string;resourceId:string;severity:'error'|'warning';path?:string;message:string;source?:'local'|'graph'|'validation'|'cli';code?:string;remediation?:string;
+/** A choice Problems offers for a finding; nothing changes until someone picks one. */
+export type DiagnosticFix = {label:string;use:'container'|'value'};
+export type Diagnostic = {id:string;fixes?:readonly DiagnosticFix[];resourceId:string;severity:'error'|'warning';path?:string;message:string;source?:'local'|'graph'|'validation'|'cli';code?:string;remediation?:string;
 	/** Every resource involved, when there is more than one (for example two overlapping networks). */
 	targets?:readonly DiagnosticTarget[];
 	/** The Terraform source revision the check ran against; host checks only. */
@@ -39,6 +41,8 @@ export function isStaleDiagnostic(finding:Diagnostic, architecture:Architecture,
 	const ids=(finding.targets?.length?finding.targets.map(target=>target.resourceId):[finding.resourceId]).filter(Boolean);
 	return finding.source!==undefined&&finding.source!=='local'&&ids.length>0&&!finding.location&&ids.some(id=>!architecture.resources.some(resource=>resource.id===id));
 }
+/** A resource points at one container and is drawn in another; Problems offers to settle it. */
+export const CONTAINER_CONFLICT = 'container-conflict';
 const ranges = addressRanges;
 
 const regionKeyOf = (value?: string): string => (value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -66,10 +70,13 @@ export function regionMismatchFindings(architecture: Architecture): { resourceId
 	for (const resource of architecture.resources) {
 		const parent = resource.parentId ? architecture.resources.find(item => item.id === resource.parentId) : undefined;
 		if (!parent) { continue; }
-		if (resource.provider === 'azure' && resource.settings.location) {
+		const ownLocation = resource.settings.location || (resource.inheritanceOverrides?.includes('location') ? resource.region : '');
+		if (resource.provider === 'azure' && ownLocation) {
 			const parentLocation = effectiveLocation(architecture, parent);
-			if (parentLocation && regionKeyOf(parentLocation) !== regionKeyOf(resource.settings.location)) {
-				findings.push({ resourceId: resource.id, path: 'location', message: `Location ${resource.settings.location} differs from parent ${parent.name} location ${parentLocation}. Resources in a container must share its region.` });
+			if (parentLocation && regionKeyOf(parentLocation) !== regionKeyOf(ownLocation)) {
+				// Azure lets a resource live in another region than its group; a network's contents must share its region.
+				const grouped = resourceDefinition(parent).type === 'azurerm_resource_group';
+				findings.push({ resourceId: resource.id, path: 'location', message: `Location ${ownLocation} differs from parent ${parent.name} location ${parentLocation}. ${grouped ? 'Azure allows this for a resource group; check that it is intended.' : 'Resources in a container must share its region.'}` });
 			}
 			continue;
 		}
@@ -86,7 +93,7 @@ export function regionMismatchFindings(architecture: Architecture): { resourceId
 
 /** Deterministic local feedback; this never represents a Terraform/provider validation run. */
 export function architectureDiagnostics(architecture:Architecture, liveSchemas?: LiveSchemaMap):Diagnostic[] {
-	const out:Diagnostic[]=[]; const add=(resourceId:string,severity:Diagnostic['severity'],message:string,path?:string,extra?:{code?:string;remediation?:string})=>out.push({id:[resourceId,path??'',severity,extra?.code??message].join(':'),resourceId,severity,message,path,source:'local',...(extra?.code?{code:extra.code}:{}),...(extra?.remediation?{remediation:extra.remediation}:{})});
+	const out:Diagnostic[]=[]; const add=(resourceId:string,severity:Diagnostic['severity'],message:string,path?:string,extra?:{code?:string;remediation?:string;fixes?:readonly DiagnosticFix[]})=>out.push({id:[resourceId,path??'',severity,extra?.code??message].join(':'),resourceId,severity,message,path,source:'local',...(extra?.code?{code:extra.code}:{}),...(extra?.remediation?{remediation:extra.remediation}:{}),...(extra?.fixes?{fixes:extra.fixes}:{})});
 	for(const issue of identityIssues(architecture)){add(issue.id,issue.severity,issue.message);}
 	for(const finding of checkDraft(architecture)){add(finding.resourceId,'error',finding.message,'name');}
 	for(const resource of architecture.resources){
@@ -94,6 +101,11 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		const retired = retiredMessage(typeName); if (retired) { add(resource.id, 'warning', 'Retired resource type: ' + retired + ' New projects can\'t add it from the palette.'); }
 		for(const message of resourceFormIssues(resource,architecture.variables,architecture,liveSchemas)){const at=message.indexOf(':');add(resource.id,'error',message,at>=0?message.slice(0,at).replace(/\[\d+\]/g,''):undefined);}
 		for (const field of idInNameFields(resource)) { add(resource.id, 'error', field + ' needs the other resource\'s name, but it reads its id. Azure rejects the id here.', field, { code: ID_IN_NAME_FIELD, remediation: 'End the reference in .name instead of .id.' }); }
+		for (const conflict of containerConflicts(architecture, resource)) {
+			const box = conflict.container.label || conflict.container.name;
+			const own = conflict.own.kind === 'reference' ? conflict.own.source.label || conflict.own.source.name : conflict.own.kind === 'value' ? '"' + conflict.own.value + '"' : 'another value';
+			add(resource.id, 'warning', conflict.path + ' is set to ' + own + ', but the resource stands in ' + box + '. Terraform uses ' + own + '.', conflict.path, { code: CONTAINER_CONFLICT, remediation: 'Take the value from ' + box + (conflict.own.kind === 'reference' ? ', or move the resource into ' + own : '') + '. Nothing changes until you choose.', fixes: [{ label: 'Use ' + box, use: 'container' }, ...(conflict.own.kind === 'reference' ? [{ label: 'Move into ' + own, use: 'value' } as const] : [])] });
+		}
 		const inheritedPaths = new Set(inheritedReferences(architecture, resource).map(reference => reference.path.join('.')));
 		for(const field of editableFields(resource,liveSchemas)){
 			if(field.name==='name'){continue;}

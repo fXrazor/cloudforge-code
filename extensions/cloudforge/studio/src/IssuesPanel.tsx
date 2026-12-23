@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { CircleCheck, TriangleAlert, CircleAlert, ChevronRight, ShieldCheck, Terminal, FileCode2, Crosshair, RotateCw, Sparkles } from 'lucide-react';
 import type { Architecture } from './model.ts';
-import { isStaleDiagnostic, type Diagnostic } from './diagnostics.ts';
+import { isStaleDiagnostic, type Diagnostic, type DiagnosticFix } from './diagnostics.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import { fieldLabel } from './fieldLabel.ts';
@@ -77,7 +77,7 @@ export function IssuesPanel({ architecture, findings, onReveal, onFix, host, gui
 	findings: Diagnostic[];
 	onReveal: (finding: Diagnostic) => void;
 	/** Applies the one-click fix of a finding that has one. */
-	onFix?: (finding: Diagnostic) => void;
+	onFix?: (finding: Diagnostic, fix?: DiagnosticFix) => void;
 	host?: IssuesHostContext;
 	guidance?: NextStepGuidance;
 	onGuidanceAction?: (action: GuidanceAction) => void;
@@ -154,11 +154,12 @@ function byResource(items: readonly Diagnostic[], resourceNameById: ReadonlyMap<
  * One diagnostic: the card reveals its (first) target; extra actions jump to each target of a
  * multi-resource finding, open the reported source line, or re-run the check when it is stale.
  */
-function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,onFix,host}:{onFix?:(finding:Diagnostic)=>void;item:Diagnostic;architecture:Architecture;resourceNameById:ReadonlyMap<string,string>;hostBusy:boolean;onReveal:(finding:Diagnostic)=>void;host?:IssuesHostContext}) {
+function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,onFix,host}:{onFix?:(finding:Diagnostic,fix?:DiagnosticFix)=>void;item:Diagnostic;architecture:Architecture;resourceNameById:ReadonlyMap<string,string>;hostBusy:boolean;onReveal:(finding:Diagnostic)=>void;host?:IssuesHostContext}) {
 	const name=(id:string)=>resourceNameById.get(id);
 	const stale=isStaleDiagnostic(item,architecture,host?.sourceRevision);
 	const rerun=item.source==='cli'?host?.onRunEngineValidate:item.source==='validation'?host?.onRunValidation:undefined;
 	const fixable=!!onFix&&item.code===ID_IN_NAME_FIELD;
+	const fixes=onFix&&item.fixes||[];
 	const targets=item.targets&&item.targets.length>1?item.targets:[];
 	// The resource is the heading above; the card names the field the issue is about.
 	const field=item.path?fieldLabel(item.path.split('.').at(-1)??item.path):undefined;
@@ -166,8 +167,9 @@ function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,onFix,
 	const location=item.location?item.location.fileName+(item.location.line?':'+item.location.line:''):undefined;
 	return <div className={'issue-entry'+(stale?' stale':'')}>
 		<button className={'issue-card '+item.severity} onClick={()=>onReveal(item)} aria-describedby={stale?item.id+'-stale':undefined}>{item.severity==='error'?<CircleAlert size={15}/>:<TriangleAlert size={15}/>}<span><strong>{title}{item.source && item.source !== 'local' && <em className={'issue-source-tag source-' + item.source}>{sourceBadgeLabel[item.source]}</em>}{stale&&<em className="issue-source-tag issue-stale-tag" id={item.id+'-stale'}>Stale</em>}</strong><span>{item.message}</span>{item.remediation && <small>{item.remediation}</small>}{item.path&&!targets.length&&<code>{item.path}</code>}</span><ChevronRight size={14}/></button>
-		{(fixable||targets.length>0||(location&&host?.onOpenLocation&&!stale)||(stale&&rerun))&&<div className="issue-actions">
+		{(fixable||fixes.length>0||targets.length>0||(location&&host?.onOpenLocation&&!stale)||(stale&&rerun))&&<div className="issue-actions">
 			{fixable&&<button type="button" className="quiet-button" onClick={()=>onFix(item)}><Sparkles size={13}/><span>Use the name</span></button>}
+			{fixes.map(fix=><button type="button" className="quiet-button" key={fix.label} onClick={()=>onFix?.(item,fix)}><Sparkles size={13}/><span>{fix.label}</span></button>)}
 			{targets.map(target=><button type="button" className="quiet-button" key={target.resourceId} disabled={!name(target.resourceId)} onClick={()=>onReveal({...item,resourceId:target.resourceId,path:target.path,targets:undefined})}><Crosshair size={13}/><span>{name(target.resourceId)??'Missing resource'}{target.path?' · '+target.path:''}</span></button>)}
 			{location&&host?.onOpenLocation&&!stale&&<button type="button" className="quiet-button" onClick={()=>host.onOpenLocation?.(item)}><FileCode2 size={13}/><span>Open {location}</span></button>}
 			{stale&&rerun&&<button type="button" className="quiet-button" disabled={hostBusy} onClick={rerun}><RotateCw size={13}/><span>Run checks again</span></button>}

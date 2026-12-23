@@ -1,8 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Template Library 2.0, documentation lookup and learning AI, 23 December 2026
+
+Claude, branch `claude/project-thread-7u02f9` here, in cloudforge-backend and in cloudforge-agent. Not merged, not installed. Merge the backend first, then the agent, then this. It contains the unmerged commits of `claude/project-thread-dun4ng` (variables, and the fix that makes adding a template work).
+
+- What, why and where: docs/cloudforge/template-library-2.md. Decision on databases: docs/cloudforge/adr-knowledge-engine.md. Checks for the AI: docs/cloudforge/ai-evaluation.md.
+- Containers: `containerRules.ts` is the only place that decides what a resource takes from its container.
+- AI Studio: a pasted exam question gets its official pages before the model starts (`examQuestion.ts`), then clues, then buttons for the answer, a build or a quiz. The selected block goes with each message.
+- Checks: extension type check and 625 tests, Studio type check and 814 tests.
+- Not run: the installed app, a real model, a real cloud. Next: Dale's test checklist.
+
 ## Variable form, 22 December 2026
 
-Claude, branch `claude/project-thread-dun4ng`. Not merged. A new required variable stays open after Create so its value or secret can be set; an empty name now says so. Studio type check and 794 tests; not seen in the app.
+Claude, branch `claude/project-thread-dun4ng`. Merged as PR 108 and installed. A new required variable stays open after Create so its value or secret can be set; an empty name now says so. Studio type check and 794 tests; not seen in the app.
 
 ## Model refusals, compact container names and editor toolbar, 22 December 2026
 
@@ -4898,3 +4908,24 @@ Went through every patch in `recovered-patches/` (branch claude/project-thread-u
 ### 22 Dec 08:45 — A removed resource came back without its references
 
 Dale removed a VM, brought it back, and `network_interface_ids` was gone. Cause: `hydrateResourceValues` read a reference or `var.x` from the files into `resourceRefs`/`fieldBindings` but left no entry in `settings`, and the generator only writes fields that have one. Saved files kept the line, but a block rebuilt from the canvas (undo of a saved delete, a jump in Steps this session) was written without it. Bound fields now keep a blank entry, as `bindResourceRef` already did. Test: `boundFieldRestore.test.ts`. Restore Center restores whole files and was not the failing path in the reproduction. Not yet tried in the Windows app.
+
+## Variable loading, alignment, fonts and size menus (22 Dec)
+
+- `onStudioInput` and `onReadResourceValues` now recover a reconnected project once (`callWritable`), so a variable value no longer sticks on "Loading…".
+- Compact (icon) groups and frames are box-selectable like other icons.
+- Align is an icon grid; font, font size, icon size and resize are in-canvas menus. Fonts live in `studio/src/fonts.ts` (Windows-installed faces, nothing downloaded).
+- Pushed to `claude/project-thread-dun4ng`; not merged, not installed. PR 106 is still open.
+
+## Deleted variables stayed in the code (22 Dec)
+
+- Save and Save All (`changedFilePayloads`) never carried `variable` changes; only the live auto-save did, and it silently skipped them when the file declarations had not loaded (e.g. after `SCOPE_DENIED`).
+- Both fixed on `claude/project-thread-dun4ng`; not merged or installed.
+
+## Set a secret without leaving the variable form (22 Dec)
+
+- "Set secret" now shows for an unsaved sensitive string variable: it saves the declaration, keeps the form open and opens the protected box once the `.tf` file declares it.
+- The protected box was not exercised in the desktop app. Not merged or installed.
+
+## Explained variable workflow (22 Dec)
+
+- The variable list has "How variables work"; the form is numbered (name and type, is it a secret, value) and says where each value is kept. Not merged or installed.

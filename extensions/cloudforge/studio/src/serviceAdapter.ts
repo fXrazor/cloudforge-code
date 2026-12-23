@@ -27,9 +27,12 @@ import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
+import { containerRules } from './containerRules.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { variableTerraformEdits } from './projectFiles.ts';
+import type { FileVariable } from './resourceValues.ts';
 import { restoreBoard, serializeBoard } from './boardState.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
 import type {
@@ -71,7 +74,6 @@ const KNOWN_TYPE_TO_KIND: Readonly<Record<string, ResourceKind>> = {
 	azurerm_storage_account: 'storage',
 	azurerm_log_analytics_workspace: 'monitor',
 	azurerm_linux_virtual_machine: 'compute',
-	azurerm_windows_virtual_machine: 'compute',
 	azurerm_mssql_database: 'database',
 	aws_resourcegroups_group: 'group',
 	aws_vpc: 'network',
@@ -298,14 +300,10 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 	const parentType = resourceDefinition(parent).type;
 	const childType = resourceDefinition(child).type;
 	if (childType.startsWith('kubernetes_')) { return false; } // Namespace membership uses source metadata.
-	const childDef = getDef(childType);
 	if (child.kind === 'module') {
 		return parentType === 'azurerm_resource_group' || parentType === 'aws_resourcegroups_group' || parentType === 'google_project';
 	}
-	if (!childDef) {
-		return parentType === 'azurerm_resource_group';
-	}
-	return childDef.parents.includes(parentType);
+	return containerRules(child).parents.includes(parentType);
 }
 
 interface CanvasBounds { left: number; top: number; right: number; bottom: number }
@@ -1200,23 +1198,32 @@ export interface SaveAllBatchEntry {
 export function changedFilePayloads(
 	architecture: Architecture,
 	snapshot?: HostGraphSnapshot | null,
-	baseline?: Architecture | null
+	baseline?: Architecture | null,
+	declarations?: readonly FileVariable[]
 ): DraftSavePayload[] {
 	if (!baseline || baseline === architecture) {
 		return [];
 	}
 	const current = projectSourceFiles(architecture);
 	const before = projectSourceFiles(baseline);
-	const names = [...new Set([...current, ...before])].filter(name => /^[A-Za-z0-9._-]+\.tf$/i.test(name) && !name.startsWith('.'));
+	// `variable` blocks live outside the generated files, so their edits and deletions are folded in per file.
+	const variables = declarations ? variableTerraformEdits(baseline, architecture, declarations) : undefined;
+	const names = [...new Set([...current, ...before, ...(variables?.keys() ?? [])])].filter(name => /^[A-Za-z0-9._-]+\.tf$/i.test(name) && !name.startsWith('.'));
 	const payloads: DraftSavePayload[] = [];
 	for (const fileName of names) {
 		const contents = current.includes(fileName) ? terraformCode(architecture, undefined, fileName) : '';
 		const baseContents = before.includes(fileName) ? terraformCode(baseline, undefined, fileName) : '';
 		const changes = withOutputRenames(sourceChanges(architecture, snapshot, fileName), architecture, baseline, fileName);
-		if (contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
+		const edit = variables?.get(fileName);
+		if (!edit && contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
 			continue;
 		}
-		payloads.push({ fileName, contents, ...changes, baseContents });
+		payloads.push(edit ? {
+			fileName, renames: changes.renames,
+			contents: [contents, ...edit.contents].filter(Boolean).join('\n\n'),
+			baseContents: [baseContents, ...edit.base].filter(Boolean).join('\n\n'),
+			removeAddresses: [...changes.removeAddresses, ...edit.removeAddresses]
+		} : { fileName, contents, ...changes, baseContents });
 	}
 	return payloads;
 }

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban, Tag } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, Baseline, SlidersHorizontal, Ban, Tag, ChevronUp, ChevronDown } from 'lucide-react';
+import { fontChoices, fontStack } from './fonts.ts';
 import type { Action, BoardItem, Resource } from './model.ts';
 import type { TextAppearance } from './canvasOperations.ts';
 import { shapeCategories, shapeDefaults, shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
@@ -18,6 +19,21 @@ const nextAlign = { left: 'center', center: 'right', right: 'left' } as const;
 export function StripMenu({ label, tip, trigger, children, wide }: { label: string; tip: string; trigger: ReactNode; children: ReactNode; wide?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const root = useRef<HTMLDivElement>(null);
+	const panel = useRef<HTMLDivElement>(null);
+	// Open upwards when the canvas has no room below and more above.
+	useLayoutEffect(() => {
+		if (!open || !root.current || !panel.current) { return; }
+		const canvas = root.current.closest('.canvas')?.getBoundingClientRect();
+		const area = { top: canvas?.top ?? 0, bottom: Math.min(canvas?.bottom ?? window.innerHeight, window.innerHeight) };
+		const anchor = root.current.getBoundingClientRect();
+		const above = anchor.bottom + panel.current.offsetHeight + 16 > area.bottom && anchor.top - area.top > area.bottom - anchor.bottom;
+		panel.current.classList.toggle('is-above', above);
+		const room = (above ? anchor.top - area.top : area.bottom - anchor.bottom) - 16;
+		// A list scrolls inside its panel; a panel without one scrolls itself.
+		const list = panel.current.querySelector<HTMLElement>('.strip-list');
+		if (list) { list.style.maxHeight = Math.min(260, room - 20) + 'px'; }
+		else if (panel.current.offsetHeight > room) { panel.current.style.maxHeight = room + 'px'; panel.current.style.overflowY = 'auto'; }
+	}, [open]);
 	useEffect(() => {
 		if (!open) { return; }
 		const close = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) { setOpen(false); } };
@@ -26,7 +42,7 @@ export function StripMenu({ label, tip, trigger, children, wide }: { label: stri
 	}, [open]);
 	return <div ref={root} className="strip-menu" data-open={open || undefined} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); root.current?.querySelector<HTMLButtonElement>('button')?.focus(); } }}>
 		<button type="button" className="strip-button" aria-label={label} aria-haspopup="true" aria-expanded={open} data-tip={open ? undefined : tip} onClick={() => setOpen(value => !value)}>{trigger}</button>
-		{open && <div className={'strip-panel' + (wide ? ' is-wide' : '')} role="group" aria-label={label}>{children}</div>}
+		{open && <div ref={panel} className={'strip-panel nowheel' + (wide ? ' is-wide' : '')} role="group" aria-label={label}>{children}</div>}
 	</div>;
 }
 
@@ -50,6 +66,24 @@ export function ContainerColours({ boxes, dispatch }: { boxes: readonly Resource
 			<Swatches colours={inkSwatches} value={border ?? ''} label="Container border" custom="Custom container border" onPick={hex => style({ strokeColor: hex })}/>
 			<button type="button" className="strip-wide-button" disabled={!border} onClick={() => style({ strokeColor: 'transparent' })}><Ban size={14}/>Standard border</button>
 		</StripMenu>
+	</div>;
+}
+
+/** The size number with up and down steps, and the preset list behind the number. A note can size itself. */
+function FontSize({ item, onChange }: { item: BoardItem; onChange: (size: number | undefined) => void }) {
+	const value = item.fontSize ?? (item.kind === 'note' ? undefined : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16);
+	const from = value ?? 16; const up = sizes.find(size => size > from); const down = [...sizes].reverse().find(size => size < from);
+	return <div className="strip-stepper">
+		<StripMenu label="Element font size" tip="Font size" trigger={<span className="strip-size-value">{value ?? 'Auto'}</span>}>
+			<div className="strip-list">
+				{item.kind === 'note' && <button type="button" className="strip-list-item" aria-pressed={value === undefined} onClick={() => onChange(undefined)}>Auto</button>}
+				{sizes.map(size => <button key={size} type="button" className="strip-list-item" aria-pressed={value === size} onClick={() => onChange(size)}>{size}</button>)}
+			</div>
+		</StripMenu>
+		<span className="strip-steps">
+			<button type="button" aria-label="Larger text" disabled={up === undefined} onClick={() => onChange(up)}><ChevronUp size={12}/></button>
+			<button type="button" aria-label="Smaller text" disabled={down === undefined} onClick={() => onChange(down)}><ChevronDown size={12}/></button>
+		</span>
 	</div>;
 }
 
@@ -87,9 +121,10 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 			else if (value === 'note' || value === 'text') { dispatch({ type: 'canvas', command: { kind: 'convertItem', ids, targetKind: value } }); }
 		}}><option value="note">Sticky note</option><option value="text">Text</option>{shapeCategories.map(category => <optgroup key={category} label={category}>{shapeDefinitions.filter(shape => shape.category === category).map(shape => <option key={shape.id} value={'shape:' + shape.id}>{shape.label}</option>)}</optgroup>)}</select>}
 		{convertible && <Divider/>}
-		<select className="strip-select strip-size" aria-label="Element font size" value={item.fontSize === undefined ? (item.kind === 'note' ? 'auto' : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16) : item.fontSize} onChange={event => style({ fontSize: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
-			{item.kind === 'note' && <option value="auto">Auto</option>}{sizes.map(size => <option key={size} value={size}>{size}</option>)}
-		</select>
+		<StripMenu label="Element font family" tip="Font" trigger={<span className="strip-font-name" style={{ fontFamily: fontStack(item.fontFamily) }}>Aa</span>}>
+			<div className="strip-list">{fontChoices.map(font => <button key={font.id} type="button" className="strip-list-item" aria-pressed={(item.fontFamily ?? 'sans') === font.id} style={{ fontFamily: fontStack(font.id) }} onClick={() => style({ fontFamily: font.id })}>{font.label}</button>)}</div>
+		</StripMenu>
+		<FontSize item={item} onChange={fontSize => style({ fontSize })}/>
 		<Divider/>
 		<button type="button" className="strip-button" aria-label="Bold element text" aria-pressed={!!item.bold} data-tip="Bold" onClick={() => style({ bold: !item.bold })}><Bold size={16}/></button>
 		<button type="button" className="strip-button" aria-label="Italic element text" aria-pressed={!!item.italic} data-tip="Italic" onClick={() => style({ italic: !item.italic })}><Italic size={16}/></button>

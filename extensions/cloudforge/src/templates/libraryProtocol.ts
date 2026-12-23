@@ -10,7 +10,7 @@ import { isSafeDocsUrl, isTemplateId, isTemplateVersion } from './model.ts';
 
 export type LibraryMessage =
 	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' | 'openFolder' }
-	| { readonly type: 'details' | 'compatibility' | 'remove' | 'exportPackage' | 'download' | 'downloadOnline' | 'newVersion' | 'editDetails'; readonly templateId: string; readonly version: string }
+	| { readonly type: 'details' | 'compatibility' | 'remove' | 'exportPackage' | 'download' | 'downloadOnline' | 'newVersion' | 'editDetails' | 'quiz'; readonly templateId: string; readonly version: string }
 	| { readonly type: 'validate' | 'planAdd' | 'applyAdd'; readonly templateId: string; readonly version: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'create'; readonly templateId: string; readonly version: string; readonly name: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'openFile'; readonly templateId: string; readonly version: string; readonly fileName: string }
@@ -75,7 +75,7 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 	const templateId = value.templateId;
 	const version = value.version;
 	switch (value.type) {
-		case 'details': case 'compatibility': case 'remove': case 'exportPackage': case 'download': case 'downloadOnline': case 'newVersion': case 'editDetails':
+		case 'details': case 'compatibility': case 'remove': case 'exportPackage': case 'download': case 'downloadOnline': case 'newVersion': case 'editDetails': case 'quiz':
 			return { type: value.type, templateId, version };
 		case 'validate': case 'planAdd': case 'applyAdd': {
 			const values = parseValues(value.values);

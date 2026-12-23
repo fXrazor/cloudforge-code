@@ -23,6 +23,7 @@ import { variableTypes, type VariableDefinition, type VariableValue } from './va
 import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
 import { layoutNewResources } from './serviceAdapter.ts';
 import { fitResourceContainers, resourceById } from './resourceHierarchy.ts';
+import { containerRules } from './containerRules.ts';
 import { liveSchemaDefinitionTree, type LiveSchemaMap } from './liveSchema.ts';
 
 export type FileValue =
@@ -570,7 +571,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 							const text = textFor(field.value, blockId ? previous.find(block => block.id === blockId)?.values[key] ?? '' : next.settings[key] ?? '');
 							if (text !== undefined) {
 								if (!blockId && definition.name === 'name') { next.name = text; }
-								else if (!blockId && ['location', 'region'].includes(definition.name)) { if (!next.region || regionCode(next.region) !== regionCode(text)) { next.region = text; } }
+								else if (!blockId && ['location', 'region'].includes(definition.name)) { if (!next.region || regionCode(next.region) !== regionCode(text)) { next.region = providerRegions[resource.provider].find(item => regionCode(item) === regionCode(text)) ?? text; } }
 								else { result.values[key] = text; }
 							}
 						}
@@ -610,6 +611,16 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 				next.terraformExtras = pruneTerraformExtras({ ...next, terraformExtras: transferred.extras }, next.blocks);
 				if (!hasTerraformExtras(next.terraformExtras)) { delete next.terraformExtras; }
 				touched ||= JSON.stringify(next) !== JSON.stringify(resource);
+			}
+		}
+		// The region is always filled in, so record whether the file chose it: a literal is this resource's own
+		// and no container replaces it; an expression (usually the group's location) is not.
+		const location = resource.kind === 'module' ? undefined : file.attributes.location;
+		if (location && location.kind !== 'redacted' && containerRules(next).inherit.some(rule => rule.attr === 'location')) {
+			const own = location.kind === 'literal';
+			if (own !== !!next.inheritanceOverrides?.includes('location')) {
+				next.inheritanceOverrides = own ? [...next.inheritanceOverrides ?? [], 'location'] : next.inheritanceOverrides!.filter(item => item !== 'location');
+				touched = true;
 			}
 		}
 		// Meta-arguments follow the attribute rule: the files set what they write, and what the

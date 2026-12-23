@@ -2933,6 +2933,7 @@ export function activate(context: ExtensionContext): void {
 		}
 	};
 	let canvasAsk: ((ask: import('./canvas/protocol').CanvasAsk) => Promise<import('./canvas/protocol').CanvasAnswer>) | undefined;
+	let selectedNode: string | undefined;
 	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		sketches: {
@@ -3059,8 +3060,9 @@ export function activate(context: ExtensionContext): void {
 			// Dismissed: the backup stays and is offered again next time the canvas opens.
 			return undefined;
 		},
-		onSelectNode() {
-			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
+		onSelectNode(nodeId) {
+			// Only for the AI Studio; native tree selection stays non-destructive.
+			selectedNode = nodeId ?? undefined;
 		},
 		onDirtyChanged(graph) {
 			workingChanged(graph?.architectureId);
@@ -3389,6 +3391,13 @@ export function activate(context: ExtensionContext): void {
 			if (!current || current.workspaceId !== workspaceId || current.architectureId !== architectureId || current.sourceRevision !== sourceRevision) {
 				return { error: l10n.t('The active architecture changed. Reload before editing.') };
 			}
+			// The project may have reconnected since the canvas opened: recover its ids once, as saving does.
+			let scope: WritableTarget = { workspaceId, architectureId };
+			const studioInput = async (params: Record<string, unknown>) => {
+				const called = await callWritable(scope, target => callService<unknown>('studioInput', { ...target, expectedSourceRevision: sourceRevision, ...params }));
+				scope = called.target;
+				return called.result;
+			};
 			const snapshot = captureActiveBuffers(current);
 			if (action !== 'inventory' && (!snapshot || snapshot.incomplete || snapshot.entries.some(entry => entry.dirty && (entry.kind === 'hcl' || entry.relativePath.toLowerCase() === file?.toLowerCase())))) {
 				return { error: l10n.t('Save or revert pending Terraform edits before changing this input.') };
@@ -3397,18 +3406,18 @@ export function activate(context: ExtensionContext): void {
 				// The service writes one input at a time and returns the new revision of the file for the next one.
 				const saved: string[] = []; let at = revision;
 				for (const [input, next] of Object.entries(request.values)) {
-					const written = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action: 'set', name: input, file, revision: at, value: next });
+					const written = await studioInput({ action: 'set', name: input, file, revision: at, value: next });
 					const reply = written.ok ? written.value as { revision?: unknown } | undefined : undefined;
 					if (typeof reply?.revision !== 'string') { return { saved, revision: at, error: !written.ok && written.error.code === 'STALE_SOURCE' ? l10n.t('{0} changed while saving. Open the table again to continue.', file!) : l10n.t('{0} could not be saved to {1}. Check its declaration and the file.', input, file!) }; }
 					at = reply.revision; saved.push(input);
 				}
 				return { saved, revision: at };
 			}
-			const result = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action, name, file, revision, value });
+			const result = await studioInput({ action, name, file, revision, value });
 			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };
 		},
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {
-			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
+			const { result } = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('readResourceValues', { ...target, expectedSourceRevision: sourceRevision }));
 			return result.ok ? result.value : undefined;
 		},
 		async onListRecoveryHistory(workspaceId, architectureId) {
@@ -4142,7 +4151,7 @@ export function activate(context: ExtensionContext): void {
 		if (deployPlacementsLoading !== key) {
 			deployPlacementsLoading = key;
 			void (async () => {
-				const result = await callService<unknown>('readResourceValues', { workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision });
+				const { result } = await callWritable({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, target => callService<unknown>('readResourceValues', { ...target, expectedSourceRevision: graph.sourceRevision }));
 				const parsed = result.ok ? parseCostInputs(result.value) : undefined;
 				if (deployPlacementsLoading !== key) { return; }
 				deployPlacementsLoading = undefined;
@@ -5781,7 +5790,7 @@ export function activate(context: ExtensionContext): void {
 			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId, sourceRevision: graph.sourceRevision, name: currentArchitectureName } : undefined;
 		},
 		async readResourceValues(workspaceId, architectureId, sourceRevision) {
-			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
+			const { result } = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('readResourceValues', { ...target, expectedSourceRevision: sourceRevision }));
 			return result.ok ? result.value : undefined;
 		},
 		async awsProfile(workspaceId) {
@@ -8430,6 +8439,10 @@ export function activate(context: ExtensionContext): void {
 			files: files.map(file => ({ fileName: file.fileName, contents: file.contents, additionsOnly: true })),
 		}));
 		if (!previewed.result.ok) {
+			// The names were checked above, so a refused request means the app or its service predates `additionsOnly`.
+			if (previewed.result.error.code === 'INVALID_PARAMS') {
+				return { ok: false as const, message: l10n.t('This CloudForge installation is too old to add this. Install the latest CloudForge, then try again.') };
+			}
 			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
 		}
 		const preview = parseSaveAllPreview(previewed.result.value);
@@ -8944,6 +8957,7 @@ export function activate(context: ExtensionContext): void {
 	context.subscriptions.push(activateAiStudio(context, {
 		bindStudio: handler => { studioRequest = handler; },
 		bindCanvasAsk: handler => { canvasAsk = handler; },
+		selectedNode: () => selectedNode,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,
 		getGraph: () => provider.getGraph(),

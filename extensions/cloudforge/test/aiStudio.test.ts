@@ -26,7 +26,12 @@ import {
 	toolLabel,
 	toolSubject,
 	type StudioEvent,
-	type Transcript
+	type Transcript,
+	bridgeFailure,
+	bridgeUsage,
+	conversationKey,
+	recoveryDelay,
+	threadDelta
 } from '../src/aiStudio/aiStudioModel.ts';
 import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
 
@@ -228,4 +233,52 @@ test('Studio identifies the active sharing scope and clears it on revoke', () =>
 	assert.doesNotMatch(renderStudioHeader(header), /Sharing|revokeContext/);
 	assert.match(renderStudioHeader({ ...header, sharing: 'graph' }), /Sharing graph only/);
 	assert.match(renderStudioHeader({ ...header, sharing: 'comments' }), /Sharing graph and comments/);
+});
+
+test('the conversation follows the architecture, not one saved revision of it', () => {
+	const scope = { workspaceId: 'w', architectureId: 'a', sourceRevision: '1' };
+	assert.equal(conversationKey(scope), conversationKey({ ...scope, sourceRevision: '2' } as typeof scope));
+	assert.notEqual(conversationKey(scope), conversationKey({ ...scope, architectureId: 'b' }));
+	assert.equal(conversationKey(undefined), 'scratch');
+});
+
+test('a crashed engine is started again a few times, then left alone', () => {
+	const delays = [1, 2, 3, 4].map(recoveryDelay);
+	assert.ok(delays[0]! < delays[1]! && delays[1]! < delays[2]!);
+	assert.equal(delays[3], undefined);
+});
+
+test('only new and changed parts of the thread are sent', () => {
+	const first = threadDelta(new Map(), [{ key: 'a', html: '1' }, { key: 'b', html: '2' }]);
+	assert.deepEqual(first.changed, { a: '1', b: '2' });
+	const second = threadDelta(first.next, [{ key: 'b', html: '2' }, { key: 'c', html: '3' }]);
+	assert.deepEqual(second.order, ['b', 'c']);
+	assert.deepEqual(second.changed, { c: '3' });
+});
+
+test('a turn that ends badly stops its spinners and can be tried again', () => {
+	const start = { sessionID: 's', busy: true, items: [{ kind: 'tool' as const, id: 't', name: 'read', status: 'running' as const }] };
+	for (const event of [{ type: 'failed', sessionID: 's', message: 'x' }, { type: 'disconnected', message: 'x' }] as const) {
+		const after = applyEvent(start, event);
+		assert.equal(after.busy, false);
+		assert.equal((after.items[0] as { status: string }).status, 'failed');
+		assert.match(renderStudioItem(after.items[1]), /data-action="retry"/);
+	}
+	assert.doesNotMatch(renderStudioItem(applyEvent({ ...start, busy: false }, { type: 'disconnected', message: 'x' }).items[1]), /retry/, 'nothing was being answered');
+});
+
+test('the bridge reports how full the model is, and failures the engine can act on', () => {
+	const request = { model: 'k', stream: true, messages: [{ role: 'user' as const, text: 'x'.repeat(3500) }], tools: [] };
+	const usage = bridgeUsage(request, [{ kind: 'text', text: 'y'.repeat(350) }]);
+	assert.ok(usage.prompt_tokens >= 1000 && usage.prompt_tokens < 1100);
+	assert.equal(usage.completion_tokens, 100);
+	const last = new BridgeStream('i', 'k', 1).end(usage);
+	assert.match(last, /"usage":\{"prompt_tokens":10/);
+	assert.match(new BridgeStream('i', 'k', 1).error({ status: 429, message: 'Busy' }), /"error":\{"message":"Busy","code":429\}/);
+	const status = (message: string, code?: string) => bridgeFailure(Object.assign(new Error(message), code ? { code } : {})).status;
+	assert.equal(status('OpenAI is limiting requests. (HTTP 429)'), 429);
+	assert.equal(status('Quota exceeded'), 429);
+	assert.equal(status("This model's maximum context length is 8192 tokens"), 400);
+	assert.equal(status('No', 'NoPermissions'), 403);
+	assert.equal(status('Boom'), 502);
 });

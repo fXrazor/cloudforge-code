@@ -2611,7 +2611,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
 	postDeployContext(architectureId: string, context: CanvasDeployContext): void { this.byArchitecture(architectureId)?.postDeployContext(context); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
-	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void { (this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed); }
+	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void {
+		if (seed.template) { void commands.executeCommand('cloudforge.aiStudio.labAdded', architectureId, seed.template); }
+		(this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed);
+	}
 	organiseImportedFile(architectureId: string, fileName: string): void { (this.byArchitecture(architectureId) ?? this.start).organiseImportedFile(architectureId, fileName); }
 	requestTemplateLayout(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined> {
 		return this.byArchitecture(architectureId)?.requestTemplateLayout(architectureId, addresses) ?? Promise.resolve(undefined);

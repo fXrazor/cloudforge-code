@@ -13,7 +13,8 @@ import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, ty
 import { pageImportPlan, planTemplateImport, templateDraftFiles, type ImportPlan } from './importPlan';
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
-import { availableOnlinePackages, catalogueIndexNeedsReload, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
+import { availableOnlinePackages, catalogueIndexNeedsReload, describeProviderFit, type TemplateClient, type TemplateDetails, type TemplateFinding, type TemplateSummary } from './model';
+import { EXAM_NAMES, withLearningNotes } from '../learning/templateLearning.ts';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
 import { scanWithTrivy } from './trivyRunner.ts';
@@ -41,9 +42,17 @@ export type ArchitectureApplyResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly message: string };
 
+/** The template an architecture's resources came from, so AI Studio can offer its quiz. */
+export interface LabTemplate {
+	readonly id: string;
+	readonly name: string;
+	readonly questions: number;
+}
+
 /** A template's layout.json, to lay over the canvas once the template's resources are on it. */
 export interface TemplateLayoutSeed {
 	readonly templateName: string;
+	readonly template?: LabTemplate;
 	readonly layout: unknown;
 	/** Template address to architecture address, for resources renamed while adding. */
 	readonly remaps: Readonly<Record<string, string>>;
@@ -80,7 +89,7 @@ export interface LibraryFocus {
 
 const PREVIEW_CONCURRENCY = 8;
 const PREVIEW_BATCH_SIZE = 6;
-const MAX_PREVIEWS = 120;
+const MAX_PREVIEWS = 400;
 
 /** File names and bodies the page reviewed. The page itself never receives the bodies. */
 function addPlanStamp(plan: ImportPlan): string {
@@ -270,7 +279,7 @@ export class TemplateLibraryPanel implements Disposable {
 			case 'ready': {
 				this.ready = true;
 				const assets = this.host.assetsRoot && this.panel ? this.panel.webview.asWebviewUri(this.host.assetsRoot).toString() : '';
-				await this.post({ type: 'init', assets, project: this.projectMessage(), ...(this.pendingFocus ? { focus: this.pendingFocus } : {}) });
+				await this.post({ type: 'init', assets, exams: EXAM_NAMES, project: this.projectMessage(), ...(this.pendingFocus ? { focus: this.pendingFocus } : {}) });
 				this.pendingFocus = undefined;
 				if (this.host.store.current) {
 					this.postList();
@@ -343,6 +352,9 @@ export class TemplateLibraryPanel implements Disposable {
 				}
 				return;
 			}
+			case 'quiz':
+				await commands.executeCommand('cloudforge.aiStudio.quiz', message.templateId);
+				return;
 			case 'copy':
 				await env.clipboard.writeText(message.text);
 				await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Copied {0}.', message.text) });
@@ -459,7 +471,8 @@ export class TemplateLibraryPanel implements Disposable {
 			if (applied.ok && built.layout !== undefined && built.architectureId) {
 				// The canvas places the added resources beside what is there once its graph has them.
 				this.host.seedTemplateLayout?.(built.architectureId, {
-					templateName: built.templateName,
+					templateName: built.template.name,
+					template: built.template,
 					layout: built.layout,
 					remaps: Object.fromEntries(built.plan.addressRemaps.map(remap => [remap.from, remap.to])),
 					placement: 'beside',
@@ -476,7 +489,7 @@ export class TemplateLibraryPanel implements Disposable {
 			// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
 			const folder = this.host.activeArchitectureFolder?.();
 			if (folder) {
-				void this.scanAfterAdd(folder, built.templateName);
+				void this.scanAfterAdd(folder, built.template.name);
 			}
 		} catch {
 			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
@@ -528,7 +541,7 @@ export class TemplateLibraryPanel implements Disposable {
 	}
 
 	/** Plans against the architecture as it is now. The page's earlier review is not trusted. */
-	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string; architectureId?: string; templateName: string; layout?: unknown } | { ok: false; message: string; errors?: Record<string, string> }> {
+	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string; architectureId?: string; template: LabTemplate; layout?: unknown } | { ok: false; message: string; errors?: Record<string, string> }> {
 		const view = await this.host.store.view(templateId, version);
 		if (!view.ok) {
 			return { ok: false, message: view.message };
@@ -554,9 +567,9 @@ export class TemplateLibraryPanel implements Disposable {
 			defaults: parameterDefaults(view.value.fields, values),
 		});
 		return {
-			ok: true, plan, sourceRevision: architecture.sourceRevision, templateName: view.value.details.summary.name,
+			ok: true, plan, sourceRevision: architecture.sourceRevision, template: labTemplate(view.value.details),
 			...(architecture.architectureId ? { architectureId: architecture.architectureId } : {}),
-			...(view.value.details.layout !== undefined ? { layout: view.value.details.layout } : {}),
+			...(view.value.details.layout !== undefined ? { layout: taughtLayout(view.value.details, 'beside') } : {}),
 		};
 	}
 
@@ -624,7 +637,7 @@ export class TemplateLibraryPanel implements Disposable {
 		if (tfvars && !files.some(file => file.fileName.toLowerCase() === 'terraform.tfvars')) {
 			files.push({ fileName: 'terraform.tfvars', contents: tfvars });
 		}
-		const layout: TemplateLayoutSeed | undefined = details.layout !== undefined ? { templateName: details.summary.name, layout: details.layout, remaps: {}, placement: 'asIs' } : undefined;
+		const layout: TemplateLayoutSeed | undefined = details.layout !== undefined ? { templateName: details.summary.name, template: labTemplate(details), layout: taughtLayout(details, 'asIs'), remaps: {}, placement: 'asIs' } : undefined;
 		const created = await this.host.createArchitecture(name, files, layout);
 		if (!created) {
 			await fail(l10n.t('CloudForge could not create {0}. Nothing was written.', name));
@@ -640,6 +653,14 @@ export class TemplateLibraryPanel implements Disposable {
 	}
 }
 
+const labTemplate = (details: TemplateDetails): LabTemplate => ({ id: details.summary.id, name: details.summary.name, questions: details.learning?.quiz.length ?? 0 });
+
+/** The layout with the template's notes. The guide card comes with a new architecture, and with a lab wherever it goes. */
+function taughtLayout(details: TemplateDetails, placement: TemplateLayoutSeed['placement']): unknown {
+	const lab = details.summary.categories.includes('fundamentals');
+	return withLearningNotes(details.layout, details.learning, placement === 'asIs' || lab ? { title: details.summary.name } : undefined);
+}
+
 /** Only what the page shows; the page never needs the archive bytes or raw layout. */
 function pageDetails(view: TemplateView): Record<string, unknown> {
 	const { details } = view;
@@ -650,6 +671,8 @@ function pageDetails(view: TemplateView): Record<string, unknown> {
 		...(details.estimatedCost ? { estimatedCost: details.estimatedCost } : {}),
 		...(details.levelMetrics ? { levelMetrics: details.levelMetrics } : {}),
 		...(details.references ? { references: details.references } : {}),
+		...(details.learning ? { learning: details.learning } : {}),
+		...(details.exams ? { exams: details.exams } : {}),
 		terraformFiles: details.terraformFiles,
 		problems: details.problems,
 		findings: details.findings satisfies readonly TemplateFinding[],

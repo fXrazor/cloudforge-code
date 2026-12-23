@@ -28,6 +28,10 @@
 	const LEVEL = { beginner: 1, intermediate: 2, advanced: 3 };
 	const LEVEL_LABEL = { beginner: 'Basic', intermediate: 'Intermediate', advanced: 'Advanced' };
 	const LEVEL_MEANING = { beginner: 'Learn one resource or concept', intermediate: 'Run one production workload', advanced: 'Build a shared platform or govern multiple environments' };
+	const READINESS = { 'deployable': ['Ready to deploy', 'Plans with its defaults once you are signed in.'], 'needs-configuration': ['Needs your values', 'Fill in the parameters marked as needed first.'], 'needs-elevated-permissions': ['Needs extra permissions', 'Creates roles or directory objects, which Contributor alone cannot do.'], 'design-only': ['Design only', 'For study on the canvas; not meant to be deployed as it is.'] };
+	const EXPOSURE = { minimal: 'Minimal', low: 'Low', moderate: 'Moderate', high: 'High' };
+	/** Exam names, sent by the host. */
+	let EXAMS = {};
 	const LEVEL_SHELF = { beginner: 'Start here', intermediate: 'Run a workload', advanced: 'Build a platform' };
 	const PROVIDER_DOCS = {
 		azure: [
@@ -78,7 +82,7 @@
 		assets: '', project: undefined, page: undefined, error: undefined, loading: true,
 		route: saved.route === 'details' ? 'details' : 'library', key: saved.key, detailTab: saved.detailTab || 'overview', tfFile: undefined,
 		q: '', sort: saved.sort || 'recommended', layout: saved.layout === 'list' ? 'list' : 'grid', provider: 'all', level: 'all',
-		facets: { templateType: new Set(), categories: new Set(), difficulty: new Set(), trust: new Set(), source: new Set() },
+		facets: { templateType: new Set(), categories: new Set(), certifications: new Set(), readiness: new Set(), difficulty: new Set(), trust: new Set(), source: new Set() },
 		drawer: false, menu: false, previews: {}, details: {}, compat: {}, wizard: undefined, quick: undefined, heroVB: undefined,
 		modal: undefined, pending: undefined, creatingKey: undefined,
 		catalogue: [], catalogueTotal: 0, fetching: undefined, guideOpen: false, listSig: '',
@@ -435,14 +439,16 @@
 	const FACETS = [
 		['templateType', 'Type', t => [t.templateType]],
 		['categories', 'Category', t => t.categories],
-		['trust', 'Certification', t => [t.trust]],
+		['certifications', 'Exam', t => t.certifications],
+		['readiness', 'Readiness', t => t.learning ? [t.learning.readiness] : []],
+		['trust', 'Publisher', t => [t.trust]],
 		['source', 'Source', t => [t.source]],
 	];
-	const FACET_ORDER = { trust: ['official', 'verified', 'community', 'local'], source: ['builtin', 'remote', 'local'] };
-	const facetLabel = (key, v) => key === 'trust' ? TRUST[v] || cap(v) : key === 'source' ? SOURCE[v] || cap(v) : cap(v);
+	const FACET_ORDER = { readiness: Object.keys(READINESS), trust: ['official', 'verified', 'community', 'local'], source: ['builtin', 'remote', 'local'] };
+	const facetLabel = (key, v) => key === 'trust' ? TRUST[v] || cap(v) : key === 'source' ? SOURCE[v] || cap(v) : key === 'certifications' ? EXAMS[v] || v.toUpperCase() : key === 'readiness' ? (READINESS[v] || [cap(v)])[0] : cap(v);
 	function matchesQuery(t) {
 		if (!S.q) { return true; }
-		const hay = (t.name + ' ' + t.id + ' ' + t.summary + ' ' + t.tags.join(' ') + ' ' + t.categories.join(' ') + ' ' + t.providers.join(' ') + ' ' + ((S.previews[keyOf(t)] || { nodes: [] }).nodes.map(n => n.type + ' ' + n.label).join(' '))).toLowerCase();
+		const hay = (t.name + ' ' + t.id + ' ' + t.summary + ' ' + t.tags.join(' ') + ' ' + t.categories.join(' ') + ' ' + t.providers.join(' ') + ' ' + t.certifications.map(c => c + ' ' + (EXAMS[c] || '')).join(' ') + ' ' + ((S.previews[keyOf(t)] || { nodes: [] }).nodes.map(n => n.type + ' ' + n.label).join(' '))).toLowerCase();
 		return S.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w));
 	}
 	function matchesProvider(t) {
@@ -482,9 +488,39 @@
 			'<div class="card-body">' +
 			'<div class="card-head">' + providerBadge(t, 26) + '<h3><button type="button" class="card-title" data-open="' + esc(key) + '">' + esc(t.name) + '</button></h3></div>' +
 			'<p class="sum">' + esc(t.summary) + '</p>' +
-			'<div class="labels">' + tags + '</div>' +
+			'<div class="labels">' + tags + '</div>' + learnLine(t) +
 			'<div class="facts2"><span class="foot-l"><span class="count">' + plural(t.resourceCount, 'resource', 'resources') + '</span>' + levelHtml(t.difficulty) + '</span><span data-cs="' + esc(key) + '" title="' + esc(constraintText(t)) + '">' + compatHtml(t) + '</span></div>' +
 			'</div></article>';
+	}
+	/** Readiness, time and questions of a template, for cards and the details header. */
+	function learnLine(t) {
+		const l = t.learning;
+		if (!l) { return ''; }
+		const [label, meaning] = READINESS[l.readiness];
+		return '<p class="learn-line"><span title="' + esc(meaning) + '">' + esc(label) + '</span>' +
+			(l.deployMinutes !== undefined ? '<span title="Estimated time to deploy">about ' + l.deployMinutes + ' min</span>' : '') +
+			(l.questionCount ? '<span>' + plural(l.questionCount, 'question', 'questions') + '</span>' : '') + '</p>';
+	}
+	function learnPanel(t, det) {
+		const l = det.learning;
+		if (!l) { return '<div class="panel"><p>This template has no learning notes.</p></div>'; }
+		const [label, meaning] = READINESS[l.readiness];
+		const list = (title, items) => items.length ? '<h3>' + title + '</h3><ul>' + items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '';
+		const exams = l.certifications.map(c => {
+			const exam = (det.exams || []).find(e => e.id === c.exam);
+			return '<li>' + (exam ? extLink(exam.name, exam.url) : esc(EXAMS[c.exam] || c.exam)) + '<br><span class="note">' + esc(c.skills.join('; ')) + (exam && exam.skillsAsOf ? ' (skills as of ' + esc(exam.skillsAsOf) + ')' : '') + '</span></li>';
+		}).join('');
+		return '<div class="learn"><div class="panel"><h2>What you will learn</h2>' + (l.scenario ? '<p>' + esc(l.scenario) + '</p>' : '') + list('Objectives', l.objectives) +
+			(l.quiz.length ? '<p><button type="button" class="btn primary" data-quiz="' + esc(keyOf(t)) + '">Take the quiz (' + plural(l.quiz.length, 'question', 'questions') + ')</button> <span class="note">Opens in AI Studio. No AI model is needed.</span></p>' : '') + '</div>' +
+			(l.exercises.length ? '<div class="panel"><h2>Exercises</h2><ol class="exercises">' + l.exercises.map(x => '<li><strong>' + esc(x.title) + '</strong>' + (x.detail ? '<p>' + esc(x.detail) + '</p>' : '') + (x.expected ? '<details><summary>Show the expected result</summary><p>' + esc(x.expected) + '</p></details>' : '') + '</li>').join('') + '</ol></div>' : '') +
+			'<div class="two"><div class="panel"><h2>Before you deploy</h2><p><strong>' + esc(label) + '.</strong> ' + esc(meaning) + '</p>' +
+			(l.estimate ? '<dl class="kv"><dt>Time to deploy</dt><dd>About ' + l.estimate.deployMinutes + ' minutes</dd><dt>Cost exposure</dt><dd>' + esc(EXPOSURE[l.estimate.costExposure]) + '</dd></dl><p class="note">Estimates by CloudForge, ' + esc(shortDate(l.estimate.estimatedAt)) + '.</p>' : '') +
+			(l.costNote ? '<p>' + esc(l.costNote.text) + (l.costNote.pricingUrl ? ' ' + extLink('Check current prices', l.costNote.pricingUrl) : '') + '</p>' : '') +
+			list('Permissions', l.permissions) + list('Prerequisites', l.prerequisites) + (l.cleanup ? '<h3>Clean up</h3><p>' + esc(l.cleanup) + '</p>' : '') + '</div>' +
+			'<div class="panel"><h2>Why it is built this way</h2>' + l.decisions.map(x => '<h3>' + esc(x.title) + '</h3><p>' + esc(x.detail) + '</p>').join('') + list('Security', l.security) + '</div></div>' +
+			(Object.keys(l.notes).length ? '<div class="panel"><h2>Resource by resource</h2><p class="note">These notes are on the resources when you open the template on the canvas.</p><dl class="notes">' + Object.entries(l.notes).map(([a, n]) => '<dt class="mono">' + esc(a) + '</dt><dd>' + esc(n) + '</dd>').join('') + '</dl></div>' : '') +
+			(exams ? '<div class="panel"><h2>Exam skills it touches</h2><ul class="doc-list">' + exams + '</ul><p class="note">Matched by CloudForge to the published skills. Not endorsed by the exam providers.</p></div>' : '') +
+			(l.links.length ? '<div class="panel"><h2>Official documentation</h2><ul class="doc-list">' + l.links.map(x => '<li>' + extLink(x.title, x.url) + (x.checkedAt ? ' <span class="note">checked ' + esc(shortDate(x.checkedAt)) + '</span>' : '') + '</li>').join('') + '</ul></div>' : '') + '</div>';
 	}
 	function listHtml(list) {
 		return '<div class="list"><table><thead><tr><th>Name</th><th>Provider</th><th>Type</th><th>Level</th><th class="num">Resources</th><th>Constraint</th><th>Fit</th></tr></thead><tbody>' +
@@ -671,7 +707,7 @@
 			'<div class="tbl"><table><thead><tr><th>Version</th><th>What changed</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
 			'<p class="note">Removing a version removes only its stored package. Save a new version from the ⋯ menu.</p></div>';
 	}
-	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
+	const DTABS = [['overview', 'Overview'], ['learn', 'Learn'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	// Opened from an architecture's canvas: its buttons add there. Opened from the sidebar: they create a new one.
 	const addHere = () => !!(S.project && S.project.activeName && S.project.addHere);
 	const CREATE_TIP = 'Create a new architecture from this template';
@@ -810,13 +846,15 @@
 	function detailPanel(t, d) {
 		const det = d.details, dg = d.diagram;
 		switch (S.detailTab) {
+			case 'learn':
+				return learnPanel(t, det);
 			case 'overview': {
 				const byType = new Map();
 				dg.nodes.forEach(n => { const e = byType.get(n.label) || { n: 0, icon: n.icon }; e.n++; byType.set(n.label, e); });
 				const high = det.findings.filter(f => f.risk === 'high').length;
 				return levelPanel(t, det, d.fields) + docsLinksHtml(t, det) + '<div class="two"><div class="panel"><h2>What you get</h2><div class="tbl"><table><tbody>' + [...byType].map(([label, e]) => '<tr><td><span class="ty">' + (e.icon && S.assets ? '<img src="' + esc(iconUrl(e.icon)) + '" alt="">' : '') + esc(label) + '</span></td><td class="num">' + e.n + '</td></tr>').join('') + '</tbody></table></div></div>' +
 					'<div class="panel"><h2>Tags</h2><div class="tags">' + (t.tags.length ? t.tags.map(g => '<span class="pill">' + esc(g) + '</span>').join('') : '<span class="note">No tags</span>') + '</div>' +
-					(t.certifications.length ? '<h2>Certifications</h2><div class="tags">' + t.certifications.map(g => '<span class="pill">' + esc(g.toUpperCase()) + '</span>').join('') + '</div>' : '') +
+					(t.certifications.length ? '<h2>Exams</h2><div class="tags">' + t.certifications.map(g => '<span class="pill">' + esc(EXAMS[g] || g.toUpperCase()) + '</span>').join('') + '</div>' : '') +
 					'<h2>Safety check</h2><p>' + (det.usable ? st(high ? 'warn' : 'ok', high ? plural(high, 'high-risk finding', 'high-risk findings') + ', accepted on import' : 'No high-risk findings') : st('err', 'Cannot be used')) + '</p><p class="note">Checked on this computer for provisioners, external programs, web requests during plan, unpinned modules, files outside the template and secret-looking values. Nothing is run.</p></div></div>';
 			}
 			case 'architecture': {
@@ -886,7 +924,7 @@
 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
-			'<p>' + esc(t.summary) + '</p>' + clusterNote(t) +
+			'<p>' + esc(t.summary) + '</p>' + learnLine(t) + clusterNote(t) +
 			'<div class="det-actions">' + (active
 				? '<button type="button" class="btn primary" data-add="' + esc(S.key) + '" title="' + esc(addTip()) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>' + createButton('secondary', 'New architecture')
 				: createButton('primary', 'Create architecture') + '<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (S.project && S.project.activeName ? ' title="' + esc(addTip()) + '"' : '') + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>') +
@@ -1189,6 +1227,16 @@
 		const cat = (catalogue || []).map(c => c.templateId + '@' + c.version).join('|');
 		return ts + '#' + cat + '#' + catalogueTotal;
 	}
+	/** With an architecture open, each card shows whether the template fits it, checked as the card comes near the screen. */
+	const fitWatcher = new IntersectionObserver(entries => {
+		for (const entry of entries) {
+			if (entry.isIntersecting) { fitWatcher.unobserve(entry.target); needCompat(entry.target.dataset.cs); }
+		}
+	}, { rootMargin: '400px' });
+	function watchFit() {
+		fitWatcher.disconnect();
+		if (S.project && S.project.activeName) { document.querySelectorAll('[data-cs]').forEach(el => fitWatcher.observe(el)); }
+	}
 	function render() {
 		const guide = $('.lib-guide');
 		if (guide) { S.guideOpen = guide.open; }
@@ -1197,6 +1245,7 @@
 		const pos = typing ? q.selectionStart : null;
 		if (S.route === 'details') { renderDetails(); } else { renderLibrary(); }
 		sizePanAreas();
+		watchFit();
 		if (typing) { const again = $('#q'); if (again) { again.focus(); again.setSelectionRange(pos, pos); } }
 		remember();
 	}
@@ -1229,13 +1278,13 @@
 			case 'init':
 				S.assets = typeof m.assets === 'string' ? m.assets.replace(/\/$/, '') : '';
 				S.project = m.project;
+				if (m.exams) { EXAMS = m.exams; }
 				if (m.focus) { applyFocus(m.focus); }
 				render();
 				break;
 			case 'project':
 				S.project = m.project;
 				S.compat = {};
-				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
 				render();
 				if (S.modal) { refreshModal(); }
 				break;
@@ -1248,8 +1297,6 @@
 				S.catalogueTotal = Number.isFinite(m.catalogueTotal) ? m.catalogueTotal : S.catalogue.length;
 				S.fetching = undefined;
 				if (S.route === 'details' && S.key) { needDetails(S.key); needCompat(S.key); }
-				// With an architecture open, each card shows whether the template fits it.
-				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
 				if (S.pendingFocus) { const f = S.pendingFocus; S.pendingFocus = undefined; applyFocus(f); }
 				const nextSig = listSignature(S.page, S.catalogue, S.catalogueTotal);
 				const sameList = !wasLoading && S.route === 'library' && nextSig === S.listSig && !S.error && $('.lib');
@@ -1357,13 +1404,19 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-ext],[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-keep-modal],[data-discard-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download],[data-fetch]');
+		const el = e.target.closest('[data-quiz],[data-ext],[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-keep-modal],[data-discard-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download],[data-fetch]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.ext) {
 			e.preventDefault();
 			e.stopPropagation();
 			if (isHttpsUrl(d.ext)) { post({ type: 'openExternal', url: d.ext }); }
+			return;
+		}
+		if (d.quiz) {
+			e.stopPropagation();
+			const t = byKey(d.quiz);
+			if (t) { post({ type: 'quiz', templateId: t.id, version: t.version }); }
 			return;
 		}
 		if (d.node !== undefined) {

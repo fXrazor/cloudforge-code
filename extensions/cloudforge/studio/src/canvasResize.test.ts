@@ -2,6 +2,9 @@
  *  Multi-object resize is one semantic step on the shared architecture.
  *--------------------------------------------------------------------------------------------*/
 
+import { textWidth } from './drawingTextFit.ts';
+import { marqueeSkips } from './selectionGeometry.ts';
+import type { Resource } from './model.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHistory, historyReducer, type Architecture, type BoardItem } from './model.ts';
@@ -125,4 +128,14 @@ test('corner drag previews keep the opposite corner fixed for growth and shrink'
 		assert.equal(dragScale(bounds, -dx, -dy, corner), 0.5);
 		for (const scale of [0.5, 1.5]) { assert.deepEqual(resizeAnchorPoint(scaledSelectionBounds(bounds, scale, anchor), anchor), resizeAnchorPoint(bounds, anchor)); }
 	}
+});
+
+test('a marquee takes a closed group as an icon, but not a frame whose box is only hidden', () => {
+	const group = { containerSize: { width: 440, height: 300 }, containerStyle: 'icon' } as unknown as Resource;
+	const frame = { kind: 'frame', containerStyle: 'icon' } as unknown as BoardItem;
+	assert.deepStrictEqual([marqueeSkips(group, 'visual'), marqueeSkips(group, 'technical'), marqueeSkips(frame, 'visual')], [false, true, true]);
+});
+
+test('wide fonts are estimated wider than the default face', () => {
+	assert.ok(textWidth('resource group', 20, 'Arial Black') > textWidth('resource group', 20));
 });

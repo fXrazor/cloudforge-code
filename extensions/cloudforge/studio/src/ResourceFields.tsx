@@ -37,7 +37,7 @@ export type AddChildResourceOptions = {
 	variableId?: string;
 	availabilityZone?: string;
 };
-import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
+import { availableContainerReference, inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmPricesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
 import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
@@ -186,7 +186,8 @@ function quickStartFills(resource: Resource, block: ResourceBlock, fields: reado
 
 function fieldState(resource:Resource,architecture:Architecture|undefined,target:FieldTarget,dispatch:Dispatch<Action>,onManageVariables?:()=>void,onRevealResource?:(id:string)=>void,liveSchemas?:LiveSchemaMap,onConfigureTerraform?:(query?:string)=>void) {
 	const path = fieldTargetPath(resource,target);
-	const available = architecture&&inheritedReference(architecture,{...resource,inheritanceOverrides:[]},path);
+	const blockId = target.kind === 'block' ? target.blockId : undefined;
+	const available = architecture&&availableContainerReference(architecture,resource,path);
 	const definition = fieldDefinition(resource, target, liveSchemas);
 	const key = bindingKey(target);
 	const canBind = !!architecture && canBindField(resource, target);
@@ -197,7 +198,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 			architecture,onRevealResource,onManageVariables,
 			onChange:(expression:string)=>{const terraformExtras=withExtraFieldValue(resource,target,expression);if(terraformExtras){dispatch({type:'update',id:resource.id,patch:{terraformExtras}});}},
 			onSaveVariable:(variable:VariableDefinition)=>dispatch({type:'saveVariable',variable})}}:{}),
-		inheritance:available?{available,reference:architecture&&inheritedReference(architecture,resource,path),onInherit:(enabled:boolean)=>dispatch({type:'useInheritance',id:resource.id,target,enabled}),onReveal:onRevealResource}:undefined};
+		inheritance:available?{available,reference:architecture&&inheritedReference(architecture,resource,path,blockId),onInherit:(enabled:boolean)=>dispatch({type:'useInheritance',id:resource.id,target,enabled}),onReveal:onRevealResource}:undefined};
 }
 
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */

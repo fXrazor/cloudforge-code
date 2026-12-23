@@ -7,11 +7,13 @@
 // Every piece of text is escaped here; the webview only inserts this HTML.
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
+import { QUIZ_CSS } from '../learning/quizView.ts';
 import { toolLabel, toolSubject, type StudioAccount, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
 	| { readonly state: 'starting' }
 	| { readonly state: 'ready' }
+	| { readonly state: 'recovering' }
 	| { readonly state: 'missing'; readonly searched: readonly string[] }
 	| { readonly state: 'failed'; readonly message: string };
 
@@ -67,9 +69,16 @@ export function renderStudioItem(item: StudioItem): string {
 				: `<div class="actions"><button class="primary" data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="once">Allow once</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="always">Allow for this chat</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="reject">Deny</button></div>`;
 			return `<section class="card permission" aria-label="Permission request"><header><span class="shield">${ICON.shield}</span><strong>The agent wants to ${escapeHtml(what)}</strong></header>${item.message ? `<p>${escapeHtml(item.message)}</p>` : ''}${resources || more ? `<ul class="resources">${resources}${more}</ul>` : ''}${answer}</section>`;
 		}
+		case 'pages':
+			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
 		case 'notice':
-			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}</div>`;
+			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button>' : ''}</div>`;
 	}
+}
+
+/** What to do next with a pasted exam question. */
+export function renderExamSteps(steps: readonly { readonly id: string; readonly label: string }[]): string {
+	return steps.length ? `<div class="chips" role="group" aria-label="Next with this question">${steps.map(step => `<button class="chip" data-action="examStep" data-id="${escapeHtml(step.id)}">${escapeHtml(step.label)}</button>`).join('')}</div>` : '';
 }
 
 export function renderStudioHeader(header: StudioHeader): string {
@@ -104,10 +113,12 @@ export function renderEngineState(engine: EngineStatus, hasModels: boolean, acco
 	switch (engine.state) {
 		case 'starting':
 			return '<div class="empty"><span class="spin"></span> Starting the AI engine…</div>';
+		case 'recovering':
+			return '<div class="notice" role="status"><span class="spin"></span> Restarting the AI engine. Your chat is kept.</div>';
 		case 'missing':
 			return `<div class="empty"><h2>AI engine not installed</h2><p>CloudForge AI Studio needs the CloudForge agent engine. It ships with the CloudForge installer. For a development build, set <code>cloudforge.aiStudio.enginePath</code> to the engine's <code>dist</code> folder.</p><p class="muted">Looked in: ${engine.searched.map(s => `<code>${escapeHtml(s)}</code>`).join(', ')}</p><div class="chips"><button class="chip" data-action="openSettings">Open settings</button></div></div>`;
 		case 'failed':
-			return `<div class="empty"><h2>The AI engine did not start</h2><p>${escapeHtml(engine.message)}</p><div class="chips"><button class="chip" data-action="restart">Try again</button></div></div>`;
+			return `<div class="empty"><h2>The AI engine did not start</h2><p>${escapeHtml(engine.message)}</p><div class="chips"><button class="chip" data-action="restart">Try again</button><button class="chip" data-action="copyProblem">Copy the details</button></div></div>`;
 		case 'ready':
 			return hasModels
 				? ''
@@ -123,13 +134,15 @@ export const QUICK_ACTIONS = [
 	{ id: 'review', agent: 'architect', label: 'Security review', prompt: 'Review this architecture for security only. List the findings by severity with file and line.' }
 ] as const;
 
-export function renderStudioEmpty(hasArchitecture: boolean, accountsHtml = ''): string {
+export function renderStudioEmpty(hasArchitecture: boolean, accountsHtml = '', labs: readonly { readonly id: string; readonly name: string }[] = [], last?: string): string {
+	const resume = last ? `<div class="chips"><button class="chip" data-action="continue">Continue: ${escapeHtml(last)}</button></div>` : '';
+	const quiz = `<div class="chips">${labs.map(lab => `<button class="chip quick" data-action="quizLab" data-id="${escapeHtml(lab.id)}">Quiz me on ${escapeHtml(lab.name)}</button>`).join('')}<button class="chip quick" data-action="quizNew">Take a quiz</button></div>`;
 	const quick = hasArchitecture
 		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip quick" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div><p class="muted small">Or ask "What if I remove …?" to see what depends on a block.</p>`
 		: '';
 	const suggestions = hasArchitecture ? [] : ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
 	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a> · <a href="#" data-action="contextTools">Agent Host context</a></p>`;
-	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${quick}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${accountsHtml ? `<p class="muted small">Subscriptions</p>${accountsHtml}` : ''}${more}</div>`;
+	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${resume}${quick}${quiz}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${accountsHtml ? `<p class="muted small">Subscriptions</p>${accountsHtml}` : ''}${more}</div>`;
 }
 
 export interface StudioComment {
@@ -215,6 +228,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .empty { padding: 16px 4px; }
 .empty h2 { font-size: 14px; margin: 0 0 6px; }
 .empty p { color: var(--vscode-descriptionForeground); margin: 0 0 12px; line-height: 1.5; }
+.pages ul { margin: 4px 0 0; padding-left: 18px; }
 .chips { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .small { font-size: 11px; margin-top: 10px !important; }
 .chip.quick { border-color: var(--violet); }
@@ -256,7 +270,9 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide summary { cursor:pointer; }
 .guide hr { border:0; border-top:1px solid var(--vscode-panel-border); margin:18px 0; }
 .guide [role=alert] { color:var(--vscode-errorForeground); }
-</style>
+.part { min-width: 0; }
+.part:not(:last-child) .retry { display: none; }
+${QUIZ_CSS}</style>
 </head>
 <body>
 <div class="top">
@@ -267,7 +283,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		<button id="tab" class="icon-btn" data-action="openInEditor" title="Open AI Studio in an editor tab" aria-label="Open AI Studio in an editor tab">⧉</button>
 		<button class="icon-btn" data-action="detach" title="AI Studio and the canvas together in a new window" aria-label="Open AI Studio and the canvas in a new window">⇱</button>
 	</div>
-	<div id="header"></div><div class="row"><button id="guide" data-action="guide">Design with AI</button><button id="history" data-action="history">History</button><button id="branch" data-action="branch">Fork</button><button id="rewind" data-action="rewind">Rewind</button><button id="stop" data-action="stop" hidden>Stop</button></div>
+	<div id="header"></div><div class="row"><button id="guide" data-action="guide">Design with AI</button><button id="quiz" data-action="quizNew" title="Test yourself on this architecture, a lab or an exam">Quiz</button><button id="history" data-action="history">History</button><button id="branch" data-action="branch">Fork</button><button id="rewind" data-action="rewind">Rewind</button><button id="stop" data-action="stop" hidden>Stop</button></div>
 </div>
 <main id="thread" aria-live="polite"></main>
 <div class="composer">
@@ -289,7 +305,25 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 	const send = document.getElementById('send');
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
-	let busy = false, guiding = false, scope, targetState = {}, canSend = false;
+	let busy = false, guiding = false, chat, targetState = {}, canSend = false;
+	const parts = new Map();
+	/** Replaces only the parts that changed, so selected text, open details and scrolling survive a stream. */
+	function draw(order, changed) {
+		for (const [key, node] of parts) { if (!order.includes(key)) { node.remove(); parts.delete(key); } }
+		order.forEach((key, i) => {
+			let node = parts.get(key);
+			if (!node) { node = document.createElement('div'); node.className = 'part'; parts.set(key, node); }
+			if (changed[key] !== undefined) {
+				const held = node.contains(document.activeElement);
+				node.innerHTML = changed[key];
+				if (key === 'quiz') {
+					if (held) { (node.querySelector('button.primary, button.option:not(:disabled), button') || node).focus({ preventScroll: true }); }
+					node.scrollIntoView({ block: 'nearest' });
+				}
+			}
+			if (thread.children[i] !== node) { thread.insertBefore(node, thread.children[i] || null); }
+		});
+	}
 	let commentsOpen;
 	let stick = true;
 	const saved = vscode.getState();
@@ -301,7 +335,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		if (!text) { return; }
 		vscode.postMessage({ ...targetState, type: 'send', text });
 		input.value = '';
-		vscode.setState({ draft: '' });
+		vscode.setState({ draft: '', chat });
 		stick = true;
 	}
 	function fill(select, items, value, empty) {
@@ -310,7 +344,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		for (const item of items) { const o = document.createElement('option'); o.value = item.value; o.textContent = item.label; if (item.title) { o.title = item.title; } select.appendChild(o); }
 		select.value = value || (items[0] && items[0].value) || '';
 	}
-	input.addEventListener('input', () => vscode.setState({ draft: input.value, scope }));
+	input.addEventListener('input', () => vscode.setState({ draft: input.value, chat }));
 	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
 	agent.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'agent', id: agent.value }));
 	model.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'model', key: model.value }));
@@ -322,37 +356,42 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
 		if (action === 'send') { submit(); return; }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
-		vscode.postMessage({ ...targetState, type: 'action', action, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
+		const form = action === 'quizStart' ? target.closest('.quiz') : null;
+		const fields = form ? Object.fromEntries([...form.querySelectorAll('[data-field]')].map(f => [f.getAttribute('data-field'), f.value])) : undefined;
+		vscode.postMessage({ ...targetState, type: 'action', action, fields, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
 	});
 	window.addEventListener('message', event => {
 		const m = event.data;
 		if (!m) { return; }
 		if (m.type === 'focus') { input.focus(); return; }
-		if (m.type === 'prefill') { input.value = m.text || ''; input.focus(); return; }
+		if (m.type === 'prefill') { if (!input.value.trim()) { input.value = m.text || ''; vscode.setState({ draft: input.value, chat }); } input.focus(); return; }
 		if (m.type !== 'render') { return; }
 		busy = !!m.busy;
 		guiding = m.guiding;
-		if ((scope !== undefined && scope !== m.scope) || (saved && saved.scope !== m.scope && scope === undefined)) { input.value = ''; vscode.setState({draft:'',scope:m.scope}); }
-		scope = m.scope;
-		targetState = {scope, modelKey:m.modelKey, session:m.sessionId};
+		// A draft belongs to one architecture. Saving that architecture must not clear it.
+		if ((chat !== undefined && chat !== m.chat) || (saved && saved.chat !== m.chat && chat === undefined)) { input.value = ''; vscode.setState({ draft: '', chat: m.chat }); }
+		chat = m.chat;
+		targetState = {scope: m.scope, modelKey:m.modelKey, session:m.sessionId};
 		canSend = m.canSend;
-		input.disabled = !canSend || (busy && guiding);
+		input.disabled = guiding && (!canSend || busy);
 		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask a question or describe a change';
 		send.textContent = busy && !guiding ? 'Queue' : 'Send';
 		document.getElementById('stop').hidden = !busy;
 		document.getElementById('guide').hidden = guiding || busy;
 		document.getElementById('history').hidden = guiding || busy;
+		document.getElementById('quiz').hidden = busy;
 		document.getElementById('branch').hidden = document.getElementById('rewind').hidden = guiding || busy || !m.session;
 		document.getElementById('new').hidden = guiding;
 		agent.hidden = guiding;
 		model.disabled = busy;
 		agent.disabled = busy;
 		send.className = busy ? '' : 'primary';
-		send.disabled = input.disabled;
+		send.disabled = !canSend || (guiding && busy);
 		header.innerHTML = m.headerHtml;
 		const previous = document.activeElement;
 		const restoreFocus = thread.contains(previous) || (previous === input && input.disabled);
-		thread.innerHTML = m.threadHtml;
+		const follow = stick;
+		draw(m.order, m.changed);
 		if (restoreFocus && guiding && !busy) {
 			const next = thread.querySelector('h2');
 			if (next) { next.tabIndex = -1; next.focus({preventScroll:true}); }
@@ -365,7 +404,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		}
 		fill(agent, m.agents, m.agentId, 'No agents');
 		fill(model, guiding && !m.modelKey ? [{ value: '', label: 'Choose a provider' }, ...m.models] : m.models, m.modelKey, 'No model connected');
-		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (stick) { thread.scrollTop = thread.scrollHeight; }
+		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow && !m.quizzing) { thread.scrollTop = thread.scrollHeight; }
 	});
 	vscode.postMessage({ ...targetState, type: 'ready' });
 }());

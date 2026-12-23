@@ -11,6 +11,7 @@
 // brings drawings, design connectors and groups along. Pure; no React.
 
 import type { Architecture, BoardItem, DesignConnection, Position, Resource } from './model.ts';
+import { parseDoc, type ElementDoc } from './elementDocs.ts';
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
@@ -32,6 +33,8 @@ export interface TemplateLayoutResource {
 	visualParent?: string | null;
 	label?: string;
 	icon?: string;
+	/** The documentation page of the resource. */
+	doc?: ElementDoc;
 }
 
 export interface TemplateLayoutItem extends Omit<BoardItem, 'positions' | 'members' | 'canvasLocked'> {
@@ -114,6 +117,9 @@ export function buildTemplateLayout(architecture: Architecture, addresses?: Read
 		if (resource.iconOverride) {
 			entry.icon = resource.iconOverride.icon;
 		}
+		if (resource.doc) {
+			entry.doc = resource.doc;
+		}
 		resources[address] = entry;
 	}
 
@@ -177,6 +183,8 @@ export function parseTemplateLayout(value: unknown): TemplateLayout | undefined 
 			if (raw.visualParent === null || typeof raw.visualParent === 'string') { entry.visualParent = raw.visualParent; }
 			if (typeof raw.label === 'string' && raw.label.length <= 200) { entry.label = raw.label; }
 			if (typeof raw.icon === 'string' && raw.icon.length <= 300) { entry.icon = raw.icon; }
+			const doc = parseDoc(raw.doc);
+			if (doc) { entry.doc = doc; }
 			resources[address] = entry;
 		}
 	}
@@ -191,7 +199,9 @@ export function parseTemplateLayout(value: unknown): TemplateLayout | undefined 
 			const height = finite(raw.height) && raw.height > 0 ? raw.height : 120;
 			const members = Array.isArray(raw.members) ? raw.members.filter((m): m is string => typeof m === 'string') : undefined;
 			const technicalPosition = point(raw.technicalPosition);
-			items.push({ ...(raw as unknown as TemplateLayoutItem), text: typeof raw.text === 'string' ? raw.text : '', position, width, height, ...(technicalPosition ? { technicalPosition } : {}), ...(members ? { members } : {}) });
+			const { doc: rawDoc, ...item } = raw;
+			const doc = parseDoc(rawDoc);
+			items.push({ ...(item as unknown as TemplateLayoutItem), ...(doc ? { doc } : {}), text: typeof raw.text === 'string' ? raw.text : '', position, width, height, ...(technicalPosition ? { technicalPosition } : {}), ...(members ? { members } : {}) });
 		}
 	}
 	const connections: TemplateLayoutConnection[] = [];
@@ -313,6 +323,10 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 		}
 		if (entry.icon) {
 			next.iconOverride = { provider: resource.provider, icon: entry.icon, label: entry.label ?? resource.iconOverride?.label ?? resource.name };
+		}
+		// A page the user already wrote for this resource stays.
+		if (entry.doc && !resource.doc) {
+			next.doc = entry.doc;
 		}
 		if (entry.visualParent === null) {
 			next.visualParentId = null;

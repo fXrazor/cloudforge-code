@@ -8,6 +8,7 @@ import { parseHcl } from './cloudlab-core/hcl.ts';
 import { sampleArchitecture } from './fixture.ts';
 import { missingProjectFiles, newResourceFile, parseScaffoldInventory, variableBlock, variableTerraformEdits } from './projectFiles.ts';
 import type { Architecture } from './model.ts';
+import { changedFilePayloads } from './serviceAdapter.ts';
 
 const blank = { files: ['main.tf'], blocks: [], requiredProviders: [], hasBackend: false, unparsed: [] };
 
@@ -33,6 +34,13 @@ test('deleting a sensitive variable removes its block, and editing one still wri
 		variableTerraformEdits(before, { ...before, variables: [] }, source).get('variables.tf')?.removeAddresses,
 		variableTerraformEdits(before, { ...before, variables: [{ ...secret, description: 'changed' }] }, source).size,
 	], [['variable.token'], 0]);
+});
+
+test('Save removes a deleted variable from its file', () => {
+	const variable = { id: 'spare', name: 'spare', type: 'string' as const, description: '', sensitive: false };
+	const before = { ...sampleArchitecture(), variables: [variable] };
+	const payloads = changedFilePayloads({ ...before, variables: [] }, undefined, before, [{ name: 'spare', file: 'variables.tf', sensitive: false }]);
+	assert.deepStrictEqual(payloads.map(payload => [payload.fileName, payload.removeAddresses]), [['variables.tf', ['variable.spare']]]);
 });
 
 test('a project with only resources is offered versions, providers, variables and outputs', () => {

@@ -321,6 +321,30 @@
 					"type": "boolean",
 					"default": true,
 					"description": "%config.aiStudio.titleBar%"
+				},
+				"cloudforge.docs.lookup": {
+					"type": "string",
+					"enum": ["online", "offline", "off"],
+					"enumDescriptions": ["%config.docs.lookup.online%", "%config.docs.lookup.offline%", "%config.docs.lookup.off%"],
+					"default": "online",
+					"scope": "machine",
+					"description": "%config.docs.lookup%"
+				},
+				"cloudforge.docs.cacheMegabytes": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 200,
+					"default": 20,
+					"scope": "machine",
+					"description": "%config.docs.cacheMegabytes%"
+				},
+				"cloudforge.docs.tokens": {
+					"type": "integer",
+					"minimum": 200,
+					"maximum": 6000,
+					"default": 1000,
+					"scope": "machine",
+					"description": "%config.docs.tokens%"
 				}
 			}
 		},
@@ -1100,6 +1124,12 @@
 			{
 				"command": "cloudforge.aiStudio.challenge",
 				"title": "%command.aiStudio.challenge%",
+				"category": "%displayName%",
+				"icon": "$(target)"
+			},
+			{
+				"command": "cloudforge.aiStudio.quiz",
+				"title": "%command.aiStudio.quiz%",
 				"category": "%displayName%",
 				"icon": "$(target)"
 			},

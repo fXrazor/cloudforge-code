@@ -168,8 +168,8 @@ try {
 			assert.equal(await page.locator('.react-flow__node.selected').count(), 2);
 			await checkFrame(false);
 			assert.equal(await page.locator('.selection-resize-handle').count(), 4, 'one eligible icon plus a container still has usable handles');
-			await page.getByLabel('Resize selection', { exact: true }).selectOption('2');
-			await page.getByLabel('Resize selection', { exact: true }).selectOption('2');
+			await page.getByLabel('Resize selection', { exact: true }).click(); await page.getByRole('button', { name: 'Scale 200%' }).click();
+			await page.getByLabel('Resize selection', { exact: true }).click(); await page.getByRole('button', { name: 'Scale 200%' }).click();
 			const clampedBefore = await page.locator('.selection-resize').boundingBox();
 			const clampedHandle = await page.locator('.selection-resize-handle[data-corner="bottom-right"]').boundingBox();
 			await page.mouse.move(clampedHandle.x + clampedHandle.width / 2, clampedHandle.y + clampedHandle.height / 2);

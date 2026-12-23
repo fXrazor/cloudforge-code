@@ -11,7 +11,7 @@ export type { DesignEndpoint } from './connectionEndpoints.ts';
 import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvasOperations.ts';
 import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
-import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
+import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress, withoutOwnContainerValue } from './resourceHierarchy.ts';
 import { settleMindMaps, type MindNode } from './mindMap.ts';
 import type { BlockId } from './blocks.ts';
 import type { SavedView } from './savedViews.ts';
@@ -174,7 +174,7 @@ export interface BoardItem {
 	italic?: boolean;
 	underline?: boolean;
 	textColor?: string;
-	fontFamily?: 'sans' | 'serif' | 'mono';
+	fontFamily?: string;
 	textAlign?: 'left' | 'center' | 'right';
 	verticalAlign?: 'top' | 'middle' | 'bottom';
 	opacity?: number;
@@ -261,6 +261,8 @@ function withoutBox(architecture: Architecture, added: Resource): Resource {
 export type Edit =
 	| { type: 'placeResource'; id: string; parentId?: string; visualParentId?: string | null; mode: DesignMode; positions?: Record<string,Position> }
 	| { type: 'resizeContainer'; id: string; position: Position; width: number; height: number }
+	/** Settles a resource that points at one container and stands in another: take the container's value, or move to the one it points at. */
+	| { type: 'settleContainer'; id: string; path: string; use: 'container' | 'value' }
 	| { type: 'useInheritance'; id: string; target: FieldTarget; enabled: boolean }
 	| { type: 'canvas'; command: CanvasCommand }
 	| { type: 'resizeResource'; id: string; position: Position; iconSize: number }
@@ -340,9 +342,19 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 			if(resource.positions.visual.x===action.position.x&&resource.positions.visual.y===action.position.y&&resource.containerSize?.width===action.width&&resource.containerSize?.height===action.height){return architecture;}
 			return fitResourceContainers({...architecture,resources:architecture.resources.map(item=>item.id===action.id?{...item,positions:{visual:action.position,technical:action.position},containerSize:{width:action.width,height:action.height}}:item)});
 		}
+		case 'settleContainer': {
+			if (action.use === 'value') { return followContainerField(architecture, action.id); }
+			const resource = architecture.resources.find(item => item.id === action.id);
+			const settled = resource && withoutOwnContainerValue(architecture, resource, action.path);
+			return settled && settled !== resource ? { ...architecture, resources: architecture.resources.map(item => item.id === action.id ? settled : item) } : architecture;
+		}
 		case 'useInheritance': {
 			const resource = architecture.resources.find(item=>item.id===action.id); if (!resource) { return architecture; }
 			const path = fieldTargetPath(resource,action.target).join('.'); const key = bindingKey(action.target);
+			if (action.enabled) {
+				const cleared = withoutOwnContainerValue(architecture, resource, path);
+				if (cleared !== resource) { return {...architecture,resources:architecture.resources.map(item=>item.id===action.id?cleared:item)}; }
+			}
 			const fieldBindings = {...resource.fieldBindings}; const resourceRefs = {...resource.resourceRefs};
 			if (action.enabled) { delete fieldBindings[key]; delete resourceRefs[key]; }
 			const inheritanceOverrides = action.enabled ? (resource.inheritanceOverrides??[]).filter(item=>item!==path) : [...new Set([...(resource.inheritanceOverrides??[]),path])];

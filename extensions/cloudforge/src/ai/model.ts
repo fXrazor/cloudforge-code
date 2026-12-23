@@ -595,3 +595,62 @@ export function parseAnthropicSseLine(line: string): AnthropicStreamEvent | unde
 	}
 	return undefined;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Failures: say what the provider said, and wait out a busy one
+
+/** The provider's own words from an error body or an error event, with anything that looks like a key removed. */
+export function providerMessage(body: string): string | undefined {
+	let text = body;
+	try {
+		const value = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown } | null;
+		const said = typeof value?.error === 'string' ? value.error : value?.error?.message ?? value?.message;
+		if (typeof said !== 'string') { return undefined; }
+		text = said;
+	} catch {
+		if (/^\s*</.test(body)) { return undefined; }
+	}
+	const line = text.replace(/\s+/g, ' ').replace(/\b(?:(?:sk|pk|key|gsk|ghp|xox[bp])[-_]|AIza)[-_A-Za-z0-9*.]{8,}/g, '[key]').replace(/Bearer\s+\S+/gi, 'Bearer [key]').trim();
+	return line ? line.slice(0, 400) : undefined;
+}
+
+export function modelFailure(name: string, status: number, body: string): string {
+	const said = providerMessage(body);
+	const meaning = status === 401 || status === 403 ? 'did not accept the key. Check it in AI Providers.'
+		: status === 404 ? 'does not have this model. Choose another one.'
+			: status === 429 ? 'is limiting requests or the quota is used up. Wait, or choose another model.'
+				: status >= 500 ? 'is having problems. Try again in a moment.'
+					: 'refused the request.';
+	return `${name} ${meaning}${said ? ` It said: ${said}` : ''} (HTTP ${status})`;
+}
+
+/** How long to wait before asking again, or undefined when asking again will not help. */
+export function retryAfterMs(status: number, retryAfter: string | null, attempt: number): number | undefined {
+	if (attempt >= 2 || ![408, 429, 500, 502, 503, 504, 529].includes(status)) { return undefined; }
+	const seconds = Number(retryAfter);
+	const wait = retryAfter && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 1000 * 3 ** attempt;
+	// A long wait is better told than sat through.
+	return wait <= 20_000 ? wait : undefined;
+}
+
+/** An error the provider sent inside a stream that had already started. */
+export function streamError(line: string): string | undefined {
+	if (!line.startsWith('data:')) { return undefined; }
+	const data = line.slice(5).trim();
+	if (!data.includes('"error"')) { return undefined; }
+	try {
+		const value = JSON.parse(data) as { error?: unknown };
+		return value?.error ? providerMessage(data) ?? 'The provider reported an error.' : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Tool input from a finished stream. Broken JSON means the answer was cut off; the tool must not run with guesses. */
+export function toolInput(name: string, args: string): object {
+	try {
+		const parsed: unknown = JSON.parse(args || '{}');
+		if (parsed && typeof parsed === 'object') { return parsed; }
+	} catch { /* reported below */ }
+	throw new Error(`The model's answer was cut off while it was calling ${name}. Try again, or ask for something smaller.`);
+}

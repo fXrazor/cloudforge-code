@@ -12,7 +12,8 @@ import type { Action, Architecture } from './model.ts';
 import { canvasElements, resizeTargets } from './canvasOperations.ts';
 import { MindTools } from './MindTools.tsx';
 import { elementTitle } from './canvasHit.ts';
-import { AppearanceStrip, ContainerColours } from './AppearanceStrip.tsx';
+import { AppearanceStrip, ContainerColours, StripMenu } from './AppearanceStrip.tsx';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, FlipHorizontal2, FlipVertical2, Scaling } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { MessageSquarePlus, Check, MoreHorizontal, Pencil, PanelRight, SquareStack } from 'lucide-react';
 import { resourceIconSize } from './resourceGeometry.ts';
@@ -21,6 +22,12 @@ import type { DesignMode } from './model.ts';
 import { selectionUnits } from './selectionGeometry.ts';
 
 export type SelectionAction = 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
+/** The alignment grid, row by row: across then down, each ending with its even spacing. */
+const alignChoices = [
+	['left', 'Align left', AlignStartVertical], ['center', 'Align horizontal centres', AlignCenterVertical], ['right', 'Align right', AlignEndVertical], ['horizontal', 'Equal horizontal gaps', AlignHorizontalDistributeCenter],
+	['top', 'Align top', AlignStartHorizontal], ['middle', 'Align vertical centres', AlignCenterHorizontal], ['bottom', 'Align bottom', AlignEndHorizontal], ['vertical', 'Equal vertical gaps', AlignVerticalDistributeCenter],
+	['tidy', 'Tidy up', LayoutGrid], ['flip-h', 'Flip horizontally', FlipHorizontal2], ['flip-v', 'Flip vertically', FlipVertical2]
+] as const;
 const layerActions: readonly SelectionAction[] = ['front', 'forward', 'backward', 'back'];
 type MenuSection = 'edit' | 'clipboard' | 'structure' | 'arrange' | 'view' | 'danger';
 export type SelectionMenuAction = { id: SelectionAction; label: string; enabled: boolean; shortcut?: string; section: MenuSection; icon: LucideIcon };
@@ -140,11 +147,15 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
    {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}
    {mode === 'visual' && !locked && boxes.length > 0 && <button className="strip-button" aria-label={plain ? 'Show box' : 'Show just the icon'} aria-pressed={plain} data-tip={plain ? 'Show the box' : 'Just the icon, no box'} onClick={() => dispatch({ type: 'canvas', command: { kind: 'containerStyle', ids: boxes.map(item => item.id), icon: !plain } })}>{plain ? <SquareDashed size={16}/> : <SquareX size={16}/>}</button>}
    {mode === 'visual' && !locked && frames.length > 0 && frames.length === selected.length && <button className="strip-button" aria-label={slides ? 'Use as a plain frame' : 'Use as a slide'} aria-pressed={slides} data-tip={slides ? 'Slide in the PowerPoint export; click for a plain frame' : 'Make it a presentation slide (16:9)'} onClick={() => dispatch({ type: 'canvas', command: { kind: 'slide', ids: frames.map(item => item.id), on: !slides } })}><Presentation size={16}/></button>}
-   {resource && !isResourceContainer(resource) && mode === 'visual' && !locked && <select aria-label="Resource icon size" title="Icon size" value={resourceIconSize(resource)} onChange={event => dispatch({type:'resizeResource',id:resource.id,position:resource.positions.visual,iconSize:Number(event.target.value)})}>
-    {![24,32,48,64,96,128,160].includes(resourceIconSize(resource)) && <option value={resourceIconSize(resource)}>{resourceIconSize(resource)} px</option>}{[24,32,48,64,96,128,160].map(size=><option key={size} value={size}>{size} px</option>)}
-   </select>}
-   {units > 1 && !locked && <select aria-label="Align or distribute selection" value="" onChange={event => run(('align-' + event.target.value) as SelectionAction)}><option value="">Align</option><option value="left">Left</option><option value="center">Horizontal centres</option><option value="right">Right</option><option value="top">Top</option><option value="middle">Vertical centres</option><option value="bottom">Bottom</option><option value="horizontal" disabled={units<3}>Equal horizontal gaps</option><option value="vertical" disabled={units<3}>Equal vertical gaps</option><option value="tidy">Tidy up (row / grid)</option><option value="flip-h">Flip horizontally</option><option value="flip-v">Flip vertically</option></select>}
-   {selected.length > 1 && !locked && resizable(architecture, ids, mode) > 0 && <select aria-label="Resize selection" title="Resize selection" value="" onChange={event => run(('size-' + event.target.value) as SelectionAction)}><option value="">Size</option>{resizable(architecture, ids, mode) > 1 && <><option value="width">Match widths</option><option value="height">Match heights</option><option value="size">Match sizes</option></>}<option value="0.5">Scale 50%</option><option value="0.75">Scale 75%</option><option value="1.25">Scale 125%</option><option value="1.5">Scale 150%</option><option value="2">Scale 200%</option></select>}
+   {resource && !isResourceContainer(resource) && mode === 'visual' && !locked && <StripMenu label="Resource icon size" tip="Icon size" trigger={<span className="strip-size-value">{resourceIconSize(resource)} px</span>}>
+    <div className="strip-list">{[24,32,48,64,96,128,160].map(size=><button key={size} type="button" className="strip-list-item" aria-pressed={resourceIconSize(resource) === size} onClick={() => dispatch({type:'resizeResource',id:resource.id,position:resource.positions.visual,iconSize:size})}>{size} px</button>)}</div>
+   </StripMenu>}
+   {units > 1 && !locked && <StripMenu label="Align or distribute selection" tip="Align" trigger={<AlignStartVertical size={16}/>}>
+    <div className="strip-align">{alignChoices.map(([id, name, Icon]) => <button key={id} type="button" className="strip-button" aria-label={name} title={name} disabled={units < 3 && (id === 'horizontal' || id === 'vertical')} onClick={() => run(('align-' + id) as SelectionAction)}><Icon size={17}/></button>)}</div>
+   </StripMenu>}
+   {selected.length > 1 && !locked && resizable(architecture, ids, mode) > 0 && <StripMenu label="Resize selection" tip="Size" trigger={<Scaling size={16}/>}>
+    <div className="strip-list">{[...(resizable(architecture, ids, mode) > 1 ? [['width', 'Match widths'], ['height', 'Match heights'], ['size', 'Match sizes']] : []), ...['0.5', '0.75', '1.25', '1.5', '2'].map(scale => [scale, 'Scale ' + Number(scale) * 100 + '%'])].map(([id, name]) => <button key={id} type="button" className="strip-list-item" onClick={() => run(('size-' + id) as SelectionAction)}>{name}</button>)}</div>
+   </StripMenu>}
    {selected.length > 1 && !locked && <button onClick={() => run(grouped?'ungroup':'group')}>{grouped?<Ungroup size={14}/>:<Group size={14}/>} {grouped?'Ungroup':'Group'}</button>}
    {(selected.length > 1 || resource) && mode === 'visual' && <button className="strip-button" aria-label="Save as component" data-tip="Save as a reusable component" onClick={() => run('saveAsComponent')}><ComponentIcon size={16}/></button>}
    {selected.length === 1 && mode === 'visual' && !(first?.kind === 'ink') && <button className="strip-button" aria-label="Documentation" data-tip={selected[0].doc ? 'Open its page' : 'Write documentation'} aria-pressed={!!selected[0].doc} onClick={() => openDoc(selected[0].id)}><BookOpenText size={16}/></button>}

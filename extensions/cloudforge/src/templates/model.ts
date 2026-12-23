@@ -9,6 +9,8 @@
 // not match the documented shape is dropped rather than trusted. Zero vscode imports; tested
 // directly in Node.
 
+import { parseExams, parseLearningSummary, parseTemplateLearning, type Exam, type TemplateLearning, type TemplateLearningSummary } from '../learning/templateLearning.ts';
+
 export type TemplateTrust = 'official' | 'verified' | 'community' | 'local';
 export type TemplateSource = 'builtin' | 'local' | 'remote';
 export type TemplateDifficulty = 'beginner' | 'intermediate' | 'advanced';
@@ -36,9 +38,11 @@ export interface TemplateSummary {
 	readonly hasLayout: boolean;
 	readonly hasParameters: boolean;
 	readonly highRiskFindings: number;
+	/** What it teaches, in short. The details carry the rest. */
+	readonly learning?: TemplateLearningSummary;
 }
 
-export type TemplateFacetName = 'providers' | 'categories' | 'certifications' | 'templateTypes' | 'difficulties' | 'sources';
+export type TemplateFacetName = 'providers' | 'categories' | 'certifications' | 'readiness' | 'templateTypes' | 'difficulties' | 'sources';
 
 export interface TemplateSourceInfo {
 	readonly id: string;
@@ -212,6 +216,9 @@ export interface TemplateDetails {
 	readonly estimatedCost?: string;
 	readonly levelMetrics?: TemplateLevelMetrics;
 	readonly references?: readonly TemplateReference[];
+	readonly learning?: TemplateLearning;
+	/** Full names and links of the exams `learning.certifications` names. */
+	readonly exams?: readonly Exam[];
 	readonly terraformFiles: readonly TemplateFile[];
 	readonly addresses: readonly string[];
 	readonly variables: readonly string[];
@@ -250,7 +257,7 @@ export type TemplateImportResult =
 const TEMPLATE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const FACETS: readonly TemplateFacetName[] = ['providers', 'categories', 'certifications', 'templateTypes', 'difficulties', 'sources'];
+const FACETS: readonly TemplateFacetName[] = ['providers', 'categories', 'certifications', 'readiness', 'templateTypes', 'difficulties', 'sources'];
 const MAX_FILES = 16;
 const MAX_FILE_CHARS = 2 * 1024 * 1024;
 
@@ -338,12 +345,14 @@ export function parseTemplateSummary(value: unknown): TemplateSummary | undefine
 	) {
 		return undefined;
 	}
+	const learning = parseLearningSummary(value.learning);
 	return {
 		id: value.id, name: value.name, version: value.version, summary: value.summary, templateType: value.templateType,
 		providers, categories, difficulty: value.difficulty, certifications, tags, lifecycle: value.lifecycle,
 		publisher: value.publisher, license: value.license, resourceCount: value.resourceCount, compatibility,
 		source: value.source, trust: value.trust, hasLayout: value.hasLayout, hasParameters: value.hasParameters,
-		highRiskFindings: value.highRiskFindings
+		highRiskFindings: value.highRiskFindings,
+		...(learning ? { learning } : {})
 	};
 }
 
@@ -508,6 +517,8 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 	const levelMetrics = parseLevelMetrics(value.levelMetrics);
 	const estimatedCost = isRecord(value.manifest) ? value.manifest['x-estimatedCost'] : undefined;
 	const references = parseReferences(value.manifest);
+	const learning = isRecord(value.manifest) ? parseTemplateLearning(value.manifest.learning, summary.name.replace(/^Lab: /, '')) : undefined;
+	const exams = parseExams(value.exams);
 	const terraformFiles: TemplateFile[] = [];
 	for (const f of value.terraformFiles) {
 		if (!isRecord(f) || !str(f.fileName, 128) || !/^[A-Za-z0-9_.-]+\.tf(\.json)?$/.test(f.fileName) || !str(f.contents, MAX_FILE_CHARS)) {
@@ -523,6 +534,8 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 		...(str(estimatedCost, 1600) ? { estimatedCost } : {}),
 		...(levelMetrics ? { levelMetrics } : {}),
 		...(references ? { references } : {}),
+		...(learning ? { learning } : {}),
+		...(exams.length ? { exams } : {}),
 		terraformFiles,
 		addresses,
 		variables,

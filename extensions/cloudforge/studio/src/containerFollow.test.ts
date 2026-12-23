@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Architecture, type Resource } from './model.ts';
-import { resourceDimensions } from './resourceHierarchy.ts';
+import { inheritedReference, resourceDimensions } from './resourceHierarchy.ts';
 
 function withSecondGroup(): Architecture {
 	const architecture = sampleArchitecture();
@@ -70,14 +70,15 @@ test('a reference to something that is not a container changes nothing on the ca
 	assert.deepEqual(after.positions.visual, before);
 });
 
-test('catalogue resources that hold their resource group as a reference move too, keeping the reference', () => {
+test('catalogue resources that hold their resource group as a reference move too, and take the new group from it', () => {
 	const base = withSecondGroup();
 	const vault: Resource = { id: 'kv', kind: 'generic', provider: 'azure', name: 'kv-platform', region: 'uksouth', catalogue: { type: 'azurerm_redis_cache', label: 'Redis cache', service: 'Redis', category: 'Security', icon: 'catalog-icons/azure/azure-key-vaults.svg', fields: [{ name: 'resource_group_name', type: 'string', required: true }] }, settings: { resource_group_name: '' }, resourceRefs: { '["setting","resource_group_name"]': { refs: [{ resourceId: 'resource-group', attribute: 'name' }] } }, blocks: [], parentId: 'resource-group', positions: { visual: { x: 600, y: 900 }, technical: { x: 600, y: 900 } } };
 	let history = createHistory({ ...base, resources: [...base.resources, vault] });
 	history = historyReducer(history, { type: 'bindResourceRef', id: 'kv', target: { kind: 'setting', name: 'resource_group_name' }, refs: [{ resourceId: 'rg-b', attribute: 'name' }] });
 	const moved = history.present.resources.find(item => item.id === 'kv')!;
 	assert.equal(moved.parentId, 'rg-b');
-	assert.deepEqual(moved.resourceRefs?.['["setting","resource_group_name"]']?.refs, [{ resourceId: 'rg-b', attribute: 'name' }]);
+	assert.equal(moved.resourceRefs?.['["setting","resource_group_name"]'], undefined);
+	assert.equal(inheritedReference(history.present, moved, ['resource_group_name'])?.source.id, 'rg-b');
 	assert.ok(inside(history.present, 'kv', 'rg-b'));
 });
 

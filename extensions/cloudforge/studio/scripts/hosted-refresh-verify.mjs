@@ -122,7 +122,7 @@ for (const width of [1360, 1024]) {
 	// Compare unscaled model sizes (screen width / zoom) keyed by node id, so pan or culling cannot skew the result.
 	const widths = () => page.evaluate(() => { const zoom = Number(document.querySelector('.react-flow__viewport')?.style.transform.match(/scale\(([^)]+)\)/)?.[1] ?? 1); return [...document.querySelectorAll('.react-flow__node')].map(element => element.getAttribute('data-id') + ':' + Math.round(element.getBoundingClientRect().width / zoom)).sort().join(','); });
 	const before = await widths();
-	await size.selectOption('1.5'); await page.waitForTimeout(400);
+	await size.click(); await page.getByRole('button', { name: 'Scale 150%' }).click(); await page.waitForTimeout(400);
 	const scaled = await widths();
 	await page.locator('main.canvas').focus(); await page.keyboard.press('Control+z'); await page.waitForTimeout(400);
 	const restored = await widths();
