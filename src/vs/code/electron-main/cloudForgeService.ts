@@ -66,7 +66,7 @@ export type CloudForgeServiceMethod =
 	| 'diffCatalogueSnapshots' | 'auditExportReadiness' | 'exportPortableBundle'
 	| 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal'
 	| 'detectEngines' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
-	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
+	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment' | 'checkCloudDrift'
 	| 'listMirrorPackages' | 'checkOfflineMirrorReadiness' | 'runEngineInit' | 'runEngineInitOffline' | 'extractProviderSchemaFromMirror'
 	| 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup'
 	| 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint'

@@ -39,7 +39,7 @@ type CloudForgeServiceMethod =
 	| 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones'
 	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listAwsVpcs' | 'listGcpNetworks'
 	| 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets'
-	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
+	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment' | 'checkCloudDrift'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInit' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'readLiveAgents' | 'answerLiveCanvas' | 'checkTemplateCompatibility'
 	| 'agentArchitectureBrief' | 'agentReadResource' | 'agentReadFile' | 'agentVerifyChangeSet'
@@ -365,7 +365,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
 		method !== 'runEngineValidate' &&
 		method !== 'runEnginePlan' && method !== 'runEngineFmt' &&
-		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInit' && method !== 'runEngineInitOffline' &&
+		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkCloudDrift' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInit' && method !== 'runEngineInitOffline' &&
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
 		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'readLiveAgents' && method !== 'answerLiveCanvas' && method !== 'checkTemplateCompatibility' &&
 		method !== 'agentArchitectureBrief' && method !== 'agentReadResource' && method !== 'agentReadFile' && method !== 'agentVerifyChangeSet' &&
@@ -436,6 +436,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'previewRestoreSnapshot':
 		case 'applyRestoreSnapshot':
 		case 'prepareDeployment':
+		case 'checkCloudDrift':
 		case 'startDeployment':
 			if (!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId || typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)) {
 				return failure('SCOPE_DENIED', 'The requested architecture is not active in this window.');

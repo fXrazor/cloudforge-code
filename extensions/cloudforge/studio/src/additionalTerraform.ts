@@ -42,7 +42,7 @@ export function terraformValueText(value: Value): string {
 	return typeof value === 'string' ? quote(value) : JSON.stringify(value);
 }
 
-function writeBlock(block: HclBlock, indent = '', valueText = (_name: string, value: Value) => terraformValueText(value)): string {
+export function writeBlock(block: HclBlock, indent = '', valueText = (_name: string, value: Value) => terraformValueText(value)): string {
 	const head = [block.type, ...block.labels.map(quote)].join(' ');
 	const lines = Object.entries(block.attrs).map(([name, value]) => indent + '  ' + key(name) + ' = ' + valueText(name, value));
 	lines.push(...block.blocks.map(child => writeBlock(child, indent + '  ', valueText)));

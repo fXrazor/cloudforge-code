@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { Activity, AlertTriangle, CheckCircle2, CloudDownload, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { deployIntro, deployPreflightStatus, engineLabel, isPlanStale, planSummaryLabel, type DeployEngineChoice, type DeployTone } from './deployCopy.ts';
 import { isEnvironmentUndecided } from '../../src/deploy/environmentState.ts';
 import { environmentName } from './environments.ts';
@@ -61,7 +62,7 @@ function cloudProviderOf(provider?: string): 'azure' | 'aws' | 'google' | undefi
  * with the account named), provider readiness, offline init, provider upgrade and bundle export.
  * Issues stay in the Issues tab.
  */
-export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host?: IssuesHostContext; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
+export function DeployPanel({ host, deployment, onOpenDeploymentCentre, cloudChanges }: { host?: IssuesHostContext; cloudChanges?: ReactNode; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
 	if (!host?.isHosted) {
 		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
 	}
@@ -241,6 +242,7 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 				</div>
 			)}
 		</div>}
+		{host.availableEngine && host.hasWorkspace && !deployBlockedByLinkedRepo && cloudChanges}
 		{host?.isHosted && host.enginePlanReport && (
 			<details className="workspace-readiness-card" open>
 				<summary>

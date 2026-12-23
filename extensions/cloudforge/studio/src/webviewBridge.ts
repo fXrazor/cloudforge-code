@@ -13,6 +13,7 @@
  */
 
 import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
+import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import type { ResourceDraft } from './resourceDraft.ts';
 import type { HostFormSchema } from './liveSchema.ts';
 
@@ -982,6 +983,7 @@ export type HostInboundMessage =
 	| { readonly type: 'engineValidateReport'; readonly report: HostEngineValidateReport | null; readonly error?: string }
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
 	| { readonly type: 'deployment'; readonly deployment: HostDeploymentView }
+	| { readonly type: 'cloudDrift'; readonly drift: CloudDriftView }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
 	| {
@@ -1051,7 +1053,7 @@ export interface HostProjectSetup {
 	readonly layout?: unknown;
 }
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift';
 
 export type HostOutboundMessage =
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }

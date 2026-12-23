@@ -50,7 +50,9 @@ import { CanvasGrid } from './CanvasGrid.tsx';
 import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
 import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
+import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { AgentMarks } from './AgentMarks.tsx';
+import { CloudChangeMarks } from './CloudChanges.tsx';
 import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
 import { MindMapMenu } from './MindMapMenu.tsx';
@@ -162,7 +164,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, agentMarks, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	canvasComments, agentMarks, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -198,6 +200,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	/** AI Studio comment pins (presentation only), and what a click on one does. */
 	canvasComments?: HostCanvasComments | null;
 	agentMarks?: readonly HostCanvasAgentMark[];
+	cloudDrift?: CloudDriftView;
+	onOpenCloudChanges?: () => void;
 	onCanvasComment?: (commentId: string) => void;
 	onOpenPatterns: () => void; onAddReady: (id: string, at?: Position) => void;
 	/** Slides, or frames when there are none, one at a time without the tools. */
@@ -1172,7 +1176,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
 				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
 			>
-				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks}/>}
+				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && <MindBranches items={architecture.items} drag={mindDrag} onPick={hand || pen || presenting ? undefined : (id, add) => { setSelectedConnectionId(''); onSelectionChange(add ? [...new Set([...selectedIds, id])] : [id]); bounds.current?.focus({ preventScroll: true }); }}/>}
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} onDuplicate={() => run('duplicate')} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}

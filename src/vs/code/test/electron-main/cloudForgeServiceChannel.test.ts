@@ -1521,6 +1521,25 @@ suite('CloudForgeServiceChannel', () => {
 		}), undefined);
 	});
 
+	test('a check of the cloud takes the inputs of a plan, never a destroy, and leaves a waiting plan alone', async () => {
+		const check = { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: 'b'.repeat(64) };
+		const inputs = { ...check, engine: 'openTofu', cloudProviders: ['aws'], varFile: 'dev.tfvars', inputRevision: 'c'.repeat(64) };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudDrift', inputs), inputs);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudDrift', { ...check, destroy: true }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudDrift', { ...check, varFile: '../dev.tfvars' }), undefined);
+		const deploymentId = 'a'.repeat(32);
+		const { broker, call, callsByWindow, messageBoxes } = createBroker([contosoWindow], {
+			reply: method => method === 'prepareDeployment' ? { status: 'ready', deploymentId, confirmationToken: 'd'.repeat(32), destroy: false, summary: { create: 1, update: 0, replace: 0, delete: 0 }, resourceChanges: [], cloudTargets: [] }
+				: { status: 'checked', resources: [] },
+		});
+		await call(1, 'prepareDeployment', check);
+		assert.deepStrictEqual(await call(1, 'checkCloudDrift', check), { ok: true, value: { status: 'checked', resources: [] } });
+		await call(1, 'startDeployment', { ...check, deploymentId });
+		assert.strictEqual(messageBoxes.length, 1);
+		assert.deepStrictEqual(callsByWindow()[1].map(item => item.method).slice(0, 2), ['prepareDeployment', 'checkCloudDrift']);
+		await broker.stop();
+	});
+
 	test('maps DEPLOYMENT_UNSAFE error and builds multi-target, local-only and unverified native confirmations safely', async () => {
 		const { broker, call } = createBroker([contosoWindow], { reply: () => { throw new CloudForgeServiceError('DEPLOYMENT_UNSAFE'); } });
 		const errRes = await call(1, 'prepareDeployment', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: 'a'.repeat(64) });

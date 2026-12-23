@@ -74,7 +74,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
 	'detectEngines', 'runEngineValidate', 'runEnginePlan', 'runEngineFmt',
-	'prepareDeployment', 'startDeployment', 'pollDeployment',
+	'prepareDeployment', 'startDeployment', 'pollDeployment', 'checkCloudDrift',
 	'listMirrorPackages', 'checkOfflineMirrorReadiness', 'runEngineInit', 'runEngineInitOffline', 'extractProviderSchemaFromMirror',
 	'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
@@ -1538,9 +1538,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			};
 		}
 		case 'prepareDeployment':
+		case 'checkCloudDrift':
 		case 'startDeployment': {
-			const allowed = method === 'prepareDeployment'
-				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders', 'destroy', 'varFile', 'inputRevision']
+			const allowed = method !== 'startDeployment'
+				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders', ...(method === 'prepareDeployment' ? ['destroy'] : []), 'varFile', 'inputRevision']
 				: ['workspaceId', 'architectureId', 'expectedSourceRevision', 'deploymentId', 'cloudProviders'];
 			// `confirmationToken` is never accepted from a renderer: the broker adds it after the native confirmation.
 			if (!hasOnlyKeys(value, allowed) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
@@ -1553,7 +1554,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			if (providers !== undefined && (!Array.isArray(providers) || providers.length > 3 || new Set(providers).size !== providers.length || !providers.every(provider => typeof provider === 'string' && cloudProviders.has(provider)))) {
 				return undefined;
 			}
-			if (method === 'prepareDeployment') {
+			if (method !== 'startDeployment') {
 				if (value.inputRevision !== undefined && (typeof value.inputRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.inputRevision))) { return undefined; }
 				if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
 					return undefined;
@@ -1576,7 +1577,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(value.engine === undefined ? {} : { engine: value.engine }),
 				...(value.destroy === true ? { destroy: true } : {}),
 				...(Array.isArray(providers) && providers.length > 0 ? { cloudProviders: [...providers] } : {}),
-				...(method === 'prepareDeployment' && value.varFile !== undefined ? { varFile: value.varFile } : {})
+				...(method !== 'startDeployment' && value.varFile !== undefined ? { varFile: value.varFile } : {})
 			};
 		}
 		case 'pollDeployment': {
@@ -3307,7 +3308,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				? installGitTimeoutMs
 				: method === 'runEnginePlan'
 					? enginePlanTimeoutMs
-					: method === 'prepareDeployment'
+					: method === 'prepareDeployment' || method === 'checkCloudDrift'
 						? prepareDeploymentTimeoutMs
 						: method === 'startDeployment'
 							? startDeploymentTimeoutMs

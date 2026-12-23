@@ -263,6 +263,10 @@ label.view-row:hover { background: var(--hover); }
 .agent-mark.is-changed { border-style: dashed; }
 .agent-mark.colour-1 { --agent: #0f766e; } .agent-mark.colour-2 { --agent: #a8480b; } .agent-mark.colour-3 { --agent: #be185d; } .agent-mark.colour-4 { --agent: #1d4ed8; } .agent-mark.colour-5 { --agent: #4d7c0f; }
 .agent-mark > span { position: absolute; left: -2px; top: 0; transform-origin: 0 0; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px 4px 4px 0; background: var(--agent); color: #fff; font-size: 11px; line-height: 1.3; white-space: nowrap; }
+/* What somebody changed in the cloud outside the files. */
+.cloud-change-mark { --mark: #a8480b; position: absolute; left: 0; top: 0; transform-origin: 0 0; border: 2px dashed var(--mark); pointer-events: none; }
+.cloud-change-mark.is-deleted { --mark: #b42318; }
+.cloud-change-mark > button { position: absolute; left: -2px; top: 0; transform-origin: 0 0; display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px 6px; border: 0; border-radius: 4px 4px 4px 0; background: var(--mark); color: #fff; font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: auto; cursor: pointer; }
 .object-dimensions { position: absolute; left: 0; top: 0; transform-origin: 0 0; padding: 2px 6px; border-radius: 4px; background: var(--accent-solid); color: #fff; font-size: 11px; line-height: 1.3; white-space: nowrap; pointer-events: none; }
 .container-style-switch { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); pointer-events: auto; cursor: pointer; }
 .container-style-switch:hover, .container-style-switch:focus-visible { background: var(--selection); color: var(--accent); }

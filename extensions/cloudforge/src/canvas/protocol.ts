@@ -12,6 +12,7 @@ import { knownArmType, type AzureExistingResourcesPayload } from './existingClou
 import type { FormSchema } from './schemaForm';
 import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
+import type { CloudDriftView } from '../deploy/cloudDrift';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 
@@ -1477,6 +1478,11 @@ export type ExtensionToWebviewMessage =
 		readonly deployment: DeploymentView;
 	}
 	| {
+		/** What somebody changed in the cloud outside the files, from the last check the person asked for. */
+		readonly type: 'cloudDrift';
+		readonly drift: CloudDriftView;
+	}
+	| {
 		readonly type: 'offlineMirrorReadiness';
 		readonly report: CanvasOfflineMirrorReadiness | null;
 	}
@@ -1555,7 +1561,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift';
 
 export type WebviewToExtensionMessage =
 	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
@@ -2758,6 +2764,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.action !== 'saveAsTemplate'
 				&& value.action !== 'deployArchitecture'
 				&& value.action !== 'destroyDeployment'
+				&& value.action !== 'checkCloudDrift'
 			) {
 				return undefined;
 			}

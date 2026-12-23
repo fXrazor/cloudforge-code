@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Changes made in the cloud (drift check), 23 December 2026
+
+Branch claude/project-thread-4k12dp, paired with cloudforge-backend. User guide: docs/cloudforge/user-guide/cloud-changes.md.
+
+- Deploy panel, "Changes made in the cloud": `studio/src/CloudChanges.tsx` (list and canvas outlines) and `studio/src/cloudDrift.ts` (Keep, Ignore, what is still open). What is decided is read from the design each time, so undo works and nothing extra is stored.
+- Keep goes through `applyTerraformDraft`, the same way as the Code tab. It refuses values that come from a variable or that the design does not show, and says where to change them. Rules and other blocks are changed in the form.
+- The service method is `checkCloudDrift`. `reviewSavedInputs` in `extension.ts` holds the checks that a plan and this check share. No token and no plan is kept, so a plan that waits for approval stays valid.
+- Fixed on the way: AWS and Google Cloud resources read from files got Azure's default settings (`address_space` on a VPC, `size` on an EC2 instance). The Code tab showed them and refused to apply.
+- `cloudForgeServiceChannel.test.ts` runs without a full build when bundled with esbuild and given `suite`/`test` from `node:test`: 44 of 50 pass on Linux, the other 6 need Windows paths.
+- Not run: the Windows app, a real cloud account.
+
 ## Agents that work for longer than half a day, 23 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, same pull request as the entries below. Needs cloudforge-backend pull request 49 (`renewMcpGrant`).

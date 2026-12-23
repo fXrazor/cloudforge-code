@@ -1076,6 +1076,35 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .deploy-target-actions { display: flex; flex-wrap: wrap; gap: 6px; font-family: inherit !important; }
 .deploy-target-actions .quiet-button { min-height: 26px; padding: 3px 10px; }
 
+/* Changes made in the cloud, in the Deploy panel. */
+.cloud-changes .workspace-readiness-body { padding-top: 8px; }
+.cloud-changes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cloud-change { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.cloud-change .field-help, .cloud-changes .field-help { margin: 0; }
+.cloud-change-title { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; column-gap: 8px; font-size: 12px; }
+.cloud-change-title img { width: 18px; height: 18px; grid-row: span 2; }
+.cloud-change-title > :not(img) { grid-column: 2; justify-self: start; overflow-wrap: anywhere; }
+.cloud-change-title code { font-size: 11px; color: var(--muted); }
+.studio .cloud-change-name { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-ink, var(--accent)); font-weight: 550; text-align: left; cursor: pointer; }
+.studio .cloud-change-name:hover { text-decoration: underline; }
+.cloud-change-setting { display: grid; gap: 4px; font-size: 12px; }
+.cloud-change-setting > code { justify-self: start; overflow-wrap: anywhere; }
+.cloud-change-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.cloud-change-values.is-blocks { display: grid; gap: 4px; }
+.cloud-change-values del { color: var(--muted); }
+.cloud-change-values ins { text-decoration: none; font-weight: 550; }
+.cloud-change-values ins::before { content: '→ '; font-weight: 400; color: var(--muted); }
+.cloud-change-values .is-added { color: var(--ok, #16a34a); }
+.cloud-change-values .is-removed { color: var(--danger, #b42318); }
+.cloud-change-decided { color: var(--ok, #16a34a); }
+.cloud-change-reason, .cloud-change-replace { color: var(--warning, #b45309); }
+.cloud-change-replace { display: flex; gap: 6px; align-items: flex-start; }
+.cloud-change-replace svg { flex: none; margin-top: 2px; }
+.cloud-change-details > summary { font-size: 12px; cursor: pointer; }
+.cloud-change-details > ul { padding-top: 8px; }
+.cloud-changes .spin { animation: architecture-name-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .cloud-changes .spin { animation: none; } }
+
 /* Value / Reference / Variable pill: every segment the same box so the selected one sits level. */
 .field-value-mode { align-items: center; align-self: center; line-height: 1; }
 .field-value-mode button { box-sizing: border-box; height: 20px; min-height: 20px; margin: 0; line-height: 1; vertical-align: middle; }

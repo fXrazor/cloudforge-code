@@ -198,6 +198,7 @@ import { normalizeLintFindings } from './lint/tflintScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStudioInputInventory, stripSignedInFromVerification, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress, type StudioInputInventory, type TargetVerification } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { parseCloudDrift, type CloudDriftView } from './deploy/cloudDrift';
 import { deployedText, environmentOfVarFile, isEnvironmentUndecided, type EnvironmentStates } from './deploy/environmentState';
 import { varFileChoices } from './deploy/varFileChoice';
 import { planPastedTerraform } from './templates/pastedTerraform';
@@ -3645,6 +3646,9 @@ export function activate(context: ExtensionContext): void {
 				case 'destroyDeployment':
 					await commands.executeCommand('cloudforge.destroyDeployment', varFile ?? null);
 					return;
+				case 'checkCloudDrift':
+					await commands.executeCommand('cloudforge.checkCloudDrift', varFile ?? null);
+					return;
 			}
 		},
 		async onSaveSelectionAsTemplate(addresses) {
@@ -4074,6 +4078,7 @@ export function activate(context: ExtensionContext): void {
 	/** Set once the FinOps center is active; the Deployment Studio reads list-price costs from it. */
 	let deployCosts: FinOpsService | undefined;
 	let deployPhase: DeploymentPhase = 'idle';
+	let driftCheckRunning = false;
 	let deployReviewed: ReviewedPlan | undefined;
 	let deployProgress: DeploymentProgress | undefined;
 	let deployFinished: RunRecord | undefined;
@@ -5306,22 +5311,27 @@ export function activate(context: ExtensionContext): void {
 		refreshDeployCenter();
 	}
 
-	/** Step 1: plan and keep it for review. Returns the reviewed plan when there is something to apply. */
-	async function planDeployment(
+	/**
+	 * What a plan and a check of the cloud both start from: saved files, complete inputs, known targets and
+	 * a state that belongs to this architecture. Undefined when it was refused or overtaken.
+	 */
+	async function reviewSavedInputs(
 		graph: ArchitectureGraph,
-		destroy: boolean,
-		options: { readonly varFile?: string; readonly varFileExplicit?: boolean; readonly standaloneCommand?: boolean } = {},
-	): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
-		const verb = destroy ? l10n.t('destroy') : l10n.t('deploy');
-		const refuse = (text: string) => { setDeployPhase('idle', { tone: 'warn', text }); void window.showWarningMessage(text); return undefined; };
+		verb: string,
+		options: { readonly varFile?: string; readonly varFileExplicit?: boolean },
+		refuse: (text: string, tone: 'info' | 'warn' | 'error') => void,
+	): Promise<{ inventory: StudioInputInventory; effectiveVarFile: string | undefined; isStale: () => boolean } | undefined> {
 		if (canvas.hasSaveInFlight(graph)) {
-			return refuse(l10n.t('Wait for the save to finish before you {0}.', verb));
+			refuse(l10n.t('Wait for the save to finish before you {0}.', verb), 'warn');
+			return undefined;
 		}
 		if (canvas.hasUnsavedChangesFor(graph)) {
-			return refuse(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only deploys saved files.', verb));
+			refuse(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only uses saved files.', verb), 'warn');
+			return undefined;
 		}
 		if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
-			return refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
+			refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb), 'warn');
+			return undefined;
 		}
 		const effectiveVarFile = options.varFileExplicit
 			? normalizeVarFileName(options.varFile)
@@ -5340,29 +5350,28 @@ export function activate(context: ExtensionContext): void {
 		if (!inputs.ok) { showServiceError(inputs.error); return undefined; }
 		const inventory = parseStudioInputInventory(inputs.value);
 		if (!inventory) {
-			return refuse(l10n.t('CloudForge could not parse the deployment input review.'));
+			refuse(l10n.t('CloudForge could not parse the deployment input review.'), 'warn');
+			return undefined;
 		}
 		deployTargetInventory = inventory;
 		refreshDeployCenter();
 		canvas.postDeployContext(graph.architectureId, buildCanvasDeployContext(graph.workspaceId, graph.architectureId, inventory));
-		const { review, reviewRevision, targetSummary, stateSummary } = inventory;
+		const { review, targetSummary, stateSummary } = inventory;
 		const linkedAccountsDisabled = !workspace.getConfiguration('cloudforge').get<boolean>('plan.useLinkedCloudAccounts', true);
 		if (linkedAccountsDisabled && targetSummary?.status !== 'localOnly') {
-			return refuse(l10n.t('Linked cloud accounts are disabled in settings. Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.'));
+			refuse(l10n.t('Linked cloud accounts are disabled in settings. Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.'), 'warn');
+			return undefined;
 		}
 		if (effectiveVarFile && isEnvironmentUndecided(stateSummary)) {
 			const decision = await decideEnvironment(graph, effectiveVarFile, inventory);
 			if (decision === 'decided') {
-				return planDeployment(graph, destroy, options);
+				return reviewSavedInputs(graph, verb, options, refuse);
 			}
-			setDeployPhase('idle', { tone: 'info', text: l10n.t('No plan was made. First say whether the deployed resources are {0}.', environmentOfVarFile(effectiveVarFile) ?? effectiveVarFile) });
+			refuse(l10n.t('No plan was made. First say whether the deployed resources are {0}.', environmentOfVarFile(effectiveVarFile) ?? effectiveVarFile), 'info');
 			return undefined;
 		}
 		if (stateSummary && isStateSummaryBlocked(stateSummary)) {
-			const firstBlocker = stateSummary.blockers[0]?.message ?? l10n.t('Local state safety verification failed.');
-			const text = l10n.t('Local state safety check blocked planning: {0}', firstBlocker);
-			setDeployPhase('idle', { tone: 'error', text });
-			void window.showWarningMessage(text);
+			refuse(l10n.t('Local state safety check blocked planning: {0}', stateSummary.blockers[0]?.message ?? l10n.t('Local state safety verification failed.')), 'error');
 			return undefined;
 		}
 		if (review.conflicts.length || review.missing.length) {
@@ -5373,18 +5382,87 @@ export function activate(context: ExtensionContext): void {
 				conflictLines.length ? l10n.t('Conflicting inputs — {0}', conflictLines.join('; ')) : '',
 				review.missing.length ? l10n.t('Missing inputs — {0}', review.missing.join(', ')) : '',
 			].filter(Boolean);
-			const text = l10n.t('Check Studio Variables before planning. {0}', details.join('. '));
-			setDeployPhase('idle', { tone: 'warn', text });
-			void window.showWarningMessage(text);
+			refuse(l10n.t('Check Studio Variables before planning. {0}', details.join('. ')), 'warn');
 			return undefined;
 		}
 		if (targetSummary && (targetSummary.status === 'unresolved' || targetSummary.blockers.length > 0)) {
-			const firstBlocker = targetSummary.blockers[0]?.message ?? l10n.t('Deployment targets could not be verified.');
-			const text = l10n.t('Deployment target verification blocked planning: {0}', firstBlocker);
-			setDeployPhase('idle', { tone: 'error', text });
-			void window.showWarningMessage(text);
+			refuse(l10n.t('Deployment target verification blocked planning: {0}', targetSummary.blockers[0]?.message ?? l10n.t('Deployment targets could not be verified.')), 'error');
 			return undefined;
 		}
+		return { inventory, effectiveVarFile, isStale };
+	}
+
+	/**
+	 * Asks the cloud whether anything differs from what was deployed. The plan behind it is thrown away by the
+	 * service, so nothing changes and a plan that waits for approval stays valid.
+	 */
+	async function checkCloudDrift(graph: ArchitectureGraph, options: { readonly varFile?: string; readonly varFileExplicit?: boolean }): Promise<void> {
+		let answered = false;
+		const show = (drift: Omit<CloudDriftView, 'architectureId' | 'resources'> & { readonly resources?: CloudDriftView['resources'] }) => {
+			answered = drift.stage !== 'checking';
+			canvas.postCloudDrift({ architectureId: graph.architectureId, resources: [], ...drift });
+		};
+		const refuse = (message: string) => { show({ stage: 'failed', message }); void window.showWarningMessage(message); };
+		if (driftCheckRunning || deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') {
+			refuse(l10n.t('Wait for the plan, deployment or check that is running, then check the cloud again.'));
+			return;
+		}
+		driftCheckRunning = true;
+		try {
+			show({ stage: 'checking' });
+			const saved = await reviewSavedInputs(graph, l10n.t('check the cloud'), options, refuse);
+			if (!saved) { return; }
+			const { inventory, effectiveVarFile, isStale } = saved;
+			if (inventory.stateSummary?.ownershipStatus === 'new') {
+				refuse(l10n.t('Nothing has been deployed from this architecture yet, so there is nothing to compare.'));
+				return;
+			}
+			const cloudProviders = await linkedPlanProviders(graph.workspaceId, inventory.targetSummary);
+			const engine = effectiveEngine(engineChoiceFor(graph.architectureId));
+			const checked = await window.withProgress(
+				{ location: { viewId: 'cloudforge.deploy' }, title: l10n.t('CloudForge: Checking the cloud for {0}…', currentArchitectureName) },
+				() => callService<unknown>('checkCloudDrift', {
+					inputRevision: inventory.reviewRevision,
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					expectedSourceRevision: graph.sourceRevision,
+					...(cloudProviders.length ? { cloudProviders } : {}),
+					...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
+					...(engine ? { engine } : {}),
+				})
+			);
+			if (isStale() || (!checked.ok && checked.error.code === 'STALE_SOURCE')) { return; }
+			if (!checked.ok) {
+				refuse(checked.error.code === 'SCOPE_DENIED' ? l10n.t('The cloud can be checked for project architectures, not for linked repositories.')
+					: checked.error.code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or its answer was unusable. Initialise providers first.')
+						: checked.error.code === 'LIMIT_EXCEEDED' ? l10n.t('The check exceeded its time or output limit.')
+							: l10n.t('CloudForge could not check the cloud. Check that the linked cloud account is signed in and that no deployment is running.'));
+				return;
+			}
+			const answer = parseCloudDrift(checked.value);
+			if (!answer) { refuse(l10n.t('The CloudForge service returned an answer that could not be read.')); return; }
+			if (answer.failed) { refuse(answer.problem ? l10n.t('The check failed: {0}', answer.problem) : l10n.t('The check failed. Initialise providers and try again.')); return; }
+			const environment = environmentOfVarFile(effectiveVarFile);
+			show({ stage: 'checked', checkedAt: Date.now(), resources: answer.resources, ...(answer.truncated ? { truncated: true } : {}), ...(environment ? { environment } : {}) });
+		} finally {
+			driftCheckRunning = false;
+			if (!answered) { show({ stage: 'failed', message: l10n.t('The check stopped because the files or the linked account changed. Check again.') }); }
+		}
+	}
+
+	/** Step 1: plan and keep it for review. Returns the reviewed plan when there is something to apply. */
+	async function planDeployment(
+		graph: ArchitectureGraph,
+		destroy: boolean,
+		options: { readonly varFile?: string; readonly varFileExplicit?: boolean; readonly standaloneCommand?: boolean } = {},
+	): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
+		const saved = await reviewSavedInputs(graph, destroy ? l10n.t('destroy') : l10n.t('deploy'), options, (text, tone) => {
+			setDeployPhase('idle', { tone, text });
+			if (tone !== 'info') { void window.showWarningMessage(text); }
+		});
+		if (!saved) { return undefined; }
+		const { inventory, effectiveVarFile, isStale } = saved;
+		const { review, reviewRevision, targetSummary, stateSummary } = inventory;
 		const autoFiles = inventory.files.filter(f => f.autoLoaded).map(f => f.file);
 		if (review.rows.length || options.standaloneCommand) {
 			const sectionLines: string[] = [];
@@ -6059,6 +6137,14 @@ export function activate(context: ExtensionContext): void {
 		const varFile = normalizeVarFileName(varFileArg);
 		const standaloneCommand = !varFileExplicit && !selectedVarFileByArch.has(graph.architectureId);
 		await deployArchitecture(graph, true, { varFile, varFileExplicit, standaloneCommand });
+	}));
+	context.subscriptions.push(commands.registerCommand('cloudforge.checkCloudDrift', async (varFileArg?: unknown) => {
+		const graph = provider.getGraph();
+		if (!graph) {
+			void window.showInformationMessage(l10n.t('Open an architecture before checking the cloud.'));
+			return;
+		}
+		await checkCloudDrift(graph, { varFile: normalizeVarFileName(varFileArg), varFileExplicit: varFileArg !== undefined });
 	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.runEnginePlan', async () => {
 		const graph = provider.getGraph();

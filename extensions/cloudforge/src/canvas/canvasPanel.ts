@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { SaveReview } from './saveReview';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
+import type { CloudDriftView } from '../deploy/cloudDrift';
 import type { DeploymentView } from '../deploy/deployment';
 import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
 import {
@@ -337,6 +338,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private ready = false;
 	/** Kept so a reloaded Studio shows the deployment again without waiting for the next poll. */
 	private deployment: DeploymentView | undefined;
+	private cloudDrift: CloudDriftView | undefined;
 	private dirty = false;
 	private activation: Promise<boolean> | undefined;
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
@@ -630,8 +632,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	postCloudDrift(drift: CloudDriftView): void {
+		this.cloudDrift = drift;
+		if (this.ready) {
+			this.post({ type: 'cloudDrift', drift });
+		}
+	}
+
 	postDeployment(deployment: DeploymentView): void {
 		this.deployment = deployment;
+		// The cloud is as the files say again, so the last check is out of date.
+		if (deployment.stage === 'succeeded') { this.cloudDrift = undefined; }
 		if (this.ready) {
 			this.post({ type: 'deployment', deployment });
 		}
@@ -1053,6 +1064,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.offerBackup();
 				if (this.deployment) {
 					this.post({ type: 'deployment', deployment: this.deployment });
+				}
+				if (this.cloudDrift) {
+					this.post({ type: 'cloudDrift', drift: this.cloudDrift });
 				}
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
@@ -2688,6 +2702,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	postDirectoryLookup(architectureId:string, sourceRevision:string, typeName:string, selector:string, version:string): void {
 		this.byArchitecture(architectureId)?.postDirectoryLookup(architectureId, sourceRevision, typeName, selector, version);
 	}
+	postCloudDrift(drift: CloudDriftView): void { this.byArchitecture(drift.architectureId)?.postCloudDrift(drift); }
 	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
 	postDeployContext(architectureId: string, context: CanvasDeployContext): void { this.byArchitecture(architectureId)?.postDeployContext(context); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
