@@ -2,9 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { Activity, AlertTriangle, CheckCircle2, CloudDownload, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, ChevronRight, CloudDownload, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { deployIntro, deployPreflightStatus, engineLabel, isPlanStale, planSummaryLabel, type DeployEngineChoice, type DeployTone } from './deployCopy.ts';
+import { Breakable } from './Breakable.tsx';
+import { deployIntro, deployPreflightStatus, engineLabel, engineStatus, isPlanStale, planActionLabel, planSummaryLabel, secondsText, sortPlanChanges, type DeployEngineChoice, type DeployTone } from './deployCopy.ts';
 import { isEnvironmentUndecided } from '../../src/deploy/environmentState.ts';
 import { environmentName } from './environments.ts';
 import type { IssuesHostContext } from './IssuesPanel.tsx';
@@ -16,9 +17,9 @@ const stageNames: Record<HostDeploymentStage, string> = {
 };
 
 function StatusIcon({ tone }: { tone: DeployTone }) {
-	if (tone === 'ok') { return <CheckCircle2 size={12} aria-hidden="true" />; }
-	if (tone === 'warn') { return <AlertTriangle size={12} aria-hidden="true" />; }
-	return <XCircle size={12} aria-hidden="true" />;
+	if (tone === 'ok') { return <CheckCircle2 size={14} aria-hidden="true" />; }
+	if (tone === 'warn') { return <AlertTriangle size={14} aria-hidden="true" />; }
+	return <XCircle size={14} aria-hidden="true" />;
 }
 
 function isAutoLoadedVarFile(file: string): boolean {
@@ -27,7 +28,7 @@ function isAutoLoadedVarFile(file: string): boolean {
 }
 
 function targetStatusLabel(status: 'verified' | 'localOnly' | 'unresolved'): string {
-	return status === 'verified' ? 'Verified' : status === 'localOnly' ? 'Local-only' : 'Unresolved';
+	return status === 'verified' ? 'Verified' : status === 'localOnly' ? 'No cloud account needed' : 'Not verified';
 }
 
 function isStateBlocked(summary: HostDeployStateSummary | undefined): boolean {
@@ -39,14 +40,36 @@ function isStateBlocked(summary: HostDeployStateSummary | undefined): boolean {
 }
 
 function stateStatusLabel(summary: HostDeployStateSummary): string {
-	if (isEnvironmentUndecided(summary)) { return 'Asks whose resources are deployed when you plan'; }
+	if (isEnvironmentUndecided(summary)) { return 'CloudForge asks which environment the deployed resources belong to when you plan'; }
 	if (isStateBlocked(summary)) {
-		if (summary.ownershipStatus === 'reconciliationRequired') { return 'Reconciliation required'; }
-		if (summary.ownershipStatus === 'conflict') { return 'Ownership conflict'; }
-		if (summary.ownershipStatus === 'unattributed') { return 'Unattributed state'; }
-		return 'Blocked';
+		if (summary.ownershipStatus === 'reconciliationRequired') { return 'The last run did not finish cleanly. Compare the state with the cloud first'; }
+		if (summary.ownershipStatus === 'conflict') { return 'The state belongs to another architecture'; }
+		if (summary.ownershipStatus === 'unattributed') { return 'State was found that CloudForge did not create'; }
+		return 'The state cannot be used yet';
 	}
-	return summary.ownershipStatus === 'owned' ? 'Reuses existing state' : 'New local state';
+	return summary.ownershipStatus === 'owned' ? 'Updates what is already deployed. Other environments are not touched' : 'Nothing is deployed yet. Starts a new state';
+}
+
+function lockFileText(lockState: string): string {
+	return lockState === 'valid' ? 'Versions are fixed by the lock file.' : lockState === 'absent' ? 'No lock file yet. Get providers creates it.' : 'The lock file cannot be used. Get providers again.';
+}
+
+/** One row of the checks: an icon for the result, what was checked, and the result in words. */
+function CheckRow({ tone, label, children }: { tone: DeployTone; label: string; children: ReactNode }) {
+	return <li className={`deploy-check is-${tone}`}>
+		<StatusIcon tone={tone} />
+		<span className="deploy-check-label">{label}<span className="sr-only">{tone === 'ok' ? ', ready' : tone === 'warn' ? ', note' : ', blocked'}</span></span>
+		<span className="deploy-check-text">{children}</span>
+	</li>;
+}
+
+/** A finding or blocker: what is wrong first, then where. */
+function Problem({ message, where, children }: { message: string; where?: string; children?: ReactNode }) {
+	return <li className="deploy-problem">
+		<span>{message}</span>
+		{where && <code><Breakable text={where} /></code>}
+		{children}
+	</li>;
 }
 
 function cloudProviderOf(provider?: string): 'azure' | 'aws' | 'google' | undefined {
@@ -62,12 +85,11 @@ function cloudProviderOf(provider?: string): 'azure' | 'aws' | 'google' | undefi
  * with the account named), provider readiness, offline init, provider upgrade and bundle export.
  * Issues stay in the Issues tab.
  */
-export function DeployPanel({ host, deployment, onOpenDeploymentCentre, cloudChanges }: { host?: IssuesHostContext; cloudChanges?: ReactNode; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
+export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIssues, cloudChanges }: { /** Opens the Issues tab, where the findings behind the Validation row are listed. */ onShowIssues?: () => void; host?: IssuesHostContext; cloudChanges?: ReactNode; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
 	if (!host?.isHosted) {
 		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
 	}
 	const hostBusy = !!(host.validating || host.planning || host.initializingOffline || host.initializingProviders);
-	const engineName = host.availableEngine ? engineLabel(host.availableEngine) : undefined;
 	const installed = host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []);
 	const engineChoice: DeployEngineChoice = host.engineChoice ?? 'auto';
 	const chosenMissing = engineChoice !== 'auto' && !installed.includes(engineChoice);
@@ -101,6 +123,12 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, cloudCha
 	const checksTone: DeployTone = cliValidateFailed ? 'err' : localErrors > 0 || localWarnings > 0 ? 'warn' : 'ok';
 	const planStale = isPlanStale(host.enginePlanReport?.sourceRevision, host.sourceRevision);
 
+	const checkTones = [workspaceTone, engineTone, stateTone, targetsTone, checksTone];
+	const blocked = checkTones.filter(tone => tone === 'err').length;
+	const targetNames = [...new Set((targetSummary?.destinations ?? []).map(dest => dest.targetName).filter(Boolean))].join(', ');
+	const problemCount = localErrors || localWarnings;
+	const planReport = host.enginePlanReport;
+
 	return <section className="issues-panel deploy-panel" aria-busy={hostBusy}>
 		<div className="deploy-header">
 			<h2>Deploy</h2>
@@ -113,80 +141,117 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, cloudCha
 		{deployBlockedByLinkedRepo && (
 			<div className="deploy-callout is-warn" role="status">
 				<AlertTriangle size={14} aria-hidden="true" />
-				<span><strong>Linked repository:</strong> Copy this architecture into your project to deploy, destroy, or initialize providers.</span>
+				<span><strong>This is a linked repository.</strong> Copy the architecture into your project to deploy, destroy or download providers.</span>
 			</div>
 		)}
 		{!host.availableEngine && (
 			<div className="deploy-callout is-err" role="status">
 				<XCircle size={14} aria-hidden="true" />
 				{chosenMissing
-					? <span><strong>{engineLabel(engineChoice as 'openTofu' | 'terraform')} not installed:</strong> Install it on your PATH, or pick another engine below.</span>
-					: <span><strong>No engine detected:</strong> Install OpenTofu or Terraform on your PATH, then reopen or refresh this architecture to plan and deploy.</span>}
+					? <span><strong>{engineLabel(engineChoice as 'openTofu' | 'terraform')} was not found.</strong> Install it and add it to your PATH, or pick another engine below.</span>
+					: <span><strong>OpenTofu or Terraform was not found.</strong> Install one of them and add it to your PATH, then open this architecture again.</span>}
 			</div>
 		)}
+		{((host.onSetEngineChoice && (installed.length > 0 || engineChoice !== 'auto')) || (selectableVarFiles.length > 0 && host.onSelectVarFile)) && <div className="deploy-settings">
+			{selectableVarFiles.length > 0 && host.onSelectVarFile && (
+				<label className="deploy-varfile-picker">
+					<span>Environment</span>
+					<select
+						aria-label="Environment"
+						value={host.selectedVarFile ?? ''}
+						disabled={hostBusy}
+						onChange={event => host.onSelectVarFile?.(event.target.value || undefined)}
+					>
+						<option value="">No environment</option>
+						{selectableVarFiles.map(file => <option key={file} value={file}>{environmentName(file)}</option>)}
+					</select>
+				</label>
+			)}
+			{host.onSetEngineChoice && (installed.length > 0 || engineChoice !== 'auto') && (
+				<label className="deploy-varfile-picker">
+					<span>Engine</span>
+					<select
+						aria-label="Engine"
+						value={engineChoice}
+						disabled={hostBusy}
+						title="Which program plans and deploys this architecture. Automatic follows the lock file, and uses OpenTofu when there is none. After switching you may need to download the providers again."
+						onChange={event => host.onSetEngineChoice?.(event.target.value as DeployEngineChoice)}
+					>
+						<option value="auto">Automatic</option>
+						<option value="openTofu">OpenTofu{installed.includes('openTofu') ? '' : ' (not installed)'}</option>
+						<option value="terraform">Terraform{installed.includes('terraform') ? '' : ' (not installed)'}</option>
+					</select>
+				</label>
+			)}
+		</div>}
+		{autoVarFiles.length > 0 && (
+			<p className="field-help deploy-auto-files">Values are also read from <code>{autoVarFiles.join(', ')}</code></p>
+		)}
+		{host.availableEngine && <div className="deploy-actions-stack">
+			{host.onDeploy && <button type="button" className="primary-button deploy-main-action" disabled={deployDisabled} title={!host.hasWorkspace ? 'Open this architecture in a CloudForge project to deploy it' : deployBlockedByLinkedRepo ? 'Copy this architecture into your project to deploy it' : stateBlocked ? 'Fix the state problem below before you deploy' : cliValidateFailed ? 'Fix the validation errors before you deploy' : 'Plans with the linked account. You review and confirm before anything changes'} onClick={host.onDeploy}><Rocket size={15} aria-hidden="true" /><span>Deploy…</span></button>}
+			<div className="deploy-secondary-actions">
+				{host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Shows what would change, without signing in to the cloud. Nothing is deployed' : 'Open this architecture in a CloudForge project to preview it'} onClick={host.onRunEnginePlan}><FileDiff size={14} aria-hidden="true" /><span>{host.planning ? 'Planning…' : 'Preview changes'}</span></button>}
+				{host.onRunEngineInit && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to download its providers' : 'Downloads the providers this architecture needs. Asks first'} onClick={host.onRunEngineInit}><CloudDownload size={14} aria-hidden="true" /><span>{host.initializingProviders ? 'Downloading…' : 'Get providers'}</span></button>}
+				{host.onDestroy && <button type="button" className="quiet-button deploy-danger-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo || stateBlocked} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to destroy it' : stateBlocked ? 'Fix the state problem below before you destroy' : 'Plans the removal of everything this architecture deployed. You review and confirm first'} onClick={host.onDestroy}><Trash2 size={14} aria-hidden="true" /><span>Destroy…</span></button>}
+			</div>
+			{deployment && onOpenDeploymentCentre && <button type="button" className="deploy-current-run" title="Open the latest deploy or destroy of this window" onClick={onOpenDeploymentCentre}><Activity size={14} aria-hidden="true" /><span>{deployment.destroy ? 'Latest destroy' : 'Latest deployment'}</span><strong>{stageNames[deployment.stage]}</strong><ChevronRight size={14} aria-hidden="true" /></button>}
+		</div>}
 		<details className="workspace-readiness-card" open>
-			<summary>Pre-flight<span className={`deploy-status-text is-${preflight.tone}`}>{preflight.label}</span></summary>
+			<summary><span className="deploy-card-title">Before you deploy</span><span className={`deploy-status-text${blocked ? ' is-err' : ''}`}>{blocked ? `${blocked} to fix` : `${checkTones.length} checked`}</span></summary>
 			<div className="workspace-readiness-body">
-				<ul className="readiness-list deploy-preflight-list">
-					<li className={`is-${workspaceTone}`}><code>Workspace</code><span>{deployBlockedByLinkedRepo ? 'Linked repo — copy to project' : host.hasWorkspace ? (effectiveWorkspace ? `Linked · ${effectiveWorkspace}` : 'Linked') : 'Not linked'}</span></li>
-					<li className={`is-${engineTone}`}><code>Engine</code><span>{host.availableEngine ? engineLabel(host.availableEngine) + ' ready' : 'Not detected'}</span></li>
-					<li className={`is-${stateTone}`}><code>State</code><span>{stateSummary ? `${stateSummary.stateLabel} · ${stateStatusLabel(stateSummary)}${stateSummary.ownershipStatus === 'owned' && !stateBlocked && !isEnvironmentUndecided(stateSummary) ? ', other environments are not touched' : ''}` : 'Local state check runs before plan'}</span></li>
-					<li className={`is-${targetsTone}`}><code>Targets</code><span>{targetSummary ? targetStatusLabel(targetSummary.status) + (targetSummary.status === 'localOnly' ? ' (no cloud providers)' : targetSummary.blockers.length ? ` · ${targetSummary.blockers.length} blocker${targetSummary.blockers.length === 1 ? '' : 's'}` : ` · ${targetSummary.destinations.length} destination${targetSummary.destinations.length === 1 ? '' : 's'}`) : 'Verification runs before plan'}</span></li>
-					<li className={`is-${checksTone}`}><code>Checks</code><span>{cliValidateFailed ? 'CLI validate failed' : localErrors > 0 ? `${localErrors} advisory` : localWarnings > 0 ? `${localWarnings} ${localWarnings === 1 ? 'warning' : 'warnings'}` : 'Clear'}</span></li>
+				<ul className="deploy-check-list">
+					<CheckRow tone={workspaceTone} label="Project">{deployBlockedByLinkedRepo ? 'Linked repository. Copy it into your project' : host.hasWorkspace ? (effectiveWorkspace ? <>In this project, environment <strong>{effectiveWorkspace}</strong></> : 'In this project') : 'Not part of a project yet'}</CheckRow>
+					<CheckRow tone={engineTone} label="Engine">{engineStatus(host.availableEngine, engineChoice)}</CheckRow>
+					<CheckRow tone={targetsTone} label="Cloud account">{targetSummary ? <>{targetStatusLabel(targetSummary.status)}{targetSummary.status === 'verified' && targetNames ? <>: <strong>{targetNames}</strong></> : ''}{targetUnresolved && targetSummary.blockers.length ? `. ${targetSummary.blockers.length} ${targetSummary.blockers.length === 1 ? 'problem' : 'problems'} below` : ''}</> : 'Checked when you plan'}</CheckRow>
+					<CheckRow tone={stateTone} label="State">{stateSummary ? <>{stateStatusLabel(stateSummary)}<code><Breakable text={stateSummary.stateLabel} /></code></> : 'Checked when you plan'}</CheckRow>
+					<CheckRow tone={checksTone} label="Validation">{cliValidateFailed ? `${engineLabel(host.engineReport!.engine)} found errors` : localErrors > 0 ? `${localErrors} ${localErrors === 1 ? 'error' : 'errors'} found` : localWarnings > 0 ? `${localWarnings} ${localWarnings === 1 ? 'warning' : 'warnings'}` : 'No problems found'}{onShowIssues && (cliValidateFailed || problemCount > 0) && <button type="button" className="deploy-text-link" onClick={onShowIssues}>Show issues</button>}</CheckRow>
 				</ul>
 				{stateSummary && stateSummary.blockers.length > 0 && (
-					<ul className="readiness-list">
-						{stateSummary.blockers.map((blocker, idx) => (
-							<li key={`${blocker.code}-${idx}`}>
-								<code>{blocker.code}</code>
-								<span>{blocker.message}</span>
-							</li>
-						))}
+					<ul className="deploy-problem-list">
+						{stateSummary.blockers.map((blocker, idx) => <Problem key={`${blocker.code}-${idx}`} message={blocker.message} where={blocker.code} />)}
 					</ul>
 				)}
 			</div>
 		</details>
 		{targetSummary && (targetSummary.destinations.length > 0 || targetSummary.blockers.length > 0) && (
 			<details className="workspace-readiness-card" open={targetUnresolved}>
-				<summary>Deployment targets<span>{targetStatusLabel(targetSummary.status)}</span></summary>
+				<summary><span className="deploy-card-title">Where it deploys</span><span className={`deploy-status-text${targetUnresolved ? ' is-err' : ''}`}>{targetStatusLabel(targetSummary.status)}</span></summary>
 				<div className="workspace-readiness-body">
-					{targetSummary.destinations.length > 0 && (
-						<ul className="readiness-list deploy-target-list">
-							{targetSummary.destinations.map((dest, idx) => {
-								const label = (dest.providerType ?? dest.provider) + (dest.alias ? '.' + dest.alias : ' (default)');
-								const details = [
-									targetStatusLabel(dest.status),
-									dest.targetName,
-									dest.directoryOrRole,
-									dest.locations.length ? dest.locations.join(', ') : undefined,
-									dest.operationCount !== undefined ? `${dest.operationCount} op${dest.operationCount === 1 ? '' : 's'}` : undefined,
-								].filter(Boolean).join(' · ');
-								const cloud = cloudProviderOf(dest.providerType ?? dest.provider);
-								return (
-									<li key={`${label}-${idx}`} className={`deploy-target is-${dest.status === 'unresolved' ? 'err' : 'ok'}`}>
-										<code>{label}</code>
-										<span className="deploy-target-detail">{details}</span>
-										{((dest.sourceFile && host.onOpenSourceFile) || (cloud && host.onOpenCloudAccounts)) && <span className="deploy-target-actions">
-											{dest.sourceFile && host.onOpenSourceFile && <button type="button" className="quiet-button" onClick={() => host.onOpenSourceFile?.(dest.sourceFile!, dest.sourceLine)}>Open file</button>}
-											{cloud && host.onOpenCloudAccounts && <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Open Cloud Accounts</button>}
-										</span>}
-									</li>
-								);
-							})}
-						</ul>
-					)}
 					{targetSummary.blockers.length > 0 && (
-						<ul className="readiness-list deploy-target-list">
+						<ul className="deploy-problem-list">
 							{targetSummary.blockers.map((blocker, idx) => {
 								const cloud = cloudProviderOf(blocker.provider);
 								const linkRelated = blocker.code === 'missingLink' || blocker.code === 'targetMismatch' || blocker.code === 'linkStoreUnavailable' || blocker.code === 'identityInputConflict';
 								return (
-									<li key={`${blocker.code}-${idx}`} className="deploy-target is-err">
-										<code>{blocker.sourceFile ? blocker.sourceFile + (blocker.sourceLine ? ':' + blocker.sourceLine : '') : blocker.code}</code>
-										<span className="deploy-target-detail">{blocker.message}</span>
+									<Problem key={`${blocker.code}-${idx}`} message={blocker.message} where={blocker.sourceFile ? blocker.sourceFile + (blocker.sourceLine ? ':' + blocker.sourceLine : '') : blocker.code}>
 										{((blocker.sourceFile && host.onOpenSourceFile) || ((cloud || linkRelated) && host.onOpenCloudAccounts)) && <span className="deploy-target-actions">
 											{blocker.sourceFile && host.onOpenSourceFile && <button type="button" className="quiet-button" onClick={() => host.onOpenSourceFile?.(blocker.sourceFile!, blocker.sourceLine)}>Open file</button>}
-											{(cloud || linkRelated) && host.onOpenCloudAccounts && <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Open Cloud Accounts</button>}
+											{(cloud || linkRelated) && host.onOpenCloudAccounts && <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Cloud accounts</button>}
+										</span>}
+									</Problem>
+								);
+							})}
+						</ul>
+					)}
+					{targetSummary.destinations.length > 0 && (
+						<ul className="deploy-target-list">
+							{targetSummary.destinations.map((dest, idx) => {
+								const label = (dest.providerType ?? dest.provider) + (dest.alias ? '.' + dest.alias : '');
+								const details = [
+									dest.targetName,
+									dest.directoryOrRole,
+									dest.locations.length ? dest.locations.join(', ') : undefined,
+									dest.operationCount !== undefined ? `${dest.operationCount} ${dest.operationCount === 1 ? 'change' : 'changes'}` : undefined,
+								].filter(Boolean).join(' · ');
+								const cloud = cloudProviderOf(dest.providerType ?? dest.provider);
+								return (
+									<li key={`${label}-${idx}`} className="deploy-target">
+										<span className="deploy-target-name"><code><Breakable text={label} /></code><span className={`deploy-status-text ${dest.status === 'unresolved' ? 'is-err' : 'is-ok'}`}>{targetStatusLabel(dest.status)}</span></span>
+										{details && <span className="deploy-target-detail">{details}</span>}
+										{/* A blocker above already offers the same buttons. */}
+										{!(dest.status === 'unresolved' && targetSummary.blockers.length > 0) && ((dest.sourceFile && host.onOpenSourceFile) || (cloud && host.onOpenCloudAccounts)) && <span className="deploy-target-actions">
+											{dest.sourceFile && host.onOpenSourceFile && <button type="button" className="quiet-button" onClick={() => host.onOpenSourceFile?.(dest.sourceFile!, dest.sourceLine)}>Open file</button>}
+											{cloud && host.onOpenCloudAccounts && <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Cloud accounts</button>}
 										</span>}
 									</li>
 								);
@@ -196,129 +261,78 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, cloudCha
 				</div>
 			</details>
 		)}
-		{autoVarFiles.length > 0 && (
-			<p className="field-help">Auto-loaded inputs: <code>{autoVarFiles.join(', ')}</code></p>
-		)}
-		{host.onSetEngineChoice && (installed.length > 0 || engineChoice !== 'auto') && (
-			<label className="deploy-varfile-picker">
-				<span>Engine</span>
-				<select
-					aria-label="Engine"
-					value={engineChoice}
-					disabled={hostBusy}
-					title="Which CLI plans and deploys this architecture. Switching may need Init Providers for the new engine."
-					onChange={event => host.onSetEngineChoice?.(event.target.value as DeployEngineChoice)}
-				>
-					<option value="auto">Auto (lock file, OpenTofu by default)</option>
-					<option value="openTofu">OpenTofu{installed.includes('openTofu') ? '' : ' (not installed)'}</option>
-					<option value="terraform">Terraform{installed.includes('terraform') ? '' : ' (not installed)'}</option>
-				</select>
-			</label>
-		)}
-		{selectableVarFiles.length > 0 && host.onSelectVarFile && (
-			<label className="deploy-varfile-picker">
-				<span>Environment</span>
-				<select
-					aria-label="Environment"
-					value={host.selectedVarFile ?? ''}
-					disabled={hostBusy}
-					onChange={event => host.onSelectVarFile?.(event.target.value || undefined)}
-				>
-					<option value="">No environment</option>
-					{selectableVarFiles.map(file => <option key={file} value={file}>{environmentName(file)}</option>)}
-				</select>
-			</label>
-		)}
-		{host.availableEngine && <div className="deploy-actions-stack">
-			<div className="issues-host-actions deploy-primary-actions">
-				{host.onDeploy && <button type="button" className="primary-button" disabled={deployDisabled} title={!host.hasWorkspace ? 'Open an architecture in CloudForge Project to deploy' : deployBlockedByLinkedRepo ? 'Copy this architecture into your project to deploy' : stateBlocked ? 'Resolve local state safety blockers before deploying' : cliValidateFailed ? 'Fix CLI validation errors before deploying' : 'Plan with the linked account, review, then confirm to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
-				{host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
-				{deployment && onOpenDeploymentCentre && <button type="button" className="quiet-button" title="Open the Deployment Centre for this window's latest deploy or destroy" onClick={onOpenDeploymentCentre}><Activity size={14} /><span>{(deployment.destroy ? 'Destroy: ' : 'Deployment: ') + stageNames[deployment.stage]}</span></button>}
-			</div>
-			{(host.onRunEngineInit || host.onDestroy) && (
-				<div className="issues-host-actions deploy-secondary-actions">
-					{host.onRunEngineInit && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to initialize providers' : 'Download required providers from the registry (asks for confirmation first)'} onClick={host.onRunEngineInit}><CloudDownload size={14} /><span>{host.initializingProviders ? 'Initializing…' : 'Init Providers'}</span></button>}
-					{host.onDestroy && <button type="button" className="quiet-button deploy-danger-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo || stateBlocked} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to destroy' : stateBlocked ? 'Resolve local state safety blockers before destroying' : 'Plan a destroy of everything in this architecture\'s state, review, then confirm'} onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
-				</div>
-			)}
-		</div>}
 		{host.availableEngine && host.hasWorkspace && !deployBlockedByLinkedRepo && cloudChanges}
-		{host?.isHosted && host.enginePlanReport && (
+		{planReport && (
 			<details className="workspace-readiness-card" open>
 				<summary>
-					{(host.enginePlanReport.engine === 'openTofu' ? 'OpenTofu ' : 'Terraform ') + host.enginePlanReport.engineVersion + ' plan'}
-					<span className={host.enginePlanReport.status === 'planned' ? (planStale ? 'deploy-status-text is-warn' : 'deploy-status-text is-ok') : 'deploy-status-text is-err'}>
-						{host.enginePlanReport.status === 'planned' ? planSummaryLabel(host.enginePlanReport.summary) + (planStale ? ' · outdated' : '') : 'Failed'}
+					<span className="deploy-card-title">Preview of changes</span>
+					<span className={planReport.status !== 'planned' ? 'deploy-status-text is-err' : planStale ? 'deploy-status-text is-warn' : 'deploy-status-text'}>
+						{planReport.status !== 'planned' ? 'Failed' : planStale ? 'Out of date' : planReport.summary.total === 0 ? planSummaryLabel(planReport.summary) : `${planReport.summary.total} ${planReport.summary.total === 1 ? 'change' : 'changes'}`}
 					</span>
 				</summary>
 				<div className="workspace-readiness-body">
 					{planStale && (
 						<div className="deploy-callout is-warn" role="status">
-							<AlertTriangle size={13} aria-hidden="true" />
-							<span>The saved architecture changed after this plan ran. Re-run preview plan to refresh.</span>
+							<AlertTriangle size={14} aria-hidden="true" />
+							<span>The saved files changed after this preview. Press Preview changes to run it again.</span>
 						</div>
 					)}
-					{host.enginePlanReport.status === 'planned' && (
+					{planReport.status === 'planned' && planReport.summary.total > 0 && (
 						<div className="deploy-plan-chips" aria-label="Planned resource changes">
-							<span className="deploy-plan-chip is-create">+{host.enginePlanReport.summary.create} create</span>
-							<span className="deploy-plan-chip is-update">~{host.enginePlanReport.summary.update} update</span>
-							<span className="deploy-plan-chip is-replace">±{host.enginePlanReport.summary.replace} replace</span>
-							<span className="deploy-plan-chip is-delete">-{host.enginePlanReport.summary.delete} delete</span>
+							{([['create', planReport.summary.create], ['update', planReport.summary.update], ['replace', planReport.summary.replace], ['delete', planReport.summary.delete]] as const).filter(([, count]) => count > 0).map(([action, count]) =>
+								<span key={action} className={`deploy-plan-chip is-${action}`}><strong>{count}</strong> to {planActionLabel(action).toLowerCase()}</span>)}
 						</div>
 					)}
 					<p className="field-help">
-						{host.enginePlanReport.status === 'planned'
-							? host.enginePlanReport.summary.total === 0 && host.enginePlanReport.outputChanges.length === 0
-								? `No infrastructure changes planned (-refresh=false, ${host.enginePlanReport.durationMs} ms).`
-								: `Local credential-free plan (-refresh=false) finished in ${host.enginePlanReport.durationMs} ms (${host.enginePlanReport.summary.total} resource changes, ${host.enginePlanReport.outputChanges.length} output changes; literal values stripped).`
-							: `Local CLI plan exited with diagnostics in ${host.enginePlanReport.durationMs} ms.`}
+						{planReport.status === 'planned'
+							? planReport.summary.total === 0 && planReport.outputChanges.length === 0
+								? 'The saved files match the state. Changes made in the cloud are not part of a preview.'
+								: 'Compares your saved files with the state, without signing in to the cloud. Nothing is deployed.'
+							: 'The plan stopped with these errors:'}
 					</p>
-					{host.enginePlanReport.resourceChanges.length > 0 && (
-						<ul className="readiness-list">
-							{host.enginePlanReport.resourceChanges.map(rc => (
-								<li key={rc.address}>
-									<code>{rc.address}</code>
-									<span>{rc.actionKind}{rc.hasSensitiveAttributes ? ' · sensitive' : ''}{rc.changedAttributePaths.length > 0 ? ' · ' + rc.changedAttributePaths.slice(0, 4).join(', ') : ''}</span>
+					{planReport.diagnostics.length > 0 && (
+						<ul className="deploy-problem-list">
+							{planReport.diagnostics.map((diag, idx) => <Problem key={idx} message={diag.summary} where={diag.filename ? diag.filename + (diag.line ? ':' + diag.line : '') : undefined} />)}
+						</ul>
+					)}
+					{(planReport.resourceChanges.length > 0 || planReport.outputChanges.length > 0) && (
+						<ul className="deploy-change-list">
+							{sortPlanChanges(planReport.resourceChanges).map(rc => (
+								<li key={rc.address} className={`is-${rc.actionKind}`}>
+									<span className="deploy-change-action">{planActionLabel(rc.actionKind)}</span>
+									<span className="deploy-change-text">
+										<code><Breakable text={rc.address} /></code>
+										{rc.actionKind !== 'create' && rc.changedAttributePaths.length > 0 && <small>Changes {rc.changedAttributePaths.slice(0, 4).join(', ')}{rc.changedAttributePaths.length > 4 ? ` and ${rc.changedAttributePaths.length - 4} more` : ''}</small>}
+										{rc.hasSensitiveAttributes && <small>Has secret values, which are not shown</small>}
+									</span>
+								</li>
+							))}
+							{planReport.outputChanges.map(oc => (
+								<li key={'output.' + oc.name}>
+									<span className="deploy-change-action">Output</span>
+									<span className="deploy-change-text"><code><Breakable text={oc.name} /></code>{oc.sensitive && <small>Secret value, not shown</small>}</span>
 								</li>
 							))}
 						</ul>
 					)}
-					{host.enginePlanReport.outputChanges.length > 0 && (
-						<ul className="readiness-list">
-							{host.enginePlanReport.outputChanges.map(oc => (
-								<li key={oc.name}>
-									<code>output.{oc.name}</code>
-									<span>{oc.actions.join('/')}{oc.sensitive ? ' · sensitive' : ''}</span>
-								</li>
-							))}
-						</ul>
-					)}
-					{host.enginePlanReport.diagnostics.length > 0 && (
-						<ul className="readiness-list">
-							{host.enginePlanReport.diagnostics.map((diag, idx) => (
-								<li key={idx}>
-									<code>{diag.filename ? diag.filename + (diag.line ? ':' + diag.line : '') : diag.severity}</code>
-									<span>{diag.summary}</span>
-								</li>
-							))}
-						</ul>
-					)}
+					<p className="field-help deploy-fine-print">{engineLabel(planReport.engine)} {planReport.engineVersion}, took {secondsText(planReport.durationMs)}</p>
 				</div>
 			</details>
 		)}
-		{host?.isHosted && (host.dependencyReport || host.exportAuditReport || host.offlineMirrorReadiness) && (
+		{(host.dependencyReport || host.exportAuditReport || host.offlineMirrorReadiness) && (
 			<details className="workspace-readiness-card">
-				<summary>Workspace readiness<span>{host.exportAuditReport ? (host.exportAuditReport.reproducible ? 'Reproducible' : 'Action needed') : host.offlineMirrorReadiness ? (host.offlineMirrorReadiness.isReady ? 'Offline ready' : 'Mirror incomplete') : host.dependencyReport?.lockState}</span></summary>
+				<summary><span className="deploy-card-title">Providers and export</span><span className="deploy-status-text">{host.exportAuditReport ? (host.exportAuditReport.reproducible ? 'Ready to export' : 'Needs attention') : host.offlineMirrorReadiness ? (host.offlineMirrorReadiness.isReady ? 'Works offline' : 'Not ready for offline') : host.dependencyReport ? lockFileText(host.dependencyReport.lockState) : ''}</span></summary>
 				<div className="workspace-readiness-body">
 					{host.dependencyReport && (
 						<div className="readiness-group">
-							<p className="field-help">Engine: <code>{host.dependencyReport.engine}</code> · Lockfile: <code>{host.dependencyReport.lockState}</code></p>
+							<h3>Providers</h3>
+							<p className="field-help">{lockFileText(host.dependencyReport.lockState)}</p>
 							{host.dependencyReport.providers.length > 0 && (
 								<ul className="readiness-list">
 									{host.dependencyReport.providers.map(provider => (
 										<li key={provider.display}>
-											<code>{provider.display}</code>
-											<span>{provider.lockedVersion ? 'v' + provider.lockedVersion : provider.status}</span>
+											<code><Breakable text={provider.display} /></code>
+											<span>{provider.lockedVersion ? provider.lockedVersion : provider.status}</span>
 										</li>
 									))}
 								</ul>
@@ -327,47 +341,45 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, cloudCha
 					)}
 					{host.exportAuditReport && (
 						<div className="readiness-group">
-							<p className="field-help">Export audit: <strong>{host.exportAuditReport.reproducible ? 'Reproducible' : 'Not yet reproducible'}</strong> · {host.exportAuditReport.lockEntryCount} lock entries · {host.exportAuditReport.moduleCount} modules</p>
+							<h3>Export</h3>
+							<p className="field-help">{host.exportAuditReport.reproducible ? 'Another computer gets the same providers and modules from an export.' : 'An export may not give the same result on another computer yet.'}</p>
 							{host.exportAuditReport.unresolvedReasonKinds.length > 0 && (
-								<p className="field-help">Unresolved: {host.exportAuditReport.unresolvedReasonKinds.join(', ')}</p>
+								<p className="field-help">Still open: {host.exportAuditReport.unresolvedReasonKinds.join(', ')}</p>
 							)}
 						</div>
 					)}
 					{host.offlineMirrorReadiness && (
 						<div className="readiness-group">
+							<h3>Offline use</h3>
 							<p className="field-help">
-								Offline mirror: <strong>{host.offlineMirrorReadiness.isReady ? 'Offline ready' : `${host.offlineMirrorReadiness.missing.length} missing`}</strong>
-								{' · '}{host.offlineMirrorReadiness.ready.length} ready
-								{host.offlineMirrorReadiness.corrupted.length > 0 ? ` · ${host.offlineMirrorReadiness.corrupted.length} corrupted` : ''}
-								{' · '}lock <code>{host.offlineMirrorReadiness.lockState}</code>
+								{host.offlineMirrorReadiness.isReady ? 'Every provider is stored on this computer.' : `${host.offlineMirrorReadiness.ready.length} stored on this computer, ${host.offlineMirrorReadiness.missing.length} missing.`}
+								{host.offlineMirrorReadiness.corrupted.length > 0 ? ` ${host.offlineMirrorReadiness.corrupted.length} damaged.` : ''}
 							</p>
 							{host.availableEngine && host.onRunEngineInitOffline && host.offlineMirrorReadiness.isReady && (
-								<div className="issues-host-actions">
-									<button type="button" className="quiet-button" disabled={host.validating || host.planning || host.initializingOffline || !host.hasWorkspace} title="Run init -backend=false -lockfile=readonly strictly from the local provider mirror" onClick={host.onRunEngineInitOffline}>
+								<div className="deploy-secondary-actions">
+									<button type="button" className="quiet-button" disabled={host.validating || host.planning || host.initializingOffline || !host.hasWorkspace} title="Sets up the architecture with only the providers stored on this computer" onClick={host.onRunEngineInitOffline}>
 										<HardDriveDownload size={14} />
-										<span>{host.initializingOffline ? 'Initializing offline…' : 'Offline init'}</span>
+										<span>{host.initializingOffline ? 'Setting up…' : 'Set up offline'}</span>
 									</button>
 								</div>
 							)}
 							{host.engineInitReport && (
-								<p className="field-help">
-									{(host.engineInitReport.engine === 'openTofu' ? 'OpenTofu ' : 'Terraform ') + host.engineInitReport.engineVersion} offline init: <strong>{host.engineInitReport.status}</strong> ({host.engineInitReport.durationMs} ms) — {host.engineInitReport.summary}
-								</p>
+								<p className="field-help">{engineLabel(host.engineInitReport.engine)} {host.engineInitReport.engineVersion}, took {secondsText(host.engineInitReport.durationMs)}. {host.engineInitReport.summary}</p>
 							)}
 						</div>
 					)}
 					{(host.onUpgradeProvider || host.onExportPortableBundle) && (
-						<div className="issues-host-actions">
+						<div className="deploy-secondary-actions">
 							{host.onUpgradeProvider && (host.dependencyReport?.providers.length ?? 0) > 0 && (
-								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Preview and safely upgrade a Terraform provider constraint" onClick={host.onUpgradeProvider}>
+								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Shows what a newer provider version changes before you switch to it" onClick={host.onUpgradeProvider}>
 									<ArrowUpCircle size={14} />
 									<span>Upgrade provider…</span>
 								</button>
 							)}
 							{host.onExportPortableBundle && (
-								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Export a secret-free portable Terraform/OpenTofu ZIP archive, CloudForge Project ZIP, or folder" onClick={host.onExportPortableBundle}>
+								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Saves the Terraform files or the whole project as a ZIP or folder, without secrets" onClick={host.onExportPortableBundle}>
 									<Package size={14} />
-									<span>Portable export…</span>
+									<span>Export…</span>
 								</button>
 							)}
 						</div>

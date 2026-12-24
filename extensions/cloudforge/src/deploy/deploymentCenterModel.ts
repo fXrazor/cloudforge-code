@@ -46,11 +46,11 @@ export interface ReadinessInput {
 	readonly linkedAccountsDisabled?: boolean;
 }
 
-export function targetStatusBadge(status: TargetVerificationStatus | undefined): 'Verified' | 'Local-only' | 'Unresolved' {
+export function targetStatusBadge(status: TargetVerificationStatus | undefined): 'Verified' | 'No cloud account needed' | 'Not verified' {
 	switch (status) {
 		case 'verified': return 'Verified';
-		case 'localOnly': return 'Local-only';
-		default: return 'Unresolved';
+		case 'localOnly': return 'No cloud account needed';
+		default: return 'Not verified';
 	}
 }
 
@@ -64,7 +64,7 @@ export interface TargetConfigGroup {
 	readonly classification?: string;
 	readonly directoryOnly?: boolean;
 	readonly status: TargetVerificationStatus;
-	readonly statusBadge: 'Verified' | 'Local-only' | 'Unresolved';
+	readonly statusBadge: 'Verified' | 'No cloud account needed' | 'Not verified';
 	readonly accountLabel?: string;
 	readonly directoryOrRole?: string;
 	readonly locations: readonly string[];
@@ -388,17 +388,17 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 			checks.push({
 				id: 'accounts',
 				tone: 'block',
-				label: 'Unresolved · Linked cloud accounts disabled',
-				detail: 'Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.',
+				label: 'Linked cloud accounts are turned off',
+				detail: 'Turn on the setting cloudforge.plan.useLinkedCloudAccounts so CloudForge can check which account it deploys to. Architectures without a cloud provider still work.',
 			});
 		} else if (summary.status === 'unresolved' || hasInputErrors) {
 			const firstReason = summary.blockers[0]?.message
 				?? (input.inputConflicts?.length ? `Conflicting inputs: ${input.inputConflicts[0]}` : undefined)
 				?? (input.inputMissing?.length ? `Missing required inputs: ${input.inputMissing.join(', ')}` : undefined)
-				?? 'Resolve target blockers before planning.';
-			checks.push({ id: 'accounts', tone: 'block', label: 'Unresolved deployment targets', detail: firstReason });
+				?? 'Fix the problems below before you plan.';
+			checks.push({ id: 'accounts', tone: 'block', label: 'Cloud account not verified', detail: firstReason });
 		} else if (summary.status === 'localOnly') {
-			checks.push({ id: 'accounts', tone: 'ok', label: 'Local-only (no cloud providers)' });
+			checks.push({ id: 'accounts', tone: 'ok', label: 'No cloud account needed' });
 		} else {
 			const label = input.linkedAccounts.length
 				? `Verified · ${input.linkedAccounts.join(' · ')}`
@@ -408,7 +408,7 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 	} else if (input.linkedAccounts.length) {
 		checks.push({ id: 'accounts', tone: input.unlinkedClouds.length ? 'warn' : 'ok', label: input.linkedAccounts.join(' · '), ...(input.unlinkedClouds.length ? { detail: `No linked account for ${input.unlinkedClouds.join(', ')}: link it in Cloud Accounts to verify the target.` } : {}) });
 	} else {
-		checks.push({ id: 'accounts', tone: 'warn', label: 'No linked cloud account', detail: input.unlinkedClouds.length ? `Unverified target for ${input.unlinkedClouds.join(', ')}. Link an account in Cloud Accounts to verify it.` : 'Target verification pending.' });
+		checks.push({ id: 'accounts', tone: 'warn', label: 'No linked cloud account', detail: input.unlinkedClouds.length ? `Link an account for ${input.unlinkedClouds.join(', ')} in Cloud Accounts, so CloudForge can check where it deploys.` : 'Checked when you plan.' });
 	}
 	const stateSummary = input.stateSummary;
 	if (stateSummary) {
@@ -416,38 +416,38 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 			checks.push({
 				id: 'state',
 				tone: 'warn',
-				label: 'Local state · Whose resources are deployed?',
+				label: 'Whose resources are deployed?',
 				detail: 'This architecture was deployed before each environment had its own state. CloudForge asks once, when you plan, whether those resources are this environment.',
 			});
 		} else if (isStateSummaryBlocked(stateSummary)) {
 			const statusLabel = stateSummary.ownershipStatus === 'reconciliationRequired'
-				? 'Reconciliation required'
+				? 'The last run did not finish cleanly'
 				: stateSummary.ownershipStatus === 'conflict'
-					? 'Ownership conflict'
+					? 'The state belongs to another architecture'
 					: stateSummary.ownershipStatus === 'unattributed'
-						? 'Unattributed existing state'
-						: 'Blocked';
-			const reason = stateSummary.blockers[0]?.message ?? 'Resolve local state blockers before planning.';
+						? 'CloudForge did not create this state'
+						: 'The state cannot be used yet';
+			const reason = stateSummary.blockers[0]?.message ?? 'Fix this before you plan.';
 			const context = stateSummary.stateLabel !== 'unavailable' ? ` (${stateSummary.stateLabel})` : '';
 			checks.push({
 				id: 'state',
 				tone: 'block',
-				label: `Local state · ${statusLabel}`,
+				label: statusLabel,
 				detail: `${reason}${context}`,
 			});
 		} else if (stateSummary.ownershipStatus === 'owned') {
 			checks.push({
 				id: 'state',
 				tone: 'warn',
-				label: `Local state · Reuses existing state (${stateSummary.stateLabel})`,
-				detail: `Workspace ${stateSummary.workspace}. The plan updates what is already deployed there. Every environment has its own state, so the others are not touched.`,
+				label: 'Updates what is already deployed',
+				detail: `Environment ${stateSummary.workspace}. Other environments have their own state and are not touched.`,
 			});
 		} else {
 			checks.push({
 				id: 'state',
 				tone: 'ok',
-				label: `Local state · New (${stateSummary.stateLabel})`,
-				detail: `Workspace ${stateSummary.workspace}. Nothing is deployed there yet. Other environments are not touched.`,
+				label: 'Nothing is deployed yet',
+				detail: `Environment ${stateSummary.workspace} starts with a new state. Other environments are not touched.`,
 			});
 		}
 	}
