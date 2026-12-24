@@ -390,19 +390,19 @@ export class GuidedFlow {
 				if (!setup || !this.orca) { return this.generate(signal, action === 'team'); }
 				const run = new OrcaRun(this.orca.cli);
 				this.bound = scopeKey(this.host.getGraph());
-				this.stage = 'Starting local Orca coordinator…';
+				this.stage = 'Starting CloudForge Agents…';
 				this.render();
 				try {
 					await this.checkTarget(signal);
 					await run.start(setup.context, signal);
 					signal.throwIfAborted();
 					if (this.team !== setup || this.bound !== scopeKey(this.host.getGraph())) { throw new Error('The target changed. Review the brief again.'); }
-					this.runLabel = 'Orca · ' + run.id + ' · ' + roles.map(r => r + ' ' + setup.providers[r].label).join(' · ');
+					this.runLabel = 'CloudForge Agents · ' + run.id + ' · ' + roles.map(r => r + ' ' + setup.providers[r].label).join(' · ');
 					await this.generate(signal, true, run);
 				} finally {
 					try { await run.close(); }
 					catch (error) {
-						this.cleanupWarning = error instanceof Error ? error.message : 'Check the Orca terminal.';
+						this.cleanupWarning = error instanceof Error ? error.message : 'Check the terminal in CloudForge Agents.';
 						this.render();
 					}
 				}
@@ -436,7 +436,7 @@ export class GuidedFlow {
 			await run.ready(role, active);
 			if (!this.team || !this.orca) { throw new Error('Review the team again.'); }
 			const provider = this.team.providers[role];
-			stage('Orca · ' + role + ' · ' + provider.label);
+			stage('CloudForge Agents · ' + role + ' · ' + provider.label);
 			const answer = await this.orca.request(provider, prompt, active);
 			active.throwIfAborted();
 			if (scopeKey(this.host.getGraph()) !== this.bound) { throw new Error('The architecture changed. Check your brief.'); }
@@ -703,16 +703,16 @@ export class GuidedFlow {
 	private coordination(): string {
 		if (!this.orca?.current()) { return ''; }
 		const setup = this.team;
-		if (!setup) { return button('orca', 'Coordinate with Orca'); }
-		return '<h3>Local Orca · connected</h3><p>' + h(setup.context.path) + '</p>' +
-			'<p>Each role gets your brief. Planner and builder see the saved graph excerpt. Builder also sees the plan and required arguments. Reviewer sees generated Terraform. Orca receives task names and status only.</p>' +
+		if (!setup) { return button('orca', 'Coordinate with CloudForge Agents'); }
+		return '<h3>CloudForge Agents · connected</h3><p>' + h(setup.context.path) + '</p>' +
+			'<p>Each role gets your brief. Planner and builder see the saved graph excerpt. Builder also sees the plan and required arguments. Reviewer sees generated Terraform. CloudForge Agents receives task names and status only.</p>' +
 			roles.map(role => {
 				const other = this.orca?.models.find(m => m.command !== setup.providers[role].command);
 				return '<div><strong>' + role + '</strong> · ' + h(setup.providers[role].label) + ' ' +
 					(other ? button('role', 'Use ' + other.label + ' for ' + role.toLowerCase(), false, role) : '') + '</div>';
 			}).join('') +
 			'<p>Switching tests the provider with “Reply with OK.” A gateway may route to another model. Up to four design calls including one retry.</p>' +
-			button('team', 'Share and run with Orca', true) + button('orca', 'Change workspace') + button('native', 'Disconnect Orca');
+			button('team', 'Share and run with CloudForge Agents', true) + button('orca', 'Change workspace') + button('native', 'Disconnect CloudForge Agents');
 	}
 
 	html(): string {

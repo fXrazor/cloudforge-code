@@ -1,6 +1,12 @@
 # Agent Studio and Quiz Studio
 
-Dale's direction of 23 December 2026: replace what needs replacing, keep what is needed. One AI Studio panel, no extra windows. It is the ground on which CloudForge later becomes a place for DevOps work.
+Dale's direction of 23 December 2026: replace what needs replacing, keep what is needed. On 24 December Dale split the AI into three places that share one conversation store, one set of models and one library:
+
+- **AI Studio in the workbench**: chat, learning and quizzes.
+- **Studio AI on the canvas**: the same chat beside the design it builds.
+- **CloudForge Agents**: a window of its own, opened from the title bar, for several agents at once.
+
+The name Orca is not shown to users; licence notices keep it. It is the ground on which CloudForge later becomes a place for DevOps work.
 
 ## What stays, what is extended, what is replaced
 
@@ -30,7 +36,10 @@ Written before the first change to the panel. A change that touches a row marked
 | Checking an answer key against official pages | `src/learning/studyCheck.ts` |
 | A question as an architecture on the canvas | `src/learning/studyLab.ts` |
 | Reading documents, banks, sessions, marking, certifications | service `src/study/` (cloudforge-backend) |
-| Agents tab: server, architectures, live switch | `src/aiStudio/agents*.ts` |
+| CloudForge Agents window: server, architectures, live switch | `src/aiStudio/agents*.ts`, opened by `openAgents` in `aiStudio.ts` |
+| Building in one call | service `src/live/build.rs` (`cloudforge_build`) |
+| The library in memory, with references | service `src/knowledge/recall.rs` (`cloudforge_recall`, `recallLibrary`), `src/aiStudio/library.ts` |
+| The design drawn while the model writes it | `src/ai/toolInput.ts`, `src/aiStudio/buildDraft.ts`, `studio/src/BuildDraftView.tsx` |
 | Live edits of several agents | service `src/live/` |
 | Agent marks on the canvas | `src/canvas/protocol.ts` (`CanvasAgents`), `studio/src/AgentMarks.tsx` |
 | CloudForge Superpower | cloudforge-agent `packages/cloudforge-context/src/superpower.ts`, `packages/cloudforge-plugin/skills/` |
@@ -40,7 +49,7 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 
 ## Decisions
 
-1. **Orca's own server and interface, no rewrite.** Orca (MIT) already has terminals, worktrees, task graphs and knows how to start Claude Code, Codex and other command line agents. A copy in Rust would repeat that work and then have to follow every change. CloudForge ships its server (`orcad`, Node) in `cloudforge-agents` and shows its web interface in the Agents tab.
+1. **Orca's own server and interface, no rewrite.** Orca (MIT) already has terminals, worktrees, task graphs and knows how to start Claude Code, Codex and other command line agents. A copy in Rust would repeat that work and then have to follow every change. CloudForge ships its server (`orcad`, Node) in `cloudforge-agents` and shows its web interface in the CloudForge Agents window. The server runs beside the application, so agents keep working when that window is closed.
 2. **OpenCode is CloudForge Agent.** It runs in the Agents tab under the file name Orca knows (`opencode2`), with CloudForge's plugin, rules and connected models.
 3. **Agents edit through typed operations, not files.** `cloudforge_live_edit` names one block and what changes in it. The service applies it to the file as it is at that moment, checks the whole design and writes only when the file is unchanged since it was read. Claims keep two agents off one block. Each batch is a restore point.
 4. **Live editing is a switch per architecture and per run**, asked for in a native dialog. Off means proposals, as before.
@@ -55,14 +64,18 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 12. **A model on this computer gets fewer tools.** The bridge leaves out what the chat does not need (`localTools`), which cuts the first request from about 43,000 to 24,000 characters. An agent that edits files itself keeps everything. Ollama is called through its own `/api/chat`, because only there can CloudForge ask for a context large enough for the request; its OpenAI address refuses anything over 4,096 tokens.
 13. **Whatever an agent waits for is in the chat.** Permission requests, questions (`question` tool) and changes sent for review are cards. A helper agent's requests appear in the chat that started it. When the turn ends, open cards close.
 
-14. **The model writes questions, CloudForge decides which to keep.** The model gets official pages, or passages of the person's document, and must give the sentence that settles each answer. The sentence has to be on the page, and the model has to reach the same answer again without seeing its key. Questions without a page are kept only when marked as the model's own view.
-15. **The quizzes inside template packages are left in the files** ("leave the templates"), but the app no longer shows them.
+14. **A design is one model call.** Time goes into model turns, not into CloudForge's tools. What the model needs (the brief, fitting library entries) goes with the first message, and `cloudforge_build` takes all blocks at once, merges them, adds the provider setup and checks the result. `cloudforge_submit_proposal` stays for rewriting complete files.
+15. **The library is referenced, not copied out.** Every template, saved architecture and block has a reference: `design:<id>` or `block:<id>/<address>`. The model names it in `use`, and the service puts in the block with what it needs. The model writes only what differs. The index is built in the service when it starts. There is no second process for it, because the service already runs beside the application.
+16. **A draft is a drawing.** The blocks a model is writing are drawn over the canvas and are not part of it. Nothing reaches a file before a person presses Apply.
+17. **Provider schemas stay in memory** (8 documents, checked by size and time). This saves 20 to 130 ms a call. It is not what made building slow.
+18. **The model writes questions, CloudForge decides which to keep.** The model gets official pages, or passages of the person's document, and must give the sentence that settles each answer. The sentence has to be on the page, and the model has to reach the same answer again without seeing its key. Questions without a page are kept only when marked as the model's own view.
+19. **The quizzes inside template packages are left in the files** ("leave the templates"), but the app no longer shows them.
 
 ## From a message to a changed file
 
 1. `aiStudio.ts` picks the agent (Architect unless the person chose another), checks the model and starts the engine with a grant for the open architecture.
 2. The engine asks the model through the bridge (`modelBridge.ts`), which uses the models connected in AI Providers (`src/ai/providerRuntime.ts`).
-3. The Architect reads the architecture with `cloudforge_brief` and `cloudforge_node`, and sends a change with `cloudforge_submit_proposal`. When the service refuses it, the answer says what is wrong: the file and line, the setting, or the revision to use.
+3. The first message carries the brief and the library entries that fit. The Architect sends a design with `cloudforge_build`, and the canvas draws each block when its text is complete. Smaller tools stay for looking something up. When the service refuses it, the answer says what is wrong: the file and line, the setting, or the revision to use.
 4. The chat shows the change with Apply, Compare and Discard. Apply uses the same checks and restore point as Learning Studio, and the agent hears with the next message what became of it.
 
 ## Trust boundaries
@@ -73,7 +86,7 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 | Imported text or a web page gives the model instructions | It is put in a tag it cannot close (`asData`), said to be data, and the tutor has no tool that writes without a person's yes | A model can still be talked into a wrong explanation. The official page is shown beside it |
 | The exam is answered by the tutor | The tutor gets no question while an exam runs, and the service returns no key | Pasting the question into another chat works, as anywhere |
 | An agent changes more than it should | Live editing is off by default; when on: one architecture per grant, no provider settings, backends, provisioners, external programs, web requests, remote modules, other projects' state or files from outside the project | An agent that a person lets run commands in its terminal has that person's rights |
-| Agents start with full access | Orca's default is changed to "ask" at the first start. Afterwards it is the user's own setting | The user can turn it back to full access in Agent Studio |
+| Agents start with full access | Orca's default is changed to "ask" at the first start. Afterwards it is the user's own setting | The user can turn it back to full access in CloudForge Agents |
 | Cloud sign-ins reach an agent | Variables such as `AWS_*`, `ARM_*`, `GOOGLE_*`, `TF_VAR_*` are left out of the server's environment | Sign-ins on disk (`az login`, `~/.aws`) stay readable for a command the user approves |
 | Another program connects to the server | Loopback only, addresses that sign in once, a key file readable by the same user only | Programs of the same user |
 | Model keys in transcripts | The key is read from a private file, not from the environment | None known |
@@ -84,7 +97,7 @@ Which model gets the question or the architecture is shown in the panel's model 
 
 ## Build and package
 
-The Agents tab needs a folder with Orca's server and interface. In fXrazor/orca, on Windows x64 with Node 24:
+CloudForge Agents needs a folder with Orca's server and interface. In fXrazor/orca, on Windows x64 with Node 24:
 
 ```sh
 pnpm install
@@ -128,6 +141,16 @@ Linux, 4 cores, the service as a release build under Wine. Windows will differ; 
 | Agents tab, from the button to the interface | 3.9 s, of which 3.3 s is the server |
 | Agent Studio's server, no agent running | 424 MB of memory, 500 MB with its helpers |
 | Stopping it | 0.1 s |
+
+## Building speed, 24 December 2026
+
+"Build a Linux VM in Azure with its own network" with the real engine and the real service (debug build under Wine). The model is a stand-in with a fixed speed: 1.5 s to its first word, then 80 tokens a second. A real model differs; the number of calls and the amount of text do not depend on that.
+
+| | Model calls before Apply | First block on the canvas | Can be applied |
+| --- | --- | --- | --- |
+| Before | 4 | with the finished change | 22.0 s |
+| The model writes everything | 1 | 2.5 s | 13.6 s |
+| The model uses the library | 1 | 2.7 s | 2.8 s |
 
 ## Checks
 

@@ -81,7 +81,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
-	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'renewMcpGrant', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'study', 'importStudyDocument',
+	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'renewMcpGrant', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'recallLibrary', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
@@ -2455,6 +2455,9 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'importStudyDocument': {
 			// `path` is broker-owned: it comes from the Electron-main native picker only.
 			return hasOnlyKeys(value, []) ? {} : undefined;
+		}
+		case 'recallLibrary': {
+			return hasOnlyKeys(value, ['query']) && typeof value.query === 'string' && value.query.length <= 6000 ? { query: value.query } : undefined;
 		}
 		case 'searchKnowledge': {
 			return hasOnlyKeys(value, ['query', 'mode', 'cacheMegabytes', 'tokens']) && typeof value.query === 'string' && value.query.trim().length > 0 && value.query.length <= 6000

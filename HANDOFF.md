@@ -2,7 +2,7 @@
 
 ## Template Library for work, deployment guides, questions written by AI, 24 December 2026
 
-Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Merge the backend first. Background: docs/cloudforge/template-library-2.md and agent-and-quiz-studio.md, decisions 14 and 15.
+Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Merge the backend first. Background: docs/cloudforge/template-library-2.md and agent-and-quiz-studio.md, decisions 18 and 19.
 
 - Dale: no built-in question bank, the AI writes the questions, a PDF can become a bank, and the library is for quick starts and work with facts from the cloud documentation.
 - `src/learning/questionWriter.ts` writes and checks questions; `src/aiStudio/studyFlow.ts` drives it. `quiz.ts` keeps only scoring helpers.
@@ -11,6 +11,19 @@ Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-bac
 - Library: work templates first, study labs on their own shelf, a "Deployment guide" tab.
 - Studio starts new Azure machines with `Standard_B2s_v2`: new subscriptions cannot create `Standard_B2s` since July 2026.
 - Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
+
+## Three AI surfaces and fast building, 24 December 2026
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
+
+- Building took four model calls before a change could be applied. It takes one now: `cloudforge_build` in the service. Measured with a stand-in model: 22.0 s before, 13.6 s when the model writes everything, 2.8 s when it uses the library.
+- The library (templates, saved architectures, their blocks) is kept in memory by the service, and every entry has a reference the model can use in a build. AI Studio sends the fitting ones with the first message.
+- The engine did not publish a tool's text while it was written, so the canvas could only draw at the end. Fixed in cloudforge-agent, `publish-stream-event.ts`.
+- Studio AI is the same chat as AI Studio, beside the design on wide screens. A design is drawn while it is written, then Apply or Discard.
+- The Agents tab is gone from AI Studio. CloudForge Agents is a window of its own (title bar button, command `cloudforge.aiStudio.agents`). Do not show the name Orca to users.
+- Design with AI (the guided design) is kept, but no longer starts by itself.
+
+Not checked: Windows, the packaged application, moving the Agents panel into its own window in the real workbench, a real model. `batch_cancellation_preserves_succeeded_and_dependency_failure_blocks_downstream` fails under Wine, also without these changes.
 
 ## AI Studio and agents work again, 24 December 2026
 
