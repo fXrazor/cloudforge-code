@@ -1001,11 +1001,14 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .studio .react-flow__resize-control.handle:hover, .studio .react-flow__resize-control.handle:active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, #ffffff); }
 .studio .react-flow__resize-control.line { border-color: var(--accent); }
 /* Sides of a drawing are easier to grab too. Containers keep the thin line: their border moves them. */
-.react-flow__node:has(> .board-item:not(.frame)) .react-flow__resize-control.line::after { content: ''; position: absolute; inset: -5px; }
+.above-elements.wide-lines .react-flow__resize-control.line::after { content: ''; position: absolute; inset: -5px; }
 /* Several selected: only the shared frame has corners, as in Miro. */
 .react-flow__viewport:has(.selection-resize) .react-flow__resize-control.handle { display: none; }
 /* The resize lines are the selection outline while they show; a second outline 3px out made the corners look detached. */
-.react-flow__resize-control ~ .board-item.is-selected { outline: none; }
+.has-resizer ~ .board-item.is-selected { outline: none; }
+/* The selected element's own handles, above whatever is stacked over it. */
+.above-elements { position: absolute; left: 0; top: 0; z-index: 1002; pointer-events: none; }
+.above-elements .react-flow__resize-control, .above-elements .rotate-handle { pointer-events: all; }
 .schema-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .schema-field-heading > label { display: inline-flex; align-items: center; gap: 3px; }
 .field-value-mode { display: inline-flex; flex-shrink: 0; padding: 2px; gap: 2px; background: var(--panel-2); border-radius: 4px; }

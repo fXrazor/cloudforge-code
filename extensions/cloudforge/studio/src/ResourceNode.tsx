@@ -22,7 +22,7 @@ import { LockKeyhole, Minus, MessageSquare, TriangleAlert, Variable } from 'luci
 import { Handle, Position, useViewport, type Node, type NodeProps } from '@xyflow/react';
 import type { DesignMode, Resource, BoardItem, Action } from './model.ts';
 import type { Diagnostic } from './diagnostics.ts';
-import { ElementResizer } from './ElementResizer.tsx';
+import { AboveElements, ElementResizer } from './ElementResizer.tsx';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import type { Dispatch } from 'react';
 import { resourceDefinition } from './fixture.ts';
@@ -143,7 +143,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const mindStyle: CSSProperties | undefined = item.mind && { ...(live ? { width: live.width, height: live.height, left: data.mind?.side === 'left' ? item.width - live.width : data.mind?.side === 'down' ? (item.width - live.width) / 2 : 0, top: data.mind?.side === 'down' ? 0 : (item.height - live.height) / 2 } : {}),
 		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder, borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
 	return (<>
-		<ElementResizer keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kanban ? item.kanban.columns.length * 160 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kanban ? 220 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
+		<ElementResizer wideLines={item.kind !== 'frame'} keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kanban ? item.kanban.columns.length * 160 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kanban ? 220 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
 		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (item.kind === 'frame' && item.containerStyle === 'icon' ? ' is-plain' : '') + (item.card ? ' is-card' : '') + (item.slide ? ' is-slide' : '') + (item.mind ? ' is-mind mind-' + (item.mind.shape ?? 'none') : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}), ...mindStyle }}>
@@ -163,7 +163,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
    {data.mode === 'visual' && !!data.mind?.below && !data.mind.centre && !item.canvasLocked && <button type="button" className={'mind-fold nodrag nopan is-' + data.mind.side} data-folded={item.mind?.collapsed || undefined} aria-expanded={!item.mind?.collapsed}
 		aria-label={(item.mind?.collapsed ? 'Unfold ' : 'Fold ') + data.mind.below + ' below ' + (item.text || 'node')} title={item.mind?.collapsed ? 'Show ' + data.mind.below + ' hidden' : 'Fold this branch'} style={{ '--mind-colour': item.strokeColor ?? 'var(--text)' } as CSSProperties}
 		onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); dispatch({ type: 'canvas', command: { kind: 'mind', edit: { op: 'collapse', id: item.id, on: !item.mind?.collapsed } } }); }}>{item.mind?.collapsed ? data.mind.below : <Minus size={10} strokeWidth={3} aria-hidden="true"/>}</button>}
-   {data.mode === 'visual' && selected && !item.mind && !item.kanban && !item.canvasLocked && item.kind !== 'frame' && <RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/>}
+   {data.mode === 'visual' && selected && !item.mind && !item.kanban && !item.canvasLocked && item.kind !== 'frame' && <AboveElements><RotateHandle angle={rotation} onTurn={setTurning} onCommit={angle => { setTurning(undefined); dispatch({ type: 'canvas', command: { kind: 'rotate', ids: [item.id], angle } }); }}/></AboveElements>}
 		</div>
 	</>);
 });
