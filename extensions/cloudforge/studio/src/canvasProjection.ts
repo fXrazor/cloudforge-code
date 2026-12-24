@@ -24,6 +24,7 @@ import { fieldDefinition, fieldExpression } from './fieldBindings.ts';
 import { isSensitiveProperty } from './variables.ts';
 import type { CostBadgeView } from './costBadges.ts';
 import type { CommentPinView } from './canvasComments.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export interface CanvasProjectionInputs {
 	readonly dependencies?: ReturnType<typeof inheritedDependencies>;
@@ -82,7 +83,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 	const findingsFor = new Map<string, Diagnostic[]>();
 	for (const finding of diagnostics) { const list = findingsFor.get(finding.resourceId); if (list) { list.push(finding); } else { findingsFor.set(finding.resourceId, [finding]); } }
 	const dependencyNames = new Map<string, string[]>();
-	for (const edge of dependencies) { const name = resourceById(architecture, edge.source)?.name ?? edge.source; const list = dependencyNames.get(edge.target); if (list) { list.push(name); } else { dependencyNames.set(edge.target, [name]); } }
+	for (const edge of dependencies) { const from = resourceById(architecture, edge.source); const name = from ? resourceTitle(from, architecture) : edge.source; const list = dependencyNames.get(edge.target); if (list) { list.push(name); } else { dependencyNames.set(edge.target, [name]); } }
 	const inputsOf = new Map<string, Set<string>>(); const dependentsOf = new Map<string, Set<string>>();
 	for (const link of relationships) {
 		(inputsOf.get(link.target) ?? inputsOf.set(link.target, new Set()).get(link.target)!).add(link.source);
@@ -128,7 +129,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			id: resource.id, type: 'resource' as const, parentId: parent?.id,
 			style: container ? drawnDimensions(architecture, resource, mode) : mode === 'visual' ? { width: resourceIconSize(resource), height: resourceIconSize(resource), ...onFill(visualParentId(resource) ? undefined : textOn(frameOf.get(resource.id))) } : undefined,
 			position: { x: position.x - parentPosition.x, y: position.y - parentPosition.y },
-			data, ariaLabel: resource.name + ', ' + resourceDefinition(resource).label,
+			data, ariaLabel: resourceTitle(resource, architecture) + ', ' + resourceDefinition(resource).label,
 			selected: selected.has(resource.id),
 			draggable: mode === 'visual' && !(resource.canvasLocked || container && visualDescendants(architecture, resource.id).some(child => child.canvasLocked)),
 			connectable: mode === 'visual', deletable: mode === 'visual',

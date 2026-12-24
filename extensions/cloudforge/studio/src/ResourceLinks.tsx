@@ -9,6 +9,7 @@ import { resourceDefinition } from './fixture.ts';
 import { catalogRevision, ensureTypes, loadProviderIndex, subscribeCatalog, type ProviderId } from './cloudlab-core/catalog/index.ts';
 import { associationCandidates, associationConflictReason, associationExists, associationOptions, associationTargets, incomingLinks, type AssociationOption } from './resourceLinks.ts';
 import { fieldLabel } from './fieldLabel.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const providerIds: Record<Resource['provider'], ProviderId> = { azure: 'azurerm', aws: 'aws', gcp: 'google' };
 
@@ -26,7 +27,7 @@ export function ResourceLinks({ resource, architecture, onReveal, onCreateAssoci
 	useEffect(() => { if (provider && open) { void loadProviderIndex(provider).then(() => ensureTypes(associationCandidates(type, provider))); } }, [type, provider, open]);
 	const options = useMemo(() => associationOptions(type, candidates), [type, candidates, revision]);
 	const incoming = incomingLinks(architecture, resource);
-	const name = (item: Resource) => item.name + ' · ' + resourceDefinition(item).type;
+	const name = (item: Resource) => resourceTitle(item, architecture) + ' · ' + resourceDefinition(item).type;
 	return (
 		<details className="form-section resource-links" open={open || undefined} onToggle={event => setOpen(event.currentTarget.open)}>
 			<summary>Links<span className="schema-type">{incoming.length ? incoming.length + ' linked' : 'References and associations'}</span></summary>

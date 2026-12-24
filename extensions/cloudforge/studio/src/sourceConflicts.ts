@@ -10,6 +10,7 @@ import type { Architecture, Resource } from './model.ts';
 import type { VariableBinding } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
 import { buildIdentityIdRemap, remapArchitectureIds, same, sameResourceType } from './historyRebase.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type ConflictFieldScope = 'property' | 'setting' | 'binding';
 
@@ -123,7 +124,7 @@ export function detectRebaseConflicts(
 		if (!before || !after || !sameResourceType(mine, after) || !sameResourceType(before, after)) {
 			continue;
 		}
-		const resourceLabel = mine.label || mine.name;
+		const resourceLabel = resourceTitle(mine, present);
 		const resourceType = resourceDefinition(mine).type;
 
 		for (const prop of EDITABLE_RESOURCE_PROPERTIES) {
@@ -243,7 +244,7 @@ export function reconcilePendingConflicts(
 			...prior,
 			id,
 			resourceId: nextResourceId,
-			resourceLabel: mine.label || mine.name,
+			resourceLabel: resourceTitle(mine, present),
 			studioValue: structuredClone(studioValue),
 			sourceValue: structuredClone(sourceValue),
 			...(sourceRevision ? { sourceRevision } : {}),

@@ -136,7 +136,7 @@ test('renaming, copying and deleting a box keep references right', () => {
 	assert.equal(line(history.present, 'cache', 'resource_group_name'), 'azurerm_resource_group.platform.name');
 	const fragment = selectionFragment(history.present, ['rg']);
 	history = historyReducer(history, { type: 'canvas', command: { kind: 'duplicate', fragment, idMap: { rg: 'rg-2', cache: 'cache-2' }, offset: 40 } });
-	assert.equal(line(history.present, 'cache-2', 'resource_group_name'), 'azurerm_resource_group.platform_copy.name');
+	assert.equal(line(history.present, 'cache-2', 'resource_group_name'), 'azurerm_resource_group.rg_copy.name');
 	history = historyReducer(history, { type: 'canvas', command: { kind: 'duplicate', fragment: selectionFragment(history.present, ['cache']), idMap: { cache: 'cache-3' }, offset: 40 } });
 	assert.equal(line(history.present, 'cache-3', 'resource_group_name'), 'azurerm_resource_group.platform.name', 'a copy made inside the box stays in it');
 	history = historyReducer(history, { type: 'delete', id: 'rg' });

@@ -78,6 +78,7 @@ import { commentPinViews, drawingPins } from './canvasComments.ts';
 import type { HostCanvasAgentMark, HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2, BookOpen, TriangleAlert } from 'lucide-react';
+import { resourceTitle } from './resourceNaming.ts';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -344,9 +345,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 		if (!needle) { return [] as { kind: 'element' | 'connection'; id: string; label: string }[]; }
 		return [
 			...architecture.resources.filter(resource => {
-				const hay = [resource.label, resource.name, resource.terraformName, resource.catalogue?.type, resource.catalogue?.label, resource.kind].filter(Boolean).join(' ').toLowerCase();
+				const hay = [resourceTitle(resource, architecture), resource.label, resource.name, resource.terraformName, resource.catalogue?.type, resource.catalogue?.label, resource.kind].filter(Boolean).join(' ').toLowerCase();
 				return hay.includes(needle);
-			}).map(resource => ({ kind: 'element' as const, id: resource.id, label: resource.label || resource.name })),
+			}).map(resource => ({ kind: 'element' as const, id: resource.id, label: resourceTitle(resource, architecture) })),
 			...architecture.items.filter(item => item.text.toLowerCase().includes(needle)).map(item => ({ kind: 'element' as const, id: item.id, label: item.text })),
 			...architecture.connections.filter(link => (link.label ?? '').toLowerCase().includes(needle)).map(link => ({ kind: 'connection' as const, id: link.id, label: link.label ?? '' })),
 		];
@@ -792,7 +793,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		// Referenced from outside its container: moving it about must not drop the reference.
 		if(!into&&resource.parentId&&resource.visualParentId===null){return undefined;}
 		const placement=visualResourcePlacement(architecture,resource,into);const leaves=!into&&from?from.id:undefined;
-		const reason=!placement.ok?placement.reason:from&&into===from.id?'Stays in '+(from.label||from.name):leaves?'Leaves '+(from!.label||from!.name):placement.reason;
+		const reason=!placement.ok?placement.reason:from&&into===from.id?'Stays in '+(resourceTitle(from, architecture)):leaves?'Leaves '+(resourceTitle(from!, architecture)):placement.reason;
 		return {...placement,reason,target:into,leaves,visualParentId:into??null};
 	}
 	function commitDrag(moved: CanvasNode[], event?:{clientX:number;clientY:number;altKey?:boolean;ctrlKey?:boolean;metaKey?:boolean}) {

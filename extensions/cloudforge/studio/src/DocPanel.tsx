@@ -11,6 +11,7 @@ import { usePageDraft } from './pageDraft.ts';
 import { PageBacklinks } from './PageBacklinks.tsx';
 import { projectPage, type PageElement, type ProjectPage } from './pageLinks.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 // The editor is only fetched once somebody opens a page.
 export const PageEditor = lazy(() => import('./pageEditor/PageEditor.tsx'));
@@ -23,7 +24,7 @@ export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLo
 	/** The pages and boards that mention this element. */
 	backlinks: readonly PageElement[]; onSend: () => void; /** Writes this page as a file of the project. */ onKeep?: (page: ProjectPage) => void }) {
 	const { draft, setDraft, saved, kind, card, flush, write } = usePageDraft(element, dispatch); const resource = 'provider' in element ? element : undefined;
-	const [source, setSource] = useState(false); const [wide, setWide] = useState(false); const title = resource ? resource.label || resource.name : (element as BoardItem).text;
+	const [source, setSource] = useState(false); const [wide, setWide] = useState(false); const title = resource ? elements.find(item => item.id === resource.id)?.title ?? resourceTitle(resource) : (element as BoardItem).text;
 	return <aside className={'doc-panel nodrag nopan nowheel' + (wide ? ' is-wide' : '')} aria-label="Documentation" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onClose(); } }} onPaste={event => event.stopPropagation()}>
 		<header>
 			<div>{resource ? <strong title={title}>{title || 'Unnamed resource'}</strong> : <input key={title} aria-label="Title" className="doc-title" defaultValue={title} placeholder="Untitled" maxLength={200} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.closest('.doc-panel')?.querySelector<HTMLElement>('.page-text, .doc-editor')?.focus(); } }} onBlur={event => { const next = event.target.value.trim(); if (next !== title) { dispatch({ type: 'canvas', command: { kind: 'doc', id: element.id, title: next } }); } }}/>}

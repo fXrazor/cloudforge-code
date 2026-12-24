@@ -13,6 +13,7 @@ import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
 import { inheritedReference, inheritedReferences, resourceAddress } from './resourceHierarchy.ts';
 import { liveSchemaDefinitionTree, liveSchemaOutputs, type LiveSchemaMap } from './liveSchema.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type FieldTarget = { kind: 'name' } | { kind: 'region' } | { kind: 'setting'; name: string } | { kind: 'block'; blockId: string; name: string };
 /** `path` picks one attribute of an object variable: { variableId, path: ['dns', 'enabled'] } writes var.NAME.dns.enabled. */
@@ -279,7 +280,7 @@ export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined,
 		}
 		const holder = exclusiveReferenceHolder(architecture, resource, definition.name, target);
 		if (holder) {
-			return (target.label || target.name) + ' is already attached to ' + (holder.label || holder.name) + '. Choose another one or remove it there first.';
+			return (resourceTitle(target, architecture)) + ' is already attached to ' + (resourceTitle(holder, architecture)) + '. Choose another one or remove it there first.';
 		}
 	}
 	return undefined;

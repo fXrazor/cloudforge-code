@@ -23,6 +23,7 @@ import { projectResize, resizeAnchors, resizeLimits, type ResizeAnchor, type Res
 export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } from './resizeGeometry.ts';
 
 import { isFont } from './fonts.ts';
+import { identifierFromName } from './resourceNaming.ts';
 
 export type TextAppearance = Pick<BoardItem, 'fontSize' | 'bold' | 'italic' | 'underline' | 'textColor' | 'fontFamily' | 'textAlign' | 'verticalAlign' | 'fill' | 'opacity' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>;
 export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
@@ -470,8 +471,9 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const offset = (positions: Record<DesignMode, Position>) => Object.fromEntries(Object.entries(positions).map(([mode, position]) => [mode, { x: position.x + dx, y: position.y + dy }])) as Record<DesignMode, Position>;
 			const resources = structuredClone(fragment.resources).map(resource => {
 				let index = 1; let name = command.keepNames ? resource.name : resource.name + '-copy'; while (names.has(name)) { name = resource.name + (command.keepNames ? '-' : '-copy-') + ++index; } names.add(name);
-				const base = (resource.terraformName ?? resource.name).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[0-9-])/, '_');
-				let terraformName = command.keepNames ? base : base + '_copy'; index = 1; while (terraformNames.has(terraformName)) { terraformName = base + (command.keepNames ? '_' : '_copy_') + ++index; } terraformNames.add(terraformName);
+				// A copy is a new resource: its identifier is made from its new name, as for any other new resource.
+				const base = command.keepNames ? (resource.terraformName ?? resource.name).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[0-9-])/, '_') : identifierFromName(name);
+				let terraformName = base; index = 1; while (terraformNames.has(terraformName)) { terraformName = base + '_' + ++index; } terraformNames.add(terraformName);
 				const cloneBlocks = (blocks: ResourceBlock[]): ResourceBlock[] => blocks.map(block => ({ ...block, id: idMap[resource.id] + ':' + block.id, blocks: cloneBlocks(block.blocks) }));
 				if (resource.terraformExtras) {
 					// Extra Terraform is already deep-cloned with the resource. Retarget its
@@ -489,7 +491,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (resource.meta?.dependsOn) {
 					resource.meta.dependsOn = resource.meta.dependsOn.map(id => idMap[id] ?? id);
 				}
-				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
+				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, hasSource: undefined, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
 			});
 			// Copied pages and board cards link to the copies of what was copied with them.
 			const copies = new Map([...fragment.items.map(item => [item.id, idMap[item.id]] as const), ...fragment.resources.map((resource, index) => [resourceIdentity(resource), resourceIdentity(resources[index])] as const)]);

@@ -3,6 +3,7 @@ import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
 import { resolveTag } from './noteTags.ts';
 import { ControlTips } from './ControlTips.tsx';
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
+import { withoutExtraFieldValue } from './additionalTerraform.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
 import { looksLikeTerraform } from '../../src/templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourceInfo, type AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
@@ -147,6 +148,7 @@ import { isOwnShape, ownShape, ownShapesLimit } from './ownShapes.ts';
 import { diagramFromMermaid, isMermaid } from './mermaid.ts';
 import { newSwimlanes } from './swimlanes.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 // Loaded on first use so they stay out of the code the Studio parses when it opens.
 const TechnicalGraph = lazy(() => import('./TechnicalGraph.tsx').then(module => ({ default: module.TechnicalGraph })));
@@ -2763,7 +2765,9 @@ export function Studio() {
  const chooseExistingCloudResource = useCallback((ownerId: string, target: FieldTarget, terraformType: string, row: AzureExistingResourceInfo, attribute: string) => {
   const owner = architecture.resources.find(item => item.id === ownerId);
   const osDisk = owner && target.kind === 'setting' && target.name === 'os_managed_disk_id' ? existingOsDiskPatch(owner) : undefined;
-  const bind = (resourceId: string) => { if (osDisk) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: osDisk }); } dispatchLiveCanvasEdit({ type: 'bindResourceRef', id: ownerId, target, refs: [{ resourceId, attribute }] }); };
+  // A field written in Terraform keeps its expression until it is taken out, and the expression would win over the reference.
+  const extras = owner && withoutExtraFieldValue(owner, target);
+  const bind = (resourceId: string) => { if (extras !== undefined) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: { terraformExtras: extras ?? undefined } }); } if (osDisk) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: osDisk }); } dispatchLiveCanvasEdit({ type: 'bindResourceRef', id: ownerId, target, refs: [{ resourceId, attribute }] }); };
   const found = findExistingDataSource(architecture, terraformType, row);
   if (found) { bind(found.id); setMessage('Using ' + row.name + ' (already read by data.' + terraformType + ').'); return; }
   void loadCatalogue('azure').then(snapshot => {
@@ -2811,7 +2815,7 @@ export function Studio() {
    const resource = buildAssociation(architecture, source, option, target, entry, crypto.randomUUID());
    dispatch({ type: 'add', resource });
    setSelectedId(resource.id); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
-   setMessage('Added ' + option.label + (target ? ' joining ' + source.name + ' and ' + target.name : ' for ' + source.name));
+   setMessage('Added ' + option.label + (target ? ' joining ' + resourceTitle(source, architecture) + ' and ' + resourceTitle(target, architecture) : ' for ' + resourceTitle(source, architecture)));
   }).catch(() => setMessage('Unable to load the provider catalogue.'));
  }, [architecture]);
 
@@ -3234,7 +3238,7 @@ export function Studio() {
      {inspectorCategory === 'resources' && detailTab !== 'issues' && detailTab !== 'deploy' && detailTab !== 'history' && !overview && selected && <>
 						<div className="inspector-title">
 							<button className="inspector-back" aria-label="Back to architecture overview" onClick={() => { setOverview(true); setDetailTab('form'); }}><ArrowLeft /></button>
-							<img src={'./assets/' + resourceDefinition(selected).icon} alt="" /><div><h2>{selected.label || selected.name}</h2><span>{resourceDefinition(selected).label}</span></div>
+							<img src={'./assets/' + resourceDefinition(selected).icon} alt="" /><div><h2>{resourceTitle(selected, architecture)}</h2><span>{resourceDefinition(selected).label}</span></div>
 						</div>
 						{selectedEstimate && <p className="inspector-estimate" title="Estimated from catalogue prices. This is not a bill.">{selectedEstimate}<small>Catalogue estimate. This is not a bill.</small></p>}
 						<div className="form-action-row"><span className="form-action-spacer" />{hostBridge.isHosted && hasSourceById[selected.id] && <button aria-label="Open Terraform source" title="Open Terraform source in editor" onClick={() => hostBridge.post({ type: 'openSource', nodeId: selected.id })}><FileCode2 /></button>}<button aria-label="Open focused resource workspace" title="Open focused resource workspace" onClick={() => openDetails(selected.id)}><PanelsTopLeft /></button><button aria-label="Focus selected resource" title="Focus selected resource" onClick={() => { void flow?.fitView({ nodes: [{ id: selected.id }], padding: 0.5, maxZoom: 1.5 }); }}><Scan /></button></div>

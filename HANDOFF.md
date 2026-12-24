@@ -12,6 +12,34 @@ Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-bac
 - Studio starts new Azure machines with `Standard_B2s_v2`: new subscriptions cannot create `Standard_B2s` since July 2026.
 - Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
 
+## One name per resource, 24 December 2026
+
+Claude, branch `claude/project-thread-8kjjr9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (code 124, backend 54, agent 18), not in an installer.
+
+- The canvas, the form and every list show one name: the name in the cloud (`resourceTitle` in studio/src/resourceNaming.ts). Do not use `resource.label` or `resource.name` for display. The separate canvas label is gone from the form.
+- The Terraform identifier stays a separate value in code. It is made from the name in lower case with underscores (`identifierFromName`), unique per type, follows the name until the resource is saved, and is fixed after that. It shows only in code and details.
+- A name written as an expression shows its value when that is known before a plan, otherwise the identifier. A resource without a name argument shows a similar argument (display_name, bucket, the AWS Name tag), otherwise the identifier.
+- A canvas label typed earlier is kept in the view state. The form offers "Use as the name" or "Forget it".
+- The service sends the Terraform address as `label` for every node. Studio took it for a typed label, so it hid the real name and overwrote typed labels on every refresh. It is ignored now.
+- Files of catalogue types filled `settings.name` as well as the name, which gave two Name fields and let the old name win over a rename. There is one place now.
+- Renaming in the technical graph changes the real name. It used to change only the label.
+- The build and edit tools of the service and the canvas abilities of the agents describe the same rule.
+
+Not checked: the Windows app, a real model, a real plan after a rename.
+
+## Shorter resource forms, 24 December 2026
+
+Claude, branch `claude/project-thread-8ny4e3`, code only. Merged 24 December (code 122), not in an installer.
+
+- A field never prints its provider description. The help icon has it (first sentence on hover, all of it with the documentation link on click). Only problems, risks and suggestions show under a field. Keep it that way for new fields: pass text in the definition, not as a paragraph.
+- A value Terraform works out is one row: what it uses, and Edit. `FieldEditorDialog.tsx` holds the row and the window with the expression, the builder, other resources, Edit in Terraform and Use my own value. `expressionSummary` in terraformExpression.ts writes the row.
+- The window is for the side panel only. In the large configuration form (`FullFormContext`) the same editor is part of the form, under each row, and nothing opens on top.
+- Additional configuration lists only what the form cannot show.
+- "Use an existing ... from Azure" is offered only where the resource is the value itself. Principal ID offers managed identities; Scope asks which type first (`existingCloudKinds`). Choosing one for a field written in Terraform now removes the old expression; before, that expression silently won.
+- Required progress counts fields filled by Terraform code, a variable, a reference or the container.
+
+Checked in the browser preview, light and dark, with a made-up list of Azure resources. Not checked: the Windows app and a real Azure listing.
+
 ## Agents' changes stay visible, and a chat that is ready, 24 December 2026, evening
 
 Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code only. Not in an installer.

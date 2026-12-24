@@ -25,6 +25,7 @@ import { resourceDefinition } from './fixture.ts';
 import { jsonencodeText, type Json } from './policyDocuments.ts';
 import type { Architecture, CatalogueEntry, Provider, Resource, ResourceBlock } from './model.ts';
 import type { VariableDefinition } from './variables.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type AccessLevel = 'read' | 'write' | 'invoke' | 'admin';
 export type RoleProvider = 'azure' | 'aws' | 'gcp';
@@ -485,7 +486,7 @@ export function grantAccess(architecture: Architecture, request: GrantRequest, l
 			grant.settings.project = project && (/^var\.[A-Za-z_][\w-]*$/.test(project) || /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) ? project : input('project', 'Google Cloud project ID for ' + role.role);
 		}
 	}
-	const label = 'Grant ' + role.title + (target ? ' on ' + target.name : '') + ' to ' + principal.name;
+	const label = 'Grant ' + role.title + (target ? ' on ' + resourceTitle(target, architecture) : '') + ' to ' + resourceTitle(principal, architecture);
 	const next: Architecture = { ...architecture, resources: [...resources, grant], ...(variables.length ? { variables: [...(architecture.variables ?? []), ...variables] } : {}) };
 	return { architecture: next, grant, label };
 }
