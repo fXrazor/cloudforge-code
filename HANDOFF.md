@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Template Library for work, deployment guides, questions written by AI, 24 December 2026
+
+Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Merge the backend first. Background: docs/cloudforge/template-library-2.md and agent-and-quiz-studio.md, decisions 14 and 15.
+
+- Dale: no built-in question bank, the AI writes the questions, a PDF can become a bank, and the library is for quick starts and work with facts from the cloud documentation.
+- `src/learning/questionWriter.ts` writes and checks questions; `src/aiStudio/studyFlow.ts` drives it. `quiz.ts` keeps only scoring helpers.
+- 88 templates, 8 of them new. Every one that is not a lab was compared with the official pages; the list is in template-library-2.md.
+- `src/templates/templateGuide.ts` writes the deployment guide. `activateDocuments` has `guide()` and `open()` for it; it never overwrites a page.
+- Library: work templates first, study labs on their own shelf, a "Deployment guide" tab.
+- Studio starts new Azure machines with `Standard_B2s_v2`: new subscriptions cannot create `Standard_B2s` since July 2026.
+- Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
+
 ## AI Studio and agents work again, 24 December 2026
 
 Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
