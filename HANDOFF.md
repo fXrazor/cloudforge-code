@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Company rules and quota before a deployment, 24 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Not in the installer of 24 December. User guide: docs/cloudforge/user-guide/check-before-deploying.md.
+
+- `src/deploy/planChecks.ts`: checks what the service sends and has all the wording. Findings join the plan's `diagnostics`, so Studio, Deployment Studio and the log show them without changes there.
+- A plan can now have the status `denied`: no token, nothing to approve. The Deploy panel then lists the rules that stop it.
+- `checkLimits` in extension.ts asks for the quota after the plan is shown. It never holds up or stops a deployment.
+- Command `cloudforge.deploy.companyRules` (`src/deploy/companyRules.ts`) adds `resources/policies` to a project and opens the settings. It never overwrites rules. `company.schema.json` gives help in the editor. A new setting must be in all three files; a test checks that.
+- When you change `company.rego`, try it with the real engine (Regorus, in the backend). It is stricter than Open Policy Agent in two places: a function without a body needs `:= true`, and patterns have no `\d`.
+- Checked: type checks, all extension tests, the broker tests (the 6 that need Windows paths fail here, as before), the ready-made rules with Regorus, and the panel in Chromium. Not tested: the Windows app, a real cloud account.
+
 ## One look for the screens built apart, 24 December 2026
 
 Claude, branch `claude/project-thread-vud3p7`, only this repository. Dale asked for more refinement of the interface before the next installer.

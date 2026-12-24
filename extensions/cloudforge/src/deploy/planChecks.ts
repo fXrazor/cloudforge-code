@@ -121,7 +121,7 @@ export function limitDiagnostics(checked: readonly CloudLimits[]): DeploymentDia
 	return checked.flatMap(({ provider, limits, unavailable }) => [
 		...limits.filter(row => !row.enough).map(row => ({
 			severity: 'warning',
-			summary: `Not enough quota in ${row.region}: this needs ${row.needed} vCPUs of ${row.name}, and ${Math.max(0, row.limit - row.used)} of ${row.limit} are free.`,
+			summary: `Not enough quota in ${row.region}: this needs ${row.needed} vCPUs (${row.name}), and ${Math.max(0, row.limit - row.used)} of ${row.limit} are free.`,
 			detail: `Choose another size or region, or ask ${providerNames[provider]} for a higher limit.`,
 		})),
 		...unavailable.map(row => ({

@@ -13,6 +13,7 @@
 import { isStateSummaryBlocked, type DeploymentActionKind, type DeploymentDiagnostic, type DeploymentEvent, type DeploymentInputSummary, type DeploymentProgress, type DeploymentState, type PreparedDeployment, type StateSummary, type TargetBlocker, type TargetDestinationOperations, type TargetVerification, type TargetVerificationStatus } from './deployment.ts';
 import { MAX_COORDINATOR_BATCH_CHILDREN, type CoordinatorBatchSnapshot, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorRunSnapshot, type CoordinatorRunSummary } from './coordinatorClient.ts';
 import { redact } from './deployObservability.ts';
+import type { CloudLimits } from './planChecks.ts';
 import { isEnvironmentUndecided, type EnvironmentStates } from './environmentState.ts';
 
 export type DeploymentPhase = 'idle' | 'planning' | 'planned' | 'confirming' | 'running' | 'finished';
@@ -220,6 +221,7 @@ export type DeploymentCenterAction =
 	| 'startSharedRun'
 	| 'refreshSharedRuns'
 	| 'chooseEngine'
+	| 'companyRules'
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'openFile'; readonly file: string; readonly line?: number; readonly rowId?: string }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google'; readonly rowId?: string }
@@ -231,7 +233,7 @@ export type DeploymentCenterAction =
 	| { readonly type: 'cancelSharedBatch'; readonly batchId: string }
 	| { readonly type: 'startSharedBatch'; readonly children: readonly { readonly architectureId: string; readonly dependsOn?: string }[] };
 
-const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns', 'chooseEngine']);
+const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns', 'chooseEngine', 'companyRules']);
 const VALID_ROW_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
 
@@ -269,7 +271,7 @@ export function parseDeploymentCenterMessage(raw: unknown): DeploymentCenterActi
 		return undefined;
 	}
 	if (SIMPLE_CENTER_ACTIONS.has(message.type)) {
-		return message.type as 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'startSharedRun' | 'refreshSharedRuns' | 'chooseEngine';
+		return message.type as 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'startSharedRun' | 'refreshSharedRuns' | 'chooseEngine' | 'companyRules';
 	}
 	const rowId = typeof message.rowId === 'string' && VALID_ROW_ID.test(message.rowId) ? message.rowId : undefined;
 	switch (message.type) {
@@ -470,6 +472,8 @@ export interface ReviewedPlan {
 	readonly targetVerification?: TargetVerification;
 	readonly inputSummary?: DeploymentInputSummary;
 	readonly stateSummary?: StateSummary;
+	/** What the clouds said about the vCPUs left. Arrives after the plan. */
+	readonly limits?: readonly CloudLimits[];
 }
 
 /** Seconds left before the service drops the saved plan, or undefined when it did not say. */

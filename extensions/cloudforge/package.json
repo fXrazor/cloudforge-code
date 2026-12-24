@@ -24,6 +24,12 @@
 		"virtualWorkspaces": true
 	},
 	"contributes": {
+		"jsonValidation": [
+			{
+				"fileMatch": "**/policies/company.json",
+				"url": "./resources/policies/company.schema.json"
+			}
+		],
 		"customEditors": [
 			{
 				"viewType": "cloudforge.sketchFile",
@@ -1214,6 +1220,11 @@
 				"title": "%command.deploy.plan%",
 				"category": "%displayName%",
 				"icon": "$(checklist)"
+			},
+			{
+				"command": "cloudforge.deploy.companyRules",
+				"title": "%command.deploy.companyRules%",
+				"category": "%displayName%"
 			},
 			{
 				"command": "cloudforge.deploy.chooseEngine",
@@ -2520,6 +2531,11 @@
 					"command": "cloudforge.deploy.openPlanGraph",
 					"when": "view == cloudforge.deploy",
 					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.deploy.companyRules",
+					"when": "view == cloudforge.deploy",
+					"group": "8_rules@1"
 				},
 				{
 					"command": "cloudforge.destroyDeployment",
