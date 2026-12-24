@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { agentConfig, agentsLayout, loopbackUrl, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { agentConfig, agentsLayout, loopbackUrl, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -60,8 +60,14 @@ test('agents: the list of changes grows without repeats and starts again with a 
 	assert.deepEqual(second.events.map(e => e.sequence), [1, 2, 3]);
 	assert.deepEqual(mergeRoom(second, room(1, 1)).events.map(e => e.sequence), [1]);
 	assert.equal(parseLiveRoom({ sequence: 'x' }), undefined);
-	const html = renderAgents({ state: 'ready', generation: 1, message: '', searched: [], architecture: 'A<i>', live: true, room: second, shared: false });
-	assert.ok(html.includes('&lt;b&gt;Codex') && html.includes('A&lt;i&gt;') && html.includes('aria-checked="true"') && html.includes('holds 1 block'));
+});
+
+test('agents: while they run the window shows nothing but their interface, except what went wrong', () => {
+	const view: AgentsView = { state: 'ready', generation: 1, message: '', searched: [], architecture: 'A<i>', live: true, shared: false };
+	assert.equal(renderAgents(view), '');
+	const said = renderAgents({ ...view, message: '<b>No' });
+	assert.ok(said.includes('&lt;b&gt;No') && said.includes('data-action="agentsDismiss"'));
+	assert.ok(renderAgents({ ...view, state: 'off' }).includes('Start agents on A&lt;i&gt;'));
 });
 
 interface Bench { readonly agents: Agents; readonly root: string; readonly service: [string, Record<string, unknown>][]; open: { workspaceId: string; architectureId: string; name: string }; sent(): [string, Record<string, unknown>][]; confirm: boolean }

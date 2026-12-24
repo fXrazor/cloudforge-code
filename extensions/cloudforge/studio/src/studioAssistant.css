@@ -6,24 +6,32 @@
 .studio .cloudlab-topbar .shell-save-button { width:30px; padding:0; justify-content:center; }
 .studio .cloudlab-topbar .sa-trigger { color:var(--accent-ink,var(--accent)); }
 .studio .cloudlab-topbar .sa-trigger[aria-pressed=true] { background:var(--selection); border-color:var(--accent); }
-.studio-assistant { position:fixed; inset:64px 14px 18px; z-index:45; pointer-events:none; color:var(--text); font:13px/1.5 Inter,system-ui,sans-serif; }
-.studio-assistant .sa-dock,.studio-assistant aside { pointer-events:auto; background:var(--surface); border:1px solid var(--border); border-radius:16px; box-shadow:0 10px 38px #09092438; padding:12px; }
-.studio-assistant .sa-dock { position:absolute; bottom:0; left:50%; transform:translateX(-50%); width:min(610px,100%); max-height:100%; display:flex; flex-direction:column; border-color:var(--accent); }
-.studio-assistant aside { position:absolute; z-index:2; right:0; top:0; width:min(270px,100%); max-height:100%; overflow:auto; }
-.studio-assistant aside>button { display:block; text-align:left; width:100%; white-space:normal; overflow-wrap:anywhere; margin:6px 0; }
+.studio-assistant { display:flex; flex-direction:column; min-height:0; box-sizing:border-box; padding:8px; border:1px solid var(--border); background:var(--panel-solid); color:var(--text); font:13px/1.5 Inter,system-ui,sans-serif; }
+/* A box where the bar was. */
+.studio-assistant.is-box { position:absolute; left:50%; bottom:16px; z-index:45; width:min(560px,max(400px,calc(100% - 620px))); max-width:calc(100% - 24px); max-height:min(640px,calc(100% - 140px)); transform:translateX(-50%); border-color:var(--accent); border-radius:16px; box-shadow:0 10px 38px #09092438; animation:sa-open .16s ease-out; }
+/* A panel at the side of the canvas, which makes room for it. */
+.studio-assistant.is-side { position:relative; flex:0 0 380px; z-index:8; border-width:0 0 0 1px; }
+.is-floating .studio-assistant.is-side { margin:64px 10px 12px 0; border-width:1px; border-radius:12px; }
+@media (max-width:900px) { .studio-assistant.is-side { position:absolute; inset:0 0 0 auto; width:min(380px,calc(100% - 24px)); z-index:45; } }
 .studio-assistant .sa-row { display:flex; align-items:center; gap:6px; }
 .studio-assistant .sa-row>:first-child { margin-right:auto; }
+.studio-assistant .sa-head { flex:none; padding:0 0 6px 4px; }
+.studio-assistant .sa-head>strong { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; font-weight:600; }
+.studio-assistant .sa-head svg { flex:none; }
+.studio-assistant aside { position:absolute; z-index:2; inset:48px 8px auto; max-height:calc(100% - 60px); overflow:auto; padding:12px; background:var(--panel-solid); border:1px solid var(--border); border-radius:12px; box-shadow:0 10px 38px #09092438; }
+.studio-assistant aside>button { display:block; text-align:left; width:100%; white-space:normal; overflow-wrap:anywhere; margin:6px 0; }
 .studio-assistant button,.studio-assistant select { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:5px 8px; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:8px; cursor:pointer; font:inherit; }
 .studio-assistant .sa-row>button { flex:none; white-space:nowrap; }
-.studio .studio-assistant .sa-row>select { appearance:none; display:block; flex:0 1 190px; min-width:55px; padding-right:24px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%); background-size:5px 5px; background-position:right 13px center,right 8px center; background-repeat:no-repeat; }
+.studio .studio-assistant .sa-row>select { appearance:none; display:block; flex:0 1 190px; width:auto; min-width:55px; padding-right:24px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%); background-size:5px 5px; background-position:right 13px center,right 8px center; background-repeat:no-repeat; }
 .studio-assistant button:hover,.studio-assistant summary:hover { background:var(--hover); }
 .studio-assistant button.primary { color:var(--on-accent,#fff); background: var(--accent-solid); }
 .studio-assistant button:disabled { opacity:.55; cursor:default; }
 .studio-assistant :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-.sa-thread { max-height:40vh; overflow:auto; padding:6px 4px; overflow-wrap:anywhere; }
+.sa-thread { flex:0 1 auto; min-height:0; overflow:auto; padding:6px 4px; overflow-wrap:anywhere; }
+.is-side>.sa-thread { flex:1; }
 .sa-thread button { margin:3px 4px 3px 0; }
 .sa-thread p,.sa-thread h2 { margin:7px 0; }
-.sa-thread h2 { font-size:16px; }
+.sa-thread h2 { font-size:15px; }
 .sa-thread pre,.sa-thread .reply { white-space:pre-wrap; overflow-wrap:anywhere; }
 .sa-thread small,.studio-assistant aside small { color:var(--muted); }
 .sa-thread details { padding:4px 0; }
@@ -31,21 +39,39 @@
 .sa-thread progress { width:100%; height:5px; accent-color:var(--accent); }
 .sa-thread hr { border:0; border-top:1px solid var(--border); }
 .sa-thread .chat-history { display:none; }
-.sa-input { border-top:1px solid var(--border); margin-top:4px; padding-top:8px; }
-.sa-input textarea { flex:1; resize:vertical; min-width:0; max-height:18vh; background:transparent; border:0; color:inherit; font:inherit; padding:6px; }
-@media (max-width:450px) { .studio-assistant .sa-row { flex-wrap:wrap; } .studio-assistant { inset-inline:6px; } }
-
-@media (min-width: 1100px) {
-	.studio:not(.inspector-closed) .studio-assistant aside { right:min(calc(100% - 280px),max(440px,var(--inspector-width))); }
-}
-/* On a wide screen the chat stands beside the design, so that the design stays in view while it is written. */
-@media (min-width: 1100px) {
-	.studio-assistant .sa-dock { left:auto; right:0; bottom:44px; transform:none; width:400px; max-height:calc(100% - 100px); }
-	.studio:not(.inspector-closed) .studio-assistant .sa-dock { right:min(calc(100% - 400px),calc(max(440px,var(--inspector-width)) + 8px)); }
-	.studio-assistant .sa-thread { max-height:none; min-height:0; flex:1 1 auto; }
-	.studio-assistant .sa-dock>.sa-row { flex:none; }
-}
+.sa-thread .starts { display:grid; gap:2px; margin:6px 0; }
+.sa-thread .starts button { justify-content:flex-start; margin:0; padding:7px 8px; border-color:transparent; background:none; text-align:left; }
+.sa-thread .starts button:hover { background:var(--hover); }
+.sa-thread .starts svg { flex:none; width:16px; height:16px; fill:none; stroke:var(--accent-ink,var(--accent)); stroke-width:1.6; }
+.sa-input { flex:none; margin-top:4px; padding:6px; border:1px solid var(--border); border-radius:12px; background:var(--input); }
+.sa-input:focus-within { border-color:var(--accent); }
+.sa-input>small { display:block; padding:0 6px 2px; color:var(--muted); }
+.sa-input textarea { display:block; box-sizing:border-box; width:100%; min-height:32px; max-height:160px; padding:6px; border:0; outline:none; resize:none; background:transparent; color:inherit; font:inherit; }
+.studio-assistant .sa-input button { min-height:28px; border-color:transparent; }
+.sa-offers { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:0 4px 4px; }
+.sa-offers small { color:var(--muted); }
+.studio-assistant .sa-offers button { max-width:100%; padding:3px 8px; border-color:var(--border); font-size:12px; }
+.sa-offers button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sa-offers svg { flex:none; }
 .studio .cloudlab-topbar .shell-save-button { height:30px; }
+@keyframes sa-open { from { opacity:0; translate:0 10px; } }
+@media (prefers-reduced-motion:reduce) { .studio-assistant.is-box { animation:none; } }
+
+/* What agents change, while they do it. */
+/* Below the view buttons: it stays there until the person closes it. */
+.agent-news { position:absolute; top:112px; left:50%; z-index:12; display:grid; gap:4px; max-width:min(560px,calc(100% - 380px)); padding:6px 10px; transform:translateX(-50%); border:1px solid var(--border); border-radius:12px; background:var(--panel-solid); box-shadow:0 4px 18px #1423371f; font-size:12px; }
+/* Stay above the canvas, not above the panel beside it. */
+.canvas-shell:has(>.studio-assistant.is-side) .agent-news { left:calc(50% - 195px); max-width:min(560px,calc(100% - 420px)); }
+.agent-news>div { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.agent-news>div>svg { color:var(--agent,var(--accent)); }
+.agent-news span { color:var(--muted); }
+.agent-news button { display:inline-flex; align-items:center; gap:4px; min-height:0; padding:1px 7px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--text); font-size:12px; cursor:pointer; }
+.agent-news-end { display:inline-flex; gap:4px; margin-left:auto; padding-left:6px; }
+.agent-code-note { margin:0 12px 8px; font-size:12px; }
+.agent-code-note summary { cursor:pointer; }
+.agent-code-note pre { max-height:180px; overflow:auto; padding:8px; border-radius:8px; background:var(--input); }
+.agent-changed-line { background:#10b98130; box-shadow:inset 3px 0 #10b981; }
+.agent-news button:hover { background:var(--hover); }
 
 /* The conversation, with the same parts as AI Studio in the side panel. */
 .sa-thread .msg { margin:8px 0; }

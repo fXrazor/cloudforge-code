@@ -11,6 +11,7 @@ import { parseEphemeralSnapshotResponse } from '../canvas/liveProjection.ts';
 import { architectureContext } from './architectureContext.ts';
 import { nodeAddress } from './canvasComments.ts';
 import { InvalidAssessment, parseBlueprint, parseAssessment, latestRanges, parseQuestion, parseDesign, reviewReady, scopeKey, type Scope, type Design, type Question } from './guidedDesign.ts';
+import { NO_MODEL } from './aiStudioView.ts';
 import type { AiStudioHost } from './aiStudio.ts';
 
 export type { GuidedPreview } from '../canvas/protocol.ts';
@@ -105,6 +106,15 @@ export class GuidedFlow {
 		this.model = model;
 		this.request = request;
 		this.render = render;
+		this.begin();
+	}
+
+	/** The signed-in or connected model is used at once. Without one, the page says where to connect it. */
+	private begin(): void {
+		if (this.step !== 'connect' || !this.model()) { return; }
+		this.step = 'describe';
+		if (this.reconnectBrief && !this.restoreBrief(this.reconnectBrief)) { this.error = 'The previous brief has expired.'; }
+		this.reconnectBrief = undefined;
 	}
 
 	get busy(): boolean {
@@ -344,19 +354,6 @@ export class GuidedFlow {
 			this.answers.pop();
 			this.step = 'preview';
 			this.show();
-		} else if (action === 'test' && this.step === 'connect') {
-			await this.run(async (signal) => {
-				const answer = await this.request('Reply with OK.', signal);
-				signal.throwIfAborted();
-				if (!/^ok[.!]?$/i.test(answer.trim())) {
-					throw new Error('Expected OK. Check the selected provider and retry.');
-				}
-				if (!this.reconnectBrief || !this.restoreBrief(this.reconnectBrief)) {
-					if (this.reconnectBrief) { this.error = 'The previous brief has expired.'; }
-					this.step = 'describe';
-				}
-				this.reconnectBrief = undefined;
-			});
 		} else if (action === 'choice' && this.question) {
 			const choice = this.question.choices[Number(id)];
 			if (choice) {
@@ -716,10 +713,11 @@ export class GuidedFlow {
 	}
 
 	html(): string {
+		this.begin();
 		const model = this.model();
 		const target = this.host.architectureName();
 		const draft = this.draft;
-		const step = ['connect', 'describe', 'refine', 'confirm', 'preview', 'receipt'].indexOf(this.step);
+		const step = ['describe', 'refine', 'confirm', 'preview', 'receipt'].indexOf(this.step);
 		const summary = `<p>${h(this.brief)}</p>${this.answers.map((a) => `<p><strong>${h(a.question)}</strong><br>${h(a.answer)}</p>`).join('')}`;
 		let content = '';
 		switch (this.step) {
@@ -735,11 +733,7 @@ export class GuidedFlow {
 					(this.busy ? '<p role="status">Thinking…</p>' : '') + (this.error ? '<p role="alert">' + h(this.error) + '</p>' : '') + '</section>';
 			}
 			case 'connect':
-				content =
-					'<h2>Connect your AI</h2><p>Choose an installed CLI or use the model list above. Each CLI uses its existing sign-in and configured provider. Keep credentials out of chat.</p><button data-action="guide-provider" data-id="native:claude">Claude Code</button><button data-action="guide-provider" data-id="native:codex">Codex</button>' +
-					(model
-						? `<p>Test ${h(model)} with “Reply with OK.” No project data is sent.</p>${button('test', 'Test connection', true)}`
-						: '<button class="primary" data-action="configureModels">More models…</button>');
+				content = NO_MODEL;
 				break;
 			case 'describe':
 				content = `<h2>What do you want to build?</h2><p>Describe who will use it and what they need to do. Only your answers go to ${h(model ?? '')}.</p><button class="chip" data-action="suggest" data-text="${h(this.brief || 'I need a booking site where customers can reserve appointments and upload documents.')}">${this.brief ? 'Edit previous idea' : 'Try a booking website'}</button>`;
@@ -814,7 +808,7 @@ export class GuidedFlow {
 		if ((this.step === 'describe' || this.step === 'receipt') && this.host.getGraph()) {
 			content += '<hr>' + button('chat', 'Ask about this architecture') + '<p>Questions share a saved graph excerpt and up to three recent exchanges with ' + h(model ?? '') + '. No files or comments.</p>';
 		}
-		return `<section class="guide"><small>GUIDED DESIGN · ${step + 1} / 6</small><progress max="6" value="${step + 1}"></progress>${this.cleanupWarning ? '<p role="alert">' + h(this.cleanupWarning) + '</p>' : ''}${this.runLabel && (this.busy || this.step === 'receipt' || this.step === 'preview' || this.error) ? '<p class="muted">' + h(this.runLabel) + '</p>' : ''}${this.busy ? '<p role="status">' + h(this.stage || 'Working…') + '</p>' : content}${this.error ? '<p role="alert">' + h(this.error) + '</p>' : ''}<hr>${button('exit', 'Advanced agent tools')}</section>`;
+		return `<section class="guide"><small>GUIDED DESIGN · ${Math.max(1, step + 1)} / 5</small><progress max="5" value="${Math.max(1, step + 1)}"></progress>${this.cleanupWarning ? '<p role="alert">' + h(this.cleanupWarning) + '</p>' : ''}${this.runLabel && (this.busy || this.step === 'receipt' || this.step === 'preview' || this.error) ? '<p class="muted">' + h(this.runLabel) + '</p>' : ''}${this.busy ? '<p role="status">' + h(this.stage || 'Working…') + '</p>' : content}${this.error ? '<p role="alert">' + h(this.error) + '</p>' : ''}<hr>${button('exit', 'Advanced agent tools')}</section>`;
 	}
 
 	show(): void {

@@ -36,7 +36,7 @@ export function OutputsPanel({ provenance }: { readonly provenance: OutputsProve
 				{provenance.declared.length > 0 ? (
 					<ul className="outputs-meta-list">
 						{provenance.declared.map(item => (
-							<li key={item.id}>
+							<li key={item.id} data-address={'output.' + item.name} tabIndex={-1}>
 								<div className="outputs-meta-head">
 									<LogOut size={12} aria-hidden="true" />
 									<strong>{item.name}</strong>

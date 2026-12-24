@@ -3,9 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { memo, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { ArrowUp, Brain, History, Minus, Plus, Square, X } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { ArrowUp, Brain, History, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
 import type { StudioRequest, StudioState } from '../../src/canvas/studioAi.ts';
+import { PROMPT } from './CommandBar.tsx';
 import './studioAssistant.css';
 
 interface Props {
@@ -16,7 +17,15 @@ interface Props {
 	close: () => void;
 	/** Words typed elsewhere, ready to send. */
 	start?: string;
+	onQuickAdd: () => void;
+	/** What the text can become without AI, shown under it. Nothing is drawn before a click. */
+	offers?: (text: string, done: () => void) => ReactNode;
 }
+
+/** The longest message the host takes. Longer text can still be pasted, to add it without AI. */
+const MAX_MESSAGE = 8000;
+const PLACE = 'cloudforge.canvas.chatPlace';
+const savedPlace = () => { try { return localStorage.getItem(PLACE) === 'side'; } catch { return false; } };
 
 /** One message, drawn by the extension from escaped text. Only a message that changed is drawn again. */
 const Part = memo(({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }}/>);
@@ -34,14 +43,17 @@ function answersOn(form: Element | null): Record<string, string | string[]> | un
 	return fields;
 }
 
-export function StudioAssistant({ scope, selected, state, post, close, start = '' }: Props) {
+/** Studio AI on the canvas: a box where the bar was, or a panel at the side of the canvas. Both show the same conversation. */
+export function StudioAssistant({ scope, selected, state, post, close, start = '', onQuickAdd, offers }: Props) {
 	const [history, setHistory] = useState(false);
 	const [draft, setDraft] = useState(start);
-	const [compact, setCompact] = useState(false);
+	const [side, setSide] = useState(savedPlace);
+	/** Written before the AI had started: it goes as soon as it can. */
+	const [waiting, setWaiting] = useState(false);
+	const root = useRef<HTMLDivElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const thread = useRef<HTMLDivElement>(null);
 	const historyButton = useRef<HTMLButtonElement>(null);
-	const title = useRef<HTMLButtonElement>(null);
 	const send = (action: string, value = '') => post({ type: 'studioRequest', scope, action, value, version: state?.version ?? 0 });
 	useEffect(() => { post({ type: 'studioRequest', scope, action: 'open', value: selected, version: 0 }); }, [post, scope, selected]);
 	useEffect(() => () => post({ type: 'studioRequest', scope, action: 'close', value: '', version: 0 }), [post, scope]);
@@ -49,31 +61,56 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 	const atEnd = useRef(true);
 	useEffect(() => {
 		if (thread.current && (!state?.chatting || atEnd.current)) { thread.current.scrollTop = state?.chatting ? thread.current.scrollHeight : 0; }
-		if (state?.canSend && !state.busy && !compact && document.activeElement === document.body) { input.current?.focus(); }
-	}, [state?.html, state?.parts, state?.canSend, state?.busy, state?.chatting, compact]);
-	useEffect(() => { title.current?.focus(); }, []);
+	}, [state?.html, state?.parts, state?.chatting, side]);
+	useEffect(() => { const box = input.current; if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }, []);
+	useLayoutEffect(() => { const box = input.current; if (box) { box.style.height = '0'; box.style.height = Math.min(160, box.scrollHeight) + 'px'; } }, [draft, side]);
+	// An empty box gives way to the canvas. A conversation, the side panel and unsent words stay.
+	const blank = !side && !history && !draft.trim() && !state?.busy && (!state || !!state.parts?.every(part => part.key === 'empty'));
+	const shut = useRef(close); shut.current = close;
+	useEffect(() => {
+		if (!blank) { return undefined; }
+		const away = (event: PointerEvent) => { if (event.target instanceof Element && event.target.closest('.canvas') && !root.current?.contains(event.target)) { shut.current(); } };
+		document.addEventListener('pointerdown', away, true);
+		return () => document.removeEventListener('pointerdown', away, true);
+	}, [blank]);
+	const tooLong = draft.trim().length > MAX_MESSAGE;
 	const submit = () => {
-		if (!state?.canSend || state.busy && !state.parts || !draft.trim()) { return; }
+		if (!draft.trim() || tooLong || state?.busy && !state.parts) { return; }
+		if (!state?.canSend) { setWaiting(true); return; }
 		atEnd.current = true;
 		send('send', draft.trim());
-		setDraft('');
+		setDraft(''); setWaiting(false);
 	};
+	useEffect(() => { if (waiting && state?.canSend) { submit(); } }, [waiting, state?.canSend]);
+	const write = (text: string) => { setDraft(text); setWaiting(false); };
 	const press = (e: MouseEvent) => {
 		const button = (e.target as Element).closest<HTMLElement>('[data-action]');
 		if (!button) { return; }
 		e.preventDefault();
 		const { action = '', id = '', text, answer } = button.dataset;
-		if (action === 'suggest') { setDraft(text ?? ''); input.current?.focus(); return; }
+		if (action === 'suggest') { write(text ?? ''); input.current?.focus(); return; }
 		if (action === 'stop') { send('stop'); return; }
 		const fields = action === 'question' ? answersOn(button.closest('[data-form]')) : undefined;
 		post({ type: 'studioRequest', scope, action, value: id, version: state?.version ?? 0, ...(answer === undefined ? {} : { answer }), ...(fields ? { fields } : {}) });
 	};
 	const hideHistory = () => { setHistory(false); historyButton.current?.focus(); };
-	return <div className="studio-assistant" role="region" aria-label="Architecture assistant"
+	const place = () => { const next = !side; setSide(next); try { localStorage.setItem(PLACE, next ? 'side' : 'box'); } catch { /* only for this time */ } };
+	return <div ref={root} className={'studio-assistant ' + (side ? 'is-side' : 'is-box')} role="region" aria-label="Studio AI" onPaste={e => e.stopPropagation()}
 		onKeyDown={e => {
 			e.stopPropagation();
-			if (e.key === 'Escape') { if (history) { hideHistory(); } else { close(); } }
+			if (e.key === 'Escape' && !e.nativeEvent.isComposing) { if (history) { hideHistory(); } else { close(); } }
 		}}>
+		<div className="sa-row sa-head">
+			<strong><Brain size={17} aria-hidden="true"/> Studio AI</strong>
+			{!!state?.models.length && <select aria-label="AI provider" value={state.modelKey ?? ''} disabled={state.busy} onChange={e => send('model', e.target.value)}>
+				<option value="" disabled>Choose provider</option>
+				{state.models.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+			</select>}
+			{state?.parts && <button title="New chat" aria-label="New chat" disabled={state.busy} onClick={() => send('new')}><SquarePen size={16}/></button>}
+			<button ref={historyButton} title="Chat history" aria-label="Chat history" aria-expanded={state?.parts ? undefined : history} onClick={() => { if (state?.parts) { send('history'); } else { setHistory(!history); } }}><History size={16}/></button>
+			<button title={side ? 'Show as a small box' : 'Show as a side panel'} aria-label={side ? 'Show as a small box' : 'Show as a side panel'} onClick={place}>{side ? <PanelBottom size={16}/> : <PanelRight size={16}/>}</button>
+			<button title="Close (Escape). The conversation is kept." aria-label="Close the chat" onClick={close}><X size={16}/></button>
+		</div>
 		{history && <aside aria-label="Conversation history">
 			<div className="sa-row"><strong>History</strong><button aria-label="Close history" onClick={hideHistory}><X size={15}/></button></div>
 			<small>Current architecture · this session</small>
@@ -82,31 +119,20 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 				send('guide-thread', item.id); setDraft(''); hideHistory();
 			}}>{item.title}</button>) : state?.chatting && <p>Send your first question to start a conversation.</p>}
 		</aside>}
-		<div className="sa-dock">
-			<div className="sa-row">
-				<button ref={title} aria-expanded={!compact} title="Toggle Studio AI" onClick={() => setCompact(!compact)}><Brain size={18}/> Studio AI</button>
-				{!!state?.models.length && <select aria-label="AI provider" value={state.modelKey ?? ''} disabled={state.busy} onChange={e => send('model', e.target.value)}>
-					<option value="" disabled>Choose provider</option>
-					{state.models.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-				</select>}
-				{state?.parts && <button title="New chat" aria-label="New chat" disabled={state.busy} onClick={() => send('new')}><Plus size={16}/></button>}
-				<button ref={historyButton} title="Chat history" aria-label="Chat history" aria-expanded={state?.parts ? undefined : history} onClick={() => { if (state?.parts) { send('history'); } else { setHistory(!history); } }}><History size={16}/></button>
-				{!compact && <button title="Minimize" aria-label="Minimize assistant" onClick={() => { setCompact(true); title.current?.focus(); }}><Minus size={16}/></button>}
-				<button title="Close (Escape)" aria-label="Close assistant" onClick={close}><X size={16}/></button>
-			</div>
-			{!compact && <>
-				{/* Same escaped host renderer as AI Studio. Never interpolate provider output here. */}
-				<div className="sa-thread" ref={thread} aria-live="polite" onClick={press} onScroll={e => { const at = e.currentTarget; atEnd.current = at.scrollHeight - at.scrollTop - at.clientHeight < 40; }}>
-					{state?.parts ? state.parts.map(part => <Part key={part.key} html={part.html}/>) : <Part html={state?.html ?? 'Starting the AI…'}/>}
-				</div>
-				{(state?.canSend || state?.busy) && <div className="sa-row sa-input">
-					<textarea ref={input} rows={2} aria-label="Message Studio AI" placeholder={state.parts ? 'Say what to build, or ask about your architecture…' : state.chatting ? 'Ask about your architecture…' : 'Describe your idea or answer here…'}
-						value={draft} maxLength={8000} onChange={e => setDraft(e.target.value)}
-						onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}/>
-					{state.busy ? <button aria-label="Stop" onClick={() => send('stop')}><Square size={15}/></button> :
-						<button className="primary" aria-label="Send" disabled={!draft.trim()} onClick={submit}><ArrowUp size={18}/></button>}
-				</div>}
-			</>}
+		{/* Same escaped host renderer as AI Studio. Never interpolate provider output here. */}
+		<div className="sa-thread" ref={thread} aria-live="polite" onClick={press} onScroll={e => { const at = e.currentTarget; atEnd.current = at.scrollHeight - at.scrollTop - at.clientHeight < 40; }}>
+			{state?.parts ? state.parts.map(part => <Part key={part.key} html={part.html}/>) : <Part html={state?.html ?? '<p class="muted">Starting the AI. You can write already.</p>'}/>}
 		</div>
+		{(!state || state.parts || state.canSend || state.busy) && <div className="sa-input">
+			{offers?.(draft, () => write(''))}
+			{(waiting || tooLong) && <small role="status">{tooLong ? 'Too long to send to the AI.' : 'It is sent as soon as the AI is ready.'}</small>}
+			<textarea ref={input} rows={1} aria-label="Message Studio AI" placeholder={PROMPT} value={draft} maxLength={200_000} onChange={e => write(e.target.value)}
+				onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}/>
+			<div className="sa-row">
+				<button aria-label="Quick add" title="Quick add one resource or shape" onClick={onQuickAdd}><Plus size={16}/></button>
+				{state?.busy ? <button aria-label="Stop" title="Stop" onClick={() => send('stop')}><Square size={15}/></button> :
+					<button className="primary" aria-label="Send" title="Send (Enter)" disabled={!draft.trim() || tooLong} onClick={submit}><ArrowUp size={17}/></button>}
+			</div>
+		</div>}
 	</div>;
 }

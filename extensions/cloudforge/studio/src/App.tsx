@@ -1,4 +1,4 @@
-import { agentOnCanvas, type AgentCanvasCall } from './agentCanvas.ts';
+import { agentOnCanvas, agentRef, type AgentCanvasCall } from './agentCanvas.ts';
 import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
 import { resolveTag } from './noteTags.ts';
 import { ControlTips } from './ControlTips.tsx';
@@ -124,7 +124,9 @@ import { fitArchitecture } from './fitCanvas.ts';
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
-import { CommandBar } from './CommandBar.tsx';
+import { ChatBar, CommandBar, DrawOffers } from './CommandBar.tsx';
+import { AgentNews } from './AgentNews.tsx';
+import { followEdits, type AgentEdit } from './liveChanges.ts';
 import { OpenComments, OpenDoc } from './DocCard.tsx';
 import { CommentPanel, type CanvasAnswered, type CanvasAsking } from './CommentPanel.tsx';
 import { commentTarget } from './canvasAsk.ts';
@@ -241,7 +243,7 @@ export function Studio() {
 	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [sending, setSending] = useState<{ only?: string }>(); const [received, setReceived] = useState(''); const [patternsOpen, setPatternsOpen] = useState(false); const [diagramsPicked, setDiagramsPicked] = useState(false); const [presenting, setPresenting] = useState(false);
 	const closeAssistant = () => {
 		setAssistantOpen(false); setAssistantStart('');
-		document.querySelector<HTMLButtonElement>('.sa-trigger')?.focus();
+		document.querySelector<HTMLElement>('main.canvas')?.focus();
 	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
 	const assistantScope = hostSnapshot ? JSON.stringify([hostSnapshot.workspaceId, hostSnapshot.architectureId]) : '';
@@ -313,6 +315,7 @@ export function Studio() {
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [guided, setGuided] = useState<Preview | null>(null);
 	const [agentMarks, setAgentMarks] = useState<readonly HostCanvasAgentMark[]>([]);
+	const [agentEdits, setAgentEdits] = useState<readonly AgentEdit[]>([]);
 	const agentCall = useRef<(call: AgentCanvasCall & { readonly requestId: string }, waited?: number) => void>(undefined);
 	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null); const canvasCommentsRef = useRef(canvasComments); canvasCommentsRef.current = canvasComments;
 	const [commentId, setCommentId] = useState(''); const [asking, setAsking] = useState<CanvasAsking>(); const [answered, setAnswered] = useState<CanvasAnswered>(); const askingRef = useRef(asking); askingRef.current = asking; const askCount = useRef(0);
@@ -1286,6 +1289,8 @@ export function Studio() {
 					break;
 				case 'canvasAgents':
 					setAgentMarks(incoming.marks);
+					// The marks come before the files they are about: this is the design before the change.
+					{ const before = hostBaselineRef.current ?? architectureRef.current; setAgentEdits(edits => followEdits(edits, incoming.marks, before)); }
 					break;
 				case 'agentCanvas':
 					agentCall.current?.(incoming);
@@ -3057,6 +3062,25 @@ export function Studio() {
 		};
 	}, [hostBridge, hostSnapshot, comparedChanges, canvasDirty, cloudDrift, planning, checkCloud, runHostEnginePlan, architecture, liveSchemas, dispatch]);
 	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
+	const quickAdd = () => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); };
+	/** What the bar and the chat can put on the canvas without AI. */
+	const withoutAi = { provider: quickAddDefaultProvider(architecture.resources.map(item => item.provider)), onDraw: (part: Parameters<typeof placeDrawing>[0]) => { placeDrawing(part); }, sketch: canSketchTerraform, onAddTerraform: canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined };
+	/** Opens the code of what an agent changed: a block, a variable or an output. */
+	// The files are here: what an agent holds may have changed with them. Unsaved work of the person is not in the baseline.
+	useEffect(() => { setAgentEdits(edits => followEdits(edits, agentMarks, hostBaseline ?? architectureRef.current)); }, [agentMarks, hostBaseline]);
+	useEffect(() => { setAgentEdits([]); }, [hostSnapshot?.architectureId]);
+	/** Brings a variable or an output into view, after its panel is drawn. */
+	const showRow = (address: string) => requestAnimationFrame(() => requestAnimationFrame(() => {
+		const row = document.querySelector<HTMLElement>(`[data-address="${CSS.escape(address)}"]`);
+		row?.scrollIntoView({ block: 'center' });
+		row?.focus({ preventScroll: true });
+	}));
+	const showAgentChange = (address: string) => {
+		setInspectorOpen(true);
+		if (/^(?:var|output)\./.test(address)) { setInspectorCategory(address.startsWith('var.') ? 'variables' : 'outputs'); setDetailTab('form'); showRow(address); return; }
+		const resource = architecture.resources.find(item => agentRef(architecture, item.id) === address);
+		if (resource) { setSelectedId(resource.id); setInspectorCategory('resources'); setOverview(false); setDetailTab('code'); }
+	};
 	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
 
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string, slide?: boolean) => {
@@ -3125,7 +3149,6 @@ export function Studio() {
 		<InputContext.Provider value={studioInputs}>
 		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><KanbanContext.Provider value={kanbanHost}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
-			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
 				setIdentityReviewAction(undefined);
@@ -3205,8 +3228,12 @@ export function Studio() {
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
-						{canvasShown && !presenting && !documentOpen && !(assistantOpen && assistantScope) && <CommandBar provider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onDraw={part => { placeDrawing(part); }} sketch={canSketchTerraform} onAddTerraform={canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined} onQuickAdd={() => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); }}
-							onAsk={hostBridge.isHosted && assistantScope ? text => { setAssistantStart(text); setAssistantOpen(true); } : undefined}/>}
+						{hostBridge.isHosted && assistantScope
+							? assistantOpen ? !presenting && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}
+								onQuickAdd={quickAdd} offers={canvasShown && !documentOpen ? (text, done) => <DrawOffers {...withoutAi} text={text} onDone={done}/> : undefined}/>
+								: canvasShown && !presenting && !documentOpen && <ChatBar onOpen={text => { setAssistantStart(text); setAssistantOpen(true); }} onQuickAdd={quickAdd}/>
+							: canvasShown && !presenting && !documentOpen && <CommandBar {...withoutAi} onQuickAdd={quickAdd}/>}
+						{canvasShown && !presenting && !documentOpen && !buildDraft && <AgentNews architecture={architecture} edits={agentEdits} onShow={showAgentChange} onHistory={hostBridge.isHosted ? () => { setInspectorOpen(true); setDetailTab('history'); } : undefined} onClose={() => setAgentEdits(edits => edits.filter(edit => edit.state === 'working'))}/>}
 						{documentOpen && canvasShown && <DocumentView architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} {...(hostBridge.isHosted ? { onKeep: (page: ProjectPage) => hostBridge.post({ type: 'keepPage', page }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						<Suspense fallback={null}>{sending && <SendDocument architecture={shownDesign} only={sending.only} picture={presentationSvg} onFile={(name, text) => saveTextFile('html', name, text)} onClose={() => setSending(undefined)}/>}
@@ -3280,7 +3307,7 @@ export function Studio() {
      </>}
      <div className="variable-container" hidden={inspectorCategory !== 'variables' || detailTab === 'issues' || detailTab === 'deploy' || detailTab === 'history'}><VariablePanel planFile={selectedVarFile} onPlanFile={selectDeployVarFile} onNavigate={openResource} architecture={architecture} dispatch={dispatchLiveCanvasEdit} code={detailTab === 'code'} azureRegions={cloudRegions.azure} selectedIds={selectedIds} provenance={variableProvenance} fileVariables={sourceMeta.variables} onOpenTerraform={hostSnapshot ? fileName => hostBridge.post({ type: 'openSourceLocation', fileName, sourceRevision: hostSnapshot.sourceRevision }) : undefined}/></div>
      {inspectorCategory === 'outputs' && detailTab !== 'issues' && detailTab !== 'deploy' && detailTab !== 'history' && outputsProvenance && <OutputsPanel provenance={outputsProvenance} />}
-     <CodePanel reveal={codeReveal} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[schemaKey(resourceDefinition(selected).type, selected.blockKind)] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} />
+     <CodePanel reveal={codeReveal} agentEdits={agentEdits} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[schemaKey(resourceDefinition(selected).type, selected.blockKind)] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} />
      </div>
 				</aside>
 			</div>
