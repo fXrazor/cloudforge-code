@@ -61,8 +61,10 @@ export function partialTexts(json: string): Record<string, string> {
 
 const DRAWN = new Set(['resource', 'data', 'module']);
 
-/** The finished blocks in a tool call's input, and those of the library pieces it names. `known` are the addresses the architecture already has. */
-export function readDraft(json: string, known: ReadonlySet<string> = new Set(), pieces: ReadonlyMap<string, string> = new Map()): Draft {
+interface Written { readonly address: string; readonly names: readonly string[] }
+
+/** The finished blocks in a tool call's input, and those of the library pieces it names, with every address they mention. */
+function readBlocks(json: string, pieces: ReadonlyMap<string, string>): { readonly title: string; readonly blocks: readonly Written[] } {
 	const texts = partialTexts(json);
 	const { title = '', hcl = '' } = texts;
 	// A reference counts once something follows it: until then it can still grow into another one.
@@ -74,37 +76,68 @@ export function readDraft(json: string, known: ReadonlySet<string> = new Set(), 
 		const address = (block.kind === 'resource' ? block.labels : [block.kind, ...block.labels]).join('.');
 		if (taken.has(address)) { return []; }
 		taken.add(address);
-		return [{ address, body: block.body }];
+		return [{ address, names: [...new Set(block.body.match(/\b(?:data\.)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*/g) ?? [])] }];
 	});
-	const here = new Set([...known, ...blocks.map(block => block.address)]);
-	return {
-		title: title.trim(),
-		nodes: blocks.map(({ address, body }) => {
-			const found = body.match(/\b(?:data\.)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*/g) ?? [];
-			return { address, dependsOn: [...new Set(found)].filter(other => other !== address && here.has(other)) };
-		})
-	};
+	return { title: title.trim(), blocks };
 }
 
-/** Follows one tool call. `add` answers only when another block is finished, so the canvas is not redrawn for each word. */
-export class DraftReader {
-	private json = '';
-	private count = -1;
-	private seen = 0;
-	private readonly known: ReadonlySet<string>;
+function connect(blocks: readonly Written[], known: ReadonlySet<string>): DraftNode[] {
+	const here = new Set([...known, ...blocks.map(block => block.address)]);
+	return blocks.map(({ address, names }) => ({ address, dependsOn: names.filter(other => other !== address && here.has(other)) }));
+}
 
+/** The design in one tool call. `known` are the addresses the architecture already has. */
+export function readDraft(json: string, known: ReadonlySet<string> = new Set(), pieces: ReadonlyMap<string, string> = new Map()): Draft {
+	const { title, blocks } = readBlocks(json, pieces);
+	return { title, nodes: connect(blocks, known) };
+}
+
+/**
+ * Follows the tool calls that write one design: a single one, the parts several Builders write at the same time, and
+ * corrections after them. `add` answers only when another block is finished, so the canvas is not redrawn for each word.
+ */
+export class DraftReader {
+	private readonly calls = new Map<string, { json: string; seen: number; title: string; blocks: readonly Written[]; read: boolean }>();
+	private readonly known: ReadonlySet<string>;
 	private readonly pieces: ReadonlyMap<string, string>;
 
 	constructor(known: ReadonlySet<string>, pieces: ReadonlyMap<string, string> = new Map()) { this.known = known; this.pieces = pieces; }
 
-	add(text: string): Draft | undefined {
-		this.json += text;
+	add(text: string, id = ''): Draft | undefined {
+		let call = this.calls.get(id);
+		if (!call) { this.calls.set(id, call = { json: '', seen: 0, title: '', blocks: [], read: false }); }
+		call.json += text;
 		// A block can only have ended when a closing brace arrived, and a reference when a quote or a space did.
-		if (this.count >= 0 && !/[}", ]/.test(this.json.slice(this.seen))) { this.seen = this.json.length; return undefined; }
-		this.seen = this.json.length;
-		const draft = readDraft(this.json, this.known, this.pieces);
-		if (draft.nodes.length === this.count) { return undefined; }
-		this.count = draft.nodes.length;
-		return draft;
+		const ended = !call.read || /[}", ]/.test(call.json.slice(call.seen));
+		call.seen = call.json.length;
+		if (!ended) { return undefined; }
+		const { title, blocks } = readBlocks(call.json, this.pieces);
+		if (call.read && blocks.length === call.blocks.length) { return undefined; }
+		Object.assign(call, { title, blocks, read: true });
+		return this.draft();
+	}
+
+	has(id: string): boolean { return this.calls.has(id); }
+
+	/** The whole input of one call. A design that is neither a part nor a correction replaces what was written before it. */
+	settle(id: string, input: unknown): Draft | undefined {
+		const { part, finish, remove } = (input ?? {}) as { part?: unknown; finish?: unknown; remove?: unknown };
+		const gone = new Set(Array.isArray(remove) ? remove : []);
+		const alone = !part && finish !== true;
+		let changed = false;
+		for (const [other, call] of this.calls) {
+			if (other === id) { continue; }
+			if (alone) { this.calls.delete(other); changed = true; continue; }
+			const blocks = call.blocks.filter(block => !gone.has(block.address));
+			changed ||= blocks.length !== call.blocks.length;
+			call.blocks = blocks;
+		}
+		return changed ? this.draft() : undefined;
+	}
+
+	private draft(): Draft {
+		const calls = [...this.calls.values()];
+		const blocks = new Map(calls.flatMap(call => call.blocks).map(block => [block.address, block]));
+		return { title: calls.at(-1)?.title ?? '', nodes: connect([...blocks.values()], this.known) };
 	}
 }

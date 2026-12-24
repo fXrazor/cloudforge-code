@@ -492,4 +492,8 @@ test('the agent settings show each sign-in, what is wrong with it, and why the A
 	assert.match(broken, /Run &lt;x&gt;/);
 	assert.match(broken, /data-id="claudeLogin"/);
 	assert.doesNotMatch(renderAiConnections({ engine: { state: 'ready' }, accounts: [], subscriptions: false }), /signInChatGPT/);
+	const agents = renderAiConnections({ engine: { state: 'ready' }, accounts: [], subscriptions: true, helper: 'Fast <one>', ownAgents: ['cost-adviser', '<x>'] });
+	assert.match(agents, /Fast &lt;one&gt;/);
+	assert.match(agents, /cost-adviser, &lt;x&gt;\./);
+	assert.match(ready, /The model of the chat/);
 });

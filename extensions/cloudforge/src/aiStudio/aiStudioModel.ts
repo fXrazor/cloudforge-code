@@ -293,7 +293,7 @@ export function bridgeProviderConfig(baseURL: string, models: readonly BridgeMod
 export const BRIDGE_CHAT_PATH = '/studio';
 
 /** Coding and web tools, and CloudForge tools that others cover, that only one kind of work needs, or that take long to learn. */
-const HEAVY_TOOL = /^(subagent|shell|glob|grep|webfetch|websearch|skill|cancel)$|cloudforge_(path|get_guide|service_graph|list_proposals|explain_resource|read_architecture_context|inspect_dependencies|preview_provider_upgrade|prepare_learning_task|get_topology_blueprint|scaffold_topology)$/;
+const HEAVY_TOOL = /^(subagent|shell|glob|grep|webfetch|websearch|skill|cancel)$|cloudforge_(path|project|get_guide|service_graph|list_proposals|explain_resource|read_architecture_context|inspect_dependencies|preview_provider_upgrade|prepare_learning_task|get_topology_blueprint|scaffold_topology)$/;
 const LIVE_TOOL = /cloudforge_live_\w+$/;
 
 /**
@@ -508,9 +508,10 @@ export type StudioEvent =
 	| { readonly type: 'idle'; readonly sessionID: string }
 	| { readonly type: 'failed'; readonly sessionID: string; readonly message: string }
 	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
-	| { readonly type: 'tool'; readonly sessionID: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
+	/** `askedBy` is the session of a Builder that writes a part of this chat's project. */
+	| { readonly type: 'tool'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
 	/** A piece of a tool's input, while the model writes it. */
-	| { readonly type: 'toolInput'; readonly sessionID: string; readonly id: string; readonly name: string; readonly delta: string }
+	| { readonly type: 'toolInput'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name: string; readonly delta: string }
 	/** `askedBy` is the session of a helper agent this chat started. The answer goes to that session. */
 	| { readonly type: 'permission'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string }
 	| { readonly type: 'question'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly questions: readonly AgentQuestion[] }
@@ -693,6 +694,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 	cloudforge_list_templates: 'Searched the Template Library',
 	cloudforge_get_template: 'Read a template',
 	cloudforge_build: 'Built the design',
+	cloudforge_project: 'Wrote the parts of the project',
 	cloudforge_submit_proposal: 'Sent a change for review',
 	cloudforge_scaffold_from_template: 'Proposed a template',
 	cloudforge_read_architecture_context: 'Read the architecture from the engine',
@@ -713,6 +715,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 /** A friendly label for a tool. MCP tools come as `<server>_<tool>`, so the CloudForge part is looked up too. */
 export function toolLabel(name: string, running = false): string {
 	if (running && name.endsWith('cloudforge_build')) { return 'Building the design'; }
+	if (running && name === 'cloudforge_project') { return 'Writing the parts of the project'; }
 	if (TOOL_LABELS[name]) {
 		return TOOL_LABELS[name];
 	}
