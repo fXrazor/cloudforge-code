@@ -1,0 +1,68 @@
+# Extending CloudForge's agents
+
+CloudForge owns two forks. Both stay close to the original project, so that new versions can be merged and our own part stays small.
+
+| | Ours | Original | What it does in CloudForge |
+| --- | --- | --- | --- |
+| CloudForge Agent | fXrazor/cloudforge-agent, branch `dev` | OpenCode, `anomalyco/opencode` `dev` | The engine behind the AI chat, the canvas AI and "CloudForge Agent" in the agents window |
+| CloudForge Orca | fXrazor/orca, branch `main` (to be renamed fXrazor/cloudforge-orca; GitHub forwards the old address) | Orca, `stablyai/orca` `main` | The window with several agents beside each other |
+
+People who use CloudForge see "CloudForge Agents", never the name Orca. Licence notices keep the original names. Inside the code the names `orca`, `orcad` and `ORCA_EDITION` stay: changing them would make every merge from the original a conflict.
+
+## What to change where
+
+| I want to | Change | Needs a build of the engine? |
+| --- | --- | --- |
+| Add an agent for myself | Agent settings, "Add an agent". It is one Markdown file in OpenCode's format, in the `my-agents` folder. Agents written for OpenCode can be copied in. | No |
+| Add an agent for everyone | `agents` in cloudforge-agent `packages/cloudforge-plugin/index.ts` | Yes |
+| Add know-how | A folder with a `SKILL.md` in `packages/cloudforge-plugin/skills/`. A `workflows.json` beside it adds steps to CloudForge Superpower. | Yes |
+| Add a tool that reads the project | `packages/cloudforge-context` | Yes |
+| Add a tool that changes the project | The Rust service, `service/src/live/`. It has to end in a change a person applies. | Service |
+| Change how a whole project is built | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs` | Both |
+| Add a provider of models | `src/ai/providerRuntime.ts` and `src/ai/model.ts` in `extensions/cloudforge` | No |
+| Change which OpenRouter models are offered | `src/ai/openRouter.ts`. A person chooses their own with "Choose models". | No |
+| Change the look of the agents window | CloudForge Orca `src/renderer/src/lib/edition/` and `cloudforge-edition.css` | Agents bundle |
+
+## Rules that keep merging easy
+
+1. In cloudforge-agent, write only in `packages/cloudforge`, `packages/cloudforge-context` and `packages/cloudforge-plugin`. Use OpenCode's plugin hooks and config, not changes to its core.
+2. In CloudForge Orca, keep differences behind `ORCA_EDITION=cloudforge` and in the `edition` folder.
+3. Keys of models never go to the engine. It asks through the bridge in `modelBridge.ts`.
+4. An agent file from somewhere else is text a stranger wrote. It can switch tools off, never on, and Terraform still changes only when a person presses Apply.
+
+## Taking in a new version
+
+OpenCode, about once a month:
+
+```sh
+git remote add upstream https://github.com/anomalyco/opencode   # once
+git fetch upstream dev && git merge upstream/dev
+bun install
+bun test                       # in packages/cloudforge, cloudforge-context and cloudforge-plugin
+bun run typecheck
+```
+
+Then, in `packages/cloudforge`, `bun run build`, `bun run bundle` and `bun run smoke`. The README there lists the four places that a new version can break.
+
+Orca:
+
+```sh
+git fetch --unshallow          # only in a shallow clone, otherwise the merge has no common history
+git remote add upstream https://github.com/stablyai/orca        # once
+git fetch upstream main && git merge upstream/main
+pnpm install && pnpm tc:web
+pnpm run build:cloudforge-agents
+```
+
+Merge, never rebase: other threads and people have these branches. An installer needs matching versions of all four repositories.
+
+## OpenRouter
+
+- The list of models with their prices is read from OpenRouter when it is connected and again after 12 hours. Nothing in it is written into the code, so new models appear by themselves. The first choice is two models of each maker, twelve in all, that can use tools.
+- `cloudforge.ai.openRouter.routing`: `balanced` (OpenRouter decides), `fastest` or `cheapest`.
+- `cloudforge.ai.openRouter.privateOnly`: only providers that do not keep or train on what is sent. On from the start.
+- "Helper model" in Agent settings: the Builders can use a quicker or cheaper model than the chat. CloudForge asks once per architecture before that model reads it.
+
+## Measuring
+
+The speed test runs the real engine and the real service with a stand-in for the model that has a fixed speed, so numbers from two days can be compared. It is in the project files under `whole-projects/harness`. Results: [agent-and-quiz-studio.md](agent-and-quiz-studio.md), "Building speed".
