@@ -8,7 +8,7 @@
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
-import { AGENTS_CSS } from './agentsView.ts';
+import { TABS_CSS } from './agentsView.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { toolLabel, toolSubject, type StudioAccount, type StudioItem } from './aiStudioModel.ts';
 
@@ -65,11 +65,11 @@ export function renderStudioItem(item: StudioItem): string {
 		}
 		case 'tool': {
 			const status = item.status === 'running' ? '<span class="spin" aria-label="Running"></span>' : item.status === 'done' ? ICON.ok : ICON.fail;
-			const subject = toolSubject(item.input);
+			const subject = item.status === 'running' && item.note || toolSubject(item.input);
 			const output = item.output?.trim()
 				? `<details class="tool-output"><summary>Result</summary><pre>${escapeHtml(item.output.trim())}</pre></details>`
 				: '';
-			return `<div class="tool ${item.status}" title="${escapeHtml(item.name)}"><div class="tool-line"><span class="tool-icon">${status}</span><span class="tool-label">${escapeHtml(toolLabel(item.name))}</span>${subject ? `<code class="tool-subject">${escapeHtml(subject)}</code>` : ''}</div>${output}</div>`;
+			return `<div class="tool ${item.status}" title="${escapeHtml(item.name)}"><div class="tool-line"><span class="tool-icon">${status}</span><span class="tool-label">${escapeHtml(toolLabel(item.name, item.status === 'running'))}</span>${subject ? `<code class="tool-subject">${escapeHtml(subject)}</code>` : ''}</div>${output}</div>`;
 		}
 		case 'permission': {
 			const what = actionText(item.action);
@@ -96,6 +96,8 @@ export function renderStudioItem(item: StudioItem): string {
 		}
 		case 'pages':
 			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
+		case 'ready':
+			return `<section class="card" aria-label="Ready-made design"><header><strong>${escapeHtml(item.name)}</strong></header><p class="muted small">Already in your library, ${item.resources} ${item.resources === 1 ? 'resource' : 'resources'}. Use it now, or wait for the AI's own design.</p><div class="actions"><button data-action="readyOpen" data-id="${escapeHtml(item.id)}">Open design</button></div></section>`;
 		case 'notice':
 			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button>' : ''}</div>`;
 	}
@@ -199,6 +201,14 @@ export function renderStudioEmpty(hasArchitecture: boolean, accountsHtml = '', l
 	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${resume}${quick}${quiz}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${accountsHtml ? `<p class="muted small">Subscriptions</p>${accountsHtml}` : ''}${more}</div>`;
 }
 
+/** The first page of the conversation when it is open on the canvas, where people come to build. */
+export function renderCanvasEmpty(last: string | undefined, blank: boolean): string {
+	const ideas = blank
+		? ['A simple web app with a database on Azure', 'A hub and spoke network on Azure', 'A static website with a CDN on AWS']
+		: ['Add a private subnet with a virtual machine', 'What would break if I remove this?', 'Make this more secure'];
+	return `<div class="empty"><h2>What do you want to build?</h2><p>Say it in your own words. It appears on the canvas while the model writes, and nothing changes until you press Apply.</p>${last ? `<div class="chips"><button class="chip" data-action="continue">Continue: ${escapeHtml(last)}</button></div>` : ''}<div class="chips">${ideas.map(idea => `<button class="chip" data-action="suggest" data-text="${escapeHtml(idea)}">${escapeHtml(idea)}</button>`).join('')}</div><p class="muted small"><a href="#" data-action="guide">Design step by step</a> · <a href="#" data-action="openSide">Open in the side panel</a></p></div>`;
+}
+
 export interface StudioComment {
 	readonly id: string;
 	readonly target: string;
@@ -230,7 +240,7 @@ export function buildStudioHtml(nonce: string, cspSource: string): string {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:; frame-src http://127.0.0.1:*;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:; ">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style nonce="${nonce}">
 :root { --violet: #8B5CF6; }
@@ -337,20 +347,15 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
-${AGENTS_CSS}${CODE_CSS}${STUDY_CSS}</style>
+${TABS_CSS}${CODE_CSS}${STUDY_CSS}</style>
 </head>
 <body>
 <div class="tabs" role="tablist" aria-label="AI Studio">
 	<button role="tab" id="tab-chat" data-tab="chat" aria-controls="chat">Chat</button>
 	<button role="tab" id="tab-study" data-tab="study" aria-controls="study">Quiz</button>
-	<button role="tab" id="tab-agents" data-tab="agents" aria-controls="agents">Agents</button>
-	<span class="grow"></span><button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
+	<span class="grow"></span><button data-action="agentsWindow" title="Several agents side by side, in a window of their own">CloudForge Agents</button><button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
 </div>
 <div class="panes">
-<section id="agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
-	<div id="agentsHead"></div>
-	<div id="agentsWide" hidden><p>Agents need more room than this side bar.</p><button class="primary" data-action="agentsWide">Open beside the canvas</button></div>
-</section>
 ${STUDY_HTML}
 <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
 <div class="top">
@@ -424,9 +429,9 @@ ${STUDY_HTML}
 	if (saved && typeof saved.draft === 'string') { input.value = saved.draft; }
 	const remember = change => vscode.setState({ ...vscode.getState(), ...change });
 
-	// Tabs. Each place that shows AI Studio has its own, so the chat can stay in the side bar while the agents have an editor.
+	// Tabs. Each place that shows AI Studio has its own, so the chat can stay in the side bar while a quiz has an editor.
 	const tabs = [...document.querySelectorAll('[role=tab]')];
-	let tab = saved && (saved.tab === 'agents' || saved.tab === 'study') ? saved.tab : 'chat';
+	let tab = saved && saved.tab === 'study' ? 'study' : 'chat';
 	function showTab(next, focus) {
 		tab = next;
 		for (const item of tabs) {
@@ -439,7 +444,6 @@ ${STUDY_HTML}
 		placeStudy(tab === 'study');
 		remember({ tab });
 		vscode.postMessage({ type: 'tab', text: tab });
-		frameAgents();
 	}
 	for (const item of tabs) {
 		item.addEventListener('click', () => showTab(item.dataset.tab));
@@ -450,35 +454,6 @@ ${STUDY_HTML}
 	}
 
 ${STUDY_SCRIPT}
-	// Agent Studio's own page, from this computer. One frame per server; a new server needs a new address.
-	const agentsPane = document.getElementById('agents');
-	const NARROW = 560;
-	let studio = { generation: 0, ready: false }, frame, asked = 0;
-	const theme = () => /vscode-(light|high-contrast-light)/.test(document.body.className) ? 'light' : 'dark';
-	function frameAgents() {
-		if (frame && frame.generation !== (studio.ready ? studio.generation : 0)) { frame.node.remove(); frame = undefined; }
-		const narrow = innerWidth < NARROW;
-		document.getElementById('agentsWide').hidden = !studio.ready || !narrow;
-		if (frame) { frame.node.hidden = narrow; }
-		if (tab === 'agents' && studio.ready && !narrow && !frame && asked !== studio.generation) {
-			asked = studio.generation;
-			vscode.postMessage({ type: 'agentsFrame' });
-		}
-	}
-	function openFrame(m) {
-		if (!studio.ready || m.generation !== studio.generation || frame) { return; }
-		const node = document.createElement('iframe');
-		node.title = 'Agent Studio';
-		node.allow = 'clipboard-read; clipboard-write; local-network-access';
-		const url = new URL(m.url);
-		url.searchParams.set('theme', theme());
-		node.src = url.href;
-		agentsPane.appendChild(node);
-		frame = { node, origin: url.origin, generation: m.generation };
-		frameAgents();
-	}
-	addEventListener('resize', frameAgents);
-	new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', theme: theme() }, frame.origin); } }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 	thread.addEventListener('scroll', () => { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 24; });
 	function submit() {
 		if (!canSend || (guiding && busy)) { return; }
@@ -520,29 +495,11 @@ ${STUDY_SCRIPT}
 	window.addEventListener('message', event => {
 		const m = event.data;
 		if (!m) { return; }
-		if (frame && event.source === frame.node.contentWindow) {
-			// The page in the frame can say that it is connected and ask to open a web link. CloudForge checks the link.
-			if (event.origin !== frame.origin) { return; }
-			if (m.type === 'cloudforge-agents-ready') { vscode.postMessage({ type: 'agentsReady' }); }
-			if (m.type === 'cloudforge-agents-open' && typeof m.url === 'string') { vscode.postMessage({ type: 'agentsOpen', text: m.url }); }
-			return;
-		}
 		if (m.type === 'tab') { showTab(m.tab); return; }
-		if (m.type === 'agentsFrame') { openFrame(m); return; }
 		if (m.type === 'tutor') { openTutor(); return; }
 		if (m.type === 'focus') { showTab('chat'); input.focus(); return; }
 		if (m.type === 'prefill') { if (!input.value.trim()) { input.value = m.text || ''; remember({ draft: input.value, chat }); } input.focus(); return; }
 		if (m.type !== 'render') { return; }
-		if (m.agentStudio.html !== studio.html) {
-			const head = document.getElementById('agentsHead');
-			const open = !!head.querySelector('details[open]');
-			const held = head.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
-			head.innerHTML = m.agentStudio.html;
-			if (open) { head.querySelector('details')?.setAttribute('open', ''); }
-			if (held) { (head.querySelector('[data-action="' + held + '"]') || head.querySelector('button') || head).focus(); }
-		}
-		studio = m.agentStudio;
-		frameAgents();
 		if (m.study) { drawStudy(m.study); }
 		busy = !!m.busy;
 		guiding = m.guiding;

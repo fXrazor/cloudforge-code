@@ -39,3 +39,15 @@ MenuRegistry.appendMenuItem(MenuId.TitleBar, {
 	when: ContextKeyExpr.and(shown, ContextKeyExpr.has('config.window.commandCenter').negate()),
 	order: 1,
 });
+
+// CloudForge Agents has a window of its own, so it is in the title bar whatever assistant the chat uses.
+MenuRegistry.appendMenuItem(MenuId.TitleBar, {
+	command: {
+		id: 'cloudforge.aiStudio.agents',
+		title: localize('cloudforge.agents.open', "CloudForge Agents"),
+		icon: Codicon.organization,
+	},
+	group: 'navigation',
+	when: ContextKeyExpr.notEquals('config.cloudforge.aiStudio.titleBar', false),
+	order: 2,
+});

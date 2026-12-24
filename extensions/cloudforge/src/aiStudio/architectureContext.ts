@@ -23,6 +23,8 @@ export function architectureContext(graph: Graph, selected: string, question = '
 		ranked.push({ address, score });
 	}
 	const focus = addresses.get(selected);
+	/** What the question is about, best first. */
+	const relevant = ranked.filter(item => item.score > 0).sort((a, b) => b.score - a.score).map(item => item.address);
 	const roots = new Set(ranked.filter(item => item.score >= 3 || ranked.length <= 12).map(item => item.address));
 	if (!roots.size) {
 		for (const item of ranked.sort((a, b) => b.score - a.score).slice(0, 12)) { roots.add(item.address); }
@@ -49,5 +51,5 @@ export function architectureContext(graph: Graph, selected: string, question = '
 	while (serialize().length > 3600 && list.length) { list.pop(); }
 	if (serialize().length > 3600) { data.focus = undefined; }
 	const text = serialize();
-	return { text, tokens: Math.ceil(text.length / 4), focus: data.focus, count: list.length, total: ranked.length };
+	return { text, tokens: Math.ceil(text.length / 4), focus: data.focus, count: list.length, total: ranked.length, relevant };
 }

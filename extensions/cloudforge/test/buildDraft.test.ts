@@ -1,0 +1,115 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { listenToToolInput, ToolInputFeed, toolInputListener } from '../src/ai/toolInput.ts';
+import { BridgeStream, applyEvent, proposalIn, toolSubject, type Transcript } from '../src/aiStudio/aiStudioModel.ts';
+import { DraftReader, partialTexts, readDraft } from '../src/aiStudio/buildDraft.ts';
+import { parsePieces, piecesText } from '../src/aiStudio/library.ts';
+import { chatContext } from '../src/aiStudio/chatContext.ts';
+
+const HCL = `resource "azurerm_resource_group" "app" {
+  name = "rg-\u00e9\\"x\\""
+}
+
+variable "size" {}
+
+resource "azurerm_virtual_network" "main" {
+  resource_group_name = azurerm_resource_group.app.name
+  tags = { note = "}" }
+}
+
+resource "azurerm_subnet" "web" {
+  virtual_network_name = azurerm_virtual_network.main.name
+  other = data.azurerm_client_config.me.id
+}
+`;
+
+test('a design is read while it is written, one finished block at a time', () => {
+	const input = JSON.stringify({ title: 'Web "app"', remove: ['a.b', { x: ['"'] }], hcl: HCL });
+	const reader = new DraftReader(new Set(['data.azurerm_client_config.me']));
+	const seen: number[] = [];
+	let last;
+	for (const letter of input) {
+		const draft = reader.add(letter);
+		if (draft) { seen.push(draft.nodes.length); last = draft; }
+	}
+	assert.deepEqual(seen, [0, 1, 2, 3]);
+	assert.equal(last!.title, 'Web "app"');
+	assert.deepEqual(last!.nodes, [
+		{ address: 'azurerm_resource_group.app', dependsOn: [] },
+		{ address: 'azurerm_virtual_network.main', dependsOn: ['azurerm_resource_group.app'] },
+		{ address: 'azurerm_subnet.web', dependsOn: ['azurerm_virtual_network.main', 'data.azurerm_client_config.me'] }
+	]);
+	// Wherever it is cut off, nothing breaks.
+	for (let end = 0; end < input.length; end += 7) { readDraft(input.slice(0, end)); }
+	assert.equal(partialTexts('{"title":"a\\u00').title, 'a');
+	assert.deepEqual(partialTexts('nothing'), {});
+});
+
+test('a design named by its reference is drawn before the model writes a block', () => {
+	const pieces = new Map([['design:vm', 'resource "a_net" "main" {\n}\n\nresource "a_vm" "main" {\n  net = a_net.main.id\n}'], ['design:vm-large', 'resource "a_big" "x" {\n}']]);
+	const reader = new DraftReader(new Set(), pieces);
+	const steps = ['{"title":"VM","use":"design:vm', '",', '"hcl":"resource \\"a_net\\" \\"main\\" {\\n}'].map(text => reader.add(text)?.nodes.map(node => node.address));
+	assert.deepEqual(steps, [[], ['a_net.main', 'a_vm.main'], undefined]);
+	assert.deepEqual(readDraft('{"use":"design:vm-large design:vm"}', new Set(), pieces).nodes.map(node => node.address), ['a_big.x', 'a_net.main', 'a_vm.main']);
+	assert.equal(readDraft('{"use":"design:unknown "}', new Set(), pieces).nodes.length, 0);
+});
+
+test('the library is offered by reference, and a strange answer is left out', () => {
+	const found = parsePieces({ designs: [{ ref: 'design:vm', name: 'VM', summary: 'One.', fits: true, resources: ['a.b'], variablesToFill: ['key'], hcl: 'secret text' }, { ref: 'x y', hcl: '' }], blocks: [{ ref: 'block:vm/a.b', from: 'VM', brings: [], hcl: '' }, null] });
+	assert.deepEqual(found.map(piece => [piece.ref, piece.fits]), [['design:vm', true], ['block:vm/a.b', false]]);
+	assert.match(piecesText(found)!, /design:vm \(VM\. One\. Has: a\.b\. The user fills in: key\.\)/);
+	assert.ok(!piecesText(found)!.includes('secret text'));
+	assert.deepEqual([parsePieces(undefined), piecesText([])], [[], undefined]);
+});
+
+test('a tool call reaches the engine in pieces and is not sent twice', () => {
+	const pieces: string[] = [];
+	const stream = new BridgeStream('id', 'm', 1);
+	const heard = listenToToolInput(piece => pieces.push(stream.toolInput(piece)));
+	const feed = new ToolInputFeed(toolInputListener(heard.modelOptions));
+	feed.grown({ id: 'c1', name: '', args: '' });
+	feed.grown({ id: 'c1', name: 'build', args: '{"a"' });
+	feed.grown({ id: 'c1', name: 'build', args: '{"a":1}' });
+	feed.grown({ id: 'c1', name: 'build', args: '{"a":1}' });
+	heard.dispose();
+	assert.equal(toolInputListener(heard.modelOptions), undefined);
+	const calls = pieces.map(piece => JSON.parse(piece.slice(6)).choices[0].delta.tool_calls[0]);
+	assert.deepEqual(calls, [
+		{ index: 0, id: 'c1', type: 'function', function: { name: 'build', arguments: '{"a"' } },
+		{ index: 0, function: { arguments: ':1}' } }
+	]);
+	assert.equal(stream.part({ kind: 'toolCall', id: 'c1', name: 'build', input: { a: 1 } }), '');
+	assert.match(stream.part({ kind: 'toolCall', id: 'c2', name: 'other', input: {} }), /"index":1,"id":"c2"/);
+	assert.match(stream.end(), /tool_calls/);
+});
+
+test('a long answer of the build tool still leads to its change', () => {
+	const id = 'prop-' + 'a'.repeat(32);
+	const start: Transcript = { sessionID: 's', busy: true, items: [] };
+	const after = applyEvent(start, { type: 'tool', sessionID: 's', id: 't', name: 'cloudforge_cloudforge_build', status: 'done', output: 'x '.repeat(5000) + id });
+	const tool = after.items[0];
+	assert.ok(tool.kind === 'tool' && tool.output!.length < 4100);
+	assert.equal(tool.kind === 'tool' && proposalIn(tool.name, tool.output), id);
+	assert.equal(toolSubject({ title: 'Web app' }), 'Web app');
+	assert.equal(applyEvent(after, { type: 'toolInput', sessionID: 's', id: 't', name: 'x', delta: '{' }), after);
+});
+
+test('a message brings what the agent would look up first', async () => {
+	const asked: string[] = [];
+	const node = (id: string, resourceType: string, name: string) => ({ id, kind: 'resource', resourceType, name });
+	const graph = { workspaceId: 'w', architectureId: 'a', sourceRevision: '1'.repeat(64), diagnostics: [], edges: [{ fromId: '1', toId: '2', kind: 'reference' }], nodes: [node('1', 'azurerm_virtual_network', 'main'), node('2', 'azurerm_subnet', 'web'), node('3', 'azurerm_storage_account', 'logs')] };
+	const host = { getGraph: () => graph, callService: async (method: string, params: Record<string, unknown>) => { asked.push(method + ' ' + params.address); return { ok: true, value: { found: true, file: 'main.tf', hcl: 'resource # ' + params.address } }; } } as never;
+	const context = await chatContext(host, '', 'Rename the web subnet');
+	assert.deepEqual(asked, ['agentReadResource azurerm_subnet.web']);
+	assert.match(context!.overview, /azurerm_storage_account\.logs/);
+	assert.match(context!.blocks, /resource # azurerm_subnet\.web/);
+	const empty = await chatContext({ getGraph: () => ({ ...graph, nodes: [] }), callService: async () => { throw new Error('not asked'); } } as never, '', 'Build a web app');
+	assert.match(empty!.overview, /empty/);
+	const broken = await chatContext({ getGraph: () => graph, callService: async () => { throw new Error('gone'); } } as never, '1', 'x');
+	assert.equal(broken!.blocks, '');
+});

@@ -66,6 +66,9 @@ export interface ModelFacts {
 /** Facts by `provider/model`, the id VS Code knows the model by. Filled each time the models are listed. */
 export const modelFacts = new Map<string, ModelFacts>();
 
+/** Loads a model on this computer into memory ahead of the first message, and answers how much of it the graphics card holds. */
+export const localModels: { load?: (id: string) => Promise<number | undefined> } = {};
+
 export interface AiProviderView {
 	readonly id: string;
 	readonly name: string;
@@ -531,9 +534,19 @@ export function buildAnthropicChatPayload(
 			mapped.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: msg.text });
 		}
 	}
+	// Each turn of an agent sends everything again. Marked like this, Anthropic reads the instructions, the tools and the
+	// conversation so far from its cache, which is much faster and cheaper than reading them anew.
+	const cache = { cache_control: { type: 'ephemeral' } };
+	const last = mapped.at(-1);
+	if (last && tools.length) {
+		const content = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content as Record<string, unknown>[];
+		const end = content.at(-1);
+		// An empty text cannot be marked.
+		if (end && end.text !== '') { last.content = [...content.slice(0, -1), { ...end, ...cache }]; }
+	}
 	const body: Record<string, unknown> = {
 		model: modelId,
-		...(system.length ? { system: system.join('\n\n') } : {}),
+		...(system.length ? { system: tools.length ? [{ type: 'text', text: system.join('\n\n'), ...cache }] : system.join('\n\n') } : {}),
 		messages: mapped,
 		stream: true,
 		max_tokens: maxOutputTokens
@@ -573,6 +586,25 @@ export function ollamaContext(characters: number, maxOutputTokens: number, limit
 	return Math.min(Math.max(size, previous), Math.max(limit, 2048));
 }
 
+/** How long a model stays in memory after an answer. Ollama's own five minutes are over while a person reads and tries things. */
+const OLLAMA_KEEP = '30m';
+
+/** An agent's instructions and tools, in characters: what a model is made ready for before the first message. */
+const AGENT_CHARACTERS = 36_000;
+
+/** Loads a model without asking it anything. The context has to be the one the first message needs, or Ollama loads it twice. */
+export function buildOllamaLoadPayload(modelId: string, limit: number, previous = 0): { readonly model: string; readonly messages: readonly []; readonly keep_alive: string; readonly options: { readonly num_ctx: number } } {
+	return { model: modelId, messages: [], keep_alive: OLLAMA_KEEP, options: { num_ctx: ollamaContext(AGENT_CHARACTERS, 4096, limit, previous) } };
+}
+
+/** How much of a loaded model is on the graphics card, from 0 to 1, as Ollama's `/api/ps` reports it. */
+export function ollamaOnGraphicsCard(payload: unknown, modelId: string): number | undefined {
+	const models = isRecord(payload) && Array.isArray(payload.models) ? payload.models : [];
+	const found = models.find(model => isRecord(model) && (model.name === modelId || model.model === modelId || model.name === `${modelId}:latest`));
+	if (!isRecord(found) || typeof found.size !== 'number' || found.size <= 0) { return undefined; }
+	return Math.min(1, (typeof found.size_vram === 'number' ? found.size_vram : 0) / found.size);
+}
+
 export function buildOllamaChatPayload(
 	modelId: string,
 	messages: readonly NormalizedChatMessage[],
@@ -594,6 +626,7 @@ export function buildOllamaChatPayload(
 		model: modelId,
 		messages: mapped,
 		stream: true,
+		keep_alive: OLLAMA_KEEP,
 		options: { num_ctx: contextTokens, num_predict: Math.min(maxOutputTokens, Math.floor(contextTokens / 2)) },
 		...(tools.length ? { tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {})
 	};

@@ -240,6 +240,8 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: { text: 'x'.repeat(70_000) } }), undefined);
 		const search = { query: 'Which subnets can this NSG use?', mode: 'online', cacheMegabytes: 20, tokens: 1000 };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('searchKnowledge', search), search);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('recallLibrary', { query: 'linux vm' }), { query: 'linux vm' });
+		assert.strictEqual(validateCloudForgeServiceParams('recallLibrary', { query: 'x'.repeat(6001) }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, mode: 'https://example.com' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, query: 'x'.repeat(6001) }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: 'azurerm_subnet' }), { workspaceId, resourceType: 'azurerm_subnet' });
