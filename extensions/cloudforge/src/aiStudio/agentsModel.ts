@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// AI Studio, Agents tab: the pure parts. The tab shows Orca's interface (MIT, Lovecast Inc.) from the server
+// CloudForge Agents: the pure parts. The window shows Orca's interface (MIT, Lovecast Inc.) from the server
 // CloudForge ships in `cloudforge-agents`, with CloudForge's own agent engine as one of its agents.
 
 import * as path from 'node:path';
@@ -118,7 +118,7 @@ export function engineStamp(stat: { readonly size: number; readonly mtimeMs: num
 	return `${stat.size}:${Math.round(stat.mtimeMs)}`;
 }
 
-/** Engine config for CloudForge Agent in the Agents tab: the engine's own rules, our plugin and the connected models. */
+/** Engine config for CloudForge Agent in the CloudForge Agents window: the engine's own rules, our plugin and the connected models. */
 export function agentConfig(input: {
 	readonly rules: Record<string, unknown>;
 	readonly plugin: string;
@@ -174,7 +174,7 @@ export function agentCalls(link: string, configFile: string, dataRoot: string): 
 	];
 }
 
-/** Applied once. Afterwards these are the user's own choices in Agent Studio's settings. */
+/** Applied once. Afterwards these are the user's own choices in CloudForge Agents's settings. */
 export const FIRST_START_CALLS: readonly RpcCall[] = [
 	// Orca starts agents with full access. Here they ask before they run a command or change a file.
 	{ method: 'settings.mutateAgentLaunch', params: { type: 'permission', choice: 'ask' } },

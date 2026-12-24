@@ -49,11 +49,13 @@ const asked: string[] = [];
 
 class Emitter { private readonly set = new Set<(v: unknown) => void>(); readonly event = (fn: (v: unknown) => void) => { this.set.add(fn); return { dispose: () => this.set.delete(fn) }; }; fire(v?: unknown) { for (const fn of [...this.set]) { fn(v); } } dispose() { this.set.clear(); } }
 class Disposable { private readonly fn: () => void; constructor(fn: () => void) { this.fn = fn; } dispose() { this.fn(); } static from(...items: { dispose(): void }[]) { return new Disposable(() => items.forEach(item => item.dispose())); } }
+interface FakePanel { type: string; revealed: number; sent: Message[]; say: (message: Message) => void; close: () => void; webview: Record<string, unknown> }
+const panels: FakePanel[] = [];
 const chatModels = new Emitter();
 const commands = new Map<string, (...args: unknown[]) => unknown>();
 let provider: { resolveWebviewView(view: unknown): void };
 (globalThis as Record<string, unknown>).__vscode = {
-	Disposable, EventEmitter: Emitter, ViewColumn: { Beside: -2 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {},
+	Disposable, EventEmitter: Emitter, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {},
 	CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => undefined) }; cancel() { } dispose() { } },
 	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
 	Uri: { parse: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
@@ -64,7 +66,13 @@ let provider: { resolveWebviewView(view: unknown): void };
 		createStatusBarItem: () => ({ show() { }, hide() { }, dispose() { } }),
 		registerWebviewViewProvider: (_: string, value: typeof provider) => { provider = value; return new Disposable(() => undefined); },
 		showInformationMessage: async (text: string) => { asked.push(text); return answers.length ? answers.shift() : 'Allow architecture chat'; },
-		showWarningMessage: async () => undefined
+		showWarningMessage: async () => undefined,
+		createWebviewPanel: (type: string) => {
+			const panel = { type, revealed: 0, html: '', sent: [] as Message[], say: (_: Message) => { }, close: () => { }, reveal() { this.revealed++; }, dispose() { this.close(); }, onDidDispose(fn: () => void) { this.close = fn; return new Disposable(() => undefined); }, webview: {} as Record<string, unknown> };
+			panel.webview = { cspSource: 'x', onDidReceiveMessage: (fn: typeof panel.say) => { panel.say = fn; return new Disposable(() => undefined); }, postMessage: async (message: Message) => { panel.sent.push(message); } };
+			panels.push(panel);
+			return panel;
+		}
 	},
 	commands: { registerCommand: (id: string, fn: (...args: unknown[]) => unknown) => { commands.set(id, fn); return new Disposable(() => undefined); }, executeCommand: async (id: string, ...args: unknown[]) => commands.get(id)?.(...args) }
 };
@@ -93,6 +101,7 @@ const quizTemplate = {
 
 let found: () => unknown = () => ({ ok: false, error: { code: 'X' } });
 
+let library: unknown;
 let selected: string | undefined;
 
 const proposal = `prop-${'a'.repeat(32)}`;
@@ -116,6 +125,7 @@ async function open(workspaceState = memento()) {
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
+			if (method === 'recallLibrary' && library) { return { ok: true, value: library } as never; }
 			if (method === 'searchKnowledge') { return found() as never; }
 			if (method === 'study') { return { ok: true, value: study(params as { op: string }) } as never; }
 			return { ok: false, error: { code: 'X' } } as never;
@@ -344,7 +354,9 @@ test('a lab opens its quiz in the Quiz tab, the tutor gets the question without 
 	assert.match(engine.prompts[2].text, /The right answer is: .*\ba\b[^]*So\./);
 	s.say({ type: 'tab', text: 'chat' });
 	await s.chat('Thanks');
-	assert.equal(engine.prompts[3].text, 'Thanks', 'on the Chat tab a message goes as it is');
+	assert.match(engine.prompts[3].text, /^Thanks\n[^]*azurerm_subnet\.app/, 'on the Chat tab the architecture goes along');
+	await s.chat('Thanks');
+	assert.equal(engine.prompts[4].text, 'Thanks', 'and only once while it stays the same');
 	s.studio.dispose();
 	const again = await open(s.workspaceState);
 	await again.until('the last chat is offered', () => again.text().includes('Continue: help me'));
@@ -419,7 +431,43 @@ test('the block selected on the canvas goes with the message, unless it is not i
 	assert.ok(!s.text().includes('Selected on the canvas'));
 	selected = 'of-another-canvas';
 	await s.chat('And now?');
-	assert.equal(engine.prompts[1].text, 'And now?');
+	assert.match(engine.prompts[1].text, /^And now\?/);
+	assert.ok(!engine.prompts[1].text.includes('Selected on the canvas'));
 	selected = undefined;
+	s.studio.dispose();
+});
+
+test('CloudForge Agents opens once, in a window of its own, and AI Studio has no tab for it', async () => {
+	const s = await open();
+	let moved = 0;
+	commands.set('workbench.action.moveEditorToNewWindow', () => { moved++; });
+	await commands.get('cloudforge.aiStudio.agents')!();
+	await commands.get('cloudforge.aiStudio.agents')!();
+	const [panel, ...others] = panels.filter(panel => panel.type === 'cloudforge.agentsPanel');
+	assert.deepEqual([others.length, panel.revealed, moved], [0, 1, 1]);
+	assert.match(String(panel.webview.html), /<main id="agents">/);
+	panel.say({ type: 'agentsHello' });
+	await s.until('the page is filled', () => panel.sent.some(message => /<h2>CloudForge Agents<\/h2>[^]*Start agents on Shop/.test(String(message.html))));
+	const before = panel.sent.length;
+	// A window that moved starts its page over and gets everything again.
+	panel.say({ type: 'agentsHello' });
+	await s.until('it is filled again', () => panel.sent.length > before);
+	panel.close();
+	await commands.get('cloudforge.aiStudio.agents')!();
+	assert.equal(moved, 2, 'after closing it opens again');
+	s.studio.dispose();
+});
+
+test('what the library has goes along by reference, and a design that fits is offered at once', async () => {
+	library = { designs: [{ ref: 'design:own.vm', name: 'Our VM', summary: 'One VM.', fits: true, resources: ['a_vm.main'], variablesToFill: [], hcl: 'resource "a_vm" "main" {\n}' }], blocks: [] };
+	const s = await open();
+	await s.chat('Build a VM');
+	assert.match(engine.prompts[0].text, /^Build a VM\n[^]*"use" of cloudforge_build[^]*design:own\.vm/);
+	assert.match(s.text(), /Our VM[^]*data-action="readyOpen"/);
+	let opened: unknown;
+	commands.set('cloudforge.templates.openTemplate', id => { opened = id; });
+	s.say({ type: 'action', action: 'readyOpen', id: /data-action="readyOpen" data-id="([^"]+)"/.exec(s.text())![1] });
+	await s.until('the library opens', () => opened === 'own.vm');
+	library = undefined;
 	s.studio.dispose();
 });
