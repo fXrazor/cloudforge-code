@@ -246,6 +246,7 @@
 	"command.documents.show": "Open All Pages",
 	"command.documents.groupByFolder": "Show Pages by Folder",
 	"command.documents.groupByType": "Show Pages by Type",
+	"command.documents.groupByTag": "Show Pages by Tag",
 	"command.documents.open": "Open as Page",
 	"command.documents.openBeside": "Open to the Side",
 	"command.documents.openText": "Open as Text",
@@ -261,5 +262,12 @@
 	"view.documents.noFolder": "Open a project to see and write its documents.",
 	"config.documents.folder": "Folder of the project for new pages. Markdown files elsewhere in the project are listed too.",
 	"config.documents.autoSave": "Save a page shortly after you stop typing. Turn it off to save pages yourself.",
-	"command.documents.ask": "Give to AI Studio"
+	"command.documents.ask": "Give to AI Studio",
+	"command.documents.link": "Turn into a Link",
+	"command.documents.movePane": "Move This Pane…",
+	"command.documents.resetPanes": "Put the Page Panes Back",
+	"viewContainer.page": "Page",
+	"view.page.links": "Links",
+	"view.page.outline": "Outline",
+	"view.page.graph": "Graph"
 }

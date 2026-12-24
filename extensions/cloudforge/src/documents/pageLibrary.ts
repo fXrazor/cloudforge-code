@@ -38,13 +38,7 @@ export function pageLibrary(files: readonly ReadFile[], folder: string): { pages
 	return { pages: pages.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })), names };
 }
 
-const letters = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Pages that name this one without linking to it. Short names would match everywhere, so they are left out. */
-export function mentionsOf(page: PageSummary, files: readonly ReadFile[], pages: readonly PageSummary[]): string[] {
-	const names = [...new Set([page.title, nameOf(page.path)])].filter(name => name.length >= 4 && !isDay(name)); if (!names.length) { return []; }
-	const match = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map(letters).join('|')})(?![\\p{L}\\p{N}])`, 'iu'); const linked = new Set(pages.filter(item => item.links.includes(page.path)).map(item => item.path));
-	return files.filter(file => file.path !== page.path && !linked.has(file.path) && match.test(file.text)).slice(0, 50).map(file => file.path);
-}
-
-/** Only what other pages need to know about a page: enough for links, backlinks and the graph. */
-export const slimPage = (page: PageSummary): PageSummary => ({ ...page, properties: page.properties.filter(item => ['status', 'due', 'aliases', 'part of', 'blocked by'].includes(item.key.toLowerCase())), tasks: [], missing: [], resources: [], excerpt: '' });
+/** Only what other pages need to know about a page. Nothing in it changes while somebody only types, so nothing has to be sent then. */
+export const slimPage = (page: PageSummary): PageSummary => ({ ...page, properties: page.properties.filter(item => ['status', 'due', 'aliases', 'part of', 'blocked by'].includes(item.key.toLowerCase())), tasks: [], missing: [], resources: [], words: 0, created: 0, updated: 0, excerpt: '' });
+/** What the graph draws and searches. */
+export const graphPage = (page: PageSummary): PageSummary => ({ ...page, tasks: [], words: 0, created: 0, updated: 0, excerpt: '' });
