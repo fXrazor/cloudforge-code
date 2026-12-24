@@ -34,6 +34,7 @@ import {
 	streamError,
 	toolInput
 } from '../src/ai/model.ts';
+import { isOpenRouter, offeredModels, openRouterOptions, parseOpenRouterModels, priceText } from '../src/ai/openRouter.ts';
 
 test('validates AI provider endpoints: allows loopback HTTP and remote HTTPS, blocks remote HTTP and embedded credentials', () => {
 	assert.equal(validateProviderEndpointUrl('http://127.0.0.1:11434/v1/'), 'http://127.0.0.1:11434/v1');
@@ -274,4 +275,39 @@ test('errors inside a stream and cut-off tool calls are not taken for answers', 
 	assert.equal(streamError('data: [DONE]'), undefined);
 	assert.deepEqual(toolInput('a', ''), {});
 	assert.throws(() => toolInput('cloudforge_node', '{"ref":"azurerm'), /cut off while it was calling cloudforge_node/);
+});
+
+test('OpenRouter models come with their own limits and prices, and only those that can work as an agent', () => {
+	const entry = (id: string, more: object = {}) => ({ id, name: id.toUpperCase(), context_length: 200000, top_provider: { max_completion_tokens: 64000 }, pricing: { prompt: '0.000003', completion: '0.000015' }, supported_parameters: ['tools'], architecture: { output_modalities: ['text'] }, ...more });
+	const now = Date.parse('2026-12-24');
+	const models = parseOpenRouterModels({ data: [
+		entry('a/big'), entry('a/words', { supported_parameters: ['temperature'] }), entry('a/picture', { architecture: { output_modalities: ['image'] } }),
+		entry('a/old', { expiration_date: '2026-12-01' }), entry('a/router', { pricing: { prompt: '-1', completion: '-1' } }), entry('a/small', { context_length: 8000 }),
+		entry('b/free:free', { pricing: { prompt: '0', completion: '0' }, top_provider: null, context_length: 40000 }), entry('bad id'), null
+	] }, now);
+	assert.deepEqual(models, [
+		{ id: 'a/big', name: 'A/BIG', maxInputTokens: 168000, maxOutputTokens: 32000, inputPrice: 3, outputPrice: 15 },
+		{ id: 'b/free:free', name: 'B/FREE:FREE', maxInputTokens: 23616, maxOutputTokens: 16384, inputPrice: 0, outputPrice: 0 }
+	]);
+	assert.deepEqual(models.map(priceText), ['$3 in, $15 out per million tokens', 'Free']);
+	assert.equal(priceText({ ...models[0], inputPrice: 0.075, outputPrice: 0.3 }), '$0.075 in, $0.3 out per million tokens');
+	assert.deepEqual([parseOpenRouterModels(undefined), parseOpenRouterModels({ data: 'x' })], [[], []]);
+});
+
+test('the best few OpenRouter models of each maker are offered until the person chooses', () => {
+	const model = (id: string, price = 1) => ({ id, name: id, maxInputTokens: 100000, maxOutputTokens: 8000, inputPrice: price, outputPrice: price });
+	const all = [model('a/1'), model('a/2'), model('a/3'), model('b/1', 0), model('c/1')];
+	assert.deepEqual(offeredModels(all, [], true).map(m => m.id), ['a/1', 'a/2', 'c/1']);
+	assert.deepEqual(offeredModels(all, [], false).map(m => m.id), ['a/1', 'a/2', 'b/1', 'c/1']);
+	assert.deepEqual(offeredModels(all, ['b/1', 'a/3', 'gone/1'], true).map(m => m.id), ['a/3', 'b/1']);
+	assert.equal(offeredModels(all, ['gone/1'], true).length, 3);
+});
+
+test('a request to OpenRouter says how to choose the provider, and nothing about the person', () => {
+	assert.deepEqual(openRouterOptions('anthropic/x', { routing: 'balanced', privateOnly: true }, true), { provider: { preferred_min_throughput: 50, data_collection: 'deny' }, cache_control: { type: 'ephemeral' } });
+	assert.deepEqual(openRouterOptions('openai/x', { routing: 'fastest', privateOnly: false }, true), { provider: { sort: 'throughput' } });
+	assert.deepEqual(openRouterOptions('anthropic/x', { routing: 'cheapest', privateOnly: false }, false), { provider: { sort: 'price' } });
+	assert.deepEqual([isOpenRouter('https://openrouter.ai/api/v1'), isOpenRouter('https://openrouter.ai.example.com/v1'), isOpenRouter('x')], [true, false, false]);
+	assert.match(modelFailure('X', 404, '{"error":{"message":"No endpoints found matching your data policy"}}'), /keeps your text private/);
+	assert.match(modelFailure('X', 402, '{"error":{"message":"Insufficient credits"}}'), /needs more credit/);
 });

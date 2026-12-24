@@ -168,12 +168,10 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
 		apiFormat: 'openai',
 		authKind: 'apiKey',
 		defaultBaseUrl: 'https://openrouter.ai/api/v1',
-		defaultModels: [
-			{ id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4 (OpenRouter)', maxInputTokens: 200000, maxOutputTokens: 16384, toolCalling: true },
-			{ id: 'openai/gpt-4.1', name: 'GPT-4.1 (OpenRouter)', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true }
-		],
+		// Read from OpenRouter, see openRouter.ts.
+		defaultModels: [],
 		keyPortalUrl: 'https://openrouter.ai/keys',
-		description: 'Single API key routing to hundreds of frontier and open-weights models.'
+		description: 'One key for the models of many makers, with their real limits and prices.'
 	}
 ];
 
@@ -799,6 +797,8 @@ const CONTEXT_TOO_SMALL = /context (size|length|window)|exceeds the available co
 export function modelFailure(name: string, status: number, body: string): string {
 	const said = providerMessage(body);
 	const meaning = said && CONTEXT_TOO_SMALL.test(said) ? 'has too little room for this conversation. Start a new chat, or give the model a context of at least 16,384 tokens where it runs.'
+		: status === 404 && said && /data policy|privacy/i.test(said) ? 'has no provider that keeps your text private. Choose another model, or change the OpenRouter options in Agent settings.'
+		: status === 402 ? 'needs more credit on your account, or a smaller request.'
 		: status === 401 || status === 403 ? 'did not accept the key. Check it in AI Providers.'
 		: status === 404 ? 'does not have this model. Choose another one.'
 			: status === 429 ? 'is limiting requests or the quota is used up. Wait, or choose another model.'

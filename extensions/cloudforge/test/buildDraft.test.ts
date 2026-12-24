@@ -59,6 +59,25 @@ test('a design named by its reference is drawn before the model writes a block',
 	assert.equal(readDraft('{"use":"design:unknown "}', new Set(), pieces).nodes.length, 0);
 });
 
+test('parts that are written at the same time are one drawing, and a correction changes only its block', () => {
+	const reader = new DraftReader(new Set());
+	const part = (name: string, hcl: string) => JSON.stringify({ title: name, hcl });
+	const network = part('network', 'resource "a_net" "main" {\n}\n');
+	const compute = part('compute', 'resource "a_vm" "web" {\n  net = a_net.main.id\n}\n');
+	// The one that refers to the other is finished first: the line appears when the other one is there.
+	assert.deepEqual(reader.add(compute, 'c')?.nodes, [{ address: 'a_vm.web', dependsOn: [] }]);
+	reader.add(network.slice(0, 20), 'n');
+	assert.deepEqual(reader.add(network.slice(20), 'n')?.nodes, [{ address: 'a_vm.web', dependsOn: ['a_net.main'] }, { address: 'a_net.main', dependsOn: [] }]);
+	assert.equal(reader.settle('n', { part: 'network' }), undefined);
+	const fix = { finish: true, remove: ['a_vm.web'], hcl: 'resource "a_vm" "api" {\n  net = a_net.main.id\n}\n' };
+	reader.add(JSON.stringify(fix), 'f');
+	assert.deepEqual(reader.settle('f', fix)?.nodes.map(node => node.address), ['a_net.main', 'a_vm.api']);
+	// A new design starts over.
+	const other = { title: 'Other', hcl: 'resource "a_db" "main" {\n}\n' };
+	reader.add(JSON.stringify(other), 'o');
+	assert.deepEqual(reader.settle('o', other), { title: 'Other', nodes: [{ address: 'a_db.main', dependsOn: [] }] });
+});
+
 test('the library is offered by reference, and a strange answer is left out', () => {
 	const found = parsePieces({ designs: [{ ref: 'design:vm', name: 'VM', summary: 'One.', fits: true, resources: ['a.b'], variablesToFill: ['key'], hcl: 'secret text' }, { ref: 'x y', hcl: '' }], blocks: [{ ref: 'block:vm/a.b', from: 'VM', brings: [], hcl: '' }, null] });
 	assert.deepEqual(found.map(piece => [piece.ref, piece.fits]), [['design:vm', true], ['block:vm/a.b', false]]);

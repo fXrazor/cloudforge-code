@@ -57,6 +57,7 @@ import {
 	engineLayout,
 	conversationKey,
 	modelAdvice,
+	asksForDesign,
 	preferredModel,
 	proposalIn,
 	waitingText,
@@ -103,6 +104,7 @@ import { localModels } from '../ai/model.ts';
 import { piecesText, recall } from './library.ts';
 import { chatContext } from './chatContext.ts';
 import { DraftReader } from './buildDraft.ts';
+import { agentFileName, createAgent, ownAgents, ownAgentsFolder } from './ownAgents.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
 
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
@@ -111,6 +113,10 @@ const AGENTS_PANEL_TYPE = 'cloudforge.agentsPanel';
 const AGENT_STATE_KEY = 'cloudforge.aiStudio.agent';
 const NATIVE_STATE_KEY = 'cloudforge.aiStudio.guidedNative';
 const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
+/** What someone asked for before there was an architecture to build it in. */
+const WAITING_KEY = 'cloudforge.aiStudio.waitingRequest';
+const WAITING_LASTS_MS = 15 * 60 * 1000;
+const HELPER_KEY = 'cloudforge.aiStudio.helperModel';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
 /** The models the person let read each architecture, by conversation. */
@@ -128,6 +134,7 @@ const STUDY_ERRORS: Readonly<Record<string, string>> = {
 	INVALID_PARAMS: 'None of this can be saved yet. Each question needs its text and its options.'
 };
 const BUILD_TOOL = /cloudforge_build$/;
+const PROJECT_TOOL = 'cloudforge_project';
 const GRANT_LABEL = 'cloudforge-ai-studio';
 const AGENTS_GRANT_LABEL = 'CloudForge Agents';
 /** The service grant lasts 24 hours; the engine is renewed before that, between two messages. */
@@ -181,6 +188,8 @@ export interface AiStudioHost {
 	bindBeforeRefresh?(ready: () => Promise<void>): void;
 	/** Shows the canvas of the open architecture and makes it the active editor. */
 	revealCanvas?(): Promise<boolean>;
+	/** Whether a project is open, so that a new architecture has a place. */
+	hasProject?(): boolean;
 	/** Creates a new architecture in the open project, under this name or this name with a number, and opens it. False when it was not created. */
 	createArchitecture?(name: string, files: StudyLab['files'], layout: unknown): Promise<boolean>;
 }
@@ -280,6 +289,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private warmTimer?: NodeJS.Timeout;
 	private consent?: string;
 	private approvedModel?: string;
+	/** The model that writes the parts of a project, when the person chose another one than the chat's. */
+	private helper?: StudioModel;
+	private ownAgents: readonly string[] = [];
 	private currentScope = '';
 	/** The architecture the conversation is about. Unlike `currentScope` it stays the same when a file is saved. */
 	private chat = '';
@@ -296,7 +308,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** What the agent heard about the architecture last, so a later message repeats only what changed. */
 	private grounded?: { readonly sessionID: string; readonly overview: string; readonly blocks: string };
 	/** The design the agent is writing, as it shows on the canvas. */
-	private draft?: { readonly toolId: string; readonly reader: DraftReader; data: BuildDraft };
+	private draft?: { /** The last call of the chat's own agent. */ toolId?: string; readonly reader: DraftReader; data: BuildDraft };
 	private restartPending = false;
 	private readonly sent = new WeakMap<Webview, Map<string, string>>();
 	private readonly drawn = new WeakMap<StudioItem, string>();
@@ -617,8 +629,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.agentStudio = this.createAgents();
 		// The engine's plain coding agents do not design architectures, so they are never where a new window starts.
 		const agent = context.globalState.get<string>(AGENT_STATE_KEY);
-		this.agentId = agent === 'teach' ? agent : 'architect';
+		this.agentId = agent && agent !== 'build' && agent !== 'plan' ? agent : 'architect';
 		this.model = context.globalState.get<string>(MODEL_STATE_KEY);
+		this.helper = context.globalState.get<StudioModel>(HELPER_KEY);
+		void this.readOwnAgents();
 		this.native = nativeModels.find(m => m.value === context.globalState.get(NATIVE_STATE_KEY));
 		this.choseBridge = !!this.model;
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
@@ -631,7 +645,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		void this.context.secrets.get(BRIEF_KEY).then(value => { this.hasBrief = !!value; this.render(); });
 		this.registerContext();
 		this.watchComments();
+		this.disposables.push(workspace.onDidSaveTextDocument(document => {
+			if (document.uri.scheme === 'file' && path.dirname(document.uri.fsPath) === ownAgentsFolder(this.dataRoot())) { void this.ownAgentsChanged(); }
+		}));
 		this.warm();
+		void this.bringWaiting();
 	}
 
 	// ----- quizzes and labs
@@ -1015,6 +1033,56 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private allowed(): Record<string, string[]> { return this.context.workspaceState.get<Record<string, string[]>>(ALLOWED_KEY, {}); }
 
+	/** The helper model while it is connected. A model that is gone would leave every part of a project unwritten. */
+	private helperNow(): { providerID: string; id: string } | undefined {
+		const helper = this.helper;
+		if (!helper || helper.providerID === BRIDGE_PROVIDER_ID && !this.bridgeModels.has(helper.id)) { return undefined; }
+		return { providerID: helper.providerID, id: helper.id };
+	}
+
+	private async chooseHelper(): Promise<void> {
+		const live = this.live ?? await this.ensure();
+		if (!live) { return; }
+		const choices = this.models.filter(model => model.providerID !== BRIDGE_PROVIDER_ID || this.bridgeModels.get(model.id)?.tools !== false);
+		const picked = await window.showQuickPick([
+			{ label: l10n.t('The model of the chat'), model: undefined as StudioModel | undefined },
+			...choices.map(model => ({ label: modelLabel(model), model: model as StudioModel | undefined }))
+		], { title: l10n.t('Which model writes the parts of a project?'), placeHolder: l10n.t('A fast model saves the most time here. CloudForge asks before it reads an architecture.') });
+		if (!picked || (picked.model && modelKey(picked.model)) === (this.helper && modelKey(this.helper))) { return; }
+		this.helper = picked.model;
+		await this.context.globalState.update(HELPER_KEY, picked.model);
+		this.consent = undefined;
+		await this.restartSoon();
+	}
+
+	private async readOwnAgents(): Promise<void> {
+		this.ownAgents = await ownAgents(ownAgentsFolder(this.dataRoot()));
+		if (!this.dead) { this.render(); }
+	}
+
+	private async addAgent(): Promise<void> {
+		const name = await window.showInputBox({
+			title: l10n.t('Add an agent'), prompt: l10n.t('What is it called? CloudForge makes its file and opens it.'), placeHolder: l10n.t('Cost adviser'),
+			validateInput: value => agentFileName(value) ? undefined : l10n.t('Use letters or digits.')
+		});
+		const file = name && await createAgent(ownAgentsFolder(this.dataRoot()), name);
+		if (!file) { return; }
+		await window.showTextDocument(Uri.file(file));
+		await this.ownAgentsChanged();
+	}
+
+	/** The engine reads the agents when it starts. */
+	private async ownAgentsChanged(): Promise<void> {
+		await this.readOwnAgents();
+		await this.restartSoon();
+	}
+
+	/** Starts the engine again with new settings, but never in the middle of an answer. */
+	private async restartSoon(): Promise<void> {
+		if (this.transcript.busy) { this.restartPending = true; this.render(); return; }
+		if (this.live || this.starting) { await this.restart(); } else { this.render(); }
+	}
+
 	private allow(chat: string, model: string): void {
 		const all = this.allowed();
 		const others = Object.entries(all).filter(([key]) => key !== chat).slice(-99);
@@ -1100,7 +1168,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				base: { ...process.env, ...claudeLocation(), [BRIDGE_KEY_ENV]: bridge.key },
 				extras: {
 					noTools: !graph,
-					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined } },
+					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], helperModel: this.helperNow() } },
 					mcp: grant ? { cloudforge: { command: grant.command, environment: grant.environment } } : undefined,
 					providers: models.length ? bridgeProviderConfig(`${bridge.baseURL}${BRIDGE_CHAT_PATH}`, models) : undefined
 				}
@@ -1247,6 +1315,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		this.warm();
 		this.loadComments();
+		await this.bringWaiting();
 	}
 
 	// ----- conversation
@@ -1257,7 +1326,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		} else if (event.sessionID !== this.transcript.sessionID) { return; }
 		if (event.type === 'permission' || event.type === 'question' || event.type === 'failed' || event.type === 'disconnected') { this.paused = true; }
 		if (event.type === 'toolInput') {
-			this.writing(event.id, event.name, event.delta);
+			this.writing(event.id, event.name, event.delta, !!event.askedBy);
+			this.watchQuiet();
+			return;
+		}
+		if (event.type === 'tool' && event.askedBy) {
+			// A part of a project, written by a Builder. The conversation shows the project as one step.
+			if (event.input !== undefined) { this.written(event.id, event.name ?? '', event.input, true); }
 			this.watchQuiet();
 			return;
 		}
@@ -1275,28 +1350,40 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	/** The next piece of a design the agent is writing. Every finished block goes on the canvas straight away. */
-	private writing(toolId: string, name: string, text: string): void {
+	private writing(toolId: string, name: string, text: string, part = false): void {
 		const graph = this.host.getGraph();
 		if (!BUILD_TOOL.test(name) || !graph) { return; }
-		if (this.draft?.toolId !== toolId) {
+		// A correction goes on with what is drawn. After a change that can be applied, a new design starts.
+		if (!this.draft || this.draft.data.proposalId && !this.draft.reader.has(toolId)) {
 			const known = new Set(graph.nodes.flatMap(node => nodeAddress(node) ?? []));
-			this.draft = { toolId, reader: new DraftReader(known, this.pieces), data: { workspaceId: graph.workspaceId, architectureId: graph.architectureId, title: '', nodes: [], state: 'writing' } };
+			this.draft = { reader: new DraftReader(known, this.pieces), data: { workspaceId: graph.workspaceId, architectureId: graph.architectureId, title: '', nodes: [], state: 'writing' } };
 		}
-		const found = this.draft.reader.add(text);
+		if (!part) { this.draft.toolId = toolId; }
+		const project = part ? this.transcript.items.findLast(item => item.kind === 'tool' && item.name === PROJECT_TOOL && item.status === 'running') : undefined;
+		const found = this.draft.reader.add(text, toolId);
 		if (!found) { return; }
-		this.setDraft({ ...this.draft.data, ...found });
+		const title = project?.kind === 'tool' ? (project.input as { title?: string } | undefined)?.title : undefined;
+		this.setDraft({ ...this.draft.data, ...found, title: title ?? found.title, state: 'writing' });
 		const last = found.nodes.at(-1)?.address;
+		const shown = project?.id ?? toolId;
 		if (last) {
-			this.transcript = { ...this.transcript, items: this.transcript.items.map(item => item.kind === 'tool' && item.id === toolId ? { ...item, note: found.nodes.length === 1 ? last : l10n.t('{0} blocks, now {1}', found.nodes.length, last) } : item) };
+			this.transcript = { ...this.transcript, items: this.transcript.items.map(item => item.kind === 'tool' && item.id === shown ? { ...item, note: found.nodes.length === 1 ? last : l10n.t('{0} blocks, now {1}', found.nodes.length, last) } : item) };
 			this.scheduleRender();
 		}
+	}
+
+	/** A tool call is complete: what it says to leave out, or that it is a new design, is known now. */
+	private written(toolId: string, name: string, input: unknown, part = false): void {
+		// Some models hand over the whole input at once.
+		if (!this.draft?.reader.has(toolId)) { this.writing(toolId, name, JSON.stringify(input), part); }
+		const found = this.draft?.reader.settle(toolId, input, part);
+		if (this.draft && found) { this.setDraft({ ...this.draft.data, nodes: found.nodes }); }
 	}
 
 	private wrote(toolId: string): void {
 		const tool = this.transcript.items.find(item => item.kind === 'tool' && item.id === toolId);
 		if (tool?.kind !== 'tool' || !BUILD_TOOL.test(tool.name)) { return; }
-		// Some models hand over the whole input at once.
-		if (tool.input !== undefined && this.draft?.toolId !== toolId) { this.writing(toolId, tool.name, JSON.stringify(tool.input)); }
+		if (tool.status === 'running' && tool.input !== undefined) { this.written(toolId, tool.name, tool.input); }
 		if (this.draft?.toolId !== toolId) { return; }
 		if (tool.status === 'running') {
 			if (tool.input !== undefined) { this.setDraft({ ...this.draft.data, state: 'checking' }); }
@@ -1419,6 +1506,30 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (result === 'applied') { this.decisions.push(`The user applied your proposal "${item.change.title}". The architecture now has it, under a new source revision.`); }
 	}
 
+	/** A design needs an architecture to be built in. The request waits in the message box of the new one. */
+	private async makeRoom(text: string): Promise<boolean> {
+		if (!this.host.hasProject || !asksForDesign(text)) { return false; }
+		const inProject = this.host.hasProject();
+		const make = inProject ? l10n.t('New architecture') : l10n.t('New project');
+		const words = l10n.t('Only answer');
+		const picked = await window.showInformationMessage(l10n.t('Where should the AI build this?'), {
+			modal: true, detail: inProject ? l10n.t('It draws a design in an architecture, and none is open. Your message waits in the new one.') : l10n.t('It draws a design in an architecture of a project, and none is open. Your message waits in the new one.')
+		}, make, words);
+		if (picked === words) { return false; }
+		if (picked !== make) { this.giveBack(text); return true; }
+		await this.context.globalState.update(WAITING_KEY, { text, at: Date.now() });
+		await commands.executeCommand(inProject ? 'cloudforge.createArchitecture' : 'cloudforge.createProject');
+		if (!this.host.getGraph()) { this.giveBack(text); }
+		return true;
+	}
+
+	private async bringWaiting(): Promise<void> {
+		const waiting = this.context.globalState.get<{ text: string; at: number }>(WAITING_KEY);
+		if (!waiting || !this.host.getGraph()) { return; }
+		await this.context.globalState.update(WAITING_KEY, undefined);
+		if (Date.now() - waiting.at < WAITING_LASTS_MS) { await this.reveal(waiting.text, true); }
+	}
+
 	async send(text: string): Promise<void> {
 		if (this.guide) { await this.guide.send(text); if (this.refreshPending) { await this.refreshModels(); } return; }
 		if (this.transcript.busy) {
@@ -1437,6 +1548,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.giveBack(text);
 			return;
 		}
+		if (!this.host.getGraph() && await this.makeRoom(text)) { return; }
 		if (!this.selectedModel()) { await this.ensure(); }
 		if (!this.selectedModel()) {
 			if (this.engine.state === 'ready') { this.notice(l10n.t('Connect a model in CloudForge AI Providers first.'), 'warning'); }
@@ -1453,14 +1565,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const current = () => turn === this.chatGeneration && chat === this.chat;
 		if (this.host.getGraph() && (this.consent !== chat || this.approvedModel !== this.model)) {
 			const destination = this.model;
-			const remembered = !!destination && this.allowed()[chat]?.includes(destination);
+			const helper = this.helper && this.helperNow() && modelKey(this.helper) !== destination ? this.helper : undefined;
+			const readers = [destination, helper && modelKey(helper)].filter(key => key !== undefined);
+			const remembered = readers.length > 0 && readers.every(key => this.allowed()[chat]?.includes(key));
 			const yes = l10n.t('Allow architecture chat');
 			const earlier = this.transcript.items.some(item => item.kind !== 'notice') ? l10n.t(' It also gets this conversation so far.') : '';
-			const answer = remembered ? yes : await window.showInformationMessage(l10n.t('Allow {0} to use architecture tools, files and comments for {1}?', this.selectedModel()?.name ?? l10n.t('the selected model'), this.host.architectureName() ?? '') + earlier + l10n.t(' Guided design shares only the confirmed brief and resource addresses. CloudForge remembers this for this architecture and model.'), { modal: true }, yes);
+			const answer = remembered ? yes : await window.showInformationMessage(l10n.t('Allow {0} to use architecture tools, files and comments for {1}?', this.selectedModel()?.name ?? l10n.t('the selected model'), this.host.architectureName() ?? '') + (helper ? l10n.t(' {0}, which writes the parts of a project, gets what those parts need.', modelLabel(helper)) : '') + earlier + l10n.t(' Guided design shares only the confirmed brief and resource addresses. CloudForge remembers this for this architecture and model.'), { modal: true }, yes);
 			if (answer !== yes || !current() || destination !== this.model) { this.giveBack(text); return; }
 			this.approvedModel = destination;
 			this.consent = chat;
-			if (destination && !remembered) { this.allow(chat, destination); }
+			if (!remembered) { readers.forEach(key => this.allow(chat, key)); }
 		}
 		const live = await this.ensure();
 		if (!current() || !live || live !== this.live || this.transcript.busy) { this.giveBack(text); return; }
@@ -1915,6 +2029,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'restart':
 			case 'copyProblem':
 			case 'openSettings': return this.onAction(action, undefined, undefined);
+			case 'helperModel': return this.chooseHelper();
+			case 'addAgent': return this.addAgent();
+			case 'agentsFolder':
+				await mkdir(ownAgentsFolder(this.dataRoot()), { recursive: true });
+				await env.openExternal(Uri.file(ownAgentsFolder(this.dataRoot())));
+				return;
 			case 'check': {
 				const live = this.live ?? await this.ensure();
 				if (!live) { return; }
@@ -2103,7 +2223,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private render(): void {
 		this.renderAgentsWindow();
 		const allowed = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
-		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: this.activeModelLabel });
+		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: this.activeModelLabel, helper: this.helper && modelLabel(this.helper), ownAgents: this.ownAgents });
 		// The canvas names the model that answers comments, so it hears when that changes.
 		if (!this.dead && this.commentModel !== this.activeModelLabel && this.host.getGraph()) { this.loadComments(); return; }
 		const webviews = this.webviews();

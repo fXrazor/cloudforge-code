@@ -78,9 +78,14 @@ import {
 	type OllamaDetails
 } from './model';
 import { ToolInputFeed, toolInputListener } from './toolInput';
+import { isOpenRouter, offeredModels, openRouterLists, openRouterOptions, parseOpenRouterModels, priceText, type OpenRouterModel, type OpenRouterRouting, type OpenRouterSettings } from './openRouter';
 
 export const CLOUDFORGE_LM_VENDOR = 'cloudforge';
 const SECRET_PREFIX = 'cloudforge.ai.apiKey.';
+const OPENROUTER = 'openrouter';
+const OPENROUTER_KEY = 'cloudforge.ai.openRouterModels';
+/** Prices and models change now and then; a list this old is read again when CloudForge starts. */
+const OPENROUTER_FRESH_MS = 12 * 60 * 60 * 1000;
 
 interface ResolvedModelTarget {
 	readonly fullId: string;
@@ -229,10 +234,13 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 	private resolvedTargets: ReadonlyMap<string, ResolvedModelTarget> = new Map();
 	/** The context each Ollama model was last loaded with, by address and model. */
 	private readonly ollamaContexts = new Map<string, number>();
+	/** OpenRouter's list as it was read last, so the models are there at once when CloudForge starts. */
+	private openRouter: { readonly at: number; readonly models: readonly OpenRouterModel[] };
 	private readonly disposables: Disposable[] = [];
 	readonly lmProviderEnabled: boolean;
 
 	constructor(private readonly context: ExtensionContext) {
+		this.openRouter = context.globalState.get(OPENROUTER_KEY, { at: 0, models: [] });
 		const register = lm?.registerLanguageModelChatProvider;
 		if (typeof register === 'function') {
 			this.disposables.push(register(CLOUDFORGE_LM_VENDOR, this));
@@ -252,6 +260,53 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		if (workspace.getConfiguration('cloudforge.ai').get<boolean>('autoDiscoverLocal', true)) {
 			void this.scanLocalRuntimes();
 		}
+		if (Date.now() - this.openRouter.at > OPENROUTER_FRESH_MS) { void this.readOpenRouter(); }
+	}
+
+	private openRouterSettings(): OpenRouterSettings & { readonly chosen: readonly string[] } {
+		const settings = workspace.getConfiguration('cloudforge.ai.openRouter');
+		const chosen = settings.get<unknown>('models', []);
+		return {
+			routing: settings.get<OpenRouterRouting>('routing', 'balanced'),
+			privateOnly: settings.get<boolean>('privateOnly', true),
+			chosen: Array.isArray(chosen) ? chosen.filter((id): id is string => typeof id === 'string') : []
+		};
+	}
+
+	/** Reads the models this OpenRouter account can use. False when there is no key or no answer; the last list stays. */
+	private async readOpenRouter(): Promise<boolean> {
+		const provider = this.mergedProviders().find(p => p.id === OPENROUTER);
+		const key = provider?.enabled ? await this.context.secrets.get(secretKeyFor(OPENROUTER)) : undefined;
+		if (!provider || !key) { return false; }
+		for (const url of openRouterLists(provider.baseUrl)) {
+			const models = parseOpenRouterModels(await fetchJsonWithTimeout(url, { Authorization: `Bearer ${key}` }, 15_000));
+			if (!models.length) { continue; }
+			this.openRouter = { at: Date.now(), models };
+			await this.context.globalState.update(OPENROUTER_KEY, this.openRouter);
+			this.notifyChanged();
+			return true;
+		}
+		return false;
+	}
+
+	/** Lets the person pick which of OpenRouter's models the model lists show. */
+	async chooseOpenRouterModels(): Promise<string | undefined> {
+		if (Date.now() - this.openRouter.at > 60_000) { await this.readOpenRouter(); }
+		const { models } = this.openRouter;
+		if (!models.length) { return l10n.t('OpenRouter did not send its model list. Check the key and that this computer is online, then try again.'); }
+		const { chosen, privateOnly } = this.openRouterSettings();
+		const now = new Set(offeredModels(models, chosen, privateOnly).map(model => model.id));
+		const items = models.map(model => ({
+			label: model.name, description: model.id, picked: now.has(model.id), id: model.id,
+			detail: `${priceText(model)} · ${l10n.t('{0} tokens of context', model.maxInputTokens.toLocaleString())}`
+		}));
+		const picked = await window.showQuickPick([...items.filter(item => item.picked), ...items.filter(item => !item.picked)], {
+			title: l10n.t('OpenRouter models in the model lists'), canPickMany: true, matchOnDescription: true, matchOnDetail: true,
+			placeHolder: l10n.t('Only models that can work as an agent are listed. Choose none to go back to the suggested ones.')
+		});
+		if (!picked) { return undefined; }
+		await workspace.getConfiguration('cloudforge.ai.openRouter').update('models', picked.map(item => item.id), ConfigurationTarget.Global);
+		return picked.length ? l10n.t('{0} OpenRouter models are in the model lists.', picked.length) : l10n.t('The suggested OpenRouter models are in the model lists.');
 	}
 
 	private notifyChanged(): void {
@@ -340,7 +395,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			const auth = await this.hasAuthForProvider(p);
 			const localCount = (this.discoveredLocal.get(p.id) ?? []).length;
 			const customCount = customModels.filter(m => m.providerId === p.id).length;
-			const presetCount = auth.connected && preset ? preset.defaultModels.length : 0;
+			const presetCount = !auth.connected || !preset ? 0 : p.id === OPENROUTER ? this.offeredOpenRouter().length : preset.defaultModels.length;
 			views.push({
 				id: p.id,
 				name: p.name,
@@ -357,6 +412,11 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			});
 		}
 		return views;
+	}
+
+	private offeredOpenRouter(): OpenRouterModel[] {
+		const { chosen, privateOnly } = this.openRouterSettings();
+		return offeredModels(this.openRouter.models, chosen, privateOnly);
 	}
 
 	/** Asks an older Ollama, whose model list has no capabilities, about each model. */
@@ -433,6 +493,13 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			return undefined;
 		}
 		await this.context.secrets.store(secretKeyFor(provider.id), apiKey.trim());
+		if (provider.id === OPENROUTER) {
+			const read = await this.readOpenRouter();
+			this.notifyChanged();
+			return read
+				? l10n.t('Connected OpenRouter. {0} of its {1} models that can work as an agent are in the model lists. Choose others with "Choose models".', this.offeredOpenRouter().length, this.openRouter.models.length)
+				: l10n.t('The key is saved, but OpenRouter did not send its model list. Check the key and that this computer is online, then choose "Choose models".');
+		}
 		this.notifyChanged();
 		return l10n.t('Connected {0}. Models are now available in VS Code Chat & Agent View.', provider.name);
 	}
@@ -584,26 +651,28 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		// 2. Preset models for connected cloud providers.
 		for (const preset of AI_PROVIDER_PRESETS) {
 			const provider = providerMap.get(preset.id);
-			if (!provider || !provider.enabled || preset.defaultModels.length === 0) {
+			const models: readonly (OpenRouterModel | (typeof preset.defaultModels)[number])[] = preset.id === OPENROUTER ? this.offeredOpenRouter() : preset.defaultModels;
+			if (!provider || !provider.enabled || models.length === 0) {
 				continue;
 			}
 			const auth = await this.hasAuthForProvider(provider);
 			if (!auth.connected) {
 				continue;
 			}
-			for (const m of preset.defaultModels) {
+			for (const m of models) {
+				const routed = 'inputPrice' in m;
 				pushTarget({
 					fullId: `${provider.id}/${m.id}`,
 					modelId: m.id,
 					providerId: provider.id,
-					displayName: m.name,
+					displayName: routed ? `${m.name} (OpenRouter)` : m.name,
 					baseUrl: provider.baseUrl,
 					apiFormat: provider.apiFormat,
 					authKind: provider.authKind,
 					maxInputTokens: m.maxInputTokens,
 					maxOutputTokens: m.maxOutputTokens,
-					toolCalling: m.toolCalling
-				}, provider.name);
+					toolCalling: routed || m.toolCalling
+				}, routed ? priceText(m) : provider.name);
 			}
 		}
 
@@ -740,7 +809,10 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		if (bearer) {
 			headers.Authorization = `Bearer ${bearer}`;
 		}
-		const body = buildOpenAiChatPayload(target.modelId, messages, tools, target.maxOutputTokens);
+		const body = {
+			...buildOpenAiChatPayload(target.modelId, messages, tools, target.maxOutputTokens),
+			...(isOpenRouter(target.baseUrl) ? openRouterOptions(target.modelId, this.openRouterSettings(), tools.length > 0) : {})
+		};
 		const response = await openStream(target.displayName, `${target.baseUrl}/chat/completions`, headers, body, signal);
 		const pendingToolCalls = new Map<number, { id: string; name: string; args: string }>();
 

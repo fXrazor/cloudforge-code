@@ -14,6 +14,10 @@ export interface AiConnections {
 	readonly subscriptions: boolean;
 	/** The model the chat uses now. */
 	readonly model?: string;
+	/** The model that writes the parts of a project, when it is another one than the chat's. */
+	readonly helper?: string;
+	/** Names of the agents the person added. */
+	readonly ownAgents?: readonly string[];
 }
 
 let current: AiConnections = { engine: { state: 'off' }, accounts: [], subscriptions: true };
@@ -33,5 +37,5 @@ export const aiConnections = {
 };
 
 /** The buttons of the agent settings that AI Studio carries out. */
-export const AI_CONNECTION_ACTIONS = ['check', 'claudeLogin', 'signInChatGPT', 'restart', 'copyProblem', 'openSettings'] as const;
+export const AI_CONNECTION_ACTIONS = ['check', 'claudeLogin', 'signInChatGPT', 'restart', 'copyProblem', 'openSettings', 'helperModel', 'addAgent', 'agentsFolder'] as const;
 export type AiConnectionAction = typeof AI_CONNECTION_ACTIONS[number];
