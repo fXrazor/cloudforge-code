@@ -1115,6 +1115,16 @@ export const DesignCanvas = memo(function DesignCanvas({
 						onSelectionChange([]); setSelectedConnectionId(id); setShowConnections(true); return;
 					}
 					if (mode !== 'visual' || state.isValid || state.toNode || !state.fromNode || state.fromHandle?.type !== 'source' || !flow || !area || !(client && (event.target as Element | null)?.closest?.('.react-flow__pane, .container-border-hit.is-filled'))) { return; }
+					// Released on the middle of an element, away from its dots: connect to that element. A container counts by its heading only, a frame is canvas.
+					const hit = event.target as Element; const over = hit.closest<HTMLElement>('.react-flow__node');
+					const inFrame = architecture.items.some(item => item.id === over?.dataset.id && item.kind === 'frame');
+					if (over?.dataset.id && !inFrame && (!over.querySelector('.resource-container') || hit.closest('.resource-container-heading'))) {
+						const target = over.dataset.id;
+						if (canConnect(architecture, state.fromNode.id, target)) {
+							dispatch(sourcePort ? { type: 'connectEndpoints', id: crypto.randomUUID(), source: elementEndpoint(state.fromNode.id, sourcePort), target: elementEndpoint(target) } : { type: 'connect', source: state.fromNode.id, target });
+						}
+						return;
+					}
 					setConnectorDrop({ source: state.fromNode.id, sourcePort, point: flow.screenToFlowPosition({ x: client.clientX, y: client.clientY }), left: Math.min(client.clientX - area.left + 8, area.width - 196), top: Math.min(client.clientY - area.top - 12, area.height - 236) });
 				}}
 				isValidConnection={connection => mode === 'visual' && !freeDrop.current && canConnect(architecture, connection.source, connection.target)}

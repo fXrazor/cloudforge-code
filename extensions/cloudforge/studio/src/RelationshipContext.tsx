@@ -25,13 +25,12 @@ export function RelationshipContext({ architecture, resource, onNavigate }: { ar
 		<section className="workspace-context-section"><h3><ArrowUpLeft size={14}/>Uses resources <span>{new Set(upstream.map(link => link.source)).size}</span></h3>
 			{upstream.length ? upstream.map(link => <div className="relationship-evidence" key={link.id}><span className={'relationship-kind relationship-' + link.category}>{relationshipNames[link.category]}</span>{linkTo(link.source)}
 				{link.evidence.map(evidence => <details key={evidence.field + ':' + evidence.expression}><summary><code>{evidence.field}</code><small>{evidence.origin === 'service' ? 'Source graph' : evidence.origin === 'inherited' ? 'Inherited draft field' : 'Draft binding'}</small></summary>{evidence.expression && <code className="relationship-expression">{evidence.expression}</code>}<p>{evidence.meaning}</p>{link.ordering && <p className="field-help">Also establishes configured ordering. This is not a traffic-flow arrow.</p>}</details>)}
-			</div>) : <p className="field-help">No configured input relationships are available for this resource.</p>}
+			</div>) : <p className="field-help">It uses no other resources.</p>}
 		</section>
 		<section className="workspace-context-section configured-impact"><h3><ArrowDownRight size={14}/>Configured impact</h3><p><strong>{impact.direct.length}</strong> direct dependents · <strong>{impact.transitive.length}</strong> further downstream</p>
 			{impact.direct.slice(0, 8).map(id => <div key={id}>{linkTo(id)}</div>)}
 			{impact.direct.length > 8 && <details><summary>{impact.direct.length - 8} more direct dependents</summary>{impact.direct.slice(8).map(id => <div key={id}>{linkTo(id)}</div>)}</details>}
 			{impact.transitive.length > 0 && <details><summary>Trace downstream resources</summary>{impact.transitive.map(id => <div key={id}>{linkTo(id)}</div>)}</details>}
-			<p className="context-boundary">References in this draft can be affected by a change. This does not predict outages, replacements or resources outside the model. A Terraform plan is needed for action impact.</p>
 		</section>
 		{star && <section className="workspace-context-section"><h3><Link2 size={14}/>Hub/spoke candidate</h3><p>{star.spokes.length} peer networks have explicit peering endpoints in this draft. Reciprocal peering, transit routes and network health still need checking.</p></section>}
 		<details className="workspace-context-guide provider-investigation"><summary>Provider investigation guide</summary>

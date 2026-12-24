@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { FileCode2, Info, LockKeyhole, LogOut, TriangleAlert } from 'lucide-react';
+import { FileCode2, LockKeyhole, LogOut, TriangleAlert } from 'lucide-react';
 import type { OutputsProvenanceSummary } from './variableProvenance.ts';
 
 /**
@@ -28,11 +28,11 @@ export function OutputsPanel({ provenance }: { readonly provenance: OutputsProve
 					<h2>Outputs <span className="faint">{provenance.declared.length}</span></h2>
 					<span className="provenance-chip">{freshnessLabel}</span>
 				</div>
-				<p className="field-help">{provenance.declaredBoundaryNote}</p>
+				<p className="field-help" title={provenance.declaredBoundaryNote + ' ' + provenance.runtimeState.message}>What the code hands on after a deployment. Values are not shown here.</p>
 			</header>
 
 			<section className="outputs-section" aria-label="Declared HCL outputs">
-				<h3><FileCode2 size={13} aria-hidden="true" /> Declared HCL outputs <span>{provenance.declared.length}</span></h3>
+				<h3><FileCode2 size={13} aria-hidden="true" /> In the code <span>{provenance.declared.length}</span></h3>
 				{provenance.declared.length > 0 ? (
 					<ul className="outputs-meta-list">
 						{provenance.declared.map(item => (
@@ -49,18 +49,16 @@ export function OutputsPanel({ provenance }: { readonly provenance: OutputsProve
 								</div>
 								<code className="outputs-meta-expr">{item.expression}</code>
 								{item.description && <small>{item.description}</small>}
-								<small className="outputs-meta-note">Declared expression · runtime value unavailable</small>
 							</li>
 						))}
 					</ul>
 				) : (
-					<p className="field-help">No output blocks declared in this architecture. Select a resource to add an output declaration.</p>
+					<p className="field-help">None yet. Select a resource, then add one under Outputs.</p>
 				)}
 			</section>
 
-			<section className="outputs-section" aria-label="Existing plan output changes">
-				<h3>Plan preview output changes</h3>
-				{provenance.planChanges ? (
+			{provenance.planChanges && <section className="outputs-section" aria-label="Existing plan output changes">
+				<h3>Changes in the last plan</h3>
 					<div className="outputs-plan-card">
 						<div className="outputs-meta-head">
 							<strong>{provenance.planChanges.engineLabel}</strong>
@@ -89,19 +87,10 @@ export function OutputsPanel({ provenance }: { readonly provenance: OutputsProve
 								))}
 							</ul>
 						) : (
-							<p className="field-help">Existing plan preview reported no output changes.</p>
+							<p className="field-help">The plan changes no outputs.</p>
 						)}
 					</div>
-				) : (
-					<p className="field-help">No plan preview evidence loaded. Existing plan output changes appear here as sanitized metadata only.</p>
-				)}
-			</section>
-
-			<section className="outputs-section outputs-runtime-boundary" aria-label="Runtime and state outputs boundary">
-				<h3><Info size={13} aria-hidden="true" /> Runtime &amp; state outputs</h3>
-				<span className="provenance-chip is-warning">Unavailable in Studio</span>
-				<p className="field-help">{provenance.runtimeState.message}</p>
-			</section>
+			</section>}
 		</section>
 	);
 }

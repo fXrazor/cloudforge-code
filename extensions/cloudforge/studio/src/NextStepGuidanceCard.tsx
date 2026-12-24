@@ -41,7 +41,6 @@ export function NextStepGuidanceCard({ guidance, onAction }: NextStepGuidanceCar
 		<section className={'guidance-card' + toneClass} aria-label="Source-backed next step">
 			<h4>{guidance.title}</h4>
 			<p className="guidance-why">{guidance.why}</p>
-			<small className="guidance-boundary">{guidance.doesNotEstablish}</small>
 			{guidance.action && onAction && (
 				<div className="guidance-actions">
 					<button type="button" className="quiet-button" onClick={() => onAction(guidance.action!)}>
@@ -50,7 +49,7 @@ export function NextStepGuidanceCard({ guidance, onAction }: NextStepGuidanceCar
 					</button>
 				</div>
 			)}
-			<div className="guidance-meta">
+			<div className="guidance-meta" title={guidance.doesNotEstablish + ' (' + guidance.sourceIdentity + ')'}>
 				<span className="guidance-badge is-evidence">
 					{guidance.freshness === 'stale'
 						? <TriangleAlert size={11} aria-hidden="true" />
@@ -62,7 +61,6 @@ export function NextStepGuidanceCard({ guidance, onAction }: NextStepGuidanceCar
 				<span className={'guidance-badge is-freshness-' + guidance.freshness}>
 					{FRESHNESS_LABELS[guidance.freshness]}
 				</span>
-				<code className="guidance-source-id">{guidance.sourceIdentity}</code>
 			</div>
 		</section>
 	);

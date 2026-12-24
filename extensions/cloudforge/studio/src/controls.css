@@ -41,3 +41,52 @@
 .plus-handle > svg > circle { fill: var(--panel-solid); stroke: color-mix(in srgb, var(--accent) 65%, var(--border)); transition: fill .14s ease; }
 .plus-handle:hover, .plus-handle:focus-visible { color: #fff; }
 .plus-handle:hover > svg > circle, .plus-handle:focus-visible > svg > circle { fill: var(--accent-solid); stroke: var(--accent-solid); }
+
+/* One look for the parts that several threads built apart */
+
+/* The chat bar keeps clear of the zoom buttons: beside them while there is room, above them on a narrow canvas. */
+.studio .canvas-shell { container: canvas / inline-size; }
+.command-bar { --bar: clamp(286px, calc(100% - 560px), 440px); --nav: 262px; left: min(50%, calc(100% - var(--nav) - var(--bar) / 2)); width: var(--bar); min-width: 0; transform: translateX(-50%); }
+.canvas-shell:has(.canvas-frames-nav) .command-bar { --nav: 310px; }
+.command-bar.is-chat:focus-within { width: var(--bar); }
+/* Four suggestions wrap rather than run under a panel. */
+.command-starts { flex-wrap: wrap; justify-content: center; max-width: calc(100cqw - 90px); }
+.command-row > .command-open { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container canvas (max-width: 760px) {
+	.command-starts { left: 0; justify-content: flex-start; transform: none; }
+}
+@container canvas (max-width: 620px) {
+	.command-bar, .command-bar:focus-within, .command-bar.is-chat:focus-within { left: calc(50% + 28px); bottom: 66px; width: min(440px, calc(100% - 84px)); transform: translateX(-50%); }
+	.command-starts { display: none; }
+	.studio-assistant.is-box { width: calc(100% - 24px); }
+}
+/* A menu opened on the canvas is never under the chat bar. */
+.connector-drop-menu { z-index: 15; }
+/* Messages stay clear of the bar and its suggestions. */
+.studio-action-status { bottom: 124px; }
+
+/* The dots of the selected element, above whatever covers them. */
+.ports-above > div { position: absolute; inset: 0; }
+.ports-above .react-flow__handle { pointer-events: all; }
+.ports-above.is-container .react-flow__handle-left, .ports-above.is-container .react-flow__handle-right { top: 22px; }
+
+/* Resource library */
+.studio .lib-shortcuts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 2px 12px; }
+.studio .lib-shortcuts > button { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; cursor: pointer; }
+.studio .lib-shortcuts > button:hover { border-color: var(--accent); }
+.studio .lib-shortcuts svg { color: var(--accent); }
+.studio .lib-region-status { align-items: center; }
+.studio .lib-region-status .lib-docs { flex: 1; }
+.studio .lib-region-status .quiet-button { border: 0; background: transparent; }
+.studio .lib-region-status .quiet-button:hover:not(:disabled) { background: var(--accent-soft); }
+.studio .res-pick > :is(img, svg):first-child { width: 24px; height: 24px; }
+
+/* Side panel: the resource, its name and its buttons share one row. */
+.studio .inspector .inspector-title > .form-action-row { display: flex; gap: 2px; margin-left: auto; padding: 0; border: 0; min-height: 0; flex: none; }
+.studio .inspector .inspector-title > .form-action-row button { width: 30px; height: 30px; }
+.inspector-categories button { padding: 5px 9px; }
+.studio .resource-editor-appearance { flex-shrink: 0; margin: 0 12px 8px; }
+.editor-tools { display: inline-flex; gap: 5px; margin-left: auto; }
+.studio .editor-toolbar .editor-tools .btn { display: grid; place-items: center; width: 28px; padding: 3px 0; }
+.variable-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.studio .variable-actions .quiet-button { display: inline-flex; align-items: center; gap: 6px; }

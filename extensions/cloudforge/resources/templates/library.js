@@ -575,7 +575,8 @@
 	}
 	function freshness() {
 		const sources = (S.page && S.page.sources) || [];
-		const parts = sources.map(src => st('ok', src.templateCount + ' ' + (src.id === 'builtin' ? 'built in' : src.trust === 'local' ? 'in My Library' : 'from ' + src.name) + ', checked'));
+		// A source with nothing in it has nothing to say.
+		const parts = sources.filter(src => src.templateCount > 0).map(src => st('ok', src.templateCount + ' ' + (src.id === 'builtin' ? 'built in' : src.trust === 'local' ? 'in My Library' : 'from ' + src.name) + ', checked'));
 		parts.push(onlineStatusHtml());
 		return parts.filter(Boolean).map(p => '<span>' + p + '</span>').join('');
 	}
@@ -600,7 +601,7 @@
 		const levelBase = filtered(undefined, 'all');
 		const levelChips = levels.map(level => {
 			const count = level === 'all' ? levelBase.length : levelBase.filter(t => t.difficulty === level).length;
-			return '<button type="button" class="chip" data-level="' + level + '" aria-pressed="' + (S.level === level) + '">' + (LEVEL_LABEL[level] || 'All') + '<span class="n">' + count + '</span></button>';
+			return '<button type="button" class="chip" data-level="' + level + '" aria-pressed="' + (S.level === level) + '">' + (LEVEL_LABEL[level] || 'Any level') + '<span class="n">' + count + '</span></button>';
 		}).join('');
 		const facets = FACETS.map(([key, label, get]) => {
 			const values = [...new Set(all.flatMap(get))];
@@ -647,23 +648,22 @@
 				(labs.length ? '<section class="shelf"><div class="shelf-head"><h2>Study labs</h2><span class="sub">Small exercises for exams, not for production</span><span class="n">' + labs.length + '</span></div>' + collection(labs) + '</section>' : '');
 		}
 		const activeChip = S.provider;
-		const quickGuide = '<details class="lib-guide"' + (S.guideOpen ? ' open' : '') + '><summary>Quick guide &amp; official docs</summary><div class="lib-guide-body">' +
+		const quickGuide = '<details class="lib-guide"' + (S.guideOpen ? ' open' : '') + '><summary>How it works, and official documentation</summary><div class="lib-guide-body">' +
 			'<ol class="guide-steps"><li><strong>Pick a level:</strong> Start with <em>Basic</em> for one focused component, <em>Intermediate</em> for a production workload, or <em>Advanced</em> for multi-network landing zones.</li>' +
 			'<li><strong>Create or add safely:</strong> <em>Use template</em> creates a new architecture folder; <em>Add to architecture</em> previews renamed addresses and variables first. Nothing is ever run.</li>' +
 			'<li><strong>Configure &amp; validate:</strong> Fill in the required values, look at the canvas, then run a credential-free preview plan in the Deploy panel.</li><li><strong>Follow the deployment guide:</strong> It says what you need first, what to fill in, and how to finish and check the deployment. It is kept with your project documents.</li></ol>' +
 			'<div class="doc-links">' + LIBRARY_DOCS.map(link => '<span class="doc-chip">' + extLink(link.title, link.url) + '</span>').join('') + '</div></div></details>';
 		view.innerHTML =
 			'<div class="lib">' +
-			'<div class="lib-hero"><div class="t">' + libraryHeading + '<p>Quick starts and working architectures, checked against the official cloud documentation. Each one brings a deployment guide. Nothing is run or deployed from here.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button><button type="button" class="btn ghost" data-openfolder title="Open the folder where CloudForge keeps template packages on this computer.">Open templates folder</button></div>' +
+			'<div class="lib-hero"><div class="t">' + libraryHeading + '<p>Architectures to start from, each with a deployment guide. Nothing is deployed from here.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button></div>' +
 			'<p class="fresh">' + freshness() + (S.project && S.project.activeName ? '<span>' + st('info', 'Fit is checked against ' + S.project.activeName) + '</span>' : '') + '</p>' +
-			quickGuide +
 			'<div class="toolbar"><div class="search">' + ICON.search + '<input class="input" id="q" type="search" placeholder="Search names, tags or resource types" aria-label="Search templates" value="' + esc(S.q) + '">' + (S.q ? '' : '<span class="kbd" aria-hidden="true">/</span>') + '</div>' +
 			'<label for="sort" class="note">Sort</label><select class="input" id="sort">' +
 			[['recommended', 'Recommended'], ['name', 'Name'], ['provider', 'Cloud provider'], ['difficulty', 'Level'], ['resources', 'Resource count']].map(([v, l]) => '<option value="' + v + '"' + (S.sort === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
 			'<div class="seg" role="group" aria-label="Layout"><button type="button" data-layout="grid" aria-pressed="' + (S.layout === 'grid') + '" title="Grid" aria-label="Grid">' + ICON.grid + '</button><button type="button" data-layout="list" aria-pressed="' + (S.layout === 'list') + '" title="List" aria-label="List">' + ICON.list + '</button></div>' +
 			'<button type="button" class="btn secondary filters-btn" data-drawer>' + ICON.filter + 'Filters' + (facetCount() ? ' (' + facetCount() + ')' : '') + '</button></div>' +
-			'<div class="chips" role="group" aria-label="Provider">' + chip('all', 'All') + chip('azure', 'Azure') + chip('aws', 'AWS') + chip('gcp', 'Google Cloud') + chip('kubernetes', 'Kubernetes') + chip('multi', 'Multi-cloud') + chip('mine', 'My Library') + (activeChip === 'other' ? chip('other', 'Other') : '') + '</div>' +
-			'<div class="chips level-chips" role="group" aria-label="Level"><span class="note">Level</span>' + levelChips + '</div>' +
+			quickGuide +
+			'<div class="chips" role="group" aria-label="Provider and level">' + chip('all', 'All') + chip('azure', 'Azure') + chip('aws', 'AWS') + chip('gcp', 'Google Cloud') + chip('kubernetes', 'Kubernetes') + chip('multi', 'Multi-cloud') + chip('mine', 'My Library') + (activeChip === 'other' ? chip('other', 'Other') : '') + '<span class="chip-gap" aria-hidden="true"></span>' + levelChips + '</div>' +
 			'<div class="lib-body"><aside class="facets' + (S.drawer ? ' open' : '') + '" aria-label="Filters">' + facets + '<button type="button" class="btn ghost clear" data-clear>Clear filters</button>' + (S.drawer ? '<button type="button" class="btn primary" data-drawer>Show ' + plural(shown.length, 'result', 'results') + '</button>' : '') + '</aside>' +
 			'<div class="results">' + results + '</div></div></div>' + (S.drawer ? '<div class="drawer-scrim" data-drawer></div>' : '');
 	}

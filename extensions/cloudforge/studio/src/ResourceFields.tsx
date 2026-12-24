@@ -290,10 +290,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    }
    return undefined;
   })();
-  const regionHint = <div key={name} className="vm-size-field-wrap">
-   {fieldNode}
-   <p className="field-help">Choose this resource’s Region to see what is available there.</p>
-  </div>;
+  // The Region field itself says that it is missing.
+  const regionHint = <div key={name} className="vm-size-field-wrap" title="Choose this resource’s Region to see what is available there.">{fieldNode}</div>;
   const live = (props: Omit<LiveOfferingPickerProps, 'value' | 'onSelect'> & { warning?: string }) => {
    const { warning, ...picker } = props;
    // Every per-region list is empty until there is a region: say so rather than show no list at all.
@@ -489,8 +487,6 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path) && !paths.has(item.path) && item.path !== 'name' && item.path !== regionField);
 	return (
 		<div className="resource-fields">
-			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
-			{architecture && <AccessGrants key={'access-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch}/>}
 			<div className="resource-primary-name">
 				{fixedName ? <label>Name<input readOnly value={fixedName} title="This resource has no name in the cloud, so CloudForge shows its Terraform name. That name is fixed once the resource is saved." /></label>
 				: hasNameArgument(resource) || resourceTitle(resource, architecture) === terraformIdentifier(resource) ? <SchemaField name="Name" value={hasNameArgument(resource) && resource.settings.name || resource.name} definition={{name:'name',type:'string',description:hasSource ? 'Most clouds rebuild a resource when its name changes.' : 'The name in your cloud account.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/> : null}
@@ -617,6 +613,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			)}
 			<NestedBlocks existingCloud={existingCloud} onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} gcpSqlOfferings={gcpSqlOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
+			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
+			{architecture && <AccessGrants key={'access-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch}/>}
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
 			<MetaArguments key={resource.id} resource={resource} architecture={architecture} dispatch={dispatch} providerConfigs={providerConfigs} onConfigureTerraform={onConfigureTerraform} fieldNames={[...new Set([...properties.map(field => field.name), ...resource.blocks.map(block => block.type)])].filter(name => !['name', 'id'].includes(name))} />

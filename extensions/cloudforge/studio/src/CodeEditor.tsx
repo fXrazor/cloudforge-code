@@ -1,6 +1,6 @@
 /* Adapted from user-owned CloudLab Forge 3.0 app/code-editor.tsx. */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 // Monaco rejects in-flight work with a "Canceled" error when an editor is disposed (closing the
 // focused workspace). It is expected cancellation, not a failure, so keep it out of the console.
@@ -11,7 +11,10 @@ if (typeof window !== "undefined") {
   })
 }
 type Settings = { editor?: Partial<EditorPreferences> }
-import { defaultEditor, editorPalettes, editorPreferences, type EditorPalette, type EditorPreferences, type EditorTheme } from "./editor-appearance.ts"
+import { defaultEditor, editorPalette, editorPreferences, type EditorPalette, type EditorPreferences, type EditorTheme } from "./editor-appearance.ts"
+
+/** The colours of the Studio around the editor, for the "auto" theme. */
+export const StudioTheme = createContext<"light" | "dark">("light")
 
 type Disposable = { dispose: () => void }
 type EditorRange = { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
@@ -91,10 +94,11 @@ export function EditorAppearance({ settings, setSettings }: { settings: Settings
   const prefs = editorPreferences(settings.editor)
   const update = (patch: Partial<EditorPreferences>) => setSettings({ ...settings, editor: editorPreferences({ ...prefs, ...patch }) })
   const [editing, setEditing] = useState(false)
+  const palette = editorPalette(prefs, useContext(StudioTheme))
   return <div className="editor-appearance">
     <div className="editor-toolbar" role="group" aria-label="Code editor appearance">
       <label>Theme <select className="input" aria-label="Code editor theme" value={prefs.theme} onChange={(e) => update({ theme: e.target.value as EditorTheme })}>
-        <option value="dark">Dark</option><option value="light">Light</option><option value="ocean">Ocean</option><option value="contrast">High contrast</option><option value="custom">Custom</option>
+        <option value="auto">Like the Studio</option><option value="dark">Dark</option><option value="light">Light</option><option value="ocean">Ocean</option><option value="contrast">High contrast</option><option value="custom">Custom</option>
       </select></label>
       <button className="btn small" aria-label="Decrease editor text size" disabled={prefs.fontSize <= 10} onClick={() => update({ fontSize: prefs.fontSize - 1 })}>A−</button>
       <label className="editor-size"><span className="sr-only">Editor text size in pixels</span><input className="input" type="number" aria-label="Editor text size in pixels" min={10} max={28} value={prefs.fontSize} onChange={(e) => { if (e.target.value) update({ fontSize: e.target.valueAsNumber }) }} /><span>px</span></label>
@@ -103,12 +107,12 @@ export function EditorAppearance({ settings, setSettings }: { settings: Settings
       <button className="btn ghost small" onClick={() => { update(defaultEditor); setEditing(false) }}>Reset</button>
     </div>
     {editing && <div className="editor-colors" role="group" aria-label="Custom editor theme colors">
-      {(Object.keys(prefs.custom) as (keyof EditorPalette)[]).map((key) => <label key={key}>{key[0]!.toUpperCase() + key.slice(1)}<input type="color" aria-label={`Editor ${key} color`} value={(prefs.theme === "custom" ? prefs.custom : editorPalettes[prefs.theme])[key]} onChange={(e) => update({ theme: "custom", custom: { ...(prefs.theme === "custom" ? prefs.custom : editorPalettes[prefs.theme]), [key]: e.target.value } })} /></label>)}
+      {(Object.keys(prefs.custom) as (keyof EditorPalette)[]).map((key) => <label key={key}>{key[0]!.toUpperCase() + key.slice(1)}<input type="color" aria-label={`Editor ${key} color`} value={palette[key]} onChange={(e) => update({ theme: "custom", custom: { ...palette, [key]: e.target.value } })} /></label>)}
     </div>}
   </div>
 }
 
-export function CodeEditor({ value, onChange, settings, label, language = "hcl", readOnly = false, onApply, onDiscard, compact = false, reveal, marked }: { value: string; onChange: (value: string) => void; settings: Settings; label: string; language?: string; readOnly?: boolean; onApply?: () => void; onDiscard?: () => void; compact?: boolean; reveal?: RevealCode; /** Lines to mark, counted from 1. */ marked?: readonly number[] }) {
+export function CodeEditor({ value, onChange, settings, label, language = "hcl", readOnly = false, onApply, onDiscard, compact = false, reveal, marked, tools }: { value: string; onChange: (value: string) => void; settings: Settings; label: string; language?: string; readOnly?: boolean; onApply?: () => void; onDiscard?: () => void; compact?: boolean; reveal?: RevealCode; /** More buttons, at the end of the toolbar. */ tools?: ReactNode; /** Lines to mark, counted from 1. */ marked?: readonly number[] }) {
   const element = useRef<HTMLDivElement>(null)
   const instance = useRef<EditorInstance | null>(null)
   const syncing = useRef(false)
@@ -118,7 +122,8 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
   const [attempt, setAttempt] = useState(0)
   const [generation, setGeneration] = useState(0)
   const prefs = editorPreferences(settings.editor)
-  const palette = prefs.theme === "custom" ? prefs.custom : editorPalettes[prefs.theme]
+  const studioTheme = useContext(StudioTheme)
+  const palette = editorPalette(prefs, studioTheme)
   useEffect(() => {
     if (!reveal || state !== "ready") return
     const editor = instance.current
@@ -188,17 +193,17 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
   useEffect(() => {
     if (!instance.current || state !== "ready") return
     void loadMonaco().then((monaco) => {
-      monaco.editor.defineTheme("forge-user", { base: prefs.theme === "light" ? "vs" : prefs.theme === "contrast" ? "hc-black" : "vs-dark", inherit: true, rules: [{ token: "", foreground: palette.foreground.slice(1) }, { token: "comment", foreground: palette.comment.slice(1) }, { token: "keyword", foreground: palette.keyword.slice(1) }, { token: "string", foreground: palette.string.slice(1) }], colors: { "editor.background": palette.background, "editor.foreground": palette.foreground, "editorLineNumber.foreground": palette.comment, "editorCursor.foreground": palette.foreground } })
+      monaco.editor.defineTheme("forge-user", { base: prefs.theme === "light" || prefs.theme === "auto" && studioTheme === "light" ? "vs" : prefs.theme === "contrast" ? "hc-black" : "vs-dark", inherit: true, rules: [{ token: "", foreground: palette.foreground.slice(1) }, { token: "comment", foreground: palette.comment.slice(1) }, { token: "keyword", foreground: palette.keyword.slice(1) }, { token: "string", foreground: palette.string.slice(1) }], colors: { "editor.background": palette.background, "editor.foreground": palette.foreground, "editorLineNumber.foreground": palette.comment, "editorCursor.foreground": palette.foreground } })
       monaco.editor.setTheme("forge-user")
       instance.current?.updateOptions({ fontSize: prefs.fontSize, lineHeight: Math.round(prefs.fontSize * 1.55), readOnly })
     })
-  }, [prefs.theme, prefs.fontSize, palette.background, palette.foreground, palette.comment, palette.keyword, palette.string, readOnly, state, generation])
+  }, [prefs.theme, studioTheme, prefs.fontSize, palette.background, palette.foreground, palette.comment, palette.keyword, palette.string, readOnly, state, generation])
 
   return <><div className="editor-toolbar" role="group" aria-label="Code editor actions">
-    <span className="chip">{language === "hcl" ? "Terraform HCL" : language === "json" ? "JSON" : "Text"}{readOnly ? " · read only" : ""}</span>
+    {(language !== "hcl" || readOnly) && <span className="chip">{language === "hcl" ? "Terraform" : language === "json" ? "JSON" : "Text"}{readOnly ? " · read only" : ""}</span>}
     <button className="btn small" disabled={state !== "ready"} title="Find (Ctrl/Cmd+F)" onClick={() => { void instance.current?.getAction("actions.find")?.run() }}>Find</button>
     {!readOnly && <button className="btn small" disabled={state !== "ready"} title="Find and replace (Ctrl/Cmd+H)" onClick={() => { void instance.current?.getAction("editor.action.startFindReplaceAction")?.run() }}>Replace</button>}
-    {!readOnly && onApply && <span className="faint editor-keys">Ctrl/Cmd+S apply · Ctrl/Cmd+Shift+R discard</span>}
+    {tools}
   </div><div className={`forge-code-editor ${compact ? "compact" : ""}`} style={{ background: palette.background, color: palette.foreground }}>
     <div ref={element} className="monaco-host" style={{ visibility: state === "ready" ? "visible" : "hidden" }} />
     {state !== "ready" && <div className="editor-fallback">

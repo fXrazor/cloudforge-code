@@ -146,7 +146,6 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 					<h3>Local configuration checks</h3>
 					{issues.length ? <ul className="workspace-issues">{issues.map(issue => <li key={issue.id} className={'is-' + issue.severity}><button className="workspace-issue-link" onClick={() => { setMobileTab('parameters'); requestAnimationFrame(() => focusResourceField(dialog.current?.querySelector('.workspace-parameters') ?? null, issue.path)); }}><TriangleAlert size={14} /><span>{issue.message}</span><ChevronRight size={13} /></button></li>)}</ul> : <p className="local-check-clear"><CircleCheck size={17} />No issues found by local checks.</p>}
 					<p className="context-boundary">These checks use the resource catalogue. Terraform and cloud provider validation have not run.</p>
-					<details className="workspace-context-guide"><summary>Cost estimate</summary><p>Not estimated. A pricing service is not connected.</p></details>
 				</Tabs.Content>
 			</Tabs.Root></aside>
 		</div>

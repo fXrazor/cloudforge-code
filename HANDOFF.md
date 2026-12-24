@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## One look for the screens built apart, 24 December 2026
+
+Claude, branch `claude/project-thread-vud3p7`, only this repository. Dale asked for more refinement of the interface before the next installer.
+
+- `studio/src/controls.css`, last block: where the chat bar and its suggestions sit. The container for its size rules is `.canvas-shell`; the bar is not inside `main.canvas`. It no longer covers the zoom buttons, also on a narrow canvas.
+- Connection dots of the selected element are drawn once more above everything (`PortsAbove` in `ResourceNode.tsx`), so an item on top does not hide them. A line released on the middle of an element connects to it; before, it opened the menu for a new element.
+- `StudioTheme` and the editor theme `auto` (`editor-appearance.ts`): the code editor follows the light or dark look of Studio. A theme somebody chose stays.
+- Explanations moved from the panels into tooltips or closed sections: form, code, variables, outputs, issues, next step, relationships. The cost block in the technical workspace is gone. Components and Modules are two buttons in the library.
+- Agent settings: grouped as "With an API key", "On this computer" and "Added by hand". The tabs are now "Skills" and "Connect other agents".
+- Template Library: one row of filters, the guide is closed, "Open templates folder" is only on the shelves. Deployment Studio: one toolbar row; Fit is with the zoom buttons.
+- Checked: type checks, all Studio and extension unit tests, and each screen in Chromium. Not tested: the Windows app. The CloudForge Agents window is in another repository and did not change.
+
 ## Import from the cloud, 24 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.

@@ -3,7 +3,7 @@ import { type Action, type Resource, type Architecture } from './model.ts';
 import { applyTerraformDraft, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { CodeEditor, EditorAppearance, type RevealCode } from './CodeEditor.tsx';
 import { defaultEditor, type EditorPreferences } from './editor-appearance.ts';
-import { Code2, FileCode2, Save } from 'lucide-react';
+import { CircleHelp, Code2, FileCode2, Palette, Save } from 'lucide-react';
 import type { HostFormSchema } from './liveSchema.ts';
 import { buildResourceDraft, type ResourceDraft, type SchemaPreview } from './resourceDraft.ts';
 import { hasTerraformExtras } from './additionalTerraform.ts';
@@ -11,6 +11,7 @@ import { changedLines, codeBefore, type AgentEdit } from './liveChanges.ts';
 import { reviewedCodeIsCurrent } from './codeReview.ts';
 import { catalogRevision, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 
+const EDITING_HELP = 'Valid edits show on the canvas as you type. Ctrl+S applies, Ctrl+Shift+R discards. Tab indents; press Ctrl+M first to let Tab leave the editor.';
 type Draft = { base:string; text:string; error:string };
 
 export function CodePanel({ resource, architecture, dispatch, hidden, compact=false, hasSource, onOpenSource, onSaveFile, liveSchema, schemaPreview, onRequestSchemaPreview, reveal, onAutoApply, agentEdits }: {
@@ -30,6 +31,7 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
  const draftId=resource ? 'resource:' + resource.id : 'architecture';
  const [drafts,setDrafts]=useState<Record<string,Draft>>({});
  const [review,setReview]=useState<{ draftId: string; base: string; text: string; resources: Resource[]; architecture: Architecture }>();
+ const [appearance,setAppearance]=useState(false);
  const [settings,setSettings]=useState<{editor?:Partial<EditorPreferences>}>({editor:defaultEditor});
  const additional = hasTerraformExtras(resource?.terraformExtras);
  const draft=useMemo(() => !hidden && resource && liveSchema && onRequestSchemaPreview && !additional ? buildResourceDraft(architecture,resource.id,liveSchema) : undefined,[hidden,architecture,resource,liveSchema,onRequestSchemaPreview,additional]);
@@ -86,19 +88,22 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
  const marked=useMemo(() => changedByAgent ? changedLines(old!.code,source) : [],[changedByAgent,old,source]);
  const actions = <div className="resource-code-actions">
    {dirty&&<><span className="shell-count">Waiting for valid code</span><button onClick={reload}>Discard</button>{(!!record?.error||additional)&&<button disabled={stale} onClick={apply}>{record?.error||additional?'Review':'Apply'}</button>}</>}
-   {hasSource && onOpenSource && <button type="button" className="quiet-button" title={'Open ' + fileLabel + ' in editor'} onClick={onOpenSource}><FileCode2 size={13} /><span>Open {targetFileName}</span></button>}
-   {onSaveFile && <button type="button" className="quiet-button" disabled={dirty} title={dirty?'Apply the code draft before saving':'Save changes to ' + targetFileName + ' in project'} onClick={() => onSaveFile(targetFileName)}><Save size={13} /><span>Save {targetFileName}</span></button>}
+   {hasSource && onOpenSource && <button type="button" className="quiet-button" title={'Open ' + fileLabel + ' in editor'} onClick={onOpenSource}><FileCode2 size={13} /><span>Open</span></button>}
+   {onSaveFile && <button type="button" className="quiet-button" disabled={dirty} title={dirty?'Apply the code draft before saving':'Save changes to ' + targetFileName + ' in project'} onClick={() => onSaveFile(targetFileName)}><Save size={13} /><span>Save</span></button>}
   </div>;
+ const tools = <span className="editor-tools">
+   <button type="button" className="btn small" aria-label="Editor appearance" title="Editor colours and text size" aria-expanded={appearance} onClick={() => setAppearance(value => !value)}><Palette size={14}/></button>
+   <button type="button" className="btn small" aria-label={EDITING_HELP} title={EDITING_HELP}><CircleHelp size={14}/></button>
+  </span>;
  return <section className={'code-panel'+(compact?' code-panel-focused':'')} hidden={hidden} aria-label="Resource code editor">
   <div className="code-content">
-   {compact?<div className="workspace-pane-heading"><Code2 size={17}/><div><h3>Terraform</h3><p>{fileLabel} · Linked project source</p></div></div>:<div className="resource-code-head"><p className="resource-code-caption" title={fileLabel + ' · ' + (resource ? 'Selected resource' : 'Whole architecture')}>{fileLabel} · {resource ? 'Selected resource' : 'Whole architecture'}</p>{actions}</div>}
+   {compact?<div className="workspace-pane-heading"><Code2 size={17}/><div><h3>Terraform</h3><p>{fileLabel}</p></div></div>:<div className="resource-code-head"><p className="resource-code-caption" title={fileLabel + ' · ' + (resource ? 'Selected resource' : 'Whole architecture')}>{fileLabel}</p>{actions}</div>}
    {compact && actions}
-   {compact?<details className="focused-code-help"><summary>Editing code</summary><p>Valid edits update the canvas as you type. Tab indents inside the editor; press Ctrl+M first to make Tab move focus out.</p></details>:<p className="code-projection-note">Valid edits update the canvas as you type. Project files are saved through CloudForge.</p>}
-   <details className="resource-editor-appearance"><summary>Editor appearance</summary><EditorAppearance settings={settings} setSettings={setSettings}/></details>
+   {appearance && <div className="resource-editor-appearance"><EditorAppearance settings={settings} setSettings={setSettings}/></div>}
    {review?.draftId === draftId && <section className="terraform-review" aria-label="Review resource Terraform changes"><h3>Review Terraform changes</h3><p>This updates the same resource draft. Saving still uses the existing guarded file review.</p><details><summary>Before</summary><pre>{review.base}</pre></details><details open><summary>After</summary><pre>{review.text}</pre></details><p className="field-help">Additional Terraform has not been validated by the provider. No engine or cloud operation has run.</p><div><button type="button" onClick={()=>setReview(undefined)}>Back to editing</button><button type="button" disabled={!reviewedCodeIsCurrent(review, source, text)} onClick={()=>{const nextArchitecture={...review.architecture,resources:review.architecture.resources.map(item=>review.resources.find(next=>next.id===item.id)??item)};dispatch({type:'applyResourceCode',resources:review.resources});onAutoApply?.(nextArchitecture,targetFileName,resource?.id);reload();}}>Apply reviewed changes</button></div></section>}
    {changedByAgent && <details className="agent-code-note"><summary>{marked.length ? `${old.agent} changed the marked lines` : `${old.agent} removed lines`}. Show what it was</summary><pre><code>{old.code}</code></pre></details>}
-   {!hidden && review?.draftId !== draftId && <CodeEditor marked={marked} value={text} label={resource ? 'Resource Terraform code' : 'Architecture Terraform code'} language="hcl" settings={settings} reveal={reveal} onApply={apply} onDiscard={reload} onChange={value=>setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text:value,error:''}}))}/>}
-   {additional && <p className="schema-check">Additional Terraform is preserved in this resource. Full provider validation is unavailable for this configuration; review it before the guarded save.</p>}
+   {!hidden && review?.draftId !== draftId && <CodeEditor tools={tools} marked={marked} value={text} label={resource ? 'Resource Terraform code' : 'Architecture Terraform code'} language="hcl" settings={settings} reveal={reveal} onApply={apply} onDiscard={reload} onChange={value=>setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text:value,error:''}}))}/>}
+   {additional && <p className="schema-check">This block has Terraform the form cannot show. It is kept as written, and you review it before it is saved.</p>}
    {draft && <SchemaCheck preview={schemaPreview} />}
    {stale&&<p className="code-message" role="status">The form changed. <button onClick={reload}>Reload draft</button> before applying code edits.</p>}
    {record?.error&&<p className="code-message" role="alert">{record.error}</p>}
