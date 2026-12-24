@@ -787,6 +787,8 @@ export interface PlanCheck {
 	/** The same counts taken from the listed resource operations. */
 	readonly listed: Counts;
 	readonly matches: boolean;
+	/** What the person has to know when the list is not all of it. */
+	readonly note?: string;
 }
 
 /** Re-counts the listed operations and compares them with the engine's summary, so a list that misses changes is visible. */
@@ -796,7 +798,15 @@ export function planCheck(plan: PreparedDeployment): PlanCheck {
 		if (change.actionKind in listed) { listed[change.actionKind as keyof Counts]++; }
 	}
 	const summary = { ...plan.summary };
-	return { summary, listed, matches: (Object.keys(listed) as (keyof Counts)[]).every(k => listed[k] === summary[k]) };
+	const matches = (Object.keys(listed) as (keyof Counts)[]).every(k => listed[k] === summary[k]);
+	if (matches) { return { summary, listed, matches }; }
+	const total = (counts: Counts) => counts.create + counts.update + counts.replace + counts.delete;
+	const risky = listed.delete === summary.delete && listed.replace === summary.replace;
+	return {
+		summary, listed, matches,
+		note: `This plan makes ${total(summary)} changes and ${total(listed)} of them are listed. ` + (!risky ? 'Some of what it destroys or replaces is not listed. Read the whole plan in a terminal before you deploy.'
+			: summary.delete + summary.replace ? 'Everything it destroys or replaces is listed.' : 'It destroys and replaces nothing.'),
+	};
 }
 
 /** Addresses a plan replaces or destroys. A destroy plan is reviewed as a whole in its own flow, so it has none here. */

@@ -11,7 +11,8 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type WebviewPanel } from 'vscode';
+import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type WebviewPanel } from 'vscode';
+import type { PlannedChange } from './cloudDrift.ts';
 import type { GroupBy, PlanGraphPage } from './deployPlanModel.ts';
 
 export type PlanGraphAction = 'plan' | 'confirm' | 'discard' | 'log' | 'export';
@@ -41,11 +42,18 @@ export interface DeployPlanPanel extends Disposable {
 	readonly visible: boolean;
 }
 
-export function createDeployPlanPanel(context: ExtensionContext, current: () => PlanGraphPage, handlers: { onAction(action: PlanGraphAction): void; onContext(value: boolean): void; onHistory(id: string | undefined): void; onLayout(groupBy: GroupBy, collapsed: readonly string[]): void; onReveal(nodeId: string): void; onAck?(address: string, on: boolean): void }): DeployPlanPanel {
+export function createDeployPlanPanel(context: ExtensionContext, current: () => PlanGraphPage, currentValues: () => readonly PlannedChange[] | undefined, handlers: { onAction(action: PlanGraphAction): void; onContext(value: boolean): void; onHistory(id: string | undefined): void; onLayout(groupBy: GroupBy, collapsed: readonly string[]): void; onReveal(nodeId: string): void; onAck?(address: string, on: boolean): void }): DeployPlanPanel {
 	let panel: WebviewPanel | undefined;
 	let ready = false;
 	const root = Uri.joinPath(context.extensionUri, 'media', 'studio');
-	const post = (page: PlanGraphPage) => { if (panel && ready) { void panel.webview.postMessage({ type: 'state', page }); } };
+	// The old and new values belong to a plan, not to its progress, so they travel once instead of with every update.
+	let sentValues: readonly PlannedChange[] | undefined;
+	const post = (page: PlanGraphPage) => {
+		if (!panel || !ready) { return; }
+		const values = currentValues();
+		if (values !== sentValues) { sentValues = values; void panel.webview.postMessage({ type: 'values', values: values ?? [] }); }
+		void panel.webview.postMessage({ type: 'state', page });
+	};
 	const actions: ReadonlySet<string> = new Set(['plan', 'confirm', 'discard', 'log', 'export']);
 	return {
 		get visible() { return !!panel?.visible; },
@@ -66,7 +74,8 @@ export function createDeployPlanPanel(context: ExtensionContext, current: () => 
 				styleUri: panel.webview.asWebviewUri(Uri.joinPath(root, 'deploy-plan.css')).toString(),
 			});
 			panel.webview.onDidReceiveMessage((message: { type?: unknown; action?: unknown; value?: unknown; on?: unknown }) => {
-				if (message?.type === 'ready') { ready = true; post(current()); }
+				if (message?.type === 'ready') { ready = true; sentValues = undefined; post(current()); }
+				else if (message?.type === 'ownWindow') { panel?.reveal(); void commands.executeCommand('workbench.action.moveEditorToNewWindow'); }
 				else if (message?.type === 'action' && typeof message.action === 'string' && actions.has(message.action)) { handlers.onAction(message.action as PlanGraphAction); }
 				else if (message?.type === 'ack' && typeof message.value === 'string' && message.value.length <= 300 && typeof message.on === 'boolean') { handlers.onAck?.(message.value, message.on); }
 				else if (message?.type === 'context' && typeof message.value === 'boolean') { handlers.onContext(message.value); }

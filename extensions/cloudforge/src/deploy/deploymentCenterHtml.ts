@@ -579,7 +579,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 			: '<p class="note">The service listed no resource operations.</p>';
 		const check = planCheck(plan);
 		const listedTotal = check.listed.create + check.listed.update + check.listed.replace + check.listed.delete;
-		const checkLine = `<p class="check-line ${check.matches ? 'ok' : 'warn'}">${check.matches ? CHECK_ICON.ok : CHECK_ICON.warn}<span>${check.matches ? `${listedTotal} change${listedTotal === 1 ? '' : 's'} listed, the same number the engine reported` : `The list has ${listedTotal} changes but the engine reported ${check.summary.create + check.summary.update + check.summary.replace + check.summary.delete}. Open the log before you deploy.`}</span></p>`;
+		const checkLine = `<p class="check-line ${check.matches ? 'ok' : 'warn'}">${check.matches ? CHECK_ICON.ok : CHECK_ICON.warn}<span>${check.matches ? `${listedTotal} change${listedTotal === 1 ? '' : 's'} listed, the same number the engine reported` : escapeHtml(check.note ?? '')}</span></p>`;
 		const cost = state.cost;
 		const fmt = (n: number, c: string) => { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: c, maximumFractionDigits: n < 100 ? 2 : 0 }).format(n); } catch { return `${n.toFixed(2)} ${c}`; } };
 		const signed = (amount: number) => (amount > 0 ? '+' : amount < 0 ? '−' : '±') + fmt(Math.abs(amount), cost?.currency ?? 'USD');

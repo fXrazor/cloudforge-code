@@ -106,7 +106,7 @@ test('the view escapes service text and shows Deploy only for a reviewed plan', 
 
 // ---- Plan graph (Deployment Studio tab) --------------------------------------------------
 
-import { buildPlanGraph, countCrossings, deploySteps, moduleOf, planTiles, resourceKey, runActivity, serviceOf } from '../src/deploy/deployPlanModel.ts';
+import { buildPlanGraph, COMPACT, countCrossings, MAX_GRAPH_NODES, deploySteps, moduleOf, planTiles, resourceKey, runActivity, serviceOf } from '../src/deploy/deployPlanModel.ts';
 
 const graphPlan = parsePreparedDeployment({
 	status: 'ready', deploymentId: 'a'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', expiresInSeconds: 600,
@@ -142,12 +142,14 @@ test('plan graph: changed resources, direct context, dependencies first', () => 
 	assert.equal(resourceKey('data.azurerm_client_config.current'), undefined);
 	const g = buildPlanGraph(graphPlan, archGraph, { includeContext: true, phase: 'planned' });
 	const byId = new Map(g.nodes.map(n => [n.id, n]));
-	assert.deepEqual([...byId.keys()].sort(), ['api', 'snet', 'vm', 'vnet'], 'reads are skipped; far (two hops) is not context');
+	const dns = 'change:module.dns.azurerm_dns_zone.main';
+	assert.deepEqual([...byId.keys()].sort(), ['api', dns, 'snet', 'vm', 'vnet'], 'reads are skipped; far (two hops) is not context');
 	assert.equal(byId.get('vnet')!.action, 'context');
 	assert.ok(byId.get('vnet')!.x < byId.get('snet')!.x && byId.get('snet')!.x < byId.get('api')!.x, 'dependencies sit left of what needs them');
 	assert.deepEqual(byId.get('api')!.dependsOn, ['azurerm_subnet.app']);
 	assert.deepEqual(byId.get('snet')!.neededBy, ['azurerm_linux_virtual_machine.jump[0]', 'azurerm_linux_web_app.api']);
-	assert.equal(g.operations.find(o => o.address.startsWith('module.'))!.inGraph, false, 'module resources are listed, not drawn');
+	assert.equal(byId.get(dns)!.offCanvas, 'module', 'a resource inside a module has no node on the canvas');
+	assert.equal(g.operations.find(o => o.address.startsWith('module.'))!.node, dns);
 	assert.equal(g.operations.length, 4);
 	const bare = buildPlanGraph(graphPlan, archGraph, { includeContext: false, phase: 'planned' });
 	assert.equal(bare.nodes.some(n => n.action === 'context'), false);
@@ -285,10 +287,48 @@ test('layout: barycenter sweeps remove avoidable crossings; groups collapse into
 	const grouped = buildPlanGraph(graphPlan, archGraph, { includeContext: true, phase: 'planned', groupBy: 'service', collapsed: new Set(['Network']) });
 	const group = grouped.nodes.find(n => n.action === 'group')!;
 	assert.equal(group.id, 'group:Network');
-	assert.equal(group.members, 2, 'subnet and vnet');
+	assert.equal(group.members, 3, 'subnet, vnet and the DNS zone of the module');
 	assert.ok(grouped.groups.find(g => g.key === 'Network')!.collapsed);
 	assert.ok(grouped.edges.every(e => e.source !== e.target), 'no self edges inside a group');
 	assert.ok(grouped.edges.some(e => e.source === 'group:Network' && e.target === 'api'));
+});
+
+test('plan graph: copies share a node with the state of the worst one, and removed resources are drawn', () => {
+	const addresses = [0, 1, 2].map(index => `azurerm_linux_virtual_machine.jump[${index}]`);
+	const plan = parsePreparedDeployment({ status: 'ready', deploymentId: 'd'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', summary: { update: 3, delete: 1 },
+		resourceChanges: [...addresses.map(address => ({ address, actionKind: 'update' })), { address: 'azurerm_storage_account.old', actionKind: 'delete' }] })!;
+	const progress = { deploymentId: 'd'.repeat(32), state: 'running' as const, durationMs: 1, resources: [
+		{ address: addresses[0], action: 'update' as const, status: 'complete' as const }, { address: addresses[1], action: 'update' as const, status: 'errored' as const }], diagnostics: [] };
+	const g = buildPlanGraph(plan, archGraph, { includeContext: false, phase: 'running', progress });
+	const vm = g.nodes.find(n => n.id === 'vm')!;
+	assert.deepEqual([vm.address, vm.addresses, vm.status], ['azurerm_linux_virtual_machine.jump', addresses, 'errored']);
+	assert.deepEqual(vm.tally, { total: 3, done: 1, running: 0, failed: 1 });
+	assert.ok(addresses.every(address => g.operations.find(op => op.address === address)!.node === 'vm'));
+	assert.equal(g.nodes.find(n => n.address === 'azurerm_storage_account.old')!.offCanvas, 'removed');
+});
+
+test('plan graph: a large plan is compact, its blocks do not overlap and what is risky always fits', () => {
+	const groups = Array.from({ length: 20 }, (_, index) => ({ id: 'g' + index, kind: 'resource', resourceType: 'azurerm_resource_group', name: 'g' + index, label: 'g' + index }));
+	const machines = Array.from({ length: 700 }, (_, index) => ({ id: 'm' + index, kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'm' + index, label: 'm' + index }));
+	const large = { nodes: [...groups, ...machines], edges: machines.map((machine, index) => ({ fromId: machine.id, toId: 'g' + index % 20, kind: 'reference' })) };
+	const plan = (count: number) => parsePreparedDeployment({ status: 'ready', deploymentId: 'e'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', summary: { create: count },
+		resourceChanges: machines.slice(0, count).map((machine, index) => ({ address: `${machine.resourceType}.${machine.name}`, actionKind: index === count - 1 ? 'delete' : 'create' })) })!;
+	const g = buildPlanGraph(plan(400), large, { includeContext: true, phase: 'planned' });
+	assert.ok(g.compact && g.levels === 0 && g.nodes.length === 420);
+	const across = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+	g.lanes.forEach((lane, index) => assert.ok(g.lanes.slice(index + 1).every(other => !across(lane, other)), lane.label));
+	const cards = g.nodes.map(node => ({ ...node, width: COMPACT.width, height: COMPACT.height }));
+	cards.forEach((card, index) => assert.ok(cards.slice(index + 1).every(other => !across(card, other)), card.id));
+	for (const node of cards) {
+		const lane = g.lanes.find(item => item.key === node.group)!;
+		assert.ok(node.x >= lane.x && node.x + node.width <= lane.x + lane.width && node.y >= lane.y && node.y + node.height <= lane.y + lane.height, node.id);
+	}
+	const height = Math.max(...g.lanes.map(lane => lane.y + lane.height));
+	assert.ok(g.width / height > 1 && g.width / height < 3, 'about the shape of a screen');
+	const capped = buildPlanGraph({ ...plan(1), changes: machines.map(({ resourceType, name }, index) => ({ address: `${resourceType}.${name}`, actionKind: index === 699 ? 'delete' : 'create' })) }, large, { includeContext: false, phase: 'planned' });
+	assert.equal(capped.nodes.length, MAX_GRAPH_NODES);
+	assert.ok(capped.nodes.some(node => node.action === 'delete'));
+	assert.equal(capped.operations.filter(op => !op.inGraph).length, 100);
 });
 
 test('history keeps events and operations for recent runs and records cancelled plans', () => {
@@ -314,8 +354,8 @@ test('scope blocks: resource group, nearest container, module, provider; ambiguo
 	const node = (id: string, resourceType: string, name: string) => ({ id, kind: 'resource', resourceType, name, label: name });
 	const graph = {
 		nodes: [node('rg', 'azurerm_resource_group', 'main'), node('shared', 'azurerm_resource_group', 'shared'), node('vnet', 'azurerm_virtual_network', 'hub'), node('snet', 'azurerm_subnet', 'app'),
-			node('kv', 'azurerm_key_vault', 'kv'), node('diag', 'azurerm_monitor_diagnostic_setting', 'diag'), node('zone', 'azurerm_dns_zone', 'zone')],
-		edges: [['vnet', 'rg'], ['snet', 'vnet'], ['kv', 'shared'], ['diag', 'vnet'], ['diag', 'kv'], ['zone', 'rg']].map(([fromId, toId]) => ({ fromId, toId, kind: 'reference' })),
+			node('kv', 'azurerm_key_vault', 'kv'), node('diag', 'azurerm_monitor_diagnostic_setting', 'diag')],
+		edges: [['vnet', 'rg'], ['snet', 'vnet'], ['kv', 'shared'], ['diag', 'vnet'], ['diag', 'kv']].map(([fromId, toId]) => ({ fromId, toId, kind: 'reference' })),
 	};
 	const g = buildPlanGraph(plan, graph, { includeContext: true, phase: 'planned' });
 	const groupOf = (id: string) => g.nodes.find(n => n.id === id)?.group;
@@ -324,7 +364,7 @@ test('scope blocks: resource group, nearest container, module, provider; ambiguo
 	assert.equal(groupOf('snet'), 'scope:rg', 'nearest container through the virtual network');
 	assert.equal(groupOf('kv'), 'scope:shared');
 	assert.equal(groupOf('diag'), 'provider:azure', 'two containers equally near: no guess');
-	assert.equal(groupOf('zone'), 'module.dns', 'module addresses win over references');
+	assert.equal(groupOf('change:module.dns.azurerm_dns_zone.zone'), 'module.dns', 'a resource inside a module belongs to the module');
 	const lanes = new Map(g.lanes.map(l => [l.key, l]));
 	assert.equal(lanes.get('scope:rg')!.kind, 'resourceGroup');
 	assert.equal(lanes.get('scope:rg')!.label, 'Resource group · main');
@@ -351,6 +391,9 @@ test('review aids: plan check, risky-change gate, design impact and run stats us
 	const p = plan();
 	assert.equal(planCheck(p).matches, true);
 	assert.equal(planCheck(plan({ summary: { create: 3, update: 1, replace: 1, delete: 0 } })).matches, false, 'a list that misses a change is flagged');
+	const listed = planCheck(p).listed;
+	assert.match(planCheck(plan({ summary: { ...listed, create: listed.create + 200 } })).note!, /^This plan makes \d+ changes and \d+ of them are listed\. Everything it destroys or replaces is listed\.$/);
+	assert.match(planCheck(plan({ summary: { ...listed, delete: listed.delete + 1 } })).note!, /Some of what it destroys or replaces is not listed/);
 	assert.deepEqual(riskyChanges(p), ['azurerm_linux_virtual_machine.vm']);
 	assert.deepEqual(reviewGate(p, new Set()).pending, ['azurerm_linux_virtual_machine.vm']);
 	assert.equal(reviewGate(p, new Set(['azurerm_linux_virtual_machine.vm'])).pending.length, 0);

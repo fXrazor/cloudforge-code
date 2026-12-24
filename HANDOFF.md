@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## What a deployment changes, before it runs, 24 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, paired with the cloudforge-backend branch of the same name (merge that one first). Not merged, not in an installer. User guide: docs/cloudforge/user-guide/deployment-changes.md.
+
+- The service returns `planned`: the old and new value of each setting. `src/deploy/cloudDrift.ts` reads it strictly (`parsePlanned`), `studio/src/deployChanges.ts` picks the newest answer (check of the cloud, deployment plan or preview) and turns it into a list. Values are not written to workspace storage: `extension.ts` takes `planned` off before it saves a running deployment.
+- Technical view: the `plan` overlay is "Changes before deployment" now. Cards show the first settings with old and new value (`cardLines`, `lineText`), the list beside it is `studio/src/changes/ChangesPanel.tsx`. The same panel holds Keep and Ignore from `CloudChanges.tsx`. The exported image shows the values too. No new window, on Dale's wish.
+- Deployment Studio (`deployPlanModel.ts`, `deployPlan/`): more than 36 nodes gives small cards in blocks side by side (`placeBeside`), up to 600 nodes. Copies of a resource are one node. Resources in modules and resources that are no longer in the design are drawn; before, they were only in the list. Three expectations in `test/deploymentCenter.test.ts` changed for that.
+- `planCheck` has a `note` when a plan has more changes than are listed. It is shown above the graph.
+- `cloudLinks.ts` builds the links to the Azure, AWS and Google pages of a resource. The addresses follow the providers' documentation and were not tried with a real account.
+- Checked in a browser with a made-up design of 209 resources and a plan of 369 changes, light and dark. Not tested: the Windows app, a real cloud account.
+
 ## AI Studio and agents work again, 24 December 2026
 
 Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".

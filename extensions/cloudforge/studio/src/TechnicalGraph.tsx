@@ -16,7 +16,7 @@ import {
 	getBezierPath, getSmoothStepPath, getStraightPath, useViewport,
 	type Edge, type EdgeProps, type Node, type NodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport,
 } from '@xyflow/react';
-import { Activity, Eye, GitBranch, Boxes, Layers, LayoutGrid, ShieldAlert, AlertCircle, AlertTriangle, Share2, Rows3, Columns3, Network, Orbit, Earth, ChevronDown, Crosshair, FileCode2, Search, SlidersHorizontal, X, ChevronUp, Maximize2, Minus, Pencil, Pin, PinOff, Plus, RotateCcw, Scan } from 'lucide-react';
+import { Activity, Cloud, Eye, GitCompareArrows, GitBranch, Boxes, Layers, LayoutGrid, ShieldAlert, AlertCircle, AlertTriangle, Share2, Rows3, Columns3, Network, Orbit, Earth, ChevronDown, Crosshair, FileCode2, Search, SlidersHorizontal, X, ChevronUp, Maximize2, Minus, Pencil, Pin, PinOff, Plus, RotateCcw, Scan } from 'lucide-react';
 import type { Action, Architecture, DesignMode } from './model.ts';
 import type { FileResourceValues } from './resourceValues.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
@@ -30,11 +30,16 @@ import { createForceSimulation, forceSettings, hullPath, nodeRadii, orientForce,
 import { shortestSnapshotPath, snapshotTroubleshootingFindings } from './technicalGraphPatterns.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
 import { TechnicalGlobe } from './globe/TechnicalGlobe.tsx';
+import { actionWords, cardAction, cardLines, changesByCard, lineText, matchesFilter, searchChanges, type CardLine, type ChangeAction, type ChangeFilter, type ResourceChange } from './deployChanges.ts';
+import { ChangesPanel, type GraphChanges } from './changes/ChangesPanel.tsx';
+import { usePanelWidth } from './changes/panelWidth.tsx';
 import { nodeRelationshipEvidenceList, sanitizeEvidenceExpression, summarizeEdgeProvenance } from './graphProvenance.ts';
 
 type TracedDependencyPath = NonNullable<ReturnType<typeof shortestSnapshotPath>>;
 
-type CardData = { outside?: boolean; treeToggle?: { collapsed: boolean; count: number }; onToggleTree?: (id: string) => void; node: GraphNode; lens: GraphPresentation['lens']; /* state 'soft' = hover context */ overlay?: NodeOverlay; badge?: { kind: 'plan' | 'order' | 'impact'; text: string; tone: string; title: string }; match: boolean; compact: boolean; expanded: boolean; state: 'normal' | 'focus' | 'trace' | 'dim' | 'soft'; pinned: boolean; tracedPorts: ReadonlySet<string>; onRename: (id: string, label: string) => void; onEdit: (id: string) => void; onToggleRows: (id: string) => void; onUnpin: (id: string) => void };
+/** What the next deployment does to a card, shown in place of its inputs. */
+type CardChange = { readonly action: ChangeAction; readonly lines: readonly CardLine[]; readonly more: number };
+type CardData = { /** Only while the graph shows changes: `null` when nothing happens to this card. */ change?: CardChange | null; outside?: boolean; treeToggle?: { collapsed: boolean; count: number }; onToggleTree?: (id: string) => void; node: GraphNode; lens: GraphPresentation['lens']; /* state 'soft' = hover context */ overlay?: NodeOverlay; badge?: { kind: 'plan' | 'order' | 'impact'; text: string; tone: string; title: string }; match: boolean; compact: boolean; expanded: boolean; state: 'normal' | 'focus' | 'trace' | 'dim' | 'soft'; pinned: boolean; tracedPorts: ReadonlySet<string>; onRename: (id: string, label: string) => void; onEdit: (id: string) => void; onToggleRows: (id: string) => void; onUnpin: (id: string) => void };
 type LaneData = { lane: GraphLane };
 type GhostData = { input: GraphInput; state: 'normal' | 'trace' | 'dim'; onSelectConsumer: (id: string) => void };
 type GhostNode = Node<GhostData, 'ghost'>;
@@ -69,7 +74,7 @@ const GraphCard = memo(function GraphCard({ data, selected }: NodeProps<CardNode
 	useEffect(() => { if (!editing) { setDraft(node.label); } }, [node.label, editing]);
 	const { shown, hidden } = visiblePortCount(node, expanded);
 	const commit = () => { setEditing(false); const value = draft.trim(); if (value && value !== node.label) { data.onRename(node.id, value); } };
-	return <div className={'tg-card tg-layer-' + node.layer + ' tg-state-' + state + (selected ? ' is-selected' : '') + (compact ? ' is-compact' : '') + (data.match ? '' : ' is-unmatched') + (data.outside ? ' is-outside' : '')} data-review={node.reviewStatus}>
+	return <div className={'tg-card tg-layer-' + node.layer + ' tg-state-' + state + (selected ? ' is-selected' : '') + (compact ? ' is-compact' : '') + (data.match ? '' : ' is-unmatched') + (data.outside ? ' is-outside' : '') + (data.change ? ' is-changed chg-' + data.change.action : data.change === null ? ' is-unchanged' : '')} data-review={node.reviewStatus}>
 		<Handle type="target" id="in" position={HandlePosition.Top} className="tg-handle" isConnectable={false} />
 		<Handle type="target" id="in-bottom" position={HandlePosition.Bottom} className="tg-handle" isConnectable={false} />
 		<Handle type="target" id="in-left" position={HandlePosition.Left} className="tg-handle" isConnectable={false} />
@@ -110,7 +115,8 @@ const GraphCard = memo(function GraphCard({ data, selected }: NodeProps<CardNode
 			{node.exposure && (node.exposure.kind !== 'behind-entry' || data.lens === 'security') && <span className={'tg-chip tg-chip-exposure tg-exposure-' + node.exposure.kind} title={node.exposure.reason + ' · configured intent; NSG, firewall and route rules are not evaluated'}>{node.exposure.kind === 'entry' ? 'public entry' : node.exposure.kind === 'public-access' ? 'public access' : 'behind entry'}</span>}
 			{node.reviewStatus === 'unreviewed' && <span className="tg-chip tg-chip-unknown" title="No reviewed provider profile; relationships are shown as generic references">unreviewed</span>}
 		</div>
-		{!compact && shown > 0 && <ul className="tg-rows" aria-label={'Configured inputs of ' + node.label}>
+		{!compact && data.change && data.change.lines.length > 0 && <ChangeLines change={data.change} />}
+		{!compact && data.change === undefined && shown > 0 && <ul className="tg-rows" aria-label={'Configured inputs of ' + node.label}>
 			{node.ports.slice(0, shown).map(port => <PortRow key={port.id} port={port} traced={data.tracedPorts.has(port.id)} />)}
 			{hidden > 0 && <li className="tg-row tg-row-more"><button className="nodrag" onClick={event => { event.stopPropagation(); data.onToggleRows(node.id); }}><ChevronDown size={12} />{hidden} more input{hidden === 1 ? '' : 's'}</button></li>}
 			{expanded && node.ports.length > 5 && <li className="tg-row tg-row-more"><button className="nodrag" onClick={event => { event.stopPropagation(); data.onToggleRows(node.id); }}><ChevronUp size={12} />Show fewer</button></li>}
@@ -121,6 +127,25 @@ const GraphCard = memo(function GraphCard({ data, selected }: NodeProps<CardNode
 			{data.treeToggle.collapsed ? '+' + data.treeToggle.count : '−'}</button>}
 	</div>;
 });
+
+/** Pixels per line of a change on a card; the layout reserves the same room. */
+const changeLine = { row: 38, more: 22, frame: 9 };
+const changeHeight = ({ lines, more }: CardChange) => lines.length ? changeLine.frame + lines.length * changeLine.row + (more ? changeLine.more : 0) : 0;
+
+/** The setting, and below it its value now and after the deployment. */
+function ChangeLines({ change }: { change: CardChange }) {
+	return <ul className="tg-diffs" aria-label="What the deployment changes">
+		{change.lines.map(line => {
+			const { key, name, action, row } = line;
+			const { now, next } = lineText(line);
+			return <li key={key} className={'tg-diff chg-' + action} title={now ? name + ': ' + now + ' → ' + next : name + ': ' + next}>
+				<span>{row?.cloud && <Cloud size={11} aria-label="Changed in the cloud" />}<code>{name}</code></span>
+				<span>{now && <><del>{now}</del><span aria-hidden="true">→</span></>}<ins className={row ? undefined : 'is-word'}>{next}</ins></span>
+			</li>;
+		})}
+		{change.more > 0 && <li className="tg-diff-more">and {change.more} more</li>}
+	</ul>;
+}
 
 /** `default_node_pool[0].vnet_subnet_id` → `vnet_subnet_id`; the full path stays in the tooltip. */
 const leafField = (field: string) => field.split('.').pop()!.replace(/\[\d+\]$/, '');
@@ -199,6 +224,8 @@ export interface TechnicalGraphProps {
 	diagnostics?: readonly { resourceId: string; severity: 'error' | 'warning'; message: string }[];
 	/** Latest engine plan, if one has run. Stale when its source revision differs from the project. */
 	plan?: { sourceRevision: string; stale: boolean; changes: readonly { address: string; moduleAddress?: string; mode?: string; actionKind: PlanAction; changedAttributePaths: readonly string[]; hasSensitiveAttributes: boolean }[] };
+	/** The old and new value of every setting that the next deployment changes. */
+	changes?: GraphChanges;
 	onOpenSource?: (id: string) => void;
 	hasSource?: Readonly<Record<string, boolean>>;
 	/** Host-provided child module inspections keyed by `modulePath.join('.')` (Stage 7 `requestModule`). */
@@ -223,7 +250,7 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 	onEdit(action); return true;
 }
 
-export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
+export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, changes, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
 	const nodesById = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node])), [snapshot.nodes]);
 	const [zoom, setZoom] = useState(1);
@@ -232,7 +259,10 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const [query, setQuery] = useState('');
 	const [hoverNode, setHoverNode] = useState('');
 	const [hoverEdge, setHoverEdge] = useState('');
-	const overlays = useMemo(() => graphOverlays(snapshot, diagnostics, plan?.changes), [snapshot, diagnostics, plan]);
+	const changing = presentation.overlay === 'plan' && !!changes;
+	const report = changing ? changes.report : undefined;
+	const plannedChanges = useMemo(() => report ? report.items.flatMap(item => item.action === 'none' ? [] : item.addresses.map(address => ({ address, moduleAddress: item.module, actionKind: item.action as PlanAction, changedAttributePaths: item.rows.map(row => row.name), hasSensitiveAttributes: item.rows.some(row => row.without === 'secret') }))) : plan?.changes, [report, plan]);
+	const overlays = useMemo(() => graphOverlays(snapshot, diagnostics, plannedChanges), [snapshot, diagnostics, plannedChanges]);
 	const waves = useMemo(() => applyWaves(snapshot), [snapshot]);
 	const [selectedEdgeId, setSelectedEdgeId] = useState('');
 	const [flow, setFlow] = useState<ReactFlowInstance<GraphFlowNode, GraphFlowEdge>>();
@@ -270,12 +300,43 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			.map(node => ({ id: node.id, label: (node.scopePath.length ? '\u2003' : '') + node.label + ' · ' + node.typeLabel, members: memberCounts.get(node.id) ?? 0 }));
 	}, [snapshot.nodes]);
 	useEffect(() => { if (spotlight && flow) { void flow.fitView({ nodes: [...spotlight].map(id => ({ id })), padding: 0.12, maxZoom: 1, duration: 280 }); } }, [spotlight, flow]);
-	const layout = useMemo(() => layoutTechnicalGraph(snapshot, { layout: presentation.layout, expanded, compact: false, pins: presentation.pins, edges: visibleEdges, visible: focusSet, spacing: presentation.spacing, height: presentation.height, collapsed: collapsedSet }), [collapsedSet, snapshot, presentation.layout, expanded, presentation.pins, visibleEdges, focusSet, presentation.spacing, presentation.height]);
+	const changesOf = useMemo(() => changesByCard(report?.items ?? [], snapshot.nodes).byCard, [report, snapshot.nodes]);
+	const cardChanges = useMemo(() => new Map([...changesOf].map(([id, items]): [string, CardChange] => [id, { action: cardAction(items), ...cardLines(items) }])), [changesOf]);
+	const [listOpen, setListOpen] = useState(true);
+	const [changeFilter, setChangeFilter] = useState<ChangeFilter>('all');
+	const [changeQuery, setChangeQuery] = useState('');
+	const [activeChange, setActiveChange] = useState('');
+	const [allChangesOpen, setAllChangesOpen] = useState(false);
+	const listWidth = usePanelWidth();
+	const listedChanges = useMemo(() => searchChanges((report?.items ?? []).filter(item => matchesFilter(item, changeFilter)), changeQuery), [report, changeFilter, changeQuery]);
+	const listedKeys = useMemo(() => new Set(listedChanges.map(item => item.key)), [listedChanges]);
+	// A large design is mostly cards that stay as they are: start with what changes and what that touches.
+	const [onlyChanged, setOnlyChanged] = useState<boolean>();
+	const onlyChangedNow = onlyChanged ?? snapshot.nodes.length > 40;
+	const drawn = useMemo(() => {
+		if (!onlyChangedNow || !changesOf.size) { return focusSet; }
+		const around = new Set(changesOf.keys());
+		for (const edge of visibleEdges) {
+			if (changesOf.has(edge.source)) { around.add(edge.target); }
+			if (changesOf.has(edge.target)) { around.add(edge.source); }
+		}
+		return focusSet ? new Set([...around].filter(id => focusSet.has(id))) : around;
+	}, [onlyChangedNow, changesOf, visibleEdges, focusSet]);
+	const changeBodies = useMemo(() => report && new Map(snapshot.nodes.map(node => { const change = cardChanges.get(node.id); return [node.id, change ? changeHeight(change) : 0]; })), [report, snapshot.nodes, cardChanges]);
+	const layout = useMemo(() => layoutTechnicalGraph(snapshot, { layout: presentation.layout, expanded, compact: false, pins: presentation.pins, edges: visibleEdges, visible: drawn, spacing: presentation.spacing, height: presentation.height, collapsed: collapsedSet, bodies: changeBodies }), [changeBodies, collapsedSet, snapshot, presentation.layout, expanded, presentation.pins, visibleEdges, drawn, presentation.spacing, presentation.height]);
 	const inputLayout = useMemo(() => presentation.showInputs && presentation.layout !== 'tree' ? placeInputs(snapshot.inputs.map(input => ({ ...input, consumers: input.consumers.filter(consumer => layout.positions[consumer.resourceId]) })), layout) : { positions: {} as Record<string, { x: number; y: number }> }, [presentation.showInputs, presentation.layout, snapshot.inputs, layout]);
 	const impact = useMemo(() => presentation.overlay === 'impact'
 		? downstreamCounts(visibleEdges.filter(edge => edge.ordering), snapshot.nodes.map(node => node.id))
 		: {}, [presentation.overlay, snapshot.nodes, visibleEdges]);
 	const badgeFor = useCallback((node: GraphNode): CardData['badge'] => {
+		if (changing) {
+			const items = changesOf.get(node.id); const affected = overlays.byNode[node.id]?.affectedBy;
+			if (!items) { return report && affected?.length ? { kind: 'plan', text: '⚠ affected', tone: 'affected', title: 'It does not change itself, but it uses ' + affected.slice(0, 4).map(id => nodesById.get(id)?.label ?? id).join(', ') + ', which is deleted or rebuilt' } : undefined; }
+			const [first] = items; const action = cardAction(items); const tone = action === 'none' ? 'affected' : action;
+			const count = items.reduce((sum, item) => sum + item.addresses.length, 0);
+			if (first.module) { return { kind: 'plan', text: count === 1 ? '1 change inside' : count + ' changes inside', tone, title: 'Resources inside this module that the deployment changes' }; }
+			return { kind: 'plan', text: action === 'none' ? 'Changed in the cloud' : actionWords[action] + (count > 1 ? ' ×' + count : ''), tone, title: first.reason ?? 'What the next deployment does with this resource' };
+		}
 		if (presentation.overlay === 'plan') {
 			const change = overlays.byNode[node.id]?.plan;
 			if (!plan) { return undefined; }
@@ -290,7 +351,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		if (presentation.overlay === 'order') { const wave = waves[node.id]; return wave === undefined ? { kind: 'order', text: 'cycle', tone: 'delete', title: 'In a reference cycle; Terraform cannot order it' } : { kind: 'order', text: 'wave ' + (wave + 1), tone: 'order', title: 'Longest prerequisite chain before this resource. Resources in the same wave can be created in parallel; destroy runs in reverse.' }; }
 		if (presentation.overlay === 'impact') { const count = impact[node.id] ?? 0; return { kind: 'impact', text: count ? 'used by ' + count : 'leaf', tone: count >= 8 ? 'replace' : count >= 3 ? 'update' : 'muted', title: 'Configured resources downstream of this one. Not an outage or replacement prediction.' }; }
 		return undefined;
-	}, [presentation.overlay, overlays, plan, waves, impact, nodesById]);
+	}, [changing, report, changesOf, presentation.overlay, overlays, plan, waves, impact, nodesById]);
 	const selectedNode = nodesById.get(selectedId);
 	const trace = useMemo(() => selectedNode ? traceNodeFromIndex(visibleAdjacency, selectedNode.id) : undefined, [visibleAdjacency, selectedNode]);
 	const selectedEdge = snapshot.edges.find(edge => edge.id === selectedEdgeId);
@@ -327,7 +388,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 				: node.id === selectedNode.id ? 'focus' : trace?.upstream.has(node.id) || trace?.downstream.has(node.id) ? 'trace' : 'dim';
 			return { id: node.id, type: 'card', position: layout.positions[node.id], selected: node.id === selectedId, draggable: true, connectable: false, deletable: false,
 				ariaLabel: node.label + ', ' + node.typeLabel + ', ' + layerLabels[node.layer],
-				data: { treeToggle: presentation.layout === 'tree' && treeDescendants[node.id] ? { collapsed: collapsedSet.has(node.id), count: treeDescendants[node.id] } : undefined, onToggleTree: toggleTree, node, lens: presentation.lens, overlay: overlays.byNode[node.id], badge: badgeFor(node), outside: !!spotlight && !spotlight.has(node.id), match: (!query.trim() || matchesQuery(node, query)) && (presentation.lens !== 'security' || !!node.exposure || node.layer === 'security' || node.layer === 'identity' || visibleEdges.some(edge => edge.source === node.id || edge.target === node.id)), compact, expanded: expanded.has(node.id), state, pinned: !!presentation.pins[node.id], tracedPorts, onRename: rename, onEdit: onOpenDetails, onToggleRows: toggleRows, onUnpin: unpin } };
+				data: { change: !report ? undefined : changesOf.get(node.id)?.some(item => listedKeys.has(item.key)) ? cardChanges.get(node.id) : null, treeToggle: presentation.layout === 'tree' && treeDescendants[node.id] ? { collapsed: collapsedSet.has(node.id), count: treeDescendants[node.id] } : undefined, onToggleTree: toggleTree, node, lens: presentation.lens, overlay: overlays.byNode[node.id], badge: badgeFor(node), outside: !!spotlight && !spotlight.has(node.id), match: (!query.trim() || matchesQuery(node, query)) && (presentation.lens !== 'security' || !!node.exposure || node.layer === 'security' || node.layer === 'identity' || visibleEdges.some(edge => edge.source === node.id || edge.target === node.id)), compact, expanded: expanded.has(node.id), state, pinned: !!presentation.pins[node.id], tracedPorts, onRename: rename, onEdit: onOpenDetails, onToggleRows: toggleRows, onUnpin: unpin } };
 		});
 		const ghosts: GhostNode[] = Object.entries(inputLayout.positions).map(([id, position]) => {
 			const input = snapshot.inputs.find(item => item.id === id)!;
@@ -337,7 +398,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		});
 		const inputLanes: LaneNode[] = inputLayout.lane ? [{ id: inputLayout.lane.id, type: 'lane', position: { x: inputLayout.lane.x, y: inputLayout.lane.y }, data: { lane: inputLayout.lane }, draggable: false, selectable: false, focusable: false, connectable: false, deletable: false, zIndex: -2 }] : [];
 		return [...lanes, ...inputLanes, ...cards, ...ghosts];
-	}, [treeDescendants, collapsedSet, toggleTree, presentation.layout, presentation.lens, inputLayout, onSelect, layout, snapshot, selectedNode, selectedId, trace, pathNodes, pathTargetId, compact, expanded, presentation.pins, tracedPorts, rename, onOpenDetails, toggleRows, unpin, overlays, badgeFor, query, hoverNode, hoverEdge, visibleEdges, spotlight]);
+	}, [report, changesOf, listedKeys, cardChanges, treeDescendants, collapsedSet, toggleTree, presentation.layout, presentation.lens, inputLayout, onSelect, layout, snapshot, selectedNode, selectedId, trace, pathNodes, pathTargetId, compact, expanded, presentation.pins, tracedPorts, rename, onOpenDetails, toggleRows, unpin, overlays, badgeFor, query, hoverNode, hoverEdge, visibleEdges, spotlight]);
 	// Local copy only so React Flow can show a drag in progress. It is rebuilt from layout + pins.
 	const [nodes, setNodes] = useState<GraphFlowNode[]>(computedNodes);
 	// Keep React Flow's measurements when presentation changes (hover, selection, overlays), otherwise
@@ -352,7 +413,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const edges = useMemo<GraphFlowEdge[]>(() => {
 		const cardIds = new Set(Object.keys(layout.positions));
 		const visiblePort = (edge: GraphEdge) => {
-			if (compact) { return 'in'; }
+			if (compact || report) { return 'in'; }
 			const node = nodesById.get(edge.target); if (!node) { return 'in'; }
 			const { shown } = visiblePortCount(node, expanded.has(node.id));
 			return node.ports.slice(0, shown).some(port => port.id === edge.targetPort) ? edge.targetPort : 'in';
@@ -403,8 +464,13 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			}
 		}
 		return graphEdges;
-	}, [inputLayout, visibleEdges, layout, snapshot, nodesById, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
+	}, [report, inputLayout, visibleEdges, layout, snapshot, nodesById, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
 
+	const [relationshipsOf, setRelationshipsOf] = useState('');
+	const whyShown = !globe && !!(selectedEdge || selectedNode && (!changing || !listOpen || relationshipsOf === selectedNode.id));
+	const listShown = changing && !globe && listOpen && !whyShown;
+	// The list covers the right side of the graph, so the view is centred in what is left.
+	const room = useMemo(() => listShown ? { ...fitPadding, right: `${listWidth.value + 40}px` as const } : fitPadding, [listShown, listWidth.value]);
 	const bounds = useRef<HTMLDivElement>(null);
 	const lastFit = useRef<{ flow: ReactFlowInstance<GraphFlowNode, GraphFlowEdge>; key: string } | undefined>(undefined);
 	useEffect(() => {
@@ -412,21 +478,36 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		// Opening or closing a branch reflows the whole tree, so the view follows that new shape.
 		if (!flow || bundled) { return; }
 		const branches = presentation.layout === 'tree' ? presentation.collapsed.join('\n') : '';
-		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + branches + ':' + snapshot.nodes.map(node => node.id).join(',');
+		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + branches + ':' + (report ? 'changes:' : '') + snapshot.nodes.filter(node => !drawn || drawn.has(node.id)).map(node => node.id).join(',');
 		if (lastFit.current?.flow === flow && lastFit.current.key === key) { return; }
 		const first = !lastFit.current;
 		const saved = first ? viewports?.current?.technical : undefined;
-		const frame = requestAnimationFrame(() => { lastFit.current = { flow, key }; if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
+		const frame = requestAnimationFrame(() => { lastFit.current = { flow, key }; if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: room, maxZoom: 1, duration: first ? 0 : 280 }); } });
 		return () => cancelAnimationFrame(frame);
-	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, presentation.collapsed, snapshot.nodes, viewports]);
+	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, presentation.collapsed, snapshot.nodes, viewports, report, drawn, room]);
 
 	const [cycleCursor, setCycleCursor] = useState(0);
 	const cycleNodeIds = useMemo(() => [...new Set(snapshot.cycles.flat())], [snapshot.cycles]);
 	const jumpToGraphNode = useCallback((id: string) => {
 		setSelectedEdgeId('');
 		onSelect(id);
-		if (flow && layout.positions[id]) { void flow.fitView({ nodes: [{ id }], padding: 0.6, maxZoom: 1.1, duration: 240 }); }
-	}, [flow, layout.positions, onSelect]);
+		if (flow && layout.positions[id]) { void flow.fitView({ nodes: [{ id }], padding: listShown ? room : 0.6, maxZoom: listShown ? 0.9 : 1.1, duration: 240 }); }
+	}, [flow, layout.positions, onSelect, listShown, room]);
+	const cardIds = useMemo(() => new Map([...changesOf].flatMap(([id, items]) => items.map((item): [string, string] => [item.key, id]))), [changesOf]);
+	const cardOfChange = useCallback((item: ResourceChange) => { const node = nodesById.get(cardIds.get(item.key) ?? ''); return node && { id: node.id, label: node.label, icon: node.icon }; }, [cardIds, nodesById]);
+	const usedBy = useCallback((id: string) => [...new Set(snapshot.edges.filter(edge => edge.source === id && edge.ordering && !edge.membership).map(edge => edge.target))].map(target => ({ id: target, label: nodesById.get(target)?.label ?? target })), [snapshot.edges, nodesById]);
+	const openChange = useCallback((item: ResourceChange | undefined) => {
+		setActiveChange(item?.key ?? '');
+		const card = item && cardOfChange(item);
+		if (card) { jumpToGraphNode(card.id); } else { setSelectedEdgeId(''); onSelect(''); }
+	}, [cardOfChange, jumpToGraphNode, onSelect]);
+	// Selecting a card opens its changes in the list, even when the filter had left them out.
+	useEffect(() => {
+		if (!selectedId) { return; }
+		const items = changesOf.get(selectedId);
+		setActiveChange(current => items?.some(item => item.key === current) ? current : items?.[0]?.key ?? '');
+		if (items && !items.some(item => listedKeys.has(item.key))) { setChangeFilter('all'); setChangeQuery(''); }
+	}, [selectedId, changesOf]);
 
 	function handleKeys(event: ReactKeyboardEvent) {
 		const target = event.target as HTMLElement;
@@ -437,7 +518,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey && flow) {
 			event.preventDefault();
 			if (selectedId && layout.positions[selectedId]) { void flow.fitView({ nodes: [{ id: selectedId }], padding: 0.45, maxZoom: 1.1, duration: 240 }); }
-			else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: 240 }); }
+			else { void flow.fitView({ padding: room, maxZoom: 1, duration: 240 }); }
 			return;
 		}
 		if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && selectedNode) {
@@ -458,28 +539,28 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		try {
 			const lensName = graphLenses.find(item => item.id === presentation.lens)?.label ?? presentation.lens;
 			if (presentation.layout === 'force' && forceNodesRef.current.length > 0) {
-				const visibleNodes = snapshot.nodes.filter(node => !focusSet || focusSet.has(node.id));
+				const visibleNodes = snapshot.nodes.filter(node => !drawn || drawn.has(node.id));
 				const svg = networkGraphSvg({ snapshot, simNodes: forceNodesRef.current, edges: visibleEdges, membership: membershipEdges, network: presentation.network, theme, title: architecture.name + ' · Network graph · ' + lensName, overlays, icons: await graphIcons(visibleNodes), spotlight });
 				onExportImage(svg, format);
 				return;
 			}
 			if (presentation.layout === 'bundled') {
-				const svg = bundledGraphSvg({ snapshot, edges: visibleEdges, visible: focusSet, theme, title: architecture.name + ' · Bundled graph · ' + lensName, spotlight });
+				const svg = bundledGraphSvg({ snapshot, edges: visibleEdges, visible: drawn, theme, title: architecture.name + ' · Bundled graph · ' + lensName, spotlight });
 				onExportImage(svg, format);
 				return;
 			}
 			const shown = snapshot.nodes.filter(node => layout.positions[node.id]);
 			const badges = Object.fromEntries(shown.flatMap(node => { const badge = badgeFor(node); return badge ? [[node.id, badge.text]] : []; }));
-			const svg = technicalGraphSvg({ snapshot, layout, edges: presentation.layout === 'tree' ? [] : visibleEdges, inputs: inputLayout, theme, title: architecture.name + ' · Technical graph · ' + lensName, badges, icons: await graphIcons(shown), spotlight });
+			const svg = technicalGraphSvg({ snapshot, layout, edges: presentation.layout === 'tree' ? [] : visibleEdges, inputs: inputLayout, theme, title: architecture.name + ' · Technical graph · ' + lensName, badges, changes: report && cardChanges, icons: await graphIcons(shown), spotlight });
 			onExportImage(svg, format);
 		} finally { setExporting(false); }
-	}, [onExportImage, snapshot, layout, badgeFor, presentation.lens, presentation.layout, presentation.network, visibleEdges, membershipEdges, overlays, focusSet, inputLayout, theme, architecture.name, spotlight]);
+	}, [onExportImage, snapshot, layout, badgeFor, presentation.lens, presentation.layout, presentation.network, visibleEdges, membershipEdges, overlays, drawn, inputLayout, theme, architecture.name, spotlight, report, cardChanges]);
 	const pinCount = Object.keys(presentation.pins).length;
 	const categoriesShown = categoryOrder.filter(category => visibleEdges.some(edge => edge.category === category));
 	return <main ref={bounds} tabIndex={0} className={'canvas technical-graph theme-' + theme + (compact ? ' is-compact-view' : '') + (globe ? ' is-globe' : '')} data-read-only="true" data-graph="technical" aria-label="Technical graph" onKeyDownCapture={handleKeys}>
 		{globe ? <TechnicalGlobe architecture={architecture} snapshot={snapshot} edges={visibleEdges} overlays={overlays.byNode} theme={theme} selectedId={selectedId} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} onEdit={action => { dispatchGraphEdit(onEdit, action); }} /> :
-		presentation.layout === 'force' ? <ForceGraph spotlight={spotlight} onSpotlight={id => onPresentation({ type: 'set', patch: { spotlight: id || undefined } })} snapshot={snapshot} edges={visibleEdges} membership={membershipEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} overlays={overlays} network={presentation.network} nodesRef={forceNodesRef} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
-		bundled ? <BundledGraph spotlight={spotlight} snapshot={snapshot} edges={visibleEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
+		presentation.layout === 'force' ? <ForceGraph spotlight={spotlight} onSpotlight={id => onPresentation({ type: 'set', patch: { spotlight: id || undefined } })} snapshot={snapshot} edges={visibleEdges} membership={membershipEdges} visible={drawn} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} overlays={overlays} network={presentation.network} nodesRef={forceNodesRef} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
+		bundled ? <BundledGraph spotlight={spotlight} snapshot={snapshot} edges={visibleEdges} visible={drawn} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
 		<ReactFlow<GraphFlowNode, GraphFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
 			onInit={instance => { setFlow(instance); onInit?.(instance); setZoom(instance.getZoom()); }}
 			onNodesChange={onNodesChange}
@@ -511,8 +592,13 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			</div>
 			{scopeChoices.length > 1 && <label className={'tg-scope-pick' + (spotlight ? ' is-active' : '')} data-tip={'Spotlight scope: ' + (scopeChoices.find(choice => choice.id === presentation.spotlight)?.label ?? 'all scopes') + ' · everything outside it dims softly'}><Crosshair size={15} /><select aria-label="Spotlight scope" value={presentation.spotlight ?? ''} onChange={event => onPresentation({ type: 'set', patch: { spotlight: event.target.value || undefined } })}>
 				<option value="">All scopes</option>{scopeChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label} ({choice.members})</option>)}</select>{spotlight && <button className="tg-icon-button" aria-label="Show every scope" title="Show every scope" onClick={() => onPresentation({ type: 'set', patch: { spotlight: undefined } })}><X size={12} /></button>}</label>}
-			<label className={'tg-overlay-pick' + (presentation.overlay !== 'none' ? ' is-active' : '')} data-tip={'Card overlay: ' + ({ none: 'none', plan: 'plan actions', order: 'apply order', impact: 'dependents' } as Record<string, string>)[presentation.overlay]}><Layers size={15} /><select aria-label="Card overlay" value={presentation.overlay} onChange={event => onPresentation({ type: 'set', patch: { overlay: event.target.value as GraphPresentation['overlay'] } })}>
-				<option value="none">No overlay</option><option value="plan">Plan actions{plan ? '' : ' (no plan)'}</option><option value="order">Apply order</option><option value="impact">Dependents</option></select></label>
+			<label className={'tg-overlay-pick' + (presentation.overlay !== 'none' && !changing ? ' is-active' : '')} data-tip={'Card overlay: ' + ({ none: 'none', plan: 'changes before deployment', order: 'apply order', impact: 'dependents' } as Record<string, string>)[presentation.overlay]}><Layers size={15} /><select aria-label="Card overlay" value={presentation.overlay} onChange={event => onPresentation({ type: 'set', patch: { overlay: event.target.value as GraphPresentation['overlay'] } })}>
+				<option value="none">No overlay</option><option value="plan">{changes ? 'Changes before deployment' : 'Plan actions' + (plan ? '' : ' (no plan)')}</option><option value="order">Apply order</option><option value="impact">Dependents</option></select></label>
+			{changes && <button className="tg-text-button" aria-pressed={changing} aria-label="Changes before deployment" data-tip={changing ? listOpen ? 'Hide the changes' : 'Show the list of changes' : 'Changes before deployment · the old and new value of every setting'} onClick={() => {
+				if (changing && !listOpen) { setListOpen(true); setRelationshipsOf(''); return; }
+				setListOpen(true);
+				onPresentation({ type: 'set', patch: { overlay: changing ? 'none' : 'plan', ...(globe && !changing ? { layout: 'layers' } : {}) } });
+			}}><GitCompareArrows size={15} />{!!changes.report?.items.length && <small>{changes.report.items.length}</small>}</button>}
 			<details className="tg-view-menu"><summary className="tg-text-button" aria-label="View options" data-tip="View options"><SlidersHorizontal size={15} /></summary>
 				<div className="tg-view-panel">
 					{presentation.layout === 'force' ? <NetworkControls value={presentation.network} onChange={patch => onPresentation({ type: 'set', patch: { network: { ...presentation.network, ...patch } } })} /> : <>
@@ -542,16 +628,20 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			<button aria-label="Zoom out" onClick={() => void flow?.zoomOut({ duration: 160 })}><Minus size={14} /></button>
 			<span>{Math.round(zoom * 100)}%</span>
 			<button aria-label="Zoom in" onClick={() => void flow?.zoomIn({ duration: 160 })}><Plus size={14} /></button>
-			<button aria-label="Fit graph" title="Fit graph" onClick={() => void flow?.fitView({ padding: fitPadding, maxZoom: 1, duration: 240 })}><Scan size={14} /></button>
+			<button aria-label="Fit graph" title="Fit graph" onClick={() => void flow?.fitView({ padding: room, maxZoom: 1, duration: 240 })}><Scan size={14} /></button>
 		</div>}
-		{!globe && (selectedEdge || selectedNode) && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
+		{listShown && <ChangesPanel changes={changes} width={listWidth} listed={listedChanges} filter={changeFilter} onFilter={setChangeFilter} query={changeQuery} onQuery={setChangeQuery}
+			active={activeChange} onActive={openChange} unchanged={selectedNode && !changesOf.has(selectedNode.id) ? { id: selectedNode.id, label: selectedNode.label } : undefined}
+			allOpen={allChangesOpen} onAllOpen={setAllChangesOpen} onlyChanged={onlyChangedNow} onOnlyChanged={setOnlyChanged}
+			cardOf={cardOfChange} usedBy={usedBy} onJump={jumpToGraphNode} onRelationships={id => { onSelect(id); setRelationshipsOf(id); }} onClose={() => setListOpen(false)} />}
+		{whyShown && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
 			focused={!!selectedNode && presentation.focus?.id === selectedNode.id} onFocus={id => onPresentation({ type: 'set', patch: { focus: presentation.focus?.id === id ? undefined : { id, depth: 2 } } })}
 			onOpenSource={onOpenSource} hasSource={hasSource}
 			sourceRevision={sourceRevision} draftModified={draftModified} ephemeralSnapshotKey={ephemeralSnapshotKey} liveBufferState={liveBufferState} includeMembership={presentation.showMembership}
 			moduleInspections={moduleInspections} onInspectModule={onInspectModule}
 			pathTargetId={pathTargetId} onPathTarget={setPathTargetId} tracedPath={tracedPath}
-			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onSelectEdge={setSelectedEdgeId} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); onSelect(''); }} />}
-		{presentation.overlay === 'plan' && <div className="tg-banner tg-banner-info" role="status">{!plan ? 'No plan yet. Run Plan from Issues to see create, update, replace and destroy actions.' : (plan.stale ? 'Plan is older than this draft; actions may have changed. ' : 'Latest plan. ') + (overlays.unmatchedPlan ? overlays.unmatchedPlan + ' planned change' + (overlays.unmatchedPlan === 1 ? '' : 's') + ' are in modules or resources not drawn here.' : '')}</div>}
+			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onSelectEdge={setSelectedEdgeId} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); setRelationshipsOf(''); if (!changing || !listOpen) { onSelect(''); } }} />}
+		{presentation.overlay === 'plan' && !changes && <div className="tg-banner tg-banner-info" role="status">{!plan ? 'No plan yet. Run Plan from Issues to see create, update, replace and destroy actions.' : (plan.stale ? 'Plan is older than this draft; actions may have changed. ' : 'Latest plan. ') + (overlays.unmatchedPlan ? overlays.unmatchedPlan + ' planned change' + (overlays.unmatchedPlan === 1 ? '' : 's') + ' are in modules or resources not drawn here.' : '')}</div>}
 		{snapshot.cycles.length > 0 && <div className="tg-banner" role="status"><AlertTriangle size={14} /><span>{snapshot.cycles.length} configured reference cycle{snapshot.cycles.length === 1 ? '' : 's'} — Terraform cannot order {cycleNodeIds.length} resources.</span>{cycleNodeIds.length > 0 && <button type="button" className="tg-link" onClick={() => { const id = cycleNodeIds[cycleCursor % cycleNodeIds.length]; setCycleCursor(value => value + 1); jumpToGraphNode(id); }}>Inspect cycle</button>}</div>}
 	</main>;
 });
