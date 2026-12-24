@@ -1,8 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Everything merged, 24 December 2026, 10:00
+
+Merged and on GitHub, not in an installer. Where an entry of 24 December below says "not merged", this one is right.
+
+- cloudforge-code `main` a3eae90d: pull requests 115 (deployment and validation screens), 116 (project file), 117 (panes beside a page), 118 (AI Studio and agents), and the canvas and form fixes of `claude/project-thread-dun4ng`.
+- cloudforge-backend `main` bacd0eeb (50), cloudforge-agent `dev` b79790d0 (14, then the commit that keeps a user's own `~/.agents` skills out of the engine), fXrazor/orca `main` c0644e0f (2). The next installer needs all four.
+- Checked on the merged code: the extension's type check, its AI Studio, agent, quiz and project file tests, and one change from the chat through **Apply to architecture** with the real engine and the real service (Wine), up to the written `.tf` file. The model's answers in that run were a script.
+- Still not checked: the Windows app, Claude or ChatGPT signed in.
+
 ## AI Studio and agents work again, 24 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
 
 What was wrong in the installed app of 23 December, each found in its logs or reproduced:
 
