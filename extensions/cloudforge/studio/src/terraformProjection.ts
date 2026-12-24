@@ -16,6 +16,7 @@ import { inheritedReferences, resourceAncestors, resourceById } from './resource
 import { attributeSyntaxAsBlocks, includeAdditionalTerraform, resourceFromTerraform } from './additionalTerraform.ts';
 import { liveSchemaDefinitionTree, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import { outputFiles, outputsText } from './outputs.ts';
+import { hasNameArgument } from './resourceNaming.ts';
 
 type Binding = { path: string[]; target: 'name' | 'region' | 'setting' | 'block'; key: string; blockId?: string; original: string };
 type Projected = { project: Project; bindings: Map<string, Binding[]> };
@@ -136,7 +137,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 		};
 		if (resource.kind === 'module') { node.moduleId = 'custom'; node.module = { source: resource.settings.Source ?? '', version: resource.settings.Version === 'Unpinned' ? '' : resource.settings.Version ?? '', inputs: {} }; }
 		else {
-			if (resource.blockKind !== 'data' && node.type!=='azurerm_role_assignment' && !node.type?.startsWith('azuread_') && (def ? def.attributes.some(attr => attr.name === 'name' && !attr.readOnly) : !resource.catalogue?.fields.length || resource.catalogue.fields.some(field => field.name === 'name'))) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
+			if (hasNameArgument(resource)) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
 			const regionField = regionAttribute(resource);
 			if (regionField && (resource.region.trim() || resource.fieldBindings?.[bindingKey({ kind: 'region' })])) { const fixed = def?.attributes.find(attr => attr.name === regionField)?.options; node.config[regionField] = resolve({ kind: 'region' }, fixed?.length === 1 ? fixed[0] : regionCode(resource.region)); list.push({ path: [regionField], target: 'region', key: regionField, original: resource.region }); }
 			for (const [key, text] of Object.entries(resource.settings)) {

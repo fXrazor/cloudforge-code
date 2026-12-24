@@ -957,6 +957,8 @@ export interface CanvasResourceAppearance {
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
+	/** A name typed for the canvas only, from before the canvas showed the resource name. */
+	readonly label?: string;
 }
 
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
@@ -1065,8 +1067,9 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const colour = (hex: unknown) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined;
 		const containerFill = colour(raw.containerFill);
 		const containerBorder = colour(raw.containerBorder);
-		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}) };
+		const canvasName = sanitizeShortText(raw.label, 200);
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc || canvasName) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}), ...(canvasName ? { label: canvasName } : {}) };
 			count++;
 		}
 	}

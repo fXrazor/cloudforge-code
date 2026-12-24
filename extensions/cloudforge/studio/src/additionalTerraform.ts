@@ -102,6 +102,18 @@ export function extraFieldValue(resource: Resource, target: FieldTarget): Value 
 	return visit(resource.terraformExtras);
 }
 
+/** HCL text of an expression kept from the files, or undefined for references and objects. */
+export function valueText(value: Value | undefined): string | undefined {
+	if (value === undefined || value === null) { return undefined; }
+	if (typeof value === 'string') { return JSON.stringify(value); }
+	if (typeof value === 'number' || typeof value === 'boolean') { return String(value); }
+	if (Array.isArray(value)) {
+		const items = value.map(valueText);
+		return items.every((item): item is string => item !== undefined) ? '[' + items.join(', ') + ']' : undefined;
+	}
+	return typeof value === 'object' && '$expr' in value && typeof value.$expr === 'string' ? value.$expr : undefined;
+}
+
 /** The same field with a new Terraform expression; the field must already be configured in Terraform. */
 export function withExtraFieldValue(resource: Resource, target: FieldTarget, expression: string): TerraformExtraBody | undefined {
 	const body = resource.terraformExtras;

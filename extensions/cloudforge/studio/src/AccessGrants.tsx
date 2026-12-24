@@ -5,6 +5,7 @@ import { resourceDefinition } from './fixture.ts';
 import { directoryResourceEntry } from './identityCatalogue.ts';
 import { grantAccess, grantProblem, grantSummaries, grantType, principalCandidates, principalOutput, principalProvider, roleDocsUrl, rolesForPrincipal, rolesForService, searchDirectoryRoles, searchRoles, serviceRole, targetCandidates, terraformDocsUrl, type ServiceRole } from './roleLibrary.ts';
 import type { Action, Architecture, Resource } from './model.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const levelText = { read: 'Read', invoke: 'Invoke', write: 'Write', admin: 'Admin' } as const;
 const roleLabel = (role: ServiceRole) => role.title + (role.role && role.role !== role.title ? ' · ' + (role.provider === 'aws' ? role.role.split('/').at(-1) : role.role) : '') + ' (' + levelText[role.level] + ')';
@@ -84,13 +85,13 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 				{!isPrincipal && <label>Identity
 					<select value={principalId} onChange={event => { setPrincipalId(event.target.value); setStatus(''); }}>
 						<option value="">{principals.length ? 'Choose an identity' : 'Add a managed identity, role or service account first'}</option>
-						{principals.map(item => <option key={item.id} value={item.id}>{item.name} · {item.catalogue?.label ?? resourceDefinition(item).type}</option>)}
+						{principals.map(item => <option key={item.id} value={item.id}>{resourceTitle(item, architecture)} · {item.catalogue?.label ?? resourceDefinition(item).type}</option>)}
 					</select>
 				</label>}
 				{isPrincipal && <label>Resource
 					<select value={targetId} onChange={event => { setTargetId(event.target.value); setRoleId(''); setStatus(''); }}>
 						<option value="">{resource.provider === 'azure' ? 'Whole tenant (Microsoft Entra directory role)' : 'Whole identity (no specific resource)'}</option>
-						{targets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.catalogue?.label ?? resourceDefinition(item).type}</option>)}
+						{targets.map(item => <option key={item.id} value={item.id}>{resourceTitle(item, architecture)} · {item.catalogue?.label ?? resourceDefinition(item).type}</option>)}
 					</select>
 				</label>}
 				{(offered.length > 0 || azureSearch.length > 0) && <label>Role
@@ -113,7 +114,7 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 				{kubelet && <p className="faint">Uses the cluster's kubelet identity (kubelet_identity[0].object_id), which nodes use to pull images and reach storage.</p>}
 				{role?.level === 'admin' && <p role="alert">Broad access. Prefer a narrower role where one fits.</p>}
 				{problem && <p role="status">{problem}</p>}
-				{role && principal && !problem && <button type="button" disabled={busy} onClick={grant}>Grant {role.title.toLowerCase()}{target && target.id !== resource.id ? ' on ' + target.name : ''}{!isPrincipal ? ' to ' + principal.name : ''}</button>}
+				{role && principal && !problem && <button type="button" disabled={busy} onClick={grant}>Grant {role.title.toLowerCase()}{target && target.id !== resource.id ? ' on ' + resourceTitle(target, architecture) : ''}{!isPrincipal ? ' to ' + principal.name : ''}</button>}
 				{status && <p role="status">{status}</p>}
 			</div>
 		</details>

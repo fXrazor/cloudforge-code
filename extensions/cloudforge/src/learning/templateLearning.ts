@@ -4,10 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 // What a template teaches: the manifest's `learning` object (see template-manifest.schema.json in the service
-// repository). It is the one source for the library's Learn tab, the notes and guide card on the canvas, and the
-// quizzes in AI Studio. Text only: nothing here is ever run. Pure; unit-tested with `node --test`.
-
-import { parseQuizQuestions, type QuizQuestion } from './quiz.ts';
+// repository). It is the one source for the library's Learn tab, the notes and guide card on the canvas, and what
+// a model writes questions from in AI Studio. Text only: nothing here is ever run. Pure; unit-tested with `node --test`.
 
 export const READINESS = {
 	'deployable': { label: 'Ready to deploy', meaning: 'Plans with its defaults once you are signed in.' },
@@ -38,7 +36,6 @@ export interface TemplateLearningSummary {
 	readonly deployMinutes?: number;
 	readonly costExposure?: CostExposure;
 	readonly exerciseCount: number;
-	readonly questionCount: number;
 }
 
 export interface LearningLink { readonly title: string; readonly url: string; readonly checkedAt?: string }
@@ -55,12 +52,22 @@ export interface TemplateLearning {
 	readonly costNote?: { readonly text: string; readonly estimatedAt: string; readonly pricingUrl?: string };
 	readonly decisions: readonly { readonly title: string; readonly detail: string }[];
 	readonly security: readonly string[];
+	/** What is left to do once it is deployed, and how to see that it works. */
+	readonly afterDeploy: readonly string[];
 	readonly exercises: readonly LearningExercise[];
-	readonly quiz: readonly QuizQuestion[];
 	readonly cleanup?: string;
 	readonly notes: Readonly<Record<string, string>>;
 	readonly certifications: readonly { readonly exam: string; readonly skills: readonly string[] }[];
 	readonly links: readonly LearningLink[];
+}
+
+/** What a lab is about, as text to write questions from. */
+export function learningText(learning: TemplateLearning, summary: string): string {
+	return [
+		summary, learning.scenario ?? '', ...learning.objectives.map(item => `Goal: ${item}`), ...learning.decisions.map(item => `Decision: ${item.title}. ${item.detail}`),
+		...learning.security.map(item => `Security: ${item}`), ...Object.entries(learning.notes).map(([address, note]) => `${address}: ${note}`),
+		...learning.exercises.map(item => `Exercise: ${item.title}. ${item.detail}${item.expected ? ` Result: ${item.expected}` : ''}`)
+	].filter(line => line).join('\n').slice(0, 12_000);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -93,12 +100,11 @@ export function parseLearningSummary(value: unknown): TemplateLearningSummary | 
 		...(minutes(value.deployMinutes) ? { deployMinutes: value.deployMinutes } : {}),
 		...(isExposure(value.costExposure) ? { costExposure: value.costExposure } : {}),
 		exerciseCount: count(value.exerciseCount),
-		questionCount: count(value.questionCount),
 	};
 }
 
 /** Reads a manifest's `learning`. A malformed part is left out; the template itself stays usable. */
-export function parseTemplateLearning(value: unknown, topic: string): TemplateLearning | undefined {
+export function parseTemplateLearning(value: unknown): TemplateLearning | undefined {
 	if (!isRecord(value)) {
 		return undefined;
 	}
@@ -124,12 +130,12 @@ export function parseTemplateLearning(value: unknown, topic: string): TemplateLe
 			return title && detail ? [{ title, detail }] : [];
 		}),
 		security: texts(value.security),
+		afterDeploy: texts(value.afterDeploy),
 		exercises: records(value.exercises, 32).flatMap(item => {
 			const title = text(item.title, 200);
 			const expected = text(item.expected);
 			return title ? [{ id: text(item.id, 64) ?? title, title, detail: text(item.detail) ?? '', ...(expected ? { expected } : {}) }] : [];
 		}),
-		quiz: parseQuizQuestions(value.quiz, topic),
 		...(cleanup ? { cleanup } : {}),
 		notes: Object.fromEntries((isRecord(value.notes) ? Object.entries(value.notes) : []).slice(0, 500).flatMap(([address, note]) => {
 			const body = text(note);
@@ -171,6 +177,7 @@ export function labGuide(learning: TemplateLearning): string {
 		list('Permissions', learning.permissions),
 		list('Prerequisites', learning.prerequisites),
 		learning.exercises.length ? `## Exercises\n${learning.exercises.map(item => `- [ ] **${item.title}**${item.detail ? ': ' + item.detail : ''}`).join('\n')}\n\nTry each one first. The expected results are in the Learn tab of this template, and AI Studio can give hints or quiz you.` : '',
+		list('After it is deployed', learning.afterDeploy),
 		list('Why it is built this way', learning.decisions.map(item => `**${item.title}:** ${item.detail}`)),
 		list('Security', learning.security),
 		costNote ? `## Cost\n${costNote.text} (Written ${costNote.estimatedAt}; check the current price.)` : '',

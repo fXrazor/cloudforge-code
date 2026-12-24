@@ -10,6 +10,7 @@ import { driftBlockText, driftDecision, driftedResource, driftMarks, driftValueT
 import { resourceDefinition } from './fixture.ts';
 import { schemaKey, type LiveSchemaMap } from './liveSchema.ts';
 import type { Action, Architecture } from './model.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export interface CloudChangesProps {
 	readonly architecture: Architecture;
@@ -83,7 +84,7 @@ function ChangedResource({ resource, ...props }: CloudChangesProps & { resource:
 	return <li className="cloud-change">
 		<div className="cloud-change-title">
 			{definition && <img src={'./assets/' + definition.icon} alt=""/>}
-			{found ? <button type="button" className="cloud-change-name" title="Show on the canvas" onClick={() => onReveal(found.resource.id)}>{found.resource.label || found.resource.name}</button> : <strong>{resource.name}</strong>}
+			{found ? <button type="button" className="cloud-change-name" title="Show on the canvas" onClick={() => onReveal(found.resource.id)}>{resourceTitle(found.resource, architecture)}</button> : <strong>{resource.name}</strong>}
 			<code>{resource.address}</code>
 		</div>
 		{resource.change === 'deleted' ? <>

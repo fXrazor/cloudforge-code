@@ -109,8 +109,9 @@ export interface QuestionRow {
 export interface BankQuestions { readonly bankId: string; readonly name: string; readonly certification: string | null; readonly questions: readonly QuestionRow[] }
 
 export interface Certification {
-	readonly id: string; readonly provider: string; readonly code: string; readonly name: string; readonly url: string; readonly objectives: string;
-	readonly domains: readonly { readonly name: string; readonly min?: number | null; readonly max?: number | null }[];
+	readonly id: string; readonly provider: string; readonly code: string; readonly name: string; readonly url: string; readonly objectives: string; readonly retired?: string;
+	/** `topics` are words that belong to the domain: they sort questions into it, and new questions are written about them. */
+	readonly domains: readonly { readonly name: string; readonly min?: number | null; readonly max?: number | null; readonly topics?: readonly string[] }[];
 }
 
 export interface DomainProgress {
@@ -124,11 +125,13 @@ export type ImportState =
 	| { readonly state: 'failed'; readonly reason: string }
 	| {
 		readonly state: 'ready'; readonly document: string; readonly total: number; readonly questions: readonly StudyQuestion[]; readonly withKey: readonly string[];
+		/** Parts of the document's own text, for questions a model writes about it. */
+		readonly passages?: number;
 		readonly alreadySaved?: Readonly<Record<string, string>>; readonly certification?: { readonly id: string; readonly confidence: number } | null;
 	};
 
 export const IMPORT_FAILURES: Readonly<Record<string, string>> = {
-	NO_QUESTIONS: 'No questions were found in this document. Questions need answer options below them, lettered from A, or a number in front.',
+	NO_QUESTIONS: 'There is too little text in this document to find or write questions.',
 	ONLY_PICTURES: 'This PDF holds pictures of pages, not text. Make it searchable first (OCR), or paste the questions.',
 	PROTECTED: 'This PDF is protected with a password. Save a copy without it, then import that.',
 	NOT_A_PDF: 'This file is not a PDF that can be read.',
@@ -296,7 +299,7 @@ export function questionText(question: StudyQuestion): string {
 	].filter(part => part).join('\n\n');
 }
 
-/** CloudForge's own quiz questions as a bank document. Options keep their order, so a letter always means the same. */
+/** The questions an agent set, as a bank document. Options keep their order, so a letter always means the same. */
 export function quizDocument(questions: readonly QuizQuestion[]): string {
 	return JSON.stringify({ questions: questions.map(q => ({ question: q.question, options: q.options, answer: String.fromCharCode(65 + q.answer), explanation: q.why, topic: q.topic })) });
 }

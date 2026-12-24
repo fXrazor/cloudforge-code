@@ -6,13 +6,14 @@
 // Plain names for canvas undo steps, for the session step list (a Photoshop-style History).
 
 import type { Architecture, Edit, History, HistoryStepMeta } from './model.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const ITEM_NAMES: Record<string, string> = { frame: 'frame', note: 'sticky note', text: 'text', shape: 'shape', ink: 'drawing', icon: 'icon' };
 
 function nameOf(architecture: Architecture, id: string): string {
 	const resource = architecture.resources.find(item => item.id === id);
 	if (resource) {
-		return resource.label || resource.name || 'resource';
+		return resourceTitle(resource, architecture);
 	}
 	const item = architecture.items.find(entry => entry.id === id);
 	if (item) {
@@ -32,7 +33,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 		case 'move': case 'moveItem': return `Moved ${nameOf(before, action.id)}`;
 		case 'placeResource': return `Placed ${nameOf(before, action.id)}`;
 		case 'resizeContainer': case 'resizeResource': case 'resizeItem': return `Resized ${nameOf(before, action.id)}`;
-		case 'add': return `Added ${action.resource.label || action.resource.name || 'resource'}`;
+		case 'add': return `Added ${resourceTitle(action.resource, before)}`;
 		case 'insert': case 'mergeArchitecture': return `Added ${action.architecture.resources.length + action.architecture.items.length} items`;
 		case 'applyContent': return action.label ?? 'Applied a layout';
 		case 'delete': case 'deleteItem': return `Deleted ${nameOf(before, action.id)}`;

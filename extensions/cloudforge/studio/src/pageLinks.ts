@@ -10,12 +10,13 @@ import type { Architecture, BoardItem, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export interface PageElement { readonly ref: string; readonly id: string; readonly title: string; readonly type: string; readonly icon?: string; /** The heading it is listed under when something is linked. */ readonly group?: string }
 
 export function pageElements(architecture: Architecture): PageElement[] {
 	return [
-		...architecture.resources.map(resource => ({ ref: resourceIdentity(resource), id: resource.id, title: resource.label || resource.name || 'Unnamed resource', type: resourceDefinition(resource).label, icon: './assets/' + resourceGraphic(resource).icon })),
+		...architecture.resources.map(resource => ({ ref: resourceIdentity(resource), id: resource.id, title: resourceTitle(resource, architecture), type: resourceDefinition(resource).label, icon: './assets/' + resourceGraphic(resource).icon })),
 		...architecture.items.filter(item => item.kind !== 'ink' && item.text.trim()).map(item => ({ ref: item.id, id: item.id, title: item.text.trim().split('\n')[0].slice(0, 80), type: item.kind === 'frame' ? 'Frame' : item.doc ? 'Page' : item.kind === 'note' ? 'Sticky note' : 'Drawing' }))
 	].filter(element => !/[\s()<>"]/.test(element.ref));
 }

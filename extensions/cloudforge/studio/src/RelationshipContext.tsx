@@ -8,6 +8,7 @@ import type { Architecture, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { configuredImpact, documentedHubSpokes, infrastructureRelationships, relationshipNames } from './infrastructureRelationships.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 /** Contextual evidence, not an extra persistent graph panel or a second architecture. */
 export function RelationshipContext({ architecture, resource, onNavigate }: { architecture: Architecture; resource: Resource; onNavigate: (id: string) => void }) {
@@ -18,7 +19,7 @@ export function RelationshipContext({ architecture, resource, onNavigate }: { ar
 	const star = documentedHubSpokes(architecture, relationships).find(star => star.hub === resource.id);
 	const linkTo = (id: string) => {
 		const target = architecture.resources.find(candidate => candidate.id === id);
-		return target ? <button className="relationship-resource" onClick={() => onNavigate(id)}><img src={'./assets/' + resourceDefinition(target).icon} alt=""/><span>{target.label || target.name}</span><ChevronRight size={13}/></button> : null;
+		return target ? <button className="relationship-resource" onClick={() => onNavigate(id)}><img src={'./assets/' + resourceDefinition(target).icon} alt=""/><span>{resourceTitle(target, architecture)}</span><ChevronRight size={13}/></button> : null;
 	};
 	return <div className="relationship-context">
 		<section className="workspace-context-section"><h3><ArrowUpLeft size={14}/>Uses resources <span>{new Set(upstream.map(link => link.source)).size}</span></h3>

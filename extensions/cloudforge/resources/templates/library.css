@@ -281,6 +281,8 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1p
 .readme { max-width: 80ch; display: flex; flex-direction: column; gap: 8px; }
 .readme h3, .readme h4 { margin: 8px 0 0; color: var(--fg-strong); font-size: 13px; }
 .readme ul { margin: 0; padding-left: 18px; }
+.readme li.task { display: flex; gap: 8px; list-style: none; margin-left: -18px; }
+.readme .box { flex: none; display: grid; place-items: center; width: 13px; height: 13px; margin-top: 3px; border: 1px solid var(--border); border-radius: 3px; font-size: 10px; line-height: 1; }
 .readme pre { margin: 0; padding: 8px 10px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; overflow-x: auto; }
 @container view (max-width: 620px) { .det { padding: 14px 14px 24px; } }
 

@@ -97,8 +97,8 @@ import { StudyFlow } from './studyFlow.ts';
 import { renderStudy } from './studyView.ts';
 import { readPages } from '../learning/studyCheck.ts';
 import { studyLab, type StudyLab } from '../learning/studyLab.ts';
-import { EXAM_NAMES } from '../learning/templateLearning.ts';
-import { parseTemplateDetails, parseTemplateList } from '../templates/model.ts';
+import { learningText } from '../learning/templateLearning.ts';
+import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels } from '../ai/model.ts';
 import { piecesText, recall } from './library.ts';
 import { chatContext } from './chatContext.ts';
@@ -639,7 +639,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private labs(): readonly LabTemplate[] {
 		const graph = this.host.getGraph();
 		const all = this.context.workspaceState.get<Record<string, LabTemplate[]>>(LABS_KEY, {});
-		return graph ? (all[graph.architectureId] ?? []).filter(lab => lab.questions > 0) : [];
+		return graph ? all[graph.architectureId] ?? [] : [];
 	}
 
 	/** A template's resources reached an architecture, from the library or from an agent's proposal. */
@@ -664,8 +664,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				if (!result.ok && result.error.code !== 'CANCELLED') { throw new Error(result.error.code === 'LIMIT_EXCEEDED' ? l10n.t('This document is too large. Split it, or import the part you need.') : l10n.t('This document could not be opened. Use a PDF, text, Markdown, CSV or JSON file.')); }
 				return result.ok ? result.value : undefined;
 			},
-			pages: async query => {
-				const result = await this.host.callService<unknown>('searchKnowledge', { query: query.slice(0, MAX_QUESTION), ...docsSettings() });
+			pages: async (query, tokens) => {
+				const result = await this.host.callService<unknown>('searchKnowledge', { query: query.slice(0, MAX_QUESTION), ...docsSettings(), ...(tokens ? { tokens } : {}) });
 				return result.ok ? readPages(result.value) : [];
 			},
 			confirm: async (message, yes) => await window.showInformationMessage(message, { modal: true }, yes) === yes,
@@ -693,7 +693,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				if (!model) { throw new Error(l10n.t('Connect a model first.')); }
 				return this.guidedRequest(prompt, signal, model.native ?? null);
 			},
-			templateQuestions: source => this.templateQuestions(source),
+			lab: template => this.labText(template),
 			tutor: message => this.tutor(message),
 			...(this.host.createArchitecture ? { build: async (question, shown, exam) => {
 				const lab = studyLab(question, shown, exam);
@@ -744,22 +744,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return piecesText(found);
 	}
 
-	private async templateQuestions(source: { readonly template: string } | { readonly exam: string }) {
-		const details = async (templateId: string) => {
-			const result = await this.host.callService<unknown>('getTemplateDetails', { templateId });
-			return result.ok ? parseTemplateDetails(result.value) : undefined;
-		};
-		if ('template' in source) {
-			const found = await details(source.template);
-			return { name: found?.summary.name ?? source.template, questions: found?.learning?.quiz ?? [] };
-		}
-		const listed = await this.host.callService<unknown>('listTemplates', { certifications: [source.exam], limit: 200 });
-		const templates = (listed.ok ? parseTemplateList(listed.value)?.templates : undefined) ?? [];
-		const found = await Promise.all(templates.filter(template => template.learning?.questionCount).map(template => details(template.id)));
-		return { name: EXAM_NAMES[source.exam] ?? source.exam, questions: found.flatMap(item => item?.learning?.quiz ?? []) };
+	/** What a template teaches, for the model that writes questions about it. */
+	private async labText(templateId: string) {
+		const result = await this.host.callService<unknown>('getTemplateDetails', { templateId });
+		const found = result.ok ? parseTemplateDetails(result.value) : undefined;
+		if (!found) { return undefined; }
+		const about = [found.summary.summary, `Resources: ${found.addresses.join(', ')}`].join('\n');
+		return { name: found.summary.name, about: found.learning ? learningText(found.learning, about) : about, exam: found.learning?.certifications[0]?.exam };
 	}
 
-	/** Opens the Quiz tab, or a template's own quiz in it: where the button was pressed, or where AI Studio is open. */
+	/** Opens the Quiz tab, or has questions about a template written in it: where the button was pressed, or where AI Studio is open. */
 	async openQuiz(template?: string, from?: Webview): Promise<void> {
 		void (from ?? await this.show())?.postMessage({ type: 'tab', tab: 'study' });
 		await this.study.quizFor(template);
@@ -1346,7 +1340,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const input = tool?.kind === 'tool' && tool.name.endsWith('cloudforge_scaffold_from_template') ? tool.input as { templateId?: unknown } | undefined : undefined;
 		const graph = this.host.getGraph();
 		if (graph && typeof input?.templateId === 'string') {
-			void this.templateQuestions({ template: input.templateId }).then(({ name, questions }) => this.labAdded(graph.architectureId, { id: input.templateId as string, name, questions: questions.length }));
+			void this.labText(input.templateId).then(found => found && this.labAdded(graph.architectureId, { id: input.templateId as string, name: found.name }));
 		}
 	}
 

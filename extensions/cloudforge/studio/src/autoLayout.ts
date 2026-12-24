@@ -24,6 +24,7 @@ import { resourceDefinition } from './fixture.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
 import { inheritedDependencies, isResourceContainer, visualAncestors, visualParentId } from './resourceHierarchy.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export const LAYOUT = {
 	/** Width of a resource cell: the 140px label under the icon plus a little air. */
@@ -159,7 +160,7 @@ function leafBox(resource: Resource): Box {
 
 function categoryKey(resource: Resource): string {
 	const type = typeOf(resource);
-	return (isResourceContainer(resource) ? '0' : '1') + (getDef(type)?.category ?? 'zz') + ' ' + type + ' ' + (resource.label || resource.name);
+	return (isResourceContainer(resource) ? '0' : '1') + (getDef(type)?.category ?? 'zz') + ' ' + type + ' ' + (resourceTitle(resource));
 }
 
 /**

@@ -35,6 +35,7 @@ import { shapeSize, type ShapeId } from './shapes.ts';
 import type { Swimlanes } from './swimlanes.ts';
 import { isSensitiveProperty } from './variables.ts';
 import type { HostCloudRegionsPayload } from './webviewBridge.ts';
+import { renameResource, resourceTitle } from './resourceNaming.ts';
 
 export interface EditSetup {
 	/** The element the request is about, called "this" in the edits. */
@@ -63,7 +64,7 @@ const firstLine = (text: string) => text.trim().split('\n')[0].slice(0, 80);
 export const drawingName = (item: BoardItem) => item.mind ? 'mind map node' : item.card ? 'documentation card' : item.kanban ? 'Kanban board' : item.lanes ? 'swimlanes' : item.slide ? 'slide' : { note: 'sticky note', ink: 'pen stroke', icon: 'icon', frame: 'frame', text: 'text', shape: 'shape' }[item.kind];
 /** What an element is called in a sentence. */
 export function elementName(architecture: Architecture, id: string): string {
-	const resource = architecture.resources.find(item => item.id === id); if (resource) { return resource.label || resource.name || resourceIdentity(resource); }
+	const resource = architecture.resources.find(item => item.id === id); if (resource) { return resourceTitle(resource, architecture) || resourceIdentity(resource); }
 	const item = architecture.items.find(entry => entry.id === id); return !item ? 'an element' : firstLine(item.text) || 'the ' + drawingName(item);
 }
 export function elementKind(architecture: Architecture, id: string): ElementKind {
@@ -102,7 +103,7 @@ class Editor {
 		return fail(`Nothing here is called “${text}”.${near.length ? ` The closest are ${near.map(item => item.names[0]).join(', ')}.` : ''}`);
 	}
 	private elements(): { id: string; ref: string; names: string[] }[] {
-		return [...this.architecture.resources.map(item => ({ id: item.id, ref: resourceIdentity(item), names: [item.label, item.name].filter((name): name is string => !!name) })), ...this.architecture.items.map(item => ({ id: item.id, ref: item.id, names: item.text.trim() ? [firstLine(item.text), item.text.trim()] : [] }))];
+		return [...this.architecture.resources.map(item => ({ id: item.id, ref: resourceIdentity(item), names: [resourceTitle(item, this.architecture), item.label, item.name].filter((name): name is string => !!name) })), ...this.architecture.items.map(item => ({ id: item.id, ref: item.id, names: item.text.trim() ? [firstLine(item.text), item.text.trim()] : [] }))];
 	}
 	resource(id: string): Resource { return this.architecture.resources.find(item => item.id === id) ?? fail(`${this.name(id)} is a drawing, not a cloud resource.`); }
 	item(id: string): BoardItem { return this.architecture.items.find(item => item.id === id) ?? fail(`${this.name(id)} is a cloud resource, so this cannot be done to it.`); }
@@ -181,9 +182,9 @@ const runs: Readonly<Record<string, Run>> = {
 	rename(editor, { on, to }) {
 		const id = on as string; const name = (to as string).trim() || fail('The new name is empty.'); const before = editor.name(id); const resource = editor.architecture.resources.find(item => item.id === id);
 		if (resource) {
-			if (resource.canvasLocked) { fail(`${before} is locked.`); } if (name.length > 128 || /[\n"\\]|[$%]\{/.test(name)) { fail(`“${plain(name)}” cannot be the name of a resource.`); }
-			if (resource.fieldBindings?.[bindingKey({ kind: 'name' })]) { fail(`The name of ${before} comes from a variable. Change the variable instead.`); }
-			editor.edit({ type: 'update', id, patch: { name, ...(resource.label ? { label: name } : {}) } }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
+			if (resource.canvasLocked) { fail(`${before} is locked.`); }
+			const renamed = renameResource(resource, name, editor.architecture); if ('problem' in renamed) { return fail(`${before} was not renamed. ${renamed.problem}`); }
+			editor.edit({ type: 'update', id, patch: renamed.patch }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
 		} else {
 			const item = editor.item(id); if (item.canvasLocked) { fail(`${before} is locked.`); }
 			if (item.card) { editor.canvas({ kind: 'doc', id, title: name }, 'The title is the same.'); } else { editor.edit({ type: 'updateItem', id, patch: { text: name } }, `${before} already says that.`); }

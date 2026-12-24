@@ -30,7 +30,7 @@ test('a new VM OS disk starts with a disk type and caching, shown as dropdowns w
 	assert.match(type?.riskGuidance ?? '', /os_managed_disk_id/);
 	const [block] = requiredBlockInstances([osDisk], () => 'id');
 	assert.deepEqual(block.values, { caching: 'ReadWrite', storage_account_type: 'StandardSSD_LRS' });
-	assert.equal(liveSchemaAttributes(vmSchema, []).find(field => field.name === 'size')?.default, 'Standard_B2s');
+	assert.equal(liveSchemaAttributes(vmSchema, []).find(field => field.name === 'size')?.default, 'Standard_B2s_v2');
 });
 
 test('quick-start values never replace provider options or values that are already set', () => {
