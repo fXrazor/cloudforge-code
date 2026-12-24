@@ -47,7 +47,7 @@ export function LiveOfferingPicker({ noun, location, loading, loaded, problem, r
 	const scope = location ? ' in ' + location : '';
 	const current = rows.find(row => sameValue(row.value, value));
 	const summaryColumns = columns.slice(1).filter(column => !column.hideInSummary);
-	const summary = (row: OfferingRow) => [row.value, ...summaryColumns.map(column => row.cells[column.key]).filter(cell => cell !== undefined && cell !== '').map(String)].join(' · ') + (row.restricted ? ' · restricted' : '');
+	const summary = (row: OfferingRow) => [String(row.cells[columns[0]?.key] ?? row.value), ...summaryColumns.map(column => row.cells[column.key]).filter(cell => cell !== undefined && cell !== '').map(String)].join(' · ') + (row.restricted ? ' · restricted' : '');
 	const refresh = <button type="button" className="icon-button vm-size-refresh" disabled={loading} onClick={() => onLoad(true)} aria-label={'Refresh live ' + inSentence(noun) + ' list' + scope} title={'Refresh' + scope}><RefreshCw size={13} aria-hidden="true" className={loading ? 'is-spinning' : undefined}/></button>;
 
 	return <div className="live-sku-panel" ref={anchor}>
