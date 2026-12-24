@@ -536,7 +536,7 @@ export function applyWaves(snapshot: TechnicalGraphSnapshot): Record<string, num
 	return wave;
 }
 
-export type PlanAction = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
+export type PlanAction = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp';
 export interface NodeOverlay {
 	readonly errors: number;
 	readonly warnings: number;
@@ -548,7 +548,7 @@ export interface NodeOverlay {
 	readonly inside?: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number };
 }
 type PlanChangeInput = { address: string; moduleAddress?: string; mode?: string; actionKind: PlanAction; changedAttributePaths: readonly string[]; hasSensitiveAttributes: boolean };
-const actionRank: Record<PlanAction, number> = { delete: 5, replace: 4, create: 3, update: 2, read: 1, noOp: 0 };
+const actionRank: Record<PlanAction, number> = { delete: 5, replace: 4, create: 3, update: 2, import: 1, read: 1, noOp: 0 };
 
 /**
  * Join diagnostics by resource id and plan changes by Terraform address (root module only; an

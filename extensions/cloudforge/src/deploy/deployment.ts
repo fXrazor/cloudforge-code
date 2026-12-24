@@ -12,7 +12,7 @@
 import { parsePlanned, type PlannedChange } from './cloudDrift.ts';
 import { parseEnvironmentStates, type EnvironmentStates } from './environmentState.ts';
 
-export type DeploymentActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
+export type DeploymentActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp';
 
 export type TargetVerificationStatus = 'verified' | 'localOnly' | 'unresolved';
 
@@ -146,7 +146,7 @@ export interface PreparedDeployment {
 	readonly planDigest?: string;
 	readonly engine: string;
 	readonly engineVersion: string;
-	readonly summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number };
+	readonly summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number; /** Resources that are already in the cloud and only join the state. */ readonly import?: number };
 	readonly changes: readonly { readonly address: string; readonly actionKind: DeploymentActionKind }[];
 	/** The old and new value of each setting. Only for reading, and never stored. */
 	readonly planned?: readonly PlannedChange[];
@@ -230,7 +230,7 @@ export interface DeploymentProgress {
 	readonly cursorGap?: boolean;
 }
 
-const actionKinds: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'noOp']);
+const actionKinds: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'import', 'noOp']);
 const states: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted']);
 const resourceStatuses: ReadonlySet<string> = new Set(['running', 'complete', 'errored']);
 const verificationStatuses: ReadonlySet<string> = new Set(['verified', 'localOnly', 'unresolved']);
@@ -624,7 +624,7 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 		...(typeof value.planDigest === 'string' && /^[0-9a-f]{64}$/.test(value.planDigest) ? { planDigest: value.planDigest } : {}),
 		engine: value.engine === 'openTofu' ? 'OpenTofu' : 'Terraform',
 		engineVersion: text(value.engineVersion, 32) ?? '',
-		summary: { create: count(summary.create), update: count(summary.update), replace: count(summary.replace), delete: count(summary.delete) },
+		summary: { create: count(summary.create), update: count(summary.update), replace: count(summary.replace), delete: count(summary.delete), ...(count(summary.import) ? { import: count(summary.import) } : {}) },
 		changes,
 		...(planned ? { planned } : {}),
 		targets: parseTargets(value.cloudTargets),
@@ -844,7 +844,7 @@ export function formatPreparedDeployment(prepared: PreparedDeployment, architect
 		if (prepared.inputSummary.autoFiles.length) { inputParts.push(`auto-loaded: ${prepared.inputSummary.autoFiles.join(', ')}`); }
 		if (inputParts.length) { lines.push(`Inputs: ${inputParts.join(' · ')}`); }
 	}
-	lines.push(`Changes: ${prepared.summary.create} to create, ${prepared.summary.update} to update, ${prepared.summary.replace} to replace, ${prepared.summary.delete} to destroy`);
+	lines.push(`Changes: ${prepared.summary.create} to create, ${prepared.summary.update} to update, ${prepared.summary.replace} to replace, ${prepared.summary.delete} to destroy${prepared.summary.import ? `, ${prepared.summary.import} to import` : ''}`);
 	if (prepared.planDigest) {
 		lines.push(`Plan digest: ${prepared.planDigest}`);
 	}

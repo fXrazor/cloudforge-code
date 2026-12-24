@@ -2211,7 +2211,7 @@ export function parseSchemaPreview(value: unknown, resourceId: string, providerV
 // ============================================================================
 
 const PLAN_ACTIONS: ReadonlySet<string> = new Set(['no-op', 'create', 'read', 'update', 'delete']);
-const PLAN_ACTION_KINDS: ReadonlySet<string> = new Set<CanvasEnginePlanActionKind>(['create', 'update', 'replace', 'delete', 'read', 'no-op']);
+const PLAN_ACTION_KINDS: ReadonlySet<string> = new Set<CanvasEnginePlanActionKind>(['create', 'update', 'replace', 'delete', 'read', 'import', 'no-op']);
 const MAX_PLAN_RESOURCE_CHANGES = 500;
 const MAX_PLAN_OUTPUT_CHANGES = 200;
 const MAX_PLAN_CHANGED_PATHS = 64;
@@ -2237,6 +2237,7 @@ function parsePlanSummary(value: unknown): CanvasEnginePlanSummary | undefined {
 		delete: value.delete,
 		read: value.read,
 		noOp: value.noOp,
+		...(isNonNegativeInt(value.import) && value.import ? { import: value.import } : {}),
 		total: value.total,
 	};
 }
@@ -2416,7 +2417,7 @@ export function formatEnginePlanReportText(report: CanvasEnginePlanReport, archi
 	}
 	if (report.status === 'planned') {
 		const s = report.summary;
-		lines.push(`Summary: +${s.create} create · ~${s.update} update · +/-${s.replace} replace · -${s.delete} delete · ${s.read} read · ${s.noOp} no-op (${s.total} total)`);
+		lines.push(`Summary: +${s.create} create · ~${s.update} update · +/-${s.replace} replace · -${s.delete} delete · ${s.read} read · ${s.noOp} no-op${s.import ? ` · ${s.import} import` : ''} (${s.total} total)`);
 		if (report.resourceChanges.length > 0) {
 			lines.push('', 'Resource changes:');
 			for (const rc of report.resourceChanges) {

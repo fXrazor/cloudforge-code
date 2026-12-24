@@ -12,6 +12,7 @@
  * preview (`pnpm dev`), `acquireVsCodeApi` is absent and Studio stays in in-memory sample mode.
  */
 
+import type { CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
 import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
 import type { CloudDriftView, PlannedChange } from '../../src/deploy/cloudDrift.ts';
 import type { CloudPageKind } from '../../src/deploy/cloudLinks.ts';
@@ -707,6 +708,7 @@ export interface HostEnginePlanSummary {
 	readonly delete: number;
 	readonly read: number;
 	readonly noOp: number;
+	readonly import?: number;
 	readonly total: number;
 }
 
@@ -718,7 +720,7 @@ export interface HostEnginePlanResourceChange {
 	readonly name: string;
 	readonly providerName?: string;
 	readonly actions: readonly string[];
-	readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
+	readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp';
 	readonly hasSensitiveAttributes: boolean;
 	readonly changedAttributePaths: readonly string[];
 }
@@ -755,7 +757,7 @@ export interface HostDeploymentView {
 	readonly engineVersion?: string;
 	readonly deploymentId?: string;
 	readonly targets: readonly { readonly provider: string; readonly alias?: string; readonly targetName?: string }[];
-	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' }[];
+	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp' }[];
 	readonly planned?: readonly PlannedChange[];
 	readonly sourceRevision?: string;
 	readonly planDiagnostics: readonly HostDeploymentDiagnostic[];
@@ -923,6 +925,7 @@ export interface HostDeployStateSummary {
 
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
+	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
 	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
@@ -1064,6 +1067,8 @@ export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | '
 
 export type HostOutboundMessage =
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
+	| { readonly type: 'requestCloudResources'; readonly provider: CloudName; readonly region?: string; readonly refresh?: boolean }
+	| { readonly type: 'importFromCloud'; readonly requestId: string; readonly sourceRevision: string; readonly request: CloudImportRequest }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }

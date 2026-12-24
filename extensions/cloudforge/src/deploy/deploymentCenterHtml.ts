@@ -553,6 +553,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		const destructive = isDestructive(plan);
 		const tiles = [
 			['create', plan.summary.create], ['update', plan.summary.update], ['replace', plan.summary.replace], ['delete', plan.summary.delete],
+			...(plan.summary.import ? [['import', plan.summary.import] as const] : []),
 		] as const;
 		const summary = `<div class="tiles" role="group" aria-label="Plan summary">${tiles.map(([action, count]) => `<button type="button" class="tile ${action}${count ? '' : ' zero'}" data-filter="${action}" aria-pressed="false" title="Show only ${ACTION_LABEL[action].toLowerCase()}"><span class="n">${count}</span><span class="k">${ACTION_LABEL[action]}</span></button>`).join('')}</div>`;
 		const identityChanges = plan.changes.filter(change => /(?:^|\.)(?:azuread_|azurerm_(?:role_|user_assigned_identity|federated_identity)|aws_iam_|google_(?:service_account|project_iam|iam_))/.test(change.address));
@@ -682,7 +683,7 @@ input[type=search] { width: 100%; box-sizing: border-box; padding: 6px 8px; colo
 .ops li + li { border-top: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); }
 .addr { flex: 1; min-width: 0; }
 .mark { flex: none; width: 54px; font-size: 12px; font-weight: 600; }
-.mark.create, .mark.st-complete { color: var(--create); } .mark.update { color: var(--update); } .mark.replace { color: var(--replace); } .mark.delete, .mark.st-errored { color: var(--delete); } .mark.read, .mark.noOp { color: var(--vscode-descriptionForeground); } .mark.st-running { color: var(--vscode-progressBar-background); }
+.mark.create, .mark.st-complete { color: var(--create); } .mark.update { color: var(--update); } .mark.replace { color: var(--replace); } .mark.delete, .mark.st-errored { color: var(--delete); } .mark.read, .mark.import, .mark.noOp { color: var(--vscode-descriptionForeground); } .mark.st-running { color: var(--vscode-progressBar-background); }
 .callout { padding: 10px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--update) 45%, transparent); background: color-mix(in srgb, var(--update) 10%, transparent); }
 .result { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; margin: 8px 0; border-radius: 6px; border: 1px solid; }
 .result.ok { border-color: color-mix(in srgb, var(--create) 45%, transparent); background: color-mix(in srgb, var(--create) 10%, transparent); }

@@ -540,6 +540,7 @@ export function describeChange(action: DeploymentActionKind | 'context' | 'group
 		case 'replace': return { prior: 'Exists', result: 'Destroyed, then created again' };
 		case 'delete': return { prior: 'Exists', result: 'Destroyed' };
 		case 'read': return { prior: 'Exists', result: 'Read only' };
+		case 'import': return { prior: 'Exists', result: 'Joins this architecture. Nothing in the cloud changes' };
 		case 'noOp': return { prior: 'Exists', result: 'No change' };
 		case 'group': return { prior: 'Several resources', result: 'Collapsed group: expand it to see each change' };
 		default: return { prior: 'Unchanged', result: 'Shown for context' };
@@ -578,6 +579,7 @@ export function planTiles(plan: PreparedDeployment, phase: DeploymentPhase, oper
 		{ id: 'update', label: 'To update', value: plan.summary.update, tone: 'update', hint: 'changed in place' },
 		{ id: 'replace', label: 'To replace', value: plan.summary.replace, tone: 'replace', hint: 'destroyed, then created' },
 		{ id: 'delete', label: 'To destroy', value: plan.summary.delete, tone: 'delete' },
+		...(plan.summary.import ? [{ id: 'import', label: 'To import', value: plan.summary.import, tone: 'neutral' as const, hint: 'already in the cloud' }] : []),
 	];
 }
 

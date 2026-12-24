@@ -27,7 +27,7 @@ type Filter = 'all' | 'active' | 'failed' | 'done' | 'waiting';
 const filterLabels: Record<Filter, string> = { all: 'All Resources', active: 'Running', waiting: 'Pending', done: 'Completed', failed: 'Failed' };
 const groupLabels: Record<GroupBy, string> = { scope: 'Deployment Scope', service: 'Service', none: 'No Grouping' };
 const activeStates: ReadonlySet<ResourceState> = new Set(['creating', 'updating', 'replacing', 'destroying', 'reading']);
-const actionMarks: Record<string, string> = { create: '+', update: '~', replace: '±', delete: '−', read: '↻' };
+const actionMarks: Record<string, string> = { create: '+', update: '~', replace: '±', delete: '−', read: '↻', import: '→' };
 
 function matchesFilter(node: DeploymentNode, filter: Filter): boolean {
 	return filter === 'all' || (filter === 'active' && activeStates.has(node.state)) || (filter === 'failed' && node.state === 'failed')

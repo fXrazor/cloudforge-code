@@ -244,8 +244,16 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('recallLibrary', { query: 'x'.repeat(6001) }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, mode: 'https://example.com' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, query: 'x'.repeat(6001) }), undefined);
-		assert.deepStrictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: 'azurerm_subnet' }), { workspaceId, resourceType: 'azurerm_subnet' });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: 'Microsoft.Compute/disks' }), { workspaceId, resourceType: 'Microsoft.Compute/disks' });
 		assert.strictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: '--query' }), undefined);
+		const item = { type: 'aws_vpc', id: 'vpc-1', name: 'Shop' };
+		const listing = { workspaceId, architectureId: workspaceId, provider: 'aws', region: 'eu-west-1' };
+		const importing = { ...listing, expectedSourceRevision: 'a'.repeat(64), items: [item] };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listCloudResources', listing), listing);
+		assert.strictEqual(validateCloudForgeServiceParams('listCloudResources', { ...listing, provider: 'azure' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('generateCloudImport', importing), importing);
+		assert.strictEqual(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: [] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: [{ ...item, id: 'a"\n}' }] }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId }), { workspaceId, architectureId });
 		assert.strictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId, path: 'x' }), undefined);
 	});

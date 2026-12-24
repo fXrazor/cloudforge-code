@@ -8,6 +8,7 @@
 // Trust boundary: Webviews never receive or send filesystem paths or process commands.
 
 import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
+import { isAwsRegion, isCloudName, parseCloudImportRequest, type CloudImportRequest, type CloudInventory, type CloudName } from './cloudInventory.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
 import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
@@ -696,7 +697,7 @@ export interface CanvasEngineValidateReport {
 	readonly truncated: boolean;
 }
 
-export type CanvasEnginePlanActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'no-op';
+export type CanvasEnginePlanActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'no-op';
 
 export interface CanvasEnginePlanSummary {
 	readonly create: number;
@@ -705,6 +706,7 @@ export interface CanvasEnginePlanSummary {
 	readonly delete: number;
 	readonly read: number;
 	readonly noOp: number;
+	readonly import?: number;
 	readonly total: number;
 }
 
@@ -1224,6 +1226,7 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 
 export type ExtensionToWebviewMessage =
 	/** What became of pasted Terraform. `addresses` are the resources that are now in the architecture. */
+	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
 	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
@@ -1573,6 +1576,9 @@ export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | '
 export type WebviewToExtensionMessage =
 	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
+	| { readonly type: 'requestCloudResources'; readonly provider: CloudName; readonly region?: string; readonly refresh?: boolean }
+	/** Answered with `addTerraformResult`. */
+	| { readonly type: 'importFromCloud'; readonly requestId: string; readonly sourceRevision: string; readonly request: CloudImportRequest }
 	/** Several public values for one variables file, confirmed once. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
 	/** Whose resources are the ones deployed before each environment had its own state? The host asks the person. */
@@ -2390,6 +2396,16 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& typeof value.text === 'string' && value.text.trim().length > 0 && value.text.length <= MAX_PASTED_TERRAFORM
 				? { type: 'addTerraform', requestId: value.requestId, sourceRevision: value.sourceRevision, text: value.text }
 				: undefined;
+		case 'requestCloudResources':
+			return isCloudName(value.provider) && (value.region === undefined || (value.provider === 'aws' && isAwsRegion(value.region)))
+				? { type: value.type, provider: value.provider, ...(value.region !== undefined ? { region: value.region } : {}), ...(value.refresh === true ? { refresh: true } : {}) }
+				: undefined;
+		case 'importFromCloud': {
+			const request = isRecord(value.request) ? parseCloudImportRequest(value.request) : undefined;
+			return request && typeof value.requestId === 'string' && /^[\w-]{1,64}$/.test(value.requestId) && typeof value.sourceRevision === 'string' && /^[a-f0-9]{64}$/.test(value.sourceRevision)
+				? { type: value.type, requestId: value.requestId, sourceRevision: value.sourceRevision, request }
+				: undefined;
+		}
 		case 'studioInput': {
 			const { requestId, sourceRevision, name, file, action, revision } = value;
 			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||

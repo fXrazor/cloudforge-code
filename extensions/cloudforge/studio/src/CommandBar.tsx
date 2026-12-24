@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Code, GraduationCap, LayoutTemplate, NotebookPen, PackagePlus, Plus, ShieldCheck, Sparkles, Workflow, X } from 'lucide-react';
+import { ArrowUp, CloudDownload, Code, GraduationCap, LayoutTemplate, NotebookPen, PackagePlus, Plus, ShieldCheck, Sparkles, Workflow, X } from 'lucide-react';
 import { commandChoices, type Catalogues, type CommandChoice } from './canvasCommand.ts';
 import { loadCatalogue } from './catalogue.ts';
 import type { Architecture, Provider } from './model.ts';
@@ -22,11 +22,12 @@ const HIDDEN = 'cloudforge.canvas.hideStarts';
 const remembered = () => { try { return localStorage.getItem(HIDDEN) === '1'; } catch { return false; } };
 
 /** The closed chat on the canvas. A click opens the chat in its place; it never draws anything itself. */
-export function ChatBar({ onOpen, onQuickAdd }: { onOpen: (text: string) => void; onQuickAdd: () => void }) {
+export function ChatBar({ onOpen, onQuickAdd, onImportCloud }: { onOpen: (text: string) => void; onQuickAdd: () => void; /** Offered while the design is empty. */ onImportCloud?: () => void }) {
 	const [hidden, setHidden] = useState(remembered);
 	return <div className="command-bar is-chat nodrag nopan" role="region" aria-label="Studio AI">
 		{!hidden && <div className="command-starts">
 			{starts.map(({ icon: Icon, label, text }) => <button key={label} type="button" onClick={() => onOpen(text)}><Icon size={15}/> {label}</button>)}
+			{onImportCloud && <button type="button" onClick={onImportCloud}><CloudDownload size={15}/> Import from your cloud</button>}
 			<button type="button" aria-label="Hide these suggestions" title="Hide these suggestions" onClick={() => { setHidden(true); try { localStorage.setItem(HIDDEN, '1'); } catch { /* only for this time */ } }}><X size={15}/></button>
 		</div>}
 		<div className="command-row">

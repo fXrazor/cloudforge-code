@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import type { CloudImportRequest, CloudInventory, CloudName } from './cloudInventory';
 import type { AzureExistingResourcesPayload } from './existingCloudResources';
 import { randomBytes } from 'node:crypto';
 import { commands, env, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
@@ -175,6 +176,10 @@ export interface CanvasPanelHost {
 	onLoadCatalogueTypes?(): Promise<readonly CanvasCatalogueTypes[]>;
 	onLoadResourceSchema?(kind: 'resource' | 'dataSource', typeName: string): Promise<FormSchema | null>;
 	/** Attribute values written in the architecture's files (Rust `readResourceValues`). */
+	/** What is in the linked cloud account. */
+	onLoadCloudResources?(graph: CanvasGraphSnapshot, provider: CloudName, region?: string, refresh?: boolean): Promise<CloudInventory>;
+	/** Writes the Terraform for resources picked from it, and adds that after the person confirms. */
+	onImportFromCloud?(graph: CanvasGraphSnapshot, request: CloudImportRequest): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }>;
 	/** Adds pasted Terraform to the saved files after the person confirms. */
 	onAddTerraform?(graph: CanvasGraphSnapshot, text: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }>;
 	onStudioInput?(graph: CanvasGraphSnapshot, request: Extract<WebviewToExtensionMessage, { type: 'studioInput' }>): Promise<unknown>;
@@ -2237,10 +2242,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.postRecoveryHistory();
 				return;
 			}
-			case 'addTerraform': {
+			case 'requestCloudResources': {
 				const graph = this.graph;
-				const result = graph && graph.sourceRevision === message.sourceRevision && this.host.onAddTerraform
-					? await this.host.onAddTerraform(graph, message.text)
+				const data = graph && await this.host.onLoadCloudResources?.(graph, message.provider, message.region, message.refresh);
+				if (data && this.isSameArchitecture(graph)) {
+					this.post({ type: 'cloudResources', data });
+				}
+				return;
+			}
+			case 'addTerraform':
+			case 'importFromCloud': {
+				const graph = this.graph;
+				const add = message.type === 'addTerraform'
+					? this.host.onAddTerraform && ((current: CanvasGraphSnapshot) => this.host.onAddTerraform!(current, message.text))
+					: this.host.onImportFromCloud && ((current: CanvasGraphSnapshot) => this.host.onImportFromCloud!(current, message.request));
+				const result = graph && graph.sourceRevision === message.sourceRevision && add
+					? await add(graph)
 					: { ok: false, message: l10n.t('The architecture changed. Try again.') };
 				if (graph && this.isSameArchitecture(graph)) {
 					this.post({ type: 'addTerraformResult', requestId: message.requestId, ...result });
