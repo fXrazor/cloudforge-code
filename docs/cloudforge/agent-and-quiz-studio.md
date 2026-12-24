@@ -16,10 +16,10 @@ Written before the first change to the panel. A change that touches a row marked
 | --- | --- | --- |
 | Design with AI: brief, questions, preview, planner, builder, reviewer (`guidedDesign.ts`, `guidedFlow.ts`) | Keep | The only path that goes from a plain brief to a checked proposal. Nothing in Orca does this. |
 | One pending proposal, confirmed by the user, source files unchanged until then | Keep | The safety rule of the product. |
-| Direct Claude Code and Codex calls without tools (`nativeModels.ts`) | Keep | Used by the guided design. Agents with tools live in the Agents tab. |
+| Direct Claude Code and Codex calls without tools (`nativeModels.ts`) | Keep | Used by the guided design. Agents with tools live in the CloudForge Agents window. |
 | Chat, history, fork, rewind, queue, exam questions (`aiStudio.ts`, `aiStudioModel.ts`, `examQuestion.ts`) | Keep | The Chat tab. It is also the tutor beside a quiz. |
 | Comments on the canvas and model edits after Apply (`canvasComments.ts`) | Keep | Agents and people use the same comments. |
-| Model bridge: provider keys stay in CloudForge (`modelBridge.ts`) | Extend | CloudForge Agent in the Agents tab gets its models through it too. |
+| Model bridge: provider keys stay in CloudForge (`modelBridge.ts`) | Extend | CloudForge Agent in the CloudForge Agents window gets its models through it too. |
 | Context graph grants (`issueMcpGrant`) | Extend | A grant can now also allow live edits. Off until the user turns it on. |
 | Rules for a coordinated run: owned run, one ready role at a time, checked receipts (`OrcaRun` in `orca.ts`) | Keep | Codex's checks are stricter than Orca's own defaults. |
 | The connection behind "Coordinate with Orca" (`localOrca`) | Replace | It needed a separately installed and open Orca. It now uses the server that ships with CloudForge, and falls back to an installed Orca. |
@@ -48,8 +48,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 
 ## Decisions
 
-1. **Orca's own server and interface, no rewrite.** Orca (MIT) already has terminals, worktrees, task graphs and knows how to start Claude Code, Codex and other command line agents. A copy in Rust would repeat that work and then have to follow every change. CloudForge ships its server (`orcad`, Node) in `cloudforge-agents` and shows its web interface in the CloudForge Agents window. The server runs beside the application, so agents keep working when that window is closed.
-2. **OpenCode is CloudForge Agent.** It runs in the Agents tab under the file name Orca knows (`opencode2`), with CloudForge's plugin, rules and connected models.
+1. **Orca's own server and interface, no rewrite.** Orca (MIT) already has terminals, worktrees, task graphs and knows how to start Claude Code, Codex and other command line agents. A copy in Rust would repeat that work and then have to follow every change. CloudForge ships its server (`orcad`, Node) in `cloudforge-agents` and shows its web interface in the CloudForge Agents window. The server runs beside the application, so agents keep working when that window is closed. The window shows nothing of CloudForge's own around the interface (Dale, 24 December): live editing, Restore Center and Stop are in its tab row. It takes the colours of the workbench theme (`THEME_COLORS` in `agentsView.ts`, `edition-host-theme.ts` in Orca).
+2. **OpenCode is CloudForge Agent.** It runs in the CloudForge Agents window under the file name Orca knows (`opencode2`), with CloudForge's plugin, rules and connected models.
 3. **Agents edit through typed operations, not files.** `cloudforge_live_edit` names one block and what changes in it. The service applies it to the file as it is at that moment, checks the whole design and writes only when the file is unchanged since it was read. Claims keep two agents off one block. Each batch is a restore point.
 4. **Live editing is a switch per architecture and per run**, asked for in a native dialog. Off means proposals, as before.
 5. **Answer keys stay in the service.** The page and the model get a key only after an answer, or after the exam is handed in. That is why the exam cannot leak through the page source or the tutor.

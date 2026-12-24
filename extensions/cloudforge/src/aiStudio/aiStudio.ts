@@ -538,16 +538,25 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			}
 			case 'agentsReady': return this.agentStudio.focus().catch(() => undefined);
 			case 'agentsOpen': return typeof m.text === 'string' ? this.openLink(m.text) : undefined;
-			case 'action':
-				if (m.action === 'restoreCenter') { return this.onAction('restoreCenter', undefined, undefined); }
-				return typeof m.action === 'string' ? this.agentsAction(m.action) : undefined;
+			case 'action': return typeof m.action === 'string' ? this.agentsAction(m.action) : undefined;
 		}
 	}
 
 	private lastAgents = '';
+	private lastAgentKeys = '';
 	private renderAgentsWindow(): void {
-		if (!this.agentsPanel) { return; }
 		const view = this.agentStudio.view;
+		// The buttons in the window's tab row.
+		const running = view.state === 'ready';
+		const keys = { agentsRunning: running, agentsLive: running && view.live, agentsElsewhere: running && !!view.architecture && !!view.elsewhere, agentsShared: running && view.shared };
+		if (JSON.stringify(keys) !== this.lastAgentKeys) {
+			this.lastAgentKeys = JSON.stringify(keys);
+			for (const [key, value] of Object.entries(keys)) { void commands.executeCommand('setContext', `cloudforge.${key}`, value); }
+		}
+		if (!this.agentsPanel) { return; }
+		const name = running ? view.elsewhere ?? view.architecture : undefined;
+		const title = [l10n.t('CloudForge Agents'), ...name ? [name] : [], ...keys.agentsLive ? [l10n.t('Live editing')] : []].join(' · ');
+		if (this.agentsPanel.title !== title) { this.agentsPanel.title = title; }
 		const message = { type: 'agents', html: renderAgents(view), ready: view.state === 'ready', generation: view.generation };
 		const text = JSON.stringify(message);
 		if (text === this.lastAgents) { return; }
@@ -555,13 +564,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		void this.agentsPanel.webview.postMessage(message);
 	}
 
-	private async agentsAction(action: string): Promise<void> {
+	async agentsAction(action: string): Promise<void> {
 		switch (action) {
 			case 'agentsWindow': return this.openAgents();
 			case 'agentsStart':
 			case 'agentsShow': return this.agentStudio.show();
 			case 'agentsStop': return this.agentStudio.stop();
-			case 'agentsLive': return this.agentStudio.setLive(!this.agentStudio.view.live);
+			case 'agentsLiveOn': return this.agentStudio.setLive(true);
+			case 'agentsLiveOff': return this.agentStudio.setLive(false);
+			case 'agentsDismiss': return this.agentStudio.dismiss();
 		}
 	}
 
@@ -2211,6 +2222,8 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart()),
 		commands.registerCommand('cloudforge.aiStudio.openInEditor', () => provider.openPanel()),
 		commands.registerCommand('cloudforge.aiStudio.agents', () => provider.openAgents()),
+		...['agentsShow', 'agentsLiveOn', 'agentsLiveOff', 'agentsStop'].map(action => commands.registerCommand(`cloudforge.aiStudio.${action}`, () => provider.agentsAction(action))),
+		commands.registerCommand('cloudforge.aiStudio.agentsLeave', () => provider.agentsAction('agentsStop')),
 		commands.registerCommand('cloudforge.aiStudio.detachWithCanvas', () => provider.detachWithCanvas()),
 		commands.registerCommand('cloudforge.aiStudio.addComment', (target?: unknown) => provider.addUserComment(typeof target === 'string' ? target : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.canvasComment', (action: unknown, id: unknown) => {

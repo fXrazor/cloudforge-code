@@ -217,7 +217,6 @@ export interface AgentsView {
 	/** Set while the agents on screen belong to another architecture than the open one. */
 	readonly elsewhere?: string;
 	readonly live: boolean;
-	readonly room: LiveRoom;
 	/** Another CloudForge window started the server. */
 	readonly shared: boolean;
 }
