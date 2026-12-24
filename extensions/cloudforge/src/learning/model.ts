@@ -7,6 +7,7 @@
 // Stage 12B (Learning Studio, Baked-in Skills, Topology Blueprints, Proposals, and Scoped MCP).
 // No `vscode` imports so every parser and renderer is unit tested directly.
 
+import { AI_CONNECTION_ACTIONS, type AiConnectionAction, type AiConnections } from '../aiStudio/aiConnections.ts';
 import type {
 	AiApiFormat,
 	AiAuthKind,
@@ -184,6 +185,7 @@ export interface LearningStudioViewState {
 	readonly blueprints: readonly TopologyBlueprintSummary[];
 	readonly grants: readonly McpGrantSummary[];
 	readonly vscodeAgentEnabled: boolean;
+	readonly aiConnections?: AiConnections;
 	readonly aiProviders?: readonly AiProviderView[];
 	readonly customModels?: readonly CustomModelEntry[];
 	readonly lmProviderEnabled?: boolean;
@@ -214,6 +216,7 @@ export type LearningStudioMessage =
 	| { readonly type: 'addCustomModel'; readonly id: string; readonly name: string; readonly providerId: string; readonly baseUrl: string; readonly apiFormat: AiApiFormat; readonly authKind: AiAuthKind; readonly maxInputTokens: number; readonly toolCalling: boolean }
 	| { readonly type: 'removeCustomModel'; readonly providerId: string; readonly modelId: string }
 	| { readonly type: 'openAiSettings' }
+	| { readonly type: 'aiConnection'; readonly action: AiConnectionAction }
 	| { readonly type: 'copyMcpConfig'; readonly client: 'codex' | 'claude-code' }
 	| { readonly type: 'revokeGrant'; readonly grantIdPreview: string }
 	| { readonly type: 'refresh' };
@@ -775,6 +778,10 @@ export function parseLearningStudioMessage(raw: unknown): LearningStudioMessage 
 			return { type: 'scanLocalModels' };
 		case 'openAiSettings':
 			return { type: 'openAiSettings' };
+		case 'aiConnection': {
+			const action = AI_CONNECTION_ACTIONS.find(known => known === raw.action);
+			return action && { type: 'aiConnection', action };
+		}
 		case 'addCustomModel': {
 			const id = str(typeof raw.id === 'string' ? raw.id.trim() : '', 128);
 			const name = str(typeof raw.name === 'string' ? raw.name.trim() : '', 100) ?? id;
@@ -981,6 +988,35 @@ export function buildArchitectureStudyGuideMarkdown(input: StudyGuideInput): str
 	lines.push('_Generated locally by CloudForge (zero secret values or local OS paths included)._');
 	lines.push('');
 	return lines.join('\n');
+}
+
+/** The one place where sign-ins are managed and a problem with the AI is explained. The chats only link here. */
+export function renderAiConnections(state: AiConnections): string {
+	const button = (action: AiConnectionAction, label: string, primary = false) => `<button type="button" class="${primary ? 'primary-btn' : 'ghost-btn'}" data-action="aiConnection" data-id="${action}">${label}</button>`;
+	const badge = (label: string, colour: string) => `<span class="badge" style="--badge-color:${colour}">${label}</span>`;
+	const row = (title: string, detail: string, actions: string) => `<div class="provider-row"><div>${title}<div class="meta">${detail}</div></div><div class="row-actions-inline">${actions}</div></div>`;
+	const engine = state.engine;
+	const problem = engine.state === 'missing'
+		? row(`<strong>AI engine</strong> ${badge('Not installed', '#DC2626')}`, `It comes with the CloudForge installer. A development build finds it through <code>cloudforge.aiStudio.enginePath</code>. Looked in: ${engine.searched.map(place => `<code>${escapeHtml(place)}</code>`).join(', ')}`, button('openSettings', 'Open settings'))
+		: engine.state === 'failed'
+			? row(`<strong>AI engine</strong> ${badge('Did not start', '#DC2626')}`, escapeHtml(engine.message), button('restart', 'Try again', true) + button('copyProblem', 'Copy the details'))
+			: '';
+	const signIns = (['claude', 'chatgpt'] as const).map(id => {
+		const account = state.accounts.find(a => a.id === id);
+		const name = id === 'claude' ? 'Claude Code' : 'Codex (ChatGPT)';
+		const signIn = button(id === 'claude' ? 'claudeLogin' : 'signInChatGPT', id === 'claude' ? 'Sign in to Claude' : 'Sign in with ChatGPT', !account?.connected);
+		if (account?.connected && !account.problem) { return row(`<strong>${name}</strong> ${badge('Connected', '#16A34A')}`, 'Its models are in the model list of every chat.', ''); }
+		return account?.problem
+			? row(`<strong>${name}</strong> ${badge('Needs attention', '#D97706')}`, escapeHtml(account.problem.message), signIn)
+			: row(`<strong>${name}</strong> ${badge('Not connected', '#6B7280')}`, 'Found by itself when you are signed in to it on this computer.', signIn);
+	}).join('');
+	const ready = state.model ? `The chat uses <strong>${escapeHtml(state.model)}</strong>.` : engine.state === 'starting' ? 'The AI is starting.' : engine.state === 'off' ? 'The AI starts when you open a chat.' : 'No model is connected yet.';
+	return `<section class="entry">
+		<div class="entry-head"><div><h3>Sign-ins on this computer</h3><div class="meta">${ready} CloudForge uses the sign-in of Claude Code and Codex. It never changes them.</div></div></div>
+		${problem}
+		${state.subscriptions ? signIns : row('<strong>Subscriptions are off</strong>', 'The setting <code>cloudforge.aiStudio.subscriptions</code> keeps CloudForge from using them.', button('openSettings', 'Open settings'))}
+		<div class="row-actions">${button('check', 'Check again')}${button('restart', 'Restart the AI')}</div>
+	</section>`;
 }
 
 function escapeHtml(value: string): string {
@@ -1228,6 +1264,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 					<button type="button" class="ghost-btn danger" data-action="removeCustomModel" data-provider="${escapeHtml(m.providerId)}" data-id="${escapeHtml(m.id)}">Remove</button>
 				</div>`).join('');
 		bodyHtml = `
+			${state.aiConnections ? renderAiConnections(state.aiConnections) : ''}
 			<section class="entry">
 				<div class="entry-head">
 					<div>
@@ -1532,7 +1569,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		${navItem('proposals', 'Proposals', pendingCount)}
 		${navItem('skills', 'Baked-in Skills', state.skills.length)}
 		${navItem('blueprints', 'Starter Blueprints', state.blueprints.length)}
-		${navItem('models', 'AI Models & Auth', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
+		${navItem('models', 'Agent settings', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
 		${navItem('agents', 'AI Agents & MCP', state.grants.filter(g => g.active && !g.revoked).length)}
 		<div class="rail-footer">
 			<button type="button" class="ghost-btn" data-action="refresh">Refresh</button>
@@ -1585,6 +1622,8 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 			vscode.postMessage({ type: action, providerId: target.getAttribute('data-id') });
 		} else if (action === 'scanLocalModels') {
 			vscode.postMessage({ type: 'scanLocalModels' });
+		} else if (action === 'aiConnection') {
+			vscode.postMessage({ type: 'aiConnection', action: target.getAttribute('data-id') });
 		} else if (action === 'openAiSettings') {
 			vscode.postMessage({ type: 'openAiSettings' });
 		} else if (action === 'removeCustomModel') {

@@ -225,9 +225,13 @@ test('panel HTML escapes model and tool text', () => {
 	assert.ok(permission.includes('run a command') && permission.includes('&lt;x&gt;') && !permission.includes('p"1'));
 	const asks = (action: string) => /wants to ([^<]+)</.exec(renderStudioItem({ kind: 'permission', id: 'p', action, resources: [] }))![1];
 	assert.deepEqual([asks('shell'), asks('cloudforge_cloudforge_submit_proposal'), asks('other_tool')], ['run a command', 'use CloudForge: submit proposal', 'use other tool']);
-	assert.ok(renderEngineState({ state: 'missing', searched: ['<dir>'] }, false).includes('&lt;dir&gt;'));
+	// A chat never explains a connection problem itself. It links to the agent settings.
+	for (const state of [{ state: 'missing', searched: ['<dir>'] }, { state: 'failed', message: 'port 1 refused' }, { state: 'ready' }] as const) {
+		const html = renderEngineState(state, false);
+		assert.match(html, /data-action="configureModels"/);
+		assert.doesNotMatch(html, /dir|refused|subscription|sign in with|Test connection|scan/i);
+	}
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
-	assert.match(renderEngineState({ state: 'ready' }, false), /data-action="scanLocalModels"/);
 	const page = buildStudioHtml('NONCE', 'vscode-resource:');
 	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
 });

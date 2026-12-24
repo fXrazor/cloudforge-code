@@ -46,14 +46,13 @@ interface Rect { readonly left: number; readonly top: number; readonly right: nu
 
 /** The view that shows the whole design in the part of the canvas that the tools, the bar on top and the chat leave free. */
 export function draftView(boxes: readonly PreviewBox[], pane: Rect, chat?: Rect): { x: number; y: number; zoom: number } {
-	const free = { left: 80, top: 130, right: pane.right - pane.left - 30, bottom: pane.bottom - pane.top - 40 };
-	if (chat) {
-		const beside = chat.left - pane.left - 30; const above = chat.top - pane.top - 20;
-		// The chat stands beside the canvas on a wide screen and under it on a narrow one.
-		if (beside - free.left > 260) { free.right = Math.min(free.right, beside); } else if (above - free.top > 120) { free.bottom = Math.min(free.bottom, above); }
-	}
 	const left = Math.min(...boxes.map(box => box.x)); const top = Math.min(...boxes.map(box => box.y));
 	const width = Math.max(...boxes.map(box => box.x + box.width)) - left; const height = Math.max(...boxes.map(box => box.y + box.height)) - top;
-	const zoom = Math.max(0.1, Math.min(1, (free.right - free.left) / width, (free.bottom - free.top) / height));
-	return { x: (free.left + free.right) / 2 - (left + width / 2) * zoom, y: (free.top + free.bottom) / 2 - (top + height / 2) * zoom, zoom };
+	const free = { left: 80, top: 130, right: pane.right - pane.left - 30, bottom: pane.bottom - pane.top - 40 };
+	const fit = (area: typeof free) => Math.min(1, (area.right - area.left) / width, (area.bottom - area.top) / height);
+	// The chat stands beside the design or under it, whichever leaves more room.
+	const areas = chat ? [{ ...free, right: Math.min(free.right, chat.left - pane.left - 30) }, { ...free, bottom: Math.min(free.bottom, chat.top - pane.top - 20) }] : [free];
+	const area = areas.reduce((best, next) => fit(next) > fit(best) ? next : best);
+	const zoom = Math.max(0.1, fit(area));
+	return { x: (area.left + area.right) / 2 - (left + width / 2) * zoom, y: (area.top + area.bottom) / 2 - (top + height / 2) * zoom, zoom };
 }
