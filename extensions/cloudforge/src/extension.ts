@@ -239,6 +239,8 @@ import { costByAddress } from './finops/model';
 import { CanvasPictures } from './project/canvasPictures';
 import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
 import type { FinOpsService } from './finops/view';
+import { limitDiagnostics, parseCloudLimits, type CloudLimits } from './deploy/planChecks';
+import { openableRules } from './deploy/companyRules';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { scanWithTrivy } from './templates/trivyRunner';
 
@@ -5639,6 +5641,23 @@ export function activate(context: ExtensionContext): void {
 			void window.showErrorMessage(text, openLog).then(picked => { if (picked === openLog) { deployOutput.show(true); } });
 			return undefined;
 		}
+		if (plan.status === 'denied') {
+			deployReviewed = {
+				plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(), sourceRevision: graph.sourceRevision,
+				...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
+				environment: effectiveInputs.environment,
+				...(effectiveVerification ? { targetVerification: effectiveVerification } : {}),
+				...(effectiveState ? { stateSummary: effectiveState } : {}),
+				inputSummary: effectiveInputs,
+			};
+			const denied = plan.rules?.denied ?? [];
+			const text = denied.length === 1
+				? l10n.t('A company rule stops this deployment: {0}', denied[0].message)
+				: l10n.t('{0} company rules stop this deployment. They are listed in Deploy.', denied.length);
+			setDeployPhase('idle', { tone: 'error', text });
+			void window.showErrorMessage(text);
+			return undefined;
+		}
 		if (plan.status === 'noChanges' || !plan.deploymentId) {
 			const text = destroy ? l10n.t('Nothing to destroy: the state has no resources.') : l10n.t('Nothing to deploy: the cloud already matches the Terraform.');
 			setDeployPhase('idle', { tone: 'info', text });
@@ -5663,7 +5682,29 @@ export function activate(context: ExtensionContext): void {
 		setDeployPhase('planned');
 		// Price the planned resources from the same saved files (list prices, cached for a day).
 		void deployCosts?.ensure();
+		void checkLimits(graph.workspaceId, deployReviewed, () => showView(viewForPlan(view, deployReviewed!.plan, view.times.planFinished ?? Date.now())));
 		return { reviewed: deployReviewed, cloudProviders };
+	}
+
+	/** Asks the clouds for the vCPUs left. It never holds up or stops a deployment. */
+	async function checkLimits(workspaceId: string, reviewed: ReviewedPlan, show: () => void): Promise<void> {
+		const needs = reviewed.plan.needs ?? [];
+		if (!needs.length) { return; }
+		const limits = await Promise.all([...new Set(needs.map(need => need.provider))].map(async (provider): Promise<CloudLimits> => {
+			const result = await callService<unknown>('checkCloudLimits', {
+				workspaceId, provider,
+				needs: needs.filter(need => need.provider === provider).map(({ region, size, count, spot }) => ({ region, size, count, spot })),
+			});
+			return (result.ok ? parseCloudLimits(result.value) : undefined) ?? { provider, status: 'failed', limits: [], unavailable: [] };
+		}));
+		const problems = limitDiagnostics(limits);
+		const checked: ReviewedPlan = { ...reviewed, limits, plan: { ...reviewed.plan, diagnostics: [...problems, ...reviewed.plan.diagnostics] } };
+		for (const problem of problems) { deployOutput.appendLine(`[${problem.severity}] ${problem.summary} ${problem.detail ?? ''}`.trimEnd()); }
+		// By now the person may have planned again, thrown the plan away or approved it.
+		if (deployReviewed !== reviewed) { return; }
+		deployReviewed = checked;
+		if (deployPhase === 'planned') { show(); }
+		refreshDeployCenter();
 	}
 
 	/** Step 2: Electron main shows the native confirmation naming the account; then apply and follow it. */
@@ -6077,6 +6118,7 @@ export function activate(context: ExtensionContext): void {
 		}
 		if (action === 'refreshSharedRuns') { void refreshCoordinatorRuns(); return; }
 		if (action === 'chooseEngine') { void commands.executeCommand('cloudforge.deploy.chooseEngine'); return; }
+		if (action === 'companyRules') { void commands.executeCommand('cloudforge.deploy.companyRules'); return; }
 		if (action === 'graph') { void deployPlanPanel.show(); return; }
 		if (action === 'log') { deployOutput.show(true); return; }
 		if (action === 'export') { void exportRun(); return; }
@@ -6150,6 +6192,22 @@ export function activate(context: ExtensionContext): void {
 			}
 		}),
 		commands.registerCommand('cloudforge.openDeploymentCenter', () => commands.executeCommand('cloudforge.deploy.focus')),
+		commands.registerCommand('cloudforge.deploy.companyRules', async () => {
+			const project = projectControllerRef.current?.projectFolder();
+			if (!project) {
+				void window.showInformationMessage(l10n.t('Open a CloudForge project first. Company rules belong to a project.'));
+				return;
+			}
+			try {
+				const { settings, added } = await openableRules(project, context.extensionUri);
+				await window.showTextDocument(settings, { preview: false });
+				if (added) {
+					void window.showInformationMessage(l10n.t('Company rules added. Fill in what applies to you and save. Every plan is checked from now on.'));
+				}
+			} catch {
+				void window.showErrorMessage(l10n.t('CloudForge could not write the company rules to the project.'));
+			}
+		}),
 		commands.registerCommand('cloudforge.deploy.chooseEngine', async () => {
 			const graph = provider.getGraph();
 			if (!graph) {

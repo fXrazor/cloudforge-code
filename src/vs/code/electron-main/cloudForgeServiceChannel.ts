@@ -69,7 +69,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listCloudResources', 'generateCloudImport', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
+	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listCloudResources', 'generateCloudImport', 'checkCloudLimits', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts', 'listLiveCloudRegions', 'listCloudIdentities',
 	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
@@ -110,6 +110,8 @@ const prepareDeploymentTimeoutMs = 13 * 60 * 1000;
 const startDeploymentTimeoutMs = 2 * 60 * 1000;
 /** `listCloudResources` reads one inventory; a signed-in Azure user needs the CLI for a token first. */
 const cloudInventoryTimeoutMs = 90 * 1000;
+/** `checkCloudLimits` stops by itself after 45 s, and reports that as an answer. */
+const cloudLimitsTimeoutMs = 60 * 1000;
 /** `generateCloudImport` stops starting new plans after 8 min, and may download a provider before that. */
 const cloudImportTimeoutMs = 20 * 60 * 1000;
 /** Stage 10 `runEngineInitOffline` allows 120 s; the broker waits 125 s. */
@@ -1224,6 +1226,25 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			const { resourceType, ...scope } = value;
 			const rest = validateCloudForgeServiceParams('listAzureResourceGroups', scope);
 			return rest && { ...rest, resourceType };
+		}
+		case 'checkCloudLimits': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'provider', 'needs']) || !isOpaqueId(value.workspaceId)
+				|| typeof value.provider !== 'string' || !cloudProviders.has(value.provider)
+				|| !Array.isArray(value.needs) || !value.needs.length || value.needs.length > 100) {
+				return undefined;
+			}
+			const needs: { region: string; size: string; count: number; spot: boolean }[] = [];
+			for (const need of value.needs) {
+				if (!isRecord(need) || !hasOnlyKeys(need, ['region', 'size', 'count', 'spot'])
+					|| typeof need.region !== 'string' || !/^[A-Za-z0-9-]{0,64}$/.test(need.region)
+					|| typeof need.size !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(need.size)
+					|| typeof need.count !== 'number' || !Number.isSafeInteger(need.count) || need.count < 1 || need.count > 10_000
+					|| typeof need.spot !== 'boolean') {
+					return undefined;
+				}
+				needs.push({ region: need.region, size: need.size, count: need.count, spot: need.spot });
+			}
+			return { workspaceId: value.workspaceId, provider: value.provider, needs };
 		}
 		case 'listCloudResources':
 		case 'generateCloudImport': {
@@ -3381,6 +3402,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 								? cloudImportTimeoutMs
 								: method === 'listCloudResources'
 									? cloudInventoryTimeoutMs
+							: method === 'checkCloudLimits'
+								? cloudLimitsTimeoutMs
 					: method === 'runEngineInitOffline' || method === 'runEngineInit'
 						? engineInitOfflineTimeoutMs
 						: method === 'extractProviderSchemaFromMirror'

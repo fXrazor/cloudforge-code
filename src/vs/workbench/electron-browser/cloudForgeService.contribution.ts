@@ -37,7 +37,7 @@ type CloudForgeServiceMethod =
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions'
 	| 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones'
-	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listCloudResources' | 'generateCloudImport' | 'listAwsVpcs' | 'listGcpNetworks'
+	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listCloudResources' | 'generateCloudImport' | 'checkCloudLimits' | 'listAwsVpcs' | 'listGcpNetworks'
 	| 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets'
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment' | 'checkCloudDrift'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInit' | 'runEngineInitOffline'
@@ -361,7 +361,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'listAzurePostgresSkus' && method !== 'listAwsRdsOfferings' && method !== 'listGcpSqlTiers' &&
 		method !== 'listAzureStorageSkus' && method !== 'listAwsAvailabilityZones' && method !== 'listGcpZones' &&
 		method !== 'prepareCloudTerminal' && method !== 'listAzureComputeQuotas' && method !== 'listAwsComputeQuotas' && method !== 'listGcpComputeQuotas' &&
-		method !== 'listAzureResourceGroups' && method !== 'listAzureExistingResources' && method !== 'listCloudResources' && method !== 'generateCloudImport' && method !== 'listAwsVpcs' && method !== 'listGcpNetworks' &&
+		method !== 'listAzureResourceGroups' && method !== 'listAzureExistingResources' && method !== 'listCloudResources' && method !== 'generateCloudImport' && method !== 'checkCloudLimits' && method !== 'listAwsVpcs' && method !== 'listGcpNetworks' &&
 		method !== 'listAzureKeyVaults' && method !== 'listAzureKeyVaultSecrets' && method !== 'listAwsSecrets' && method !== 'listGcpSecrets' &&
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
@@ -474,6 +474,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'listGcpComputeQuotas':
 		case 'listAzureResourceGroups':
 		case 'listAzureExistingResources':
+		case 'checkCloudLimits':
 		case 'listAwsVpcs':
 		case 'listGcpNetworks':
 		case 'listAzureKeyVaults':

@@ -2,6 +2,8 @@
 
 Before you deploy, CloudForge shows every resource that is created, changed, rebuilt or deleted, with the value of each setting now and afterwards. That covers your own edits and what somebody changed in the cloud since the last deployment.
 
+To stop plans that break your own rules, see [Check a plan before you deploy it](check-before-deploying.md).
+
 ## Open it
 
 | Where | What to press |

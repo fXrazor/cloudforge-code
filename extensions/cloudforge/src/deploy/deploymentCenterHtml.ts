@@ -13,6 +13,7 @@
 import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, groupTargetDestinations, isDestructive, planCheck, progressCounts, reviewGate, runStats, secondsLeft, ungroupedTargetBlockers, type CoordinatorCenterState, type DeploymentCenterState, type RunRecord, type TargetConfigGroup } from './deploymentCenterModel.ts';
 import { hasNewerWorkspaceEdits, isCoordinatorBatchActive, isCoordinatorBatchTerminal, isCoordinatorRunActive, isCoordinatorRunTerminal, type CoordinatorBatchStatus, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorOperationStatus, type CoordinatorRunSnapshot, type CoordinatorRunStatus } from './coordinatorClient.ts';
 import { describeTargets, isStateSummaryBlocked, type DeploymentInputSummary, type StateSummary, type TargetBlocker, type TargetVerification } from './deployment.ts';
+import { checkLines } from './planChecks.ts';
 import { deploySteps } from './deployPlanModel.ts';
 import { deployedText, environmentOfVarFile, isEnvironmentUndecided } from './environmentState.ts';
 
@@ -581,6 +582,9 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		const check = planCheck(plan);
 		const listedTotal = check.listed.create + check.listed.update + check.listed.replace + check.listed.delete;
 		const checkLine = `<p class="check-line ${check.matches ? 'ok' : 'warn'}">${check.matches ? CHECK_ICON.ok : CHECK_ICON.warn}<span>${check.matches ? `${listedTotal} change${listedTotal === 1 ? '' : 's'} listed, the same number the engine reported` : escapeHtml(check.note ?? '')}</span></p>`;
+		const guardLines = checkLines(plan.rules, plan.needs ?? [], reviewed.limits).map(line => `<p class="check-line ${line.tone}">${CHECK_ICON[line.tone]}<span>${escapeHtml(line.text)}</span></p>`).join('')
+			+ (plan.needs && !reviewed.limits ? '<p class="note" role="status">Checking the quota left in the region…</p>' : '')
+			+ (plan.rules ? '' : '<p class="note">No company rules. <button type="button" class="link" data-action="companyRules">Add rules</button></p>');
 		const cost = state.cost;
 		const fmt = (n: number, c: string) => { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: c, maximumFractionDigits: n < 100 ? 2 : 0 }).format(n); } catch { return `${n.toFixed(2)} ${c}`; } };
 		const signed = (amount: number) => (amount > 0 ? '+' : amount < 0 ? '−' : '±') + fmt(Math.abs(amount), cost?.currency ?? 'USD');
@@ -591,7 +595,12 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		const freshness = left !== undefined
 			? `<p class="note" id="expiry" data-deadline="${reviewed.preparedAt + (plan.expiresInSeconds ?? 0) * 1000}">Plan valid for ${Math.floor(left / 60)} min ${String(left % 60).padStart(2, '0')} s · prepared ${escapeHtml(ago(reviewed.preparedAt, state.now))}</p>`
 			: `<p class="note">Prepared ${escapeHtml(ago(reviewed.preparedAt, state.now))}</p>`;
-		body += section(plan.destroy ? 'Destroy plan' : 'Reviewed plan', `${summary}${gateLine}${destructive && !gate.total ? `<p class="callout" role="note"><strong>${plan.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</strong> Check the list before you continue.</p>` : ''}${freshness}${GRAPH_BUTTON}${diags}${ops}<div class="plan-facts">${checkLine}${costLine}${meta}${stateNotice}</div>`, { count: plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').length, className: 'grow' });
+		body += section(plan.destroy ? 'Destroy plan' : 'Reviewed plan', `${summary}${gateLine}${destructive && !gate.total ? `<p class="callout" role="note"><strong>${plan.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</strong> Check the list before you continue.</p>` : ''}${freshness}${GRAPH_BUTTON}${diags}${ops}<div class="plan-facts">${checkLine}${guardLines}${costLine}${meta}${stateNotice}</div>`, { count: plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').length, className: 'grow' });
+	}
+	if (reviewed?.plan.status === 'denied' && state.phase === 'idle') {
+		const { denied = [], warned = [] } = reviewed.plan.rules ?? {};
+		const row = (tone: string) => ({ message, file }: { message: string; file: string }) => `<li class="${tone}"><span>${escapeHtml(message)}</span><span class="note mono">${breakable(file)}</span></li>`;
+		body += section('Stopped by company rules', `<p class="callout" role="note"><strong>This plan cannot be deployed.</strong> Change the design and plan again. Nothing was changed in the cloud.</p><ul class="diags">${denied.map(row('error')).join('')}${warned.map(row('warning')).join('')}</ul><p><button type="button" class="link" data-action="companyRules">Open the rules</button></p>`, { count: denied.length + warned.length, className: 'grow' });
 	}
 	if (state.progress && (state.phase === 'running' || state.phase === 'finished')) {
 		const progress = state.progress;

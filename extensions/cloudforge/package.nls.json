@@ -199,6 +199,7 @@
 	"view.deploy": "Deployments",
 	"command.openDeploymentCenter": "Open Deployment Center",
 	"command.deploy.plan": "Plan Deployment",
+	"command.deploy.companyRules": "Company Rules",
 	"command.deploy.chooseEngine": "Choose Engine (OpenTofu or Terraform)",
 	"command.deploy.openPlanGraph": "Open Deployment Studio",
 	"viewContainer.finops": "FinOps Center",

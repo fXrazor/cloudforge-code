@@ -252,6 +252,11 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listCloudResources', listing), listing);
 		assert.strictEqual(validateCloudForgeServiceParams('listCloudResources', { ...listing, provider: 'azure' }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('generateCloudImport', importing), importing);
+		const need = { region: 'uksouth', size: 'Standard_D2s_v5', count: 2, spot: false };
+		const limits = { workspaceId, provider: 'azure', needs: [need] };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudLimits', limits), limits);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudLimits', { ...limits, needs: [] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudLimits', { ...limits, needs: [{ ...need, size: 'a&b' }] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: [] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: [{ ...item, id: 'a"\n}' }] }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId }), { workspaceId, architectureId });
