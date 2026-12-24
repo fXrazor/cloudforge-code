@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Deployment and validation screens, 24 December 2026
+
+Claude, branch `claude/project-thread-3fbrv8`, off main a6de407a. Not merged, not installed. Layout and wording only: what is checked, planned, reviewed or deployed did not change.
+
+- Studio Deploy panel: `studio/src/DeployPanel.tsx`, wording and list order in `studio/src/deployCopy.ts`. Issues panel: `studio/src/IssuesPanel.tsx` and `NextStepGuidanceCard.tsx`. Their styles are one block at the end of `studio/src/editor-refinement.css` (14, 13 and 12 px, a container query for narrow panels); the older rules for them are gone, so change that block and do not add another.
+- Deployment Center side bar: `src/deploy/deploymentCenterHtml.ts` and the texts in `deploymentCenterModel.ts`. Each fact is shown once. The checks, environment and engine are under "Before you deploy"; accounts and state are under "Where it deploys". Addresses wrap (`breakable`) instead of being cut. 'Local-only' is now 'No cloud account needed', 'Unresolved' is 'Not verified'.
+- Deployment Studio tab: `studio/src/deployPlan`. Smallest text is 12 px. The minimap and the colour key hide on a small canvas. A failed run opens "Errors and warnings".
+- Checked: studio type check and studio tests (880 pass), the extension tests that touch deployment (150 pass), and pictures at 240 to 1600 px, dark and light, with made-up data.
+- Not run: the full extension type check and build (no VS Code dependencies in the container), the Windows app, a real deployment.
+- Next: Dale tries it with the checklist (project files, deploy-layout/TEST-CHECKLIST.md).
+
 ## Everything merged, 23 December 2026, 20:15
 
 Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.

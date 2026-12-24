@@ -2200,7 +2200,7 @@ export function activate(context: ExtensionContext): void {
 		}));
 		const picked = await window.showQuickPick(items, {
 			title: l10n.t('Engine for {0}', architectureName),
-			placeHolder: l10n.t('Which CLI plans and deploys this architecture? Switching may need Init Providers for the new engine.'),
+			placeHolder: l10n.t('Which program plans and deploys this architecture? After switching you may need Get providers in the Deploy panel.'),
 		});
 		if (!picked) {
 			return undefined;

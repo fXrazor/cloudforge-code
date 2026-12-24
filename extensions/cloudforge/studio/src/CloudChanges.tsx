@@ -98,7 +98,7 @@ export function CloudChanges(props: CloudChangesProps) {
 	const details = resources.flatMap(resource => resource.settings.filter(setting => !setting.undone).map(setting => ({ address: resource.address, setting })));
 	const status = checking ? 'Checking…' : !drift ? 'Not checked' : drift.stage === 'failed' ? 'No answer' : open ? open + ' to decide' : listed.length ? 'All decided' : 'No changes';
 	return <details className="workspace-readiness-card cloud-changes" open>
-		<summary>Changes made in the cloud<span className={'deploy-status-text' + (open ? ' is-warn' : drift?.stage === 'checked' ? ' is-ok' : drift?.stage === 'failed' ? ' is-err' : '')} role="status">{status}</span></summary>
+		<summary><span className="deploy-card-title">Changes made in the cloud</span><span className={'deploy-status-text' + (open ? ' is-warn' : drift?.stage === 'checked' ? ' is-ok' : drift?.stage === 'failed' ? ' is-err' : '')} role="status">{status}</span></summary>
 		<div className="workspace-readiness-body">
 			{!drift && <p className="field-help">Finds out whether somebody changed or deleted your resources in the cloud portal since the last deployment. It only reads.</p>}
 			{drift?.stage === 'failed' && <p className="field-help">{drift.message}</p>}

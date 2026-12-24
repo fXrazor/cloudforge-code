@@ -380,19 +380,19 @@ test('the sidebar holds Deploy until each risky change is reviewed', async () =>
 	const base: DeploymentCenterState = { phase: 'planned', architectureId: 'arch', now: 0, history: [], checks: [], reviewed: { plan: plan(), architectureId: 'arch', architectureName: 'web', preparedAt: 0 } };
 	const pending = buildDeploymentCenterHtml(base, 'n', 'c');
 	assert.match(pending, /data-action="confirm" disabled/);
-	assert.match(pending, /Review 1 more to deploy/);
+	assert.match(pending, /1 left to review/);
 	assert.match(pending, /data-ack="azurerm_linux_virtual_machine\.vm"/);
-	assert.match(pending, /matching the engine&#39;s summary|matching the engine's summary/);
+	assert.match(pending, /the same number the engine reported/);
 	const done = buildDeploymentCenterHtml({ ...base, acknowledged: ['azurerm_linux_virtual_machine.vm'] }, 'n', 'c');
 	assert.doesNotMatch(done, /data-action="confirm" disabled/);
 	assert.match(done, />Deploy…</);
 });
 
-test('target verification readiness distinguishes Verified, Local-only and Unresolved and blocks unverified cloud runs', () => {
+test('target verification readiness distinguishes verified, no account needed and not verified, and blocks unverified cloud runs', () => {
 	assert.equal(targetStatusBadge('verified'), 'Verified');
-	assert.equal(targetStatusBadge('localOnly'), 'Local-only');
-	assert.equal(targetStatusBadge('unresolved'), 'Unresolved');
-	assert.equal(targetStatusBadge(undefined), 'Unresolved');
+	assert.equal(targetStatusBadge('localOnly'), 'No cloud account needed');
+	assert.equal(targetStatusBadge('unresolved'), 'Not verified');
+	assert.equal(targetStatusBadge(undefined), 'Not verified');
 
 	const base = { architectureName: 'hub', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: [], unlinkedClouds: [] };
 	const unresolvedChecks = readinessChecks({
@@ -400,7 +400,7 @@ test('target verification readiness distinguishes Verified, Local-only and Unres
 		targetSummary: { status: 'unresolved', destinations: [], blockers: [{ code: 'missingLink', message: 'Link azure.west first.' }] },
 	});
 	assert.equal(canPlan(unresolvedChecks), false);
-	assert.match(unresolvedChecks.find(c => c.id === 'accounts')!.label, /Unresolved/);
+	assert.match(unresolvedChecks.find(c => c.id === 'accounts')!.label, /not verified/);
 
 	const localChecks = readinessChecks({
 		...base,
@@ -408,7 +408,7 @@ test('target verification readiness distinguishes Verified, Local-only and Unres
 		targetSummary: { status: 'localOnly', destinations: [{ provider: 'local', providerType: 'random', locations: [], status: 'localOnly', blockers: [] }], blockers: [] },
 	});
 	assert.equal(canPlan(localChecks), true, 'proven local-only roots remain usable even when links are disabled');
-	assert.equal(localChecks.find(c => c.id === 'accounts')!.label, 'Local-only (no cloud providers)');
+	assert.equal(localChecks.find(c => c.id === 'accounts')!.label, 'No cloud account needed');
 
 	const disabledCloudChecks = readinessChecks({
 		...base,
@@ -438,7 +438,7 @@ test('groups provider configurations into expandable Deployment Center rows with
 	const groups = groupTargetDestinations(verification);
 	assert.deepEqual(groups.map(g => [g.label, g.statusBadge, g.rowId]), [
 		['azurerm.west', 'Verified', 'target-row-azurerm-west'],
-		['aws.dr', 'Unresolved', 'target-row-aws-dr'],
+		['aws.dr', 'Not verified', 'target-row-aws-dr'],
 	]);
 
 	const state: DeploymentCenterState = {
@@ -456,10 +456,10 @@ test('groups provider configurations into expandable Deployment Center rows with
 	assert.match(html, /data-focus-row="target-row-aws-dr"/);
 	assert.match(html, /data-action="openFile" data-file="aws\.tf" data-line="10" data-row-id="target-row-aws-dr"/);
 	assert.match(html, /data-action="openCloudAccounts" data-provider="aws" data-row-id="target-row-aws-dr"/);
-	assert.match(html, /Auto-loaded inputs:[\s\S]*terraform\.tfvars/);
+	assert.match(html, /Values are also read from [\s\S]*terraform\.<wbr>tfvars/);
 	assert.match(html, /data-action="selectVarFile"[\s\S]*<option value="west\.tfvars" selected>west<\/option>/);
 	assert.match(html, /Verified/);
-	assert.match(html, /Unresolved/);
+	assert.match(html, /Not verified/);
 	assert.doesNotMatch(html, /local providers only/i);
 
 	assert.deepEqual(parseDeploymentCenterMessage({ type: 'selectVarFile', varFile: 'west.tfvars' }), { type: 'selectVarFile', varFile: 'west.tfvars' });
@@ -488,7 +488,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	assert.equal(canPlan(newChecks), true);
 	const newRow = newChecks.find(c => c.id === 'state')!;
 	assert.equal(newRow.tone, 'ok');
-	assert.match(newRow.label, /New \(local · workspace default/);
+	assert.match(newRow.label, /Nothing is deployed yet/);
 	assert.match(newRow.detail!, /Other environments/i);
 
 	const ownedState = {
@@ -502,14 +502,14 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	assert.equal(canPlan(ownedChecks), true, 'owned state reuse warns clearly without blocking planning');
 	const ownedRow = ownedChecks.find(c => c.id === 'state')!;
 	assert.equal(ownedRow.tone, 'warn');
-	assert.match(ownedRow.label, /Reuses existing state/);
-	assert.match(ownedRow.detail!, /updates what is already deployed there.*others are not touched/);
+	assert.match(ownedRow.label, /Updates what is already deployed/);
+	assert.match(ownedRow.detail!, /Environment prod\. Other environments .*not touched/);
 
 	for (const [ownershipStatus, code, message, expectedLabel] of [
-		['conflict', 'ownershipConflict', 'This local state belongs to a different CloudForge root or project.', /Ownership conflict/],
-		['unattributed', 'unattributedState', 'Existing local state has no verified CloudForge ownership record and cannot be auto-adopted.', /Unattributed existing state/],
-		['reconciliationRequired', 'reconciliationRequired', 'Previous deployment on this state did not finish cleanly; reconcile the state before planning or applying again.', /Reconciliation required/],
-		['blocked', 'remoteBackend', 'This architecture declares a remote backend. CloudForge deploys with local state only.', /Blocked/],
+		['conflict', 'ownershipConflict', 'This local state belongs to a different CloudForge root or project.', /belongs to another architecture/],
+		['unattributed', 'unattributedState', 'Existing local state has no verified CloudForge ownership record and cannot be auto-adopted.', /did not create this state/],
+		['reconciliationRequired', 'reconciliationRequired', 'Previous deployment on this state did not finish cleanly; reconcile the state before planning or applying again.', /did not finish cleanly/],
+		['blocked', 'remoteBackend', 'This architecture declares a remote backend. CloudForge deploys with local state only.', /cannot be used yet/],
 	] as const) {
 		const blockedChecks = readinessChecks({
 			...base,
@@ -547,7 +547,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 			stateSummary: ownedState,
 		},
 	}, 'n0nce', 'vscode-resource:');
-	assert.match(plannedHtml, /local · workspace prod · terraform\.tfstate · #2222bbbb/);
+	assert.match(plannedHtml, /local · workspace prod · terraform\.<wbr>tfstate · #2222bbbb/);
 	assert.match(plannedHtml, /OpenTofu 1\.13\.9/);
 	assert.match(plannedHtml, /Other environments/i);
 	assert.match(plannedHtml, /Reuses existing local state/);

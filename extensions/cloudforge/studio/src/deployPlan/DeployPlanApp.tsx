@@ -156,12 +156,14 @@ function StageRail({ stages, page }: { stages: readonly StageRow[]; page: PlanGr
 				</div>
 			</li>)}
 		</ol>
+		{(live && ops) || page.cost || page.tiles.length ? <div className="dp-rail-facts">
 		{live && ops ? <div className="dp-rail-progress" title="Operations the engine reported finished, out of the operations in the plan. Not a time estimate.">
-			<span className="dp-muted">{done + failed} of {ops} operations finished</span>
+			<span className="dp-muted">{done + failed} of {ops} changes finished</span>
 			<span className="dp-bar" aria-hidden="true"><span className="is-done" style={{ width: `${(done / ops) * 100}%` }} /><span className="is-failed" style={{ width: `${(failed / ops) * 100}%` }} /></span>
 		</div> : null}
 		{page.cost ? <PlanCostChip cost={page.cost} /> : null}
 		{page.tiles.length ? <SummaryChips tiles={page.tiles} /> : null}
+		</div> : null}
 	</section>;
 }
 
@@ -287,7 +289,9 @@ const READABLE_ZOOM = 0.9;
 function fitReadable(flow: ReturnType<typeof useReactFlow>, graph: NonNullable<PlanGraphPage['graph']>) {
 	const box = document.querySelector('.dp-canvas')?.getBoundingClientRect();
 	if (!box) { return; }
-	const pad = { top: 72, right: 28, bottom: 56, left: 64 };
+	// The toolbar wraps to two rows on a narrow tab, so the graph starts below its real height.
+	const toolbar = document.querySelector<HTMLElement>('.dp-toolbar')?.offsetHeight ?? 44;
+	const pad = { top: toolbar + 28, right: 28, bottom: 56, left: 64 };
 	const top = graph.levels > 1 ? -50 : 0;
 	const height = Math.max(0, ...graph.lanes.map(l => l.y + l.height), ...graph.nodes.map(n => n.y + 132)) - top;
 	const width = graph.width;
@@ -360,7 +364,7 @@ function Graph({ page, selected, onSelect, query, filter, onToggleGroup, fitSign
 // ---- Inspector, history, console -----------------------------------------------------------
 
 function DiagnosticList({ items }: { items: readonly DiagnosticView[] }) {
-	if (!items.length) { return <p className="dp-muted">No diagnostics reported.</p>; }
+	if (!items.length) { return <p className="dp-muted">No errors or warnings.</p>; }
 	return <ul className="dp-diags">
 		{items.map((d, i) => <li key={i} className={'is-' + d.severity}>
 			<div className="dp-diag-head"><span className={'dp-pill tone-' + (d.severity === 'error' ? 'error' : 'update')}>{d.severity === 'error' ? 'Error' : 'Warning'}</span>{d.address ? <code>{d.address}</code> : null}</div>
@@ -388,7 +392,7 @@ function Inspector({ page, node, operation, timing, onClose, onReveal, onAck }: 
 				{page.applyStartedAt ? <div><dt>Apply started</dt><dd>{new Date(page.applyStartedAt).toLocaleString()}</dd></div> : null}
 				{page.durationMs !== undefined && live ? <div><dt>{page.phase === 'running' ? 'Elapsed' : 'Took'}</dt><dd>{duration(page.durationMs)}</dd></div> : null}
 				{page.expiresInSeconds !== undefined ? <div><dt>Plan valid for</dt><dd>about {Math.ceil(page.expiresInSeconds / 60)} min</dd></div> : null}
-				{page.check ? <div><dt>Plan check</dt><dd>{page.check.matches ? <span className="dp-ok">✓ Listed changes match the engine's summary</span> : <span className="dp-warn">The listed changes do not match the engine's summary. Open the log before you deploy.</span>}</dd></div> : null}
+				{page.check ? <div><dt>Plan check</dt><dd>{page.check.matches ? <span className="dp-ok">✓ Listed changes match the engine's own count</span> : <span className="dp-warn">The listed changes do not match the engine's summary. Open the log before you deploy.</span>}</dd></div> : null}
 				{page.stats && page.stats.runs ? <div><dt>Recent runs</dt><dd>{page.stats.succeeded} succeeded · {page.stats.failed} failed{page.stats.cancelled ? ` · ${page.stats.cancelled} discarded` : ''}{page.stats.medianMs !== undefined ? ` · typically ${duration(page.stats.medianMs)}` : ''}</dd></div> : null}
 			</dl>
 			<h3>Reading the graph</h3>
@@ -444,7 +448,7 @@ function Inspector({ page, node, operation, timing, onClose, onReveal, onAck }: 
 			<h3>Depends on it in the design</h3><ImpactList impact={page.impact?.find(i => i.address === address)} />
 			<ReviewToggle page={page} address={address} onAck={onAck} />
 		</div> : null}
-		{diagnostics.length ? <><h3>Diagnostics</h3><DiagnosticList items={diagnostics} /></> : null}
+		{diagnostics.length ? <><h3>Errors and warnings</h3><DiagnosticList items={diagnostics} /></> : null}
 		{node && action !== 'group' ? <button type="button" className="dp-btn dp-reveal" onClick={() => onReveal(node.id)} title="Select this resource on the architecture canvas">Show in design</button> : null}
 		<p className="dp-muted dp-small">Values are never shown. The review is bound to this plan and revision.</p>
 	</Drawer>;
@@ -474,7 +478,7 @@ function Review({ page, onAck, onSelect, onClose }: { page: PlanGraphPage; onAck
 		{review && review.total ? <div className={'dp-gate' + (review.pending.length ? '' : ' is-done')}>
 			<div className="dp-gate-head"><b>{review.pending.length ? `${review.pending.length} left to review` : 'All reviewed'}</b><span className="dp-muted">{review.reviewed} of {review.total}</span></div>
 			<span className="dp-gate-bar" aria-hidden="true"><span style={{ width: Math.round(review.reviewed / review.total * 100) + '%' }} /></span>
-			<p className="dp-muted dp-small">Deploy unlocks when each one is marked. You still confirm in a native dialog that names the account.</p>
+			<p className="dp-muted dp-small">Deploy unlocks when each one is marked. You still confirm in a window that names the account.</p>
 		</div> : <p className="dp-muted">This plan does not replace or destroy anything.</p>}
 		<ul className="dp-review-list">
 			{risky.map(address => {
@@ -529,10 +533,10 @@ function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, o
 	const live = page.phase === 'running' || page.phase === 'finished';
 	const errors = page.log.diagnostics.filter(d => d.severity === 'error').length;
 	const tabs: { id: ConsoleTab; label: string; count?: number }[] = [
-		{ id: 'operations', label: live ? 'Resource progress' : 'Operations', count: graph?.operations.length ?? 0 },
+		{ id: 'operations', label: live ? 'Resource progress' : 'Changes', count: graph?.operations.length ?? 0 },
 		{ id: 'log', label: 'Log', count: page.log.entries.length },
-		{ id: 'raw', label: 'Raw (redacted)' },
-		{ id: 'diagnostics', label: 'Diagnostics', count: page.log.diagnostics.length },
+		{ id: 'raw', label: 'Raw log' },
+		{ id: 'diagnostics', label: 'Errors and warnings', count: page.log.diagnostics.length },
 	];
 	const time = (e: LogEntry) => page.applyStartedAt ? clock(page.applyStartedAt + e.atMs) : offset(e.atMs);
 	return <section className={'dp-console' + (open ? ' is-open' : '')} aria-label="Console">
@@ -569,7 +573,7 @@ function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, o
 							{live ? <td className="dp-muted">{timing?.elapsedSeconds !== undefined ? `${timing.elapsedSeconds} s` : ''}</td> : null}
 						</tr>;
 					})}
-					{!operations.length ? <tr><td colSpan={4} className="dp-muted">No operations match.</td></tr> : null}
+					{!operations.length ? <tr><td colSpan={4} className="dp-muted">No changes match.</td></tr> : null}
 				</tbody>
 			</table> : <p className="dp-muted">No plan yet.</p>) : null}
 			{tab === 'log' ? (entries.length ? <ol className="dp-log">
@@ -607,7 +611,12 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 		return () => window.removeEventListener('message', listener);
 	}, [host]);
 	const job = page?.job;
-	useEffect(() => { if (job === 'applying') { setConsoleTab('log'); setConsoleOpen(true); } }, [job]);
+	const hasDiagnostics = !!page?.log.diagnostics.length;
+	useEffect(() => {
+		if (job === 'applying') { setConsoleTab('log'); setConsoleOpen(true); }
+		// A failed run opens on what the engine said, so the reason is on the page.
+		if (job === 'failed' && hasDiagnostics) { setConsoleTab('diagnostics'); setConsoleOpen(true); }
+	}, [job, hasDiagnostics]);
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (selected) { setSelected(''); } else { setDrawer(undefined); } } };
 		window.addEventListener('keydown', onKey);
@@ -646,9 +655,9 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 					<p className="dp-muted">{[page.engine, page.target].filter(Boolean).join(' · ') || 'Plan a deployment to review every change before anything happens.'}</p>
 				</div>
 				{page.job ? <span className={'dp-live tone-' + JOB_TONE[page.job]} role="status"><span className="dp-live-dot" aria-hidden="true" />{JOB_LABEL[page.job]}{page.phase === 'running' && page.durationMs !== undefined ? <span className="dp-live-time">{duration(page.durationMs)}</span> : null}</span> : null}
+				{hint ? <span className="dp-hint dp-muted">{hint}</span> : null}
 			</div>
 			<div className="dp-top-actions">
-				{hint ? <span className="dp-hint dp-muted">{hint}</span> : null}
 				<div className="dp-view-switch" role="radiogroup" aria-label="View">
 					<button type="button" role="radio" aria-checked={view === 'graph'} onClick={() => setView('graph')} title="Dependency graph: what changes, in apply order">Graph</button>
 					<button type="button" role="radio" aria-checked={view === 'globe'} onClick={() => setView('globe')} title="Globe: where each resource deploys, by region and zone, live while it applies">Globe</button>
@@ -662,18 +671,17 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 		</header>
 		<StageRail stages={page.stages} page={page} />
 		<main className="dp-main">
-			{page.notice || (destructive && page.phase === 'planned') || offGraph ? <div className="dp-banners">
+			{page.notice || (destructive && page.phase === 'planned') ? <div className="dp-banners">
 				{page.notice ? <p className={'dp-banner tone-' + page.notice.tone} role="status">{page.notice.text}</p> : null}
-				{destructive && page.phase === 'planned' ? <p className="dp-banner tone-delete" role="note"><b>{page.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</b> Check them before you deploy.{page.review?.total ? <> <button type="button" className="dp-linkish dp-banner-link" onClick={() => setDrawer('review')}>{page.review.pending.length ? `Review ${page.review.pending.length} of ${page.review.total}` : `All ${page.review.total} reviewed`}</button></> : null}</p> : null}
-				{offGraph ? <p className="dp-banner tone-neutral">{offGraph} change{offGraph === 1 ? ' is' : 's are'} not drawn (module or data resources). See Operations.</p> : null}
+				{destructive && page.phase === 'planned' ? <p className="dp-banner tone-delete" role="note"><b>{page.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</b>{page.review?.total ? <> <button type="button" className="dp-linkish dp-banner-link" onClick={() => setDrawer('review')}>{page.review.pending.length ? `Review ${page.review.pending.length} of ${page.review.total}` : `All ${page.review.total} reviewed`}</button></> : null}</p> : null}
 			</div> : null}
 			<div className="dp-canvas">
 				{view === 'globe' ? <DeployGlobe page={page} selected={selected} onSelect={select} />
 					: graph ? <ReactFlowProvider><Graph page={page} selected={selected} onSelect={select} query={query} filter={filter} onToggleGroup={toggleGroup} fitSignal={fitSignal} /></ReactFlowProvider>
 					: <div className="dp-empty">
 						<div className="dp-empty-orb" aria-hidden="true"><Icon d="M12 3c3.2 2.2 4.8 5.4 4.6 9.6l2.1 2.6-2.9 1.2-1.6-1.9h-4.4l-1.6 1.9-2.9-1.2 2.1-2.6C7.2 8.4 8.8 5.2 12 3Z" /></div>
-						<b>{page.phase === 'planning' ? 'Planning with refresh and state locking…' : 'No plan yet'}</b>
-						<span className="dp-muted">{page.phase === 'planning' ? 'The graph appears when Terraform has finished the plan.' : 'Plan a deployment to see what Terraform would change, where it deploys it, and in what order.'}</span>
+						<b>{page.phase === 'planning' ? 'Planning. Comparing your files with the cloud…' : 'No plan yet'}</b>
+						<span className="dp-muted">{page.phase === 'planning' ? 'The graph appears when the plan is ready.' : 'Plan a deployment to see what would change, where it is deployed, and in what order.'}</span>
 						{page.phase !== 'planning' && !viewingPast ? <button type="button" className="dp-btn dp-primary" onClick={() => act('plan')}>Plan deployment</button> : null}
 					</div>}
 				{graph && view === 'graph' ? <div className="dp-toolbar" role="toolbar" aria-label="Graph tools">
@@ -689,12 +697,14 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 					<label className="dp-switch" title="Show unchanged resources that a change depends on"><input type="checkbox" checked={page.includeContext} onChange={e => host.post({ type: 'context', value: e.target.checked })} /> Dependencies</label>
 					<span className="dp-toolbar-sep" />
 					<button type="button" className="dp-btn" onClick={() => setFitSignal(n => n + 1)} title="Fit the graph to the view">Fit</button>
-					<button type="button" className="dp-btn" onClick={() => { setQuery(''); setFilter('all'); setSelected(''); setFitSignal(n => n + 1); }} title="Clear find, filter and selection">Reset</button>
+					{query || filter !== 'all' || selected ? <button type="button" className="dp-btn" onClick={() => { setQuery(''); setFilter('all'); setSelected(''); setFitSignal(n => n + 1); }} title="Clear find, filter and selection">Reset</button> : null}
 					{drawer === undefined ? <button type="button" className="dp-btn" onClick={() => setDrawer('inspector')}>Details</button> : null}
 				</div> : null}
 				{graph && view === 'graph' ? <div className="dp-legend" aria-label="Legend">
-					<span><i className="tone-create" />Create</span><span><i className="tone-update" />Update</span><span><i className="tone-replace" />Replace</span><span><i className="tone-delete" />Destroy</span>
-					<span className="dp-legend-sep" /><span><i className="tone-running" />Applying</span><span><i className="tone-done" />Done</span><span><i className="tone-error" />Failed</span>
+					{page.phase === 'running' || page.phase === 'finished'
+						? <><span><i className="tone-neutral" />{statusLabel('queued', page.phase)}</span>{page.phase === 'running' ? <span><i className="tone-running" />Applying</span> : null}<span><i className="tone-done" />Done</span><span><i className="tone-error" />Failed</span></>
+						: <><span><i className="tone-create" />Create</span><span><i className="tone-update" />Update</span><span><i className="tone-replace" />Replace</span><span><i className="tone-delete" />Destroy</span></>}
+					{offGraph ? <button type="button" className="dp-linkish dp-legend-note" title="Module and data resources are not drawn. Open the full list of changes." onClick={() => { setConsoleTab('operations'); setConsoleOpen(true); }}>{offGraph} not drawn</button> : null}
 				</div> : null}
 				{drawer === 'history' ? <History items={page.history} viewing={page.viewingHistory} onPick={id => { setSelected(''); host.post({ type: 'history', value: id }); }} onClose={() => setDrawer(undefined)} />
 					: drawer === 'review' ? <Review page={page} onAck={ack} onSelect={id => { select(id); }} onClose={() => setDrawer(undefined)} />

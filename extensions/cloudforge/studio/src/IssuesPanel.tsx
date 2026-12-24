@@ -8,6 +8,8 @@ import type { Architecture } from './model.ts';
 import { isStaleDiagnostic, type Diagnostic, type DiagnosticFix } from './diagnostics.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
+import { Breakable } from './Breakable.tsx';
+import { engineLabel, secondsText } from './deployCopy.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { ID_IN_NAME_FIELD } from './referenceRepairs.ts';
 import type { HostDeployStateSummary, HostDeployTargetSummary, HostDependencyReport, HostEngineInitOfflineReport, HostEnginePlanReport, HostEngineValidateReport, HostExportAuditReport, HostOfflineMirrorReadiness, HostValidationRun } from './webviewBridge.ts';
@@ -65,10 +67,10 @@ export interface IssuesHostContext {
 }
 
 const sourceBadgeLabel: Record<NonNullable<Diagnostic['source']>, string> = {
-	cli: 'CLI validate',
-	validation: 'Rust service',
-	graph: 'Graph',
-	local: 'Local',
+	cli: 'Engine check',
+	validation: 'Project check',
+	graph: 'Files',
+	local: 'Design',
 };
 
 /** The inspector owns the sole vertical scroll area; every issue opens its source field. */
@@ -107,12 +109,20 @@ export function IssuesPanel({ architecture, findings, onReveal, onFix, host, gui
 	const visibleGroups = grouped.groups.filter(group => severityFilter === 'all' || group.severity === severityFilter);
 	const visibleCount = visibleGroups.reduce((sum, group) => sum + group.items.length, 0);
 	const hostBusy = !!(host?.validating || host?.planning || host?.initializingOffline);
+	const engineName = host?.availableEngine ? engineLabel(host.availableEngine) : undefined;
 	const summary = host?.engineReport
-		? (host.engineReport.engine === 'openTofu' ? 'OpenTofu ' : 'Terraform ') + host.engineReport.engineVersion + ' validate -json ' + (host.engineReport.valid ? 'passed' : 'reported findings') + ' (' + host.engineReport.durationMs + ' ms).'
+		? `${engineLabel(host.engineReport.engine)} ${host.engineReport.engineVersion} checked the files and ${host.engineReport.valid ? 'found no errors' : 'found problems'}. It took ${secondsText(host.engineReport.durationMs)}.`
 		: host?.validationRun
-			? 'Rust service validation ' + host.validationRun.outcome.replaceAll('_', ' ') + ' (' + host.validationRun.coverage + ' coverage).'
-			: 'Checks use bundled resource metadata. Terraform and cloud provider validation have not run.';
-	return <section className="issues-panel"><h2>{host?.isHosted ? 'Checks & validation' : 'Local checks'}</h2><p className="field-help">{summary}</p>
+			? `The project check ended: ${host.validationRun.outcome.replaceAll('_', ' ')} (${host.validationRun.coverage.replaceAll('_', ' ')} coverage).`
+			: engineName
+				? `Problems in the design are listed as you work. Run ${engineName} to also check the files with the providers.`
+				: 'Problems in the design are listed as you work. The files are not checked with Terraform or the cloud.';
+	return <section className="issues-panel validation-panel"><h2>Issues</h2><p className="field-help">{summary}</p>
+		{host?.isHosted && <div className="issues-host-actions">
+			{host.availableEngine && host.onRunEngineValidate && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? `${engineName} checks the saved files against the providers. Nothing is deployed` : 'Open this architecture in a CloudForge project to check it'} onClick={host.onRunEngineValidate}><Terminal size={14} aria-hidden="true" /><span>Check with {engineName}</span></button>}
+			{host.onRunValidation && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'CloudForge checks the saved files of this project' : 'Open this architecture in a CloudForge project to check it'} onClick={host.onRunValidation}><ShieldCheck size={14} aria-hidden="true" /><span>{host.validating ? 'Checking…' : 'Check project'}</span></button>}
+			{host.availableEngine && host.onFormatArchitecture && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Tidies the spacing and alignment of the .tf files' : 'Open this architecture in a CloudForge project to format its files'} onClick={host.onFormatArchitecture}><Sparkles size={14} aria-hidden="true" /><span>Format</span></button>}
+		</div>}
 		{guidance && <NextStepGuidanceCard guidance={guidance} onAction={onGuidanceAction} />}
 		{onSeverityFilterChange && (
 			<div className="issues-severity-tabs" role="tablist" aria-label="Filter issues by severity">
@@ -127,13 +137,8 @@ export function IssuesPanel({ architecture, findings, onReveal, onFix, host, gui
 				</button>
 			</div>
 		)}
-		{host?.isHosted && <div className="issues-host-actions">
-			{host.onRunValidation && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Run Rust service validation' : 'Open an architecture in CloudForge Project to validate'} onClick={host.onRunValidation}><ShieldCheck size={14} /><span>{host.validating ? 'Validating…' : 'Validate'}</span></button>}
-			{host.availableEngine && host.onRunEngineValidate && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Run CLI validate -json' : 'Open an architecture in CloudForge Project to validate'} onClick={host.onRunEngineValidate}><Terminal size={14} /><span>{host.availableEngine === 'openTofu' ? 'OpenTofu' : 'Terraform'} validate</span></button>}
-			{host.availableEngine && host.onFormatArchitecture && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Format architecture .tf files with ' + (host.availableEngine === 'openTofu' ? 'OpenTofu' : 'Terraform') + ' fmt' : 'Open an architecture in CloudForge Project to format'} onClick={host.onFormatArchitecture}><Sparkles size={14} /><span>Format</span></button>}
-		</div>}
-		{!visibleCount && <p className="issues-clear"><CircleCheck size={16}/>{severityFilter === 'error' ? 'No errors found by current checks.' : severityFilter === 'warning' ? 'No warnings found by current checks.' : host?.engineReport?.valid ? 'CLI validation and local checks passed.' : 'No issues found by current checks.'}</p>}
-		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{byResource(group.items, resourceNameById).map(bucket=><div key={bucket.resourceId || 'architecture'} className="issues-resource" role="group" aria-label={bucket.name + ': ' + bucket.items.length + ' ' + (group.severity === 'error' ? 'error' : 'warning') + (bucket.items.length === 1 ? '' : 's')}><h4 title={bucket.name}><span>{bucket.name}</span><span className="issues-resource-count">{bucket.items.length}</span></h4>{bucket.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} onFix={onFix} host={host}/>)}</div>)}</div>:null)}
+		{!visibleCount && <p className="issues-clear"><CircleCheck size={16}/>{severityFilter === 'error' ? 'No errors found.' : severityFilter === 'warning' ? 'No warnings found.' : host?.engineReport?.valid ? `No problems in the design, and ${engineLabel(host.engineReport.engine)} accepts the files.` : 'No problems found so far.'}</p>}
+		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{byResource(group.items, resourceNameById).map(bucket=><div key={bucket.resourceId || 'architecture'} className="issues-resource" role="group" aria-label={bucket.name + ': ' + bucket.items.length + ' ' + (group.severity === 'error' ? 'error' : 'warning') + (bucket.items.length === 1 ? '' : 's')}><h4 title={bucket.name}><span><Breakable text={bucket.name}/></span><span className="issues-resource-count">{bucket.items.length}</span></h4>{bucket.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} onFix={onFix} host={host}/>)}</div>)}</div>:null)}
 	</section>;
 }
 
@@ -165,14 +170,14 @@ function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,onFix,
 	const field=item.path?fieldLabel(item.path.split('.').at(-1)??item.path):undefined;
 	const title=targets.length?targets.map(target=>name(target.resourceId)??'Missing resource').join(' and '):field??(item.resourceId?'Resource':'Architecture');
 	const location=item.location?item.location.fileName+(item.location.line?':'+item.location.line:''):undefined;
-	return <div className={'issue-entry'+(stale?' stale':'')}>
-		<button className={'issue-card '+item.severity} onClick={()=>onReveal(item)} aria-describedby={stale?item.id+'-stale':undefined}>{item.severity==='error'?<CircleAlert size={15}/>:<TriangleAlert size={15}/>}<span><strong>{title}{item.source && item.source !== 'local' && <em className={'issue-source-tag source-' + item.source}>{sourceBadgeLabel[item.source]}</em>}{stale&&<em className="issue-source-tag issue-stale-tag" id={item.id+'-stale'}>Stale</em>}</strong><span>{item.message}</span>{item.remediation && <small>{item.remediation}</small>}{item.path&&!targets.length&&<code>{item.path}</code>}</span><ChevronRight size={14}/></button>
+	return <div className={'issue-entry is-'+item.severity+(stale?' stale':'')}>
+		<button className={'issue-card '+item.severity} onClick={()=>onReveal(item)} aria-describedby={stale?item.id+'-stale':undefined}>{item.severity==='error'?<CircleAlert size={15}/>:<TriangleAlert size={15}/>}<span><strong>{title}</strong><span>{item.message.replace(/^Error:\s*(\w)/,(_,first:string)=>first.toUpperCase())}</span>{item.remediation && <small>{item.remediation}</small>}{((item.path&&!targets.length)||(item.source&&item.source!=='local')||stale)&&<span className="issue-meta">{stale&&<em className="issue-source-tag issue-stale-tag" id={item.id+'-stale'}>Out of date</em>}{item.source&&item.source!=='local'&&<em className="issue-source-tag">{item.source==='cli'&&host?.engineReport?engineLabel(host.engineReport.engine)+' check':sourceBadgeLabel[item.source]}</em>}{item.path&&!targets.length&&<code><Breakable text={item.path}/></code>}</span>}</span><ChevronRight size={14}/></button>
 		{(fixable||fixes.length>0||targets.length>0||(location&&host?.onOpenLocation&&!stale)||(stale&&rerun))&&<div className="issue-actions">
 			{fixable&&<button type="button" className="quiet-button" onClick={()=>onFix(item)}><Sparkles size={13}/><span>Use the name</span></button>}
 			{fixes.map(fix=><button type="button" className="quiet-button" key={fix.label} onClick={()=>onFix?.(item,fix)}><Sparkles size={13}/><span>{fix.label}</span></button>)}
 			{targets.map(target=><button type="button" className="quiet-button" key={target.resourceId} disabled={!name(target.resourceId)} onClick={()=>onReveal({...item,resourceId:target.resourceId,path:target.path,targets:undefined})}><Crosshair size={13}/><span>{name(target.resourceId)??'Missing resource'}{target.path?' · '+target.path:''}</span></button>)}
 			{location&&host?.onOpenLocation&&!stale&&<button type="button" className="quiet-button" onClick={()=>host.onOpenLocation?.(item)}><FileCode2 size={13}/><span>Open {location}</span></button>}
-			{stale&&rerun&&<button type="button" className="quiet-button" disabled={hostBusy} onClick={rerun}><RotateCw size={13}/><span>Run checks again</span></button>}
+			{stale&&rerun&&<button type="button" className="quiet-button" disabled={hostBusy} onClick={rerun}><RotateCw size={13}/><span>Check again</span></button>}
 		</div>}
 	</div>;
 }
