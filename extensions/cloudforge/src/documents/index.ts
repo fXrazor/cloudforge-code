@@ -3,13 +3,14 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { commands, env, l10n, TabInputCustom, TabInputText, Uri, window, workspace, type ExtensionContext, type Tab } from 'vscode';
-import { DocumentActions, PAGE_EDITOR } from './documentActions.ts';
+import { commands, env, l10n, Range, TabInputCustom, TabInputText, Uri, window, workspace, type ExtensionContext, type Tab } from 'vscode';
+import { DocumentActions, PAGE_EDITOR, type PagePlace } from './documentActions.ts';
 import { DocumentIndex } from './documentIndex.ts';
 import { DocumentsView, nodeUri, type DocumentNode } from './documentsView.ts';
 import { DocumentTabs, type DocumentsHost } from './documentTabs.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { nameOf, newPageText } from './pageModel.ts';
+import { PagePanes, type LinkNode } from './pagePanes.ts';
 import { libraryViews, type KeptPage, type LibraryViewId } from './pageProtocol.ts';
 
 /** What the rest of CloudForge can do with the project documents. */
@@ -17,7 +18,7 @@ export interface ProjectDocuments { /** Writes a page of the canvas as a file, a
 
 /** Project documents: the list in the side panel, pages as tabs, and the tab with the work of the project. */
 export function activateDocuments(context: ExtensionContext, host: DocumentsHost): ProjectDocuments {
-	const index = new DocumentIndex(); const actions = new DocumentActions(index); const view = new DocumentsView(index, context.workspaceState); const tabs = new DocumentTabs(context, actions, host);
+	const index = new DocumentIndex(); const actions = new DocumentActions(index); const view = new DocumentsView(index, context.workspaceState); const tabs = new DocumentTabs(context, actions, host); const panes = new PagePanes(context, actions, tabs);
 	const tree = window.createTreeView('cloudforge.documents', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true, canSelectMany: false });
 	const pageOf = (target: unknown): PageSummary | undefined => { const node = target as DocumentNode | undefined; if (node?.kind === 'page') { return index.page(node.page.path) ?? node.page; } const uri = target instanceof Uri ? target : tree.selection[0]?.kind === 'page' ? undefined : activePage(); const path = uri && index.pathOf(uri); const [selected] = tree.selection; return path ? index.page(path) : selected?.kind === 'page' ? selected.page : undefined; };
 	const activePage = () => { const input = window.tabGroups.activeTabGroup.activeTab?.input as { uri?: Uri } | undefined; return input?.uri; };
@@ -27,7 +28,15 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	context.subscriptions.push(index, tree, index.onDidChange(count), window.registerCustomEditorProvider(PAGE_EDITOR, tabs, { webviewOptions: { retainContextWhenHidden: true, enableFindWidget: true }, supportsMultipleEditorsPerDocument: true }),
 		command('new', (target?: DocumentNode) => actions.createAndOpen(target?.kind === 'type' ? target.type : undefined)), command('newWork', () => actions.createAndOpen('work')), command('daily', () => actions.daily()), command('search', () => { actions.search(); }),
 		command('board', (target?: DocumentNode) => tabs.showLibrary('board', target?.kind === 'type' ? target.type : 'work')), command('graph', () => tabs.showLibrary('graph')), command('show', (wanted?: unknown) => tabs.showLibrary(isView(wanted) ? wanted : 'table')),
-		command('groupByFolder', () => { view.group(true); }), command('groupByType', () => { view.group(false); }),
+		command('goTo', async (path: unknown, place?: PagePlace) => {
+			const uri = typeof path === 'string' ? index.uriOf(path) : undefined; if (!uri || typeof path !== 'string') { return; } const { input } = window.tabGroups.activeTabGroup.activeTab ?? {};
+			// A page that is open as text goes to the line of the heading there.
+			if (place && 'index' in place && input instanceof TabInputText && input.uri.toString() === uri.toString()) { const line = index.headings(path)[place.index]?.line; if (line !== undefined) { await window.showTextDocument(uri, { selection: new Range(line, 0, line, 0) }); } return; }
+			await actions.open(path, place ? { place } : {});
+		}),
+		command('make', (name: unknown) => typeof name === 'string' ? actions.createAndOpen(undefined, name) : undefined), command('showResource', (address: unknown) => typeof address === 'string' ? tabs.reveal(address) : undefined), command('link', (node?: LinkNode) => panes.link(node)),
+		command('moveLinks', () => panes.move('links')), command('moveOutline', () => panes.move('outline')), command('moveGraph', () => panes.move('graph')), command('resetPanes', () => panes.reset()),
+		command('groupByFolder', () => { view.group('folder'); }), command('groupByType', () => { view.group('type'); }), command('groupByTag', () => { view.group('tag'); }),
 		command('open', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { preview: true }); } else if (target instanceof Uri) { await commands.executeCommand('vscode.openWith', target, PAGE_EDITOR); } }), command('openBeside', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { beside: true }); } }),
 		command('openText', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { asText: true }); } }),
 		command('rename', async (target?: unknown) => { const page = pageOf(target); if (!page) { return; } const title = await window.showInputBox({ title: l10n.t('Rename “{0}”', page.title), value: page.title, prompt: l10n.t('The file gets the same name, and links to the page follow.'), validateInput: value => !value.trim() ? l10n.t('Type a title.') : value.length > 200 ? l10n.t('Keep the title under 200 characters.') : undefined }); if (title) { await actions.rename(page, title); } }),
@@ -40,7 +49,7 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	// The page of the tab in front is shown in the list too.
 	const follow = () => {
 		const uri = activePage(); const path = uri && index.pathOf(uri); const page = path === undefined ? undefined : index.page(path); const [selected] = tree.selection;
-		if (page && tree.visible && !(selected?.kind === 'page' && selected.page.path === page.path)) { void Promise.resolve(tree.reveal({ kind: 'page', page }, { select: true, focus: false })).catch(() => undefined); }
+		if (page && tree.visible && !(selected?.kind === 'page' && selected.page.path === page.path)) { void Promise.resolve(tree.reveal(view.nodeOf(page), { select: true, focus: false })).catch(() => undefined); }
 	};
 	// A page that was only just made is in the list after the next scan.
 	context.subscriptions.push(window.tabGroups.onDidChangeTabs(follow), index.onDidChange(follow), tree.onDidChangeVisibility(follow));

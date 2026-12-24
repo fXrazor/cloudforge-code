@@ -8,9 +8,9 @@ import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { listOf, propertyOf, type PropertyValue } from '../../../src/documents/pageModel.ts';
 import type { LibraryViewId } from '../../../src/documents/pageProtocol.ts';
 import { definitionOf, pageTypes, typeOf, workStatus } from '../../../src/documents/pageTypes.ts';
-import { addDays, addMonths, blockersOf, boardColumns, byUrgency, dayOf, daysBetween, isLate, localDay, monthDays, pageGraph, progressOf, searchPages, sortPages, timeline, valueText, workTotals } from '../../../src/documents/pageViews.ts';
+import { addDays, addMonths, blockersOf, boardColumns, byUrgency, dayOf, daysBetween, isLate, localDay, monthDays, progressOf, searchPages, sortPages, timeline, valueText, workTotals } from '../../../src/documents/pageViews.ts';
 import { post, remember, remembered, useShown } from './host.ts';
-import { PageGraph } from './PageGraph.tsx';
+import { ProjectGraph } from './GraphView.tsx';
 import { PropertyField } from './Properties.tsx';
 
 const views: readonly [LibraryViewId, string, typeof Table][] = [['board', 'Board', Columns3], ['table', 'Table', Table], ['timeline', 'Timeline', ChartNoAxesGantt], ['calendar', 'Calendar', Calendar], ['todos', 'To-dos', ListTodo], ['graph', 'Graph', Waypoints]];
@@ -21,7 +21,7 @@ interface Choices { view: LibraryViewId; type: string; group: string; sort: stri
 
 /** All documents of the project in one tab, and the work in it as a board, a table, a timeline or a calendar. */
 export function LibraryView({ dark }: { dark: boolean }) {
-	const { pages: held, find, project, ready, wanted, resources, byPath } = useShown(); const [choices, setChoices] = useState(() => remembered<Choices>({ view: 'board', type: 'work', group: 'status', sort: 'priority', down: false, done: false })); const [query, setQuery] = useState(''); const [ahead, setAhead] = useState<ReadonlyMap<string, Readonly<Record<string, PropertyValue | undefined>>>>(new Map());
+	const { pages: held, find, project, ready, wanted } = useShown(); const [choices, setChoices] = useState(() => remembered<Choices>({ view: 'board', type: 'work', group: 'status', sort: 'priority', down: false, done: false })); const [query, setQuery] = useState(''); const [ahead, setAhead] = useState<ReadonlyMap<string, Readonly<Record<string, PropertyValue | undefined>>>>(new Map());
 	const choose = (next: Partial<Choices>) => setChoices(before => { const after = { ...before, ...next }; remember(after); return after; }); const { view, type } = choices; const today = localDay(new Date());
 	useEffect(() => { if (wanted) { choose({ view: wanted.view, ...(wanted.pageType !== undefined ? { type: wanted.pageType, ...(wanted.pageType !== type ? { group: 'status' } : {}) } : {}) }); } }, [wanted]);
 	// A change shows at once; the file follows a moment later.
@@ -46,7 +46,7 @@ export function LibraryView({ dark }: { dark: boolean }) {
 		{view === 'timeline' && <Timeline pages={listed} today={today} change={change} find={find} all={pages}/>}
 		{view === 'calendar' && <Month pages={listed} today={today} change={change}/>}
 		{view === 'todos' && <Todos pages={listed} done={choices.done}/>}
-		{view === 'graph' && (listed.length ? <PageGraph graph={pageGraph(listed, { resources: resources.length > 0, missing: true })} dark={dark} label="All documents of the project" onOpen={(id, node, title, beside) => { if (node === 'resource') { post({ type: 'resource', address: title }); } else if (node === 'missing') { post({ type: 'open', name: title, beside }); } else if (byPath.has(id)) { post({ type: 'open', path: id, beside }); } }}/> : <Empty query={query}/>)}
+		{view === 'graph' && (listed.length ? <ProjectGraph pages={listed} dark={dark}/> : <Empty query={query}/>)}
 	</main>;
 }
 const Empty = ({ query, children }: { query: string; children?: ReactNode }) => <div className="library-empty"><p>{query ? 'Nothing matches this search.' : children ?? 'There are no documents in this project yet. They are Markdown files in the project folder, so they go wherever the project goes.'}</p></div>;

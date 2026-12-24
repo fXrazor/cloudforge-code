@@ -4,7 +4,7 @@ Every project can hold its own documentation and track its own work. Each page i
 
 ## Where to find it
 
-- **Documents** in the CloudForge side panel lists every Markdown file of the project, by type or by folder.
+- **Documents** in the CloudForge side panel lists every Markdown file of the project. The `…` menu of the list groups them by type, by folder or by tag.
 - Click a page to open it as a tab. **Open as text** shows the Markdown.
 - **Open Work Board** opens the tab with all pages: Board, Table, Timeline, Calendar, To-dos and Graph.
 
@@ -29,10 +29,40 @@ Each type starts with its own headings and properties. **Change Page Templates**
 - Type `/` for blocks such as tables, to-dos, code and callouts.
 - Type `[[` to link to another page, or to make a new one. Type `@` to link to a page or a resource of the open architecture.
 - Paste or drop a picture. It is kept in `docs/assets`.
-- The panel on the right shows which pages link here, where this page links to, the outline, and a graph.
+- Link to one part of a page with its heading: `[[Restore the database#Roll back]]`.
+- Point at a link for a moment to read the page behind it without leaving yours.
 - Renaming a page renames the file, and links to it follow.
 
 Pages save shortly after you stop typing. Turn that off with `cloudforge.documents.autoSave`. If a file changes outside CloudForge, the open page shows the new text.
+
+## The panes beside a page
+
+Three panes follow the page in front:
+
+- **Links**: the pages that link here, each with the sentence around the link, and the pages, resources and unwritten pages this one links to. **Named without a link** lists pages that mention this page by name. Press the link button on a sentence to turn the name into a link.
+- **Outline**: the headings of the page. Click one to go there. The heading you are reading is marked.
+- **Graph**: the pages around this one.
+
+They open on the right with the first page of a project. The three buttons at the top right of a page show and hide them.
+
+Arrange them as you like:
+
+- Drag the border between two panes, or the edge of the side, to resize them.
+- Drag a pane by its title to another place, to the left side or to the bottom. **Move This Pane…** in its `…` menu does the same without dragging.
+- Click a title to fold a pane.
+- **CloudForge: Put the Page Panes Back** in the Command Palette puts all three back on the right.
+
+The arrangement is still there when you open CloudForge again. To keep several arrangements, for example one for writing and one for diagrams, first turn on the setting `workbench.namedLayouts.enabled`, which is still experimental. **New Layout...** and **Switch Layout...** in the Command Palette then save an arrangement and switch between them.
+
+### Graph settings
+
+The first button on the graph opens its settings:
+
+- **Show**: how many steps from the open page, links to it and from it, a search, tags, resources, unwritten pages and pages without links. The pane can also show the whole project.
+- **Look**: colours by type, folder, tag or status, arrows, and the size of names, dots and lines.
+- **Spacing**: how far apart the dots sit.
+
+Click a dot to open its page. **Open Page Graph** shows the whole project in a tab, with its own settings.
 
 ## From the canvas
 

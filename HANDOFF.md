@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Panes beside a page, as in Obsidian, 24 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, code only. Not merged, not installed. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- Links, Outline and Graph are real views of the workbench now (container `cloudforge-page` in the secondary side bar), not a panel inside the page. VS Code moves, resizes, hides and remembers them. Do not build a second layout system inside the page.
+- extensions/cloudforge/src/documents/pagePanes.ts follows the page in front. pageAround.ts (no `vscode` import) finds links and mentions with the sentence around them, turns a name into a link and reads the outline. graphSettings.ts checks the graph settings; they are kept in the workspace, one set for the pane and one for the project graph.
+- The views have no `when`: with one, the side came back empty after a reload. The secondary side bar is `hidden` by default for that reason too (`workbench.secondarySideBar.defaultVisibility` in workbench.contribution.ts and themeMainServiceImpl.ts). The first page of a project opens the panes once.
+- VS Code's own named layouts (`workbench.namedLayouts.enabled`, experimental, off) also keep where views are. Left off; the user guide says how to turn it on.
+- New: links to a heading (`[[Page#Heading]]`), a preview when the pointer rests on a link (LinkPreview.tsx, message `peek`), the list of documents by tag.
+- Fixed on the way: links on a page that is read-only did nothing.
+- `studio/documents.html` has stand-in docks (preview/PreviewPanes.tsx), only for the browser preview.
+- Checked in VS Code 1.151 on Linux with a small extension around this code, and in the browser preview. Not tested: the CloudForge app itself, Windows, the core tests under src/vs.
+
 ## Project file (.cfproject), 24 December 2026
 
 Claude, branch `claude/project-thread-19nwwk`. Desktop only, the service is unchanged. Not merged, not in an installer. User guide: docs/cloudforge/user-guide/project-file.md.

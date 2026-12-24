@@ -8,7 +8,8 @@
 
 import { commands, env, l10n, Range, ThemeIcon, Uri, ViewColumn, window, workspace, WorkspaceEdit, type TextDocument } from 'vscode';
 import type { DocumentIndex } from './documentIndex.ts';
-import { folderOf, joinPath, nameOf, newPageText, pageBody, pageFileName, propertyOf, readProperties, relinkPage, smallestChange, withBody, withHeading, withProperty, withStatus, withTask, type PropertyValue } from './pageModel.ts';
+import { withMention, type PageLine } from './pageAround.ts';
+import { folderOf, joinPath, nameOf, newPageText, pageBody, pageFileName, plainLine, propertyOf, readProperties, relinkPage, smallestChange, withBody, withHeading, withProperty, withStatus, withTask, type PropertyValue } from './pageModel.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import type { KeptPage } from './pageProtocol.ts';
 import { firstProperties, pageTypes, typeOf, type PageType } from './pageTypes.ts';
@@ -18,6 +19,9 @@ export const PAGE_EDITOR = 'cloudforge.page';
 export const autoSave = () => workspace.getConfiguration('cloudforge').get<boolean>('documents.autoSave', true);
 export const today = () => localDay(new Date());
 
+/** Where to go in a page: a heading by its place or as a link writes it, or a line by what it says. */
+export type PagePlace = { readonly index: number } | { readonly heading: string } | { readonly text: string; readonly words: string };
+
 /** Changes only the part of a file that differs. Resolves to whether the file now holds `next`. */
 export async function writeText(document: TextDocument, next: string): Promise<boolean> {
 	const change = smallestChange(document.getText(), next); if (!change) { return true; }
@@ -25,11 +29,12 @@ export async function writeText(document: TextDocument, next: string): Promise<b
 }
 
 export class DocumentActions {
+	/** Scrolls an open page to a place. The tabs take care of it. */ goTo: (uri: Uri, place: PagePlace) => void = () => undefined;
 	constructor(readonly index: DocumentIndex) { }
 
-	async open(path: string, options: { beside?: boolean; preview?: boolean; asText?: boolean } = {}): Promise<void> {
+	async open(path: string, options: { beside?: boolean; preview?: boolean; asText?: boolean; place?: PagePlace } = {}): Promise<void> {
 		const uri = this.index.uriOf(path); if (!uri) { return; } const place = { viewColumn: options.beside ? ViewColumn.Beside : ViewColumn.Active, preview: options.preview ?? false };
-		if (options.asText) { await window.showTextDocument(uri, place); } else { await commands.executeCommand('vscode.openWith', uri, PAGE_EDITOR, place); }
+		if (options.asText) { await window.showTextDocument(uri, place); } else { await commands.executeCommand('vscode.openWith', uri, PAGE_EDITOR, place); if (options.place) { this.goTo(uri, options.place); } }
 	}
 
 	/** Changes the text of a page wherever it is open. A page that had no unsaved changes is saved again. */
@@ -41,6 +46,11 @@ export class DocumentActions {
 	property(path: string, key: string, value: PropertyValue | undefined): Promise<boolean> { return this.change(path, text => key.toLowerCase() === 'status' ? withStatus(text, valueText(value), today()) : withProperty(text, key, value === '' ? undefined : value)); }
 	async tick(path: string, line: number, words: string, done: boolean): Promise<void> {
 		let found = true; await this.change(path, text => { const next = withTask(text, { line, text: words, done: !done }, done); found = next !== text; return next; }); if (!found) { void window.showInformationMessage(l10n.t('This to-do changed in the meantime. The list now shows the page as it is.')); }
+	}
+
+	/** Turns a name in a page into a link to the page it names. */
+	async link(path: string, line: PageLine, to: string): Promise<void> {
+		let done = false; const changed = await this.change(path, text => { const next = withMention(text, path, line, to, this.index.names); done = next !== text; return next; }); if (changed && !done) { void window.showInformationMessage(l10n.t('This page changed in the meantime. The list now shows it as it is.')); }
 	}
 
 	/** Makes a page and gives its path back. */
@@ -78,13 +88,13 @@ export class DocumentActions {
 	}
 	async daily(): Promise<void> { const day = today(); const known = this.index.pages.find(page => page.type === 'daily' && nameOf(page.path) === day)?.path; const path = known ?? await this.create(typeOf('daily'), day); if (path) { await this.open(path); } }
 	/** Follows a link to a page by name. A page that is not there yet can be made on the spot. */
-	async openName(name: string, from: string, beside = false): Promise<void> { const page = this.index.find(name, from); if (page) { await this.open(page.path, { beside }); } else { await this.createAndOpen(undefined, nameOf(name.replace(/#.*$/, '')), undefined, beside); } }
+	async openName(name: string, from: string, beside = false, heading?: string): Promise<void> { const page = this.index.find(name, from); if (page) { await this.open(page.path, { beside, ...(heading ? { place: { heading } } : {}) }); } else { await this.createAndOpen(undefined, nameOf(name.replace(/#.*$/, '')), undefined, beside); } }
 
 	/** A file a page links to. Nothing outside the project is opened, and web pages open in the browser. */
 	async openFile(link: string, from: string): Promise<void> {
 		if (/^https?:\/\//i.test(link)) { await env.openExternal(Uri.parse(link, true)); return; } if (/^[a-z][a-z0-9+.-]*:/i.test(link)) { return; }
-		const [path] = link.split('#'); const full = joinPath(folderOf(from), decode(path)); const uri = full && this.index.uriOf(full); if (!uri) { void window.showInformationMessage(l10n.t('This link points outside the project.')); return; }
-		if (this.index.page(full)) { await this.open(full); return; } if (!await workspace.fs.stat(uri).then(() => true, () => false)) { void window.showInformationMessage(l10n.t('{0} is not in the project.', full)); return; }
+		const [path, heading] = link.split('#'); const full = joinPath(folderOf(from), decode(path)); const uri = full && this.index.uriOf(full); if (!uri) { void window.showInformationMessage(l10n.t('This link points outside the project.')); return; }
+		if (this.index.page(full)) { await this.open(full, heading ? { place: { heading: decode(heading) } } : {}); return; } if (!await workspace.fs.stat(uri).then(() => true, () => false)) { void window.showInformationMessage(l10n.t('{0} is not in the project.', full)); return; }
 		await commands.executeCommand(/\/$/.test(path) ? 'revealInExplorer' : 'vscode.open', uri);
 	}
 
@@ -113,14 +123,14 @@ export class DocumentActions {
 
 	/** Search by words and by property, with the text of every page. */
 	search(from?: string): void {
-		const pick = window.createQuickPick<{ label: string; description?: string; detail?: string; path?: string; iconPath?: ThemeIcon; alwaysShow?: boolean }>(); pick.title = l10n.t('Search documents'); pick.placeholder = l10n.t('Words, or type:runbook, tag:network, status:done, owner:sam'); pick.matchOnDescription = true; pick.matchOnDetail = true; if (from) { pick.value = from; }
+		const pick = window.createQuickPick<{ label: string; description?: string; detail?: string; path?: string; line?: string; iconPath?: ThemeIcon; alwaysShow?: boolean }>(); pick.title = l10n.t('Search documents'); pick.placeholder = l10n.t('Words, or type:runbook, tag:network, status:done, owner:sam'); pick.matchOnDescription = true; pick.matchOnDetail = true; if (from) { pick.value = from; }
 		const show = () => {
 			const query = pick.value.trim(); const words = query.toLowerCase().split(/\s+/).filter(word => word && !word.includes(':')); const found = new Set(searchPages(this.index.pages, query).map(page => page.path));
 			if (words.length && !query.includes(':')) { for (const page of this.index.pages) { const text = this.index.text(page.path)?.toLowerCase() ?? ''; if (words.every(word => text.includes(word))) { found.add(page.path); } } }
-			const items = sortPages(this.index.pages.filter(page => found.has(page.path)), 'updated', true).slice(0, 200).map(page => { const line = words.length ? this.index.text(page.path)?.split('\n').find(item => words.some(word => item.toLowerCase().includes(word)))?.trim().slice(0, 140) : ''; const status = valueText(propertyOf(page, 'status')); return { label: page.title, description: [typeOf(page.type || 'Markdown file').label, status].filter(Boolean).join(' · '), detail: line || page.path, path: page.path, iconPath: new ThemeIcon(page.type ? typeOf(page.type).icon : 'markdown'), alwaysShow: true }; });
+			const items = sortPages(this.index.pages.filter(page => found.has(page.path)), 'updated', true).slice(0, 200).map(page => { const line = words.length ? this.index.text(page.path)?.split('\n').find(item => words.some(word => item.toLowerCase().includes(word)))?.trim().slice(0, 140) : ''; const status = valueText(propertyOf(page, 'status')); return { label: page.title, description: [typeOf(page.type || 'Markdown file').label, status].filter(Boolean).join(' · '), detail: line || page.path, path: page.path, line, iconPath: new ThemeIcon(page.type ? typeOf(page.type).icon : 'markdown'), alwaysShow: true }; });
 			pick.items = items.length ? items : [{ label: l10n.t('Make a page named “{0}”', query), iconPath: new ThemeIcon('add'), alwaysShow: true }];
 		};
-		pick.onDidChangeValue(show); pick.onDidHide(() => pick.dispose()); pick.onDidAccept(() => { const [item] = pick.selectedItems; const { value } = pick; pick.hide(); if (item?.path) { void this.open(item.path); } else if (item && value.trim()) { void this.createAndOpen(undefined, value.trim()); } }); show(); pick.show();
+		pick.onDidChangeValue(show); pick.onDidHide(() => pick.dispose()); pick.onDidAccept(() => { const [item] = pick.selectedItems; const { value } = pick; pick.hide(); if (item?.path) { void this.open(item.path, item.line ? { place: { text: plainLine(item.line.replace(/^(?:[-*+>]|\d+[.)]|#{1,6})\s+(?:\[[ xX]\]\s+)?/, '')), words: value.trim().split(/\s+/)[0] } } : {}); } else if (item && value.trim()) { void this.createAndOpen(undefined, value.trim()); } }); show(); pick.show();
 	}
 }
 const decode = (link: string) => { try { return decodeURIComponent(link); } catch { return link; } };
