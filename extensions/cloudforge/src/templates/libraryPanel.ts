@@ -42,11 +42,10 @@ export type ArchitectureApplyResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly message: string };
 
-/** The template an architecture's resources came from, so AI Studio can offer its quiz. */
+/** The template an architecture's resources came from, so AI Studio can offer questions about it. */
 export interface LabTemplate {
 	readonly id: string;
 	readonly name: string;
-	readonly questions: number;
 }
 
 /** A template's layout.json, to lay over the canvas once the template's resources are on it. */
@@ -653,7 +652,7 @@ export class TemplateLibraryPanel implements Disposable {
 	}
 }
 
-const labTemplate = (details: TemplateDetails): LabTemplate => ({ id: details.summary.id, name: details.summary.name, questions: details.learning?.quiz.length ?? 0 });
+const labTemplate = (details: TemplateDetails): LabTemplate => ({ id: details.summary.id, name: details.summary.name });
 
 /** The layout with the template's notes. The guide card comes with a new architecture, and with a lab wherever it goes. */
 function taughtLayout(details: TemplateDetails, placement: TemplateLayoutSeed['placement']): unknown {

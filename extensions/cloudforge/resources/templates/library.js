@@ -492,14 +492,13 @@
 			'<div class="facts2"><span class="foot-l"><span class="count">' + plural(t.resourceCount, 'resource', 'resources') + '</span>' + levelHtml(t.difficulty) + '</span><span data-cs="' + esc(key) + '" title="' + esc(constraintText(t)) + '">' + compatHtml(t) + '</span></div>' +
 			'</div></article>';
 	}
-	/** Readiness, time and questions of a template, for cards and the details header. */
+	/** Readiness and time of a template, for cards and the details header. */
 	function learnLine(t) {
 		const l = t.learning;
 		if (!l) { return ''; }
 		const [label, meaning] = READINESS[l.readiness];
 		return '<p class="learn-line"><span title="' + esc(meaning) + '">' + esc(label) + '</span>' +
-			(l.deployMinutes !== undefined ? '<span title="Estimated time to deploy">about ' + l.deployMinutes + ' min</span>' : '') +
-			(l.questionCount ? '<span>' + plural(l.questionCount, 'question', 'questions') + '</span>' : '') + '</p>';
+			(l.deployMinutes !== undefined ? '<span title="Estimated time to deploy">about ' + l.deployMinutes + ' min</span>' : '') + '</p>';
 	}
 	function learnPanel(t, det) {
 		const l = det.learning;
@@ -511,7 +510,7 @@
 			return '<li>' + (exam ? extLink(exam.name, exam.url) : esc(EXAMS[c.exam] || c.exam)) + '<br><span class="note">' + esc(c.skills.join('; ')) + (exam && exam.skillsAsOf ? ' (skills as of ' + esc(exam.skillsAsOf) + ')' : '') + '</span></li>';
 		}).join('');
 		return '<div class="learn"><div class="panel"><h2>What you will learn</h2>' + (l.scenario ? '<p>' + esc(l.scenario) + '</p>' : '') + list('Objectives', l.objectives) +
-			(l.quiz.length ? '<p><button type="button" class="btn primary" data-quiz="' + esc(keyOf(t)) + '">Take the quiz (' + plural(l.quiz.length, 'question', 'questions') + ')</button> <span class="note">Opens in AI Studio. No AI model is needed.</span></p>' : '') + '</div>' +
+			'<p><button type="button" class="btn" data-quiz="' + esc(keyOf(t)) + '">Quiz me on this</button> <span class="note">Opens AI Studio, where your model writes new questions about it each time.</span></p></div>' +
 			(l.exercises.length ? '<div class="panel"><h2>Exercises</h2><ol class="exercises">' + l.exercises.map(x => '<li><strong>' + esc(x.title) + '</strong>' + (x.detail ? '<p>' + esc(x.detail) + '</p>' : '') + (x.expected ? '<details><summary>Show the expected result</summary><p>' + esc(x.expected) + '</p></details>' : '') + '</li>').join('') + '</ol></div>' : '') +
 			'<div class="two"><div class="panel"><h2>Before you deploy</h2><p><strong>' + esc(label) + '.</strong> ' + esc(meaning) + '</p>' +
 			(l.estimate ? '<dl class="kv"><dt>Time to deploy</dt><dd>About ' + l.estimate.deployMinutes + ' minutes</dd><dt>Cost exposure</dt><dd>' + esc(EXPOSURE[l.estimate.costExposure]) + '</dd></dl><p class="note">Estimates by CloudForge, ' + esc(shortDate(l.estimate.estimatedAt)) + '.</p>' : '') +

@@ -9,6 +9,7 @@ import { StudyFlow, type StudyHost } from '../src/aiStudio/studyFlow.ts';
 import { renderStudy } from '../src/aiStudio/studyView.ts';
 import { studyLab } from '../src/learning/studyLab.ts';
 import { fakeStudy } from './fixtures/fakeStudy.ts';
+import { fakeWriter, PAGE, QUOTE } from './fixtures/fakeWriter.ts';
 
 const NSG = {
 	question: 'Which subnet or subnets can you associate `TDNSG1` with?', scenario: 'Your company has an Azure subscription named `TDSubcription1`. It contains the following resources:\n\n[[table 1]]',
@@ -26,7 +27,7 @@ function setup(over: Partial<StudyHost> = {}) {
 		pages: async () => [{ title: 'Tags', url: 'https://learn.microsoft.com/tags', text: 'A tag is a name and a value that you add to a resource.' }],
 		confirm: async message => { log.confirmed.push(message); return true; }, model: () => 'Model',
 		ask: async prompt => { log.asked.push(prompt); return JSON.stringify({ answer: { type: 'options', ids: ['B'] }, why: 'It is a tag.', quote: 'A tag is a name and a value that you add to a resource.', url: 'https://learn.microsoft.com/tags' }); },
-		labs: () => [], architecture: () => undefined, templateQuestions: async () => ({ name: 'Lab', questions: [] }), tutor: async message => { log.tutor.push(message); },
+		labs: () => [], architecture: () => undefined, lab: async () => ({ name: 'Lab: Vault', about: 'azurerm_key_vault.lab: Holds secrets.', exam: 'az-104' }), tutor: async message => { log.tutor.push(message); },
 		profile: () => log.profile, saveProfile: profile => { log.profile = profile; }, open: () => log.open, keepOpen: value => { log.open = value; }, changed: () => undefined, ...over
 	};
 	const flow = new StudyFlow(host, () => 0.4);
@@ -161,10 +162,111 @@ test('what goes wrong is said on the page', async () => {
 	assert.match(gone.html(), /The CloudForge service did not answer\./);
 	const none = setup({ model: () => undefined, architecture: () => ({ name: 'Shop', addresses: ['azurerm_subnet.app'], relations: [] }) });
 	await none.flow.open();
-	await none.flow.action('studyQuick', undefined, { source: 'architecture' });
+	assert.match(none.html(), /data-action="configureModels"/);
+	await none.flow.action('studyWrite', undefined, { source: 'architecture' });
 	assert.match(none.html(), /Connect a model first/);
 	const cancelled = setup({ importFile: async () => undefined });
 	await cancelled.flow.open();
 	await cancelled.flow.action('studyImport', undefined);
 	assert.doesNotMatch(cancelled.html(), /notice warning/);
+});
+
+const writing = (over: Partial<StudyHost> = {}, answer = fakeWriter()) => {
+	const asked: string[] = [];
+	return { ...setup({ pages: async () => [PAGE], ask: async prompt => { asked.push(prompt); return answer(prompt); }, ...over }), asked };
+};
+
+test('new questions are written, checked, saved with their proof and opened', async () => {
+	const s = writing();
+	await s.flow.open();
+	assert.match(s.html(), /New questions, written by AI/);
+	assert.doesNotMatch(s.html(), /CloudForge's own|written by CloudForge/i);
+	await s.flow.action('studyWrite', undefined, { source: 'exam:az-104', topic: '', count: '10', level: 'exam' });
+	assert.equal(s.asked.length, 4, 'two times five, each looked at again');
+	assert.match(s.asked[0], /AZ-104[^]*Subjects: (subnet; nat gateway|nat gateway; subnet)/);
+	assert.match(s.asked[2], /exist already[^]*Situation/);
+	assert.equal(s.log.calls.filter(op => op === 'check').length, 10);
+	const { screen, banks } = s.flow.state;
+	assert.ok(screen.at === 'session' && screen.session.items.length === 10);
+	assert.deepEqual(banks.map(bank => [bank.name, bank.certification]), [['AZ-104: written by AI', 'az-104']]);
+	assert.equal(s.log.confirmed.length, 0, 'nothing of the person was sent');
+	await s.flow.action('studyHome', undefined);
+	await s.flow.action('studyWrite', undefined, { source: 'exam:az-104', topic: 'NAT', count: '5' });
+	assert.equal(s.flow.state.banks.length, 1, 'the next ones join the same bank');
+	assert.match(s.asked[4], /exist already[^]*Subjects|Subjects: NAT/);
+});
+
+test('questions the second look disagrees with are dropped, and a model that cannot do it is not asked for ever', async () => {
+	const half = writing({}, fakeWriter(undefined, (letter, n) => n <= 2 ? letter : null));
+	await half.flow.open();
+	await half.flow.action('studyWrite', undefined, { source: 'topic', topic: 'NAT gateways', count: '5' });
+	assert.equal(half.flow.state.banks[0].questions, 5);
+	const none = writing({}, () => 'Sorry.');
+	await none.flow.open();
+	await none.flow.action('studyWrite', undefined, { source: 'topic', topic: 'NAT gateways', count: '5' });
+	assert.match(none.html(), /wrote no question that held up/);
+	assert.equal(none.asked.length, 3);
+	let calls = 0;
+	const broken = writing({ ask: async () => { calls++; throw new Error('The model did not respond.'); } });
+	await broken.flow.open();
+	await broken.flow.action('studyWrite', undefined, { source: 'topic', topic: 'x', count: '40' });
+	assert.match(broken.html(), /The model did not respond\./);
+	assert.equal(calls, 2);
+});
+
+test('Stop keeps what is written', async () => {
+	const answer = fakeWriter();
+	const s = writing({ ask: async prompt => { if (/exist already/.test(prompt)) { void s.flow.action('studyStop', undefined); } return answer(prompt); } });
+	await s.flow.open();
+	await s.flow.action('studyWrite', undefined, { source: 'topic', topic: 'NAT', count: '20' });
+	assert.equal(s.flow.state.banks[0].questions, 5);
+});
+
+test('an architecture is asked about with its addresses only, after asking', async () => {
+	const s = writing({ architecture: () => ({ name: 'Shop', addresses: ['azurerm_subnet.app'], relations: [] }) }, fakeWriter(n => n ? { scenario: `azurerm_subnet.app is full, ${n}.` } : { scenario: 'aws_vpc.main is full.' }));
+	await s.flow.open();
+	await s.flow.action('studyWrite', undefined, { source: 'architecture', count: '5' });
+	assert.match(s.log.confirmed[0], /names and connections of Shop to Model/);
+	assert.ok(s.flow.state.screen.at === 'session' && s.flow.state.screen.session.items.every(item => !item.question!.scenario.includes('aws_vpc')));
+});
+
+test('a document without questions becomes a bank, after asking, with the page in the explanation', async () => {
+	const notes = [`Intro. ${QUOTE}`, `Second part. ${QUOTE}`].join('\n\n');
+	const service = fakeStudy();
+	const s = writing({ call: async (op, params) => service({ op, ...params }) as never, importFile: async () => service({ op: 'importText', name: 'notes.pdf', text: notes }) as never }, fakeWriter(() => ({ url: undefined })));
+	await s.flow.open();
+	await s.flow.action('studyImport', undefined);
+	assert.match(s.html(), /no questions in this document, but there is text/);
+	await s.flow.action('studyWriteFrom', undefined, { name: 'My notes', certification: '', count: '5', level: 'harder' });
+	assert.match(s.log.confirmed[0], /Send parts of notes\.pdf to Model/);
+	assert.match(s.asked[0], /the hardest questions[^]*Second part/);
+	const { screen, banks } = s.flow.state;
+	assert.deepEqual([banks[0].name, banks[0].questions, screen.at], ['My notes', 5, 'session']);
+	await s.flow.action('studyReveal', undefined);
+	assert.match(s.html(), /Page [12] of notes\.pdf: /);
+});
+
+test('questions found in a document stay for saving when new ones are written from it', async () => {
+	const s = writing();
+	const found = s.flow;
+	await found.open();
+	await found.action('studyImport', undefined);
+	const { screen } = found.state;
+	assert.ok(screen.at === 'review' && screen.draft.passages === 0);
+	assert.doesNotMatch(s.html(), /studyWriteFrom/);
+	await found.action('studyHome', undefined);
+	assert.equal(found.state.screen.at, 'home');
+});
+
+test('the old built-in questions are not shown, and go only when asked', async () => {
+	const service = fakeStudy();
+	const { importId } = service({ op: 'importText', name: 'Written by CloudForge', text: JSON.stringify({ questions: [OTHER] }) }) as { importId: string };
+	service({ op: 'saveImport', importId, name: 'CloudForge questions: AZ-104' });
+	const s = setup({ call: async (op, params) => service({ op, ...params }) as never });
+	await s.flow.open();
+	assert.doesNotMatch(s.html(), /CloudForge questions: AZ-104/);
+	assert.match(s.html(), /Remove them/);
+	await s.flow.action('studyRemoveOld', undefined);
+	assert.equal(s.log.confirmed.length, 1);
+	assert.doesNotMatch(s.html(), /Remove them/);
 });
