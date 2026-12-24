@@ -2,7 +2,7 @@
 
 ## Agents' changes stay visible, and a chat that is ready, 24 December 2026, evening
 
-Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code only. Not in an installer.
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code only. Merged 24 December in the evening (code 127), not in an installer.
 
 - What an agent changed stays on the line at the top of the canvas until the person closes it. Before, it went after 15 seconds with the marks on the blocks. `followEdits` in `studio/src/liveChanges.ts` keeps the design before and after the change, from the file baseline and not from unsaved work.
 - The code view of a changed block marks the changed lines and can show the old code (`CodePanel.tsx`, `marked` in `CodeEditor.tsx`). The marks go as soon as the text differs from what the agent left.
