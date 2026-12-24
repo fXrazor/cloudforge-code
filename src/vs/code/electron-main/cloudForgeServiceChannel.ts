@@ -91,7 +91,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 
 /** What Quiz Studio can ask for in one `study` request. */
 const studyOperations: ReadonlySet<string> = new Set([
-	'certifications', 'importText', 'readImport', 'importKeys', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
+	'certifications', 'importText', 'readImport', 'importKeys', 'importPassages', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
 	'startSession', 'sessions', 'session', 'answer', 'flag', 'hint', 'reveal', 'finish', 'progress', 'remember'
 ]);
 /** Below the service's own limit of 2 MiB for a request. */

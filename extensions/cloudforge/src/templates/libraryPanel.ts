@@ -18,6 +18,7 @@ import { EXAM_NAMES, withLearningNotes } from '../learning/templateLearning.ts';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
 import { scanWithTrivy } from './trivyRunner.ts';
+import { templateGuide, type TemplateGuide } from './templateGuide.ts';
 import type { TemplateStore, TemplateView } from './store';
 
 export interface LibraryProjectInfo {
@@ -42,11 +43,10 @@ export type ArchitectureApplyResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly message: string };
 
-/** The template an architecture's resources came from, so AI Studio can offer its quiz. */
+/** The template an architecture's resources came from, so AI Studio can offer questions about it. */
 export interface LabTemplate {
 	readonly id: string;
 	readonly name: string;
-	readonly questions: number;
 }
 
 /** A template's layout.json, to lay over the canvas once the template's resources are on it. */
@@ -77,6 +77,8 @@ export interface TemplateLibraryHost {
 	organiseImportedFile?(architectureId: string, fileName: string): void;
 	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
 	activeArchitectureFolder?(): string | undefined;
+	/** Keeps the deployment guide with the project documents, and offers to open it. */
+	keepGuide?(guide: TemplateGuide): Promise<void>;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
 	readonly assetsRoot: Uri | undefined;
 }
@@ -486,6 +488,7 @@ export class TemplateLibraryPanel implements Disposable {
 			this.panel?.dispose();
 			// The blocks already sit in main.tf, variables.tf and outputs.tf, so there is nothing to organise.
 			void window.showInformationMessage(l10n.t('{0} Nothing was run.', built.plan.summary));
+			void this.keepGuide(built.guide);
 			// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
 			const folder = this.host.activeArchitectureFolder?.();
 			if (folder) {
@@ -541,7 +544,7 @@ export class TemplateLibraryPanel implements Disposable {
 	}
 
 	/** Plans against the architecture as it is now. The page's earlier review is not trusted. */
-	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string; architectureId?: string; template: LabTemplate; layout?: unknown } | { ok: false; message: string; errors?: Record<string, string> }> {
+	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string; architectureId?: string; template: LabTemplate; layout?: unknown; guide?: TemplateGuide } | { ok: false; message: string; errors?: Record<string, string> }> {
 		const view = await this.host.store.view(templateId, version);
 		if (!view.ok) {
 			return { ok: false, message: view.message };
@@ -566,8 +569,10 @@ export class TemplateLibraryPanel implements Disposable {
 			template: view.value.details.terraformFiles.map(file => ({ fileName: file.fileName, contents: file.contents })),
 			defaults: parameterDefaults(view.value.fields, values),
 		});
+		const guide = templateGuide(view.value.details, view.value.fields, { architecture: architecture.architectureName, filled: filledIn(values), renamed: new Map(plan.addressRemaps.map(remap => [remap.from, remap.to])) });
 		return {
 			ok: true, plan, sourceRevision: architecture.sourceRevision, template: labTemplate(view.value.details),
+			...(guide ? { guide } : {}),
 			...(architecture.architectureId ? { architectureId: architecture.architectureId } : {}),
 			...(view.value.details.layout !== undefined ? { layout: taughtLayout(view.value.details, 'beside') } : {}),
 		};
@@ -645,6 +650,14 @@ export class TemplateLibraryPanel implements Disposable {
 		}
 		// Creating already opened the canvas and told the user. Close this page so the canvas is in front.
 		this.panel?.dispose();
+		void this.keepGuide(templateGuide(details, fields, { architecture: name, filled: filledIn(values) }));
+	}
+
+	/** The Terraform is already there, so a guide that cannot be written never fails the template. */
+	private async keepGuide(guide: TemplateGuide | undefined): Promise<void> {
+		if (guide) {
+			try { await this.host.keepGuide?.(guide); } catch { /* the guide is also in the library */ }
+		}
 	}
 
 	dispose(): void {
@@ -653,7 +666,9 @@ export class TemplateLibraryPanel implements Disposable {
 	}
 }
 
-const labTemplate = (details: TemplateDetails): LabTemplate => ({ id: details.summary.id, name: details.summary.name, questions: details.learning?.quiz.length ?? 0 });
+const filledIn = (values: Readonly<Record<string, string>>): ReadonlySet<string> => new Set(Object.keys(values).filter(name => values[name].trim()));
+
+const labTemplate = (details: TemplateDetails): LabTemplate => ({ id: details.summary.id, name: details.summary.name });
 
 /** The layout with the template's notes. The guide card comes with a new architecture, and with a lab wherever it goes. */
 function taughtLayout(details: TemplateDetails, placement: TemplateLayoutSeed['placement']): unknown {
@@ -664,7 +679,9 @@ function taughtLayout(details: TemplateDetails, placement: TemplateLayoutSeed['p
 /** Only what the page shows; the page never needs the archive bytes or raw layout. */
 function pageDetails(view: TemplateView): Record<string, unknown> {
 	const { details } = view;
+	const guide = templateGuide(details, view.fields);
 	return {
+		...(guide ? { guide: guide.body } : {}),
 		archiveSha256: details.archiveSha256,
 		...(details.readme ? { readme: details.readme } : {}),
 		...(details.changelog ? { changelog: details.changelog } : {}),

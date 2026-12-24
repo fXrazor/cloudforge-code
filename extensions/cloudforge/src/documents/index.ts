@@ -10,11 +10,18 @@ import { DocumentsView, nodeUri, type DocumentNode } from './documentsView.ts';
 import { DocumentTabs, type DocumentsHost } from './documentTabs.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { nameOf, newPageText } from './pageModel.ts';
+import { typeOf } from './pageTypes.ts';
 import { PagePanes, type LinkNode } from './pagePanes.ts';
 import { libraryViews, type KeptPage, type LibraryViewId } from './pageProtocol.ts';
 
 /** What the rest of CloudForge can do with the project documents. */
-export interface ProjectDocuments { /** Writes a page of the canvas as a file, and offers to open it. */ keep(page: KeptPage): Promise<void> }
+export interface ProjectDocuments {
+	/** Writes a page of the canvas as a file, and offers to open it. */
+	keep(page: KeptPage): Promise<void>;
+	/** Writes the deployment guide of a template as a runbook. One with this title that is already there stays as it is. Gives the path back. */
+	guide(title: string, service: string, body: string): Promise<{ readonly path: string; readonly written: boolean } | undefined>;
+	open(path: string): Promise<void>;
+}
 
 /** Project documents: the list in the side panel, pages as tabs, and the tab with the work of the project. */
 export function activateDocuments(context: ExtensionContext, host: DocumentsHost): ProjectDocuments {
@@ -53,7 +60,15 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	};
 	// A page that was only just made is in the list after the next scan.
 	context.subscriptions.push(window.tabGroups.onDidChangeTabs(follow), index.onDidChange(follow), tree.onDidChangeVisibility(follow));
-	return { keep: page => actions.keep(page) };
+	return {
+		keep: page => actions.keep(page),
+		open: path => actions.open(path),
+		guide: async (title, service, body) => {
+			await index.ready; const type = typeOf('runbook'); const known = index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase());
+			if (known) { return { path: known.path, written: false }; }
+			const path = await actions.create(type, title, { service }, body); return path ? { path, written: true } : undefined;
+		},
+	};
 }
 
 /** VS Code opens a renamed Markdown file as text. A file that was open as a page stays open as a page. */

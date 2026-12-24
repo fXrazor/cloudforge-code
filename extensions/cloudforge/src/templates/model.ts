@@ -517,7 +517,7 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 	const levelMetrics = parseLevelMetrics(value.levelMetrics);
 	const estimatedCost = isRecord(value.manifest) ? value.manifest['x-estimatedCost'] : undefined;
 	const references = parseReferences(value.manifest);
-	const learning = isRecord(value.manifest) ? parseTemplateLearning(value.manifest.learning, summary.name.replace(/^Lab: /, '')) : undefined;
+	const learning = isRecord(value.manifest) ? parseTemplateLearning(value.manifest.learning) : undefined;
 	const exams = parseExams(value.exams);
 	const terraformFiles: TemplateFile[] = [];
 	for (const f of value.terraformFiles) {

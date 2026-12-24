@@ -23,7 +23,7 @@ Written before the first change to the panel. A change that touches a row marked
 | Context graph grants (`issueMcpGrant`) | Extend | A grant can now also allow live edits. Off until the user turns it on. |
 | Rules for a coordinated run: owned run, one ready role at a time, checked receipts (`OrcaRun` in `orca.ts`) | Keep | Codex's checks are stricter than Orca's own defaults. |
 | The connection behind "Coordinate with Orca" (`localOrca`) | Replace | It needed a separately installed and open Orca. It now uses the server that ships with CloudForge, and falls back to an installed Orca. |
-| Quiz questions, sources, scoring, growth areas (`learning/quiz.ts`) | Extend | They become one of the sources of Quiz Studio. |
+| Quiz questions, sources, scoring, growth areas (`learning/quiz.ts`) | Replaced 24 December | Dale: the built-in questions are too basic. No bank ships with CloudForge. The connected model writes new questions (`learning/questionWriter.ts`), or reads them out of a PDF. |
 | The quiz card between chat messages (`quizFlow.ts`, `learning/quizView.ts`) | Replace | Too narrow for a scenario with tables. The Quiz tab takes over, and every "Quiz" button opens it. |
 | AI Studio in an editor tab and beside the canvas | Keep | The same panel, wider. |
 
@@ -32,6 +32,7 @@ Written before the first change to the panel. A change that touches a row marked
 | What | Where |
 | --- | --- |
 | Quiz tab: flow, page, question | `extensions/cloudforge/src/aiStudio/study*.ts`, `src/learning/study.ts` |
+| New questions from the model, for a certification, a topic, a lab, the open architecture or a document | `src/learning/questionWriter.ts` |
 | Checking an answer key against official pages | `src/learning/studyCheck.ts` |
 | A question as an architecture on the canvas | `src/learning/studyLab.ts` |
 | Reading documents, banks, sessions, marking, certifications | service `src/study/` (cloudforge-backend) |
@@ -71,6 +72,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 19. **The canvas changes only on request.** Enter in the canvas bar sends a message. What can be drawn without AI is offered, and drawn on a click.
 20. **A permission is asked once.** Which models may read an architecture is remembered per architecture and model in the workspace, and one command takes it back. Where a model has it, the engine starts with the architecture.
 21. **An agent's change stays until it was seen.** The marks on the blocks fade after 15 seconds. The list of changes stays until the person closes it, and the code view marks the changed lines against the code before.
+22. **The model writes questions, CloudForge decides which to keep.** The model gets official pages, or passages of the person's document, and must give the sentence that settles each answer. The sentence has to be on the page, and the model has to reach the same answer again without seeing its key. Questions without a page are kept only when marked as the model's own view.
+23. **The quizzes inside template packages are left in the files** ("leave the templates"), but the app no longer shows them.
 
 ## From a message to a changed file
 
