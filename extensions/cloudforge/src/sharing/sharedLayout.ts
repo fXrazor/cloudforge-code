@@ -23,7 +23,7 @@ export interface LayoutHost {
 	hasUnsavedCanvas(target: LayoutTarget): boolean;
 	/** The architecture's own folder inside the project; linked repositories have none. */
 	folder(name: string): Promise<Uri | undefined>;
-	/** True once the project is kept in Git, which is when a layout file is worth writing. */
+	/** True when layouts belong in the project: it is kept in Git, or its project file saves itself. */
 	isShared(): boolean;
 }
 

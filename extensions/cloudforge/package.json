@@ -32,6 +32,16 @@
 				"priority": "default"
 			},
 			{
+				"viewType": "cloudforge.projectFile",
+				"displayName": "%customEditor.projectFile%",
+				"selector": [
+					{
+						"filenamePattern": "*.cfproject"
+					}
+				],
+				"priority": "default"
+			},
+			{
 				"viewType": "cloudforge.page",
 				"displayName": "%customEditor.page%",
 				"selector": [
@@ -319,6 +329,11 @@
 					"default": "ask",
 					"description": "%config.projects.openInNewWindow%"
 				},
+				"cloudforge.projectFile.autoSave": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.projectFile.autoSave%"
+				},
 				"cloudforge.aiStudio.enginePath": {
 					"type": "string",
 					"default": "",
@@ -538,6 +553,24 @@
 				"command": "cloudforge.openSketch",
 				"title": "%command.openSketch%",
 				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.openProjectFile",
+				"title": "%command.openProjectFile%",
+				"category": "%displayName%",
+				"icon": "$(folder-opened)"
+			},
+			{
+				"command": "cloudforge.saveProjectFile",
+				"title": "%command.saveProjectFile%",
+				"category": "%displayName%",
+				"icon": "$(save)"
+			},
+			{
+				"command": "cloudforge.restoreProjectLayout",
+				"title": "%command.restoreProjectLayout%",
+				"category": "%displayName%",
+				"icon": "$(layout)"
 			},
 			{
 				"command": "cloudforge.adoptProject",
@@ -1855,6 +1888,14 @@
 					"when": "cloudforge.projectOpen"
 				},
 				{
+					"command": "cloudforge.saveProjectFile",
+					"when": "cloudforge.projectOpen"
+				},
+				{
+					"command": "cloudforge.restoreProjectLayout",
+					"when": "cloudforge.projectOpen"
+				},
+				{
 					"command": "cloudforge.shareArchitecture",
 					"when": "cloudforge.projectOpen"
 				},
@@ -2042,6 +2083,21 @@
 					"command": "cloudforge.shareProject",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
 					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.openProjectFile",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/",
+					"group": "file@1"
+				},
+				{
+					"command": "cloudforge.saveProjectFile",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "file@2"
+				},
+				{
+					"command": "cloudforge.restoreProjectLayout",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "file@3"
 				},
 				{
 					"command": "cloudforge.openFromGit",

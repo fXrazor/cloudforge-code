@@ -44,6 +44,7 @@ import { findWindowOnExtensionDevelopmentPath, findWindowOnFile, findWindowOnReq
 import { IFolderLocationsMainService, IValidatedFolderLocation } from './folderLocationsMainService.js';
 import { IWindowState, WindowsStateHandler } from './windowsStateHandler.js';
 import { IRecent } from '../../workspaces/common/workspaces.js';
+import { resolveCloudForgeProjectFile } from './cloudForgeProjectFile.js';
 import { hasWorkspaceFileExtension, IAnyWorkspaceIdentifier, ISingleFolderWorkspaceIdentifier, isSingleFolderWorkspaceIdentifier, isWorkspaceIdentifier, IWorkspaceIdentifier, toWorkspaceIdentifier } from '../../workspace/common/workspace.js';
 import { createEmptyWorkspaceIdentifier, getSingleFolderWorkspaceIdentifier, getWorkspaceIdentifier } from '../../workspaces/node/workspaces.js';
 import { IWorkspacesHistoryMainService } from '../../workspaces/electron-main/workspacesHistoryMainService.js';
@@ -1254,6 +1255,13 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
 
 				// Workspace (unless disabled via flag)
 				if (!options.forceOpenWorkspaceAsFile) {
+
+					// A CloudForge project file stands for the project it is in
+					const cloudForgeProject = await resolveCloudForgeProjectFile(path);
+					if (cloudForgeProject) {
+						return this.doResolveFilePath(cloudForgeProject, { ...options, gotoLineMode: false });
+					}
+
 					const workspace = await this.workspacesManagementMainService.resolveLocalWorkspace(URI.file(path));
 					if (workspace) {
 

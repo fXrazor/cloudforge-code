@@ -327,6 +327,8 @@ interface CanvasTabLifecycle {
 class PendingCanvasLayouts {
 	readonly bundles = new Map<string, unknown>();
 	readonly templates = new Map<string, TemplateLayoutSeed[]>();
+	/** Where the next new canvas tab opens, while a project's window layout is put back. */
+	column: ViewColumn | undefined;
 }
 
 /** Owns one architecture canvas and its webview state for the life of the tab. */
@@ -821,7 +823,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		const panel = window.createWebviewPanel(
 			'cloudforge.architectureCanvas',
 			this.panelTitle(this.graph),
-			{ viewColumn: ViewColumn.One, preserveFocus },
+			{ viewColumn: this.layouts.column ?? ViewColumn.One, preserveFocus },
 			{
 				enableScripts: true,
 				retainContextWhenHidden: true,
@@ -2697,6 +2699,27 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	isOpenFor(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.isOpen === true;
+	}
+
+	/** The names of the architectures that have a canvas tab. */
+	get openNames(): readonly string[] {
+		return [...this.tabs.values()].filter(entry => entry.panel.isOpen).map(entry => entry.name);
+	}
+
+	/** Runs `open`, and waits until the canvas tab of this architecture is there, in the given column when it is new. */
+	async openIn(column: ViewColumn, scope: ArchitectureScope, open: () => Promise<boolean>): Promise<boolean> {
+		this.layouts.column = column;
+		try {
+			if (!await open()) {
+				return false;
+			}
+			for (let waited = 0; waited < 5000 && !this.isOpenFor(scope); waited += 25) {
+				await new Promise(resolve => setTimeout(resolve, 25));
+			}
+			return this.isOpenFor(scope);
+		} finally {
+			this.layouts.column = undefined;
+		}
 	}
 
 	postLiveProjection(projection: CanvasLiveProjectionPayload): void {

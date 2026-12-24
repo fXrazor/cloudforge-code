@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Project file (.cfproject), 24 December 2026
+
+Claude, branch `claude/project-thread-19nwwk`. Desktop only, the service is unchanged. Not merged, not in an installer. User guide: docs/cloudforge/user-guide/project-file.md.
+
+- One file per project, beside the `.code-workspace` file. Double-click opens the project with its tabs, editor grid and side bars. Format: extensions/cloudforge/src/projectFile/projectFile.ts and windowLayout.ts (no `vscode` import, tests in test/projectFile.test.ts). It holds names and layout only.
+- `src/vs/platform/windows/electron-main/cloudForgeProjectFile.ts` turns the file into its workspace before a window exists, so there is no second window. A file without its project beside it opens as a custom editor, and `projectFiles.ts` finds the project by id, offers to clone it, or asks for the folder.
+- `cloudForgeWindowLayout.contribution.ts` reads and sets the side bars and panel (`_cloudforge.readWindowLayout`, `_cloudforge.applyWindowLayout`), which extensions cannot do.
+- The layout of this computer is in workspaceState. The file replaces it only when the file changed elsewhere; in Git only on the first open. In Git the file is written on **Save Project File** only.
+- Canvas layouts now also go to `<architecture>/.cloudforge/canvas.json` without Git, through the existing `SharedLayouts`, unless `cloudforge.projectFile.autoSave` is off.
+- A page that should come back with the project is one line in `LAYOUT_PAGES` (windowLayout.ts).
+- On a first run the window opens before extension file types are known, so a lone `.cfproject` or `.cfsketch` showed as text. `takeOverTextTabs` handles both.
+- build/win32/code.iss registers `.cfproject` the same way as `.cfsketch`.
+- Checked in this app, built from source on Linux with a stand-in for the Rust service: save, reopen from the file, copied folder, lone file. Not run: Windows, the installer, the real service, cloning.
+
 ## Everything merged, 23 December 2026, 20:15
 
 Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.
