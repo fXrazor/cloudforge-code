@@ -5448,10 +5448,7 @@ export function activate(context: ExtensionContext): void {
 			const saved = await reviewSavedInputs(graph, l10n.t('check the cloud'), options, refuse);
 			if (!saved) { return; }
 			const { inventory, effectiveVarFile, isStale } = saved;
-			if (inventory.stateSummary?.ownershipStatus === 'new') {
-				refuse(l10n.t('Nothing has been deployed from this architecture yet, so there is nothing to compare.'));
-				return;
-			}
+			const neverDeployed = inventory.stateSummary?.ownershipStatus === 'new';
 			const cloudProviders = await linkedPlanProviders(graph.workspaceId, inventory.targetSummary);
 			const engine = effectiveEngine(engineChoiceFor(graph.architectureId));
 			const checked = await window.withProgress(
@@ -5478,7 +5475,7 @@ export function activate(context: ExtensionContext): void {
 			if (!answer) { refuse(l10n.t('The CloudForge service returned an answer that could not be read.')); return; }
 			if (answer.failed) { refuse(answer.problem ? l10n.t('The check failed: {0}', answer.problem) : l10n.t('The check failed. Initialise providers and try again.')); return; }
 			const environment = environmentOfVarFile(effectiveVarFile);
-			show({ stage: 'checked', checkedAt: Date.now(), resources: answer.resources, ...(answer.truncated ? { truncated: true } : {}), ...(environment ? { environment } : {}) });
+			show({ stage: 'checked', checkedAt: Date.now(), sourceRevision: graph.sourceRevision, resources: answer.resources, ...(answer.planned ? { planned: answer.planned } : {}), ...(neverDeployed ? { neverDeployed } : {}), ...(answer.truncated ? { truncated: true } : {}), ...(environment ? { environment } : {}) });
 		} finally {
 			driftCheckRunning = false;
 			if (!answered) { show({ stage: 'failed', message: l10n.t('The check stopped because the files or the linked account changed. Check again.') }); }
@@ -5549,7 +5546,7 @@ export function activate(context: ExtensionContext): void {
 		setDeployPhase('planning');
 		const cloudProviders = await linkedPlanProviders(graph.workspaceId, targetSummary);
 		if (isStale()) { return undefined; }
-		let view: DeploymentView = { architectureId: graph.architectureId, architectureName: currentArchitectureName, destroy, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: Date.now() } };
+		let view: DeploymentView = { architectureId: graph.architectureId, architectureName: currentArchitectureName, destroy, stage: 'planning', sourceRevision: graph.sourceRevision, targets: [], changes: [], planDiagnostics: [], times: { planStarted: Date.now() } };
 		const showView = (next: DeploymentView) => { view = next; canvas.postDeployment(view); };
 		showView(view);
 		const deployEngine = effectiveEngine(engineChoiceFor(graph.architectureId));
@@ -5701,7 +5698,8 @@ export function activate(context: ExtensionContext): void {
 		deployEvents = [];
 		deployCursorGap = false;
 		deployViewingHistory = undefined;
-		const safePlan = { ...plan, targets: plan.targets.map(({ signedInAs: _omit, ...target }) => target) };
+		const { planned: _planned, ...storable } = plan;
+		const safePlan = { ...storable, targets: plan.targets.map(({ signedInAs: _omit, ...target }) => target) };
 		void context.workspaceState.update(DEPLOY_ACTIVE_KEY, { workspaceId: graph.workspaceId, startedAt, reviewed: { ...reviewed, plan: safePlan } });
 		setDeployPhase('running');
 		await followDeployment(graph.workspaceId, reviewed, startedAt);
@@ -5709,7 +5707,7 @@ export function activate(context: ExtensionContext): void {
 
 	function reviewedView(reviewed: ReviewedPlan): DeploymentView {
 		const { architectureId, architectureName, plan, preparedAt } = reviewed;
-		return viewForPlan({ architectureId, architectureName, destroy: plan.destroy, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: deployPlanStartedAt ?? preparedAt } }, plan, preparedAt);
+		return viewForPlan({ architectureId, architectureName, destroy: plan.destroy, stage: 'planning', ...(reviewed.sourceRevision ? { sourceRevision: reviewed.sourceRevision } : {}), targets: [], changes: [], planDiagnostics: [], times: { planStarted: deployPlanStartedAt ?? preparedAt } }, plan, preparedAt);
 	}
 
 	/**
@@ -6096,7 +6094,7 @@ export function activate(context: ExtensionContext): void {
 		}
 	}
 	const deploymentCenter = createDeploymentCenterView(deployCenterState, onDeployAction, () => { void loadDeployAccounts(); void refreshCoordinatorRuns(); }, onDeployAck);
-	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, {
+	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, () => deployViewingHistory ? undefined : (deployReviewed ?? deployRunPlan)?.plan.planned, {
 		onAction: action => onDeployAction(action),
 		onContext: value => { deployShowConnected = value; void context.workspaceState.update('cloudforge.deploy.showConnected', value); refreshDeployCenter(); },
 		onHistory: id => { deployViewingHistory = id; refreshDeployCenter(); },

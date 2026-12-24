@@ -9,6 +9,7 @@
  * Electron main; this extension never sees the confirmation token.
  */
 
+import { parsePlanned, type PlannedChange } from './cloudDrift.ts';
 import { parseEnvironmentStates, type EnvironmentStates } from './environmentState.ts';
 
 export type DeploymentActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
@@ -147,6 +148,8 @@ export interface PreparedDeployment {
 	readonly engineVersion: string;
 	readonly summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number };
 	readonly changes: readonly { readonly address: string; readonly actionKind: DeploymentActionKind }[];
+	/** The old and new value of each setting. Only for reading, and never stored. */
+	readonly planned?: readonly PlannedChange[];
 	readonly targets: readonly DeploymentTarget[];
 	readonly targetVerification?: TargetVerification;
 	readonly inputSummary?: DeploymentInputSummary;
@@ -610,6 +613,7 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 				: [];
 		})
 		: [];
+	const planned = parsePlanned(value.planned);
 	const targetVerification = parseTargetVerification(value.targetVerification);
 	const inputSummary = parseInputSummary(value.inputSummary);
 	const stateSummary = parseStateSummary(value.stateSummary);
@@ -622,6 +626,7 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 		engineVersion: text(value.engineVersion, 32) ?? '',
 		summary: { create: count(summary.create), update: count(summary.update), replace: count(summary.replace), delete: count(summary.delete) },
 		changes,
+		...(planned ? { planned } : {}),
 		targets: parseTargets(value.cloudTargets),
 		...(targetVerification ? { targetVerification } : {}),
 		...(inputSummary ? { inputSummary } : {}),
@@ -737,6 +742,9 @@ export interface DeploymentView {
 	readonly inputSummary?: DeploymentInputSummary;
 	readonly stateSummary?: StateSummary;
 	readonly changes: PreparedDeployment['changes'];
+	readonly planned?: PreparedDeployment['planned'];
+	/** The saved files that were planned. */
+	readonly sourceRevision?: string;
 	readonly planDiagnostics: readonly DeploymentDiagnostic[];
 	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
 	readonly progress?: Omit<DeploymentProgress, 'events' | 'truncated'> & { readonly events: readonly CanvasDeploymentEvent[]; readonly truncated: boolean };
@@ -756,6 +764,7 @@ export function viewForPlan(base: DeploymentView, plan: PreparedDeployment, now:
 		...(plan.inputSummary ? { inputSummary: plan.inputSummary } : {}),
 		...(plan.stateSummary ? { stateSummary: plan.stateSummary } : {}),
 		changes: plan.changes,
+		...(plan.planned ? { planned: plan.planned } : {}),
 		planDiagnostics: plan.diagnostics,
 		times: { ...base.times, planFinished: now },
 	};

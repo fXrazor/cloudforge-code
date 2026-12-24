@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { Activity, AlertTriangle, CheckCircle2, ChevronRight, CloudDownload, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, ChevronRight, CloudDownload, FileDiff, GitCompareArrows, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Breakable } from './Breakable.tsx';
 import { deployIntro, deployPreflightStatus, engineLabel, engineStatus, isPlanStale, planActionLabel, planSummaryLabel, secondsText, sortPlanChanges, type DeployEngineChoice, type DeployTone } from './deployCopy.ts';
@@ -85,7 +85,7 @@ function cloudProviderOf(provider?: string): 'azure' | 'aws' | 'google' | undefi
  * with the account named), provider readiness, offline init, provider upgrade and bundle export.
  * Issues stay in the Issues tab.
  */
-export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIssues, cloudChanges }: { /** Opens the Issues tab, where the findings behind the Validation row are listed. */ onShowIssues?: () => void; host?: IssuesHostContext; cloudChanges?: ReactNode; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
+export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIssues, cloudChanges, onShowChanges }: { /** Opens the Issues tab, where the findings behind the Validation row are listed. */ onShowIssues?: () => void; host?: IssuesHostContext; cloudChanges?: ReactNode; /** Every change with its old and new value, in the Technical view. */ onShowChanges?: () => void; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
 	if (!host?.isHosted) {
 		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
 	}
@@ -295,6 +295,7 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIs
 							{planReport.diagnostics.map((diag, idx) => <Problem key={idx} message={diag.summary} where={diag.filename ? diag.filename + (diag.line ? ':' + diag.line : '') : undefined} />)}
 						</ul>
 					)}
+					{onShowChanges && !!planReport.planned?.length && <div className="issues-host-actions"><button type="button" className="quiet-button" title="Shows the old and new value of every setting, resource by resource, in the Technical view" onClick={onShowChanges}><GitCompareArrows size={14}/><span>See old and new values</span></button></div>}
 					{(planReport.resourceChanges.length > 0 || planReport.outputChanges.length > 0) && (
 						<ul className="deploy-change-list">
 							{sortPlanChanges(planReport.resourceChanges).map(rc => (

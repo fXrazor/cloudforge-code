@@ -67,9 +67,24 @@ export interface ArchitectureGraphInput {
 	readonly edges: readonly { readonly fromId: string; readonly toId: string; readonly kind: string }[];
 }
 
+/** How far several resources behind one node are, from what the engine reported. */
+export interface PlanTally {
+	readonly total: number;
+	readonly done: number;
+	readonly running: number;
+	readonly failed: number;
+}
+
 export interface PlanGraphNode {
 	readonly id: string;
+	/** For copies made with count or for_each: the address without its index. */
 	readonly address: string;
+	/** Every copy, when the node stands for more than one. */
+	readonly addresses?: readonly string[];
+	/** For copies and collapsed groups. */
+	readonly tally?: PlanTally;
+	/** Not on the canvas, so what it needs first is not known: inside a module, or taken out of the design. */
+	readonly offCanvas?: 'module' | 'removed';
 	readonly resourceType: string;
 	readonly label: string;
 	readonly action: DeploymentActionKind | 'context' | 'group';
@@ -99,8 +114,10 @@ export interface PlanOperation {
 	readonly address: string;
 	readonly action: DeploymentActionKind;
 	readonly status: NodeStatus;
-	/** True when the graph could not place it (module resource, data source, or not in the canvas). */
+	/** False when the graph has no room for it, or there is no architecture to draw. */
 	readonly inGraph: boolean;
+	/** The graph node it belongs to. */
+	readonly node?: string;
 }
 
 export interface PlanGraph {
@@ -111,8 +128,10 @@ export interface PlanGraph {
 	readonly groups: readonly { readonly key: string; readonly label: string; readonly size: number; readonly collapsed: boolean }[];
 	/** Scope blocks, top to bottom (one unlabelled lane when grouping is off). */
 	readonly lanes: readonly PlanLane[];
-	/** Dependency levels (columns) and the drawn width. */
+	/** Dependency levels (columns); 0 when every block has columns of its own. */
 	readonly levels: number;
+	/** Large graphs: small cards, and blocks beside each other instead of below each other. */
+	readonly compact: boolean;
 	readonly width: number;
 }
 
@@ -129,7 +148,9 @@ export interface PlanLane {
 	readonly key: string;
 	readonly label: string;
 	readonly kind: LaneKind;
-	/** Top of the block and its height, in graph coordinates. */
+	/** The block in graph coordinates. */
+	readonly x: number;
+	readonly width: number;
 	readonly y: number;
 	readonly height: number;
 	readonly size: number;
@@ -168,7 +189,12 @@ export const NODE_WIDTH = 168;
 export const LANE_HEADER = 46;
 export const LANE_GAP = 26;
 export const LANE_INSET = 36;
-export const MAX_GRAPH_NODES = 160;
+export const MAX_GRAPH_NODES = 600;
+/** With more nodes than this, circles below each other no longer give an overview. */
+const COMPACT_FROM = 36;
+/** Width to height of the room for the graph in a wide editor. */
+const SCREEN_SHAPE = 2.2;
+export const COMPACT = { width: 196, height: 44, column: 232, row: 54, inset: 18, least: 320 };
 
 /** `module.net.azurerm_subnet.app[0]` → `azurerm_subnet.app`; data sources are not graph nodes. */
 export function resourceKey(address: string): string | undefined {
@@ -177,13 +203,73 @@ export function resourceKey(address: string): string | undefined {
 	return `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
 }
 
-function statusFor(address: string, action: DeploymentActionKind, phase: DeploymentPhase, progress?: DeploymentProgress): NodeStatus {
-	const reported = progress?.resources.find(r => r.address === address);
+/** `aws_instance.web[0]` → `aws_instance.web`. */
+const withoutIndex = (address: string): string => address.replace(/\[[^\]]*\]$/, '');
+
+type ReportedResources = ReadonlyMap<string, DeploymentProgress['resources'][number]>;
+
+function statusFor(address: string, action: DeploymentActionKind, phase: DeploymentPhase, progress: DeploymentProgress | undefined, reports: ReportedResources): NodeStatus {
+	const reported = reports.get(address);
 	if (reported) {
 		return reported.status === 'complete' ? 'applied' : reported.status === 'errored' ? 'errored' : 'applying';
 	}
 	if (phase === 'running' || (phase === 'finished' && progress)) { return action === 'noOp' || action === 'read' ? 'applied' : 'queued'; }
 	return 'planned';
+}
+
+interface Block { readonly key: string; readonly columns: readonly (readonly string[])[] }
+interface Placed { readonly position: Map<string, { x: number; y: number }>; readonly boxes: { x: number; y: number; width: number; height: number }[]; readonly width: number }
+
+/** Blocks below each other, all as wide as the graph, so a column is the same dependency level everywhere. */
+function placeBelow(blocks: readonly Block[], headed: boolean): Placed {
+	const position: Placed['position'] = new Map();
+	const width = LANE_INSET * 2 + Math.max(0, (blocks[0]?.columns.length ?? 0) - 1) * COLUMN_WIDTH + NODE_WIDTH;
+	const header = headed ? LANE_HEADER : 0;
+	let y = 0;
+	const boxes = blocks.map(({ columns }) => {
+		const rows = Math.max(1, ...columns.map(ids => ids.length));
+		columns.forEach((ids, column) => {
+			const offset = ((rows - ids.length) * ROW_HEIGHT) / 2;
+			ids.forEach((id, row) => position.set(id, { x: LANE_INSET + column * COLUMN_WIDTH, y: y + header + 14 + offset + row * ROW_HEIGHT }));
+		});
+		const box = { x: 0, y, width, height: header + 14 + rows * ROW_HEIGHT };
+		y += box.height + LANE_GAP;
+		return box;
+	});
+	return { position, boxes, width };
+}
+
+/**
+ * Blocks beside each other, in rows as wide as a screen. Inside a block the columns still go from what
+ * starts first to what starts last, and a long column continues in the next one.
+ */
+function placeBeside(blocks: readonly Block[], headed: boolean): Placed {
+	const position: Placed['position'] = new Map();
+	const header = headed ? LANE_HEADER : 0;
+	const shaped = blocks.map(({ columns }) => {
+		const longest = Math.max(3, Math.ceil(Math.sqrt(columns.flat().length * 1.7)));
+		const wrapped = columns.flatMap(ids => Array.from({ length: Math.ceil(ids.length / longest) }, (_, part) => ids.slice(part * longest, (part + 1) * longest)));
+		const rows = Math.max(1, ...wrapped.map(ids => ids.length));
+		return { wrapped, width: Math.max(COMPACT.least, COMPACT.inset * 2 + (wrapped.length - 1) * COMPACT.column + COMPACT.width), height: header + 14 + rows * COMPACT.row + 6 };
+	});
+	const inRows = (limit: number) => {
+		let x = 0; let y = 0; let tallest = 0;
+		const boxes = shaped.map(block => {
+			if (x > 0 && x + block.width > limit) { x = 0; y += tallest + LANE_GAP; tallest = 0; }
+			const box = { x, y, width: block.width, height: block.height };
+			x += block.width + LANE_GAP;
+			tallest = Math.max(tallest, block.height);
+			return box;
+		});
+		return { boxes, width: Math.max(0, ...boxes.map(box => box.x + box.width)), height: y + tallest };
+	};
+	// The row width that shows the whole graph largest in a wide editor.
+	const widest = Math.max(0, ...shaped.map(block => block.width));
+	const total = shaped.reduce((sum, block) => sum + block.width + LANE_GAP, 0);
+	const tries = Array.from({ length: 24 }, (_, step) => inRows(widest + (total - widest) * (step / 23) ** 2));
+	const { boxes, width } = tries.reduce((best, next) => Math.max(next.width / SCREEN_SHAPE, next.height) < Math.max(best.width / SCREEN_SHAPE, best.height) ? next : best);
+	shaped.forEach((block, index) => block.wrapped.forEach((ids, column) => ids.forEach((id, row) => position.set(id, { x: boxes[index].x + COMPACT.inset + column * COMPACT.column, y: boxes[index].y + header + 14 + row * COMPACT.row }))));
+	return { position, boxes, width };
 }
 
 /**
@@ -210,16 +296,31 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		deps.push(reference ? { from: edge.toId, to: edge.fromId } : { from: edge.fromId, to: edge.toId });
 	}
 
-	const included = new Map<string, { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context' }>();
+	const reports: ReportedResources = new Map((options.progress?.resources ?? []).map(resource => [resource.address, resource]));
+	const rank: Record<string, number> = { delete: 0, replace: 1, create: 2, update: 3, group: 4, context: 5 };
+	interface Included { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context'; status: NodeStatus; copies: { address: string; status: NodeStatus }[]; offCanvas?: 'module' | 'removed' }
+	const included = new Map<string, Included>();
 	const operations: PlanOperation[] = [];
-	for (const change of changes) {
+	// When not everything fits, what is destroyed or replaced is drawn first.
+	for (const change of changes.length > MAX_GRAPH_NODES ? [...changes].sort((a, b) => rank[a.actionKind] - rank[b.actionKind]) : changes) {
+		const status = statusFor(change.address, change.actionKind, options.phase, options.progress, reports);
 		const key = resourceKey(change.address);
-		const node = key ? byKey.get(key) : undefined;
-		const canPlace = !!node && (included.has(node.id) || included.size < MAX_GRAPH_NODES);
-		if (node && canPlace && !included.has(node.id)) {
-			included.set(node.id, { address: change.address, resourceType: node.resourceType ?? '', label: node.label || node.name, action: change.actionKind });
+		const inModule = moduleOf(change.address) !== 'root';
+		const node = key && !inModule ? byKey.get(key) : undefined;
+		// A resource inside a module, or one that is no longer in the files, has no node of its own on the canvas.
+		const id = node?.id ?? (graph && key ? 'change:' + withoutIndex(change.address) : undefined);
+		const known = id ? included.get(id) : undefined;
+		if (known) {
+			known.copies.push({ address: change.address, status });
+			known.address = withoutIndex(change.address);
+			if (rank[change.actionKind] < rank[known.action]) { known.action = change.actionKind; }
+			if (STATUS_WEIGHT[status] > STATUS_WEIGHT[known.status]) { known.status = status; }
+		} else if (id && included.size < MAX_GRAPH_NODES) {
+			const [resourceType, name] = key!.split('.');
+			included.set(id, { address: change.address, resourceType, label: node?.label || name, action: change.actionKind, status, copies: [{ address: change.address, status }], ...(node ? {} : { offCanvas: inModule ? 'module' as const : 'removed' as const }) });
 		}
-		operations.push({ address: change.address, action: change.actionKind, status: statusFor(change.address, change.actionKind, options.phase, options.progress), inGraph: canPlace });
+		const placed = !!id && included.has(id);
+		operations.push({ address: change.address, action: change.actionKind, status, inGraph: placed, ...(placed ? { node: id } : {}) });
 	}
 	if (options.includeContext) {
 		const changedIds = new Set(included.keys());
@@ -228,7 +329,7 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 				if (changedIds.has(mine) && !included.has(other) && included.size < MAX_GRAPH_NODES) {
 					const node = graph!.nodes.find(n => n.id === other);
 					if (node?.resourceType) {
-						included.set(other, { address: `${node.resourceType}.${node.name}`, resourceType: node.resourceType, label: node.label || node.name, action: 'context' });
+						included.set(other, { address: `${node.resourceType}.${node.name}`, resourceType: node.resourceType, label: node.label || node.name, action: 'context', status: 'context', copies: [] });
 					}
 				}
 			}
@@ -293,7 +394,10 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		groupKey.set(id, key);
 	}
 	const groupOf = (id: string) => groupKey.get(id);
-	const statusOf = (item: { address: string; action: DeploymentActionKind | 'context' }): NodeStatus => item.action === 'context' ? 'context' : statusFor(item.address, item.action, options.phase, options.progress);
+	const tallyOf = (copies: Included['copies']): PlanTally => {
+		const count = (status: NodeStatus) => copies.filter(copy => copy.status === status).length;
+		return { total: copies.length, done: count('applied'), running: count('applying'), failed: count('errored') };
+	};
 
 	// Collapse: every member of a collapsed group becomes one summary node.
 	const groupSizes = new Map<string, number>();
@@ -306,19 +410,20 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		const key = groupOf(id);
 		return key && collapsed.has(key) ? `group:${key}` : id;
 	};
-	const items = new Map<string, { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context' | 'group'; status: NodeStatus; group?: string; members?: number; memberActions?: Partial<Record<DeploymentActionKind, number>> }>();
+	interface Item { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context' | 'group'; status: NodeStatus; group?: string; members?: number; memberActions?: Partial<Record<DeploymentActionKind, number>>; copies: Included['copies']; offCanvas?: 'module' | 'removed' }
+	const items = new Map<string, Item>();
 	for (const [id, item] of included) {
 		const key = groupOf(id);
 		const vid = visibleId(id);
 		if (vid === id) {
-			items.set(id, { ...item, status: statusOf(item), ...(key ? { group: key } : {}) });
+			items.set(id, { ...item, ...(key ? { group: key } : {}) });
 			continue;
 		}
-		const existing = items.get(vid) ?? { address: vid, resourceType: '', label: laneInfo.get(key!)?.label ?? key!, action: 'group' as const, status: 'context' as NodeStatus, group: key!, members: 0, memberActions: {} };
-		const status = statusOf(item);
+		const existing: Item = items.get(vid) ?? { address: vid, resourceType: '', label: laneInfo.get(key!)?.label ?? key!, action: 'group', status: 'context', group: key!, members: 0, memberActions: {}, copies: [] };
 		existing.members = (existing.members ?? 0) + 1;
-		if (item.action !== 'context') { existing.memberActions![item.action] = (existing.memberActions![item.action] ?? 0) + 1; }
-		if (STATUS_WEIGHT[status] > STATUS_WEIGHT[existing.status]) { existing.status = status; }
+		existing.copies.push(...item.copies);
+		if (item.action !== 'context') { existing.memberActions![item.action] = (existing.memberActions![item.action] ?? 0) + item.copies.length; }
+		if (STATUS_WEIGHT[item.status] > STATUS_WEIGHT[existing.status]) { existing.status = item.status; }
 		items.set(vid, existing);
 	}
 
@@ -344,7 +449,6 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		}
 		if (!changed) { break; }
 	}
-	const rank: Record<string, number> = { delete: 0, replace: 1, create: 2, update: 3, group: 4, context: 5 };
 	const columns = new Map<number, string[]>();
 	for (const id of items.keys()) {
 		const l = layer.get(id) ?? 0;
@@ -381,23 +485,14 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 			ids.forEach((id, row) => rowOf.set(id, row));
 		}
 	}
-	const position = new Map<string, { x: number; y: number }>();
-	const lanes: PlanLane[] = [];
 	const headed = groupBy !== 'none';
-	let top = 0;
-	for (const key of laneKeys) {
-		const perColumn = order.map(l => columns.get(l)!.filter(id => laneOf(id) === key));
-		const rows = Math.max(1, ...perColumn.map(ids => ids.length));
-		const header = headed ? LANE_HEADER : 0;
-		perColumn.forEach((ids, column) => {
-			const offset = ((rows - ids.length) * ROW_HEIGHT) / 2;
-			ids.forEach((id, row) => position.set(id, { x: LANE_INSET + column * COLUMN_WIDTH, y: top + header + 14 + offset + row * ROW_HEIGHT }));
-		});
-		const height = header + 14 + rows * ROW_HEIGHT;
+	const compact = items.size > COMPACT_FROM;
+	const blocks = laneKeys.map(key => ({ key, columns: order.map(l => columns.get(l)!.filter(id => laneOf(id) === key)) }));
+	const { position, boxes, width } = compact ? placeBeside(blocks, headed) : placeBelow(blocks, headed);
+	const lanes: PlanLane[] = laneKeys.map((key, index) => {
 		const info = laneInfo.get(key);
-		lanes.push({ key, label: info?.label ?? '', kind: headed ? info?.kind ?? 'service' : 'none', y: top, height, size: groupSizes.get(key) ?? perColumn.flat().length, collapsed: collapsed.has(key) });
-		top += height + LANE_GAP;
-	}
+		return { key, label: info?.label ?? '', kind: headed ? info?.kind ?? 'service' : 'none', ...boxes[index], size: groupSizes.get(key) ?? blocks[index].columns.flat().length, collapsed: collapsed.has(key) };
+	});
 
 	const addressOf = (id: string) => items.get(id)!.address;
 	const nodes: PlanGraphNode[] = [...items.entries()].map(([id, item]) => ({
@@ -409,6 +504,9 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		status: item.status,
 		...(item.group ? { group: item.group } : {}),
 		...(item.members !== undefined ? { members: item.members, memberActions: item.memberActions ?? {} } : {}),
+		...(item.action !== 'group' && item.copies.length > 1 ? { addresses: item.copies.map(copy => copy.address) } : {}),
+		...(item.copies.length > 1 || item.action === 'group' ? { tally: tallyOf(item.copies) } : {}),
+		...(item.offCanvas ? { offCanvas: item.offCanvas } : {}),
 		...position.get(id)!,
 		dependsOn: edgesInView.filter(d => d.to === id).map(d => addressOf(d.from)).sort(),
 		neededBy: edgesInView.filter(d => d.from === id).map(d => addressOf(d.to)).sort(),
@@ -416,7 +514,7 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 	const statusById = new Map(nodes.map(n => [n.id, n.status]));
 	const edges: PlanGraphEdge[] = edgesInView.map(d => ({ id: `${d.from}>${d.to}`, source: d.from, target: d.to, active: statusById.get(d.from) === 'applying' }));
 	const groups = [...groupSizes.entries()].sort((a, b) => (laneIndex.get(a[0]) ?? 0) - (laneIndex.get(b[0]) ?? 0)).map(([key, size]) => ({ key, label: laneInfo.get(key)?.label ?? key, size, collapsed: collapsed.has(key) }));
-	return { nodes, edges, operations, groups, lanes, levels: order.length, width: LANE_INSET * 2 + Math.max(0, order.length - 1) * COLUMN_WIDTH + NODE_WIDTH };
+	return { nodes, edges, operations, groups, lanes, levels: compact ? 0 : order.length, compact, width };
 }
 
 /** Counts edge crossings between adjacent columns (for tests and layout checks). */

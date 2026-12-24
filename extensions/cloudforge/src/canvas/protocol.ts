@@ -12,7 +12,8 @@ import { knownArmType, type AzureExistingResourcesPayload } from './existingClou
 import type { FormSchema } from './schemaForm';
 import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
-import type { CloudDriftView } from '../deploy/cloudDrift';
+import type { CloudDriftView, PlannedChange } from '../deploy/cloudDrift';
+import type { CloudPageKind } from '../deploy/cloudLinks';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 
@@ -737,6 +738,8 @@ export interface CanvasEnginePlanReport {
 	readonly durationMs: number;
 	readonly summary: CanvasEnginePlanSummary;
 	readonly resourceChanges: readonly CanvasEnginePlanResourceChange[];
+	/** The old and new value of each setting, against the last saved state. */
+	readonly planned?: readonly PlannedChange[];
 	readonly outputChanges: readonly CanvasEnginePlanOutputChange[];
 	readonly diagnostics: readonly CanvasEngineValidateDiagnostic[];
 	readonly truncated: boolean;
@@ -1670,6 +1673,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
 	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
+	/** The resource in its cloud portal, or the log there that says who changed it. */
+	| { readonly type: 'openCloudResource'; readonly address: string; readonly page: CloudPageKind }
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
 	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
@@ -2852,6 +2857,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return { type: 'selectVarFile' };
 			}
 			return isValidVarFileName(value.varFile) ? { type: 'selectVarFile', varFile: value.varFile } : undefined;
+		case 'openCloudResource':
+			return typeof value.address === 'string' && value.address.length > 0 && value.address.length <= 512 && (value.page === 'resource' || value.page === 'activity') ? { type: 'openCloudResource', address: value.address, page: value.page } : undefined;
 		case 'openCloudAccounts': {
 			const provider = value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google' ? value.provider : undefined;
 			if (value.provider !== undefined && value.provider !== '' && !provider) {
