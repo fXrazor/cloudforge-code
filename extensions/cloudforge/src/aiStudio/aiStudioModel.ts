@@ -170,6 +170,11 @@ export interface BridgeModel {
 	readonly name: string;
 	readonly maxInputTokens: number;
 	readonly maxOutputTokens: number;
+	/** Runs on this computer, so its speed depends on this computer. */
+	readonly local?: boolean;
+	/** False for a model that cannot use tools: it can answer, but it cannot read or change the architecture. */
+	readonly tools?: boolean;
+	readonly sizeBytes?: number;
 }
 
 /** OpenCode model keys: letters, digits, dot, dash and underscore. */
@@ -212,6 +217,58 @@ export function modelLabel(model: { readonly providerID: string; readonly name: 
 	return source ? `${source} · ${model.name}` : model.name;
 }
 
+/** The largest local model CloudForge picks by itself. A larger one is often too slow; the person can still choose it. */
+const COMFORTABLE_LOCAL_BYTES = 12 * 1024 ** 3;
+
+/**
+ * The model to start with when the person has not chosen one: a subscription they connected, then a cloud model, then
+ * the most capable model on this computer. One without tools comes last, because it cannot read the architecture.
+ */
+export function preferredModel<M extends { readonly providerID: string; readonly id: string }>(models: readonly M[], facts: ReadonlyMap<string, BridgeModel>): M | undefined {
+	const score = (model: M): number => {
+		if (model.providerID !== BRIDGE_PROVIDER_ID) { return 4; }
+		const fact = facts.get(model.id);
+		if (fact?.tools === false) { return 0; }
+		if (!fact?.local) { return 3; }
+		const size = fact.sizeBytes ?? 0;
+		return size > COMFORTABLE_LOCAL_BYTES ? 1 : 1 + size / COMFORTABLE_LOCAL_BYTES;
+	};
+	return models.reduce<M | undefined>((best, model) => !best || score(model) > score(best) ? model : best, undefined);
+}
+
+/** What to know before an agent works with this model, or nothing when it is a good fit. */
+export function modelAdvice(model: BridgeModel | undefined): string | undefined {
+	if (model?.tools === false) {
+		return 'This model cannot use tools, so it cannot read or change your architecture. Choose another model to build with an agent.';
+	}
+	// About 7 billion parameters at the usual 4-bit size.
+	if (model?.local && model.sizeBytes !== undefined && model.sizeBytes < 4 * 1024 ** 3) {
+		return 'This is a small model on this computer. It can explain and answer, but it often fails to finish a design. Use Claude, ChatGPT or a larger model to build.';
+	}
+	return undefined;
+}
+
+/** What to say while the model is silent. `long` is after a minute, `begun` when part of the answer is already there. */
+export function waitingText(name: string, local: boolean, begun: boolean, long: boolean): string {
+	if (begun) {
+		return long ? `${name} is still working. You can wait, or stop and ask for something smaller.` : `${name} is working`;
+	}
+	if (!local) {
+		return long ? `No reply from ${name} yet. You can wait, or stop and choose another model.` : `Waiting for ${name}`;
+	}
+	return long ? `${name} is still reading. This computer runs the model itself, so the first answer can take a few minutes. A cloud model answers in seconds.`
+		: `${name} is starting on this computer and reading your request`;
+}
+
+/**
+ * The agent a chat uses. The engine lists its own coding agents first and CloudForge's a moment later, so an agent that
+ * is not in the list yet is kept, and the Architect is the start. `settled` is true when no more agents will come.
+ */
+export function chosenAgent(wanted: string | undefined, agents: readonly { readonly id: string }[], settled: boolean): string | undefined {
+	if (wanted && (!settled || agents.some(agent => agent.id === wanted))) { return wanted; }
+	return agents.find(agent => agent.id === 'architect')?.id ?? (settled ? agents[0]?.id : wanted ?? 'architect');
+}
+
 /** The engine `providers` entry for the bridge. The engine only lists it once `BRIDGE_KEY_ENV` is set. */
 export function bridgeProviderConfig(baseURL: string, models: readonly BridgeModel[]): Record<string, unknown> {
 	return {
@@ -222,11 +279,29 @@ export function bridgeProviderConfig(baseURL: string, models: readonly BridgeMod
 			settings: { baseURL },
 			models: Object.fromEntries(models.map(model => [model.key, {
 				name: model.name,
-				capabilities: { tools: true, input: ['text'], output: ['text'] },
+				capabilities: { tools: model.tools !== false, input: ['text'], output: ['text'] },
 				limit: { context: Math.max(model.maxInputTokens, 4096), output: Math.max(model.maxOutputTokens, 1024) }
 			}]))
 		}
 	};
+}
+
+/** Added to the bridge's address by the chat, so the bridge can tell it from the Agents tab. */
+export const BRIDGE_CHAT_PATH = '/studio';
+
+/** Coding and web tools, and CloudForge tools that others cover, that only one kind of work needs, or that take long to learn. */
+const HEAVY_TOOL = /^(subagent|shell|glob|grep|webfetch|websearch|skill|cancel)$|cloudforge_(path|get_guide|service_graph|list_proposals|explain_resource|read_architecture_context|inspect_dependencies|preview_provider_upgrade|prepare_learning_task|get_topology_blueprint|scaffold_topology)$/;
+const LIVE_TOOL = /cloudforge_live_\w+$/;
+
+/**
+ * The tools a model on this computer is offered. It reads every description before its first word, which takes minutes
+ * without a fast graphics card, and the more it has to choose from the more often it chooses wrong. An agent that edits
+ * files itself keeps everything, because it works with those tools. In the chat a change goes out as a proposal, so
+ * live edits stay with the Agents tab.
+ */
+export function localTools<T extends { readonly name: string }>(tools: readonly T[], chat: boolean): readonly T[] {
+	if (tools.some(tool => /^(edit|write|patch)$/.test(tool.name))) { return tools; }
+	return tools.filter(tool => !HEAVY_TOOL.test(tool.name) && !(chat && LIVE_TOOL.test(tool.name)));
 }
 
 export type BridgeMessage =
@@ -306,7 +381,7 @@ export function parseBridgeRequest(body: unknown): BridgeRequest | string {
 	return { model: body.model, stream: body.stream === true, messages, tools };
 }
 
-export type BridgePart = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'toolCall'; readonly id: string; readonly name: string; readonly input: unknown };
+export type BridgePart = { readonly kind: 'text' | 'thinking'; readonly text: string } | { readonly kind: 'toolCall'; readonly id: string; readonly name: string; readonly input: unknown };
 
 export interface BridgeUsage { readonly prompt_tokens: number; readonly completion_tokens: number; readonly total_tokens: number }
 
@@ -317,7 +392,7 @@ export interface BridgeUsage { readonly prompt_tokens: number; readonly completi
 export function bridgeUsage(request: BridgeRequest, parts: readonly BridgePart[]): BridgeUsage {
 	const tokens = (value: unknown) => Math.ceil((typeof value === 'string' ? value : JSON.stringify(value) ?? '').length / 3.5);
 	const prompt_tokens = tokens(request.messages) + (request.tools.length ? tokens(request.tools) : 0);
-	const completion_tokens = parts.reduce((sum, part) => sum + tokens(part.kind === 'text' ? part.text : [part.name, part.input]), 0);
+	const completion_tokens = parts.reduce((sum, part) => sum + tokens(part.kind === 'toolCall' ? [part.name, part.input] : part.text), 0);
 	return { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
 }
 
@@ -355,12 +430,17 @@ export class BridgeStream {
 	part(part: BridgePart): string {
 		const role = this.started ? {} : { role: 'assistant' };
 		this.started = true;
-		if (part.kind === 'text') {
-			return this.chunk({ ...role, content: part.text }, null);
+		if (part.kind !== 'toolCall') {
+			return this.chunk({ ...role, [part.kind === 'text' ? 'content' : 'reasoning_content']: part.text }, null);
 		}
 		this.sawTool = true;
 		const index = this.toolIndex++;
 		return this.chunk({ ...role, tool_calls: [{ index, id: part.id, type: 'function', function: { name: part.name, arguments: JSON.stringify(part.input ?? {}) } }] }, null);
+	}
+
+	/** Keeps the connection open while a model on this computer loads and reads. Clients skip these lines. */
+	waiting(): string {
+		return ': waiting for the model\n\n';
 	}
 
 	end(usage?: BridgeUsage): string {
@@ -410,16 +490,54 @@ export type StudioEvent =
 	| { readonly type: 'failed'; readonly sessionID: string; readonly message: string }
 	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
 	| { readonly type: 'tool'; readonly sessionID: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
-	| { readonly type: 'permission'; readonly sessionID: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string }
+	/** `askedBy` is the session of a helper agent this chat started. The answer goes to that session. */
+	| { readonly type: 'permission'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string }
+	| { readonly type: 'question'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly questions: readonly AgentQuestion[] }
+	| { readonly type: 'answered'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly skipped: boolean }
 	| { readonly type: 'disconnected'; readonly message: string };
+
+/** One thing an agent asks. The person picks from the options or writes something else. */
+export interface AgentQuestion {
+	readonly key: string;
+	readonly title?: string;
+	readonly text: string;
+	readonly options: readonly { readonly value: string; readonly label: string; readonly description?: string }[];
+	readonly multiple: boolean;
+}
+
+export type QuestionAnswer = Readonly<Record<string, string | readonly string[]>>;
 
 export type StudioItem =
 	| { readonly kind: 'user'; readonly id: string; readonly text: string }
 	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
 	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
-	| { readonly kind: 'permission'; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; readonly answer?: 'once' | 'always' | 'reject' }
+	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
+	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
+	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' }
 	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }
 	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error'; /** The message before it can be sent again. */ readonly retry?: boolean };
+
+/** A change an agent sent for review. Nothing is written until the person applies it. */
+export interface ProposedChange {
+	readonly title: string;
+	readonly summary: string;
+	readonly files: readonly string[];
+}
+
+/** Reviews a proposed change from the conversation it was made in. */
+export interface ChangeReview {
+	read(id: string): Promise<ProposedChange | undefined>;
+	/** Opens the change beside the current file. */
+	show(id: string, file: string): Promise<void>;
+	/** `outdated` when the architecture changed after the agent wrote it. */
+	apply(id: string): Promise<'applied' | 'outdated' | 'failed'>;
+	discard(id: string): Promise<boolean>;
+}
+
+/** The proposal a CloudForge tool just stored, from what the tool answered. */
+export function proposalIn(toolName: string, output: string | undefined): string | undefined {
+	return /cloudforge_(submit_proposal|scaffold_from_template|scaffold_topology)$/.test(toolName) ? /\bprop-[0-9a-f]{32}\b/.exec(output ?? '')?.[0] : undefined;
+}
 
 export interface Transcript {
 	readonly sessionID?: string;
@@ -441,11 +559,12 @@ function upsert(items: readonly StudioItem[], id: string, kind: StudioItem['kind
 	return next;
 }
 
-/** A tool still running when its turn ends never reports back; it must not spin forever. */
+/** Whatever still waits when a turn ends never reports back: a tool must not spin, and a button must not lead nowhere. */
 function settled(items: readonly StudioItem[]): readonly StudioItem[] {
-	return items.some(item => item.kind === 'tool' && item.status === 'running')
-		? items.map(item => item.kind === 'tool' && item.status === 'running' ? { ...item, status: 'failed' as const } : item)
-		: items;
+	return items.map(item => item.kind === 'tool' && item.status === 'running' ? { ...item, status: 'failed' as const }
+		: item.kind === 'permission' && !item.answer ? { ...item, answer: 'over' as const }
+			: item.kind === 'question' && item.state === 'waiting' ? { ...item, state: 'skipped' as const }
+				: item);
 }
 
 /** Folds one engine event into the transcript of the session on screen. Events for other sessions are ignored. */
@@ -488,8 +607,42 @@ export function applyEvent(transcript: Transcript, event: StudioEvent): Transcri
 				})
 			};
 		case 'permission':
-			return { ...transcript, items: upsert(transcript.items, event.id, 'permission', () => ({ kind: 'permission', id: event.id, action: event.action, resources: event.resources, message: event.message })) };
+			return { ...transcript, items: upsert(transcript.items, event.id, 'permission', () => ({ kind: 'permission', id: event.id, askedBy: event.askedBy, action: event.action, resources: event.resources, message: event.message })) };
+		case 'question':
+			return { ...transcript, items: upsert(transcript.items, event.id, 'question', () => ({ kind: 'question', id: event.id, askedBy: event.askedBy, questions: event.questions, state: 'waiting' })) };
+		case 'answered':
+			return { ...transcript, items: transcript.items.map(item => item.kind === 'question' && item.id === event.id && item.state === 'waiting' ? { ...item, state: event.skipped ? 'skipped' : 'answered' } : item) };
 	}
+}
+
+/** True while the agent can only go on once the person has answered. */
+export function waitsForPerson(transcript: Transcript): boolean {
+	return transcript.items.some(item => item.kind === 'permission' && !item.answer || item.kind === 'question' && item.state === 'waiting');
+}
+
+/**
+ * What the person filled in on a question card. A field holds the chosen option or options, and `<key>-own` what they
+ * wrote themselves, which comes first when only one answer is possible. Undefined while there is nothing to send.
+ */
+export function questionAnswer(questions: readonly AgentQuestion[], fields: Readonly<Record<string, unknown>>): QuestionAnswer | undefined {
+	const answer: Record<string, string | string[]> = {};
+	for (const question of questions) {
+		const own = fields[`${question.key}-own`];
+		const text = typeof own === 'string' ? own.trim().slice(0, 4000) : '';
+		const chosen = fields[question.key];
+		const picked = (Array.isArray(chosen) ? chosen : [chosen]).filter(value => question.options.some(option => option.value === value)) as string[];
+		if (question.multiple) {
+			const all = text ? [...picked, text] : picked;
+			if (all.length) { answer[question.key] = all; }
+		} else if (text || picked.length) {
+			answer[question.key] = text || picked[0];
+		}
+	}
+	return Object.keys(answer).length ? answer : undefined;
+}
+
+export function answerQuestion(transcript: Transcript, id: string, answer: QuestionAnswer | undefined): Transcript {
+	return { ...transcript, items: transcript.items.map(item => item.kind === 'question' && item.id === id ? { ...item, state: answer ? 'answered' : 'skipped', answer } : item) };
 }
 
 export function answerPermission(transcript: Transcript, id: string, answer: 'once' | 'always' | 'reject'): Transcript {

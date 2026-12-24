@@ -284,8 +284,14 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    }
    return undefined;
   })();
+  const regionHint = <div key={name} className="vm-size-field-wrap">
+   {fieldNode}
+   <p className="field-help">Choose this resource’s Region to see what is available there.</p>
+  </div>;
   const live = (props: Omit<LiveOfferingPickerProps, 'value' | 'onSelect'> & { warning?: string }) => {
    const { warning, ...picker } = props;
+   // Every per-region list is empty until there is a region: say so rather than show no list at all.
+   if (picker.location === '') { return regionHint; }
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
     <LiveOfferingPicker {...picker} value={display} onSelect={update}>
@@ -295,7 +301,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   };
   const ok = <T,>(payload: { status: string } | undefined | null, list: (payload: never) => readonly T[]): readonly T[] => payload?.status === 'ok' ? list(payload as never) : [];
   const problemOf = (payload: { status: string } | undefined | null, notice: (payload: never) => string | undefined) => payload && payload.status !== 'ok' ? notice(payload as never) : undefined;
-  if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
+  if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings) {
+   if (!vmLocation) { return regionHint; }
    const priced = !!vmPrices && (vmPrices.status === 'ok' || vmPrices.status === 'partial');
    const columns: OfferingColumn[] = [{ key: 'name', label: 'Size' }, { key: 'family', label: 'Family', hideInSummary: true }, { key: 'cpu', label: 'vCPU', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'zones', label: 'Zones', hideInSummary: true }, ...(priced ? [{ key: 'price', label: 'Price / month', numeric: true }] : [])];
    const rows = ok(vmOfferingPayload, (payload: HostAzureVmSizesPayload) => payload.skus).map((sku): OfferingRow => {
@@ -316,137 +323,113 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const aksLocation = normalizeAzureLocation(resource.region);
    const aksState = aksLocation ? azureAksOfferings.byLocation[aksLocation] : undefined;
    const aksPayload = aksState?.data ?? undefined;
-   if (aksLocation) {
-    return live({ noun: 'Kubernetes version', location: aksLocation, loading: !!aksState?.loading, loaded: !!aksPayload, problem: problemOf(aksPayload, aksVersionsStatusNotice), loadLabel: 'Load live AKS versions (' + aksLocation + ')', onLoad: refresh => azureAksOfferings.onLoad(aksLocation, refresh), warning: aksVersionPreviewWarning(aksPayload, display),
-     columns: [{ key: 'version', label: 'Version' }, { key: 'support', label: 'Support' }],
-     rows: ok(aksPayload, (payload: HostAzureAksVersionsPayload) => payload.versions).map(item => ({ value: item.version, badges: item.isPreview ? ['Preview'] : [], cells: { version: item.version, support: [item.isDefault ? 'Default' : '', item.isLts ? 'LTS' : ''].filter(Boolean).join(', ') } })) });
-   }
+   return live({ noun: 'Kubernetes version', location: aksLocation, loading: !!aksState?.loading, loaded: !!aksPayload, problem: problemOf(aksPayload, aksVersionsStatusNotice), loadLabel: 'Load live AKS versions (' + aksLocation + ')', onLoad: refresh => azureAksOfferings.onLoad(aksLocation, refresh), warning: aksVersionPreviewWarning(aksPayload, display),
+    columns: [{ key: 'version', label: 'Version' }, { key: 'support', label: 'Support' }],
+    rows: ok(aksPayload, (payload: HostAzureAksVersionsPayload) => payload.versions).map(item => ({ value: item.version, badges: item.isPreview ? ['Preview'] : [], cells: { version: item.version, support: [item.isDefault ? 'Default' : '', item.isLts ? 'LTS' : ''].filter(Boolean).join(', ') } })) });
   }
   if (path === 'storage_account_type' && typeName === 'azurerm_managed_disk' && azureDiskOfferings) {
    const diskLocation = normalizeAzureLocation(resource.region);
    const diskState = diskLocation ? azureDiskOfferings.byLocation[diskLocation] : undefined;
    const diskPayload = diskState?.data ?? undefined;
-   if (diskLocation) {
-    return live({ noun: 'Disk SKU', location: diskLocation, loading: !!diskState?.loading, loaded: !!diskPayload, problem: problemOf(diskPayload, diskSkusStatusNotice), loadLabel: 'Load live disk SKUs (' + diskLocation + ')', onLoad: refresh => azureDiskOfferings.onLoad(diskLocation, refresh), warning: diskSkuRestrictionWarning(diskPayload, display),
-     columns: [{ key: 'name', label: 'SKU' }, { key: 'tier', label: 'Tier' }, { key: 'zones', label: 'Zones' }],
-     rows: ok(diskPayload, (payload: HostAzureDiskSkusPayload) => payload.skus).map(sku => ({ value: sku.name, restricted: sku.restricted, title: sku.restrictionReason, cells: { name: sku.name, tier: sku.tier, zones: sku.zones.join(', ') } })) });
-   }
+   return live({ noun: 'Disk SKU', location: diskLocation, loading: !!diskState?.loading, loaded: !!diskPayload, problem: problemOf(diskPayload, diskSkusStatusNotice), loadLabel: 'Load live disk SKUs (' + diskLocation + ')', onLoad: refresh => azureDiskOfferings.onLoad(diskLocation, refresh), warning: diskSkuRestrictionWarning(diskPayload, display),
+    columns: [{ key: 'name', label: 'SKU' }, { key: 'tier', label: 'Tier' }, { key: 'zones', label: 'Zones' }],
+    rows: ok(diskPayload, (payload: HostAzureDiskSkusPayload) => payload.skus).map(sku => ({ value: sku.name, restricted: sku.restricted, title: sku.restrictionReason, cells: { name: sku.name, tier: sku.tier, zones: sku.zones.join(', ') } })) });
   }
   if (path === 'instance_type' && isAwsEc2InstanceTypeResource(typeName) && awsInstanceTypeOfferings) {
    const awsRegion = normalizeAwsRegion(resource.region);
    const ec2State = awsRegion ? awsInstanceTypeOfferings.byRegion[awsRegion] : undefined;
    const ec2Payload = ec2State?.data ?? undefined;
-   if (awsRegion) {
-    return live({ noun: 'Instance type', location: awsRegion, loading: !!ec2State?.loading, loaded: !!ec2Payload, problem: problemOf(ec2Payload, awsInstanceTypesStatusNotice), loadLabel: 'Load live instance types (' + awsRegion + ')', onLoad: refresh => awsInstanceTypeOfferings.onLoad(awsRegion, refresh),
-     columns: [{ key: 'name', label: 'Instance type' }, { key: 'family', label: 'Family' }, { key: 'zones', label: 'Availability zones', numeric: true }],
-     rows: ok(ec2Payload, (payload: HostAwsInstanceTypesPayload) => payload.instanceTypes).map(item => ({ value: item.name, cells: { name: item.name, family: item.family, zones: item.zones.length ? item.zones.length + ' AZ' + (item.zones.length === 1 ? '' : 's') : undefined } })) });
-   }
+   return live({ noun: 'Instance type', location: awsRegion, loading: !!ec2State?.loading, loaded: !!ec2Payload, problem: problemOf(ec2Payload, awsInstanceTypesStatusNotice), loadLabel: 'Load live instance types (' + awsRegion + ')', onLoad: refresh => awsInstanceTypeOfferings.onLoad(awsRegion, refresh),
+    columns: [{ key: 'name', label: 'Instance type' }, { key: 'family', label: 'Family' }, { key: 'zones', label: 'Availability zones', numeric: true }],
+    rows: ok(ec2Payload, (payload: HostAwsInstanceTypesPayload) => payload.instanceTypes).map(item => ({ value: item.name, cells: { name: item.name, family: item.family, zones: item.zones.length ? item.zones.length + ' AZ' + (item.zones.length === 1 ? '' : 's') : undefined } })) });
   }
   if (path === 'version' && typeName === 'aws_eks_cluster' && awsEksOfferings) {
    const awsRegion = normalizeAwsRegion(resource.region);
    const eksState = awsRegion ? awsEksOfferings.byRegion[awsRegion] : undefined;
    const eksPayload = eksState?.data ?? undefined;
-   if (awsRegion) {
-    return live({ noun: 'Kubernetes version', location: awsRegion, loading: !!eksState?.loading, loaded: !!eksPayload, problem: problemOf(eksPayload, awsEksVersionsStatusNotice), loadLabel: 'Load live EKS versions (' + awsRegion + ')', onLoad: refresh => awsEksOfferings.onLoad(awsRegion, refresh), warning: awsEksVersionSupportWarning(eksPayload, display),
-     columns: [{ key: 'version', label: 'Version' }, { key: 'status', label: 'Support' }, { key: 'platform', label: 'Platform version', hideInSummary: true }],
-     rows: ok(eksPayload, (payload: HostAwsEksVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: [v.isDefault ? 'Default' : '', v.status === 'EXTENDED_SUPPORT' ? 'Extended' : ''].filter(Boolean), cells: { version: v.version, status: v.status?.replaceAll('_', ' ').toLowerCase(), platform: v.defaultPlatformVersion } })) });
-   }
+   return live({ noun: 'Kubernetes version', location: awsRegion, loading: !!eksState?.loading, loaded: !!eksPayload, problem: problemOf(eksPayload, awsEksVersionsStatusNotice), loadLabel: 'Load live EKS versions (' + awsRegion + ')', onLoad: refresh => awsEksOfferings.onLoad(awsRegion, refresh), warning: awsEksVersionSupportWarning(eksPayload, display),
+    columns: [{ key: 'version', label: 'Version' }, { key: 'status', label: 'Support' }, { key: 'platform', label: 'Platform version', hideInSummary: true }],
+    rows: ok(eksPayload, (payload: HostAwsEksVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: [v.isDefault ? 'Default' : '', v.status === 'EXTENDED_SUPPORT' ? 'Extended' : ''].filter(Boolean), cells: { version: v.version, status: v.status?.replaceAll('_', ' ').toLowerCase(), platform: v.defaultPlatformVersion } })) });
   }
   if (path === 'machine_type' && isGcpComputeInstanceResource(typeName) && gcpMachineTypeOfferings) {
    const gcpLoc = normalizeGcpLocation(resource.settings.zone || resource.region);
    const mtState = gcpLoc ? gcpMachineTypeOfferings.byLocation[gcpLoc] : undefined;
    const mtPayload = mtState?.data ?? undefined;
-   if (gcpLoc) {
-    return live({ noun: 'Machine type', location: gcpLoc, loading: !!mtState?.loading, loaded: !!mtPayload, problem: problemOf(mtPayload, gcpMachineTypesStatusNotice), loadLabel: 'Load live machine types (' + gcpLoc + ')', onLoad: refresh => gcpMachineTypeOfferings.onLoad(gcpLoc, refresh),
-     columns: [{ key: 'name', label: 'Machine type' }, { key: 'cpu', label: 'vCPU', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'description', label: 'Description', hideInSummary: true }],
-     rows: ok(mtPayload, (payload: HostGcpMachineTypesPayload) => payload.machineTypes).map(item => ({ value: item.name, badges: item.isSharedCpu ? ['Shared core'] : [], cells: { name: item.name, cpu: item.guestCpus ? item.guestCpus + ' vCPU' : undefined, memory: item.memoryMb ? +(item.memoryMb / 1024).toFixed(2) + ' GB' : undefined, description: item.description }, sort: { cpu: item.guestCpus, memory: item.memoryMb } })) });
-   }
+   return live({ noun: 'Machine type', location: gcpLoc, loading: !!mtState?.loading, loaded: !!mtPayload, problem: problemOf(mtPayload, gcpMachineTypesStatusNotice), loadLabel: 'Load live machine types (' + gcpLoc + ')', onLoad: refresh => gcpMachineTypeOfferings.onLoad(gcpLoc, refresh),
+    columns: [{ key: 'name', label: 'Machine type' }, { key: 'cpu', label: 'vCPU', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'description', label: 'Description', hideInSummary: true }],
+    rows: ok(mtPayload, (payload: HostGcpMachineTypesPayload) => payload.machineTypes).map(item => ({ value: item.name, badges: item.isSharedCpu ? ['Shared core'] : [], cells: { name: item.name, cpu: item.guestCpus ? item.guestCpus + ' vCPU' : undefined, memory: item.memoryMb ? +(item.memoryMb / 1024).toFixed(2) + ' GB' : undefined, description: item.description }, sort: { cpu: item.guestCpus, memory: item.memoryMb } })) });
   }
   if (path === 'min_master_version' && typeName === 'google_container_cluster' && gcpGkeOfferings) {
    const gcpLoc = normalizeGcpLocation(resource.settings.location || resource.region);
    const gkeState = gcpLoc ? gcpGkeOfferings.byLocation[gcpLoc] : undefined;
    const gkePayload = gkeState?.data ?? undefined;
-   if (gcpLoc) {
-    return live({ noun: 'GKE version', location: gcpLoc, loading: !!gkeState?.loading, loaded: !!gkePayload, problem: problemOf(gkePayload, gcpGkeVersionsStatusNotice), loadLabel: 'Load live GKE versions (' + gcpLoc + ')', onLoad: refresh => gcpGkeOfferings.onLoad(gcpLoc, refresh), warning: gcpGkeRapidWarning(gkePayload, display),
-     columns: [{ key: 'version', label: 'Version' }, { key: 'channel', label: 'Channel' }],
-     rows: ok(gkePayload, (payload: HostGcpGkeVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: v.isDefault ? ['Default'] : [], cells: { version: v.version, channel: v.channel } })) });
-   }
+   return live({ noun: 'GKE version', location: gcpLoc, loading: !!gkeState?.loading, loaded: !!gkePayload, problem: problemOf(gkePayload, gcpGkeVersionsStatusNotice), loadLabel: 'Load live GKE versions (' + gcpLoc + ')', onLoad: refresh => gcpGkeOfferings.onLoad(gcpLoc, refresh), warning: gcpGkeRapidWarning(gkePayload, display),
+    columns: [{ key: 'version', label: 'Version' }, { key: 'channel', label: 'Channel' }],
+    rows: ok(gkePayload, (payload: HostGcpGkeVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: v.isDefault ? ['Default'] : [], cells: { version: v.version, channel: v.channel } })) });
   }
   if ((path === 'sku_name' || path === 'version') && typeName === 'azurerm_postgresql_flexible_server' && azurePostgresOfferings) {
    const pgLoc = normalizeAzureLocation(resource.region);
    const pgState = pgLoc ? azurePostgresOfferings.byLocation[pgLoc] : undefined;
    const pgPayload = pgState?.data ?? undefined;
-   if (pgLoc) {
-    const common = { location: pgLoc, loading: !!pgState?.loading, loaded: !!pgPayload, problem: problemOf(pgPayload, azurePostgresStatusNotice), loadLabel: 'Load live PostgreSQL SKUs (' + pgLoc + ')', onLoad: (refresh: boolean) => azurePostgresOfferings.onLoad(pgLoc, refresh) };
-    return path === 'sku_name'
-     ? live({ ...common, noun: 'PostgreSQL SKU', columns: [{ key: 'name', label: 'SKU' }, { key: 'tier', label: 'Tier' }, { key: 'cores', label: 'vCores', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'zones', label: 'Zones', hideInSummary: true }, { key: 'ha', label: 'Zone-redundant HA', hideInSummary: true }],
-      rows: ok(pgPayload, (payload: HostAzurePostgresSkusPayload) => payload.skus).map(sku => ({ value: sku.skuName, cells: { name: sku.skuName, tier: sku.tier, cores: sku.vCores ? sku.vCores + ' vCores' : undefined, memory: sku.memoryGb ? sku.memoryGb + ' GB' : undefined, zones: sku.zones.join(', '), ha: sku.zoneRedundantHa ? 'Yes' : 'No' }, sort: { cores: sku.vCores, memory: sku.memoryGb } })) })
-     : live({ ...common, noun: 'PostgreSQL version', columns: [{ key: 'version', label: 'Version', numeric: true }],
-      rows: ok(pgPayload, (payload: HostAzurePostgresSkusPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
-   }
+   const common = { location: pgLoc, loading: !!pgState?.loading, loaded: !!pgPayload, problem: problemOf(pgPayload, azurePostgresStatusNotice), loadLabel: 'Load live PostgreSQL SKUs (' + pgLoc + ')', onLoad: (refresh: boolean) => azurePostgresOfferings.onLoad(pgLoc, refresh) };
+   return path === 'sku_name'
+    ? live({ ...common, noun: 'PostgreSQL SKU', columns: [{ key: 'name', label: 'SKU' }, { key: 'tier', label: 'Tier' }, { key: 'cores', label: 'vCores', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'zones', label: 'Zones', hideInSummary: true }, { key: 'ha', label: 'Zone-redundant HA', hideInSummary: true }],
+     rows: ok(pgPayload, (payload: HostAzurePostgresSkusPayload) => payload.skus).map(sku => ({ value: sku.skuName, cells: { name: sku.skuName, tier: sku.tier, cores: sku.vCores ? sku.vCores + ' vCores' : undefined, memory: sku.memoryGb ? sku.memoryGb + ' GB' : undefined, zones: sku.zones.join(', '), ha: sku.zoneRedundantHa ? 'Yes' : 'No' }, sort: { cores: sku.vCores, memory: sku.memoryGb } })) })
+    : live({ ...common, noun: 'PostgreSQL version', columns: [{ key: 'version', label: 'Version', numeric: true }],
+     rows: ok(pgPayload, (payload: HostAzurePostgresSkusPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
   }
   if ((path === 'instance_class' || path === 'engine_version') && typeName === 'aws_db_instance' && awsRdsOfferings) {
    const rdsRegion = normalizeAwsRegion(resource.region);
    const rdsEngine = normalizeAwsRdsEngine(resource.settings.engine);
    const rdsState = rdsRegion ? awsRdsOfferings.byKey[awsRdsCacheKey(rdsRegion, rdsEngine)] : undefined;
    const rdsPayload = rdsState?.data ?? undefined;
-   if (rdsRegion) {
-    const common = { location: rdsRegion, loading: !!rdsState?.loading, loaded: !!rdsPayload, problem: problemOf(rdsPayload, awsRdsStatusNotice), loadLabel: `Load live RDS ${rdsEngine} (${rdsRegion})`, onLoad: (refresh: boolean) => awsRdsOfferings.onLoad(rdsRegion, rdsEngine, refresh) };
-    return path === 'instance_class'
-     ? live({ ...common, noun: 'Instance class', columns: [{ key: 'name', label: 'Instance class' }, { key: 'multiAz', label: 'Multi-AZ' }],
-      rows: ok(rdsPayload, (payload: HostAwsRdsOfferingsPayload) => payload.instanceClasses).map(cls => ({ value: cls.name, cells: { name: cls.name, multiAz: cls.multiAz ? 'Yes' : 'No' } })) })
-     : live({ ...common, noun: rdsEngine + ' version', columns: [{ key: 'version', label: 'Version', numeric: true }],
-      rows: ok(rdsPayload, (payload: HostAwsRdsOfferingsPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
-   }
+   const common = { location: rdsRegion, loading: !!rdsState?.loading, loaded: !!rdsPayload, problem: problemOf(rdsPayload, awsRdsStatusNotice), loadLabel: `Load live RDS ${rdsEngine} (${rdsRegion})`, onLoad: (refresh: boolean) => awsRdsOfferings.onLoad(rdsRegion, rdsEngine, refresh) };
+   return path === 'instance_class'
+    ? live({ ...common, noun: 'Instance class', columns: [{ key: 'name', label: 'Instance class' }, { key: 'multiAz', label: 'Multi-AZ' }],
+     rows: ok(rdsPayload, (payload: HostAwsRdsOfferingsPayload) => payload.instanceClasses).map(cls => ({ value: cls.name, cells: { name: cls.name, multiAz: cls.multiAz ? 'Yes' : 'No' } })) })
+    : live({ ...common, noun: rdsEngine + ' version', columns: [{ key: 'version', label: 'Version', numeric: true }],
+     rows: ok(rdsPayload, (payload: HostAwsRdsOfferingsPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
   }
   if (path === 'tier' && typeName === 'google_sql_database_instance' && gcpSqlOfferings) {
    const sqlLoc = normalizeGcpLocation(resource.settings.region || resource.region);
    const sqlState = sqlLoc ? gcpSqlOfferings.byLocation[sqlLoc] : undefined;
    const sqlPayload = sqlState?.data ?? undefined;
-   if (sqlLoc) {
-    return live({ noun: 'Cloud SQL tier', location: sqlLoc, loading: !!sqlState?.loading, loaded: !!sqlPayload, problem: problemOf(sqlPayload, gcpSqlTiersStatusNotice), loadLabel: 'Load live Cloud SQL tiers (' + sqlLoc + ')', onLoad: refresh => gcpSqlOfferings.onLoad(sqlLoc, refresh),
-     columns: [{ key: 'name', label: 'Tier' }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'disk', label: 'Disk quota', numeric: true, hideInSummary: true }],
-     rows: ok(sqlPayload, (payload: HostGcpSqlTiersPayload) => payload.tiers).map(tier => ({ value: tier.name, cells: { name: tier.name, memory: tier.ramBytes ? +(tier.ramBytes / 1024 ** 3).toFixed(2) + ' GB' : undefined, disk: tier.diskQuotaBytes ? +(tier.diskQuotaBytes / 1024 ** 3).toFixed(0) + ' GB' : undefined }, sort: { memory: tier.ramBytes, disk: tier.diskQuotaBytes } })) });
-   }
+   return live({ noun: 'Cloud SQL tier', location: sqlLoc, loading: !!sqlState?.loading, loaded: !!sqlPayload, problem: problemOf(sqlPayload, gcpSqlTiersStatusNotice), loadLabel: 'Load live Cloud SQL tiers (' + sqlLoc + ')', onLoad: refresh => gcpSqlOfferings.onLoad(sqlLoc, refresh),
+    columns: [{ key: 'name', label: 'Tier' }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'disk', label: 'Disk quota', numeric: true, hideInSummary: true }],
+    rows: ok(sqlPayload, (payload: HostGcpSqlTiersPayload) => payload.tiers).map(tier => ({ value: tier.name, cells: { name: tier.name, memory: tier.ramBytes ? +(tier.ramBytes / 1024 ** 3).toFixed(2) + ' GB' : undefined, disk: tier.diskQuotaBytes ? +(tier.diskQuotaBytes / 1024 ** 3).toFixed(0) + ' GB' : undefined }, sort: { memory: tier.ramBytes, disk: tier.diskQuotaBytes } })) });
   }
   if ((path === 'account_replication_type' || path === 'account_tier') && typeName === 'azurerm_storage_account' && azureStorageOfferings) {
    const stLoc = normalizeAzureLocation(resource.region);
    const stState = stLoc ? azureStorageOfferings.byLocation[stLoc] : undefined;
    const stPayload = stState?.data ?? undefined;
-   if (stLoc) {
-    const replication = path === 'account_replication_type';
-    const skus = stPayload?.status === 'ok' ? filterAzureStorageSkus(stPayload.skus, replication ? resource.settings.account_tier : undefined, resource.settings.account_kind, '') : [];
-    const byValue = new Map<string, OfferingRow>();
-    for (const sku of skus) {
-     const value = replication ? sku.replication : sku.tier;
-     const previous = byValue.get(value);
-     const kinds = new Set([...(String(previous?.cells.kinds ?? '').split(', ').filter(Boolean)), sku.kind]);
-     byValue.set(value, { value, restricted: (previous?.restricted ?? true) && sku.restricted, title: sku.restrictionReason, cells: { value, sku: previous?.cells.sku ?? sku.name, kinds: [...kinds].join(', '), zones: previous?.cells.zones || sku.zones.join(', ') } });
-    }
-    return live({ noun: replication ? 'Replication' : 'Performance tier', location: stLoc, loading: !!stState?.loading, loaded: !!stPayload, problem: problemOf(stPayload, azureStorageSkusStatusNotice), loadLabel: 'Load live Storage SKUs (' + stLoc + ')', onLoad: refresh => azureStorageOfferings.onLoad(stLoc, refresh),
-     columns: [{ key: 'value', label: replication ? 'Replication' : 'Tier' }, { key: 'sku', label: 'SKU' }, { key: 'kinds', label: 'Account kinds', hideInSummary: true }, { key: 'zones', label: 'Zones', hideInSummary: true }],
-     rows: [...byValue.values()] });
+   const replication = path === 'account_replication_type';
+   const skus = stPayload?.status === 'ok' ? filterAzureStorageSkus(stPayload.skus, replication ? resource.settings.account_tier : undefined, resource.settings.account_kind, '') : [];
+   const byValue = new Map<string, OfferingRow>();
+   for (const sku of skus) {
+    const value = replication ? sku.replication : sku.tier;
+    const previous = byValue.get(value);
+    const kinds = new Set([...(String(previous?.cells.kinds ?? '').split(', ').filter(Boolean)), sku.kind]);
+    byValue.set(value, { value, restricted: (previous?.restricted ?? true) && sku.restricted, title: sku.restrictionReason, cells: { value, sku: previous?.cells.sku ?? sku.name, kinds: [...kinds].join(', '), zones: previous?.cells.zones || sku.zones.join(', ') } });
    }
+   return live({ noun: replication ? 'Replication' : 'Performance tier', location: stLoc, loading: !!stState?.loading, loaded: !!stPayload, problem: problemOf(stPayload, azureStorageSkusStatusNotice), loadLabel: 'Load live Storage SKUs (' + stLoc + ')', onLoad: refresh => azureStorageOfferings.onLoad(stLoc, refresh),
+    columns: [{ key: 'value', label: replication ? 'Replication' : 'Tier' }, { key: 'sku', label: 'SKU' }, { key: 'kinds', label: 'Account kinds', hideInSummary: true }, { key: 'zones', label: 'Zones', hideInSummary: true }],
+    rows: [...byValue.values()] });
   }
   if (path === 'availability_zone' && AWS_AZ_RESOURCE_TYPES.has(typeName) && awsAzOfferings) {
    const azRegion = normalizeAwsRegion(resource.region);
    const azState = azRegion ? awsAzOfferings.byRegion[azRegion] : undefined;
    const azPayload = azState?.data ?? undefined;
-   if (azRegion) {
-    return live({ noun: 'Availability zone', location: azRegion, loading: !!azState?.loading, loaded: !!azPayload, problem: problemOf(azPayload, awsAzsStatusNotice), loadLabel: 'Load live AZs (' + azRegion + ')', onLoad: refresh => awsAzOfferings.onLoad(azRegion, refresh), warning: staleRegionWarning,
-     columns: [{ key: 'name', label: 'Zone' }, { key: 'id', label: 'Zone ID' }],
-     rows: ok(azPayload, (payload: HostAwsAvailabilityZonesPayload) => payload.zones).map(z => ({ value: z.zoneName, cells: { name: z.zoneName, id: z.zoneId } })) });
-   }
+   return live({ noun: 'Availability zone', location: azRegion, loading: !!azState?.loading, loaded: !!azPayload, problem: problemOf(azPayload, awsAzsStatusNotice), loadLabel: 'Load live AZs (' + azRegion + ')', onLoad: refresh => awsAzOfferings.onLoad(azRegion, refresh), warning: staleRegionWarning,
+    columns: [{ key: 'name', label: 'Zone' }, { key: 'id', label: 'Zone ID' }],
+    rows: ok(azPayload, (payload: HostAwsAvailabilityZonesPayload) => payload.zones).map(z => ({ value: z.zoneName, cells: { name: z.zoneName, id: z.zoneId } })) });
   }
   if (path === 'zone' && GCP_ZONE_RESOURCE_TYPES.has(typeName) && gcpZoneOfferings) {
    const gzLoc = normalizeGcpLocation(resource.region);
    const gzState = gzLoc ? gcpZoneOfferings.byLocation[gzLoc] : undefined;
    const gzPayload = gzState?.data ?? undefined;
-   if (gzLoc) {
-    return live({ noun: 'Zone', location: gzLoc, loading: !!gzState?.loading, loaded: !!gzPayload, problem: problemOf(gzPayload, gcpZonesStatusNotice), loadLabel: 'Load live GCP zones (' + gzLoc + ')', onLoad: refresh => gcpZoneOfferings.onLoad(gzLoc, refresh), warning: staleRegionWarning,
-     columns: [{ key: 'name', label: 'Zone' }, { key: 'status', label: 'Status' }],
-     rows: ok(gzPayload, (payload: HostGcpZonesPayload) => payload.zones).map(z => ({ value: z.name, cells: { name: z.name, status: z.status } })) });
-   }
+   return live({ noun: 'Zone', location: gzLoc, loading: !!gzState?.loading, loaded: !!gzPayload, problem: problemOf(gzPayload, gcpZonesStatusNotice), loadLabel: 'Load live GCP zones (' + gzLoc + ')', onLoad: refresh => gcpZoneOfferings.onLoad(gzLoc, refresh), warning: staleRegionWarning,
+    columns: [{ key: 'name', label: 'Zone' }, { key: 'status', label: 'Status' }],
+    rows: ok(gzPayload, (payload: HostGcpZonesPayload) => payload.zones).map(z => ({ value: z.name, cells: { name: z.name, status: z.status } })) });
   }
   if (path === 'resource_group_name' && typeName.startsWith('azurerm_') && liveInventoryOfferings) {
    const rgState = liveInventoryOfferings.azureResourceGroups;
@@ -459,11 +442,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const vpcRegion = normalizeAwsRegion(resource.region);
    const vpcState = vpcRegion ? liveInventoryOfferings.awsVpcsByRegion[vpcRegion] : undefined;
    const vpcPayload = vpcState?.data ?? undefined;
-   if (vpcRegion) {
-    return live({ noun: 'VPC', location: vpcRegion, loading: !!vpcState?.loading, loaded: !!vpcPayload, problem: problemOf(vpcPayload, awsVpcsNotice), loadLabel: 'Use existing AWS VPC (' + vpcRegion + ')', onLoad: refresh => liveInventoryOfferings.onLoadAwsVpcs(vpcRegion, refresh),
-     columns: [{ key: 'id', label: 'VPC ID' }, { key: 'name', label: 'Name' }, { key: 'cidr', label: 'CIDR' }, { key: 'state', label: 'State', hideInSummary: true }],
-     rows: ok(vpcPayload, (payload: HostAwsVpcsPayload) => payload.vpcs).map(v => ({ value: v.vpcId, badges: v.isDefault ? ['Default'] : [], cells: { id: v.vpcId, name: v.name, cidr: v.cidrBlock, state: v.state } })) });
-   }
+   return live({ noun: 'VPC', location: vpcRegion, loading: !!vpcState?.loading, loaded: !!vpcPayload, problem: problemOf(vpcPayload, awsVpcsNotice), loadLabel: 'Use existing AWS VPC (' + vpcRegion + ')', onLoad: refresh => liveInventoryOfferings.onLoadAwsVpcs(vpcRegion, refresh),
+    columns: [{ key: 'id', label: 'VPC ID' }, { key: 'name', label: 'Name' }, { key: 'cidr', label: 'CIDR' }, { key: 'state', label: 'State', hideInSummary: true }],
+    rows: ok(vpcPayload, (payload: HostAwsVpcsPayload) => payload.vpcs).map(v => ({ value: v.vpcId, badges: v.isDefault ? ['Default'] : [], cells: { id: v.vpcId, name: v.name, cidr: v.cidrBlock, state: v.state } })) });
   }
   if (path === 'network' && typeName.startsWith('google_') && liveInventoryOfferings) {
    const netState = liveInventoryOfferings.gcpNetworks;

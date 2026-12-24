@@ -8,8 +8,9 @@
 
 import { EventEmitter, FileType, RelativePattern, Uri, workspace, type Disposable, type TextDocument } from 'vscode';
 import { listOf, propertyOf } from './pageModel.ts';
-import { mentionsOf, pageLibrary, readFile, type PageSummary, type ReadFile } from './pageLibrary.ts';
-import type { PageNames } from './pageModel.ts';
+import { pageAround, type PageAround } from './pageAround.ts';
+import { pageLibrary, readFile, type PageSummary, type ReadFile } from './pageLibrary.ts';
+import type { PageHeading, PageNames } from './pageModel.ts';
 
 const PAGES = '**/*.{md,markdown}'; const LEFT_OUT = '**/{node_modules,.git,.terraform,.terragrunt-cache,.venv,venv,vendor,dist,out,build,target}/**';
 const skipped = /(?:^|\/)(?:node_modules|\.git|\.terraform|\.terragrunt-cache|\.venv|venv|vendor|dist|out|build|target)\//; const MAX_FILES = 3000; const MAX_BYTES = 1_000_000;
@@ -84,7 +85,8 @@ export class DocumentIndex implements Disposable {
 	page(path: string): PageSummary | undefined { return this.library && this.byPath.get(path); }
 	find(name: string, from = ''): PageSummary | undefined { const path = this.names.find({ kind: 'page', target: name, wiki: true }, from); return path === undefined ? undefined : this.page(path); }
 	text(path: string): string | undefined { return this.files.get(path)?.text; }
-	mentions(page: PageSummary): string[] { return mentionsOf(page, [...this.files.values()], this.pages); }
+	around(page: PageSummary): PageAround { return pageAround(page, this.files, this.pages, this.names); }
+	headings(path: string): readonly PageHeading[] { return this.files.get(path)?.read.headings ?? []; }
 	/** The project's own start for a type of page, from `docs/templates`. */
 	template(label: string): string | undefined { const wanted = `${this.folder}/templates/${label}.md`.toLowerCase(); return [...this.files.values()].find(file => file.path.toLowerCase() === wanted)?.text; }
 }

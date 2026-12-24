@@ -84,7 +84,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			<ContainerBorderHit filled={!!containerFill && !technical && !data.resource.canvasLocked} />
 			<ElementResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
-			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
+			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt="" draggable={false}/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
 			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
 			{!data.childCount&&<div className="container-empty">Drop compatible resources here<span>Configure inheritance and attachments in Parameters</span></div>}
 		</div>;
@@ -96,7 +96,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			<Ports label="Design link"/>
 			<div className="resource-node-heading">
 				{data.resource.canvasLocked && <LockKeyhole size={12} aria-label="Canvas locked"/>}
-				<img src={'./assets/' + graphic.icon} alt="" />
+				<img src={'./assets/' + graphic.icon} alt="" draggable={false} />
 				{issueButton}
 				{commentPin}{docBadge}
 				{technical && <span title={metadata.label}>{metadata.label}</span>}

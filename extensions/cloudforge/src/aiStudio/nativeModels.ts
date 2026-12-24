@@ -4,9 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, win32 } from 'node:path';
 
 export const nativeModels = [
 	{ value: 'native:claude', label: 'Claude Code', command: 'claude' },
@@ -60,21 +61,68 @@ export function nativeFailure(model: NativeModel, stdout: string, stderr: string
 	return undefined;
 }
 
+export interface NativeLaunch { readonly file: string; readonly args: readonly string[]; readonly env?: Readonly<Record<string, string>> }
+
+/** The program an npm or pnpm command file (`codex.cmd`) starts, as a path relative to that file. */
+export function shimTarget(text: string): string | undefined {
+	const targets = [...text.matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:js|cjs|mjs|exe))"/gi)].map(match => match[1]);
+	return targets.findLast(target => !/^node\.exe$/i.test(target));
+}
+
+/**
+ * How to start a command-line tool on Windows. `claude` or `codex` from npm is a `.cmd` file, which Windows starts only
+ * through a shell, and a shell would read the arguments again. So the program behind it is started instead. A tool that
+ * was installed after CloudForge started is not on its PATH yet, so the usual install folders are searched as well.
+ */
+export function windowsLaunch(command: string, environment: NodeJS.ProcessEnv, home: string, exists: (file: string) => boolean, read: (file: string) => string): NativeLaunch | undefined {
+	const value = (name: string) => Object.entries(environment).find(([key]) => key.toUpperCase() === name)?.[1] ?? '';
+	const folders = [
+		...value('PATH').split(';').map(folder => folder.trim().replace(/^"|"$/g, '')),
+		win32.join(home, '.local', 'bin'),
+		value('APPDATA') && win32.join(value('APPDATA'), 'npm'),
+		value('LOCALAPPDATA') && win32.join(value('LOCALAPPDATA'), 'Microsoft', 'WinGet', 'Links')
+	].filter(folder => win32.isAbsolute(folder));
+	for (const folder of folders) {
+		const exe = win32.join(folder, `${command}.exe`);
+		if (exists(exe)) { return { file: exe, args: [] }; }
+		const shim = win32.join(folder, `${command}.cmd`);
+		if (!exists(shim)) { continue; }
+		const target = shimTarget(read(shim));
+		const program = target && win32.resolve(folder, target);
+		if (!program || !exists(program)) { continue; }
+		return /\.exe$/i.test(program) ? { file: program, args: [] } : { file: process.execPath, args: [program], env: { ELECTRON_RUN_AS_NODE: '1' } };
+	}
+	return undefined;
+}
+
+const onWindows = (command: string) => process.platform === 'win32' ? windowsLaunch(command, process.env, homedir(), existsSync, file => readFileSync(file, 'utf8')) : undefined;
+
+function nativeLaunch(command: string): NativeLaunch {
+	return onWindows(command) ?? { file: command, args: [] };
+}
+
+/** Tells the AI engine where Claude Code is on Windows, where it cannot start the command file that npm installs. */
+export function claudeLocation(): Record<string, string> {
+	const found = process.env.OPENCODE_CLAUDE_PATH ? undefined : onWindows('claude');
+	return found ? { OPENCODE_CLAUDE_PATH: found.args[0] ?? found.file } : {};
+}
+
 export async function requestNative(model: NativeModel, prompt: string, signal: AbortSignal): Promise<string> {
 	signal.throwIfAborted();
 	const cwd = await mkdtemp(join(tmpdir(), 'cloudforge-guide-'));
 	try {
 		signal.throwIfAborted();
 		return await new Promise<string>((resolve, reject) => {
-			const child = execFile(model.command, nativeArgs(model), {
-				cwd, windowsHide: true, timeout: 150_000, maxBuffer: 1024 * 1024, encoding: 'utf8',
+			const launch = nativeLaunch(model.command);
+			const child = execFile(launch.file, [...launch.args, ...nativeArgs(model)], {
+				cwd, env: { ...process.env, ...launch.env }, windowsHide: true, timeout: 150_000, maxBuffer: 1024 * 1024, encoding: 'utf8',
 			}, (error, stdout, stderr) => {
 				signal.removeEventListener('abort', cancel);
 				if (signal.aborted) { reject(signal.reason); return; }
 				const answer = !error && nativeReply(model, stdout);
 				if (answer) { resolve(answer); return; }
 				if (error?.code === 'ENOENT') {
-					reject(new Error('Install ' + model.label + ' on PATH and restart CloudForge.'));
+					reject(new Error(model.label + ' was not found on this computer. Install it, or choose another model.'));
 					return;
 				}
 				const login = model.command === 'claude' ? 'claude auth login' : 'codex login';

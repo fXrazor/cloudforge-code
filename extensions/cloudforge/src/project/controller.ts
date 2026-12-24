@@ -38,6 +38,7 @@ import {
 	sanitizeRemoteUrl,
 	carryArchitectureId,
 	linkedArchitectureId,
+	neededRepositories,
 	selectDefaultArchitecture,
 	suggestArchitectureName,
 	validateCloneUrl,
@@ -119,6 +120,10 @@ export interface GraphHost {
 	architectureRestored?(deletedId: string, name: string): Promise<void>;
 	/** Forgets what this window kept. `name` is set when no other architecture uses it. */
 	architectureDiscarded?(deletedId: string, name: string | undefined): Promise<void>;
+	/** Puts back the tabs and side bars the project was left with. True when that opened an architecture. */
+	restoreProjectWindow?(project: ProjectResult): Promise<boolean>;
+	/** The project is open and its window is ready: remember it from here on. */
+	projectWindowReady?(): void;
 	/** The architecture the canvas is showing, when one is open. */
 	currentArchitecture?(): { readonly workspaceId: string; readonly architectureId: string } | undefined;
 	/** Last-read error/warning counts for a project architecture (graph + CLI validate). */
@@ -299,7 +304,7 @@ export class ProjectController implements Disposable {
 		} else if (await this.savePendingCanvasDraft(project)) {
 			project = this.project ?? project;
 		}
-		if (!this.hasAutoOpenedArchitecture) {
+		if (!this.hasAutoOpenedArchitecture && !await this.graph.restoreProjectWindow?.(project)) {
 			const lastName = this.context.workspaceState.get<string>(LAST_ARCHITECTURE_NAME_KEY);
 			const initial = selectDefaultArchitecture(project, lastName);
 			if (initial) {
@@ -307,6 +312,8 @@ export class ProjectController implements Disposable {
 				await this.openArchitecture(initial.architectureId);
 			}
 		}
+		this.graph.projectWindowReady?.();
+		void this.offerMissingRepositories(project);
 		if (!project.hasWorkspaceFile) {
 			void this.offerWorkspaceFile(project, folder);
 		}
@@ -804,6 +811,36 @@ export class ProjectController implements Disposable {
 		await commands.executeCommand('workbench.action.addRootFolder');
 	}
 
+	/**
+	 * A project opened on another computer, or moved: its architectures come from repositories that are not
+	 * here. Says which ones once, and gets them in one step.
+	 */
+	private async offerMissingRepositories(project: ProjectResult): Promise<void> {
+		const repositories = neededRepositories(project);
+		if (!repositories.length || this.offered.has('repositories')) {
+			return;
+		}
+		this.offered.add('repositories');
+		const get = l10n.t('Get Them');
+		const choice = await window.showInformationMessage(
+			l10n.t('{0} also needs {1}. Open or download them?', project.displayName, repositories.map(item => item.status === 'missing' ? `${item.displayName} (${item.remote})` : item.displayName).join(', ')),
+			get,
+			l10n.t('Not Now'),
+		);
+		if (choice !== get) {
+			return;
+		}
+		for (const wanted of repositories) {
+			// Each one reloads the project, which gives everything new ids and can bring back the next one.
+			const now = this.project && neededRepositories(this.project).find(item => item.displayName === wanted.displayName && item.remote === wanted.remote);
+			if (now?.status === 'notInWorkspace') {
+				await this.reattachRepository(now.repositoryId);
+			} else if (now?.remote) {
+				await this.cloneRepository('url', now.remote);
+			}
+		}
+	}
+
 	/** Resets dismissed import prompts (`Don't Ask for This Repo` / root `.tf` adoption) and re-scans. */
 	async resetIgnoredImports(): Promise<void> {
 		this.offered.clear();
@@ -1038,6 +1075,9 @@ export class ProjectController implements Disposable {
 			}
 		}
 		await this.refresh();
+		if (this.project?.repositories.some(item => item.status === 'available' && item.workspaceFolderIndex === index)) {
+			return; // it was already part of the project, and is back
+		}
 		await this.offerImport(index, true);
 	}
 

@@ -18,22 +18,48 @@ export function engineForChoice(choice: DeployEngineChoice, installed: readonly 
 	return choice === 'auto' ? installed[0] : installed.includes(choice) ? choice : undefined;
 }
 
-/** Says which engines are installed and which one this plan will run. */
+/** One or two short sentences at the top of the Deploy panel. The engine has its own row and picker below. */
 export function deployIntro(selected: DeployEngine | undefined, installed: readonly DeployEngine[], choice?: DeployEngineChoice): string {
 	if (choice && choice !== 'auto' && !installed.includes(choice)) {
-		return `${engineLabel(choice)} is chosen for this architecture but is not installed. Install it on your PATH, or choose another engine.`;
+		return `${engineLabel(choice)} is chosen for this architecture but is not installed.`;
 	}
 	if (!selected) {
 		return 'Install OpenTofu or Terraform to deploy.';
 	}
-	const present = installed.length > 0 ? installed : [selected];
-	const names = [...new Set(present.map(engineLabel))];
-	const which = names.length > 1
-		? choice === 'auto'
-			? `${names.join(' and ')} are installed. Engine: Auto (from the lock file, OpenTofu by default).`
-			: `${names.join(' and ')} are installed. This plan uses ${engineLabel(selected)}.`
-		: `This plan uses ${engineLabel(selected)}.`;
-	return `Deploys the saved configuration. ${which} You review the plan and confirm in a dialog that names the account first. Saving never deploys.`;
+	return 'Deploys your saved files. You review the plan and confirm the account before anything changes.';
+}
+
+/** Which engine plans and deploys, and why, for the Engine row. */
+export function engineStatus(selected: DeployEngine | undefined, choice: DeployEngineChoice): string {
+	if (!selected) {
+		return choice === 'auto' ? 'OpenTofu or Terraform was not found' : `${engineLabel(choice)} was not found`;
+	}
+	return `${engineLabel(selected)} is ready`;
+}
+
+/** A plan action in words, in the order a review needs them: what goes away first. */
+const PLAN_ACTIONS: Readonly<Record<string, { readonly label: string; readonly order: number }>> = {
+	delete: { label: 'Destroy', order: 0 },
+	replace: { label: 'Replace', order: 1 },
+	update: { label: 'Update', order: 2 },
+	create: { label: 'Create', order: 3 },
+	read: { label: 'Read', order: 4 },
+	noOp: { label: 'No change', order: 5 },
+};
+
+export function planActionLabel(actionKind: string): string {
+	return PLAN_ACTIONS[actionKind]?.label ?? actionKind;
+}
+
+/** Destroyed and replaced resources first, so they are not missed at the end of a long list. */
+export function sortPlanChanges<T extends { readonly address: string; readonly actionKind: string }>(changes: readonly T[]): T[] {
+	const order = (change: T) => PLAN_ACTIONS[change.actionKind]?.order ?? 6;
+	return [...changes].sort((a, b) => order(a) - order(b) || a.address.localeCompare(b.address));
+}
+
+/** Engine times are in milliseconds; people read seconds. */
+export function secondsText(ms: number): string {
+	return ms < 1000 ? 'under a second' : ms < 60_000 ? `${(ms / 1000).toFixed(1).replace(/\.0$/, '')} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
 }
 
 /** Summarises pre-flight readiness for the Deploy panel header badge. */
@@ -48,25 +74,25 @@ export function deployPreflightStatus(input: {
 	readonly targetUnresolved?: boolean;
 }): DeployPreflightSummary {
 	if (input.isLinkedRepository) {
-		return { label: 'Copy to project', tone: 'warn' };
+		return { label: 'Copy it to your project', tone: 'warn' };
 	}
 	if (!input.hasWorkspace) {
 		return { label: 'No project', tone: 'warn' };
 	}
 	if (!input.hasEngine) {
-		return { label: 'No engine', tone: 'err' };
+		return { label: 'No engine found', tone: 'err' };
 	}
 	if (input.stateBlocked) {
-		return { label: 'State blocked', tone: 'err' };
+		return { label: 'State needs attention', tone: 'err' };
 	}
 	if (input.targetUnresolved) {
-		return { label: 'Unresolved', tone: 'err' };
+		return { label: 'Account not verified', tone: 'err' };
 	}
 	if (input.cliValidateFailed) {
-		return { label: 'Validate failed', tone: 'err' };
+		return { label: 'Validation failed', tone: 'err' };
 	}
 	if (input.localErrors > 0) {
-		return { label: `${input.localErrors} advisory`, tone: 'warn' };
+		return { label: `${input.localErrors} ${input.localErrors === 1 ? 'error' : 'errors'} to check`, tone: 'warn' };
 	}
 	if (input.localWarnings > 0) {
 		return { label: `${input.localWarnings} ${input.localWarnings === 1 ? 'warning' : 'warnings'}`, tone: 'warn' };

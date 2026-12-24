@@ -32,7 +32,7 @@ test('the body changes without the properties, and the other way round', () => {
 test('links, to-dos, tags and headings are found, but not inside code', () => {
 	const read = readPageText(page); assert.deepEqual(read.links, [{ kind: 'page', target: 'Key rotation', wiki: true }, { kind: 'page', target: '../plans/My plan.md' }]);
 	assert.deepEqual(read.tasks, [{ line: 19, text: 'Check Key rotation', done: false }, { line: 20, text: 'Done', done: true }]); assert.equal(page.split('\n')[19], '- [ ] Check [[Key rotation]]');
-	assert.deepEqual(read.tags, ['azure', 'net', 'urgent']); assert.deepEqual(read.headings, [{ level: 1, text: 'Restart' }]);
+	assert.deepEqual(read.tags, ['azure', 'net', 'urgent']); assert.deepEqual(read.headings, [{ level: 1, text: 'Restart', line: 15 }]); assert.equal(page.split('\n')[15], '# Restart');
 	assert.deepEqual(pageLinks('[vm](#azurerm_linux_virtual_machine.web) [top](#top) [x](https://a.b/c.md) ![p](a.png) `[[no]]` [[Yes#Part]]'), [{ kind: 'resource', target: 'azurerm_linux_virtual_machine.web' }, { kind: 'page', target: 'Yes', wiki: true }]);
 });
 

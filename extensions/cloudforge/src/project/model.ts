@@ -73,6 +73,11 @@ export function architectureForFile(
 	return undefined;
 }
 
+/** Repositories the project uses that this window cannot read yet, and that CloudForge can open or download. */
+export function neededRepositories(project: Pick<ProjectResult, 'repositories'>): readonly ProjectRepository[] {
+	return project.repositories.filter(item => item.status === 'notInWorkspace' || item.status === 'missing' && item.remote !== undefined);
+}
+
 export type FindingCode = 'TFVARS_FILE' | 'STATE_FILE' | 'PROVIDER_CACHE' | 'SENSITIVE_LITERAL';
 
 export interface Finding {

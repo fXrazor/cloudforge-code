@@ -261,12 +261,24 @@ try {
         foreach ($item in @('cloudforge-agents.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'orcad', 'runtimes', 'web')) {
             Copy-Item -LiteralPath (Join-Path $studioSource $item) -Destination $studioTarget -Recurse
         }
+        # The server is CommonJS; without this Node reads it as a module because of resources/app/package.json.
+        Set-Content -LiteralPath (Join-Path $studioTarget 'package.json') -Value '{ "type": "commonjs", "private": true }'
         foreach ($copied in @(@($studioNode, $studioManifest.nodeSha256), @('orcad/orcad.js', $studioManifest.serverSha256))) {
             $copiedHash = (Get-FileHash -LiteralPath (Join-Path $studioTarget $copied[0])).Hash.ToLowerInvariant()
             if ($copiedHash -cne $copied[1]) {
                 throw "The copied Agent Studio file $($copied[0]) has SHA-256 $copiedHash. Expected $($copied[1])."
             }
         }
+    }
+
+    # Every file can be in place and AI Studio still not start. Start both programs from the staged
+    # application and let each do its work once.
+    $studioParts = @()
+    if ($AgentEngineDir) { $studioParts += 'engine' }
+    if ($AgentStudioDir) { $studioParts += 'agents' }
+    if ($studioParts.Count) {
+        node build/cloudforge/checkAiStudio.ts $app --require ($studioParts -join ',')
+        if ($LASTEXITCODE -ne 0) { throw 'AI Studio does not work from the staged application.' }
     }
 
     # Gate the payload immediately before Inno packages it. Any step that rewrites the staged

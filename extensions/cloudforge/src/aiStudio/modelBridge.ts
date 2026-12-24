@@ -15,12 +15,15 @@ import type { AddressInfo } from 'node:net';
 import {
 	CancellationTokenSource,
 	LanguageModelChatMessage,
+	LanguageModelChatMessageRole,
 	LanguageModelTextPart,
+	LanguageModelThinkingPart,
 	LanguageModelToolCallPart,
 	LanguageModelToolResultPart,
 	lm,
 	type LanguageModelChat
 } from 'vscode';
+import { modelFacts } from '../ai/model.ts';
 import {
 	BridgeStream,
 	bearerMatches,
@@ -28,6 +31,8 @@ import {
 	bridgeFailure,
 	bridgeModelKey,
 	bridgeUsage,
+	BRIDGE_CHAT_PATH,
+	localTools,
 	parseBridgeRequest,
 	type BridgeMessage,
 	type BridgeModel,
@@ -44,11 +49,19 @@ export interface ModelBridge {
 	close(): Promise<void>;
 }
 
-/** VS Code messages for one request. The LM API has no system role, so instructions go first as a user turn. */
-export function toChatMessages(messages: readonly BridgeMessage[]): LanguageModelChatMessage[] {
+/** How often a waiting engine hears that the model is still working. */
+const WAITING_MS = 15_000;
+
+/**
+ * VS Code messages for one request. CloudForge's own models take instructions as a system message, which small models
+ * follow far better. Other extensions' models may not, so for those the instructions go first as a user turn.
+ */
+export function toChatMessages(messages: readonly BridgeMessage[], ownModel = false): LanguageModelChatMessage[] {
 	const out: LanguageModelChatMessage[] = [];
 	const system = messages.filter(m => m.role === 'system').map(m => m.text).filter(Boolean).join('\n\n');
-	if (system) {
+	if (system && ownModel) {
+		out.push(new LanguageModelChatMessage(LanguageModelChatMessageRole.System, system));
+	} else if (system) {
 		out.push(LanguageModelChatMessage.User(`[Instructions]\n${system}`));
 		out.push(LanguageModelChatMessage.Assistant('Understood.'));
 	}
@@ -117,7 +130,11 @@ async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string,
 			continue;
 		}
 		chats.set(key, chat);
-		models.push({ key, name: chat.vendor === 'cloudforge' ? chat.name : `${chat.name} (${chat.vendor})`, maxInputTokens: chat.maxInputTokens, maxOutputTokens: 16384 });
+		const facts = chat.vendor === 'cloudforge' ? modelFacts.get(chat.id) : undefined;
+		models.push({
+			key, name: chat.vendor === 'cloudforge' ? chat.name : `${chat.name} (${chat.vendor})`, maxInputTokens: chat.maxInputTokens, maxOutputTokens: facts?.maxOutputTokens ?? 16384,
+			...(facts ? { local: facts.local, tools: facts.toolCalling, ...(facts.sizeBytes ? { sizeBytes: facts.sizeBytes } : {}) } : {})
+		});
 	}
 	return { models, chats };
 }
@@ -160,20 +177,29 @@ export async function startModelBridge(): Promise<ModelBridge> {
 				fail(res, 400, request);
 				return;
 			}
-			const chat = (await lookup()).chats.get(request.model);
+			const { chats, models } = await lookup();
+			const chat = chats.get(request.model);
 			if (!chat) {
 				fail(res, 404, `Model ${request.model} is not connected in CloudForge.`);
 				return;
 			}
+			const local = models.find(model => model.key === request.model)?.local;
+			const tools = local ? localTools(request.tools, url.includes(`${BRIDGE_CHAT_PATH}/`)) : request.tools;
 			const cts = new CancellationTokenSource();
 			res.on('close', () => cts.cancel());
 			const id = `chatcmpl-cf${nextId++}`;
 			const stream = request.stream ? new BridgeStream(id, request.model) : undefined;
 			const parts: BridgePart[] = [];
+			// A model on this computer can be silent for minutes, before its first word or while it writes a long tool
+			// call. The engine must not take that for a lost connection.
+			const waiting = stream && setInterval(() => {
+				if (!res.headersSent) { res.writeHead(200, SSE); }
+				res.write(stream.waiting());
+			}, WAITING_MS);
 			try {
 				const response = await chat.sendRequest(
-					toChatMessages(request.messages),
-					{ tools: request.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), justification: 'CloudForge AI Studio runs your request with this model.' },
+					toChatMessages(request.messages, chat.vendor === 'cloudforge'),
+					{ tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), justification: 'CloudForge AI Studio runs your request with this model.' },
 					cts.token
 				);
 				for await (const part of response.stream) {
@@ -181,18 +207,21 @@ export async function startModelBridge(): Promise<ModelBridge> {
 						? { kind: 'text', text: part.value }
 						: part instanceof LanguageModelToolCallPart
 							? { kind: 'toolCall', id: part.callId, name: part.name, input: part.input }
-							: undefined;
+							: part instanceof LanguageModelThinkingPart
+								? { kind: 'thinking', text: Array.isArray(part.value) ? part.value.join('') : part.value }
+								: undefined;
 					if (!mapped) {
 						continue;
 					}
 					parts.push(mapped);
+					waiting?.refresh();
 					if (stream) {
 						// The head goes out with the first words, so a failure before them keeps its HTTP status.
 						if (!res.headersSent) { res.writeHead(200, SSE); }
 						res.write(stream.part(mapped));
 					}
 				}
-				if (!parts.length && !cts.token.isCancellationRequested) {
+				if (!parts.some(part => part.kind !== 'thinking') && !cts.token.isCancellationRequested) {
 					throw new Error('The model returned an empty answer. Try again, or choose another model.');
 				}
 				const usage = bridgeUsage(request, parts);
@@ -207,6 +236,7 @@ export async function startModelBridge(): Promise<ModelBridge> {
 				const failure = bridgeFailure(error);
 				if (stream && res.headersSent) { res.end(stream.error(failure)); } else { fail(res, failure.status, failure.message); }
 			} finally {
+				clearInterval(waiting);
 				cts.dispose();
 			}
 		})().catch(error => fail(res, 500, error instanceof Error ? error.message : 'Bridge error.'));

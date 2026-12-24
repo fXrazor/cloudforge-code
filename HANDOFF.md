@@ -1,5 +1,62 @@
 # CloudForge Code OSS handoff
 
+## AI Studio and agents work again, 24 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
+
+What was wrong in the installed app of 23 December, each found in its logs or reproduced:
+
+- The Agents tab's server never started: `require is not defined in ES module scope`. Fixed in the Orca bundle (`orcad/package.json`). The branch `claude/project-thread-dun4ng` writes a package.json one folder higher in `package-win32-x64.ps1`; both may stay.
+- Agents could reach CloudForge's tools only by writing a program for OpenCode's `execute` tool. The engine config denies it now (cloudforge-agent, `packages/cloudforge/src/engine.ts`).
+- Local models never answered: Ollama's OpenAI address refuses a request over 4,096 tokens, and the thinking of a model was thrown away. `providerRuntime.ts` uses Ollama's own `/api/chat` with a context that fits, and `localTools` halves what a local model has to read.
+- A chat often went to OpenCode's Build agent, because its list came before CloudForge's agents had loaded (`chosenAgent`).
+- A question from an agent was never shown, so it waited for ever. It is a card now, as are requests of helper agents.
+- A change an agent sent for review was only visible in Learning Studio. It is a card in the chat with Apply, Compare and Discard, and the agent hears what became of it.
+- A refused change came back to the agent as "Invalid params". The service says what is wrong now (cloudforge-backend, `mcp_feedback.rs`, `mcp_server.rs`).
+- An architecture without files had no folder, so its agent did not start. Claude Code and Codex installed with npm were not found on Windows.
+
+`build/cloudforge/checkAiStudio.ts` starts the engine and the Agents server from the staged application before the installer is made. Packaging stops when one does not work.
+
+Checked on Linux with the real engine, the real service under Wine and a real 1.7 billion parameter model in Ollama; only VS Code was a stand-in. Not checked: the Windows app, the Agents server on Windows, Claude or ChatGPT signed in.
+
+## Panes beside a page, as in Obsidian, 24 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, code only. Not merged, not installed. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- Links, Outline and Graph are real views of the workbench now (container `cloudforge-page` in the secondary side bar), not a panel inside the page. VS Code moves, resizes, hides and remembers them. Do not build a second layout system inside the page.
+- extensions/cloudforge/src/documents/pagePanes.ts follows the page in front. pageAround.ts (no `vscode` import) finds links and mentions with the sentence around them, turns a name into a link and reads the outline. graphSettings.ts checks the graph settings; they are kept in the workspace, one set for the pane and one for the project graph.
+- The views have no `when`: with one, the side came back empty after a reload. The secondary side bar is `hidden` by default for that reason too (`workbench.secondarySideBar.defaultVisibility` in workbench.contribution.ts and themeMainServiceImpl.ts). The first page of a project opens the panes once.
+- VS Code's own named layouts (`workbench.namedLayouts.enabled`, experimental, off) also keep where views are. Left off; the user guide says how to turn it on.
+- New: links to a heading (`[[Page#Heading]]`), a preview when the pointer rests on a link (LinkPreview.tsx, message `peek`), the list of documents by tag.
+- Fixed on the way: links on a page that is read-only did nothing.
+- `studio/documents.html` has stand-in docks (preview/PreviewPanes.tsx), only for the browser preview.
+- Checked in VS Code 1.151 on Linux with a small extension around this code, and in the browser preview. Not tested: the CloudForge app itself, Windows, the core tests under src/vs.
+
+## Project file (.cfproject), 24 December 2026
+
+Claude, branch `claude/project-thread-19nwwk`. Desktop only, the service is unchanged. Not merged, not in an installer. User guide: docs/cloudforge/user-guide/project-file.md.
+
+- One file per project, beside the `.code-workspace` file. Double-click opens the project with its tabs, editor grid and side bars. Format: extensions/cloudforge/src/projectFile/projectFile.ts and windowLayout.ts (no `vscode` import, tests in test/projectFile.test.ts). It holds names and layout only.
+- `src/vs/platform/windows/electron-main/cloudForgeProjectFile.ts` turns the file into its workspace before a window exists, so there is no second window. A file without its project beside it opens as a custom editor, and `projectFiles.ts` finds the project by id, offers to clone it, or asks for the folder.
+- `cloudForgeWindowLayout.contribution.ts` reads and sets the side bars and panel (`_cloudforge.readWindowLayout`, `_cloudforge.applyWindowLayout`), which extensions cannot do.
+- The layout of this computer is in workspaceState. The file replaces it only when the file changed elsewhere; in Git only on the first open. In Git the file is written on **Save Project File** only.
+- Canvas layouts now also go to `<architecture>/.cloudforge/canvas.json` without Git, through the existing `SharedLayouts`, unless `cloudforge.projectFile.autoSave` is off.
+- A page that should come back with the project is one line in `LAYOUT_PAGES` (windowLayout.ts).
+- On a first run the window opens before extension file types are known, so a lone `.cfproject` or `.cfsketch` showed as text. `takeOverTextTabs` handles both.
+- build/win32/code.iss registers `.cfproject` the same way as `.cfsketch`.
+- Checked in this app, built from source on Linux with a stand-in for the Rust service: save, reopen from the file, copied folder, lone file. Not run: Windows, the installer, the real service, cloning.
+
+## Deployment and validation screens, 24 December 2026
+
+Claude, branch `claude/project-thread-3fbrv8`, off main a6de407a. Not merged, not installed. Layout and wording only: what is checked, planned, reviewed or deployed did not change.
+
+- Studio Deploy panel: `studio/src/DeployPanel.tsx`, wording and list order in `studio/src/deployCopy.ts`. Issues panel: `studio/src/IssuesPanel.tsx` and `NextStepGuidanceCard.tsx`. Their styles are one block at the end of `studio/src/editor-refinement.css` (14, 13 and 12 px, a container query for narrow panels); the older rules for them are gone, so change that block and do not add another.
+- Deployment Center side bar: `src/deploy/deploymentCenterHtml.ts` and the texts in `deploymentCenterModel.ts`. Each fact is shown once. The checks, environment and engine are under "Before you deploy"; accounts and state are under "Where it deploys". Addresses wrap (`breakable`) instead of being cut. 'Local-only' is now 'No cloud account needed', 'Unresolved' is 'Not verified'.
+- Deployment Studio tab: `studio/src/deployPlan`. Smallest text is 12 px. The minimap and the colour key hide on a small canvas. A failed run opens "Errors and warnings".
+- Checked: studio type check and studio tests (880 pass), the extension tests that touch deployment (150 pass), and pictures at 240 to 1600 px, dark and light, with made-up data.
+- Not run: the full extension type check and build (no VS Code dependencies in the container), the Windows app, a real deployment.
+- Next: Dale tries it with the checklist (project files, deploy-layout/TEST-CHECKLIST.md).
+
 ## Everything merged, 23 December 2026, 20:15
 
 Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.

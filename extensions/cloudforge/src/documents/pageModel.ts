@@ -12,9 +12,11 @@ export type PropertyValue = string | number | boolean | readonly string[];
 export interface PageProperty { readonly key: string; readonly value?: PropertyValue }
 export interface PageTask { /** Counted from 0 in the whole file. */ readonly line: number; readonly text: string; readonly done: boolean }
 export interface PageLink { readonly kind: 'page' | 'resource'; /** A page: what was written, without label and heading. A resource: its Terraform address. */ readonly target: string; readonly wiki?: boolean }
+/** `line` is counted from 0 in the whole file. */
+export interface PageHeading { readonly level: number; readonly text: string; readonly line: number }
 export interface PageText {
 	readonly properties: readonly PageProperty[]; readonly tags: readonly string[]; readonly links: readonly PageLink[]; readonly tasks: readonly PageTask[];
-	readonly headings: readonly { readonly level: number; readonly text: string }[]; readonly words: number;
+	readonly headings: readonly PageHeading[]; readonly words: number;
 }
 
 export const MAX_PAGE_CHARS = 1_000_000;
@@ -91,16 +93,22 @@ const bare = (link: string) => link[0] === '<' ? link.slice(1, -1) : link;
 const decoded = (link: string) => { try { return decodeURIComponent(link); } catch { return link; } };
 const isPage = (link: string) => /\.(?:md|markdown)$/i.test(link.replace(/#.*$/, ''));
 
-export function pageLinks(body: string): PageLink[] {
-	const found = new Map<string, PageLink>(); const add = (link: PageLink) => { if (link.target) { found.set(link.kind + ':' + link.target, link); } };
+export interface LinkPlace { readonly link: PageLink; readonly at: number; readonly length: number }
+/** Every link to a page or a resource, and where it stands in the text. */
+export function linkPlaces(body: string): LinkPlace[] {
+	const found: LinkPlace[] = [];
 	for (const match of body.matchAll(PARTS)) {
+		const add = (link: PageLink) => { if (link.target) { found.push({ link, at: match.index, length: match[0].length }); } };
 		if (match[5] !== undefined) { if (!match[4]) { add({ kind: 'page', target: match[5].replace(/#.*$/, '').trim(), wiki: true }); } continue; }
 		if (match[9] === undefined || match[7]) { continue; }
 		const link = bare(match[9]);
 		if (/^#[a-z][a-z0-9_]*(?:\.[\w-]+)+(?:\[[^\]]*\])?$/i.test(link)) { add({ kind: 'resource', target: link.slice(1) }); } else if (!isWeb(link) && isPage(link)) { add({ kind: 'page', target: decoded(link.replace(/#.*$/, '')) }); }
 	}
-	return [...found.values()];
+	return found;
 }
+export const pageLinks = (body: string): PageLink[] => [...new Map(linkPlaces(body).map(({ link }) => [link.kind + ':' + link.target, link])).values()];
+/** The text with spaces in place of code, links, web addresses and comments, so that what is left keeps its place. */
+export const textOnly = (body: string) => [PARTS, /<!--[\s\S]*?-->/g, /\bhttps?:\S+/gi].reduce((text, part) => text.replace(part, found => found.replace(/[^\n]/g, ' ')), body);
 
 /** `docs/work/../a.md` as `docs/a.md`; undefined when it leaves the project. */
 export function joinPath(folder: string, link: string): string | undefined {
@@ -160,7 +168,7 @@ export function relinkPage(text: string, path: string, moved: { readonly before:
 	});
 	return text.slice(0, start) + body;
 }
-const linkTo = (path: string) => encodeURI(path).replace(/[()#?]/g, sign => '%' + sign.charCodeAt(0).toString(16).toUpperCase());
+export const linkTo = (path: string) => encodeURI(path).replace(/[()#?]/g, sign => '%' + sign.charCodeAt(0).toString(16).toUpperCase());
 
 /** Links the page editor does not know, as "#…" links that it keeps. `fromEditorLinks` turns them back. */
 const packed = (text: string) => encodeURIComponent(text).replace(/[()'!*~]/g, sign => '%' + sign.charCodeAt(0).toString(16).toUpperCase());
@@ -200,13 +208,13 @@ export const propertyOf = (page: Pick<PageText, 'properties'>, key: string) => p
 
 export function readPageText(text: string): PageText {
 	const properties = readProperties(text); const start = pageBodyStart(text); const body = text.slice(start); const first = text.slice(0, start).split('\n').length - 1;
-	const tasks: PageTask[] = []; const headings: { level: number; text: string }[] = []; const tags = new Set(listOf(properties.find(item => item.key.toLowerCase() === 'tags')?.value).map(tag => tag.replace(/^#/, ''))); let fence = ''; let words = 0;
+	const tasks: PageTask[] = []; const headings: PageHeading[] = []; const tags = new Set(listOf(properties.find(item => item.key.toLowerCase() === 'tags')?.value).map(tag => tag.replace(/^#/, ''))); let fence = ''; let words = 0;
 	body.split('\n').forEach((raw, index) => {
 		const line = raw.replace(/\r$/, ''); const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
 		if (fence) { if (mark?.startsWith(fence)) { fence = ''; } return; } if (mark) { fence = mark; return; }
 		words += line.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 		const task = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.+)$/.exec(line); if (task) { tasks.push({ line: first + index, text: plainLine(task[2]), done: task[1] !== ' ' }); }
-		const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line); if (heading) { headings.push({ level: heading[1].length, text: plainLine(heading[2]) }); return; }
+		const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line); if (heading) { headings.push({ level: heading[1].length, text: plainLine(heading[2]), line: first + index }); return; }
 		for (const [, tag] of line.replace(/`[^`]*`|\]\([^)]*\)|https?:\S+/g, ' ').matchAll(/(?:^|\s)#(\p{L}[\p{L}\p{N}_/-]{0,59})/gu)) { tags.add(tag); }
 	});
 	return { properties, tags: [...tags], links: pageLinks(body), tasks, headings, words };

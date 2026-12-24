@@ -14,10 +14,17 @@ export interface SharingCanvas {
 	savedLayout(target: LayoutTarget): Record<string, unknown> | undefined;
 	replaceLayout(target: LayoutTarget, layout: Record<string, unknown>): Promise<boolean>;
 	hasUnsaved(target: LayoutTarget): boolean;
+	/** The project's own files are about to be shared at this address. */
+	beforeShare(address: string): Promise<void>;
+	/** The project keeps its canvas layouts in its own folder, also without Git. */
+	keepsLayoutsInProject(): boolean;
 }
 
 export interface Sharing {
 	readonly layouts: SharedLayouts;
+	/** Where the open project is shared, when it is. */
+	address(): string | undefined;
+	openRepository(address: string): Promise<void>;
 }
 
 function architectureName(controller: ProjectController, arg: unknown): string | undefined {
@@ -32,7 +39,7 @@ export function activateSharing(context: ExtensionContext, controller: ProjectCo
 		replace: (target, layout) => canvas.replaceLayout(target, layout),
 		hasUnsavedCanvas: target => canvas.hasUnsaved(target),
 		folder: name => sharing.architectureFolder(name),
-		isShared: () => sharing.isShared,
+		isShared: () => sharing.isShared || canvas.keepsLayoutsInProject(),
 	});
 	const sharing: ShareController = new ShareController(context, {
 		project: () => controller.current,
@@ -41,6 +48,7 @@ export function activateSharing(context: ExtensionContext, controller: ProjectCo
 		refreshProject: () => controller.refresh(),
 		reopenCanvas: async architectureId => { await commands.executeCommand('cloudforge.openArchitectureCanvas', architectureId); },
 		hasUnsavedCanvas: target => canvas.hasUnsaved(target),
+		beforeShare: address => canvas.beforeShare(address),
 		layouts,
 	});
 	context.subscriptions.push(
@@ -83,5 +91,5 @@ export function activateSharing(context: ExtensionContext, controller: ProjectCo
 		}),
 	);
 	void sharing.projectChanged();
-	return { layouts };
+	return { layouts, address: () => sharing.address, openRepository: address => sharing.openRepository(address) };
 }

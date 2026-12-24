@@ -50,6 +50,17 @@ export function progressOf(page: PageSummary, pages: readonly PageSummary[], fin
 	return page.tasks.length ? { done: page.tasks.filter(task => task.done).length, all: page.tasks.length } : undefined;
 }
 
+/** What the list by tag shows below a tag: the tags that belong to it, and the pages with this very tag. Without a tag it starts at the top, where `''` stands for pages that have none. */
+export function tagsBelow(pages: readonly PageSummary[], tag?: string): { readonly tags: readonly string[]; readonly here: readonly PageSummary[] } {
+	const inside = tag ? tag + '/' : ''; const below = new Set<string>(); const here: PageSummary[] = [];
+	for (const page of pages) {
+		if (!page.tags.length) { if (tag === '') { here.push(page); } else if (tag === undefined) { below.add(''); } continue; } if (tag === '') { continue; }
+		const own = new Set(page.tags.map(item => item.toLowerCase())); if (tag && own.has(tag)) { here.push(page); }
+		for (const item of own) { if (item.startsWith(inside) && item.length > inside.length) { below.add(inside + item.slice(inside.length).split('/')[0]); } }
+	}
+	return { tags: [...below].sort((a, b) => a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, undefined, { numeric: true })), here };
+}
+
 /** Words that must all be there, and `key:value` for a property. `-` in front turns either around. */
 export function searchPages(pages: readonly PageSummary[], query: string): PageSummary[] {
 	const parts = [...query.matchAll(/(-?)(?:([\p{L}_][\p{L}\p{N}_]*):)?(?:"([^"]*)"|(\S+))/gu)].map(([, not, key, quoted, word]) => ({ not: !!not, key: key?.toLowerCase(), value: (quoted ?? word ?? '').toLowerCase() })).filter(part => part.value || part.key);
@@ -92,18 +103,32 @@ export const addMonths = (month: string, count: number) => { const [year, at] = 
 
 // --- Graph ---------------------------------------------------------------------------------------------------
 
-export interface PageGraph { readonly nodes: readonly { readonly id: string; readonly title: string; readonly kind: string; readonly links: number }[]; readonly edges: readonly (readonly [number, number])[] }
+export interface GraphNode { readonly id: string; readonly title: string; readonly kind: string; readonly links: number }
+/** From one node to another, by their place in `nodes`. The last part says that the link goes both ways. */
+export type GraphEdge = readonly [number, number, boolean];
+export interface PageGraph { readonly nodes: readonly GraphNode[]; readonly edges: readonly GraphEdge[] }
+export interface GraphOptions {
+	readonly around?: string; readonly depth?: number; /** Which way to follow links from the page in the middle. */ readonly incoming?: boolean; readonly outgoing?: boolean; /** Links between pages that are equally far away. */ readonly between?: boolean;
+	readonly resources?: boolean; readonly tags?: boolean; readonly missing?: boolean; /** Pages without a link. */ readonly alone?: boolean;
+}
 /** Pages and what they link to. Around one page it stops after `depth` steps; resources and tags are optional. */
-export function pageGraph(pages: readonly PageSummary[], options: { around?: string; depth?: number; resources?: boolean; tags?: boolean; missing?: boolean } = {}): PageGraph {
-	const nodes = new Map<string, { id: string; title: string; kind: string; links: number }>(pages.map(page => [page.path, { id: page.path, title: page.title, kind: page.type || 'file', links: 0 }])); const pairs = new Map<string, [string, string]>();
-	const add = (from: string, to: string) => { if (from !== to && !pairs.has(to + '\n' + from)) { pairs.set(from + '\n' + to, [from, to]); } };
+export function pageGraph(pages: readonly PageSummary[], options: GraphOptions = {}): PageGraph {
+	const nodes = new Map<string, { id: string; title: string; kind: string; links: number }>(pages.map(page => [page.path, { id: page.path, title: page.title, kind: page.type || 'file', links: 0 }])); const pairs = new Map<string, { from: string; to: string; both: boolean }>();
+	const add = (from: string, to: string) => { const back = pairs.get(to + '\n' + from); if (back) { back.both = true; } else if (from !== to) { pairs.set(from + '\n' + to, { from, to, both: false }); } };
 	for (const page of pages) {
 		for (const to of page.links) { if (nodes.has(to)) { add(page.path, to); } }
 		const extra = (kind: string, names: readonly string[]) => { for (const name of names) { const id = kind + ':' + name.toLowerCase(); if (!nodes.has(id)) { nodes.set(id, { id, title: name, kind, links: 0 }); } add(page.path, id); } };
 		if (options.resources) { extra('resource', page.resources); } if (options.tags) { extra('tag', page.tags); } if (options.missing) { extra('missing', page.missing); }
 	}
-	const near = new Set(options.around === undefined ? [] : [options.around]);
-	for (let step = 0; near.size && step < (options.depth ?? 1); step++) { const now = [...near]; const before = new Set(now); for (const [from, to] of pairs.values()) { if (before.has(from)) { near.add(to); } if (before.has(to)) { near.add(from); } } }
-	const kept = [...nodes.values()].filter(node => !near.size || near.has(node.id)); const at = new Map(kept.map((node, index) => [node.id, index])); const edges = [...pairs.values()].flatMap(([from, to]) => { const a = at.get(from); const b = at.get(to); if (a === undefined || b === undefined) { return []; } kept[a].links++; kept[b].links++; return [[a, b] as const]; });
-	return { nodes: kept, edges };
+	const { around, incoming = true, outgoing = true } = options; const away = new Map<string, number>(around === undefined ? [] : [[around, 0]]);
+	for (let step = 1; away.size && step <= (options.depth ?? 1); step++) {
+		const reach = (from: string, to: string) => { if (away.get(from) === step - 1 && !away.has(to)) { away.set(to, step); } };
+		for (const { from, to, both } of pairs.values()) { if (outgoing || both && incoming) { reach(from, to); } if (incoming || both && outgoing) { reach(to, from); } }
+	}
+	const links = [...pairs.values()].filter(({ from, to }) => !away.size || away.has(from) && away.has(to) && (options.between !== false || away.get(from) !== away.get(to))); const linked = new Set(links.flatMap(({ from, to }) => [from, to]));
+	const kept = [...nodes.values()].filter(node => (!away.size || away.has(node.id)) && (options.alone !== false || linked.has(node.id) || node.id === around)); const at = new Map(kept.map((node, index) => [node.id, index]));
+	const edges = links.map(({ from, to, both }): GraphEdge => { const a = at.get(from)!; const b = at.get(to)!; kept[a].links++; kept[b].links++; return [a, b, both]; }); return { nodes: kept, edges };
 }
+
+/** The word a page is coloured by: its folder, its first tag or its status. */
+export const graphGroup = (page: PageSummary, by: 'folder' | 'tag' | 'status'): string => by === 'folder' ? page.path.includes('/') ? page.path.slice(0, page.path.lastIndexOf('/')) : '' : by === 'tag' ? page.tags[0]?.split('/')[0] ?? '' : page.type === 'work' ? workStatus(propertyOf(page, 'status')) : valueText(propertyOf(page, 'status'));

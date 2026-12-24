@@ -23,6 +23,7 @@ import './electron-browser/desktop.main.js';
 import './electron-browser/desktop.contribution.js';
 import './electron-browser/cloudForgeService.contribution.js';
 import './electron-browser/cloudForgeAiStudio.contribution.js';
+import './electron-browser/cloudForgeWindowLayout.contribution.js';
 
 //#endregion
 
