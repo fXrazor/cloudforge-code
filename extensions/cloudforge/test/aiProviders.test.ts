@@ -8,6 +8,8 @@ import test from 'node:test';
 import {
 	AI_PROVIDER_PRESETS,
 	buildAnthropicChatPayload,
+	buildOllamaLoadPayload,
+	ollamaOnGraphicsCard,
 	buildOpenAiChatPayload,
 	estimateMessageTokens,
 	ownsCustomModelKey,
@@ -154,6 +156,26 @@ test('thinking is told apart from the answer, whatever the runtime calls it', ()
 	assert.deepEqual(parseOpenAiSseLine('data: {"choices":[{"delta":{"reasoning_content":"Hm"}}]}'), { thinking: 'Hm' });
 	assert.deepEqual(parseOpenAiSseLine('data: {"choices":[{"delta":{"content":"","reasoning":"Hm"}}]}'), { thinking: 'Hm' });
 	assert.deepEqual(parseAnthropicSseLine('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}'), { thinking: 'Hm' });
+});
+
+test('an agent turn on Anthropic marks what it can read from the cache, and leaves a plain request alone', () => {
+	const tools = [{ name: 'a', description: '', inputSchema: {} }];
+	const messages = [{ role: 'system' as const, text: 'Rules' }, { role: 'user' as const, text: 'Build it' }, { role: 'assistant' as const, text: '', toolCalls: [{ id: 't1', name: 'a', argumentsJson: '{}' }] }, { role: 'tool' as const, text: 'Done', toolCallId: 't1' }];
+	const body = buildAnthropicChatPayload('claude', messages, tools, 10) as { system: object[]; messages: { content: object[] | string }[] };
+	const cache_control = { type: 'ephemeral' };
+	assert.deepEqual(body.system, [{ type: 'text', text: 'Rules', cache_control }]);
+	assert.deepEqual(body.messages.at(-1)!.content, [{ type: 'tool_result', tool_use_id: 't1', content: 'Done', cache_control }]);
+	assert.equal(body.messages[0].content, 'Build it');
+	assert.equal(JSON.stringify(buildAnthropicChatPayload('claude', messages.slice(0, 2), [], 10)).includes('cache_control'), false);
+});
+
+test('a local model is loaded with the context its first message needs, and says what the graphics card holds', () => {
+	const load = buildOllamaLoadPayload('qwen3:8b', 32768);
+	const first = buildOllamaChatPayload('qwen3:8b', [{ role: 'user', text: 'x'.repeat(30_000) }], [], 4096, ollamaContext(30_000, 4096, 32768, load.options.num_ctx)) as { options: { num_ctx: number }; keep_alive: string };
+	assert.equal(first.options.num_ctx, load.options.num_ctx);
+	assert.equal(first.keep_alive, load.keep_alive);
+	const running = { models: [{ name: 'qwen3:8b', size: 8, size_vram: 6 }, { name: 'small:latest', size: 4, size_vram: 0 }] };
+	assert.deepEqual(['qwen3:8b', 'small', 'gone'].map(id => ollamaOnGraphicsCard(running, id)), [0.75, 0, undefined]);
 });
 
 test('instructions reach Anthropic as its system text, and a full context is explained', () => {

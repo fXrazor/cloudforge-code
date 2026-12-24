@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// AI Studio, Agents tab: what runs, on which architecture, and with which rights. No `vscode` import, so the
+// CloudForge Agents: what runs, on which architecture, and with which rights. No `vscode` import, so the
 // tests drive it with a real or a stand-in server.
 
 import { existsSync } from 'node:fs';
@@ -22,7 +22,7 @@ const STARTS_AGAIN_MS = 60_000;
 const KEPT_RENAMES = 100;
 /** A shared architecture is good for a day. It is shared again well before that. */
 const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
-/** How often a running Agent Studio looks whether an architecture needs that. */
+/** How often a running CloudForge Agents looks whether an architecture needs that. */
 const LOOK_AGAIN_MS = 60 * 60 * 1000;
 const SHARED_MINUTES = 24 * 60;
 
@@ -134,7 +134,7 @@ export class Agents {
 			const renewing = setInterval(() => { void this.renewAll().catch(() => undefined); }, LOOK_AGAIN_MS);
 			renewing.unref();
 			void server.closed.then(() => clearInterval(renewing));
-			void server.closed.then(said => { if (this.server === server) { this.ended(said || 'Agent Studio stopped by itself.'); } });
+			void server.closed.then(said => { if (this.server === server) { this.ended(said || 'CloudForge Agents stopped by itself.'); } });
 			this.generation++;
 			this.startedAt = Date.now();
 			this.set('ready');
@@ -165,7 +165,7 @@ export class Agents {
 		if (!again) { return; }
 		void this.show().then(() => {
 			if (!this.running || this.message) { return; }
-			this.message = 'Agent Studio stopped by itself and was started again. Open a conversation to go on with it, and turn on live editing again if you need it.';
+			this.message = 'CloudForge Agents stopped by itself and was started again. Open a conversation to go on with it, and turn on live editing again if you need it.';
 			this.host.changed();
 		});
 	}
@@ -209,7 +209,7 @@ export class Agents {
 
 	// ----- architectures
 
-	/** Makes an architecture's folder a project of Agent Studio. Nothing is shared with an agent by that. */
+	/** Makes an architecture's folder a project of CloudForge Agents. Nothing is shared with an agent by that. */
 	async project(server: AgentsServer, architecture: AgentsArchitecture): Promise<string> {
 		const ready = await this.host.prepare(architecture);
 		if (!ready) { throw new Error('The architecture could not be read. Refresh it and try again.'); }
@@ -305,7 +305,7 @@ export class Agents {
 		const shared = (await this.read<Shared>('shared.json'))[target.architectureId];
 		const result = shared && await this.host.call('setMcpGrantLive', { grantId: shared.grantId, live: on });
 		if (on && !result?.ok) {
-			this.message = 'CloudForge could not turn on live editing. Stop Agent Studio, start it again and retry.';
+			this.message = 'CloudForge could not turn on live editing. Stop CloudForge Agents, start it again and retry.';
 			this.host.changed();
 			return;
 		}
