@@ -43,7 +43,10 @@ Written before the first change to the panel. A change that touches a row marked
 | Live edits of several agents | service `src/live/` |
 | Agent marks on the canvas | `src/canvas/protocol.ts` (`CanvasAgents`), `studio/src/AgentMarks.tsx` |
 | CloudForge Superpower | cloudforge-agent `packages/cloudforge-context/src/superpower.ts`, `packages/cloudforge-plugin/skills/` |
-| Orca's server and interface with CloudForge's colours | fXrazor/orca, `ORCA_EDITION=cloudforge` |
+| Whole projects in parts | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs`, drawn by `buildDraft.ts` |
+| OpenRouter: models, prices, routing | `src/ai/openRouter.ts` |
+| Agents a person adds | `src/aiStudio/ownAgents.ts`, cloudforge-agent `packages/cloudforge-plugin/own-agents.ts` |
+| CloudForge Orca: the server and interface behind the CloudForge Agents window | fXrazor/orca, `ORCA_EDITION=cloudforge` |
 
 Paths under `src/` without a repository are in `extensions/cloudforge`.
 
@@ -74,6 +77,13 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 21. **An agent's change stays until it was seen.** The marks on the blocks fade after 15 seconds. The list of changes stays until the person closes it, and the code view marks the changed lines against the code before.
 22. **The model writes questions, CloudForge decides which to keep.** The model gets official pages, or passages of the person's document, and must give the sentence that settles each answer. The sentence has to be on the page, and the model has to reach the same answer again without seeing its key. Questions without a page are kept only when marked as the model's own view.
 23. **The quizzes inside template packages are left in the files** ("leave the templates"), but the app no longer shows them.
+24. **A large project is written in parts, at the same time.** The Architect plans the parts and names every block. One Builder per part writes only its own blocks, and one last call joins them. Time then depends on the largest part, not on the whole. One change comes out, with one Apply.
+25. **Builders are not helpers of the chat.** A helper session in OpenCode reports back into the chat and can wake one that was stopped. Builders are sessions of their own that carry the chat's id, end as soon as their part is kept, and are removed.
+26. **A mistake costs only its block.** After a refused design the model sends the wrong blocks again, not everything. The service keeps the rest.
+27. **OpenRouter's list is read, not written into the code.** Models change every week. The person sees prices, and only providers that keep nothing are used unless they decide otherwise.
+28. **An agent file cannot give itself rights.** It can switch tools off, never on, and its model is not used.
+29. **Asking for a design with nothing open** offers a new architecture (or project), and the request waits in its message box. It is not sent by itself, because the person has not agreed yet that a model reads that architecture.
+30. **CloudForge Orca is the name of our fork.** In the app it stays "CloudForge Agents". How to extend both forks: [extending-our-agents.md](extending-our-agents.md).
 
 ## From a message to a changed file
 
@@ -101,7 +111,7 @@ Which model gets the question or the architecture is shown in the panel's model 
 
 ## Build and package
 
-CloudForge Agents needs a folder with Orca's server and interface. In fXrazor/orca, on Windows x64 with Node 24:
+CloudForge Agents needs a folder with Orca's server and interface. In CloudForge Orca (fXrazor/orca), on Windows x64 with Node 24:
 
 ```sh
 pnpm install
@@ -155,6 +165,16 @@ Linux, 4 cores, the service as a release build under Wine. Windows will differ; 
 | Before | 4 | with the finished change | 22.0 s |
 | The model writes everything | 1 | 2.5 s | 13.6 s |
 | The model uses the library | 1 | 2.7 s | 2.8 s |
+
+A whole project: a web shop on Azure with 25 resources in five parts, the same stand-in model.
+
+| | Can be applied | With one mistake in the design |
+| --- | --- | --- |
+| One writer, everything again after a mistake (before) | 37.3 s | 73.8 s |
+| One writer, only the wrong block again | 37.3 s | 44.5 s |
+| Five Builders at the same time | 20.6 s | 26.5 s |
+
+A real provider can be slower when several requests run at once, or refuse some of them. That was not measured.
 
 ## Checks
 

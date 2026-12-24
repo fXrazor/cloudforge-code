@@ -22,16 +22,20 @@ for (const file of ['cloudforge-agent', 'cloudforge-agent.exe', 'plugin/index.js
 writeFileSync(join(dist, 'studio', 'cloudforge-agent-studio.cjs'), 'module.exports = globalThis.__engine;');
 
 type Message = Record<string, unknown>;
-interface Fake { starts: number; prompts: { session: string; text: string }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean; folder?: string; agents: string[]; replies: unknown[][]; /** What the engine lists on the next polls, before its plugins have loaded. */ loading: { id: string; name: string }[][] }
+interface Fake { starts: number; prompts: { session: string; text: string }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean; folder?: string; options?: Message; agents: string[]; replies: unknown[][]; /** What the engine lists on the next polls, before its plugins have loaded. */ loading: { id: string; name: string }[][] }
 const engine: Fake = { starts: 0, prompts: [], sessions: new Map(), switched: [], keepsSessions: true, agents: [], replies: [], loading: [] };
 let bridgeModels: string[] = ['one', 'two'];
 let answers: (string | undefined)[] = [];
+/** What the person picks from a list or writes in a box. */
+let pick: string | undefined;
+let saved: (document: unknown) => void = () => undefined;
+const drawings: ({ title: string; nodes: { address: string }[]; state: string } | null)[] = [];
 const asked: string[] = [];
 /** A Codex sign-in on this computer: not there, there, or taken into use. */
 let signedIn: 'none' | 'found' | 'used' = 'none';
 
 (globalThis as Record<string, unknown>).__engine = {
-	Engine: { start: async ({ cwd }: { cwd: string }) => { engine.starts++; engine.folder = cwd; if (!engine.keepsSessions) { engine.sessions.clear(); } return { url: 'http://x', headers: {}, stop: async () => undefined }; } },
+	Engine: { start: async ({ cwd, extras }: { cwd: string; extras: { plugin: { options: Message } } }) => { engine.options = extras.plugin.options; engine.starts++; engine.folder = cwd; if (!engine.keepsSessions) { engine.sessions.clear(); } return { url: 'http://x', headers: {}, stop: async () => undefined }; } },
 	Studio: {
 		supportsContextLease: true,
 		connect: () => ({
@@ -62,11 +66,13 @@ let provider: { resolveWebviewView(view: unknown): void };
 	Disposable, EventEmitter: Emitter, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {},
 	CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => undefined) }; cancel() { } dispose() { } },
 	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
-	Uri: { parse: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
+	Uri: { parse: (text: string) => ({ fsPath: text }), file: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
 	env: { appRoot: root, clipboard: { writeText: async () => undefined } },
 	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000, sendRequest: async ([prompt]: string[]) => ({ text: [writer(prompt)] }) })), onDidChangeChatModels: chatModels.event },
-	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined) },
+	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
 	window: {
+		showQuickPick: async (items: { label: string }[]) => items.find(item => item.label === pick),
+		showInputBox: async () => pick, showTextDocument: async () => undefined,
 		createStatusBarItem: () => ({ show() { }, hide() { }, dispose() { } }),
 		registerWebviewViewProvider: (_: string, value: typeof provider) => { provider = value; return new Disposable(() => undefined); },
 		showInformationMessage: async (text: string) => { asked.push(text); return answers.length ? answers.shift() : 'Allow architecture chat'; },
@@ -120,14 +126,15 @@ const changes = {
 	discard: async () => { reviewed.push('discard'); return true; }
 };
 
-async function open(workspaceState = memento(), models = ['one', 'two']) {
+async function open(workspaceState = memento(), models = ['one', 'two'], hasProject?: boolean) {
 	engine.prompts = []; engine.switched = []; engine.agents = []; engine.replies = []; engine.loading = []; reviewed.length = 0; asked.length = 0; answers = []; bridgeModels = models; engine.keepsSessions = true;
+	let shown = hasProject === undefined;
 	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app' }] as object[], edges: [], diagnostics: [] };
 	const changed = new Emitter();
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
-		changes, setGuidedPreview() { }, getGraph: () => graph as never, selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		changes, setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -167,6 +174,7 @@ async function open(workspaceState = memento(), models = ['one', 'two']) {
 		studio, storage, text, quizText, say, until, given, contexts, workspaceState,
 		get last() { return last; },
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
+		show() { shown = true; changed.fire(); },
 		empty() { graph = { ...graph, architectureId: 'empty', nodes: [] }; changed.fire(); },
 		save(revision: string) { graph = { ...graph, sourceRevision: revision }; changed.fire(); },
 		switchTo(architectureId: string) { graph = { ...graph, architectureId }; changed.fire(); },
@@ -261,6 +269,103 @@ test('a yes is remembered for this architecture and model, also after a restart,
 	await again.chat('fourth');
 	assert.equal(asked.filter(text => text.startsWith('Allow two')).length, 2, 'and all are after the permission is taken back');
 	again.studio.dispose();
+});
+
+test('the model for the parts of a project is asked about by name, and the engine gets it', async () => {
+	const s = await open();
+	await s.chat('first');
+	assert.equal(engine.options!.helperModel, undefined);
+	const starts = engine.starts;
+	pick = 'two';
+	await commands.get('cloudforge.aiStudio.connection')!('helperModel');
+	await s.until('the engine starts again', () => engine.starts > starts && s.last.canSend === true);
+	assert.deepEqual(engine.options!.helperModel, { providerID: 'cloudforge', id: 'test-two' });
+	await s.chat('second');
+	assert.match(asked.at(-1)!, /Allow one .* two, which writes the parts of a project/);
+	assert.equal(asked.length, 2);
+	await s.chat('third');
+	assert.equal(asked.length, 2, 'once is enough');
+	assert.match(s.text(), /Answer to first/);
+	s.studio.dispose();
+});
+
+test('an agent the person adds gets a file, and saving it is enough to use it', async () => {
+	const s = await open();
+	const folder = (engine.options!.agentDirs as string[])[0];
+	assert.ok(folder.startsWith(s.storage));
+	pick = 'Cost: adviser';
+	await commands.get('cloudforge.aiStudio.connection')!('addAgent');
+	const file = join(folder, 'cost-adviser.md');
+	assert.match(readFileSync(file, 'utf8'), /^---\nname: "Cost: adviser"\n/);
+	await s.until('the engine is back', () => s.last.canSend === true);
+	writeFileSync(file, 'mine');
+	await commands.get('cloudforge.aiStudio.connection')!('addAgent');
+	assert.equal(readFileSync(file, 'utf8'), 'mine', 'a file that is there is not replaced');
+	// In the middle of an answer the engine is left alone.
+	await s.until('the engine is back again', () => s.last.canSend === true);
+	const starts = engine.starts;
+	s.say({ type: 'send', text: 'first' });
+	await s.until('it is sent', () => engine.prompts.length === 1);
+	saved({ uri: { scheme: 'file', fsPath: file } });
+	saved({ uri: { scheme: 'file', fsPath: '/elsewhere/x.md' } });
+	await wait(50);
+	assert.equal(engine.starts, starts);
+	engine.emit!({ type: 'idle', sessionID: engine.prompts[0].session });
+	await s.until('it starts again afterwards', () => engine.starts === starts + 1);
+	s.studio.dispose();
+});
+
+test('the parts of a project are drawn together while Builders write them, and shown as one step', async () => {
+	const s = await open();
+	s.say({ type: 'send', text: 'build a shop' });
+	await s.until('it is sent', () => engine.prompts.length === 1);
+	const { session } = engine.prompts[0];
+	const emit = (event: Message) => engine.emit!({ sessionID: session, ...event });
+	const build = 'cloudforge_cloudforge_build';
+	const nodes = () => drawings.at(-1)?.nodes.map(node => node.address);
+	drawings.length = 0;
+	emit({ type: 'tool', id: 'p', name: 'cloudforge_project', status: 'running', input: { title: 'Web shop' } });
+	emit({ type: 'toolInput', askedBy: 'h1', id: 'a', name: build, delta: '{"title":"x","hcl":"resource \\"a_net\\" \\"main\\" {\\n}\\n' });
+	emit({ type: 'toolInput', askedBy: 'h2', id: 'b', name: build, delta: '{"title":"y","hcl":"resource \\"a_vm\\" \\"web\\" {\\n}\\n' });
+	assert.deepEqual(nodes(), ['a_net.main', 'a_vm.web']);
+	assert.equal(drawings.at(-1)!.title, 'Web shop');
+	emit({ type: 'tool', askedBy: 'h1', id: 'a', name: build, status: 'running', input: { title: 'x' } });
+	emit({ type: 'tool', askedBy: 'h1', id: 'a', name: build, status: 'failed', output: 'no' });
+	assert.equal(nodes()!.length, 2, 'a part that failed leaves the others');
+	await s.until('one step says how far it is', () => /Writing the parts of the project/.test(s.text()) && /2 blocks, now a_vm\.web/.test(s.text()));
+	assert.doesNotMatch(s.text(), /Building the design/);
+	emit({ type: 'tool', id: 'p', status: 'done', output: '{}' });
+	emit({ type: 'tool', id: 'f', name: build, status: 'running', input: { title: 'Web shop', finish: true } });
+	assert.deepEqual([nodes()!.length, drawings.at(-1)!.state], [2, 'checking']);
+	emit({ type: 'tool', id: 'f', status: 'done', output: `{"proposalId":"${proposal}"}` });
+	await s.until('it can be applied', () => drawings.at(-1)?.state === 'ready');
+	assert.equal(nodes()!.length, 2);
+	emit({ type: 'idle' });
+	assert.ok(drawings.at(-1), 'it stays until the person decides');
+	s.studio.dispose();
+});
+
+test('a design asked for with nothing open gets an architecture first, and the request waits in it', async () => {
+	const s = await open(memento(), ['one', 'two'], true);
+	const made: string[] = [];
+	commands.set('cloudforge.createArchitecture', () => { made.push('architecture'); s.show(); });
+	await s.chat('What is a subnet?');
+	assert.deepEqual(asked, []);
+	answers = ['Only answer'];
+	await s.chat('Build me a web shop');
+	answers = [undefined];
+	s.say({ type: 'send', text: 'Create a landing zone' });
+	await s.until('no choice gives the message back', () => s.given.includes('Create a landing zone'));
+	answers = ['New architecture'];
+	const sent = engine.prompts.length;
+	s.say({ type: 'send', text: 'Build me a data platform' });
+	await s.until('the request waits in the message box', () => s.given.includes('Build me a data platform'));
+	assert.deepEqual([made, engine.prompts.length], [['architecture'], sent]);
+	s.switchTo('other');
+	await wait(50);
+	assert.equal(s.given.filter(text => text === 'Build me a data platform').length, 1, 'only once');
+	s.studio.dispose();
+	commands.delete('cloudforge.createArchitecture');
 });
 
 test('the engine starts with an architecture the AI was used on, and with no other', async () => {

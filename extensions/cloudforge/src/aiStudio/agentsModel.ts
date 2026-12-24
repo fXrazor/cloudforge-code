@@ -123,6 +123,8 @@ export function agentConfig(input: {
 	readonly rules: Record<string, unknown>;
 	readonly plugin: string;
 	readonly scopesFile: string;
+	/** Folder with the agents the person added. */
+	readonly ownAgents: string;
 	readonly baseURL: string;
 	readonly keyFile: string;
 	readonly models: readonly BridgeModel[];
@@ -145,7 +147,7 @@ export function agentConfig(input: {
 		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
 		default_agent: 'architect',
 		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
-		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile } }],
+		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, agentDirs: [input.ownAgents] } }],
 		...(input.models.length ? { providers } : {})
 	};
 }

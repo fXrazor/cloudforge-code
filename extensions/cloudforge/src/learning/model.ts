@@ -212,6 +212,7 @@ export type LearningStudioMessage =
 	| { readonly type: 'exportStudyGuide' }
 	| { readonly type: 'connectAiProvider'; readonly providerId: string }
 	| { readonly type: 'disconnectAiProvider'; readonly providerId: string }
+	| { readonly type: 'chooseOpenRouterModels' }
 	| { readonly type: 'scanLocalModels' }
 	| { readonly type: 'addCustomModel'; readonly id: string; readonly name: string; readonly providerId: string; readonly baseUrl: string; readonly apiFormat: AiApiFormat; readonly authKind: AiAuthKind; readonly maxInputTokens: number; readonly toolCalling: boolean }
 	| { readonly type: 'removeCustomModel'; readonly providerId: string; readonly modelId: string }
@@ -775,7 +776,8 @@ export function parseLearningStudioMessage(raw: unknown): LearningStudioMessage 
 			return providerId && /^[a-z0-9-]+$/.test(providerId) ? { type: raw.type, providerId } : undefined;
 		}
 		case 'scanLocalModels':
-			return { type: 'scanLocalModels' };
+		case 'chooseOpenRouterModels':
+			return { type: raw.type };
 		case 'openAiSettings':
 			return { type: 'openAiSettings' };
 		case 'aiConnection': {
@@ -1016,6 +1018,11 @@ export function renderAiConnections(state: AiConnections): string {
 		${problem}
 		${state.subscriptions ? signIns : row('<strong>Subscriptions are off</strong>', 'The setting <code>cloudforge.aiStudio.subscriptions</code> keeps CloudForge from using them.', button('openSettings', 'Open settings'))}
 		<div class="row-actions">${button('check', 'Check again')}${button('restart', 'Restart the AI')}</div>
+	</section>
+	<section class="entry">
+		<h3>Agents</h3>
+		${row('<strong>Model for the parts of a project</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. A whole project is written by several agents at the same time. A faster model makes that quicker and cheaper; the chat\'s model still plans it and checks the result.`, button('helperModel', 'Change'))}
+		${row('<strong>Your own agents</strong>', `${state.ownAgents?.length ? `${state.ownAgents.map(escapeHtml).join(', ')}.` : 'None yet.'} Each one is a Markdown file with instructions. Agent files made for OpenCode work too.`, button('addAgent', 'Add an agent') + button('agentsFolder', 'Open the folder'))}
 	</section>`;
 }
 
@@ -1240,16 +1247,17 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 			const disconnectBtn = p.authKind === 'apiKey' && p.connected
 				? `<button type="button" class="ghost-btn" data-action="disconnectAiProvider" data-id="${escapeHtml(p.id)}">Disconnect</button>`
 				: '';
+			const chooseBtn = p.id === 'openrouter' && p.connected ? '<button type="button" class="ghost-btn" data-action="chooseOpenRouterModels">Choose models</button>' : '';
 			const statusColor = p.connected ? '#16A34A' : '#6B7280';
 			return `
 				<div class="provider-row">
 					<div>
 						<strong>${escapeHtml(p.name)}</strong> <span class="badge" style="--badge-color:${statusColor}">${p.connected ? 'Connected' : 'Not connected'}</span>
-						<div class="meta">${escapeHtml(p.authDetail)} · <code>${escapeHtml(p.baseUrl)}</code></div>
+						<div class="meta">${escapeHtml(p.authDetail)} · <code>${escapeHtml(p.baseUrl)}</code>${p.connected && p.kind !== 'local' ? ` · ${p.modelCount} models` : ''}</div>
 					</div>
 					<div class="row-actions-inline">
 						<button type="button" class="primary-btn" data-action="connectAiProvider" data-id="${escapeHtml(p.id)}">${escapeHtml(primaryLabel)}</button>
-						${disconnectBtn}
+						${chooseBtn}${disconnectBtn}
 					</div>
 				</div>`;
 		};
@@ -1620,8 +1628,8 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 			vscode.postMessage({ type: 'exportStudyGuide' });
 		} else if (action === 'connectAiProvider' || action === 'disconnectAiProvider') {
 			vscode.postMessage({ type: action, providerId: target.getAttribute('data-id') });
-		} else if (action === 'scanLocalModels') {
-			vscode.postMessage({ type: 'scanLocalModels' });
+		} else if (action === 'scanLocalModels' || action === 'chooseOpenRouterModels') {
+			vscode.postMessage({ type: action });
 		} else if (action === 'aiConnection') {
 			vscode.postMessage({ type: 'aiConnection', action: target.getAttribute('data-id') });
 		} else if (action === 'openAiSettings') {

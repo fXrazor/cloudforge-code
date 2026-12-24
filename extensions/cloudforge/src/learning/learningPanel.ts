@@ -832,6 +832,12 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 						return refreshAiViewsAndRender();
 					});
 					break;
+				case 'chooseOpenRouterModels':
+					void aiManager.chooseOpenRouterModels().then(result => {
+						statusMessage = result ?? statusMessage;
+						return refreshAiViewsAndRender();
+					});
+					break;
 				case 'aiConnection':
 					void commands.executeCommand('cloudforge.aiStudio.connection', msg.action);
 					break;

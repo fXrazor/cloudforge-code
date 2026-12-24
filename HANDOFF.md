@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Whole projects, OpenRouter, own agents, CloudForge Orca, 24 December 2026
+
+Claude, branch `claude/project-thread-w3qze1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/orca, documentation only there). Not in an installer. Code, agent and backend belong together. Background: docs/cloudforge/extending-our-agents.md (how to extend both forks) and agent-and-quiz-studio.md, decisions 24 to 30.
+
+- Dale: our OpenCode and Orca must stay easy to build on, OpenRouter's models and useful agents belong in, and an agent asked for it builds a project from start to finish, fast.
+- `cloudforge_project` (agent, `cloudforge-plugin/project.ts`) starts one Builder per part at the same time. The service keeps parts and joins them (`live/parts.rs`). After a mistake only the wrong blocks are sent again.
+- The canvas draws all Builders at once (`buildDraft.ts` follows several calls). A Builder's call must be settled with `isPart`, otherwise parts wipe each other's drawing.
+- `src/ai/openRouter.ts`: list with prices read from OpenRouter, routing, only providers that keep nothing. Helper model for the Builders in Agent settings.
+- New Troubleshooter agent. Agents a person adds are Markdown files in `my-agents`; they can switch tools off, never on.
+- Asked to build with nothing open, the chat offers a new architecture or project and puts the request in its message box.
+- The fork of Orca is now called CloudForge Orca in documentation. Users still see "CloudForge Agents". Internal names stay, for merging. The GitHub repository gets its new name from Dale; the old address keeps working.
+- Speed with a stand-in model: a web shop with 25 resources 37 s before, 21 s now; with one mistake 74 s before, 27 s now.
+- Not checked: the Windows app, a real model, a real OpenRouter key.
+
 ## What a deployment changes, before it runs, 24 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, paired with the cloudforge-backend branch of the same name (both belong together). Merged in the evening of 24 December (code 121, backend 52), not in an installer. User guide: docs/cloudforge/user-guide/deployment-changes.md.
@@ -88,7 +102,7 @@ Not checked: Windows, a real Codex or Claude account, a Codex that keeps its sig
 
 ## Three AI surfaces and fast building, 24 December 2026
 
-Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Merged 24 December, 14:57 (code 123, agent 17, backend 53, orca 3), not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/orca). Merged 24 December, 14:57 (code 123, agent 17, backend 53, orca 3), not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
 
 - Building took four model calls before a change could be applied. It takes one now: `cloudforge_build` in the service. Measured with a stand-in model: 22.0 s before, 13.6 s when the model writes everything, 2.8 s when it uses the library.
 - The library (templates, saved architectures, their blocks) is kept in memory by the service, and every entry has a reference the model can use in a build. AI Studio sends the fitting ones with the first message.
@@ -110,7 +124,7 @@ Merged and on GitHub, not in an installer. Where an entry of 24 December below s
 
 ## AI Studio and agents work again, 24 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/orca). Merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
 
 What was wrong in the installed app of 23 December, each found in its logs or reproduced:
 
@@ -269,7 +283,7 @@ Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided
 - **Quiz tab**: question banks from PDF, text, Markdown, CSV and JSON; guided study, practice and exam; hints, answers checked against official pages, the chat as tutor beside the question, a practice architecture for questions about what can be connected with what; progress for each certification and domain.
 - **CloudForge Superpower** (`cloudforge_superpower` in cloudforge-context): picks one of seven workflows and gives the model one step at a time.
 - The desktop's allow-lists refused `searchKnowledge`, `listAzureExistingResources` and `deleteArchitecture`, so the documentation lookup, "use an existing resource" and deleting an architecture failed without a message. Fixed here. PR 113 changes the same lists; keep both sides when they meet.
-- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in fXrazor/orca and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
+- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in CloudForge Orca (fXrazor/orca) and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
 - Open pull requests that touch the same lines: 112 (`DesignCanvas.tsx`, the test list in studio/package.json) and 113 (`cloudForgeService.ts`, its channel and its contribution).
 - Checks: extension type check and 666 tests, Studio type check and 834 tests, service 547 tests under Wine (9 fail only there, as before), context package 52, plugin 6, Orca's own `check:changed`. Seen in Chromium with the real service, server and agent engine, and stand-ins for VS Code.
 - Desktop core: the tests of the service channel ran on Linux, 43 pass and 6 fail on Windows paths, the same 6 as on main. The core type check was not run.

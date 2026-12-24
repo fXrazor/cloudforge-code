@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
+import { ownAgentsFolder } from './ownAgents.ts';
 import type { AgentCanvasCall, CanvasAgents } from '../canvas/protocol.ts';
 
 const POLL_MS = 2000;
@@ -192,7 +193,7 @@ export class Agents {
 		const { baseURL, key, models } = await this.host.models();
 		await writeFile(this.file('model-key'), key, { encoding: 'utf8', mode: 0o600 });
 		await this.replace('engine.json', agentConfig({
-			rules: engine.rules, plugin: engine.plugin, scopesFile: this.file('scopes.json'), baseURL, keyFile: this.file('model-key'), models,
+			rules: engine.rules, plugin: engine.plugin, scopesFile: this.file('scopes.json'), ownAgents: ownAgentsFolder(this.host.dataRoot), baseURL, keyFile: this.file('model-key'), models,
 			subscriptions: this.host.subscriptions(), model: this.host.model()
 		}));
 	}

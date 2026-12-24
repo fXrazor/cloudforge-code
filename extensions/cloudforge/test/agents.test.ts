@@ -34,7 +34,7 @@ test('agents: only this computer\'s own answers are used', () => {
 
 test('agents: CloudForge Agent keeps the engine rules and uses connected models only', () => {
 	const config = agentConfig({
-		rules: { policies: [{ action: 'tool.use', resource: 'shell:tofu apply*', effect: 'deny' }] }, plugin: '/plugin', scopesFile: '/scopes.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
+		rules: { policies: [{ action: 'tool.use', resource: 'shell:tofu apply*', effect: 'deny' }] }, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
 		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], model: 'amazon-bedrock/x'
 	}) as { policies: { action: string; resource: string; effect: string }[]; model?: string; providers: { cloudforge: { env?: unknown; settings: { apiKey: string } } } };
 	assert.deepEqual(config.policies.map(p => `${p.action} ${p.resource} ${p.effect}`), ['tool.use shell:tofu apply* deny', 'provider.use * deny', 'provider.use cloudforge allow', 'provider.use claude-agent allow']);

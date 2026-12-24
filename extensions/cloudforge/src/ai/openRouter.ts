@@ -1,0 +1,105 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// OpenRouter's models as OpenRouter lists them now, instead of a list in this code that grows old. Zero `vscode` imports.
+
+/** A model on OpenRouter that can work as an agent. */
+export interface OpenRouterModel {
+	readonly id: string;
+	readonly name: string;
+	readonly maxInputTokens: number;
+	readonly maxOutputTokens: number;
+	/** US dollars for a million tokens it reads and writes. */
+	readonly inputPrice: number;
+	readonly outputPrice: number;
+}
+
+/** `balanced` puts slow providers last, `fastest` and `cheapest` always take the first one of that order. */
+export type OpenRouterRouting = 'balanced' | 'fastest' | 'cheapest';
+export interface OpenRouterSettings {
+	readonly routing: OpenRouterRouting;
+	/** Only providers that do not keep or train on what they are sent. */
+	readonly privateOnly: boolean;
+}
+
+const MODEL_ID = /^[A-Za-z0-9._:/@-]{1,128}$/;
+/** An agent's instructions, tools and a design need this much room. */
+const LEAST_CONTEXT = 32_000;
+/** OpenRouter holds back credit for the longest answer that is allowed, so a small balance refuses a high limit. */
+const MOST_OUTPUT = 32_000;
+/** Words a person reads as fast. Slower providers are asked only when no other one answers. */
+const GOOD_SPEED = 50;
+const SUGGESTED = 12;
+const SUGGESTED_PER_MAKER = 2;
+
+const record = (value: unknown): Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const texts = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+/** Where to ask, best first. The first list leaves out what the person's own OpenRouter settings do not allow. */
+export function openRouterLists(baseUrl: string): string[] {
+	return [`${baseUrl}/models/user?output_modalities=text&sort=agentic-high-to-low&limit=1000`, `${baseUrl}/models?supported_parameters=tools`];
+}
+
+/** The models that can call tools and answer in text, in the order OpenRouter gives them. */
+export function parseOpenRouterModels(payload: unknown, now = Date.now()): OpenRouterModel[] {
+	const list = record(payload).data;
+	return (Array.isArray(list) ? list : []).flatMap(item => {
+		const entry = record(item);
+		const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+		const top = record(entry.top_provider);
+		const price = record(entry.pricing);
+		const million = (value: unknown) => Math.round(Number(value) * 1e6 * 1e4) / 1e4;
+		const context = Math.min(...[entry.context_length, top.context_length].filter((size): size is number => typeof size === 'number' && size > 0));
+		const [inputPrice, outputPrice] = [million(price.prompt), million(price.completion)];
+		const output = texts(record(entry.architecture).output_modalities);
+		const ends = typeof entry.expiration_date === 'string' ? Date.parse(entry.expiration_date) : NaN;
+		// A negative price is a router that chooses another model for every message.
+		if (!MODEL_ID.test(id) || !texts(entry.supported_parameters).includes('tools') || output.length && !output.includes('text')
+			|| !Number.isFinite(context) || context < LEAST_CONTEXT || !(inputPrice >= 0) || !(outputPrice >= 0) || ends <= now) { return []; }
+		const most = typeof top.max_completion_tokens === 'number' && top.max_completion_tokens > 0 ? top.max_completion_tokens : 16_384;
+		const maxOutputTokens = Math.min(most, MOST_OUTPUT, Math.floor(context / 2));
+		return [{ id, name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 100) : id, maxInputTokens: context - maxOutputTokens, maxOutputTokens, inputPrice, outputPrice }];
+	});
+}
+
+export function isFree(model: OpenRouterModel): boolean {
+	return model.inputPrice === 0 && model.outputPrice === 0;
+}
+
+export function priceText(model: OpenRouterModel): string {
+	const dollars = (value: number) => `$${value >= 1 ? Number(value.toFixed(2)) : Number(value.toPrecision(2))}`;
+	return isFree(model) ? 'Free' : `${dollars(model.inputPrice)} in, ${dollars(model.outputPrice)} out per million tokens`;
+}
+
+/** The models in the model list: the ones the person chose, or else the best few of each maker. */
+export function offeredModels(all: readonly OpenRouterModel[], chosen: readonly string[], privateOnly: boolean): OpenRouterModel[] {
+	const wanted = all.filter(model => chosen.includes(model.id));
+	if (wanted.length) { return wanted; }
+	const perMaker = new Map<string, number>();
+	return all.filter(model => {
+		const maker = model.id.split('/')[0];
+		const taken = perMaker.get(maker) ?? 0;
+		// Free providers usually keep what they are sent.
+		if (taken >= SUGGESTED_PER_MAKER || privateOnly && isFree(model)) { return false; }
+		perMaker.set(maker, taken + 1);
+		return true;
+	}).slice(0, SUGGESTED);
+}
+
+export function isOpenRouter(baseUrl: string): boolean {
+	try { return new URL(baseUrl).hostname === 'openrouter.ai'; } catch { return false; }
+}
+
+/** What a request to OpenRouter says besides the conversation. */
+export function openRouterOptions(modelId: string, settings: OpenRouterSettings, agent: boolean): Record<string, unknown> {
+	return {
+		provider: {
+			...(settings.routing === 'balanced' ? { preferred_min_throughput: GOOD_SPEED } : { sort: settings.routing === 'fastest' ? 'throughput' : 'price' }),
+			...(settings.privateOnly ? { data_collection: 'deny' } : {})
+		},
+		// Each turn of an agent sends everything again. Most makers read it from their cache by themselves, Claude when asked.
+		...(agent && modelId.startsWith('anthropic/') ? { cache_control: { type: 'ephemeral' } } : {})
+	};
+}

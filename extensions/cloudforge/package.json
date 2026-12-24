@@ -179,6 +179,37 @@
 					"default": true,
 					"description": "%config.ai.autoDiscoverLocal%"
 				},
+				"cloudforge.ai.openRouter.models": {
+					"type": "array",
+					"default": [],
+					"scope": "machine",
+					"items": {
+						"type": "string"
+					},
+					"description": "%config.ai.openRouter.models%"
+				},
+				"cloudforge.ai.openRouter.routing": {
+					"type": "string",
+					"default": "balanced",
+					"scope": "machine",
+					"enum": [
+						"balanced",
+						"fastest",
+						"cheapest"
+					],
+					"enumDescriptions": [
+						"%config.ai.openRouter.routing.balanced%",
+						"%config.ai.openRouter.routing.fastest%",
+						"%config.ai.openRouter.routing.cheapest%"
+					],
+					"description": "%config.ai.openRouter.routing%"
+				},
+				"cloudforge.ai.openRouter.privateOnly": {
+					"type": "boolean",
+					"default": true,
+					"scope": "machine",
+					"description": "%config.ai.openRouter.privateOnly%"
+				},
 				"cloudforge.ai.providers": {
 					"scope": "application",
 					"type": "array",

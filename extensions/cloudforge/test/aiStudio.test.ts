@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import {
+	asksForDesign,
 	BRIDGE_KEY_ENV,
 	BridgeStream,
 	answerPermission, answerQuestion, questionAnswer, waitsForPerson,
@@ -341,4 +342,9 @@ test('the bridge reports how full the model is, and failures the engine can act 
 	assert.equal(status("This model's maximum context length is 8192 tokens"), 400);
 	assert.equal(status('No', 'NoPermissions'), 403);
 	assert.equal(status('Boom'), 502);
+});
+
+test('a request to build is told apart from a question about building', () => {
+	for (const text of ['Build me a web shop', 'please create a hub and spoke network', 'Hi, can you design a landing zone?', 'I want you to set up an app with a database', "let's build a data platform"]) { assert.ok(asksForDesign(text), text); }
+	for (const text of ['How do I build a VPN?', 'What is a subnet?', 'Create a quiz about networks', 'Make me a list of regions', 'My build fails', 'Buildings']) { assert.ok(!asksForDesign(text), text); }
 });
