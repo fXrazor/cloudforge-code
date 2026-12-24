@@ -7,6 +7,7 @@ import { eligibleReferenceTargets, fieldDefinition, bindingKey } from './fieldBi
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import type { Action, Architecture, Resource } from './model.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export function IdentityInspector({resource,architecture,dispatch,schemas}:{resource:Resource;architecture:Architecture;dispatch:Dispatch<Action>;schemas?:LiveSchemaMap}) {
  const [pending,setPending]=useState('');
@@ -62,7 +63,7 @@ export function IdentityInspector({resource,architecture,dispatch,schemas}:{reso
      </select>
     </label>
     {target&&<><p>{isAzure?'Uses the managed identity resource ID.':'Uses cloud-platform scope. IAM permissions still apply.'} No permission is granted.</p>
-     <button type="button" onClick={attach}>Attach to {resource.name}</button></>}
+     <button type="button" onClick={attach}>Attach to {resourceTitle(resource, architecture)}</button></>}
    </>}
    {linked&&<p>Edit the existing {blockType.replaceAll('_',' ')} block below.</p>}
   </div>

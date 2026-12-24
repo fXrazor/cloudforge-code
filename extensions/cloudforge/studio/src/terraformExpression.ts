@@ -14,6 +14,7 @@ import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceDefinition } from './fixture.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { formatStructuredExpression, parseStructuredExpression } from './structuredExpression.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type ExpressionPart =
 	| { readonly kind: 'resource'; readonly address: string; readonly attribute?: string; readonly resource?: Resource; readonly data: boolean }
@@ -81,12 +82,12 @@ export function expressionPreview(expression: string, variables: readonly Variab
 }
 
 /** One plain sentence about what the expression does. */
-export function describeExpression(expression: string, parts: readonly ExpressionPart[]): string {
+export function describeExpression(expression: string, parts: readonly ExpressionPart[], architecture?: Pick<Architecture, 'variables'>): string {
 	const text = expression.trim();
 	const resources = parts.filter((part): part is Extract<ExpressionPart, { kind: 'resource' }> => part.kind === 'resource');
 	const variables = parts.filter(part => part.kind === 'variable');
 	const functions = expressionFunctions(text);
-	const name = (part: Extract<ExpressionPart, { kind: 'resource' }>) => part.resource ? (part.resource.label || part.resource.name) + ' (' + resourceDefinition(part.resource).label + ')' : part.address;
+	const name = (part: Extract<ExpressionPart, { kind: 'resource' }>) => part.resource ? (resourceTitle(part.resource, architecture)) + ' (' + resourceDefinition(part.resource).label + ')' : part.address;
 	const single = resources.length === 1 && !variables.length && !functions.length && new RegExp('^' + resources[0].address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\[[^\\]]*\\])?(?:\\.[A-Za-z_]\\w*)?$').test(text);
 	if (single) {
 		const part = resources[0];

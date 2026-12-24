@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Architecture, BoardItem } from './model.ts';
 import { buildHostViewState, projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
+import { earlierCanvasName, resourceTitle } from './resourceNaming.ts';
 import { sanitizeViewState } from '../../src/canvas/protocol.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 
@@ -56,4 +57,16 @@ test('a line to a resource that has gone is dropped, and a damaged board is igno
 	assert.equal(again.connections.length, 0);
 	assert.equal(sanitizeViewState({ board: { items: 'x' } }).board, undefined);
 	assert.equal(sanitizeViewState({ board: { items: [{ text: 'x'.repeat(2_000_000) }], connections: [] } }).board, undefined);
+});
+
+test('the canvas shows the resource name, not the address the service sends, and an earlier canvas name survives', () => {
+	const sent = { ...node('n1', 'logs'), label: 'azurerm_storage_account.logs' };
+	const open = projectGraphSnapshotToArchitecture(snapshot([sent])).architecture;
+	assert.equal(resourceTitle(open.resources[0], open), 'logs');
+	assert.equal(open.resources[0].label, undefined);
+	const typed: Architecture = { ...open, resources: open.resources.map(resource => ({ ...resource, label: 'Audit logs' })) };
+	const again = reopen(typed, snapshot([sent]));
+	assert.equal(resourceTitle(again.resources[0], again), 'logs');
+	assert.equal(earlierCanvasName(again.resources[0], again), 'Audit logs');
+	assert.equal(projectGraphSnapshotToArchitecture(snapshot([sent]), { previousArchitecture: typed }).architecture.resources[0].label, 'Audit logs', 'and a refresh');
 });

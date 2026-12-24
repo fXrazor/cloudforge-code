@@ -29,6 +29,7 @@ import { isIconContainer, isResourceContainer, resourceDimensions } from './reso
 import { isOpenShape, shapeDefaults, shapeDefinition, shapeTextColor } from './shapes.ts';
 import { slideFrames } from './slideFrames.ts';
 import { writeZip, type ZipEntry } from './zipArchive.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const SLIDE = { width: 12192000, height: 6858000 };
 const INK = '#1d2233';
@@ -277,7 +278,7 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 }
 
 function writeResource(slide: SlideWriter, architecture: Architecture, resource: Resource) {
-	const { x, y } = resource.positions.visual; const icon = resourceGraphic(resource).icon; const name = resource.label || resource.name; const kind = resourceDefinition(resource).label;
+	const { x, y } = resource.positions.visual; const icon = resourceGraphic(resource).icon; const name = resourceTitle(resource, architecture); const kind = resourceDefinition(resource).label;
 	if (isIconContainer(resource)) {
 		slide.picture(name, icon, { x, y, width: containerIconSize, height: containerIconSize });
 		slide.text(name, name, { x: x + containerIconSize + 8, y: y + 2, width: 260, height: 20 }, { size: 13, colour: TEXT, bold: true, anchor: 'middle' });

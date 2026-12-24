@@ -36,6 +36,7 @@ import { variableTerraformEdits } from './projectFiles.ts';
 import type { FileVariable } from './resourceValues.ts';
 import { restoreBoard, serializeBoard } from './boardState.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
+import { earlierCanvasName } from './resourceNaming.ts';
 import type {
 	HostCloudRegionsPayload,
 	HostEngineValidateReport,
@@ -261,7 +262,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		terraformName: node.name,
 		...(node.sourceFile ? { sourceFile: node.sourceFile } : preserved?.sourceFile ? { sourceFile: preserved.sourceFile } : {}),
 		...(node.sourceLine !== undefined ? { sourceLine: node.sourceLine } : preserved?.sourceLine !== undefined ? { sourceLine: preserved.sourceLine } : {}),
-		...(node.label && node.label !== node.name ? { label: node.label } : {}),
+		...(preserved?.label ? { label: preserved.label } : {}),
 		region: preserved?.region ?? '',
 		settings: oneSettingPerArgument({ ...defaultSettings, ...preservedSettings }),
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
@@ -1389,6 +1390,7 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 			...(resource.containerFill ? { containerFill: resource.containerFill } : {}),
 			...(resource.containerBorder ? { containerBorder: resource.containerBorder } : {}),
 			...(resource.doc ? { doc: { ...resource.doc } } : {}),
+			...(earlierCanvasName(resource, architecture) ? { label: earlierCanvasName(resource, architecture)!.slice(0, 200) } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
@@ -1410,6 +1412,7 @@ function withAppearance(resource: Resource, look: HostResourceAppearance, idByAd
 		...(look.containerFill ? { containerFill: look.containerFill } : {}),
 		...(look.containerBorder ? { containerBorder: look.containerBorder } : {}),
 		...(parseDoc(look.doc) ? { doc: parseDoc(look.doc) } : {}),
+		...(look.label ? { label: look.label } : {}),
 	};
 }
 

@@ -12,10 +12,11 @@ import { describeExpression, expressionParts, expressionPreview, replaceReferenc
 import { editableNameSuffix, formatStructuredExpression, parseStructuredExpression, validateStructuredExpression, type StructuredExpression, type TemplateSegment } from './structuredExpression.ts';
 import { resourceDefinition } from './fixture.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
-/** A resource's display name, with its Terraform name when the two differ (two subnets both named "endpoints"). */
-function choiceLabel(resource: Resource): string {
-	const label = resource.label || resource.name; const identifier = terraformIdentifier(resource);
+/** A resource's name, with its Terraform name when the two differ (two subnets both named "endpoints"). */
+function choiceLabel(resource: Resource, architecture: Pick<Architecture, 'variables'> | undefined): string {
+	const label = resourceTitle(resource, architecture); const identifier = terraformIdentifier(resource);
 	return label === identifier ? label : label + ' (' + identifier + ')';
 }
 
@@ -64,7 +65,7 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 	const architectureResources = architecture?.resources;
 	const architectureVariables = architecture?.variables;
 	const variables = useMemo(() => [...(architectureVariables ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [architectureVariables]);
-	const resources = useMemo(() => (architectureResources ?? []).filter(item => item.kind !== 'module').sort((a, b) => choiceLabel(a).localeCompare(choiceLabel(b)) || resourceOptionKey(a).localeCompare(resourceOptionKey(b))), [architectureResources]);
+	const resources = useMemo(() => (architectureResources ?? []).filter(item => item.kind !== 'module').sort((a, b) => choiceLabel(a, architecture).localeCompare(choiceLabel(b, architecture)) || resourceOptionKey(a).localeCompare(resourceOptionKey(b))), [architectureResources]);
 
 	useEffect(() => {
 		setDraft(parseStructuredExpression(expression));
@@ -153,12 +154,12 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 				if (part.kind === 'resource') {
 					const target = part.resource;
 					const addressOf = (resource: Resource) => (part.data ? 'data.' : '') + resourceIdentity(resource);
-					const alternatives = target ? sameTypeResources(architecture, target, target).sort((a, b) => choiceLabel(a).localeCompare(choiceLabel(b))) : [];
+					const alternatives = target ? sameTypeResources(architecture, target, target).sort((a, b) => choiceLabel(a, architecture).localeCompare(choiceLabel(b, architecture))) : [];
 					const canReplace = alternatives.length > 0 && replaceReference(expression, part.address, addressOf(alternatives[0])) !== expression;
 					return <li key={'r:' + part.address} className="configured-part">
 						<div className="configured-part-main">
 							{target ? <img src={'./assets/' + resourceDefinition(target).icon} alt="" /> : <Braces size={14} aria-hidden="true" />}
-							<span className="configured-part-name" title={part.address + (part.attribute ? '.' + part.attribute : '')}><strong>{target ? target.label || target.name : part.address}</strong>{part.attribute && <small>.{part.attribute}</small>}</span>
+							<span className="configured-part-name" title={part.address + (part.attribute ? '.' + part.attribute : '')}><strong>{target ? resourceTitle(target, architecture) : part.address}</strong>{part.attribute && <small>.{part.attribute}</small>}</span>
 							{target ? <>
 								{onRevealResource && <button type="button" className="quiet-button" title={'Open ' + part.address + ' in the form'} onClick={() => onRevealResource(target.id)}>Open<ArrowUpRight size={12} aria-hidden="true" /></button>}
 							</> : <small className="configured-missing">Not on the canvas</small>}
@@ -168,7 +169,7 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 							<select aria-label={'Use another ' + resourceDefinition(target).label} onChange={event => {
 								const next = alternatives.find(item => item.id === event.target.value);
 								if (next) { onChange(replaceReference(expression, part.address, addressOf(next))); }
-							}}><option value="">Choose a resource…</option>{alternatives.map(item => <option key={item.id} value={item.id}>{choiceLabel(item)}</option>)}</select>
+							}}><option value="">Choose a resource…</option>{alternatives.map(item => <option key={item.id} value={item.id}>{choiceLabel(item, architecture)}</option>)}</select>
 						</label>}
 					</li>;
 				}
@@ -185,14 +186,14 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 						<span className="configured-part-name"><strong>var.{part.name}</strong>{variable && <small>{shared ? 'shared by ' + sharedWith.length + ' resources' : scalar && onSaveVariable ? 'Studio preview' : variable.value !== undefined ? 'value' : 'default'}</small>}</span>
 						{!variable ? <small className="configured-missing">Not declared in variables</small>
 							: variable.sensitive ? <small>Sensitive value</small>
-							: shared ? <code className="configured-json" title={'Used by ' + sharedWith.map(choiceLabel).join(', ') + '. Change it in Variables, or use Set value in form instead to give this field its own value.'}>{current === undefined ? 'Required input' : typeof current === 'string' ? current : JSON.stringify(current)}</code>
+							: shared ? <code className="configured-json" title={'Used by ' + sharedWith.map(item => choiceLabel(item, architecture)).join(', ') + '. Change it in Variables, or use Set value in form instead to give this field its own value.'}>{current === undefined ? 'Required input' : typeof current === 'string' ? current : JSON.stringify(current)}</code>
 							: scalar && onSaveVariable ? variable.type === 'bool'
 								? <select aria-label={'Value of variable ' + part.name} value={current === undefined ? '' : String(current)} onChange={event => editVariable(variable, event.target.value === 'true')}><option value="" disabled>Not set</option><option value="true">true</option><option value="false">false</option></select>
 								: <input aria-label={'Value of variable ' + part.name} value={current === undefined || current === null ? '' : String(current)} inputMode={variable.type === 'number' ? 'decimal' : undefined} placeholder="Required input" spellCheck={false}
 									onChange={event => { const text = event.target.value; const number = Number(text); editVariable(variable, variable.type === 'number' && text.trim() !== '' && Number.isFinite(number) ? number : text); }} />
 							: <code className="configured-json">{current === undefined ? 'Required input' : JSON.stringify(current)}</code>}
 						{onManageVariables && <button type="button" className="quiet-button" title="Open the Variables list" onClick={onManageVariables}>Variables<ArrowUpRight size={12} aria-hidden="true" /></button>}
-						{shared && <p className="configured-shared-note">Used by {sharedWith.filter(item => item.name).map(choiceLabel).join(', ')}. Changing var.{part.name} changes all of them. To give only this field its own value, use Set value in form instead.</p>}
+						{shared && <p className="configured-shared-note">Used by {sharedWith.filter(item => item.name).map(item => choiceLabel(item, architecture)).join(', ')}. Changing var.{part.name} changes all of them. To give only this field its own value, use Set value in form instead.</p>}
 					</li>;
 				}
 				return <li key={'l:' + part.name} className="configured-part is-local"><Braces size={14} aria-hidden="true" /><span className="configured-part-name"><strong>local.{part.name}</strong><small>Defined in a locals block</small></span></li>;
@@ -200,7 +201,7 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 		</ul>;
 	return <div className="configured-value">
 		{suffix && onChange ? <><NameSuffix key={expression} suffix={suffix} onChange={onChange} />{builderToggle && <div className="configured-head-actions">{builderToggle}</div>}</> : <div className="configured-head">
-			<p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
+			<p className="configured-summary">{describeExpression(expression, parts, architecture)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
 			{builderToggle}
 		</div>}
 		{suffix && dependencies ? <details className="expression-dependencies"><summary>Where this value comes from</summary>{dependencies}</details> : dependencies}
@@ -243,7 +244,7 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 											{!resources.some(r => resourceDefinition(r).type === draft.resourceType && terraformIdentifier(r) === draft.resourceName) && (
 												<option value="">{draft.resourceType}.{draft.resourceName}</option>
 											)}
-											{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r)} ({resourceDefinition(r).type})</option>)}
+											{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r, architecture)} ({resourceDefinition(r).type})</option>)}
 										</select>
 									</label>
 								)}
@@ -290,7 +291,7 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 															{!resources.some(r => resourceDefinition(r).type === segment.resourceType && terraformIdentifier(r) === segment.resourceName) && (
 																<option value="">{segment.resourceType}.{segment.resourceName}</option>
 															)}
-															{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r)}</option>)}
+															{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r, architecture)}</option>)}
 														</select>
 													)}
 													<input aria-label={`Resource attribute ${index + 1}`} value={segment.attribute} spellCheck={false} placeholder="name" onChange={event => updateSegment(index, { ...segment, attribute: event.target.value.trim() })} />

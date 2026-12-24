@@ -13,6 +13,7 @@ import { engineLabel, secondsText } from './deployCopy.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { ID_IN_NAME_FIELD } from './referenceRepairs.ts';
 import type { HostDeployStateSummary, HostDeployTargetSummary, HostDependencyReport, HostEngineInitOfflineReport, HostEnginePlanReport, HostEngineValidateReport, HostExportAuditReport, HostOfflineMirrorReadiness, HostValidationRun } from './webviewBridge.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type IssueSeverityFilter = 'all' | 'error' | 'warning';
 
@@ -87,7 +88,7 @@ export function IssuesPanel({ architecture, findings, onReveal, onFix, host, gui
 	onSeverityFilterChange?: (filter: IssueSeverityFilter) => void;
 }) {
 	const resourceNameById = useMemo(
-		() => new Map(architecture.resources.map(resource => [resource.id, resource.name])),
+		() => new Map(architecture.resources.map(resource => [resource.id, resourceTitle(resource, architecture)])),
 		[architecture.resources]
 	);
 	const grouped = useMemo(() => {

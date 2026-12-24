@@ -16,6 +16,7 @@ import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 import { bindingKey, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { hasNameArgument } from './resourceNaming.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
 import { hasTerraformExtras, pruneTerraformExtras, PROVIDER_REFERENCE, type TerraformExtraBody } from './additionalTerraform.ts';
@@ -508,6 +509,16 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 			}
 			// Catalogue resources use attribute names as setting keys: add literal fields the file sets.
 			for (const field of resource.catalogue?.fields ?? []) {
+				if (field.name === 'name' && hasNameArgument(resource)) {
+					// The name has one place. A copy among the settings would win over a later rename.
+					const value = literal(['name']);
+					if (typeof value === 'string' && (value !== next.name || next.settings.name !== undefined)) {
+						next.name = value;
+						delete next.settings.name;
+						touched = true;
+					}
+					continue;
+				}
 				if (next.settings[field.name] !== undefined) {
 					continue;
 				}

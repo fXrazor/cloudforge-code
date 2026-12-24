@@ -26,6 +26,7 @@ import { applyConflictResolutions, type SourceFieldConflict } from './sourceConf
 import { followResourceChanges } from './outputs.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
 import { pruneTerraformExtras } from './additionalTerraform.ts';
+import { withIdentifier } from './resourceNaming.ts';
 export type DesignMode = 'visual' | 'technical';
 export type ResourceKind = 'network' | 'subnet' | 'gateway' | 'cluster' | 'storage' | 'monitor' | 'group' | 'compute' | 'database' | 'module' | 'generic';
 export type Provider = 'azure' | 'aws' | 'gcp';
@@ -502,7 +503,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 		}
 		case 'makeReal': {
 			const made = action.resources.filter(resource => architecture.items.some(item => item.id === resource.id && item.block && !item.canvasLocked)); if (!made.length) { return architecture; } const ids = new Set(made.map(item => item.id));
-			return fitResourceContainers({ ...architecture, items: architecture.items.filter(item => !ids.has(item.id)), resources: [...architecture.resources, ...made.map(resource => withoutBox(architecture, resource))] });
+			return fitResourceContainers({ ...architecture, items: architecture.items.filter(item => !ids.has(item.id)), resources: [...architecture.resources, ...made.reduce<Resource[]>((done, resource) => [...done, withoutBox(architecture, withIdentifier(resource, [...architecture.resources, ...done]))], [])] });
 		}
 		case 'setViews': { const { views: _views, ...rest } = architecture; return action.views.length ? { ...rest, views: action.views } : rest; }
 		case 'styleDependency': {
@@ -629,7 +630,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				...(variables.length ? { variables } : {}), ...(groups.length ? { groups } : {}), ...(layerOrder ? { layerOrder } : {}) });
 		}
   case 'add':
-			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, withoutBox(architecture, action.resource)] });
+			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, withoutBox(architecture, withIdentifier(action.resource, architecture.resources))] });
 		case 'delete':
 			return applyCanvasCommand(architecture, { kind: 'delete', ids: [action.id] });
 		case 'addItem':

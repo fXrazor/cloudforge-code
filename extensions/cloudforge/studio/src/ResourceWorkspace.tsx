@@ -25,6 +25,7 @@ import type { ResourceDraft, SchemaPreview } from './resourceDraft.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import type { VariableProvenanceSummary } from './variableProvenance.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
 export function ResourceWorkspace({ resource, architecture, dispatch, formDispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, existingCloud, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, onAutoApply, saveFeedback, onOpenTerraform }: {
@@ -85,7 +86,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 		if (!id) { return <span className="field-help">Loose canvas endpoint</span>; }
 		const linked = architecture.resources.find(item => item.id === id);
 		const drawing = architecture.items.find(item => item.id === id);
-		return linked ? <button className="workspace-link" onClick={() => onNavigate(id)}><img src={'./assets/' + resourceDefinition(linked).icon} alt="" /><span><strong>{linked.label || linked.name}</strong><small>{resourceDefinition(linked).label}</small></span><ChevronRight size={14} /></button> : <div className="workspace-link"><span>{drawing?.text || 'Drawing'}<small>Visual annotation</small></span></div>;
+		return linked ? <button className="workspace-link" onClick={() => onNavigate(id)}><img src={'./assets/' + resourceDefinition(linked).icon} alt="" /><span><strong>{resourceTitle(linked, architecture)}</strong><small>{resourceDefinition(linked).label}</small></span><ChevronRight size={14} /></button> : <div className="workspace-link"><span>{drawing?.text || 'Drawing'}<small>Visual annotation</small></span></div>;
 	}
 	function outsideDialog(x: number, y: number) {
 		const bounds = dialog.current?.getBoundingClientRect();
@@ -100,7 +101,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 		onPointerCancel={() => { backdropPress.current = false; }}>
 		<header className="workspace-header">
 			<button type="button" className="quiet-button workspace-back" onClick={onClose}><ArrowLeft size={16} /><span>Back to canvas</span></button>
-			<div className="workspace-identity"><img src={'./assets/' + metadata.icon} alt="" /><div><h2 id="resource-workspace-title">{resource.label || resource.name}</h2><span>{providerNames[resource.provider]} · {metadata.label}</span></div></div>
+			<div className="workspace-identity"><img src={'./assets/' + metadata.icon} alt="" /><div><h2 id="resource-workspace-title">{resourceTitle(resource, architecture)}</h2><span>{providerNames[resource.provider]} · {metadata.label}</span></div></div>
 			<button className={'workspace-check-summary' + (errorIssues.length ? ' has-errors' : warningIssues.length ? ' has-findings' : '')} onClick={() => showContext('checks')} aria-label="Review local resource checks">
 				{errorIssues.length || warningIssues.length ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
 				<span>

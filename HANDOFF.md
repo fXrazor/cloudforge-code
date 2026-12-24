@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## One name per resource, 24 December 2026
+
+Claude, branch `claude/project-thread-8kjjr9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer.
+
+- The canvas, the form and every list show one name: the name in the cloud (`resourceTitle` in studio/src/resourceNaming.ts). Do not use `resource.label` or `resource.name` for display. The separate canvas label is gone from the form.
+- The Terraform identifier stays a separate value in code. It is made from the name in lower case with underscores (`identifierFromName`), unique per type, follows the name until the resource is saved, and is fixed after that. It shows only in code and details.
+- A name written as an expression shows its value when that is known before a plan, otherwise the identifier. A resource without a name argument shows a similar argument (display_name, bucket, the AWS Name tag), otherwise the identifier.
+- A canvas label typed earlier is kept in the view state. The form offers "Use as the name" or "Forget it".
+- The service sends the Terraform address as `label` for every node. Studio took it for a typed label, so it hid the real name and overwrote typed labels on every refresh. It is ignored now.
+- Files of catalogue types filled `settings.name` as well as the name, which gave two Name fields and let the old name win over a rename. There is one place now.
+- Renaming in the technical graph changes the real name. It used to change only the label.
+- The build and edit tools of the service and the canvas abilities of the agents describe the same rule.
+
+Not checked: the Windows app, a real model, a real plan after a rename.
+
 ## Three AI surfaces and fast building, 24 December 2026
 
 Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
