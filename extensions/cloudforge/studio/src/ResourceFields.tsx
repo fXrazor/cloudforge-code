@@ -217,7 +217,6 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const properties = editableFields(resource, liveSchemas);
 	const documented = getDef(typeName);
 	const formEvidence = providerFormEvidence(typeName);
-	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
 	const regionField = regionAttribute(resource);
 	const currentRegion = (regionField && resource.settings[regionField]) || resource.region;
@@ -482,6 +481,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	}
 	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
+	// Only what the form does not show as a field of its own.
+	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path) && !paths.has(item.path) && item.path !== 'name' && item.path !== regionField);
 	return (
 		<div className="resource-fields">
 			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}

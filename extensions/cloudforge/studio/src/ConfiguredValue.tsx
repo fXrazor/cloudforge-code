@@ -58,7 +58,7 @@ export function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnTyp
  * for supported references and text templates. It needs room, so it lives in FieldEditorDialog; the
  * form itself shows one line.
  */
-export function ConfiguredValue({ expression, onClose, alternatives, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps & { onClose: () => void; alternatives?: ReactNode }) {
+export function ConfiguredValue({ expression, onClose, alternatives, inline = false, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps & { onClose: () => void; alternatives?: ReactNode; /** In the large form, under the field's own row: no repeated summary, and buttons only once something changed. */ inline?: boolean }) {
 	const parsed = useMemo(() => parseStructuredExpression(expression), [expression]);
 	const [draft, setDraft] = useState<StructuredExpression>(parsed);
 	const architectureResources = architecture?.resources;
@@ -184,20 +184,23 @@ export function ConfiguredValue({ expression, onClose, alternatives, architectur
 				return <li key={'l:' + part.name} className="configured-part is-local"><Braces size={14} aria-hidden="true" /><span className="configured-part-name"><strong>local.{part.name}</strong><small>Defined in a locals block</small></span></li>;
 			})}
 		</ul>;
-	return <div className="configured-value">
-		<p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
-		<code className="configured-expression">{expression}</code>
-		{dependencies}
+	const changed = !!draftError || !!draftFormatted && draftFormatted !== expression.trim();
+	// The row above names a single resource already, and the builder below can change it.
+	const showParts = !inline || !(parts.length === 1 && parts[0].kind === 'resource');
+	return <div className={'configured-value' + (inline ? ' is-inline' : '')}>
+		{!inline && <p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>}
+		{!inline && <code className="configured-expression">{expression}</code>}
+		{showParts && dependencies}
 		{alternatives}
 		{onChange && parsed.kind !== 'unsupported' && (
 					<div className="expression-builder" role="region" aria-label="Change this value">
-						<h3>Change this value</h3>
+						{!inline && <h3>Change this value</h3>}
 						<div className="expression-builder-modes" role="group" aria-label="Expression form">
 							<button type="button" className="quiet-button" title={modeHelp.varRef} aria-pressed={draft.kind === 'varRef'} onClick={() => switchMode('varRef')}>Variable</button>
 							<button type="button" className="quiet-button" title={modeHelp.resourceAttrRef} aria-pressed={draft.kind === 'resourceAttrRef'} onClick={() => switchMode('resourceAttrRef')}>Resource attribute</button>
 							<button type="button" className="quiet-button" title={modeHelp.stringTemplate} aria-pressed={draft.kind === 'stringTemplate'} onClick={() => switchMode('stringTemplate')}>Text template</button>
 						</div>
-						{draft.kind !== 'unsupported' && <p className="expression-builder-help">{modeHelp[draft.kind]}</p>}
+						{!inline && draft.kind !== 'unsupported' && <p className="expression-builder-help">{modeHelp[draft.kind]}</p>}
 						{draft.kind === 'varRef' && (
 							<div className="expression-builder-row">
 								<label>
@@ -294,14 +297,14 @@ export function ConfiguredValue({ expression, onClose, alternatives, architectur
 						)}
 						{draftError ? (
 							<p className="expression-builder-error" role="status">{draftError}</p>
-						) : (
+						) : (!inline || changed || draftPreview !== undefined) && (
 							<div className="expression-builder-preview" role="status">
 								<span>Terraform: <code>{draftFormatted}</code></span>
 								{draftPreview !== undefined && <span>Preview: <strong>{draftPreview || 'Empty text'}</strong></span>}
 							</div>
 						)}
-						<div className="expression-builder-actions">
-							<button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
+						{(!inline || changed) && <div className="expression-builder-actions">
+							<button type="button" className="quiet-button" onClick={() => { setDraft(parsed); onClose(); }}>Cancel</button>
 							<button
 								type="button"
 								className="primary-button"
@@ -315,10 +318,10 @@ export function ConfiguredValue({ expression, onClose, alternatives, architectur
 							>
 								Update value
 							</button>
-						</div>
+						</div>}
 					</div>
 		)}
-		{parsed.kind === 'unsupported' && (
+		{!inline && parsed.kind === 'unsupported' && (
 			<p className="field-help expression-raw-note">This one is too complex for the form. Use Edit in Terraform to change it.</p>
 		)}
 	</div>;

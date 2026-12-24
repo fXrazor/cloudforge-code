@@ -721,7 +721,7 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .configured-part > img, .configured-part-main > img { width: 18px; height: 18px; flex: none; }
 .configured-part > svg, .configured-part-main > svg { flex: none; color: var(--muted); }
 .configured-part-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: 1 0 100%; min-width: 0; }
-.configured-part-name { display: flex; align-items: baseline; gap: 4px; min-width: 0; flex: 1; overflow: hidden; }
+.configured-part-name { display: flex; align-items: baseline; gap: 4px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
 .configured-part-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
 .configured-part-name small { color: var(--muted); white-space: nowrap; font-family: var(--font-code); }
 .configured-part .quiet-button { display: inline-flex; align-items: center; gap: 3px; height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
@@ -1233,16 +1233,28 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .field-editor-body .configured-expression { display: block; padding: 8px 10px; border-radius: 6px; background: var(--panel-2); color: var(--text); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .field-editor-body .configured-parts { grid-template-columns: minmax(0, 1fr); }
 .field-editor-body .expression-builder { gap: 10px; padding-top: 16px; }
-.field-editor-body :is(input, select):not([type=checkbox]) { min-width: 0; min-height: 32px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--input); color: var(--text); font: inherit; font-size: 12px; }
-.studio .field-editor-body .expression-builder-modes { gap: 2px; justify-self: start; padding: 2px; border: 1px solid var(--border); border-radius: 7px; }
-.studio .field-editor-body .expression-builder-modes button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; }
-.studio .field-editor-body .expression-builder-modes button:hover { color: var(--text); }
-.studio .field-editor-body .expression-builder-modes button[aria-pressed=true] { background: var(--brand-tint); color: var(--accent-ink, var(--accent)); font-weight: 600; }
+:is(.field-editor-body, .field-editor-inline) :is(input, select):not([type=checkbox]) { min-width: 0; min-height: 32px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--input); color: var(--text); font: inherit; font-size: 12px; }
+.studio :is(.field-editor-body, .field-editor-inline) .expression-builder-modes { gap: 2px; justify-self: start; padding: 2px; border: 1px solid var(--border); border-radius: 7px; }
+.studio :is(.field-editor-body, .field-editor-inline) .expression-builder-modes button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; }
+.studio :is(.field-editor-body, .field-editor-inline) .expression-builder-modes button:hover { color: var(--text); }
+.studio :is(.field-editor-body, .field-editor-inline) .expression-builder-modes button[aria-pressed=true] { background: var(--brand-tint); color: var(--accent-ink, var(--accent)); font-weight: 600; }
 .field-editor-about > summary { color: var(--muted); font-size: 12px; cursor: pointer; }
 .field-editor-about > summary:hover { color: var(--text); }
 .field-editor-about > .field-description { margin-top: 10px; }
-.field-editor-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); }
-.field-editor-footer .terraform-unlink-confirm { flex: 1 1 100%; margin-top: 0; }
+.field-editor-footer { padding: 12px 20px; border-top: 1px solid var(--border); }
+.field-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.studio .field-editor-actions .terraform-unlink-confirm { flex: 1 1 100%; margin-top: 0; }
+
+/* The same editor as part of the large form: one card per field, with the row as its head. */
+.terraform-configured:has(> .field-editor-inline) { gap: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--input); }
+.terraform-configured:has(> .field-editor-inline) > .configured-row { border: 0; background: transparent; }
+.terraform-configured:has(> .field-editor-inline) > :is(.configured-row-missing, .expression-name-suffix) { padding: 8px 12px; }
+.field-editor-inline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; border-top: 1px solid var(--border); }
+.field-editor-inline .configured-value { gap: 12px; }
+.field-editor-inline .configured-value:empty { display: none; }
+.field-editor-inline .expression-builder { gap: 10px; padding-top: 0; border-top: 0; }
+.field-editor-inline .expression-builder-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+.workspace-pane-heading > button { margin-left: auto; }
 .field-description { display: grid; gap: 8px; }
 .field-description .field-help { margin: 0; overflow-wrap: anywhere; }
 .field-description code, .block-description code { font-family: var(--mono); font-size: .95em; }
