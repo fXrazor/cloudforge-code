@@ -234,13 +234,14 @@ export function Studio() {
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
 	const [assistantStart, setAssistantStart] = useState('');
+	const [buildDraft, setBuildDraft] = useState<import('../../src/canvas/studioAi.ts').BuildDraft | null>(null);
 	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [sending, setSending] = useState<{ only?: string }>(); const [received, setReceived] = useState(''); const [patternsOpen, setPatternsOpen] = useState(false); const [diagramsPicked, setDiagramsPicked] = useState(false); const [presenting, setPresenting] = useState(false);
 	const closeAssistant = () => {
 		setAssistantOpen(false); setAssistantStart('');
 		document.querySelector<HTMLButtonElement>('.sa-trigger')?.focus();
 	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
-	const assistantScope = hostSnapshot ? JSON.stringify([hostSnapshot.workspaceId, hostSnapshot.architectureId, hostSnapshot.sourceRevision]) : '';
+	const assistantScope = hostSnapshot ? JSON.stringify([hostSnapshot.workspaceId, hostSnapshot.architectureId]) : '';
 	useEffect(() => { setAssistant(undefined); }, [assistantScope]);
 	const [studioRestore, setStudioRestore] = useState<{ revisionId: string; scopeKey?: string }>();
 	const closeStudioRestore = useCallback(() => setStudioRestore(undefined), []);
@@ -1267,6 +1268,9 @@ export function Studio() {
 					break;
 				case 'studioState':
 					setAssistant(incoming);
+					break;
+				case 'buildDraft':
+					setBuildDraft(incoming.data);
 					break;
 				case 'guidedPreview':
 					setGuided(incoming.data);
@@ -3154,7 +3158,8 @@ export function Studio() {
 							moduleInspections={hostBridge.isHosted && hostSnapshot ? moduleInspections : undefined}
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
-						<DesignCanvas agentMarks={agentMarks} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
+							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={pictureViewMoved}
 							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}

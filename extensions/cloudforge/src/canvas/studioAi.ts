@@ -9,6 +9,10 @@ export interface StudioRequest {
 	action: string;
 	value: string;
 	version: number;
+	/** The option of a question or a permission, or the file of a change. */
+	answer?: string;
+	/** What the person filled in on a question card. */
+	fields?: Readonly<Record<string, string | readonly string[]>>;
 }
 export interface StudioState {
 	type: 'studioState';
@@ -17,8 +21,23 @@ export interface StudioState {
 	modelKey?: string;
 	models: readonly { value: string; label: string }[];
 	html: string;
+	/** The conversation, one part per message. Without it `html` is the whole page of a guided design. */
+	parts?: readonly { readonly key: string; readonly html: string }[];
+	/** The conversation's own state, which stays the same when a file is saved. */
+	session?: string;
 	busy: boolean;
 	canSend: boolean;
 	chatting: boolean;
 	history: readonly { id: string; title: string }[];
+}
+
+/** A design an agent is writing. It is drawn over the canvas and never enters the canvas, its history or a save. */
+export interface BuildDraft {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly title: string;
+	readonly nodes: readonly { readonly address: string; readonly dependsOn: readonly string[] }[];
+	/** `ready` once it is checked and stored: then it can be applied. */
+	readonly state: 'writing' | 'checking' | 'ready' | 'applying';
+	readonly proposalId?: string;
 }

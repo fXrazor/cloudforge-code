@@ -9,6 +9,7 @@
 //  - the transcript the panel draws from engine events.
 
 import * as path from 'node:path';
+import type { ToolInputPiece } from '../ai/toolInput.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Engine files
@@ -165,6 +166,8 @@ export function architectureFolder(fileName: string, fsPath: string): string | u
 // Model bridge: the engine calls an OpenAI-compatible endpoint on loopback; VS Code models answer.
 
 export interface BridgeModel {
+	/** Its name in the editor's model API, for a model on this computer that can be loaded ahead. */
+	readonly localId?: string;
 	/** Key in the engine's provider config. Stable across launches for the same VS Code model. */
 	readonly key: string;
 	readonly name: string;
@@ -286,7 +289,7 @@ export function bridgeProviderConfig(baseURL: string, models: readonly BridgeMod
 	};
 }
 
-/** Added to the bridge's address by the chat, so the bridge can tell it from the Agents tab. */
+/** Added to the bridge's address by the chat, so the bridge can tell it from the CloudForge Agents window. */
 export const BRIDGE_CHAT_PATH = '/studio';
 
 /** Coding and web tools, and CloudForge tools that others cover, that only one kind of work needs, or that take long to learn. */
@@ -297,7 +300,7 @@ const LIVE_TOOL = /cloudforge_live_\w+$/;
  * The tools a model on this computer is offered. It reads every description before its first word, which takes minutes
  * without a fast graphics card, and the more it has to choose from the more often it chooses wrong. An agent that edits
  * files itself keeps everything, because it works with those tools. In the chat a change goes out as a proposal, so
- * live edits stay with the Agents tab.
+ * live edits stay with the CloudForge Agents window.
  */
 export function localTools<T extends { readonly name: string }>(tools: readonly T[], chat: boolean): readonly T[] {
 	if (tools.some(tool => /^(edit|write|patch)$/.test(tool.name))) { return tools; }
@@ -423,11 +426,27 @@ export class BridgeStream {
 		this.created = created;
 	}
 
+	private readonly written = new Map<string, number>();
+
+	/** A piece of a tool call, while the model writes it. The finished call then adds nothing. */
+	toolInput(piece: ToolInputPiece): string {
+		const role = this.started ? {} : { role: 'assistant' };
+		this.started = true;
+		this.sawTool = true;
+		const known = this.written.get(piece.id);
+		const index = known ?? this.toolIndex++;
+		this.written.set(piece.id, index);
+		return this.chunk({ ...role, tool_calls: [known === undefined
+			? { index, id: piece.id, type: 'function', function: { name: piece.name, arguments: piece.text } }
+			: { index, function: { arguments: piece.text } }] }, null);
+	}
+
 	private chunk(delta: Record<string, unknown>, finish: string | null, usage?: BridgeUsage): string {
 		return `data: ${JSON.stringify({ id: this.id, object: 'chat.completion.chunk', created: this.created, model: this.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
 	}
 
 	part(part: BridgePart): string {
+		if (part.kind === 'toolCall' && this.written.has(part.id)) { return ''; }
 		const role = this.started ? {} : { role: 'assistant' };
 		this.started = true;
 		if (part.kind !== 'toolCall') {
@@ -490,6 +509,8 @@ export type StudioEvent =
 	| { readonly type: 'failed'; readonly sessionID: string; readonly message: string }
 	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
 	| { readonly type: 'tool'; readonly sessionID: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
+	/** A piece of a tool's input, while the model writes it. */
+	| { readonly type: 'toolInput'; readonly sessionID: string; readonly id: string; readonly name: string; readonly delta: string }
 	/** `askedBy` is the session of a helper agent this chat started. The answer goes to that session. */
 	| { readonly type: 'permission'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string }
 	| { readonly type: 'question'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly questions: readonly AgentQuestion[] }
@@ -510,11 +531,13 @@ export type QuestionAnswer = Readonly<Record<string, string | readonly string[]>
 export type StudioItem =
 	| { readonly kind: 'user'; readonly id: string; readonly text: string }
 	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
-	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
+	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** How far it is, while it runs. */ readonly note?: string }
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
 	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
 	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' }
 	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }
+	/** A design from the library that fits what was asked, there before the model has answered. */
+	| { readonly kind: 'ready'; readonly id: string; readonly template: string; readonly name: string; readonly resources: number }
 	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error'; /** The message before it can be sent again. */ readonly retry?: boolean };
 
 /** A change an agent sent for review. Nothing is written until the person applies it. */
@@ -536,7 +559,7 @@ export interface ChangeReview {
 
 /** The proposal a CloudForge tool just stored, from what the tool answered. */
 export function proposalIn(toolName: string, output: string | undefined): string | undefined {
-	return /cloudforge_(submit_proposal|scaffold_from_template|scaffold_topology)$/.test(toolName) ? /\bprop-[0-9a-f]{32}\b/.exec(output ?? '')?.[0] : undefined;
+	return /cloudforge_(build|submit_proposal|scaffold_from_template|scaffold_topology)$/.test(toolName) ? /\bprop-[0-9a-f]{32}\b/.exec(output ?? '')?.[0] : undefined;
 }
 
 export interface Transcript {
@@ -596,7 +619,7 @@ export function applyEvent(transcript: Transcript, event: StudioEvent): Transcri
 				...transcript,
 				items: upsert(transcript.items, event.id, 'tool', previous => {
 					const base = previous?.kind === 'tool' ? previous : { kind: 'tool' as const, id: event.id, name: event.name ?? 'tool', status: 'running' as const };
-					const output = event.output === undefined ? base.output : event.output.length > MAX_TOOL_OUTPUT ? `${event.output.slice(0, MAX_TOOL_OUTPUT)}\n…` : event.output;
+					const output = event.output === undefined ? base.output : event.output.length > MAX_TOOL_OUTPUT ? `${event.output.slice(0, MAX_TOOL_OUTPUT)}\n… ${proposalIn(event.name ?? base.name, event.output) ?? ''}`.trimEnd() : event.output;
 					return {
 						...base,
 						name: event.name ?? base.name,
@@ -606,6 +629,8 @@ export function applyEvent(transcript: Transcript, event: StudioEvent): Transcri
 					};
 				})
 			};
+		case 'toolInput':
+			return transcript;
 		case 'permission':
 			return { ...transcript, items: upsert(transcript.items, event.id, 'permission', () => ({ kind: 'permission', id: event.id, askedBy: event.askedBy, action: event.action, resources: event.resources, message: event.message })) };
 		case 'question':
@@ -667,6 +692,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 	cloudforge_service_graph: 'Looked at how services fit together',
 	cloudforge_list_templates: 'Searched the Template Library',
 	cloudforge_get_template: 'Read a template',
+	cloudforge_build: 'Built the design',
 	cloudforge_submit_proposal: 'Sent a change for review',
 	cloudforge_scaffold_from_template: 'Proposed a template',
 	cloudforge_read_architecture_context: 'Read the architecture from the engine',
@@ -685,7 +711,8 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** A friendly label for a tool. MCP tools come as `<server>_<tool>`, so the CloudForge part is looked up too. */
-export function toolLabel(name: string): string {
+export function toolLabel(name: string, running = false): string {
+	if (running && name.endsWith('cloudforge_build')) { return 'Building the design'; }
 	if (TOOL_LABELS[name]) {
 		return TOOL_LABELS[name];
 	}

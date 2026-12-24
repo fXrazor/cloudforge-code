@@ -14,7 +14,8 @@
 .studio-assistant .sa-row { display:flex; align-items:center; gap:6px; }
 .studio-assistant .sa-row>:first-child { margin-right:auto; }
 .studio-assistant button,.studio-assistant select { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:5px 8px; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:8px; cursor:pointer; font:inherit; }
-.studio-assistant select { width:32%; min-width:55px; }
+.studio-assistant .sa-row>button { flex:none; white-space:nowrap; }
+.studio .studio-assistant .sa-row>select { appearance:none; display:block; flex:0 1 190px; min-width:55px; padding-right:24px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%); background-size:5px 5px; background-position:right 13px center,right 8px center; background-repeat:no-repeat; }
 .studio-assistant button:hover,.studio-assistant summary:hover { background:var(--hover); }
 .studio-assistant button.primary { color:var(--on-accent,#fff); background: var(--accent-solid); }
 .studio-assistant button:disabled { opacity:.55; cursor:default; }
@@ -37,4 +38,42 @@
 @media (min-width: 1100px) {
 	.studio:not(.inspector-closed) .studio-assistant aside { right:min(calc(100% - 280px),max(440px,var(--inspector-width))); }
 }
+/* On a wide screen the chat stands beside the design, so that the design stays in view while it is written. */
+@media (min-width: 1100px) {
+	.studio-assistant .sa-dock { left:auto; right:0; bottom:44px; transform:none; width:400px; max-height:calc(100% - 100px); }
+	.studio:not(.inspector-closed) .studio-assistant .sa-dock { right:min(calc(100% - 400px),calc(max(440px,var(--inspector-width)) + 8px)); }
+	.studio-assistant .sa-thread { max-height:none; min-height:0; flex:1 1 auto; }
+	.studio-assistant .sa-dock>.sa-row { flex:none; }
+}
 .studio .cloudlab-topbar .shell-save-button { height:30px; }
+
+/* The conversation, with the same parts as AI Studio in the side panel. */
+.sa-thread .msg { margin:8px 0; }
+.sa-thread .msg.user { display:flex; justify-content:flex-end; }
+.sa-thread .msg.user>* { max-width:85%; padding:6px 11px; border-radius:12px; background:var(--selection); white-space:pre-wrap; }
+.sa-thread .msg ul,.sa-thread .msg ol { margin:0 0 6px; padding-left:18px; }
+.sa-thread code { padding:1px 4px; border-radius:4px; background:var(--input); font-size:12px; }
+.sa-thread pre { max-height:240px; overflow:auto; padding:8px; border-radius:8px; background:var(--input); font-size:12px; }
+.sa-thread pre code { padding:0; background:none; }
+.sa-thread .tool { margin:4px 0; color:var(--muted); font-size:12px; }
+.sa-thread .tool-line { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.sa-thread .tool-subject { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sa-thread .tool svg,.sa-thread .shield svg { width:14px; height:14px; fill:currentColor; vertical-align:middle; }
+.sa-thread .tool.failed .tool-icon { color:var(--danger,#d65757); }
+.sa-thread .spin { display:inline-block; width:11px; height:11px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:sa-spin 1s linear infinite; }
+.sa-thread .card { margin:8px 0; padding:9px 12px; border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:10px; }
+.sa-thread .card header { display:flex; align-items:center; gap:6px; }
+.sa-thread .card fieldset { display:flex; flex-direction:column; gap:6px; min-width:0; margin:6px 0 0; padding:0; border:0; }
+.sa-thread .card input[type=text] { min-height:30px; padding:4px 8px; border:1px solid var(--border); border-radius:8px; background:var(--input); color:inherit; font:inherit; }
+.sa-thread .resources { margin:4px 0; padding-left:18px; }
+.sa-thread .actions,.sa-thread .chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+.sa-thread .actions button,.sa-thread .chips button { margin:0; }
+.sa-thread .link { min-height:0; padding:0; border:0; background:none; color:var(--accent-ink,var(--accent)); text-decoration:underline; }
+.sa-thread a { color:var(--accent-ink,var(--accent)); }
+.sa-thread .pill { padding:1px 7px; border-radius:8px; background:var(--input); font-size:11px; }
+.sa-thread .pill.ok { background:#2b8a3e; color:#fff; } .sa-thread .pill.bad { background:#c0392b; color:#fff; }
+.sa-thread .notice { margin:6px 0; padding:6px 9px; border-radius:8px; background:var(--input); }
+.sa-thread .notice.error { border:1px solid #c0392b; } .sa-thread .notice.warning { border:1px solid #b7791f; }
+.sa-thread .muted { color:var(--muted); } .sa-thread .small { font-size:12px; }
+@keyframes sa-spin { to { rotate:360deg; } }
+@media (prefers-reduced-motion:reduce) { .sa-thread .spin { animation:none; } }
