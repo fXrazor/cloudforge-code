@@ -119,11 +119,14 @@ export class DraftReader {
 
 	has(id: string): boolean { return this.calls.has(id); }
 
-	/** The whole input of one call. A design that is neither a part nor a correction replaces what was written before it. */
-	settle(id: string, input: unknown): Draft | undefined {
+	/**
+	 * The whole input of one call. A design that is neither a part nor a correction replaces what was written before it.
+	 * `isPart` is for a Builder's call: the name of its part is put in by the engine and is not in the input seen here.
+	 */
+	settle(id: string, input: unknown, isPart = false): Draft | undefined {
 		const { part, finish, remove } = (input ?? {}) as { part?: unknown; finish?: unknown; remove?: unknown };
 		const gone = new Set(Array.isArray(remove) ? remove : []);
-		const alone = !part && finish !== true;
+		const alone = !isPart && !part && finish !== true;
 		let changed = false;
 		for (const [other, call] of this.calls) {
 			if (other === id) { continue; }

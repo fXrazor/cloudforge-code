@@ -57,6 +57,7 @@ import {
 	engineLayout,
 	conversationKey,
 	modelAdvice,
+	asksForDesign,
 	preferredModel,
 	proposalIn,
 	waitingText,
@@ -112,6 +113,9 @@ const AGENTS_PANEL_TYPE = 'cloudforge.agentsPanel';
 const AGENT_STATE_KEY = 'cloudforge.aiStudio.agent';
 const NATIVE_STATE_KEY = 'cloudforge.aiStudio.guidedNative';
 const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
+/** What someone asked for before there was an architecture to build it in. */
+const WAITING_KEY = 'cloudforge.aiStudio.waitingRequest';
+const WAITING_LASTS_MS = 15 * 60 * 1000;
 const HELPER_KEY = 'cloudforge.aiStudio.helperModel';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
@@ -184,6 +188,8 @@ export interface AiStudioHost {
 	bindBeforeRefresh?(ready: () => Promise<void>): void;
 	/** Shows the canvas of the open architecture and makes it the active editor. */
 	revealCanvas?(): Promise<boolean>;
+	/** Whether a project is open, so that a new architecture has a place. */
+	hasProject?(): boolean;
 	/** Creates a new architecture in the open project, under this name or this name with a number, and opens it. False when it was not created. */
 	createArchitecture?(name: string, files: StudyLab['files'], layout: unknown): Promise<boolean>;
 }
@@ -643,6 +649,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (document.uri.scheme === 'file' && path.dirname(document.uri.fsPath) === ownAgentsFolder(this.dataRoot())) { void this.ownAgentsChanged(); }
 		}));
 		this.warm();
+		void this.bringWaiting();
 	}
 
 	// ----- quizzes and labs
@@ -1308,6 +1315,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		this.warm();
 		this.loadComments();
+		await this.bringWaiting();
 	}
 
 	// ----- conversation
@@ -1368,7 +1376,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private written(toolId: string, name: string, input: unknown, part = false): void {
 		// Some models hand over the whole input at once.
 		if (!this.draft?.reader.has(toolId)) { this.writing(toolId, name, JSON.stringify(input), part); }
-		const found = this.draft?.reader.settle(toolId, input);
+		const found = this.draft?.reader.settle(toolId, input, part);
 		if (this.draft && found) { this.setDraft({ ...this.draft.data, nodes: found.nodes }); }
 	}
 
@@ -1498,6 +1506,30 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (result === 'applied') { this.decisions.push(`The user applied your proposal "${item.change.title}". The architecture now has it, under a new source revision.`); }
 	}
 
+	/** A design needs an architecture to be built in. The request waits in the message box of the new one. */
+	private async makeRoom(text: string): Promise<boolean> {
+		if (!this.host.hasProject || !asksForDesign(text)) { return false; }
+		const inProject = this.host.hasProject();
+		const make = inProject ? l10n.t('New architecture') : l10n.t('New project');
+		const words = l10n.t('Only answer');
+		const picked = await window.showInformationMessage(l10n.t('Where should the AI build this?'), {
+			modal: true, detail: inProject ? l10n.t('It draws a design in an architecture, and none is open. Your message waits in the new one.') : l10n.t('It draws a design in an architecture of a project, and none is open. Your message waits in the new one.')
+		}, make, words);
+		if (picked === words) { return false; }
+		if (picked !== make) { this.giveBack(text); return true; }
+		await this.context.globalState.update(WAITING_KEY, { text, at: Date.now() });
+		await commands.executeCommand(inProject ? 'cloudforge.createArchitecture' : 'cloudforge.createProject');
+		if (!this.host.getGraph()) { this.giveBack(text); }
+		return true;
+	}
+
+	private async bringWaiting(): Promise<void> {
+		const waiting = this.context.globalState.get<{ text: string; at: number }>(WAITING_KEY);
+		if (!waiting || !this.host.getGraph()) { return; }
+		await this.context.globalState.update(WAITING_KEY, undefined);
+		if (Date.now() - waiting.at < WAITING_LASTS_MS) { await this.reveal(waiting.text, true); }
+	}
+
 	async send(text: string): Promise<void> {
 		if (this.guide) { await this.guide.send(text); if (this.refreshPending) { await this.refreshModels(); } return; }
 		if (this.transcript.busy) {
@@ -1516,6 +1548,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.giveBack(text);
 			return;
 		}
+		if (!this.host.getGraph() && await this.makeRoom(text)) { return; }
 		if (!this.selectedModel()) { await this.ensure(); }
 		if (!this.selectedModel()) {
 			if (this.engine.state === 'ready') { this.notice(l10n.t('Connect a model in CloudForge AI Providers first.'), 'warning'); }

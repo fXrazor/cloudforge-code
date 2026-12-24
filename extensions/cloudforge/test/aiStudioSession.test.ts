@@ -126,14 +126,15 @@ const changes = {
 	discard: async () => { reviewed.push('discard'); return true; }
 };
 
-async function open(workspaceState = memento(), models = ['one', 'two']) {
+async function open(workspaceState = memento(), models = ['one', 'two'], hasProject?: boolean) {
 	engine.prompts = []; engine.switched = []; engine.agents = []; engine.replies = []; engine.loading = []; reviewed.length = 0; asked.length = 0; answers = []; bridgeModels = models; engine.keepsSessions = true;
+	let shown = hasProject === undefined;
 	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app' }] as object[], edges: [], diagnostics: [] };
 	const changed = new Emitter();
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
-		changes, setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => graph as never, selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		changes, setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -173,6 +174,7 @@ async function open(workspaceState = memento(), models = ['one', 'two']) {
 		studio, storage, text, quizText, say, until, given, contexts, workspaceState,
 		get last() { return last; },
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
+		show() { shown = true; changed.fire(); },
 		empty() { graph = { ...graph, architectureId: 'empty', nodes: [] }; changed.fire(); },
 		save(revision: string) { graph = { ...graph, sourceRevision: revision }; changed.fire(); },
 		switchTo(architectureId: string) { graph = { ...graph, architectureId }; changed.fire(); },
@@ -327,7 +329,7 @@ test('the parts of a project are drawn together while Builders write them, and s
 	emit({ type: 'toolInput', askedBy: 'h2', id: 'b', name: build, delta: '{"title":"y","hcl":"resource \\"a_vm\\" \\"web\\" {\\n}\\n' });
 	assert.deepEqual(nodes(), ['a_net.main', 'a_vm.web']);
 	assert.equal(drawings.at(-1)!.title, 'Web shop');
-	emit({ type: 'tool', askedBy: 'h1', id: 'a', name: build, status: 'running', input: { title: 'x', part: 'net' } });
+	emit({ type: 'tool', askedBy: 'h1', id: 'a', name: build, status: 'running', input: { title: 'x' } });
 	emit({ type: 'tool', askedBy: 'h1', id: 'a', name: build, status: 'failed', output: 'no' });
 	assert.equal(nodes()!.length, 2, 'a part that failed leaves the others');
 	await s.until('one step says how far it is', () => /Writing the parts of the project/.test(s.text()) && /2 blocks, now a_vm\.web/.test(s.text()));
@@ -341,6 +343,29 @@ test('the parts of a project are drawn together while Builders write them, and s
 	emit({ type: 'idle' });
 	assert.ok(drawings.at(-1), 'it stays until the person decides');
 	s.studio.dispose();
+});
+
+test('a design asked for with nothing open gets an architecture first, and the request waits in it', async () => {
+	const s = await open(memento(), ['one', 'two'], true);
+	const made: string[] = [];
+	commands.set('cloudforge.createArchitecture', () => { made.push('architecture'); s.show(); });
+	await s.chat('What is a subnet?');
+	assert.deepEqual(asked, []);
+	answers = ['Only answer'];
+	await s.chat('Build me a web shop');
+	answers = [undefined];
+	s.say({ type: 'send', text: 'Create a landing zone' });
+	await s.until('no choice gives the message back', () => s.given.includes('Create a landing zone'));
+	answers = ['New architecture'];
+	const sent = engine.prompts.length;
+	s.say({ type: 'send', text: 'Build me a data platform' });
+	await s.until('the request waits in the message box', () => s.given.includes('Build me a data platform'));
+	assert.deepEqual([made, engine.prompts.length], [['architecture'], sent]);
+	s.switchTo('other');
+	await wait(50);
+	assert.equal(s.given.filter(text => text === 'Build me a data platform').length, 1, 'only once');
+	s.studio.dispose();
+	commands.delete('cloudforge.createArchitecture');
 });
 
 test('the engine starts with an architecture the AI was used on, and with no other', async () => {

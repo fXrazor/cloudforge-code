@@ -742,6 +742,11 @@ export function toolSubject(input: unknown): string | undefined {
 	return undefined;
 }
 
+/** True for "build me a web shop" and "can you create a hub and spoke network?", not for "how do I build a VPN?". */
+export function asksForDesign(text: string): boolean {
+	return /^\W*(?:(?:hi|hello|hey|please|ok|okay|now)\b[\s,.!]*)*(?:(?:can|could|would|will) you\s+(?:please\s+)?|i(?:'d like| want| need) (?:you )?to\s+|let'?s\s+)?(?:build|create|design|make|draw|generate|set up)\b(?! (?:me |us )?(?:a |an |some )?(?:quiz|question|summary|list|table|document|plan for me to learn))/i.test(text.trim());
+}
+
 /** A short session title from the first prompt. */
 export function sessionTitle(prompt: string): string {
 	const line = prompt.trim().split(/\r?\n/)[0].replace(/\s+/g, ' ');
