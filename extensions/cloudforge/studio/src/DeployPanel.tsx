@@ -279,7 +279,7 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre, onShowIs
 					)}
 					{planReport.status === 'planned' && planReport.summary.total > 0 && (
 						<div className="deploy-plan-chips" aria-label="Planned resource changes">
-							{([['create', planReport.summary.create], ['update', planReport.summary.update], ['replace', planReport.summary.replace], ['delete', planReport.summary.delete]] as const).filter(([, count]) => count > 0).map(([action, count]) =>
+							{([['create', planReport.summary.create], ['update', planReport.summary.update], ['replace', planReport.summary.replace], ['delete', planReport.summary.delete], ['import', planReport.summary.import ?? 0]] as const).filter(([, count]) => count > 0).map(([action, count]) =>
 								<span key={action} className={`deploy-plan-chip is-${action}`}><strong>{count}</strong> to {planActionLabel(action).toLowerCase()}</span>)}
 						</div>
 					)}

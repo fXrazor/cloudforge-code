@@ -30,6 +30,6 @@ If a value comes from a variable or an expression, CloudForge says so and leaves
 
 ## What the check does not find
 
-- Resources that somebody added by hand. They are not in the Terraform state.
+- Resources that somebody added by hand. They are not in the Terraform state. Use [Import from the cloud](import-from-the-cloud.md) to add them.
 - Resources in an architecture that was never deployed from CloudForge.
 - Architectures with a remote state backend, which CloudForge does not deploy yet.

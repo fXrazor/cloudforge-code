@@ -43,6 +43,7 @@ const PLAN_ACTIONS: Readonly<Record<string, { readonly label: string; readonly o
 	replace: { label: 'Replace', order: 1 },
 	update: { label: 'Update', order: 2 },
 	create: { label: 'Create', order: 3 },
+	import: { label: 'Import', order: 4 },
 	read: { label: 'Read', order: 4 },
 	noOp: { label: 'No change', order: 5 },
 };
@@ -106,9 +107,9 @@ export function isPlanStale(planRevision: string | undefined, currentRevision: s
 }
 
 /** Concise summary of a local preview plan's resource counts. */
-export function planSummaryLabel(summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number; readonly total: number }): string {
+export function planSummaryLabel(summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number; readonly import?: number; readonly total: number }): string {
 	if (summary.total === 0) {
 		return 'No changes';
 	}
-	return `+${summary.create} ~${summary.update} ±${summary.replace} -${summary.delete}`;
+	return `+${summary.create} ~${summary.update} ±${summary.replace} -${summary.delete}${summary.import ? `, ${summary.import} to import` : ''}`;
 }

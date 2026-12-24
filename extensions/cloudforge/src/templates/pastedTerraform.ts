@@ -117,7 +117,7 @@ export interface PastedPlan {
 	readonly secrets: readonly string[];
 }
 
-export function planPastedTerraform(input: { readonly architectureName: string; readonly existing: readonly HclFile[]; readonly text: string }): PastedPlan | { readonly problem: string } {
+export function planPastedTerraform(input: { readonly architectureName: string; readonly existing: readonly HclFile[]; readonly text: string; /** The text came from the linked cloud account, so its `import` blocks belong here. */ readonly fromCloud?: boolean }): PastedPlan | { readonly problem: string } {
 	const read = readPastedTerraform(input.text);
 	if (!read) {
 		return { problem: 'This is not Terraform.' };
@@ -223,7 +223,7 @@ export function planPastedTerraform(input: { readonly architectureName: string; 
 	if (!settings.files.length) {
 		return { problem: 'Everything in this Terraform is already in the architecture.' };
 	}
-	const stateOnly = [...new Set(read.blocks.filter(block => STATE_ONLY.has(block.kind)).map(block => block.kind))];
+	const stateOnly = [...new Set(read.blocks.filter(block => STATE_ONLY.has(block.kind) && !input.fromCloud).map(block => block.kind))];
 	if (stateOnly.length) {
 		notes.push(`${stateOnly.join(' and ')} blocks are left out: they describe another state.`);
 	}
@@ -244,8 +244,25 @@ export function planPastedTerraform(input: { readonly architectureName: string; 
 		return address ? [remaps.get(address) ?? address] : [];
 	});
 	notes.push(...missingReferences(settings.files, input.existing));
-	const files = settings.files;
+	const files = input.fromCloud ? withImports(settings.files, read.blocks, remaps) : settings.files;
 	return { plan: { ...plan, files, summary: `${plural(plan.addedResources, 'resource')} into ${files.map(file => file.fileName).join(', ')}` }, notes, addresses, secrets };
+}
+
+/** Puts each `import` block right under its resource, so that they are renamed and removed together. */
+function withImports(files: readonly PlannedFile[], blocks: readonly TerraformBlock[], remaps: ReadonlyMap<string, string>): PlannedFile[] {
+	const imports = new Map(blocks.filter(block => block.kind === 'import').flatMap(block => {
+		const values = readAttributes(block.body);
+		const to = values.get('to'), id = values.get('id');
+		return to && id ? [[remaps.get(to) ?? to, id] as const] : [];
+	}));
+	return files.map(file => ({
+		...file,
+		contents: applyEdits(file.contents, scanTerraformBlocks(file.contents, file.fileName).flatMap(block => {
+			const address = block.labels.join('.');
+			const id = block.kind === 'resource' ? imports.get(address) : undefined;
+			return id ? [{ start: block.end, end: block.end, text: `\n\nimport {\n  to = ${address}\n  id = ${id}\n}` }] : [];
+		})),
+	}));
 }
 
 function withoutStateBlocks(text: string): string {

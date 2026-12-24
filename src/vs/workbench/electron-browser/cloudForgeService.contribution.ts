@@ -37,7 +37,7 @@ type CloudForgeServiceMethod =
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions'
 	| 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones'
-	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listAwsVpcs' | 'listGcpNetworks'
+	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listCloudResources' | 'generateCloudImport' | 'listAwsVpcs' | 'listGcpNetworks'
 	| 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets'
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment' | 'checkCloudDrift'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInit' | 'runEngineInitOffline'
@@ -361,7 +361,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'listAzurePostgresSkus' && method !== 'listAwsRdsOfferings' && method !== 'listGcpSqlTiers' &&
 		method !== 'listAzureStorageSkus' && method !== 'listAwsAvailabilityZones' && method !== 'listGcpZones' &&
 		method !== 'prepareCloudTerminal' && method !== 'listAzureComputeQuotas' && method !== 'listAwsComputeQuotas' && method !== 'listGcpComputeQuotas' &&
-		method !== 'listAzureResourceGroups' && method !== 'listAzureExistingResources' && method !== 'listAwsVpcs' && method !== 'listGcpNetworks' &&
+		method !== 'listAzureResourceGroups' && method !== 'listAzureExistingResources' && method !== 'listCloudResources' && method !== 'generateCloudImport' && method !== 'listAwsVpcs' && method !== 'listGcpNetworks' &&
 		method !== 'listAzureKeyVaults' && method !== 'listAzureKeyVaultSecrets' && method !== 'listAwsSecrets' && method !== 'listGcpSecrets' &&
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
@@ -398,6 +398,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'readResourceValues':
 		case 'projectEphemeralSnapshot':
 		case 'summarizeState':
+		case 'listCloudResources':
 		case 'checkCredentialSafety':
 		case 'readModule':
 		case 'auditExportReadiness':
@@ -439,6 +440,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'applyRestoreSnapshot':
 		case 'prepareDeployment':
 		case 'checkCloudDrift':
+		case 'generateCloudImport':
 		case 'startDeployment':
 			if (!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId || typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)) {
 				return failure('SCOPE_DENIED', 'The requested architecture is not active in this window.');

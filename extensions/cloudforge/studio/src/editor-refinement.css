@@ -1273,3 +1273,37 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .studio .existing-cloud .live-sku-bar:not(.vm-size-bar) > .quiet-button:hover { background: transparent; text-decoration: underline; text-underline-offset: 3px; }
 .studio .schema-field .existing-cloud-kind { color: var(--muted); }
 .block-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+/* Import from the cloud */
+.cloud-import-dialog { width: min(860px, calc(100vw - 32px)); height: min(82vh, 720px); }
+.cloud-import-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--border); }
+.cloud-import-dialog .cloud-import-tools > select { width: auto; min-height: 32px; }
+.cloud-import-clouds { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; }
+.cloud-import-clouds button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font-size: 12px; }
+.cloud-import-clouds button:hover { background: var(--hover); }
+.cloud-import-clouds button[aria-pressed="true"] { background: var(--accent-solid); color: var(--on-accent, #ffffff); }
+.cloud-import-clouds .provider-mark { width: 16px; height: 16px; }
+.cloud-import-search { flex: 1; min-width: 180px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
+.cloud-import-search:focus-within { outline: 2px solid var(--accent-solid); outline-offset: -1px; }
+.cloud-import-search input { flex: 1; min-width: 0; min-height: 30px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 12px; }
+.cloud-import-list section { flex: none; }
+.studio .cloud-import-dialog .cloud-import-list label { display: flex; align-items: center; gap: 10px; font-size: 12px; cursor: pointer; }
+.cloud-import-list input[type="checkbox"] { flex: none; margin: 0; }
+.studio .cloud-import-dialog .cloud-import-list label:has(input:disabled) { cursor: default; }
+.cloud-import-group { padding: 0 8px 6px; }
+.cloud-import-group span { color: var(--muted); }
+.cloud-import-list ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
+.cloud-import-list li + li { border-top: 1px solid var(--border); }
+.studio .cloud-import-dialog .cloud-import-list li label { display: grid; grid-template-columns: auto 20px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); min-height: 36px; padding: 4px 8px; }
+.studio .cloud-import-dialog .cloud-import-list li label:hover:not(:has(input:disabled)) { background: var(--hover); }
+.cloud-import-list li img { width: 20px; height: 20px; object-fit: contain; }
+.theme-dark .cloud-import-list li img { border-radius: 4px; background: #ffffff; }
+.cloud-import-list li :is(.cloud-import-name, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-import-list li small { font-size: 12px; color: var(--muted); }
+.cloud-import-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; margin: auto; max-width: 420px; text-align: center; font-size: 13px; color: var(--muted); }
+.cloud-import-empty p { margin: 0; }
+.cloud-import-status { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
+.cloud-import-status svg { flex: none; }
+.cloud-import-dialog .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.cloud-import-dialog .spin { animation: architecture-name-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .cloud-import-dialog .spin { animation: none; } }

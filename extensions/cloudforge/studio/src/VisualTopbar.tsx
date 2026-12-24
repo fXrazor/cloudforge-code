@@ -30,6 +30,8 @@ export interface TopbarHostProps {
 	readonly onExportPortableBundle?: () => void;
 	/** Organise files: split a large file into files by purpose. */
 	readonly onOrganiseFiles?: () => void;
+	/** Picks resources that already exist in the linked cloud account. */
+	readonly onImportCloud?: () => void;
 	/** Opens the Template Library, where a template's details page offers Add to this architecture. */
 	readonly onInsertTemplate?: () => void;
 	/** Saves this architecture's Terraform to My Library as a template. */
@@ -98,6 +100,7 @@ export function VisualTopbar({ mode, onMode, architecture, exported, name, onRen
     {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button title="Export a secret-free portable Terraform/OpenTofu ZIP archive, CloudForge Project ZIP, or folder via the CloudForge service" onClick={event => { closeMenus(event.currentTarget); host.onExportPortableBundle?.(); }}>Portable Terraform export…</button>}
     {onExportBundle && <button title="Terraform, canvas layout, drawings, variables and diagram in one portable .zip" onClick={event => { closeMenus(event.currentTarget); onExportBundle(); }}>Project bundle (.zip)</button>}
     {onImportBundle && <button title="Open a CloudForge project bundle (.cloudforge.zip)" onClick={event => { closeMenus(event.currentTarget); bundleInput.current?.click(); }}>Import project bundle…</button>}
+    {host?.onImportCloud && <button title="Choose resources that already exist in your Azure, AWS or Google Cloud account; CloudForge writes their Terraform" onClick={event => { closeMenus(event.currentTarget); host.onImportCloud?.(); }}>Import from the cloud…</button>}
     <button title="Draw a .drawio file on the canvas as shapes and lines you can edit" onClick={event => { closeMenus(event.currentTarget); drawingInput.current?.click(); }}>Import draw.io…</button>
     <button title="Open an encrypted document that somebody sent you, and add its pages to this design" onClick={event => { closeMenus(event.currentTarget); documentInput.current?.click(); }}>Open encrypted document…</button>
     {host?.onOrganiseFiles && <button title="Split a large .tf file into files by purpose (network.tf, compute.tf…), keeping comments" onClick={event => { closeMenus(event.currentTarget); host.onOrganiseFiles?.(); }}>Organise Terraform files…</button>}
@@ -114,6 +117,7 @@ export function VisualTopbar({ mode, onMode, architecture, exported, name, onRen
    {host?.isHosted && <button onClick={host.onRefresh}>Refresh from workspace</button>}
    {host?.isHosted && <button disabled={host.validating || !host.sourceRevision} onClick={host.onValidate}>Validate architecture</button>}
    {host?.isHosted && host.sourceRevision && (host.isDirty || !!host.missingProjectFiles) && <button disabled={host.saving} onClick={host.onSaveDraft}>Preview and save Terraform draft</button>}
+   {host?.onImportCloud && <button onClick={host.onImportCloud}>Import from the cloud…</button>}
    {host?.onOrganiseFiles && <button onClick={host.onOrganiseFiles}>Organise Terraform files…</button>}
    {host?.isHosted && host.onToggleFocusMode && <button aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'}</button>}
    <button disabled={!revisions} onClick={onUndo}>Undo</button><button disabled={!canRedo} onClick={onRedo}>Redo</button>

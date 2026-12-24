@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Import from the cloud, 24 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- Studio: `studio/src/CloudImportDialog.tsx` with its rules in `cloudImport.ts`. Opened from the Export menu, and from the prompt bar while the design is empty. Messages `requestCloudResources` and `importFromCloud`; the second is answered with `addTerraformResult`, like pasted Terraform.
+- Host: `src/canvas/cloudInventory.ts` checks both directions. The text from the service goes through the same path as pasted Terraform (`confirmTerraform` in extension.ts), with `fromCloud`, which keeps the `import` blocks and puts each one under its resource, also when the name had to change.
+- `import` is an action of its own in the plan, the deployment views and the technical graph. Before, a plan with only imports was shown as "no changes" and could not be deployed.
+- Fixed: "Use an existing Azure resource" never worked in the app. The broker (`cloudForgeServiceChannel.ts`) refused every resource type, because its check did not allow the slash in `Microsoft.Compute/disks`.
+- Checked: type checks, all Studio unit tests, the broker tests (the 6 that need Windows paths fail here, as before) and the window in Chromium, light and dark. Not tested: the Windows app, a real cloud account.
+
 ## Whole projects, OpenRouter, own agents, CloudForge Orca, 24 December 2026
 
 Claude, branch `claude/project-thread-w3qze1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/orca, documentation only there). Not in an installer. Code, agent and backend belong together. Background: docs/cloudforge/extending-our-agents.md (how to extend both forks) and agent-and-quiz-studio.md, decisions 24 to 30.

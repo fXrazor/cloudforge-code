@@ -16,7 +16,7 @@ import { layerLabels } from './technicalGraph.ts';
 import type { HostDeploymentDiagnostic, HostDeploymentStage, HostDeploymentView } from './webviewBridge.ts';
 
 export type ResourceState = 'planned' | 'pending' | 'creating' | 'updating' | 'replacing' | 'destroying' | 'reading' | 'completed' | 'failed' | 'notStarted' | 'unknown' | 'unchanged';
-export type PlannedAction = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' | 'context';
+export type PlannedAction = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp' | 'context';
 
 /** Where Terraform deploys a resource: a module call, a containing scope (resource group, network) or the root module. */
 export interface DeploymentScope { readonly id: string; readonly label: string; readonly kind: 'module' | 'container' | 'root' }

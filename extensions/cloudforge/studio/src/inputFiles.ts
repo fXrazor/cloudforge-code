@@ -1,3 +1,4 @@
+import type { CloudImportRequest } from '../../src/canvas/cloudInventory.ts';
 import type { HostOutboundMessage, StudioHostBridge } from './webviewBridge.ts';
 import type { VariableValue } from './variables.ts';
 
@@ -46,7 +47,18 @@ export function requestInput(bridge: StudioHostBridge, sourceRevision: string, r
 }
 
 /** Hands pasted Terraform to the host, which plans it, asks the person, and writes it to the .tf files. */
-export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: string, text: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }> {
+export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: string, text: string): Promise<AddedTerraform> {
+	return addedTerraform(bridge, requestId => ({ type: 'addTerraform', requestId, sourceRevision, text }));
+}
+
+/** Asks the host to write the Terraform for resources that are already in the cloud, and to add it. */
+export function requestCloudImport(bridge: StudioHostBridge, sourceRevision: string, request: CloudImportRequest): Promise<AddedTerraform> {
+	return addedTerraform(bridge, requestId => ({ type: 'importFromCloud', requestId, sourceRevision, request }));
+}
+
+export interface AddedTerraform { readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
+
+function addedTerraform(bridge: StudioHostBridge, ask: (requestId: string) => Parameters<StudioHostBridge['post']>[0]): Promise<AddedTerraform> {
 	const requestId = crypto.randomUUID();
 	return new Promise(resolve => {
 		// The host waits for a person to confirm, so there is no time limit on this one.
@@ -55,7 +67,7 @@ export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: st
 			unsubscribe();
 			resolve(message);
 		});
-		bridge.post({ type: 'addTerraform', requestId, sourceRevision, text });
+		bridge.post(ask(requestId));
 	});
 }
 

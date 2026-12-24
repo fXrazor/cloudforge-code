@@ -69,7 +69,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
+	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listCloudResources', 'generateCloudImport', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts', 'listLiveCloudRegions', 'listCloudIdentities',
 	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
@@ -108,6 +108,10 @@ const enginePlanTimeoutMs = 3 * 60 * 1000;
 const prepareDeploymentTimeoutMs = 13 * 60 * 1000;
 /** Stage 15 `startDeployment` checks sign-in again before the apply starts in the background. */
 const startDeploymentTimeoutMs = 2 * 60 * 1000;
+/** `listCloudResources` reads one inventory; a signed-in Azure user needs the CLI for a token first. */
+const cloudInventoryTimeoutMs = 90 * 1000;
+/** `generateCloudImport` stops starting new plans after 8 min, and may download a provider before that. */
+const cloudImportTimeoutMs = 20 * 60 * 1000;
 /** Stage 10 `runEngineInitOffline` allows 120 s; the broker waits 125 s. */
 const engineInitOfflineTimeoutMs = 125 * 1000;
 /** Stage 10 `extractProviderSchemaFromMirror` allows 120 s init + 120 s schema; the broker waits 245 s. */
@@ -1214,12 +1218,44 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			};
 		}
 		case 'listAzureExistingResources': {
-			if (typeof value.resourceType !== 'string' || !/^azurerm_[a-z0-9_]{1,96}$/.test(value.resourceType)) {
+			if (typeof value.resourceType !== 'string' || !/^Microsoft\.[A-Za-z]{1,48}\/[A-Za-z]{1,48}$/.test(value.resourceType)) {
 				return undefined;
 			}
 			const { resourceType, ...scope } = value;
 			const rest = validateCloudForgeServiceParams('listAzureResourceGroups', scope);
 			return rest && { ...rest, resourceType };
+		}
+		case 'listCloudResources':
+		case 'generateCloudImport': {
+			const generate = method === 'generateCloudImport';
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'provider', 'region', ...(generate ? ['expectedSourceRevision', 'engine', 'items'] : [])])
+				|| !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)
+				|| typeof value.provider !== 'string' || !cloudProviders.has(value.provider)
+				|| (value.region !== undefined && (value.provider !== 'aws' || typeof value.region !== 'string' || !/^[a-z0-9-]{1,32}$/.test(value.region)))) {
+				return undefined;
+			}
+			const scope = { workspaceId: value.workspaceId, architectureId: value.architectureId, provider: value.provider, ...(value.region !== undefined ? { region: value.region } : {}) };
+			if (!generate) {
+				return scope;
+			}
+			const { expectedSourceRevision, engine, items } = value;
+			if (typeof expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(expectedSourceRevision)
+				|| (engine !== undefined && engine !== 'openTofu' && engine !== 'terraform')
+				|| !Array.isArray(items) || !items.length || items.length > 50) {
+				return undefined;
+			}
+			const checked: { type: string; id: string; name: string }[] = [];
+			for (const item of items) {
+				if (!isRecord(item) || !hasOnlyKeys(item, ['type', 'id', 'name'])
+					|| typeof item.type !== 'string' || !/^(?:azurerm|aws|google)_[a-z0-9_]{1,96}$/.test(item.type)
+					// The ID goes into Terraform between quotes.
+					|| typeof item.id !== 'string' || !item.id || item.id.length > 1024 || /[\u0000-\u001f\u007f"\\$%`<>]/.test(item.id)
+					|| typeof item.name !== 'string' || item.name.length > 256) {
+					return undefined;
+				}
+				checked.push({ type: item.type, id: item.id, name: item.name });
+			}
+			return { ...scope, expectedSourceRevision, ...(engine !== undefined ? { engine } : {}), items: checked };
 		}
 		case 'listAzureResourceGroups':
 		case 'listAzureKeyVaults': {
@@ -3341,6 +3377,10 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 						? prepareDeploymentTimeoutMs
 						: method === 'startDeployment'
 							? startDeploymentTimeoutMs
+							: method === 'generateCloudImport'
+								? cloudImportTimeoutMs
+								: method === 'listCloudResources'
+									? cloudInventoryTimeoutMs
 					: method === 'runEngineInitOffline' || method === 'runEngineInit'
 						? engineInitOfflineTimeoutMs
 						: method === 'extractProviderSchemaFromMirror'

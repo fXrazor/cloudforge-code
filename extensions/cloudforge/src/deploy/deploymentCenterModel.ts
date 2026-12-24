@@ -480,10 +480,10 @@ export function secondsLeft(reviewed: ReviewedPlan, now: number): number | undef
 	return Math.max(0, Math.floor((reviewed.preparedAt + reviewed.plan.expiresInSeconds * 1000 - now) / 1000));
 }
 
-export const ACTION_ORDER: readonly DeploymentActionKind[] = ['create', 'update', 'replace', 'delete', 'read', 'noOp'];
+export const ACTION_ORDER: readonly DeploymentActionKind[] = ['create', 'update', 'replace', 'delete', 'import', 'read', 'noOp'];
 
 export const ACTION_LABEL: Readonly<Record<DeploymentActionKind, string>> = {
-	create: 'Create', update: 'Update', replace: 'Replace', delete: 'Destroy', read: 'Read', noOp: 'No change',
+	create: 'Create', update: 'Update', replace: 'Replace', delete: 'Destroy', read: 'Read', import: 'Import', noOp: 'No change',
 };
 
 export interface ChangeGroup {
@@ -500,7 +500,7 @@ export function groupChanges(plan: PreparedDeployment): ChangeGroup[] {
 		list.push(change.address);
 		byAction.set(change.actionKind, list);
 	}
-	const order: readonly DeploymentActionKind[] = ['delete', 'replace', 'create', 'update', 'read', 'noOp'];
+	const order: readonly DeploymentActionKind[] = ['delete', 'replace', 'create', 'update', 'import', 'read', 'noOp'];
 	return order.filter(action => byAction.has(action)).map(action => ({ action, label: ACTION_LABEL[action], addresses: [...byAction.get(action)!].sort() }));
 }
 
@@ -551,7 +551,7 @@ export const MAX_RUNS = 30;
 
 const ID_RE = /^[0-9a-f]{32}$/;
 const RUN_STATES: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted', 'lost', 'cancelled']);
-const ACTIONS: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'noOp']);
+const ACTIONS: ReadonlySet<string> = new Set(ACTION_ORDER);
 const EVENT_KINDS: ReadonlySet<string> = new Set(['stage', 'resource', 'progress', 'provisioner', 'diagnostic', 'summary', 'outputs']);
 
 function storedOperations(value: unknown): RunRecord['operations'] {
