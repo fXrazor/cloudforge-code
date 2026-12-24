@@ -223,6 +223,8 @@ test('panel HTML escapes model and tool text', () => {
 	assert.ok(user.includes('&lt;i&gt;'));
 	const permission = renderStudioItem({ kind: 'permission', id: 'p"1', action: 'bash', resources: ['rm -rf <x>'] });
 	assert.ok(permission.includes('run a command') && permission.includes('&lt;x&gt;') && !permission.includes('p"1'));
+	const asks = (action: string) => /wants to ([^<]+)</.exec(renderStudioItem({ kind: 'permission', id: 'p', action, resources: [] }))![1];
+	assert.deepEqual([asks('shell'), asks('cloudforge_cloudforge_submit_proposal'), asks('other_tool')], ['run a command', 'use CloudForge: submit proposal', 'use other tool']);
 	assert.ok(renderEngineState({ state: 'missing', searched: ['<dir>'] }, false).includes('&lt;dir&gt;'));
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
 	assert.match(renderEngineState({ state: 'ready' }, false), /data-action="scanLocalModels"/);

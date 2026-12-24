@@ -38,10 +38,19 @@ const ICON = {
 const ACTION_TEXT: Readonly<Record<string, string>> = {
 	edit: 'change files',
 	bash: 'run a command',
+	shell: 'run a command',
 	webfetch: 'fetch a web page',
+	websearch: 'search the web',
+	skill: 'read a skill',
+	subagent: 'start a helper agent',
 	external_directory: 'read outside the architecture folder',
 	read: 'read files'
 };
+
+/** A tool of a connected server asks under its own name, such as `cloudforge_cloudforge_submit_proposal`. */
+function actionText(action: string): string {
+	return ACTION_TEXT[action] ?? `use ${action.replace(/^.*cloudforge_/, 'CloudForge: ').replace(/[_-]+/g, ' ')}`;
+}
 
 export function renderStudioItem(item: StudioItem): string {
 	switch (item.kind) {
@@ -63,7 +72,7 @@ export function renderStudioItem(item: StudioItem): string {
 			return `<div class="tool ${item.status}" title="${escapeHtml(item.name)}"><div class="tool-line"><span class="tool-icon">${status}</span><span class="tool-label">${escapeHtml(toolLabel(item.name))}</span>${subject ? `<code class="tool-subject">${escapeHtml(subject)}</code>` : ''}</div>${output}</div>`;
 		}
 		case 'permission': {
-			const what = ACTION_TEXT[item.action] ?? item.action;
+			const what = actionText(item.action);
 			const resources = item.resources.slice(0, 6).map(r => `<li><code>${escapeHtml(r)}</code></li>`).join('');
 			const more = item.resources.length > 6 ? `<li class="muted">${item.resources.length - 6} more</li>` : '';
 			const answer = item.answer
