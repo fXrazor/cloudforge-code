@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Shorter resource forms, 24 December 2026
+
+Claude, branch `claude/project-thread-8ny4e3`, code only. Not merged, not in an installer.
+
+- A field never prints its provider description. The help icon has it (first sentence on hover, all of it with the documentation link on click). Only problems, risks and suggestions show under a field. Keep it that way for new fields: pass text in the definition, not as a paragraph.
+- A value Terraform works out is one row: what it uses, and Edit. `FieldEditorDialog.tsx` holds the row and the window with the expression, the builder, other resources, Edit in Terraform and Use my own value. `expressionSummary` in terraformExpression.ts writes the row.
+- "Use an existing ... from Azure" is offered only where the resource is the value itself. Principal ID offers managed identities; Scope asks which type first (`existingCloudKinds`). Choosing one for a field written in Terraform now removes the old expression; before, that expression silently won.
+- Required progress counts fields filled by Terraform code, a variable, a reference or the container.
+
+Checked in the browser preview, light and dark, with a made-up list of Azure resources. Not checked: the Windows app and a real Azure listing.
+
 ## AI Studio and agents work again, 24 December 2026
 
 Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".

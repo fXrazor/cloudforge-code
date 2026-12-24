@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Braces, Plus, SlidersHorizontal, Trash2, Variable } from 'lucide-react';
 import type { Architecture, Resource } from './model.ts';
 import { terraformIdentifier } from './resourceHierarchy.ts';
@@ -25,7 +25,6 @@ function resourceOptionKey(resource: Resource): string {
 
 export interface ConfiguredValueProps {
 	readonly expression: string;
-	readonly isName?: boolean;
 	readonly architecture?: Pick<Architecture, 'resources' | 'variables'>;
 	readonly onRevealResource?: (id: string) => void;
 	/** Writes a new expression for the field (another resource of the same type, or structured builder Apply). */
@@ -34,11 +33,12 @@ export interface ConfiguredValueProps {
 	readonly onManageVariables?: () => void;
 }
 
-function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnType<typeof editableNameSuffix>>; onChange: (expression: string) => void }) {
+/** The editable end of a name such as "${var.prefix}-app", directly in the form. */
+export function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnType<typeof editableNameSuffix>>; onChange: (expression: string) => void }) {
 	const [draft, setDraft] = useState<string>();
 	const hintId = useId();
 	return <div className="expression-name-suffix">
-		<p id={hintId}>Terraform prefix <code>{suffix.prefix}</code></p>
+		<p id={hintId} className="sr-only">Terraform prefix <code>{suffix.prefix}</code></p>
 		<label>Name suffix<input spellCheck={false} aria-describedby={hintId} value={draft ?? suffix.value}
 			onChange={event => setDraft(event.target.value)}
 			onBlur={() => {
@@ -53,13 +53,13 @@ function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnType<typeo
 }
 
 /**
- * What a Terraform-configured field does, in the form's own terms: the resources it uses (open one,
- * or use another of the same type), the variables it reads (edit their values here), and an opt-in
- * bounded structured expression builder for supported reference and string-template constructs.
+ * What a Terraform-configured field does, in plain terms: the resources it uses (open one, or use
+ * another of the same type), the variables it reads (edit their values here), and a bounded builder
+ * for supported references and text templates. It needs room, so it lives in FieldEditorDialog; the
+ * form itself shows one line.
  */
-export function ConfiguredValue({ expression, isName, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps) {
+export function ConfiguredValue({ expression, onClose, alternatives, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps & { onClose: () => void; alternatives?: ReactNode }) {
 	const parsed = useMemo(() => parseStructuredExpression(expression), [expression]);
-	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState<StructuredExpression>(parsed);
 	const architectureResources = architecture?.resources;
 	const architectureVariables = architecture?.variables;
@@ -68,7 +68,6 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 
 	useEffect(() => {
 		setDraft(parseStructuredExpression(expression));
-		setEditing(false);
 	}, [expression]);
 
 	if (!architecture) { return null; }
@@ -76,7 +75,6 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 	// cidrsubnet(var.address_space, 4, 1) has a known value before plan too: 10.10.16.0/20.
 	const preview = expressionPreview(expression, architecture.variables) ?? evaluateCidrExpression(expression, architecture.variables);
 	const uses = variableUses(architecture as Architecture);
-	const suffix = isName && onChange ? editableNameSuffix(expression, parsed) : undefined;
 	const defaultVarName = variables[0]?.name ?? 'prefix';
 	const defaultResource = resources[0];
 	const defaultResourceType = defaultResource ? resourceDefinition(defaultResource).type : 'azurerm_resource_group';
@@ -126,28 +124,16 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 		setDraft({ kind: 'stringTemplate', segments: [...draft.segments, segment] });
 	};
 
-	const draftError = editing ? validateStructuredExpression(draft) : undefined;
-	const draftFormatted = editing && !draftError ? formatStructuredExpression(draft) : undefined;
+	const editable = !!onChange && parsed.kind !== 'unsupported';
+	const draftError = editable ? validateStructuredExpression(draft) : undefined;
+	const draftFormatted = editable && !draftError ? formatStructuredExpression(draft) : undefined;
 	const draftPreview = draftFormatted ? expressionPreview(draftFormatted, architecture.variables) : undefined;
 	// One plain-language helper per builder mode, in the low-code "formula" style: what it reads, when it changes.
 	const modeHelp = {
-		varRef: 'A value owned by Variables — change it once, every field using it follows.',
-		resourceAttrRef: 'A live attribute of another resource, so this field follows when that resource changes.',
-		stringTemplate: 'Text joined from literal pieces and values, e.g. "${var.prefix}-vnet".',
+		varRef: 'Uses a variable. Change the variable once and every field that uses it follows.',
+		resourceAttrRef: 'Uses a setting of another resource, and follows it when that resource changes.',
+		stringTemplate: 'Text joined from pieces, for example "${var.prefix}-vnet".',
 	} as const;
-	const builderToggle = onChange && parsed.kind !== 'unsupported' ? <button
-		type="button"
-		className="quiet-button expression-builder-toggle"
-		aria-expanded={editing}
-		onClick={() => {
-			if (!editing) { setDraft(parsed); }
-			setEditing(value => !value);
-		}}
-	>
-		<SlidersHorizontal size={13} aria-hidden="true" />
-		<span>{editing ? 'Hide expression builder' : 'Edit expression'}</span>
-	</button> : null;
-
 	const dependencies = parts.length > 0 && <ul className="configured-parts" aria-label="What this value uses">
 			{parts.map(part => {
 				if (part.kind === 'resource') {
@@ -161,7 +147,7 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 							<span className="configured-part-name" title={part.address + (part.attribute ? '.' + part.attribute : '')}><strong>{target ? target.label || target.name : part.address}</strong>{part.attribute && <small>.{part.attribute}</small>}</span>
 							{target ? <>
 								{onRevealResource && <button type="button" className="quiet-button" title={'Open ' + part.address + ' in the form'} onClick={() => onRevealResource(target.id)}>Open<ArrowUpRight size={12} aria-hidden="true" /></button>}
-							</> : <small className="configured-missing">Not on the canvas</small>}
+							</> : part.data ? <small>Read when Terraform runs</small> : <small className="configured-missing">Not on the canvas</small>}
 						</div>
 						{target && onChange && canReplace && <label className="configured-part-alternative">
 							<span>Use another {resourceDefinition(target).label}</span>
@@ -185,28 +171,27 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 						<span className="configured-part-name"><strong>var.{part.name}</strong>{variable && <small>{shared ? 'shared by ' + sharedWith.length + ' resources' : scalar && onSaveVariable ? 'Studio preview' : variable.value !== undefined ? 'value' : 'default'}</small>}</span>
 						{!variable ? <small className="configured-missing">Not declared in variables</small>
 							: variable.sensitive ? <small>Sensitive value</small>
-							: shared ? <code className="configured-json" title={'Used by ' + sharedWith.map(choiceLabel).join(', ') + '. Change it in Variables, or use Set value in form instead to give this field its own value.'}>{current === undefined ? 'Required input' : typeof current === 'string' ? current : JSON.stringify(current)}</code>
+							: shared ? <code className="configured-json" title={'Used by ' + sharedWith.map(choiceLabel).join(', ') + '. Change it in Variables, or use your own value to give this field its own value.'}>{current === undefined ? 'Required input' : typeof current === 'string' ? current : JSON.stringify(current)}</code>
 							: scalar && onSaveVariable ? variable.type === 'bool'
 								? <select aria-label={'Value of variable ' + part.name} value={current === undefined ? '' : String(current)} onChange={event => editVariable(variable, event.target.value === 'true')}><option value="" disabled>Not set</option><option value="true">true</option><option value="false">false</option></select>
 								: <input aria-label={'Value of variable ' + part.name} value={current === undefined || current === null ? '' : String(current)} inputMode={variable.type === 'number' ? 'decimal' : undefined} placeholder="Required input" spellCheck={false}
 									onChange={event => { const text = event.target.value; const number = Number(text); editVariable(variable, variable.type === 'number' && text.trim() !== '' && Number.isFinite(number) ? number : text); }} />
 							: <code className="configured-json">{current === undefined ? 'Required input' : JSON.stringify(current)}</code>}
 						{onManageVariables && <button type="button" className="quiet-button" title="Open the Variables list" onClick={onManageVariables}>Variables<ArrowUpRight size={12} aria-hidden="true" /></button>}
-						{shared && <p className="configured-shared-note">Used by {sharedWith.filter(item => item.name).map(choiceLabel).join(', ')}. Changing var.{part.name} changes all of them. To give only this field its own value, use Set value in form instead.</p>}
+						{shared && <p className="configured-shared-note">Used by {sharedWith.filter(item => item.name).map(choiceLabel).join(', ')}. Changing var.{part.name} changes all of them. To change only this field, use your own value.</p>}
 					</li>;
 				}
 				return <li key={'l:' + part.name} className="configured-part is-local"><Braces size={14} aria-hidden="true" /><span className="configured-part-name"><strong>local.{part.name}</strong><small>Defined in a locals block</small></span></li>;
 			})}
 		</ul>;
 	return <div className="configured-value">
-		{suffix && onChange ? <><NameSuffix key={expression} suffix={suffix} onChange={onChange} />{builderToggle && <div className="configured-head-actions">{builderToggle}</div>}</> : <div className="configured-head">
-			<p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
-			{builderToggle}
-		</div>}
-		{suffix && dependencies ? <details className="expression-dependencies"><summary>Where this value comes from</summary>{dependencies}</details> : dependencies}
-		{onChange && parsed.kind !== 'unsupported' && editing && (
-					<div className="expression-builder" role="region" aria-label="Structured Terraform expression builder">
-						<p className="field-help">An expression calculates a value from inputs or other resources. For example, <code>var.region</code> uses the region set in Variables.</p>
+		<p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
+		<code className="configured-expression">{expression}</code>
+		{dependencies}
+		{alternatives}
+		{onChange && parsed.kind !== 'unsupported' && (
+					<div className="expression-builder" role="region" aria-label="Change this value">
+						<h3>Change this value</h3>
 						<div className="expression-builder-modes" role="group" aria-label="Expression form">
 							<button type="button" className="quiet-button" title={modeHelp.varRef} aria-pressed={draft.kind === 'varRef'} onClick={() => switchMode('varRef')}>Variable</button>
 							<button type="button" className="quiet-button" title={modeHelp.resourceAttrRef} aria-pressed={draft.kind === 'resourceAttrRef'} onClick={() => switchMode('resourceAttrRef')}>Resource attribute</button>
@@ -311,12 +296,12 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 							<p className="expression-builder-error" role="status">{draftError}</p>
 						) : (
 							<div className="expression-builder-preview" role="status">
-								<span>HCL: <code>{draftFormatted}</code></span>
+								<span>Terraform: <code>{draftFormatted}</code></span>
 								{draftPreview !== undefined && <span>Preview: <strong>{draftPreview || 'Empty text'}</strong></span>}
 							</div>
 						)}
 						<div className="expression-builder-actions">
-							<button type="button" className="quiet-button" onClick={() => { setDraft(parsed); setEditing(false); }}>Cancel</button>
+							<button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
 							<button
 								type="button"
 								className="primary-button"
@@ -324,17 +309,17 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 								onClick={() => {
 									if (draftFormatted) {
 										onChange(draftFormatted);
-										setEditing(false);
+										onClose();
 									}
 								}}
 							>
-								Update expression
+								Update value
 							</button>
 						</div>
 					</div>
 		)}
 		{parsed.kind === 'unsupported' && (
-			<p className="field-help expression-raw-note">Edit this expression in the Terraform pane. Studio keeps the original code.</p>
+			<p className="field-help expression-raw-note">This one is too complex for the form. Use Edit in Terraform to change it.</p>
 		)}
 	</div>;
 }

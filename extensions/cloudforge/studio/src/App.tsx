@@ -3,6 +3,7 @@ import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
 import { resolveTag } from './noteTags.ts';
 import { ControlTips } from './ControlTips.tsx';
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
+import { withoutExtraFieldValue } from './additionalTerraform.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
 import { looksLikeTerraform } from '../../src/templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourceInfo, type AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
@@ -2754,7 +2755,9 @@ export function Studio() {
  const chooseExistingCloudResource = useCallback((ownerId: string, target: FieldTarget, terraformType: string, row: AzureExistingResourceInfo, attribute: string) => {
   const owner = architecture.resources.find(item => item.id === ownerId);
   const osDisk = owner && target.kind === 'setting' && target.name === 'os_managed_disk_id' ? existingOsDiskPatch(owner) : undefined;
-  const bind = (resourceId: string) => { if (osDisk) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: osDisk }); } dispatchLiveCanvasEdit({ type: 'bindResourceRef', id: ownerId, target, refs: [{ resourceId, attribute }] }); };
+  // A field written in Terraform keeps its expression until it is taken out, and the expression would win over the reference.
+  const extras = owner && withoutExtraFieldValue(owner, target);
+  const bind = (resourceId: string) => { if (extras !== undefined) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: { terraformExtras: extras ?? undefined } }); } if (osDisk) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: osDisk }); } dispatchLiveCanvasEdit({ type: 'bindResourceRef', id: ownerId, target, refs: [{ resourceId, attribute }] }); };
   const found = findExistingDataSource(architecture, terraformType, row);
   if (found) { bind(found.id); setMessage('Using ' + row.name + ' (already read by data.' + terraformType + ').'); return; }
   void loadCatalogue('azure').then(snapshot => {
