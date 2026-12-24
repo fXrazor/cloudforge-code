@@ -67,6 +67,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 15. **The library is referenced, not copied out.** Every template, saved architecture and block has a reference: `design:<id>` or `block:<id>/<address>`. The model names it in `use`, and the service puts in the block with what it needs. The model writes only what differs. The index is built in the service when it starts. There is no second process for it, because the service already runs beside the application.
 16. **A draft is a drawing.** The blocks a model is writing are drawn over the canvas and are not part of it. Nothing reaches a file before a person presses Apply.
 17. **Provider schemas stay in memory** (8 documents, checked by size and time). This saves 20 to 130 ms a call. It is not what made building slow.
+18. **A chat never talks about connections.** Claude Code and Codex sign-ins on the computer are used without asking. The engine reads Codex's file again every few minutes, keeps only the short-lived access token with its other sign-ins, and never uses the refresh token. Everything else about sign-ins, models and faults is on the page Agent settings, and a chat shows one button to it when nothing can answer.
+19. **The canvas changes only on request.** Enter in the canvas bar sends a message. What can be drawn without AI is offered, and drawn on a click.
 
 ## From a message to a changed file
 

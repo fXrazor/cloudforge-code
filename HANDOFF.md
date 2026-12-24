@@ -2,7 +2,7 @@
 
 ## CloudForge Agents window: no strip, the workbench's theme, 24 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Not in an installer.
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.
 
 - Dale: the strip at the top goes, and the window must open in the theme of the workbench, not white first.
 - The strip (architecture, agents, changes, Undo, Live editing, Stop) is gone from `agentsView.ts`. The window title names the architecture and says when live editing is on. Live editing is a button in the tab row. Restore Center and Stop All Agents (or Disconnect, when another CloudForge window owns the server) are in the row's "…" menu. The commands are `cloudforge.aiStudio.agents*`, their conditions the context keys set in `renderAgentsWindow`.
@@ -10,6 +10,18 @@ Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orc
 - A theme change reaches an open window. A theme someone picked in the window's own settings wins, also for the terminal.
 
 Checked with the real server in Chromium: Tokyo Night on a light system, Tokyo Night Light on a dark system, and a change of theme while open; no white frame after the page has loaded. Extension type check and its AI Studio and agents tests pass. Not checked: the buttons in the real workbench window, Windows.
+
+## The canvas chat, and sign-ins found by themselves, 24 December 2026, afternoon
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code and cloudforge-agent. Both belong together. Merged 24 December, 19:46 (code 125, agent 19), not in an installer.
+
+- The bar at the bottom of the canvas says "What shall we work on today?" and opens the chat in place. It no longer draws the first match on Enter. Drawing or pasting without AI is offered under the message and needs a click.
+- The bar and the AI button open the same chat (`studio/src/StudioAssistant.tsx`): a box in place, or a panel beside the canvas. The choice is remembered. Agents in the CloudForge Agents window show what they change on a line at the top (`AgentNews.tsx`), with a link to the code, variable or output.
+- The chats no longer hold anything about connections. Sign-ins, models and problems with the AI are on one page, "Agent settings" (Learning Studio, command `cloudforge.configureAiProviders`). `src/aiStudio/aiConnections.ts` carries the state there.
+- Claude Code and Codex sign-ins on the computer are used without asking (`Studio.connectLocal` in cloudforge-agent). The setting `cloudforge.aiStudio.subscriptions` turns that off. Codex's `auth.json` is read, never changed: using its refresh token would sign the person out of Codex. An API key saved in Codex is not used, because it is billed per use.
+- Design step by step starts with the brief. Its "Connect your AI" page and connection test are gone.
+
+Not checked: Windows, a real Codex or Claude account, a Codex that keeps its sign-in in the system keychain (then "Sign in with ChatGPT" is needed).
 
 ## Three AI surfaces and fast building, 24 December 2026
 

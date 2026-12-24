@@ -76,7 +76,7 @@ import {
 	type QuestionAnswer,
 } from './aiStudioModel.ts';
 import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFoundPages, withoutAttached, type FoundPages } from './examQuestion.ts';
-import { QUICK_ACTIONS, renderAccounts, renderCanvasEmpty, buildStudioHtml, renderEngineState, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, renderWaiting, type EngineStatus } from './aiStudioView.ts';
+import { QUICK_ACTIONS, renderCanvasEmpty, buildStudioHtml, renderEngineState, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, renderWaiting, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { agentsCandidates } from './agentsModel.ts';
@@ -88,6 +88,7 @@ import { canvasCommentActions, type AgentCanvasCall, type CanvasAgents, type Can
 import { renderComments } from './aiStudioView.ts';
 
 import type { BuildDraft, StudioRequest, StudioState } from '../canvas/studioAi.ts';
+import { aiConnections, type AiConnectionAction } from './aiConnections.ts';
 import { claudeLocation, codexModelId, nativeModels, requestNative, type NativeModel } from './nativeModels.ts';
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
 import { matchesTarget, sameModels, scopeKey, editQueue, type Scope } from './guidedDesign.ts';
@@ -203,6 +204,8 @@ interface Connection {
 	// Subscriptions (engine 16 Dec and later; older engines lack them, so every call is guarded).
 	accounts?(): Promise<StudioAccount[]>;
 	connectClaude?(): Promise<void>;
+	/** Connects Claude Code and Codex when this computer is already signed in to them. */
+	connectLocal?(): Promise<StudioAccount['id'][]>;
 	signInChatGPT?(): Promise<{ attemptID: string; url: string; instructions: string; mode: 'auto' | 'code'; expires: number }>;
 	signInStatus?(attemptID: string): Promise<{ status: string; message?: string }>;
 	completeSignIn?(attemptID: string, code?: string): Promise<void>;
@@ -430,6 +433,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private startGuide(reconnectBrief?: string): void {
 		if (this.transcript.busy || this.guide?.busy) { return; }
 		this.guide?.clear();
+		const model = this.selectedModel();
+		if (!this.native && model) {
+			// The model of the chat goes on. A subscription is asked through its own command line.
+			if (model.providerID === BRIDGE_PROVIDER_ID) { this.choseBridge = true; }
+			else { this.native = nativeModels.find(m => m.command === (model.providerID === 'claude-agent' ? 'claude' : 'codex')); }
+		}
 		this.guide = new GuidedFlow(this.host, () => this.nativeChoices.find(m => m.value === this.native?.value)?.label ?? (this.choseBridge && this.selectedModel()?.providerID === BRIDGE_PROVIDER_ID ? this.selectedModel()?.name : undefined), (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render(), reconnectBrief, {
 			current: () => this.nativeChoices.find(m => m.value === this.native?.value),
 			models: this.nativeChoices,
@@ -1085,7 +1094,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			const closed = (message: string) => { if (this.live === live && !abort.signal.aborted) { this.onEvent({ type: 'disconnected', message }); } };
 			void connection.events(event => { if (this.live === live) { this.onEvent(event); } }, abort.signal)
 				.then(() => closed('the connection closed.'), error => closed(error instanceof Error ? error.message : String(error)));
+			// Someone who uses Claude Code or Codex already has an AI here, without a page about connections first.
+			const signIns = this.useLocalSignIns(live);
 			await this.loadChoices(live);
+			if (!this.models.length) { await signIns; }
 			await this.resume(live);
 			if (this.live !== live) { return; }
 			this.engine = { state: 'ready' };
@@ -1718,11 +1730,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (action === 'guide') { this.startGuide(); return; }
 		if (action.startsWith('guide-') && this.guide) {
 			switch (action) {
-				case 'guide-provider': {
-					const native = nativeModels.find(m => m.value === id);
-					if (native) { this.chooseNative(native); }
-					return;
-				}
 				case 'guide-exit':
 					this.guide.clear();
 					this.guide = undefined;
@@ -1809,9 +1816,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await this.answerAgent(item, chosen);
 				return;
 			}
-			case 'scanLocalModels':
 			case 'configureModels':
-				await commands.executeCommand(action === 'scanLocalModels' ? 'cloudforge.scanLocalModels' : 'cloudforge.configureAiProviders');
+				await commands.executeCommand('cloudforge.configureAiProviders');
 				await this.refreshModels();
 				return;
 			case 'revokeContext':
@@ -1849,15 +1855,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 					await this.commentAction(action === 'commentResolve' ? 'resolve' : action === 'commentAsk' ? 'ask' : action === 'commentReply' ? 'reply' : 'open', id);
 				}
 				return;
-			case 'connectClaude':
-				await this.connectClaude();
-				return;
-			case 'claudeLogin':
-				this.claudeLogin();
-				return;
-			case 'signInChatGPT':
-				await this.signInChatGPT();
-				return;
 			case 'commentAdd':
 				await this.addUserComment();
 				return;
@@ -1874,6 +1871,33 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	// ----- subscriptions
+
+	/** Uses the Claude Code and Codex sign-ins of this computer. The engine reads them and never changes them. */
+	private async useLocalSignIns(live: Live): Promise<void> {
+		if (!workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true)) { return; }
+		const tried = await live.connection.connectLocal?.().catch(() => []) ?? [];
+		await Promise.all(tried.map(id => this.waitForAccount(live, id)));
+	}
+
+	/** A button of the agent settings, where connections and problems with them are handled. */
+	async connectionAction(action: AiConnectionAction): Promise<void> {
+		switch (action) {
+			case 'claudeLogin': return this.claudeLogin();
+			case 'signInChatGPT': return this.signInChatGPT();
+			case 'restart':
+			case 'copyProblem':
+			case 'openSettings': return this.onAction(action, undefined, undefined);
+			case 'check': {
+				const live = this.live ?? await this.ensure();
+				if (!live) { return; }
+				// Connecting again makes the engine look at the sign-in again, also after a problem with it.
+				if (this.accounts.find(a => a.id === 'claude')?.problem) { await live.connection.connectClaude?.().catch(() => undefined); }
+				await this.useLocalSignIns(live);
+				await this.loadChoices(live, 1);
+				this.render();
+			}
+		}
+	}
 
 	/** Uses the Claude Code login on this computer. Models appear once Claude Code reports them. */
 	async connectClaude(): Promise<void> {
@@ -1902,7 +1926,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const terminal = window.createTerminal({ name: l10n.t('Claude sign-in') });
 		terminal.show();
 		terminal.sendText('claude auth login');
-		this.notice(l10n.t('Finish signing in to Claude in the terminal, then start a New chat.'));
+		void window.showInformationMessage(l10n.t('Finish signing in to Claude in the terminal.'), l10n.t('Check again')).then(choice => { if (choice) { void this.connectionAction('check'); } });
 	}
 
 	/** Sign in with ChatGPT in the browser. The engine keeps the token; CloudForge never sees it. */
@@ -2050,6 +2074,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private render(): void {
 		this.renderAgentsWindow();
+		const allowed = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
+		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: this.activeModelLabel });
 		// The canvas names the model that answers comments, so it hears when that changes.
 		if (!this.dead && this.commentModel !== this.activeModelLabel && this.host.getGraph()) { this.loadComments(); return; }
 		const webviews = this.webviews();
@@ -2058,9 +2084,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		const graph = this.host.getGraph();
 		const architecture = graph ? { name: this.host.architectureName() ?? graph.architectureId, blocks: graph.nodes.length, problems: graph.diagnostics.length } : undefined;
-		const subscriptions = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
-		const accountsHtml = subscriptions ? renderAccounts(this.accounts) : '';
-		const state = renderEngineState(this.engine, this.models.length > 0, accountsHtml);
+		const state = renderEngineState(this.engine, this.models.length > 0);
 		const comments = architecture && !state ? renderComments(this.comments.filter(c => !c.resolved), this.focusedComment) : '';
 		const queue = this.queue.map((text,i) => '<div class="note">' + escapeHtml(text) + ' <button data-action="up" data-id="' + i + '">Move up</button> <button data-action="remove" data-id="' + i + '">Remove</button></div>').join('');
 		this.guide?.selectResource(this.canvasSelection);
@@ -2077,7 +2101,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			for (const item of items) { add(item.kind + ':' + item.id, this.drawItem(item)); }
 			// A stopped engine is said below the conversation, not instead of it.
 			if (state) { add('state', state); }
-			else if (!items.length) { add('empty', renderStudioEmpty(!!architecture, accountsHtml, this.labs(), this.lastSession?.title)); }
+			else if (!items.length) { add('empty', renderStudioEmpty(!!architecture, this.labs(), this.lastSession?.title)); }
 			// Building and quizzes need the tools of an open architecture.
 			if (!state && !this.transcript.busy) { add('exam', renderExamSteps(examSteps(items).filter(step => graph || step.id === 'answer'))); }
 			if (this.quiet && this.transcript.busy) {
@@ -2235,6 +2259,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.chooseCommentModel', () => provider.chooseCommentModel()),
 		commands.registerCommand('cloudforge.aiStudio.refreshComments', () => provider.loadComments()),
 		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant()),
+		commands.registerCommand('cloudforge.aiStudio.connection', (action: AiConnectionAction) => provider.connectionAction(action)),
 		commands.registerCommand('cloudforge.aiStudio.useClaude', () => provider.connectClaude()),
 		commands.registerCommand('cloudforge.aiStudio.signInChatGPT', () => provider.signInChatGPT())
 	);
