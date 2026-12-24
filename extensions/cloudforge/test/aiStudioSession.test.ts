@@ -27,6 +27,8 @@ const engine: Fake = { starts: 0, prompts: [], sessions: new Map(), switched: []
 let bridgeModels: string[] = ['one', 'two'];
 let answers: (string | undefined)[] = [];
 const asked: string[] = [];
+/** A Codex sign-in on this computer: not there, there, or taken into use. */
+let signedIn: 'none' | 'found' | 'used' = 'none';
 
 (globalThis as Record<string, unknown>).__engine = {
 	Engine: { start: async ({ cwd }: { cwd: string }) => { engine.starts++; engine.folder = cwd; if (!engine.keepsSessions) { engine.sessions.clear(); } return { url: 'http://x', headers: {}, stop: async () => undefined }; } },
@@ -34,7 +36,9 @@ const asked: string[] = [];
 		supportsContextLease: true,
 		connect: () => ({
 			agents: async () => engine.loading.shift() ?? [{ id: 'architect', name: 'Architect' }, { id: 'teach', name: 'Teach' }, { id: 'build', name: 'Build' }],
-			models: async () => ({ models: bridgeModels.map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id })) }),
+			models: async () => ({ models: [...bridgeModels.map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
+			accounts: async () => [{ id: 'chatgpt', providerID: 'openai', name: 'ChatGPT (Codex)', connected: signedIn === 'used' }],
+			connectLocal: async () => { if (signedIn !== 'found') { return []; } signedIn = 'used'; return ['chatgpt']; },
 			create: async ({ agent }: { agent: string }) => { engine.agents.push(agent); const id = `s${engine.sessions.size + 1}`; engine.sessions.set(id, id); return { id }; },
 			read: async (id: string) => { if (!engine.sessions.has(id)) { throw new Error('gone'); } return { items: [] }; },
 			history: async () => [], branch: async () => ({ id: 'b' }),
@@ -114,8 +118,8 @@ const changes = {
 	discard: async () => { reviewed.push('discard'); return true; }
 };
 
-async function open(workspaceState = memento()) {
-	engine.prompts = []; engine.switched = []; engine.agents = []; engine.replies = []; engine.loading = []; reviewed.length = 0; asked.length = 0; answers = []; bridgeModels = ['one', 'two']; engine.keepsSessions = true;
+async function open(workspaceState = memento(), models = ['one', 'two']) {
+	engine.prompts = []; engine.switched = []; engine.agents = []; engine.replies = []; engine.loading = []; reviewed.length = 0; asked.length = 0; answers = []; bridgeModels = models; engine.keepsSessions = true;
 	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app' }] as object[], edges: [], diagnostics: [] };
 	const changed = new Emitter();
 	const contexts: string[] = [];
@@ -183,6 +187,16 @@ test('saving the architecture keeps the conversation and gives the tools the new
 	s.studio.dispose();
 });
 
+test('someone signed in to Codex chats at once, without a page about connections', async () => {
+	signedIn = 'found';
+	const s = await open(memento(), []);
+	assert.equal(s.last.modelKey, 'openai/gpt');
+	assert.doesNotMatch(s.text(), /No AI is connected|sign in/i);
+	await s.chat('hello');
+	s.studio.dispose();
+	signedIn = 'none';
+});
+
 for (const reason of ['socket hang up', undefined]) {
 	test(`an engine that dies ${reason ? 'with an error' : 'quietly'} comes back with the conversation`, async () => {
 		const s = await open();
@@ -191,7 +205,7 @@ for (const reason of ['socket hang up', undefined]) {
 		s.say({ type: 'send', text: 'second' });
 		await s.until('it is answering', () => engine.prompts.length === 2);
 		engine.die!(reason);
-		await s.until('it says so', () => s.text().includes('Restarting the AI engine'));
+		await s.until('it says so', () => s.text().includes('Restarting the AI'));
 		assert.match(s.text(), /Answer to first/);
 		await s.until('it is back', () => engine.starts > starts && s.last.canSend === true);
 		s.say({ type: 'action', action: 'retry' });
