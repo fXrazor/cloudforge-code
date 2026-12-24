@@ -843,21 +843,25 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 		});
 		const disposeListener = panel.onDidDispose(() => {
-			if (this.graph) { this.host.onCanvasChecks?.(this.graph, []); }
+			// First of all, so that nothing is sent to a page that is gone, whatever happens below.
+			const current = this.panel === panel;
+			if (current) {
+				this.panel = undefined;
+				this.ready = false;
+			}
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
+			if (this.graph) { this.host.onCanvasChecks?.(this.graph, []); }
 			if (!this.tab) {
 				// The start canvas: a sketch that was not saved goes with its tab.
 				void this.host.sketches?.close();
 			}
-			if (this.panel === panel) {
+			if (current) {
 				if (this.graph) {
 					this.host.onCanvasClosed?.(this.graph);
 					this.backupOffered = false;
 				}
-				this.panel = undefined;
-				this.ready = false;
 				this.settleLayoutRequests();
 				this.pendingValidation = undefined;
 				this.setDirty(false);

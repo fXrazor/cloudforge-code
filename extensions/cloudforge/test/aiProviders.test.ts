@@ -12,7 +12,12 @@ import {
 	estimateMessageTokens,
 	ownsCustomModelKey,
 	isLoopbackEndpoint,
+	buildOllamaChatPayload,
+	ollamaAddress,
+	ollamaContext,
 	parseAnthropicSseLine,
+	parseOllamaLine,
+	parseOllamaShowResponse,
 	parseOllamaTagsResponse,
 	parseOpenAiModelsResponse,
 	parseOpenAiSseLine,
@@ -103,6 +108,59 @@ test('builds OpenAI and Anthropic chat payloads with tool calling and parses SSE
 		parseAnthropicSseLine('data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_1","name":"cloudforge_get_guide"}}'),
 		{ toolStart: { index: 1, id: 'tu_1', name: 'cloudforge_get_guide' } }
 	);
+});
+
+test('Ollama models say what they can do, and embedding models are left out', () => {
+	const tags = {
+		models: [
+			{ name: 'qwen3-vl:4b', size: 3_300_000_000, capabilities: ['completion', 'tools', 'vision'], details: { context_length: 262144 } },
+			{ name: 'gemma3:1b', size: 800_000_000, capabilities: ['completion'], details: { context_length: 8192 } },
+			{ name: 'nomic-embed-text', capabilities: ['embedding'] },
+			{ name: 'old' }, { name: 'old-embed' }
+		]
+	};
+	const shown = new Map([['old', parseOllamaShowResponse({ capabilities: ['completion', 'tools'], model_info: { 'llama.context_length': 4096 } })], ['old-embed', { capabilities: ['embedding'] }]]);
+	assert.deepEqual(parseOllamaTagsResponse(tags, shown).map(m => [m.id, m.toolCalling, m.maxInputTokens]), [['qwen3-vl:4b', true, 32768], ['gemma3:1b', false, 8192], ['old', true, 4096]]);
+});
+
+test('Ollama is asked for enough context through its own API', () => {
+	assert.equal(ollamaAddress('ollama', 'http://127.0.0.1:11434/v1'), 'http://127.0.0.1:11434');
+	assert.equal(ollamaAddress('custom-qwen', 'http://localhost:11434/v1/'), 'http://localhost:11434');
+	assert.equal(ollamaAddress('lmstudio', 'http://127.0.0.1:1234/v1'), undefined);
+	assert.equal(ollamaAddress('custom', 'https://api.example.com:11434/v1'), undefined);
+	assert.equal(ollamaContext(2000, 8192, 32768), 8192);
+	const agent = ollamaContext(40_000, 8192, 32768);
+	assert.equal(agent, 16384, 'the instructions and tools of an agent fit');
+	assert.equal(ollamaContext(2000, 8192, 32768, agent), 16384, 'a short message does not load the model again');
+	assert.equal(ollamaContext(400_000, 8192, 32768), 32768);
+	const body = buildOllamaChatPayload('qwen3', [
+		{ role: 'system', text: 'Be brief.' },
+		{ role: 'assistant', text: '', toolCalls: [{ id: 'c1', name: 'cloudforge_brief', argumentsJson: '{"a":1}' }] },
+		{ role: 'tool', toolCallId: 'c1', text: 'ok' }
+	], [{ name: 'cloudforge_brief', description: 'd', inputSchema: { type: 'object' } }], 8192, agent) as { messages: unknown[]; options: unknown; tools: unknown[] };
+	assert.deepEqual(body.messages, [
+		{ role: 'system', content: 'Be brief.' },
+		{ role: 'assistant', content: '', tool_calls: [{ function: { name: 'cloudforge_brief', arguments: { a: 1 } } }] },
+		{ role: 'tool', tool_name: 'cloudforge_brief', content: 'ok' }
+	]);
+	assert.deepEqual(body.options, { num_ctx: 16384, num_predict: 8192 });
+	assert.deepEqual(parseOllamaLine('{"message":{"role":"assistant","content":"","thinking":"Hm"},"done":false}'), { thinking: 'Hm' });
+	assert.deepEqual(parseOllamaLine('{"message":{"content":"","tool_calls":[{"function":{"name":"t","arguments":{"x":1}}}]},"done":true,"done_reason":"stop"}'), { toolCalls: [{ name: 't', input: { x: 1 } }], done: 'stop' });
+	assert.deepEqual(parseOllamaLine('{"error":"model not found"}'), { error: 'model not found' });
+	assert.equal(parseOllamaLine('not json'), undefined);
+});
+
+test('thinking is told apart from the answer, whatever the runtime calls it', () => {
+	assert.deepEqual(parseOpenAiSseLine('data: {"choices":[{"delta":{"reasoning_content":"Hm"}}]}'), { thinking: 'Hm' });
+	assert.deepEqual(parseOpenAiSseLine('data: {"choices":[{"delta":{"content":"","reasoning":"Hm"}}]}'), { thinking: 'Hm' });
+	assert.deepEqual(parseAnthropicSseLine('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hm"}}'), { thinking: 'Hm' });
+});
+
+test('instructions reach Anthropic as its system text, and a full context is explained', () => {
+	const body = buildAnthropicChatPayload('claude', [{ role: 'system', text: 'Be brief.' }, { role: 'user', text: 'Hi' }], [], 10) as { system: string; messages: unknown[] };
+	assert.equal(body.system, 'Be brief.');
+	assert.deepEqual(body.messages, [{ role: 'user', content: 'Hi' }]);
+	assert.match(modelFailure('Qwen', 400, '{"error":{"message":"request (12997 tokens) exceeds the available context size (4096 tokens), try increasing it"}}'), /too little room.*16,384 tokens/);
 });
 
 test('redactSensitiveText masks high-confidence secrets while preserving normal Terraform HCL', () => {

@@ -50,7 +50,21 @@ export interface DiscoveredModel {
 	readonly maxInputTokens: number;
 	readonly maxOutputTokens: number;
 	readonly toolCalling: boolean;
+	/** The size of the model's file, for models that run on this computer. */
+	readonly sizeBytes?: number;
 }
+
+/** What CloudForge knows about a model it offers and VS Code's model API does not pass on. */
+export interface ModelFacts {
+	/** It runs on this computer, so its speed depends on this computer. */
+	readonly local: boolean;
+	readonly toolCalling: boolean;
+	readonly maxOutputTokens: number;
+	readonly sizeBytes?: number;
+}
+
+/** Facts by `provider/model`, the id VS Code knows the model by. Filled each time the models are listed. */
+export const modelFacts = new Map<string, ModelFacts>();
 
 export interface AiProviderView {
 	readonly id: string;
@@ -296,7 +310,29 @@ export function sanitizeCustomModels(raw: unknown): CustomModelEntry[] {
 	return out;
 }
 
-export function parseOllamaTagsResponse(payload: unknown): DiscoveredModel[] {
+/** An Ollama model's context, when CloudForge asks for it. More would need more memory than most computers have to spare. */
+const OLLAMA_MAX_CONTEXT = 32768;
+
+export interface OllamaDetails {
+	readonly capabilities?: readonly string[];
+	readonly contextLength?: number;
+}
+
+/** What `/api/show` says about one model. Older Ollama versions leave this out of `/api/tags`. */
+export function parseOllamaShowResponse(payload: unknown): OllamaDetails {
+	if (!isRecord(payload)) {
+		return {};
+	}
+	const info = isRecord(payload.model_info) ? payload.model_info : {};
+	const contextLength = Object.entries(info).find(([key, value]) => key.endsWith('.context_length') && typeof value === 'number')?.[1] as number | undefined;
+	return {
+		...(Array.isArray(payload.capabilities) ? { capabilities: payload.capabilities.filter((c): c is string => typeof c === 'string') } : {}),
+		...(contextLength ? { contextLength } : {})
+	};
+}
+
+/** The models in `/api/tags` that can hold a conversation. `shown` adds what `/api/show` said, by model name. */
+export function parseOllamaTagsResponse(payload: unknown, shown: ReadonlyMap<string, OllamaDetails> = new Map()): DiscoveredModel[] {
 	if (!isRecord(payload) || !Array.isArray(payload.models)) {
 		return [];
 	}
@@ -309,13 +345,22 @@ export function parseOllamaTagsResponse(payload: unknown): DiscoveredModel[] {
 		if (!MODEL_ID_PATTERN.test(id)) {
 			continue;
 		}
+		const details = isRecord(entry.details) ? entry.details : {};
+		const extra = shown.get(id);
+		const capabilities = Array.isArray(entry.capabilities) ? entry.capabilities : extra?.capabilities;
+		if (capabilities?.length && !capabilities.includes('completion')) {
+			continue; // An embedding model cannot answer.
+		}
+		const contextLength = typeof details.context_length === 'number' && details.context_length > 0 ? details.context_length : extra?.contextLength;
+		const maxInputTokens = Math.min(contextLength ?? OLLAMA_MAX_CONTEXT, OLLAMA_MAX_CONTEXT);
 		out.push({
 			id,
 			name: `${id} (Ollama)`,
 			providerId: 'ollama',
-			maxInputTokens: 65536,
-			maxOutputTokens: 8192,
-			toolCalling: true
+			maxInputTokens,
+			maxOutputTokens: Math.min(8192, Math.floor(maxInputTokens / 4)),
+			toolCalling: capabilities?.length ? capabilities.includes('tools') : true,
+			...(typeof entry.size === 'number' && entry.size > 0 ? { sizeBytes: entry.size } : {})
 		});
 	}
 	return out;
@@ -347,7 +392,7 @@ export function parseOpenAiModelsResponse(payload: unknown, providerId: string, 
 }
 
 export interface NormalizedChatMessage {
-	readonly role: 'user' | 'assistant' | 'tool';
+	readonly role: 'system' | 'user' | 'assistant' | 'tool';
 	readonly text: string;
 	readonly toolCallId?: string;
 	readonly toolCalls?: readonly { readonly id: string; readonly name: string; readonly argumentsJson: string }[];
@@ -458,8 +503,11 @@ export function buildAnthropicChatPayload(
 	maxOutputTokens: number
 ): Record<string, unknown> {
 	const mapped: Record<string, unknown>[] = [];
+	const system: string[] = [];
 	for (const msg of messages) {
-		if (msg.role === 'tool' && msg.toolCallId) {
+		if (msg.role === 'system') {
+			system.push(msg.text);
+		} else if (msg.role === 'tool' && msg.toolCallId) {
 			mapped.push({
 				role: 'user',
 				content: [{ type: 'tool_result', tool_use_id: msg.toolCallId, content: msg.text }]
@@ -485,6 +533,7 @@ export function buildAnthropicChatPayload(
 	}
 	const body: Record<string, unknown> = {
 		model: modelId,
+		...(system.length ? { system: system.join('\n\n') } : {}),
 		messages: mapped,
 		stream: true,
 		max_tokens: maxOutputTokens
@@ -499,8 +548,99 @@ export function buildAnthropicChatPayload(
 	return body;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Ollama's own chat API. Its OpenAI-compatible endpoint cannot say how much context a request needs, and Ollama then
+// uses 4,096 tokens on most computers. An agent's instructions and tools alone are longer than that.
+
+/** The address of Ollama's own API when this endpoint is Ollama, whether CloudForge found it or the user added it. */
+export function ollamaAddress(providerId: string, baseUrl: string): string | undefined {
+	let url: URL;
+	try { url = new URL(baseUrl); } catch { return undefined; }
+	if (providerId !== 'ollama' && !(isLoopbackEndpoint(baseUrl) && url.port === '11434')) {
+		return undefined;
+	}
+	return baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
+/**
+ * The context to ask Ollama for. Changing it makes Ollama load the model again, so it goes up in doubles and never
+ * back down (`previous`), and an agent's first message already gets room for the turns that follow.
+ */
+export function ollamaContext(characters: number, maxOutputTokens: number, limit: number, previous = 0): number {
+	const needed = Math.ceil(characters / 3.5) + Math.min(maxOutputTokens, 4096);
+	let size = 8192;
+	while (size < needed) { size *= 2; }
+	return Math.min(Math.max(size, previous), Math.max(limit, 2048));
+}
+
+export function buildOllamaChatPayload(
+	modelId: string,
+	messages: readonly NormalizedChatMessage[],
+	tools: readonly NormalizedToolDef[],
+	maxOutputTokens: number,
+	contextTokens: number
+): Record<string, unknown> {
+	const toolNames = new Map(messages.flatMap(msg => (msg.toolCalls ?? []).map(call => [call.id, call.name] as const)));
+	const mapped = messages.map(msg => {
+		if (msg.role === 'tool' && msg.toolCallId) {
+			return { role: 'tool', tool_name: toolNames.get(msg.toolCallId) ?? 'tool', content: msg.text };
+		}
+		if (msg.role === 'assistant' && msg.toolCalls?.length) {
+			return { role: 'assistant', content: msg.text, tool_calls: msg.toolCalls.map(call => ({ function: { name: call.name, arguments: argumentsObject(call.argumentsJson) } })) };
+		}
+		return { role: msg.role, content: msg.text };
+	});
+	return {
+		model: modelId,
+		messages: mapped,
+		stream: true,
+		options: { num_ctx: contextTokens, num_predict: Math.min(maxOutputTokens, Math.floor(contextTokens / 2)) },
+		...(tools.length ? { tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {})
+	};
+}
+
+function argumentsObject(json: string): Record<string, unknown> {
+	try {
+		const value: unknown = JSON.parse(json || '{}');
+		return isRecord(value) ? value : {};
+	} catch {
+		return {};
+	}
+}
+
+export interface OllamaStreamPart {
+	readonly text?: string;
+	readonly thinking?: string;
+	readonly toolCalls?: readonly { readonly name: string; readonly input: Record<string, unknown> }[];
+	readonly error?: string;
+	/** Why the answer ended: `stop`, or `length` when it ran out of room. */
+	readonly done?: string;
+}
+
+/** One line of Ollama's answer. Each line is a whole JSON object. */
+export function parseOllamaLine(line: string): OllamaStreamPart | undefined {
+	let value: unknown;
+	try { value = JSON.parse(line); } catch { return undefined; }
+	if (!isRecord(value)) { return undefined; }
+	if (value.error) { return { error: providerMessage(line) ?? 'Ollama reported an error.' }; }
+	const message = isRecord(value.message) ? value.message : {};
+	const toolCalls = (Array.isArray(message.tool_calls) ? message.tool_calls : []).flatMap(call => {
+		const fn = isRecord(call) && isRecord(call.function) ? call.function : undefined;
+		if (!fn || typeof fn.name !== 'string' || !fn.name) { return []; }
+		return [{ name: fn.name, input: isRecord(fn.arguments) ? fn.arguments : typeof fn.arguments === 'string' ? argumentsObject(fn.arguments) : {} }];
+	});
+	return {
+		...(typeof message.content === 'string' && message.content ? { text: message.content } : {}),
+		...(typeof message.thinking === 'string' && message.thinking ? { thinking: message.thinking } : {}),
+		...(toolCalls.length ? { toolCalls } : {}),
+		...(value.done === true ? { done: typeof value.done_reason === 'string' ? value.done_reason : 'stop' } : {})
+	};
+}
+
 export interface OpenAiStreamDelta {
 	readonly text?: string;
+	/** What a reasoning model thinks before it answers. */
+	readonly thinking?: string;
 	readonly toolCallDeltas?: readonly { readonly index: number; readonly id?: string; readonly name?: string; readonly argumentsChunk?: string }[];
 	readonly done?: boolean;
 }
@@ -529,6 +669,8 @@ export function parseOpenAiSseLine(line: string): OpenAiStreamDelta | undefined 
 	}
 	const delta = first.delta;
 	const text = typeof delta.content === 'string' && delta.content.length > 0 ? delta.content : undefined;
+	// Ollama and OpenRouter say `reasoning`; LM Studio, DeepSeek and llama.cpp say `reasoning_content`.
+	const thought = [delta.reasoning_content, delta.reasoning].find((value): value is string => typeof value === 'string' && value.length > 0);
 	const toolCallDeltas: { index: number; id?: string; name?: string; argumentsChunk?: string }[] = [];
 	if (Array.isArray(delta.tool_calls)) {
 		for (const rawTc of delta.tool_calls) {
@@ -545,17 +687,19 @@ export function parseOpenAiSseLine(line: string): OpenAiStreamDelta | undefined 
 			});
 		}
 	}
-	if (!text && toolCallDeltas.length === 0) {
+	if (!text && !thought && toolCallDeltas.length === 0) {
 		return undefined;
 	}
 	return {
 		...(text ? { text } : {}),
+		...(thought ? { thinking: thought } : {}),
 		...(toolCallDeltas.length > 0 ? { toolCallDeltas } : {})
 	};
 }
 
 export interface AnthropicStreamEvent {
 	readonly text?: string;
+	readonly thinking?: string;
 	readonly toolStart?: { readonly index: number; readonly id: string; readonly name: string };
 	readonly toolInputDelta?: { readonly index: number; readonly partialJson: string };
 	readonly done?: boolean;
@@ -588,6 +732,9 @@ export function parseAnthropicSseLine(line: string): AnthropicStreamEvent | unde
 		if (parsed.delta.type === 'text_delta' && typeof parsed.delta.text === 'string') {
 			return { text: parsed.delta.text };
 		}
+		if (parsed.delta.type === 'thinking_delta' && typeof parsed.delta.thinking === 'string') {
+			return { thinking: parsed.delta.thinking };
+		}
 		if (parsed.delta.type === 'input_json_delta' && typeof parsed.delta.partial_json === 'string') {
 			const index = typeof parsed.index === 'number' ? parsed.index : 0;
 			return { toolInputDelta: { index, partialJson: parsed.delta.partial_json } };
@@ -614,9 +761,12 @@ export function providerMessage(body: string): string | undefined {
 	return line ? line.slice(0, 400) : undefined;
 }
 
+const CONTEXT_TOO_SMALL = /context (size|length|window)|exceeds the available context|too many tokens|prompt is too long/i;
+
 export function modelFailure(name: string, status: number, body: string): string {
 	const said = providerMessage(body);
-	const meaning = status === 401 || status === 403 ? 'did not accept the key. Check it in AI Providers.'
+	const meaning = said && CONTEXT_TOO_SMALL.test(said) ? 'has too little room for this conversation. Start a new chat, or give the model a context of at least 16,384 tokens where it runs.'
+		: status === 401 || status === 403 ? 'did not accept the key. Check it in AI Providers.'
 		: status === 404 ? 'does not have this model. Choose another one.'
 			: status === 429 ? 'is limiting requests or the quota is used up. Wait, or choose another model.'
 				: status >= 500 ? 'is having problems. Try again in a moment.'

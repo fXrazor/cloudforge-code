@@ -22,25 +22,26 @@ for (const file of ['cloudforge-agent', 'cloudforge-agent.exe', 'plugin/index.js
 writeFileSync(join(dist, 'studio', 'cloudforge-agent-studio.cjs'), 'module.exports = globalThis.__engine;');
 
 type Message = Record<string, unknown>;
-interface Fake { starts: number; prompts: { session: string; text: string }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean }
-const engine: Fake = { starts: 0, prompts: [], sessions: new Map(), switched: [], keepsSessions: true };
+interface Fake { starts: number; prompts: { session: string; text: string }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean; folder?: string; agents: string[]; replies: unknown[][]; /** What the engine lists on the next polls, before its plugins have loaded. */ loading: { id: string; name: string }[][] }
+const engine: Fake = { starts: 0, prompts: [], sessions: new Map(), switched: [], keepsSessions: true, agents: [], replies: [], loading: [] };
 let bridgeModels: string[] = ['one', 'two'];
 let answers: (string | undefined)[] = [];
 const asked: string[] = [];
 
 (globalThis as Record<string, unknown>).__engine = {
-	Engine: { start: async () => { engine.starts++; if (!engine.keepsSessions) { engine.sessions.clear(); } return { url: 'http://x', headers: {}, stop: async () => undefined }; } },
+	Engine: { start: async ({ cwd }: { cwd: string }) => { engine.starts++; engine.folder = cwd; if (!engine.keepsSessions) { engine.sessions.clear(); } return { url: 'http://x', headers: {}, stop: async () => undefined }; } },
 	Studio: {
 		supportsContextLease: true,
 		connect: () => ({
-			agents: async () => [{ id: 'architect', name: 'Architect' }, { id: 'teach', name: 'Teach' }],
+			agents: async () => engine.loading.shift() ?? [{ id: 'architect', name: 'Architect' }, { id: 'teach', name: 'Teach' }, { id: 'build', name: 'Build' }],
 			models: async () => ({ models: bridgeModels.map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id })) }),
-			create: async () => { const id = `s${engine.sessions.size + 1}`; engine.sessions.set(id, id); return { id }; },
+			create: async ({ agent }: { agent: string }) => { engine.agents.push(agent); const id = `s${engine.sessions.size + 1}`; engine.sessions.set(id, id); return { id }; },
 			read: async (id: string) => { if (!engine.sessions.has(id)) { throw new Error('gone'); } return { items: [] }; },
 			history: async () => [], branch: async () => ({ id: 'b' }),
 			prompt: async (session: string, text: string) => { engine.prompts.push({ session, text }); engine.emit?.({ type: 'busy', sessionID: session }); },
 			switchModel: async (_: string, model: { id: string }) => { engine.switched.push(model.id); },
-			switchAgent: async () => undefined, interrupt: async () => undefined, reply: async () => undefined,
+			switchAgent: async () => undefined, interrupt: async () => undefined, reply: async (session: string, id: string, decision: string) => { engine.replies.push([session, id, decision]); },
+			answer: async (session: string, id: string, answer: unknown) => { engine.replies.push([session, id, answer]); }, skip: async (session: string, id: string) => { engine.replies.push([session, id, 'skip']); },
 			events: (listener: (event: Message) => void) => new Promise<void>((resolve, reject) => { engine.emit = listener; engine.die = reason => reason ? reject(new Error(reason)) : resolve(); }),
 		})
 	}
@@ -54,7 +55,7 @@ let provider: { resolveWebviewView(view: unknown): void };
 (globalThis as Record<string, unknown>).__vscode = {
 	Disposable, EventEmitter: Emitter, ViewColumn: { Beside: -2 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {},
 	CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => undefined) }; cancel() { } dispose() { } },
-	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelTextPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
+	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
 	Uri: { parse: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
 	env: { appRoot: root, clipboard: { writeText: async () => undefined } },
 	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000 })), onDidChangeChatModels: chatModels.event },
@@ -94,14 +95,24 @@ let found: () => unknown = () => ({ ok: false, error: { code: 'X' } });
 
 let selected: string | undefined;
 
+const proposal = `prop-${'a'.repeat(32)}`;
+const reviewed: string[] = [];
+let applying: 'applied' | 'outdated' | 'failed' = 'applied';
+const changes = {
+	read: async (id: string) => id === proposal ? { title: 'Add <subnet>', summary: 'Adds one subnet.', files: ['network.tf', 'outputs.tf'] } : undefined,
+	show: async (id: string, file: string) => { reviewed.push(`show ${file}`); },
+	apply: async () => { reviewed.push('apply'); return applying; },
+	discard: async () => { reviewed.push('discard'); return true; }
+};
+
 async function open(workspaceState = memento()) {
-	engine.prompts = []; engine.switched = []; asked.length = 0; answers = []; bridgeModels = ['one', 'two']; engine.keepsSessions = true;
+	engine.prompts = []; engine.switched = []; engine.agents = []; engine.replies = []; engine.loading = []; reviewed.length = 0; asked.length = 0; answers = []; bridgeModels = ['one', 'two']; engine.keepsSessions = true;
 	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app' }] as object[], edges: [], diagnostics: [] };
 	const changed = new Emitter();
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
-		setGuidedPreview() { }, getGraph: () => graph as never, selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		changes, setGuidedPreview() { }, getGraph: () => graph as never, selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -140,6 +151,7 @@ async function open(workspaceState = memento()) {
 		studio, storage, text, quizText, say, until, given, contexts, workspaceState,
 		get last() { return last; },
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
+		empty() { graph = { ...graph, architectureId: 'empty', nodes: [] }; changed.fire(); },
 		save(revision: string) { graph = { ...graph, sourceRevision: revision }; changed.fire(); },
 		switchTo(architectureId: string) { graph = { ...graph, architectureId }; changed.fire(); },
 	};
@@ -204,6 +216,102 @@ test('changing the model keeps the conversation, asks first, and a no gives the 
 	assert.deepEqual(engine.switched, ['test-two']);
 	assert.equal(engine.prompts[0].session, engine.prompts[1].session);
 	assert.match(s.text(), /Answer to first/);
+	s.studio.dispose();
+});
+
+test('chats go to the Architect, not to the coding agents the engine lists first', async () => {
+	const s = await open();
+	const coding = [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }];
+	engine.loading = [[], coding, coding];
+	await s.chat('first');
+	assert.deepEqual(engine.agents, ['architect']);
+	// A quick action picks its own agent, also while the engine starts again for the permission it asks.
+	s.switchTo('other');
+	engine.loading = [coding, coding];
+	await s.until('the other architecture is ready', () => s.last.canSend === true && !s.text().includes('Answer to first'));
+	engine.loading = [[], coding, coding];
+	s.say({ type: 'action', action: 'quick', id: 'teach' });
+	await s.until('it is sent', () => engine.prompts.length === 2);
+	assert.deepEqual(engine.agents, ['architect', 'teach']);
+	s.studio.dispose();
+});
+
+test('an architecture with nothing in it yet still has a folder for the agent', async () => {
+	commands.set('_cloudforge.sourceFileUris', async (_w, _a, _r, names) => ({ ok: true, value: Object.fromEntries((names as string[]).map(name => [name, `file:/projects/new/${name}`])) }));
+	const s = await open();
+	s.empty();
+	await s.until('it is ready', () => String(s.last.chat).includes('empty') && s.last.canSend === true);
+	await s.chat('build me a hub');
+	assert.equal(engine.folder, 'file:/projects/new');
+	commands.delete('_cloudforge.sourceFileUris');
+	s.studio.dispose();
+});
+
+test('a change the agent sends for review can be compared, applied or discarded in the conversation', async () => {
+	const s = await open();
+	await s.chat('first');
+	const { session } = engine.prompts[0];
+	const send = (id: string) => engine.emit!({ type: 'tool', sessionID: session, id, name: 'cloudforge_cloudforge_submit_proposal', status: 'done', output: `{"proposalId":"${proposal}"}` });
+	send('t1');
+	await s.until('the change shows', () => s.text().includes('Apply to architecture'));
+	assert.match(s.text(), /Add &lt;subnet&gt;[\s\S]*network\.tf[\s\S]*outputs\.tf/);
+	send('t1');
+	s.say({ type: 'action', action: 'changeShow', id: proposal, answer: 'outputs.tf' });
+	s.say({ type: 'action', action: 'changeShow', id: proposal, answer: '../secret' });
+	applying = 'failed';
+	s.say({ type: 'action', action: 'changeApply', id: proposal });
+	await s.until('a failure leaves it to try again', () => reviewed.includes('apply') && s.text().includes('Apply to architecture'));
+	applying = 'applied';
+	s.say({ type: 'action', action: 'changeApply', id: proposal });
+	await s.until('it is applied', () => s.text().includes('Applied'));
+	s.say({ type: 'action', action: 'changeApply', id: proposal });
+	assert.deepEqual(reviewed, ['show outputs.tf', 'show network.tf', 'apply', 'apply']);
+	assert.equal(s.text().match(/Add &lt;subnet&gt;/g)?.length, 1);
+	await s.chat('next');
+	assert.match(engine.prompts.at(-1)!.text, /applied your proposal "Add <subnet>"/);
+	await s.chat('and then');
+	assert.doesNotMatch(engine.prompts.at(-1)!.text, /applied your proposal/);
+	s.studio.dispose();
+});
+
+test('what the agent or its helper asks shows in the chat, and the answer goes to the one that asked', async () => {
+	const s = await open();
+	await s.chat('hello');
+	const session = engine.prompts[0].session;
+	const region = { key: 'q0', text: 'Which region?', options: [{ value: 'UK South', label: 'UK South' }], multiple: false };
+	engine.emit!({ type: 'busy', sessionID: session });
+	engine.emit!({ type: 'question', sessionID: session, id: 'f1', questions: [region] });
+	await s.until('the question shows', () => s.text().includes('Which region?'));
+	s.say({ type: 'action', action: 'question', id: 'f1', fields: {} });
+	await s.until('an empty answer is explained', () => /Choose an option/.test(s.text()));
+	assert.deepEqual(engine.replies, []);
+	s.say({ type: 'action', action: 'question', id: 'f1', answer: 'UK South' });
+	await s.until('the click answers', () => engine.replies.length === 1);
+	engine.emit!({ type: 'question', sessionID: session, askedBy: 'helper', id: 'f2', questions: [region] });
+	await s.until('the second question shows', () => s.text().includes('data-id="f2"'));
+	s.say({ type: 'send', text: 'France' });
+	await s.until('the message box answers too', () => engine.replies.length === 2);
+	engine.emit!({ type: 'question', sessionID: session, id: 'f3', questions: [region] });
+	await s.until('the third question shows', () => s.text().includes('data-id="f3"'));
+	s.say({ type: 'action', action: 'questionSkip', id: 'f3' });
+	engine.emit!({ type: 'permission', sessionID: session, askedBy: 'helper', id: 'p1', action: 'shell', resources: ['ls'] });
+	await s.until('the permission shows', () => s.text().includes('data-id="p1"'));
+	s.say({ type: 'action', action: 'permission', id: 'p1', answer: 'once' });
+	await s.until('everything is answered', () => engine.replies.length === 4);
+	assert.deepEqual(engine.replies, [[session, 'f1', { q0: 'UK South' }], ['helper', 'f2', { q0: 'France' }], [session, 'f3', 'skip'], ['helper', 'p1', 'once']]);
+	assert.equal(engine.prompts.length, 1, 'the answer is not a new message');
+	s.studio.dispose();
+});
+
+test('a silent model is named, with a way to stop, and an answer takes that away', async () => {
+	const s = await open();
+	s.say({ type: 'send', text: 'hello' });
+	await s.until('it is sent', () => engine.prompts.length === 1);
+	await s.until('it says what it waits for', () => /Waiting for one[\s\S]*data-since="\d+"[\s\S]*Stop/.test(s.text()));
+	const { session } = engine.prompts[0];
+	engine.emit!({ type: 'reasoning', sessionID: session, messageID: 'm', delta: 'Let me think' });
+	await s.until('the thinking shows', () => s.text().includes('Let me think') && !s.text().includes('Waiting for one'));
+	engine.emit!({ type: 'idle', sessionID: session });
 	s.studio.dispose();
 });
 

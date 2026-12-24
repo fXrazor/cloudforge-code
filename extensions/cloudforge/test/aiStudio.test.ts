@@ -10,7 +10,7 @@ import test from 'node:test';
 import {
 	BRIDGE_KEY_ENV,
 	BridgeStream,
-	answerPermission,
+	answerPermission, answerQuestion, questionAnswer, waitsForPerson,
 	applyEvent,
 	architectureFolder,
 	bearerMatches,
@@ -30,6 +30,9 @@ import {
 	bridgeFailure,
 	bridgeUsage,
 	conversationKey,
+	localTools,
+	modelAdvice,
+	preferredModel,
 	recoveryDelay,
 	threadDelta
 } from '../src/aiStudio/aiStudioModel.ts';
@@ -169,11 +172,38 @@ test('transcript follows one session through text, tools, permissions and idle',
 	const tool = t.items[0];
 	assert.ok(tool.kind === 'tool' && tool.name === 'cloudforge_brief' && tool.status === 'done' && tool.output === '7 resources');
 	assert.deepEqual(t.items[1], { kind: 'assistant', id: 'm1', text: 'It has seven resources.', reasoning: 'Look at the brief.' });
+	assert.ok(t.items[2].kind === 'permission' && t.items[2].answer === 'over', 'nobody can answer it any more');
 	t = answerPermission(t, 'p1', 'reject');
 	assert.ok(t.items[2].kind === 'permission' && t.items[2].answer === 'reject');
 	t = applyEvent(t, { type: 'disconnected', message: 'exit 1' });
 	assert.ok(t.items.at(-1)?.kind === 'notice');
 	assert.equal(applyEvent(emptyTranscript, { type: 'busy', sessionID: 's1' }), emptyTranscript, 'no session, nothing changes');
+});
+
+test('a question is answered by a click, by own words or not at all, and never outlives its turn', () => {
+	const region = { key: 'q0', title: 'Region', text: 'Which <region>?', options: [{ value: 'UK South', label: 'UK South', description: 'London' }, { value: 'West Europe', label: 'West Europe' }], multiple: false };
+	const zones = { key: 'q1', text: 'Which zones?', options: [{ value: '1', label: '1' }, { value: '2', label: '2' }], multiple: true };
+	assert.deepEqual(questionAnswer([region], { q0: 'UK South' }), { q0: 'UK South' });
+	assert.deepEqual(questionAnswer([region], { q0: 'UK South', 'q0-own': ' France ' }), { q0: 'France' }, 'own words win over the option');
+	assert.equal(questionAnswer([region], { q0: 'Mars', 'q0-own': ' ' }), undefined, 'only an offered option counts');
+	assert.deepEqual(questionAnswer([region, zones], { q1: ['1', '2'], 'q1-own': '3' }), { q1: ['1', '2', '3'] });
+	const asked = applyEvent({ ...emptyTranscript, sessionID: 's1', busy: true }, { type: 'question', sessionID: 's1', askedBy: 's2', id: 'f"1', questions: [region] });
+	assert.ok(waitsForPerson(asked));
+	const card = renderStudioItem(asked.items[0]);
+	assert.ok(card.includes('Which &lt;region&gt;?') && card.includes('data-answer="West Europe"') && !card.includes('f"1') && /own answer/.test(card));
+	assert.match(renderStudioItem({ kind: 'question', id: 'f', questions: [region, zones], state: 'waiting' }), /type="radio"[^]*type="checkbox"[^>]*data-many/);
+	const answered = applyEvent(answerQuestion(asked, 'f"1', { q0: 'UK South' }), { type: 'answered', sessionID: 's1', id: 'f"1', skipped: false });
+	assert.ok(!waitsForPerson(answered) && /Answered/.test(renderStudioItem(answered.items[0])) && renderStudioItem(answered.items[0]).includes('<strong>UK South</strong>'));
+	const stopped = applyEvent(applyEvent(asked, { type: 'permission', sessionID: 's1', id: 'p', action: 'shell', resources: [] }), { type: 'idle', sessionID: 's1' });
+	assert.ok(!waitsForPerson(stopped) && stopped.items.every(item => !renderStudioItem(item).includes('data-action')), 'nothing left to press after the turn');
+});
+
+test('a model on this computer is offered what the chat needs, and a coding agent keeps everything', () => {
+	const names = (tools: string[], chat: boolean) => localTools(tools.map(name => ({ name })), chat).map(tool => tool.name);
+	const architect = ['question', 'read', 'shell', 'subagent', 'cloudforge_brief', 'cloudforge_path', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs', 'cloudforge_cloudforge_get_guide', 'cloudforge_cloudforge_live_edit'];
+	assert.deepEqual(names(architect, true), ['question', 'read', 'cloudforge_brief', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs']);
+	assert.ok(names(architect, false).includes('cloudforge_cloudforge_live_edit'), 'the Agents tab edits live');
+	assert.deepEqual(names([...architect, 'edit'], true), [...architect, 'edit']);
 });
 
 test('tool labels read as plain English, MCP prefixes included', () => {
@@ -265,6 +295,30 @@ test('a turn that ends badly stops its spinners and can be tried again', () => {
 		assert.match(renderStudioItem(after.items[1]), /data-action="retry"/);
 	}
 	assert.doesNotMatch(renderStudioItem(applyEvent({ ...start, busy: false }, { type: 'disconnected', message: 'x' }).items[1]), /retry/, 'nothing was being answered');
+});
+
+test('the first model is one that can do the work', () => {
+	const facts = new Map([
+		{ key: 'small', local: true, tools: true, sizeBytes: 3e9 }, { key: 'good', local: true, tools: true, sizeBytes: 9e9 }, { key: 'huge', local: true, tools: true, sizeBytes: 40e9 },
+		{ key: 'mute', local: true, tools: false, sizeBytes: 10e9 }, { key: 'cloud', local: false, tools: true }
+	].map(m => [m.key, { ...m, name: m.key, maxInputTokens: 1, maxOutputTokens: 1 }]));
+	const pick = (...ids: string[]) => preferredModel(ids.map(id => ({ providerID: id === 'claude' ? 'claude-agent' : 'cloudforge', id })), facts)?.id;
+	assert.equal(pick('mute', 'small', 'huge', 'good'), 'good');
+	assert.equal(pick('small', 'good', 'cloud'), 'cloud');
+	assert.equal(pick('cloud', 'claude'), 'claude');
+	assert.equal(pick('mute'), 'mute');
+	assert.equal(pick(), undefined);
+	assert.match(modelAdvice(facts.get('mute'))!, /cannot use tools/);
+	assert.match(modelAdvice(facts.get('small'))!, /small model/);
+	assert.equal(modelAdvice(facts.get('cloud')), undefined);
+	assert.equal(modelAdvice(undefined), undefined);
+});
+
+test('the engine hears thinking and is told to wait, and neither is taken for an answer', () => {
+	const stream = new BridgeStream('id', 'm', 1);
+	assert.match(stream.waiting(), /^: .*\n\n$/);
+	assert.match(stream.part({ kind: 'thinking', text: 'Hm' }), /"delta":\{"role":"assistant","reasoning_content":"Hm"\}/);
+	assert.match(JSON.stringify(bridgeCompletion('id', 'm', [{ kind: 'thinking', text: 'Hm' }, { kind: 'text', text: 'Yes' }])), /"content":"Yes"/);
 });
 
 test('the bridge reports how full the model is, and failures the engine can act on', () => {

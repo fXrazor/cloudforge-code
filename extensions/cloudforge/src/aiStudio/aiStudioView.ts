@@ -67,15 +67,58 @@ export function renderStudioItem(item: StudioItem): string {
 			const resources = item.resources.slice(0, 6).map(r => `<li><code>${escapeHtml(r)}</code></li>`).join('');
 			const more = item.resources.length > 6 ? `<li class="muted">${item.resources.length - 6} more</li>` : '';
 			const answer = item.answer
-				? `<div class="actions"><span class="pill ${item.answer === 'reject' ? 'bad' : 'ok'}">${item.answer === 'reject' ? 'Denied' : item.answer === 'always' ? 'Allowed for this chat' : 'Allowed once'}</span></div>`
+				? `<div class="actions"><span class="pill ${item.answer === 'reject' ? 'bad' : item.answer === 'over' ? '' : 'ok'}">${item.answer === 'reject' ? 'Denied' : item.answer === 'over' ? 'Not answered' : item.answer === 'always' ? 'Allowed for this chat' : 'Allowed once'}</span></div>`
 				: `<div class="actions"><button class="primary" data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="once">Allow once</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="always">Allow for this chat</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="reject">Deny</button></div>`;
 			return `<section class="card permission" aria-label="Permission request"><header><span class="shield">${ICON.shield}</span><strong>The agent wants to ${escapeHtml(what)}</strong></header>${item.message ? `<p>${escapeHtml(item.message)}</p>` : ''}${resources || more ? `<ul class="resources">${resources}${more}</ul>` : ''}${answer}</section>`;
+		}
+		case 'question':
+			return renderQuestion(item);
+		case 'change': {
+			const id = escapeHtml(item.id);
+			const { title, summary, files } = item.change;
+			const list = files.map(file => `<li><button class="link" data-action="changeShow" data-id="${id}" data-answer="${escapeHtml(file)}" title="Compare ${escapeHtml(file)} with your version">${escapeHtml(file)}</button></li>`).join('');
+			const end = item.state === 'waiting'
+				? `<div class="actions"><button class="primary" data-action="changeApply" data-id="${id}">Apply to architecture</button><button data-action="changeShow" data-id="${id}">Compare</button><button data-action="changeDiscard" data-id="${id}">Discard</button></div>`
+				: item.state === 'working' ? '<p class="muted" role="status"><span class="spin" aria-hidden="true"></span> Applying…</p>'
+					: item.state === 'applied' ? '<p role="status"><span class="pill ok">Applied</span> <span class="muted small">You can undo it in <a href="#" data-action="restoreCenter">Restore Center</a>.</span></p>'
+						: item.state === 'discarded' ? '<p role="status"><span class="pill bad">Discarded</span></p>'
+							: '<p role="status"><span class="pill bad">Out of date</span> <span class="muted small">Your architecture changed after the agent wrote this. Ask the agent to do it again.</span></p>';
+			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong></header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
 		}
 		case 'pages':
 			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
 		case 'notice':
 			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button>' : ''}</div>`;
 	}
+}
+
+/** What an agent asks. One question with one possible answer needs a single click; anything else has a button to send. */
+function renderQuestion(item: StudioItem & { kind: 'question' }): string {
+	const id = escapeHtml(item.id);
+	if (item.state !== 'waiting') {
+		const lines = item.questions.map(question => {
+			const given = item.answer?.[question.key];
+			const text = given === undefined ? '' : typeof given === 'string' ? given : given.join(', ');
+			return `<p>${escapeHtml(question.text)}${text ? ` <strong>${escapeHtml(text)}</strong>` : ''}</p>`;
+		}).join('');
+		return `<section class="card question" aria-label="Question from the agent">${lines}<p role="status"><span class="pill ${item.state === 'answered' ? 'ok' : ''}">${item.state === 'answered' ? 'Answered' : 'Skipped'}</span></p></section>`;
+	}
+	const quick = item.questions.length === 1 && !item.questions[0].multiple;
+	const body = item.questions.map(question => {
+		const key = escapeHtml(question.key);
+		const about = (option: { description?: string }) => option.description ? `<span class="muted small">${escapeHtml(option.description)}</span>` : '';
+		const options = question.options.map(option => quick
+			? `<button class="chip" data-action="question" data-id="${id}" data-answer="${escapeHtml(option.value)}">${escapeHtml(option.label)}${about(option)}</button>`
+			: `<label class="option"><input type="${question.multiple ? 'checkbox' : 'radio'}" name="${id}-${key}" data-field="${key}"${question.multiple ? ' data-many' : ''} value="${escapeHtml(option.value)}"><span>${escapeHtml(option.label)}${about(option)}</span></label>`).join('');
+		const own = question.options.length ? 'Or write your own answer' : 'Your answer';
+		return `<fieldset><legend>${escapeHtml(question.text)}</legend><div class="chips">${options}</div><input type="text" id="own-${id}-${key}" data-field="${key}-own" placeholder="${own}" aria-label="${own}"></fieldset>`;
+	}).join('');
+	return `<section class="card question" data-form aria-label="Question from the agent"><header><strong>The agent has ${item.questions.length === 1 ? 'a question' : 'some questions'}</strong></header>${body}<div class="actions"><button class="primary" data-action="question" data-id="${id}">Send answer</button><button data-action="questionSkip" data-id="${id}">Skip</button></div></section>`;
+}
+
+/** Shown while the model is silent. The page counts the seconds itself, so the Stop button is never redrawn under a click. */
+export function renderWaiting(text: string, since: number): string {
+	return `<div class="notice waiting"><span class="spin" aria-hidden="true"></span> <span role="status">${escapeHtml(text)}</span> <span class="muted" data-since="${since}" aria-hidden="true"></span> <button class="small-btn" data-action="stop">Stop</button></div>`;
 }
 
 /** What to do next with a pasted exam question. */
@@ -209,12 +252,22 @@ pre code { background: none; padding: 0; }
 .tool svg, .shield svg { width: 14px; height: 14px; fill: currentColor; vertical-align: middle; }
 .tool.done .tool-icon { color: var(--vscode-testing-iconPassed, #3fb950); }
 .tool.failed .tool-icon { color: var(--vscode-errorForeground); }
+.link { border: 0; background: none; color: var(--vscode-textLink-foreground); padding: 0; cursor: pointer; font-family: var(--vscode-editor-font-family); }
+.link:hover { text-decoration: underline; background: none; }
 .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--violet); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .card { border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-left: 3px solid var(--violet); border-radius: 6px; padding: 8px 10px; background: var(--vscode-editor-background); }
 .card header { display: flex; gap: 6px; align-items: center; }
 .card p { margin: 4px 0; }
+.question fieldset { border: 0; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.question legend { padding: 0; margin-bottom: 6px; line-height: 1.45; }
+.question .chips { flex-direction: column; }
+.question .chip, .question .option span { display: flex; flex-direction: column; gap: 1px; }
+.question .chip .small, .question .option .small { margin-top: 0 !important; }
+.question .option { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; }
+.question input[type=text] { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 4px 6px; }
+.question input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .resources { list-style: none; margin: 4px 0; padding: 0; font-size: 11px; }
 .pill { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .pill.ok { background: var(--vscode-testing-iconPassed, #3fb950); color: #fff; }
@@ -349,6 +402,13 @@ ${STUDY_HTML}
 		};
 	}
 	const draw = pane(() => thread);
+	function countSeconds() {
+		for (const node of thread.querySelectorAll('[data-since]')) {
+			const s = Math.max(0, Math.round((Date.now() - Number(node.dataset.since)) / 1000));
+			node.textContent = s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + s % 60 + ' s';
+		}
+	}
+	setInterval(countSeconds, 1000);
 	let commentsOpen;
 	let stick = true;
 	const saved = vscode.getState();
@@ -440,8 +500,13 @@ ${STUDY_SCRIPT}
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
 		if (action === 'studySubmit') { clearTimeout(typing); act(action, undefined, picked()); return; }
 		if (action === 'studyAsk') { openTutor(); }
-		const fields = action.startsWith('study') ? fieldsOf(target.closest('[data-form]')) : undefined;
+		const fields = action.startsWith('study') || action === 'question' ? fieldsOf(target.closest('[data-form]')) : undefined;
 		vscode.postMessage({ ...targetState, type: 'action', action, fields, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
+	});
+	// Enter in a question's own field sends that answer, as it does in the message box.
+	thread.addEventListener('keydown', e => {
+		const form = e.key === 'Enter' && !e.isComposing && e.target instanceof HTMLInputElement && e.target.type === 'text' && e.target.closest('.question');
+		if (form) { e.preventDefault(); form.querySelector('button.primary').click(); }
 	});
 	window.addEventListener('message', event => {
 		const m = event.data;
@@ -496,6 +561,7 @@ ${STUDY_SCRIPT}
 		const restoreFocus = thread.contains(previous) || (previous === input && input.disabled);
 		const follow = stick;
 		draw(m.order, m.changed);
+		countSeconds();
 		if (restoreFocus && guiding && !busy) {
 			const next = thread.querySelector('h2');
 			if (next) { next.tabIndex = -1; next.focus({preventScroll:true}); }

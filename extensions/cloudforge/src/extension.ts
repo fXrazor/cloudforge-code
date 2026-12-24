@@ -9083,7 +9083,7 @@ export function activate(context: ExtensionContext): void {
 
 	// Stage 12B: Learning Studio, 12 baked-in skills, 6 multi-cloud starter blueprints,
 	// guarded proposal review, seamless AI Models & Simple Auth, and VS Code Agent View MCP auto-discovery.
-	activateLearning(context, {
+	const changes = activateLearning(context, {
 		callService,
 		getGraph: () => provider.getGraph(),
 		onDidChangeGraph: provider.onDidChangeTreeData,
@@ -9096,6 +9096,7 @@ export function activate(context: ExtensionContext): void {
 
 	// Phase C: CloudForge AI Studio, the chat panel on CloudForge's own agent engine (Ctrl+Alt+I, chat icon).
 	context.subscriptions.push(activateAiStudio(context, {
+		changes,
 		bindStudio: handler => { studioRequest = handler; },
 		bindCanvasAsk: handler => { canvasAsk = handler; },
 		selectedNode: () => selectedNode,

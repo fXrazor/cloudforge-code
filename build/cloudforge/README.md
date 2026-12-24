@@ -20,6 +20,15 @@ The script verifies the service hash and fetches the [JavaScript Debugger 1.151.
 
 The script packages the desktop in the sibling `VSCode-win32-x64` directory. It then uses the [service stager](../../docs/cloudforge/service-artifact.md) to stage the executable and runtime manifest under `resources/app/cloudforge-service/`; a reused payload's previous service is replaced only if that directory holds nothing else. Immediately before the Inno tasks, the stager's `--verify` mode rechecks the staged folder against the pinned digest, service commit, protocol, and desktop commit. The script then makes the per-user Inno installer at `.build/win32-x64/user-setup/CloudForgeSetup-x64.exe` (when `product.json` declares `applicationName: "cloudforge"`). It prints the installer SHA-256 and the exact desktop and service revisions. `-UseBuiltDesktop` reuses a previously assembled desktop from the current source revision. Pass `-SignCertificateThumbprint` and `-RequireSignedService` for Authenticode-signed builds.
 
+AI Studio has two programs of its own, each built in its own repository and passed as a folder:
+
+| Parameter | Built with | Goes to |
+| --- | --- | --- |
+| `-AgentEngineDir` | `bun run build` and `bun run bundle` in `packages/cloudforge` of cloudforge-agent, folder `dist` | `resources/app/cloudforge-agent` |
+| `-AgentStudioDir` | `pnpm run build:cloudforge-agents` in the Orca fork, on Windows | `resources/app/cloudforge-agents` |
+
+Before Inno runs, `checkAiStudio.ts` starts both from the staged application: the Architect has to read a small architecture with CloudForge's tools and answer (a stand-in model on this computer replies), and the Agents tab's server has to serve its page. Packaging stops when either does not. Run the same check on an installed copy with `node build/cloudforge/checkAiStudio.ts "$env:LOCALAPPDATA\Programs\CloudForge\resources\app" --require engine,agents`.
+
 On launch, the packaged **CloudForge** desktop verifies the staged service manifest and SHA-256 digest and negotiates protocol version 1 over private stdio, powering Studio Architecture Canvas, Terraform/OpenTofu language intelligence, offline mirror readiness, guarded draft saves, and local engine validate/plan capture.
 
 ## Development service updates
