@@ -203,9 +203,9 @@ class CloudForgeLearnTreeProvider implements TreeDataProvider<LearnTreeNode>, Di
 				const meta: Record<typeof element.section, { label: string; count: number; icon: string; expanded: boolean }> = {
 					task: { label: this.store.record?.task?.title ?? l10n.t('Learning Task & Notes'), count: reqs.length, icon: 'checklist', expanded: reqs.length > 0 },
 					proposals: { label: l10n.t('Pending Proposals'), count: pending, icon: 'git-pull-request', expanded: pending > 0 },
-					skills: { label: l10n.t('Baked-in Skills'), count: this.store.skills.length, icon: 'book', expanded: false },
+					skills: { label: l10n.t('Skills'), count: this.store.skills.length, icon: 'book', expanded: false },
 					blueprints: { label: l10n.t('Starter Blueprints'), count: this.store.blueprints.length, icon: 'layers', expanded: false },
-					agents: { label: l10n.t('AI Agents & MCP'), count: activeGrants, icon: 'plug', expanded: false }
+					agents: { label: l10n.t('Connect other agents'), count: activeGrants, icon: 'plug', expanded: false }
 				};
 				const cfg = meta[element.section];
 				const item = new TreeItem(

@@ -73,7 +73,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 		return <div className={'resource-icon-container' + (selected ? ' is-selected' : '')}>
 			{/* Shown while selected or dropped on, so it is clear what is inside. */}
 			<span className="icon-container-extent" style={{ left: data.extent.x, top: data.extent.y, width: data.extent.width, height: data.extent.height }} aria-hidden="true"/>
-			<Ports label="Infrastructure"/>
+			<Ports label="Infrastructure"/>{selected && !technical && <PortsAbove/>}
 			<img src={'./assets/' + graphic.icon} alt="" draggable={false}/>
 			<span className="icon-container-name"><strong>{resourceTitle(data.resource, data)}</strong><small>{metadata.label}</small>{styleSwitch(true)}</span>
 			{data.resource.canvasLocked && <LockKeyhole className="icon-container-lock" size={12} aria-label="Canvas locked"/>}{issueButton}{commentPin}{docBadge}
@@ -84,17 +84,17 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 		return <div className={'resource-container '+data.mode+(selected?' is-selected':'')+(containerFill?' has-fill':'')} style={{ ...(containerFill ? { '--container-fill': containerFill } : {}), ...(containerBorder ? { borderColor: containerBorder } : {}) } as CSSProperties}>
 			<ContainerBorderHit filled={!!containerFill && !technical && !data.resource.canvasLocked} />
 			<ElementResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
-			<Ports label="Infrastructure"/>
+			<Ports label="Infrastructure"/>{selected && !technical && <PortsAbove className="is-container"/>}
 			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt="" draggable={false}/><strong>{resourceTitle(data.resource, data)}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
 			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
-			{!data.childCount&&<div className="container-empty">Drop compatible resources here<span>Configure inheritance and attachments in Parameters</span></div>}
+			{!data.childCount&&<div className="container-empty">Drop resources here</div>}
 		</div>;
 	}
 	return (
 		<div className={'resource-node ' + data.mode + (selected ? ' is-selected' : '')}>
 			<ElementResizer isVisible={!technical && selected && !data.resource.canvasLocked} keepAspectRatio minWidth={iconSizeLimits.min} minHeight={iconSizeLimits.min} maxWidth={iconSizeLimits.max} maxHeight={iconSizeLimits.max}
 				onResizeEnd={(_, size) => data.dispatch({type:'resizeResource',id:data.resource.id,iconSize:Math.round(size.width),position:{x:size.x+data.origin.x,y:size.y+data.origin.y}})}/>
-			<Ports label="Design link"/>
+			<Ports label="Design link"/>{selected && !technical && <PortsAbove/>}
 			<div className="resource-node-heading">
 				{data.resource.canvasLocked && <LockKeyhole size={12} aria-label="Canvas locked"/>}
 				<img src={'./assets/' + graphic.icon} alt="" draggable={false} />
@@ -133,6 +133,12 @@ function Ports({ label, className }: { label: string; className?: string }) {
 		<Handle key={id} className={className} type="source" position={position} id={id} aria-label={label + ' ' + id}/>)}</>;
 }
 
+/** The dots of the selected element once more, above whatever covers it. They start the same connections; the ones inside the element are what lines attach to. */
+function PortsAbove({ className = '', rotation = 0 }: { className?: string; rotation?: number }) {
+	return <AboveElements className={'ports-above ' + className}><div style={rotation ? { rotate: rotation + 'deg' } : undefined}>{([['input', Position.Left], ['output', Position.Right], ['top', Position.Top], ['bottom', Position.Bottom]] as const).map(([id, position]) =>
+		<Handle key={id} type="source" position={position} id={id} aria-hidden="true"/>)}</div></AboveElements>;
+}
+
 export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<BoardNodeType>) {
 	const { item, dispatch } = data;
 	const [turning, setTurning] = useState<number>();
@@ -152,6 +158,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
    {item.lanes && item.containerStyle !== 'icon' && <SwimlaneLayer item={item} selected={!!selected} editable={data.mode === 'visual' && !item.canvasLocked} dispatch={dispatch}/>}
    {data.slide !== undefined && <span className="slide-number" title={'Slide ' + data.slide + ' in the PowerPoint export. Slides run left to right, then down.'}>{data.slide}</span>}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}
+   {item.kind !== 'frame' && selected && data.mode === 'visual' && !item.mind && <PortsAbove rotation={rotation}/>}
    {scopeIcon && <img className="frame-scope-icon" src={'./assets/' + scopeIcon} alt="" title="Subscription" draggable={false}/>}
 			{item.kind === 'shape' && !item.card && !item.kanban && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} style={{ fill: item.fill ?? shapeDefaults(item.shape, 'var(--text)').fill, stroke: item.strokeColor ?? shapeDefaults(item.shape, 'var(--text)').stroke }} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
 {drawingIcon(item) && <img className="board-icon-graphic" src={iconUrl(drawingIcon(item)!)} alt="" draggable={false}/>}

@@ -764,15 +764,14 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 					{graph.lanes.length > 3 ? <select aria-label="Go to a block" value="" onChange={e => goTo({ lane: e.target.value })}>
 						<option value="">Go to a block</option>{graph.lanes.map(lane => <option key={lane.key} value={lane.key}>{lane.label} ({lane.size})</option>)}
 					</select> : null}
-					<select aria-label="Blocks" value={groupBy} onChange={e => setGrouping(e.target.value as GroupBy)}>
-						<option value="scope">Blocks: deploy scope</option><option value="module">Blocks: module</option><option value="service">Blocks: service</option><option value="none">No blocks</option>
+					<select aria-label="Blocks" title="What the blocks stand for" value={groupBy} onChange={e => setGrouping(e.target.value as GroupBy)}>
+						<option value="scope">By deploy scope</option><option value="module">By module</option><option value="service">By service</option><option value="none">No blocks</option>
 					</select>
-					{groupBy !== 'none' && graph.lanes.length > 1 ? (collapsed.length ? <button type="button" className="dp-btn" onClick={() => setAllCollapsed([])} title="Expand every block">Expand all</button>
-						: <button type="button" className="dp-btn" onClick={() => setAllCollapsed(graph.lanes.filter(l => l.kind !== 'none').map(l => l.key))} title="Collapse every block into one node">Collapse all</button>) : null}
+					{groupBy !== 'none' && graph.lanes.length > 1 ? (collapsed.length ? <button type="button" className="dp-icon-button" onClick={() => setAllCollapsed([])} aria-label="Expand every block" title="Expand every block"><Icon d="m8 9 4-4 4 4M8 15l4 4 4-4" /></button>
+						: <button type="button" className="dp-icon-button" onClick={() => setAllCollapsed(graph.lanes.filter(l => l.kind !== 'none').map(l => l.key))} aria-label="Collapse every block" title="Collapse every block into one node"><Icon d="m8 4 4 4 4-4M8 20l4-4 4 4" /></button>) : null}
 					<label className="dp-switch" title="Show unchanged resources that a change depends on"><input type="checkbox" checked={page.includeContext} onChange={e => host.post({ type: 'context', value: e.target.checked })} /> Dependencies</label>
 					<span className="dp-toolbar-sep" />
-					<button type="button" className="dp-btn" onClick={() => setFitSignal(n => n + 1)} title="Fit the graph to the view">Fit</button>
-					<button type="button" className={'dp-btn' + (full ? ' is-on' : '')} aria-pressed={full} onClick={() => { setFull(!full); setFitSignal(n => n + 1); }} title={full ? 'Bring back the steps and the console (Esc)' : 'Give the graph the whole tab'}>{full ? 'Leave full view' : 'Full view'}</button>
+					<button type="button" className={'dp-icon-button' + (full ? ' is-on' : '')} aria-label={full ? 'Leave full view' : 'Full view'} aria-pressed={full} onClick={() => { setFull(!full); setFitSignal(n => n + 1); }} title={full ? 'Bring back the steps and the console (Esc)' : 'Give the graph the whole tab'}><Icon d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></button>
 					<button type="button" className="dp-icon-button" aria-label="Open in its own window" title="Open in its own window, for example on a second screen" onClick={() => host.post({ type: 'ownWindow' })}><Icon d="M13 5h6v6M19 5l-8 8M10 5H6.5A1.5 1.5 0 0 0 5 6.5v11A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5V14" /></button>
 					{query || filter !== 'all' || selected ? <button type="button" className="dp-btn" onClick={() => { setQuery(''); setFilter('all'); setSelected(''); setFitSignal(n => n + 1); }} title="Clear find, filter and selection">Reset</button> : null}
 					{drawer === undefined ? <button type="button" className="dp-btn" onClick={() => setDrawer('inspector')}>Details</button> : null}

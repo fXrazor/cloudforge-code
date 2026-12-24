@@ -1007,22 +1007,22 @@ export function renderAiConnections(state: AiConnections): string {
 		const account = state.accounts.find(a => a.id === id);
 		const name = id === 'claude' ? 'Claude Code' : 'Codex (ChatGPT)';
 		const signIn = button(id === 'claude' ? 'claudeLogin' : 'signInChatGPT', id === 'claude' ? 'Sign in to Claude' : 'Sign in with ChatGPT', !account?.connected);
-		if (account?.connected && !account.problem) { return row(`<strong>${name}</strong> ${badge('Connected', '#16A34A')}`, 'Its models are in the model list of every chat.', ''); }
+		if (account?.connected && !account.problem) { return row(`<strong>${name}</strong> ${badge('Connected', '#16A34A')}`, '', ''); }
 		return account?.problem
 			? row(`<strong>${name}</strong> ${badge('Needs attention', '#D97706')}`, escapeHtml(account.problem.message), signIn)
 			: row(`<strong>${name}</strong> ${badge('Not connected', '#6B7280')}`, 'Found by itself when you are signed in to it on this computer.', signIn);
 	}).join('');
 	const ready = state.model ? `The chat uses <strong>${escapeHtml(state.model)}</strong>.` : engine.state === 'starting' ? 'The AI is starting.' : engine.state === 'off' ? 'The AI starts when you open a chat.' : 'No model is connected yet.';
 	return `<section class="entry">
-		<div class="entry-head"><div><h3>Sign-ins on this computer</h3><div class="meta">${ready} CloudForge uses the sign-in of Claude Code and Codex. It never changes them.</div></div></div>
+		<div class="entry-head"><div><h3>Sign-ins on this computer</h3><div class="meta">${ready} CloudForge finds Claude Code and Codex by itself and never changes their sign-in.</div></div></div>
 		${problem}
 		${state.subscriptions ? signIns : row('<strong>Subscriptions are off</strong>', 'The setting <code>cloudforge.aiStudio.subscriptions</code> keeps CloudForge from using them.', button('openSettings', 'Open settings'))}
 		<div class="row-actions">${button('check', 'Check again')}${button('restart', 'Restart the AI')}</div>
 	</section>
 	<section class="entry">
 		<h3>Agents</h3>
-		${row('<strong>Model for the parts of a project</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. A whole project is written by several agents at the same time. A faster model makes that quicker and cheaper; the chat\'s model still plans it and checks the result.`, button('helperModel', 'Change'))}
-		${row('<strong>Your own agents</strong>', `${state.ownAgents?.length ? `${state.ownAgents.map(escapeHtml).join(', ')}.` : 'None yet.'} Each one is a Markdown file with instructions. Agent files made for OpenCode work too.`, button('addAgent', 'Add an agent') + button('agentsFolder', 'Open the folder'))}
+		${row('<strong>Model for the parts of a project</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. Several agents write a whole project at the same time, so a faster model helps here.`, button('helperModel', 'Change'))}
+		${row('<strong>Your own agents</strong>', `${state.ownAgents?.length ? `${state.ownAgents.map(escapeHtml).join(', ')}.` : 'None yet.'} Each one is a Markdown file with instructions.`, button('addAgent', 'Add an agent') + button('agentsFolder', 'Open the folder'))}
 	</section>`;
 }
 
@@ -1069,7 +1069,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 
 	const navItem = (tab: LearningStudioTab, label: string, count?: number): string => {
 		const active = state.activeTab === tab ? ' aria-current="page" class="nav-btn active"' : ' class="nav-btn"';
-		const pill = count !== undefined ? `<span class="nav-count">${count}</span>` : '';
+		const pill = count ? `<span class="nav-count">${count}</span>` : '';
 		return `<button type="button" data-action="switchTab" data-tab="${tab}"${active}><span>${escapeHtml(label)}</span>${pill}</button>`;
 	};
 
@@ -1235,9 +1235,6 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		const customModels = state.customModels ?? [];
 		const localProviders = providers.filter(p => p.kind === 'local');
 		const cloudProviders = providers.filter(p => p.kind !== 'local');
-		const lmBadge = state.lmProviderEnabled
-			? '<span class="badge" style="--badge-color:#16A34A">VS Code Chat Ready</span>'
-			: '<span class="badge" style="--badge-color:#6B7280">Host LM Unavailable</span>';
 		const renderProviderRow = (p: AiProviderView): string => {
 			const primaryLabel = p.authKind === 'none'
 				? 'Scan local models'
@@ -1262,7 +1259,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 				</div>`;
 		};
 		const customListHtml = customModels.length === 0
-			? '<p class="muted">No custom models added yet. Add any local runtime (Ollama, LM Studio, vLLM, llama.cpp) or remote OpenAI/Anthropic-compatible model below.</p>'
+			? '<p class="muted">For vLLM, llama.cpp or any other address that speaks the OpenAI or Anthropic format.</p>'
 			: customModels.map(m => `
 				<div class="grant-row">
 					<div>
@@ -1276,37 +1273,34 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 			<section class="entry">
 				<div class="entry-head">
 					<div>
-						<h3>Local &amp; Cloud AI Models</h3>
-						<div class="meta">Models configured here appear directly in VS Code's open-source Chat &amp; Agent View picker with CloudForge MCP tool calling. API keys are stored encrypted in OS SecretStorage — never in <code>settings.json</code>.</div>
+						<h3>With an API key</h3>
+						<div class="meta">Keys are stored encrypted on this computer.</div>
 					</div>
-					${lmBadge}
+					<button type="button" class="ghost-btn" data-action="openAiSettings">All AI settings</button>
 				</div>
-				<div class="row-actions">
-					<button type="button" class="primary-btn" data-action="scanLocalModels">Scan Ollama &amp; LM Studio</button>
-					<button type="button" class="ghost-btn" data-action="openAiSettings">Open AI Settings</button>
-				</div>
-			</section>
-			<section class="entry">
-				<h3>Local model runtimes (zero auth)</h3>
-				${localProviders.map(renderProviderRow).join('')}
-			</section>
-			<section class="entry">
-				<h3>Cloud providers (simple auth)</h3>
 				${cloudProviders.map(renderProviderRow).join('')}
 			</section>
 			<section class="entry">
-				<h3>Custom &amp; local models (${customModels.length})</h3>
+				<div class="entry-head">
+					<h3>On this computer</h3>
+					<button type="button" class="ghost-btn" data-action="scanLocalModels" title="Looks for running Ollama and LM Studio models">Scan Ollama &amp; LM Studio</button>
+				</div>
+				${localProviders.map(renderProviderRow).join('')}
+			</section>
+			<section class="entry">
+				<h3>Added by hand</h3>
 				${customListHtml}
+				<details class="add-model"><summary>Add a model</summary>
 				<form id="custom-model-form" class="form-grid">
 					<label>Model ID<input name="id" type="text" maxlength="128" placeholder="e.g. qwen2.5-coder:14b or gpt-4.1" required></label>
 					<label>Display name<input name="name" type="text" maxlength="100" placeholder="e.g. Qwen 2.5 Coder 14B (Local)"></label>
-					<label class="full">Endpoint base URL (HTTPS or local loopback HTTP)<input name="baseUrl" type="url" maxlength="512" value="http://127.0.0.1:11434/v1" required></label>
-					<label>API format<select name="apiFormat"><option value="openai">OpenAI-compatible (/v1/chat/completions)</option><option value="anthropic">Anthropic Messages API (/v1/messages)</option></select></label>
-					<label>Authentication<select name="authKind"><option value="none">None (local loopback)</option><option value="apiKey">API key (prompt &amp; store encrypted)</option><option value="githubOAuth">GitHub OAuth session</option></select></label>
+					<label class="full">Address (HTTPS, or HTTP on this computer)<input name="baseUrl" type="url" maxlength="512" value="http://127.0.0.1:11434/v1" required></label>
+					<label>API format<select name="apiFormat"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
+					<label>Authentication<select name="authKind"><option value="none">None</option><option value="apiKey">API key, asked for next</option><option value="githubOAuth">GitHub sign-in</option></select></label>
 					<label>Context window (tokens)<input name="maxInputTokens" type="number" min="1024" max="2000000" value="65536"></label>
-					<label class="checkbox-label"><input name="toolCalling" type="checkbox" checked> Enable MCP tool calling</label>
-					<div class="row-actions full"><button type="submit" class="primary-btn">Add custom / local model</button></div>
-				</form>
+					<label class="checkbox-label"><input name="toolCalling" type="checkbox" checked> It can use tools</label>
+					<div class="row-actions full"><button type="submit" class="primary-btn">Add the model</button></div>
+				</form></details>
 			</section>`;
 	} else {
 		const agentStatus = state.vscodeAgentEnabled
@@ -1520,12 +1514,13 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 	}
 	.primary-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 	.primary-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+	/* Second-choice buttons are a violet tint, as in the Studio and the libraries. */
 	.ghost-btn {
-		border: 1px solid transparent;
-		background: var(--vscode-button-background);
-		color: var(--vscode-button-foreground);
+		border: 1px solid color-mix(in srgb, var(--vscode-button-background) 55%, transparent);
+		background: color-mix(in srgb, var(--vscode-button-background) 14%, transparent);
+		color: var(--vscode-foreground);
 	}
-	.ghost-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+	.ghost-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-button-background) 26%, transparent); }
 	.ghost-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 	.ghost-btn.danger { border-color: var(--vscode-errorForeground); background: transparent; color: var(--vscode-errorForeground); }
 	.ghost-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 14%, transparent); }
@@ -1559,6 +1554,10 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 	.note-card h4 { margin: 0 0 4px; font-size: 13px; }
 	.provider-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.15)); }
 	.row-actions-inline { display: flex; gap: 6px; flex-shrink: 0; }
+	.entry-head > .ghost-btn, .entry-head > h3 { flex-shrink: 0; }
+	.meta:empty { display: none; }
+	.add-model { margin-top: 10px; }
+	.add-model > summary { cursor: pointer; font-weight: 600; }
 	.checkbox-label { flex-direction: row !important; align-items: center; gap: 8px !important; padding-top: 18px; }
 	@media (max-width: 640px) {
 		.shell { grid-template-columns: 1fr; }
@@ -1575,10 +1574,10 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		<div class="rail-sub">${headerSub}</div>
 		${navItem('task', 'Task & Notes', state.record?.task?.requirements.length ?? 0)}
 		${navItem('proposals', 'Proposals', pendingCount)}
-		${navItem('skills', 'Baked-in Skills', state.skills.length)}
+		${navItem('skills', 'Skills', state.skills.length)}
 		${navItem('blueprints', 'Starter Blueprints', state.blueprints.length)}
 		${navItem('models', 'Agent settings', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
-		${navItem('agents', 'AI Agents & MCP', state.grants.filter(g => g.active && !g.revoked).length)}
+		${navItem('agents', 'Connect other agents', state.grants.filter(g => g.active && !g.revoked).length)}
 		<div class="rail-footer">
 			<button type="button" class="ghost-btn" data-action="refresh">Refresh</button>
 		</div>
