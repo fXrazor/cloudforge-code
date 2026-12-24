@@ -19,7 +19,8 @@ import {
 	parseMcpGrantsList,
 	parseSkillsList,
 	parseTopologyBlueprint,
-	parseTopologyBlueprintList
+	parseTopologyBlueprintList,
+	renderAiConnections
 } from '../src/learning/model.ts';
 
 test('parses baked-in skills list and rejects malformed entries', () => {
@@ -411,6 +412,8 @@ test('validates AI Models & Auth studio messages and renders models tab', () => 
 	assert.deepEqual(parseLearningStudioMessage({ type: 'switchTab', tab: 'models' }), { type: 'switchTab', tab: 'models' });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'connectAiProvider', providerId: 'github-models' }), { type: 'connectAiProvider', providerId: 'github-models' });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'scanLocalModels' }), { type: 'scanLocalModels' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'aiConnection', action: 'check' }), { type: 'aiConnection', action: 'check' });
+	assert.equal(parseLearningStudioMessage({ type: 'aiConnection', action: 'rm' }), undefined);
 	assert.deepEqual(parseLearningStudioMessage({
 		type: 'addCustomModel',
 		id: 'qwen2.5-coder:14b',
@@ -475,4 +478,18 @@ test('validates AI Models & Auth studio messages and renders models tab', () => 
 	assert.ok(html.includes('Scan Ollama &amp; LM Studio'));
 	assert.ok(html.includes('Qwen Local'));
 	assert.ok(html.includes('id="custom-model-form"'));
+});
+
+test('the agent settings show each sign-in, what is wrong with it, and why the AI did not start', () => {
+	const claude = { id: 'claude' as const, providerID: 'claude-agent', name: 'Claude', connected: true };
+	const ready = renderAiConnections({ engine: { state: 'ready' }, accounts: [claude], subscriptions: true, model: 'Claude · <Opus>' });
+	assert.match(ready, /Claude Code<\/strong> <span[^>]*>Connected/);
+	assert.match(ready, /Codex \(ChatGPT\)<\/strong> <span[^>]*>Not connected/);
+	assert.match(ready, /data-id="signInChatGPT"/);
+	assert.doesNotMatch(ready, /<Opus>|claudeLogin/);
+	const broken = renderAiConnections({ engine: { state: 'failed', message: '<port>' }, accounts: [{ ...claude, problem: { message: 'Run <x>' } }], subscriptions: true });
+	assert.match(broken, /&lt;port&gt;/);
+	assert.match(broken, /Run &lt;x&gt;/);
+	assert.match(broken, /data-id="claudeLogin"/);
+	assert.doesNotMatch(renderAiConnections({ engine: { state: 'ready' }, accounts: [], subscriptions: false }), /signInChatGPT/);
 });

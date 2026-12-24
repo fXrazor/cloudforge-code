@@ -2,7 +2,7 @@
 
 ## Template Library for work, deployment guides, questions written by AI, 24 December 2026
 
-Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Merge the backend first. Background: docs/cloudforge/template-library-2.md and agent-and-quiz-studio.md, decisions 18 and 19.
+Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (backend 51, agent 16, code 120), not in an installer. Background: docs/cloudforge/template-library-2.md and agent-and-quiz-studio.md, decisions 22 and 23.
 
 - Dale: no built-in question bank, the AI writes the questions, a PDF can become a bank, and the library is for quick starts and work with facts from the cloud documentation.
 - `src/learning/questionWriter.ts` writes and checks questions; `src/aiStudio/studyFlow.ts` drives it. `quiz.ts` keeps only scoring helpers.
@@ -12,9 +12,44 @@ Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-bac
 - Studio starts new Azure machines with `Standard_B2s_v2`: new subscriptions cannot create `Standard_B2s` since July 2026.
 - Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
 
+## Agents' changes stay visible, and a chat that is ready, 24 December 2026, evening
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code only. Not in an installer.
+
+- What an agent changed stays on the line at the top of the canvas until the person closes it. Before, it went after 15 seconds with the marks on the blocks. `followEdits` in `studio/src/liveChanges.ts` keeps the design before and after the change, from the file baseline and not from unsaved work.
+- The code view of a changed block marks the changed lines and can show the old code (`CodePanel.tsx`, `marked` in `CodeEditor.tsx`). The marks go as soon as the text differs from what the agent left.
+- A click on a variable or output in that line goes to it. The clock button opens History, where a change can be undone.
+- The permission to read an architecture is asked once per architecture and model and kept in the workspace state (`allowedModels`). The command "Forget Which AI Models May Read My Architectures" takes all of them back.
+- The engine starts 1.5 s after an architecture opens, only where a model already has that permission. Nothing is sent to a model by that.
+
+Not checked: Windows, the packaged app, real agents working together with this version.
+
+## CloudForge Agents window: no strip, the workbench's theme, 24 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.
+
+- Dale: the strip at the top goes, and the window must open in the theme of the workbench, not white first.
+- The strip (architecture, agents, changes, Undo, Live editing, Stop) is gone from `agentsView.ts`. The window title names the architecture and says when live editing is on. Live editing is a button in the tab row. Restore Center and Stop All Agents (or Disconnect, when another CloudForge window owns the server) are in the row's "…" menu. The commands are `cloudforge.aiStudio.agents*`, their conditions the context keys set in `renderAgentsWindow`.
+- White start: Orca's web client painted nothing until its settings had arrived, 2.5 s in the measurement. The page now hands its `--vscode-*` colours over with the address (`THEME_COLORS`), and Orca paints them first (`lib/edition/edition-host-theme.ts`). Until the interface is connected, a cover in the workbench's colours says "Opening CloudForge Agents…".
+- A theme change reaches an open window. A theme someone picked in the window's own settings wins, also for the terminal.
+
+Checked with the real server in Chromium: Tokyo Night on a light system, Tokyo Night Light on a dark system, and a change of theme while open; no white frame after the page has loaded. Extension type check and its AI Studio and agents tests pass. Not checked: the buttons in the real workbench window, Windows.
+
+## The canvas chat, and sign-ins found by themselves, 24 December 2026, afternoon
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code and cloudforge-agent. Both belong together. Merged 24 December, 19:46 (code 125, agent 19), not in an installer.
+
+- The bar at the bottom of the canvas says "What shall we work on today?" and opens the chat in place. It no longer draws the first match on Enter. Drawing or pasting without AI is offered under the message and needs a click.
+- The bar and the AI button open the same chat (`studio/src/StudioAssistant.tsx`): a box in place, or a panel beside the canvas. The choice is remembered. Agents in the CloudForge Agents window show what they change on a line at the top (`AgentNews.tsx`), with a link to the code, variable or output.
+- The chats no longer hold anything about connections. Sign-ins, models and problems with the AI are on one page, "Agent settings" (Learning Studio, command `cloudforge.configureAiProviders`). `src/aiStudio/aiConnections.ts` carries the state there.
+- Claude Code and Codex sign-ins on the computer are used without asking (`Studio.connectLocal` in cloudforge-agent). The setting `cloudforge.aiStudio.subscriptions` turns that off. Codex's `auth.json` is read, never changed: using its refresh token would sign the person out of Codex. An API key saved in Codex is not used, because it is billed per use.
+- Design step by step starts with the brief. Its "Connect your AI" page and connection test are gone.
+
+Not checked: Windows, a real Codex or Claude account, a Codex that keeps its sign-in in the system keychain (then "Sign in with ChatGPT" is needed).
+
 ## Three AI surfaces and fast building, 24 December 2026
 
-Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Merged 24 December, 14:57 (code 123, agent 17, backend 53, orca 3), not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
 
 - Building took four model calls before a change could be applied. It takes one now: `cloudforge_build` in the service. Measured with a stand-in model: 22.0 s before, 13.6 s when the model writes everything, 2.8 s when it uses the library.
 - The library (templates, saved architectures, their blocks) is kept in memory by the service, and every entry has a reference the model can use in a build. AI Studio sends the fitting ones with the first message.
@@ -25,9 +60,18 @@ Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-age
 
 Not checked: Windows, the packaged application, moving the Agents panel into its own window in the real workbench, a real model. `batch_cancellation_preserves_succeeded_and_dependency_failure_blocks_downstream` fails under Wine, also without these changes.
 
+## Everything merged, 24 December 2026, 10:00
+
+Merged and on GitHub, not in an installer. Where an entry of 24 December below says "not merged", this one is right.
+
+- cloudforge-code `main` a3eae90d: pull requests 115 (deployment and validation screens), 116 (project file), 117 (panes beside a page), 118 (AI Studio and agents), and the canvas and form fixes of `claude/project-thread-dun4ng`.
+- cloudforge-backend `main` bacd0eeb (50), cloudforge-agent `dev` b79790d0 (14, then the commit that keeps a user's own `~/.agents` skills out of the engine), fXrazor/orca `main` c0644e0f (2). An installer needs all four repositories together.
+- Checked on the merged code: the extension's type check, its AI Studio, agent, quiz and project file tests, and one change from the chat through **Apply to architecture** with the real engine and the real service (Wine), up to the written `.tf` file. The model's answers in that run were a script.
+- Still not checked: the Windows app, Claude or ChatGPT signed in.
+
 ## AI Studio and agents work again, 24 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
 
 What was wrong in the installed app of 23 December, each found in its logs or reproduced:
 

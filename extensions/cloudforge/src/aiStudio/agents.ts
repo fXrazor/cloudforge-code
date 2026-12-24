@@ -95,9 +95,14 @@ export class Agents {
 			architecture: open?.name,
 			elsewhere: this.shown && open && this.shown.architectureId !== open.architectureId ? this.shown.name : undefined,
 			live: !!this.live,
-			room: this.known,
 			shared: this.server?.owned === false
 		};
+	}
+
+	/** The person has read what went wrong. */
+	dismiss(): void {
+		this.message = '';
+		this.host.changed();
 	}
 
 	get running(): boolean { return this.state === 'ready'; }
@@ -344,11 +349,7 @@ export class Agents {
 			if (this.live !== target) { return; }
 			const next = result.ok ? parseLiveRoom(result.value) : undefined;
 			if (next) {
-				const before = this.known;
-				this.known = mergeRoom(before, next);
-				if (next.events.length || JSON.stringify(before.agents) !== JSON.stringify(next.agents)) {
-					this.host.changed();
-				}
+				this.known = mergeRoom(this.known, next);
 				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
 				this.draw(target);
 				for (const call of parseCanvasCalls(result.ok && result.value)) { this.onCanvas(target, call); }

@@ -16,10 +16,10 @@ Written before the first change to the panel. A change that touches a row marked
 | --- | --- | --- |
 | Design with AI: brief, questions, preview, planner, builder, reviewer (`guidedDesign.ts`, `guidedFlow.ts`) | Keep | The only path that goes from a plain brief to a checked proposal. Nothing in Orca does this. |
 | One pending proposal, confirmed by the user, source files unchanged until then | Keep | The safety rule of the product. |
-| Direct Claude Code and Codex calls without tools (`nativeModels.ts`) | Keep | Used by the guided design. Agents with tools live in the Agents tab. |
+| Direct Claude Code and Codex calls without tools (`nativeModels.ts`) | Keep | Used by the guided design. Agents with tools live in the CloudForge Agents window. |
 | Chat, history, fork, rewind, queue, exam questions (`aiStudio.ts`, `aiStudioModel.ts`, `examQuestion.ts`) | Keep | The Chat tab. It is also the tutor beside a quiz. |
 | Comments on the canvas and model edits after Apply (`canvasComments.ts`) | Keep | Agents and people use the same comments. |
-| Model bridge: provider keys stay in CloudForge (`modelBridge.ts`) | Extend | CloudForge Agent in the Agents tab gets its models through it too. |
+| Model bridge: provider keys stay in CloudForge (`modelBridge.ts`) | Extend | CloudForge Agent in the CloudForge Agents window gets its models through it too. |
 | Context graph grants (`issueMcpGrant`) | Extend | A grant can now also allow live edits. Off until the user turns it on. |
 | Rules for a coordinated run: owned run, one ready role at a time, checked receipts (`OrcaRun` in `orca.ts`) | Keep | Codex's checks are stricter than Orca's own defaults. |
 | The connection behind "Coordinate with Orca" (`localOrca`) | Replace | It needed a separately installed and open Orca. It now uses the server that ships with CloudForge, and falls back to an installed Orca. |
@@ -49,8 +49,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 
 ## Decisions
 
-1. **Orca's own server and interface, no rewrite.** Orca (MIT) already has terminals, worktrees, task graphs and knows how to start Claude Code, Codex and other command line agents. A copy in Rust would repeat that work and then have to follow every change. CloudForge ships its server (`orcad`, Node) in `cloudforge-agents` and shows its web interface in the CloudForge Agents window. The server runs beside the application, so agents keep working when that window is closed.
-2. **OpenCode is CloudForge Agent.** It runs in the Agents tab under the file name Orca knows (`opencode2`), with CloudForge's plugin, rules and connected models.
+1. **Orca's own server and interface, no rewrite.** Orca (MIT) already has terminals, worktrees, task graphs and knows how to start Claude Code, Codex and other command line agents. A copy in Rust would repeat that work and then have to follow every change. CloudForge ships its server (`orcad`, Node) in `cloudforge-agents` and shows its web interface in the CloudForge Agents window. The server runs beside the application, so agents keep working when that window is closed. The window shows nothing of CloudForge's own around the interface (Dale, 24 December): live editing, Restore Center and Stop are in its tab row. It takes the colours of the workbench theme (`THEME_COLORS` in `agentsView.ts`, `edition-host-theme.ts` in Orca).
+2. **OpenCode is CloudForge Agent.** It runs in the CloudForge Agents window under the file name Orca knows (`opencode2`), with CloudForge's plugin, rules and connected models.
 3. **Agents edit through typed operations, not files.** `cloudforge_live_edit` names one block and what changes in it. The service applies it to the file as it is at that moment, checks the whole design and writes only when the file is unchanged since it was read. Claims keep two agents off one block. Each batch is a restore point.
 4. **Live editing is a switch per architecture and per run**, asked for in a native dialog. Off means proposals, as before.
 5. **Answer keys stay in the service.** The page and the model get a key only after an answer, or after the exam is handed in. That is why the exam cannot leak through the page source or the tutor.
@@ -68,8 +68,12 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 15. **The library is referenced, not copied out.** Every template, saved architecture and block has a reference: `design:<id>` or `block:<id>/<address>`. The model names it in `use`, and the service puts in the block with what it needs. The model writes only what differs. The index is built in the service when it starts. There is no second process for it, because the service already runs beside the application.
 16. **A draft is a drawing.** The blocks a model is writing are drawn over the canvas and are not part of it. Nothing reaches a file before a person presses Apply.
 17. **Provider schemas stay in memory** (8 documents, checked by size and time). This saves 20 to 130 ms a call. It is not what made building slow.
-18. **The model writes questions, CloudForge decides which to keep.** The model gets official pages, or passages of the person's document, and must give the sentence that settles each answer. The sentence has to be on the page, and the model has to reach the same answer again without seeing its key. Questions without a page are kept only when marked as the model's own view.
-19. **The quizzes inside template packages are left in the files** ("leave the templates"), but the app no longer shows them.
+18. **A chat never talks about connections.** Claude Code and Codex sign-ins on the computer are used without asking. The engine reads Codex's file again every few minutes, keeps only the short-lived access token with its other sign-ins, and never uses the refresh token. Everything else about sign-ins, models and faults is on the page Agent settings, and a chat shows one button to it when nothing can answer.
+19. **The canvas changes only on request.** Enter in the canvas bar sends a message. What can be drawn without AI is offered, and drawn on a click.
+20. **A permission is asked once.** Which models may read an architecture is remembered per architecture and model in the workspace, and one command takes it back. Where a model has it, the engine starts with the architecture.
+21. **An agent's change stays until it was seen.** The marks on the blocks fade after 15 seconds. The list of changes stays until the person closes it, and the code view marks the changed lines against the code before.
+22. **The model writes questions, CloudForge decides which to keep.** The model gets official pages, or passages of the person's document, and must give the sentence that settles each answer. The sentence has to be on the page, and the model has to reach the same answer again without seeing its key. Questions without a page are kept only when marked as the model's own view.
+23. **The quizzes inside template packages are left in the files** ("leave the templates"), but the app no longer shows them.
 
 ## From a message to a changed file
 
