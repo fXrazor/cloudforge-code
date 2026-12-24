@@ -11,6 +11,7 @@ import { layerLabels, type GraphEdge, type GraphInput, type GraphNode, type Node
 import { inputSize, type GraphLane, type GraphLayoutResult } from './technicalGraphLayout.ts';
 import { bundleLabelText, bundleLayout } from './technicalGraphBundle.ts';
 import { forceSettings, hullPath, type ForceNode, type NetworkOptions } from './technicalGraphForce.ts';
+import { lineText, type CardLine } from './deployChanges.ts';
 import type { Position } from './model.ts';
 
 const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&apos;' })[character]!);
@@ -34,6 +35,8 @@ export interface GraphSvgInput {
 	title: string;
 	/** Optional per-node badge text (overlay), e.g. "+/- replace" or "wave 3". */
 	badges?: Record<string, string>;
+	/** What a deployment changes, by card. When given, cards show this instead of their inputs. */
+	changes?: ReadonlyMap<string, { readonly lines: readonly CardLine[]; readonly more: number }>;
 	icons?: Record<string, string>;
 	/** Optional scope spotlight: outside cards and edges dim softly while preserving colour. */
 	spotlight?: ReadonlySet<string>;
@@ -41,7 +44,7 @@ export interface GraphSvgInput {
 
 function truncate(text: string, max: number): string { return text.length > max ? text.slice(0, max - 1) + '…' : text; }
 
-export function technicalGraphSvg({ snapshot, layout, edges, inputs, theme, title, badges = {}, icons = {}, spotlight }: GraphSvgInput): string {
+export function technicalGraphSvg({ snapshot, layout, edges, inputs, theme, title, badges = {}, changes, icons = {}, spotlight }: GraphSvgInput): string {
 	const colours = palette[theme];
 	const cards = snapshot.nodes.filter(node => layout.positions[node.id]);
 	const ghostEntries = Object.entries(inputs?.positions ?? {});
@@ -67,16 +70,27 @@ export function technicalGraphSvg({ snapshot, layout, edges, inputs, theme, titl
 		const outside = spotlight && !(spotlight.has(edge.source) && spotlight.has(edge.target)) ? ' opacity="0.12"' : '';
 		return `<path d="${d}" fill="none" stroke="${colour}" stroke-width="1.6"${dash}${outside} marker-end="url(#tg-arrow-${edge.category})"><title>${escape(edge.category + ': ' + edge.evidence.map(item => item.field).join(', '))}</title></path>`;
 	}).join('');
+	const changeMarkup = (id: string, w: number) => {
+		const change = changes?.get(id);
+		if (!change?.lines.length) { return ''; }
+		const top = layout.sizes[id].height - change.lines.length * 38 - (change.more ? 22 : 0) - 8;
+		const line = (item: CardLine, index: number) => {
+			const { now, next } = lineText(item); const y = top + index * 38;
+			const values = now ? `<tspan fill="${colours.muted}">${escape(truncate(now, 16))} → </tspan>${escape(truncate(next, 18))}` : escape(truncate(next, 34));
+			return `<text x="15" y="${y + 15}" font-size="11" font-family="Consolas, monospace" fill="${colours.muted}">${escape(truncate(item.name, 34))}</text><text x="15" y="${y + 31}" font-size="11.5" font-weight="650" fill="${colours.text}">${values}</text>`;
+		};
+		return `<line x1="4" y1="${top}" x2="${w}" y2="${top}" stroke="${colours.border}"/>${change.lines.map(line).join('')}${change.more ? `<text x="15" y="${top + change.lines.length * 38 + 14}" font-size="11" fill="${colours.muted}">and ${change.more} more</text>` : ''}`;
+	};
 	// Input lines are interactive-only; the ghost card states its uses instead.
 	const card = (node: GraphNode) => {
 		const { x, y } = layout.positions[node.id]; const { width: w, height: h } = layout.sizes[node.id];
 		const stripe = layerColours[node.layer] ?? colours.border; const icon = icons[node.id];
-		const rows = h >= 110 ? node.ports.slice(0, Math.max(0, Math.floor((h - 90) / 26))) : [];
+		const rows = !changes && h >= 110 ? node.ports.slice(0, Math.max(0, Math.floor((h - 90) / 26))) : [];
 		const rowMarkup = rows.map((port, index) => `<g transform="translate(14 ${84 + index * 26})"><circle cx="4" cy="-4" r="3" fill="${edgeColours[port.category]?.[theme] ?? colours.muted}"/><text x="14" y="0" font-size="11" font-family="Consolas, monospace" fill="${colours.text}">${escape(truncate(port.field, 18))}</text><text x="${w - 28}" y="0" font-size="11" text-anchor="end" fill="${colours.muted}">${escape(truncate(port.peerLabel, 12))}</text></g>`).join('');
 		const badge = badges[node.id] ? `<g transform="translate(${w - 12} -9)"><rect x="${-badges[node.id].length * 6.4 - 14}" y="0" width="${badges[node.id].length * 6.4 + 14}" height="18" rx="9" fill="${colours.card}" stroke="${colours.muted}"/><text x="-7" y="12.5" font-size="10.5" font-weight="650" text-anchor="end" fill="${colours.text}">${escape(badges[node.id])}</text></g>` : '';
 		const exposure = node.exposure && node.exposure.kind !== 'behind-entry' ? `<text x="54" y="66" font-size="10.5" font-weight="650" fill="#c0392b">${node.exposure.kind === 'entry' ? 'public entry' : 'public access'}</text>` : '';
 		const outside = spotlight && !spotlight.has(node.id) ? ' opacity="0.22"' : '';
-		return `<g data-id="${escape(node.id)}" transform="translate(${x} ${y})"${outside}><title>${escape(node.address)}</title><rect width="${w}" height="${h}" rx="10" fill="${colours.card}" stroke="${colours.border}"/><rect width="4" height="${h}" rx="2" fill="${stripe}"/>${icon ? `<image href="${escape(icon)}" x="14" y="14" width="30" height="30"/>` : ''}<text x="54" y="28" font-size="13" font-weight="650" fill="${colours.text}">${escape(truncate(node.label, 26))}</text><text x="54" y="46" font-size="11" fill="${colours.muted}">${escape(truncate(node.typeLabel + ' · ' + node.region.value, 32))}</text>${exposure}${rowMarkup}${badge}</g>`;
+		return `<g data-id="${escape(node.id)}" transform="translate(${x} ${y})"${outside}><title>${escape(node.address)}</title><rect width="${w}" height="${h}" rx="10" fill="${colours.card}" stroke="${colours.border}"/><rect width="4" height="${h}" rx="2" fill="${stripe}"/>${icon ? `<image href="${escape(icon)}" x="14" y="14" width="30" height="30"/>` : ''}<text x="54" y="28" font-size="13" font-weight="650" fill="${colours.text}">${escape(truncate(node.label, 26))}</text><text x="54" y="46" font-size="11" fill="${colours.muted}">${escape(truncate(node.typeLabel + ' · ' + node.region.value, 32))}</text>${exposure}${rowMarkup}${changeMarkup(node.id, w)}${badge}</g>`;
 	};
 	const ghost = ([id, p]: [string, Position]) => {
 		const input = snapshot.inputs.find(item => item.id === id) as GraphInput | undefined; if (!input) { return ''; }

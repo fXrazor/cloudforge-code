@@ -7,6 +7,7 @@
 // Stage 4 (offline validation runner), and Stage 5 (guarded Terraform draft save) JSON-RPC
 // responses into sanitized Architecture Canvas view models. Zero runtime `vscode` or DOM imports.
 
+import { parsePlanned } from '../deploy/cloudDrift.ts';
 import type { LiteralMember, LiteralShape } from './literalSchema.ts';
 import { staleUserMessage } from './staleRefresh.ts';
 import type {
@@ -2308,7 +2309,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 	for (const item of value.resourceChanges.slice(0, MAX_PLAN_RESOURCE_CHANGES)) {
 		if (
 			!isRecord(item) ||
-			!isNonEmptyString(item.address, 256) ||
+			!isNonEmptyString(item.address, 512) ||
 			(item.mode !== 'managed' && item.mode !== 'data') ||
 			!isNonEmptyString(item.typeName, 128) ||
 			!isNonEmptyString(item.name, 128) ||
@@ -2327,7 +2328,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 		}
 		resourceChanges.push({
 			address: item.address,
-			...(isNonEmptyString(item.moduleAddress, 256) ? { moduleAddress: item.moduleAddress } : {}),
+			...(isNonEmptyString(item.moduleAddress, 512) ? { moduleAddress: item.moduleAddress } : {}),
 			mode: item.mode,
 			typeName: item.typeName,
 			name: item.name,
@@ -2355,6 +2356,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 		});
 	}
 
+	const planned = parsePlanned(value.planned);
 	const diagnostics = parseValidateDiagnostics(value.diagnostics, MAX_PLAN_DIAGNOSTICS);
 	const formatVersion = isNonEmptyString(value.formatVersion, 32) ? value.formatVersion : undefined;
 	const cloudTargets: CanvasPlanCloudTarget[] = [];
@@ -2382,6 +2384,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 		durationMs: value.durationMs,
 		summary,
 		resourceChanges,
+		...(planned ? { planned } : {}),
 		outputChanges,
 		diagnostics,
 		truncated: value.truncated || value.resourceChanges.length > MAX_PLAN_RESOURCE_CHANGES || value.outputChanges.length > MAX_PLAN_OUTPUT_CHANGES,

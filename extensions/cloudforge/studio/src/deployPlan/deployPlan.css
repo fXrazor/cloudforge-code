@@ -265,7 +265,7 @@ h2, h3 { margin: 0; }
 .dp-empty-orb .dp-svg { width: 34px; height: 34px; stroke-width: 1.4; }
 
 /* Drawer: inspector or history, floating over the right edge of the graph */
-.dp-drawer { position: absolute; z-index: 8; top: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; width: min(360px, calc(100% - 24px)); border-radius: 14px; border: 1px solid var(--dp-border); background: var(--dp-card); box-shadow: var(--dp-shadow); }
+.dp-drawer { position: absolute; z-index: 8; top: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; width: min(420px, calc(100% - 24px)); border-radius: 14px; border: 1px solid var(--dp-border); background: var(--dp-card); box-shadow: var(--dp-shadow); }
 .dp-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--dp-border); }
 .dp-drawer-head h2 { font-size: 13px; font-weight: 650; }
 .dp-drawer-body { flex: 1; overflow: auto; padding: 14px 16px 16px; }
@@ -414,3 +414,52 @@ h2, h3 { margin: 0; }
 .dp-view-switch button:hover { color: var(--dp-fg); }
 .dp-view-switch button[aria-checked='true'] { background: color-mix(in srgb, var(--dp-accent) 22%, transparent); color: var(--dp-fg); }
 .dp-globe-host { position: absolute; inset: 0; }
+
+/* Large plans: small cards, blocks beside each other, and names that stay readable from far away */
+.dp-surface { width: 100%; height: 100%; }
+.dp-node.is-small { flex-direction: row; align-items: center; gap: 8px; width: 196px; height: 44px; padding: 0 8px 0 7px; border: 1.5px solid currentColor; border-radius: 9px; background: color-mix(in srgb, currentColor 8%, var(--dp-card)); text-align: left; }
+.dp-node.is-small .dp-orb { flex: none; width: 28px; height: 28px; border: 0; background: none; box-shadow: none; }
+.dp-node.is-small .dp-orb img { width: 24px; height: 24px; }
+.dp-node.is-small .dp-orb-count { font-size: 15px; }
+.dp-node.is-small .dp-orb-spin { inset: -3px; width: 34px; height: 34px; }
+.dp-node.is-small .dp-badge { right: -5px; bottom: -4px; width: 16px; height: 16px; }
+.dp-node.is-small .dp-badge svg { width: 10px; height: 10px; }
+.dp-small-text { display: grid; min-width: 0; line-height: 1.3; }
+.dp-node.is-small .dp-node-name { max-width: none; margin: 0; font-size: 12.5px; }
+.dp-node.is-small .dp-node-type { max-width: none; font-size: 11px; }
+.dp-node.is-small .dp-node-type b { font-weight: 650; }
+.dp-node.is-small.tone-delete, .dp-node.is-small.action-context { border-style: dashed; }
+.dp-node.is-small.action-context { color: var(--dp-neutral); background: color-mix(in srgb, var(--dp-card) 70%, transparent); }
+.dp-node.is-small.is-selected { outline: 2px solid var(--dp-cyan); outline-offset: 2px; }
+.dp-node.is-small.is-path { border-color: var(--dp-cyan); }
+.dp-node.is-small:hover { background: color-mix(in srgb, currentColor 16%, var(--dp-card)); }
+.dp-node.is-small .dp-handle { top: 50% !important; }
+.dp-node.is-small .dp-handle-in { left: 0 !important; }
+.dp-node.is-small .dp-handle-out { left: 100% !important; }
+.dp-lane.is-small { border-radius: 12px; }
+.dp-lane.is-small .dp-lane-head { gap: 7px; }
+.dp-lane.is-small .dp-lane-label { min-width: 0; flex: 0 1 auto; }
+.dp-lane.is-small .dp-lane-actions, .dp-lane.is-small .dp-lane-progress { flex: none; gap: 8px; }
+.dp-lane-far { display: none; }
+/* The name of the block across the block. The text keeps its size on the screen, up to what fits. */
+.is-far .dp-lane-far { --size: min(calc(15px / var(--dp-zoom, 1)), var(--fits), 72px); pointer-events: all; position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; padding: 0; border: 0; border-radius: inherit; background: color-mix(in srgb, var(--dp-bg) 25%, transparent); color: var(--dp-fg); font-size: var(--size); line-height: 1.2; cursor: zoom-in; }
+.is-far .dp-lane-far:hover { background: none; }
+.dp-far-text { display: grid; justify-items: center; gap: .2em; padding: .35em .8em .45em; border-radius: .6em; background: color-mix(in srgb, var(--dp-card) 90%, transparent); }
+.is-far .dp-lane-far b { font-weight: 650; }
+.is-far .dp-far-text > span { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .7em; font-size: .8em; }
+.is-far .dp-lane-far i { font-style: normal; font-weight: 600; }
+.is-far .dp-lane-head { visibility: hidden; }
+.is-far .react-flow__node-lane { z-index: 5 !important; }
+.is-far .dp-small-text { display: none; }
+.dp-stepper { display: inline-flex; align-items: center; gap: 4px; color: var(--dp-muted); font-size: 12px; white-space: nowrap; }
+
+/* The tools wrap beside an open drawer instead of going below it. */
+.dp-canvas.has-drawer .dp-toolbar { max-width: calc(100% - 456px); }
+.dp-canvas.has-drawer .dp-toolbar-sep { display: none; }
+
+/* Full view: only the graph and its tools */
+.dp-app.is-full > .dp-top, .dp-app.is-full > .dp-rail, .dp-app.is-full .dp-console, .dp-app.is-full .dp-banners { display: none; }
+
+/* Old and new values */
+.dp-values > div + div { margin-top: 14px; }
+.dp-values .chg-later { margin-top: 0; }
