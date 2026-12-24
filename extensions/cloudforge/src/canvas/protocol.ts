@@ -1356,6 +1356,7 @@ export type ExtensionToWebviewMessage =
 	/** Open AI Studio and user comments pinned to resources; `null` hides the pins. Never part of undo history. */
 	| import('./studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
+	| { readonly type: 'buildDraft'; readonly data: import('./studioAi.ts').BuildDraft | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
 	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks'] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
@@ -2863,10 +2864,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'openCloudAccounts', ...(provider ? { provider } : {}) };
 		}
 		case 'studioRequest': {
-			const { scope, action, value: payload, version } = value;
-			if (typeof scope !== 'string' || scope.length > 2048 || typeof action !== 'string' || !/^(open|close|selection|model|send|stop|guide-[a-z]+|configureModels)$/.test(action)
+			const { scope, action, value: payload, version, answer, fields } = value;
+			if (typeof scope !== 'string' || scope.length > 2048 || typeof action !== 'string' || !STUDIO_ACTION.test(action)
+				|| answer !== undefined && (typeof answer !== 'string' || answer.length > 8000) || fields !== undefined && !isAnswerFields(fields)
 				|| typeof payload !== 'string' || payload.length > 8000 || typeof version !== 'number' || !Number.isSafeInteger(version)) { return undefined; }
-			return { type: 'studioRequest', scope, action, value: payload, version };
+			return { type: 'studioRequest', scope, action, value: payload, version, ...(answer === undefined ? {} : { answer }), ...(fields === undefined ? {} : { fields }) };
 		}
 		case 'canvasComment':
 			return canvasCommentActions.includes(value.action as CanvasCommentAction) && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
@@ -2915,6 +2917,16 @@ function isValidVarFileName(value: unknown): value is string {
 		&& !value.includes('..')
 		&& !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
 		&& /\.tfvars(\.json)?$/i.test(value);
+}
+
+/** What the chat on the canvas can ask for. Its page is drawn by the extension, which checks every id again. */
+const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|comment[A-Z][a-z]+|configureModels|scanLocalModels|connectClaude|claudeLogin|signInChatGPT|restart|copyProblem|openSettings|openSide)$/;
+
+function isAnswerFields(value: unknown): value is Readonly<Record<string, string | readonly string[]>> {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }
+	const text = (item: unknown) => typeof item === 'string' && item.length <= 4000;
+	const entries = Object.entries(value);
+	return entries.length <= 40 && entries.every(([key, item]) => key.length <= 200 && (text(item) || Array.isArray(item) && item.length <= 40 && item.every(text)));
 }
 
 export interface GuidedPreview {

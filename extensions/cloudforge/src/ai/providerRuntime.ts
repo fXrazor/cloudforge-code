@@ -42,6 +42,9 @@ import {
 	AI_PROVIDER_PRESETS,
 	buildAnthropicChatPayload,
 	buildOllamaChatPayload,
+	buildOllamaLoadPayload,
+	localModels,
+	ollamaOnGraphicsCard,
 	buildOpenAiChatPayload,
 	estimateMessageTokens,
 	findPreset,
@@ -74,6 +77,7 @@ import {
 	type NormalizedToolDef,
 	type OllamaDetails
 } from './model';
+import { ToolInputFeed, toolInputListener } from './toolInput';
 
 export const CLOUDFORGE_LM_VENDOR = 'cloudforge';
 const SECRET_PREFIX = 'cloudforge.ai.apiKey.';
@@ -243,6 +247,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 				}
 			})
 		);
+		localModels.load = id => this.loadLocal(id);
 		// Non-blocking initial local model scan if enabled in settings.
 		if (workspace.getConfiguration('cloudforge.ai').get<boolean>('autoDiscoverLocal', true)) {
 			void this.scanLocalRuntimes();
@@ -664,13 +669,30 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			if (ollama) {
 				await this.streamOllama(target, ollama, secret, normalizedMessages, normalizedTools, progress, controller.signal);
 			} else if (target.apiFormat === 'anthropic') {
-				await this.streamAnthropic(target, secret ?? '', normalizedMessages, normalizedTools, progress, controller.signal);
+				await this.streamAnthropic(target, secret ?? '', normalizedMessages, normalizedTools, progress, controller.signal, new ToolInputFeed(toolInputListener(options.modelOptions)));
 			} else {
-				await this.streamOpenAi(target, secret, normalizedMessages, normalizedTools, progress, controller.signal);
+				await this.streamOpenAi(target, secret, normalizedMessages, normalizedTools, progress, controller.signal, new ToolInputFeed(toolInputListener(options.modelOptions)));
 			}
 		} finally {
 			cancelSub.dispose();
 		}
+	}
+
+	/** Loading a model takes from seconds to a minute. Started when the chat opens, it is over before the question is written. */
+	private async loadLocal(id: string): Promise<number | undefined> {
+		const target = this.resolvedTargets.get(id);
+		const root = target?.apiFormat === 'openai' && isLoopbackEndpoint(target.baseUrl) ? ollamaAddress(target.providerId, target.baseUrl) : undefined;
+		if (!target || !root) { return undefined; }
+		const loaded = `${root} ${target.modelId}`;
+		const body = buildOllamaLoadPayload(target.modelId, target.maxInputTokens, this.ollamaContexts.get(loaded));
+		this.ollamaContexts.set(loaded, body.options.num_ctx);
+		const secret = await this.resolveBearerOrKey(target.providerId, target.authKind, false);
+		const headers = { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) };
+		const response = await fetch(`${root}/api/chat`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(180_000) });
+		await response.text();
+		if (!response.ok) { return undefined; }
+		const running = await fetch(`${root}/api/ps`, { headers, signal: AbortSignal.timeout(5000) });
+		return running.ok ? ollamaOnGraphicsCard(await running.json(), target.modelId) : undefined;
 	}
 
 	private async streamOllama(
@@ -711,7 +733,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		messages: readonly NormalizedChatMessage[],
 		tools: readonly NormalizedToolDef[],
 		progress: Progress<LanguageModelResponsePart | LanguageModelThinkingPart>,
-		signal: AbortSignal
+		signal: AbortSignal,
+		feed: ToolInputFeed
 	): Promise<void> {
 		const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 		if (bearer) {
@@ -744,6 +767,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 					acc.args += tc.argumentsChunk;
 				}
 				pendingToolCalls.set(tc.index, acc);
+				feed.grown(acc);
 			}
 		}
 
@@ -761,7 +785,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		messages: readonly NormalizedChatMessage[],
 		tools: readonly NormalizedToolDef[],
 		progress: Progress<LanguageModelResponsePart | LanguageModelThinkingPart>,
-		signal: AbortSignal
+		signal: AbortSignal,
+		feed: ToolInputFeed
 	): Promise<void> {
 		const body = buildAnthropicChatPayload(target.modelId, messages, tools, target.maxOutputTokens);
 		const response = await openStream(target.displayName, `${target.baseUrl}/messages`, {
@@ -789,6 +814,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 				const acc = pendingTools.get(evt.toolInputDelta.index);
 				if (acc) {
 					acc.args += evt.toolInputDelta.partialJson;
+					feed.grown(acc);
 				}
 			}
 		}

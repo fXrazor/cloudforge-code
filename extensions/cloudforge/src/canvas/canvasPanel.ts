@@ -995,6 +995,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private guidedPreview?: import('./protocol.ts').GuidedPreview | null;
+	private buildDraft?: import('./studioAi.ts').BuildDraft | null;
+
+	setBuildDraft(data: import('./studioAi.ts').BuildDraft | null): void {
+		this.buildDraft = data;
+		if (this.ready) { this.post({ type: 'buildDraft', data }); }
+	}
 
 	setGuidedPreview(data: import('./protocol.ts').GuidedPreview | null): void {
 		this.guidedPreview = data;
@@ -1062,6 +1068,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.costBadges !== undefined) {
 					this.post({ type: 'costBadges', data: this.costBadges });
 				}
+				if (this.buildDraft) { this.post({ type: 'buildDraft', data: this.buildDraft }); }
 				if (this.guidedPreview) { this.post({ type: 'guidedPreview', data: this.guidedPreview }); }
 				if (this.canvasComments !== undefined) {
 					this.post({ type: 'canvasComments', data: this.canvasComments });
@@ -2564,6 +2571,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	showStudioState(scope: ArchitectureScope, message: import('./studioAi.ts').StudioState): void {
 		this.tabs.get(this.key(scope))?.panel.showStudioState(message);
+	}
+
+	setBuildDraft(scope: ArchitectureScope, data: import('./studioAi.ts').BuildDraft | null): void {
+		this.tabs.get(this.key(scope))?.panel.setBuildDraft(data);
 	}
 
 	setGuidedPreview(scope: ArchitectureScope, data: import('./protocol.ts').GuidedPreview | null): void {

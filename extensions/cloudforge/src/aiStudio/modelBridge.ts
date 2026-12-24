@@ -24,6 +24,7 @@ import {
 	type LanguageModelChat
 } from 'vscode';
 import { modelFacts } from '../ai/model.ts';
+import { listenToToolInput } from '../ai/toolInput.ts';
 import {
 	BridgeStream,
 	bearerMatches,
@@ -133,7 +134,7 @@ async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string,
 		const facts = chat.vendor === 'cloudforge' ? modelFacts.get(chat.id) : undefined;
 		models.push({
 			key, name: chat.vendor === 'cloudforge' ? chat.name : `${chat.name} (${chat.vendor})`, maxInputTokens: chat.maxInputTokens, maxOutputTokens: facts?.maxOutputTokens ?? 16384,
-			...(facts ? { local: facts.local, tools: facts.toolCalling, ...(facts.sizeBytes ? { sizeBytes: facts.sizeBytes } : {}) } : {})
+			...(facts ? { ...(facts.local ? { localId: chat.id } : {}), local: facts.local, tools: facts.toolCalling, ...(facts.sizeBytes ? { sizeBytes: facts.sizeBytes } : {}) } : {})
 		});
 	}
 	return { models, chats };
@@ -192,14 +193,21 @@ export async function startModelBridge(): Promise<ModelBridge> {
 			const parts: BridgePart[] = [];
 			// A model on this computer can be silent for minutes, before its first word or while it writes a long tool
 			// call. The engine must not take that for a lost connection.
+			const start = () => { if (!res.headersSent) { res.writeHead(200, SSE); } };
 			const waiting = stream && setInterval(() => {
-				if (!res.headersSent) { res.writeHead(200, SSE); }
+				start();
 				res.write(stream.waiting());
 			}, WAITING_MS);
+			// Only CloudForge's own models know this option. Others could pass it on to a provider that refuses it.
+			const writing = stream && chat.vendor === 'cloudforge' ? listenToToolInput(piece => {
+				waiting?.refresh();
+				start();
+				res.write(stream.toolInput(piece));
+			}) : undefined;
 			try {
 				const response = await chat.sendRequest(
 					toChatMessages(request.messages, chat.vendor === 'cloudforge'),
-					{ tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), justification: 'CloudForge AI Studio runs your request with this model.' },
+					{ tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), justification: 'CloudForge AI Studio runs your request with this model.', ...(writing ? { modelOptions: writing.modelOptions } : {}) },
 					cts.token
 				);
 				for await (const part of response.stream) {
@@ -217,8 +225,9 @@ export async function startModelBridge(): Promise<ModelBridge> {
 					waiting?.refresh();
 					if (stream) {
 						// The head goes out with the first words, so a failure before them keeps its HTTP status.
-						if (!res.headersSent) { res.writeHead(200, SSE); }
-						res.write(stream.part(mapped));
+						start();
+						const text = stream.part(mapped);
+						if (text) { res.write(text); }
 					}
 				}
 				if (!parts.some(part => part.kind !== 'thinking') && !cts.token.isCancellationRequested) {
@@ -237,6 +246,7 @@ export async function startModelBridge(): Promise<ModelBridge> {
 				if (stream && res.headersSent) { res.end(stream.error(failure)); } else { fail(res, failure.status, failure.message); }
 			} finally {
 				clearInterval(waiting);
+				writing?.dispose();
 				cts.dispose();
 			}
 		})().catch(error => fail(res, 500, error instanceof Error ? error.message : 'Bridge error.'));

@@ -9138,6 +9138,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			canvas.setGuidedPreview(scope, data);
 		},
+		setBuildDraft: (scope, data) => canvas.setBuildDraft(scope, data),
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
 		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
 		agentCanvas: (scope, call) => canvas.agentCanvas(scope, call),
