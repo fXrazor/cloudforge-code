@@ -8687,6 +8687,13 @@ export function activate(context: ExtensionContext): void {
 		readCanvasLayout: (architectureId, addresses) => canvas.requestTemplateLayout(architectureId, addresses),
 		seedTemplateLayout: (architectureId, seed) => canvas.seedTemplateLayout(architectureId, seed),
 		organiseImportedFile: (architectureId, fileName) => canvas.organiseImportedFile(architectureId, fileName),
+		keepGuide: async ({ title, service, body }) => {
+			const page = await documents?.guide(title, service, body);
+			const open = l10n.t('Open guide');
+			if (page && await window.showInformationMessage(page.written ? l10n.t('The deployment guide is in {0}: what you need, what to fill in and how to check it.', page.path) : l10n.t('{0} was already there, so it was left as it is.', page.path), open) === open) {
+				await documents?.open(page.path);
+			}
+		},
 		activeArchitectureFolder: () => {
 			const project = templatesController.current;
 			const architecture = project?.architectures.find(item => item.architectureId === templatesController.activeArchitectureId);

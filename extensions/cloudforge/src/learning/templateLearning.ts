@@ -52,6 +52,8 @@ export interface TemplateLearning {
 	readonly costNote?: { readonly text: string; readonly estimatedAt: string; readonly pricingUrl?: string };
 	readonly decisions: readonly { readonly title: string; readonly detail: string }[];
 	readonly security: readonly string[];
+	/** What is left to do once it is deployed, and how to see that it works. */
+	readonly afterDeploy: readonly string[];
 	readonly exercises: readonly LearningExercise[];
 	readonly cleanup?: string;
 	readonly notes: Readonly<Record<string, string>>;
@@ -128,6 +130,7 @@ export function parseTemplateLearning(value: unknown): TemplateLearning | undefi
 			return title && detail ? [{ title, detail }] : [];
 		}),
 		security: texts(value.security),
+		afterDeploy: texts(value.afterDeploy),
 		exercises: records(value.exercises, 32).flatMap(item => {
 			const title = text(item.title, 200);
 			const expected = text(item.expected);
@@ -174,6 +177,7 @@ export function labGuide(learning: TemplateLearning): string {
 		list('Permissions', learning.permissions),
 		list('Prerequisites', learning.prerequisites),
 		learning.exercises.length ? `## Exercises\n${learning.exercises.map(item => `- [ ] **${item.title}**${item.detail ? ': ' + item.detail : ''}`).join('\n')}\n\nTry each one first. The expected results are in the Learn tab of this template, and AI Studio can give hints or quiz you.` : '',
+		list('After it is deployed', learning.afterDeploy),
 		list('Why it is built this way', learning.decisions.map(item => `**${item.title}:** ${item.detail}`)),
 		list('Security', learning.security),
 		costNote ? `## Cost\n${costNote.text} (Written ${costNote.estimatedAt}; check the current price.)` : '',

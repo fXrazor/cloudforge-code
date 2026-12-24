@@ -12,6 +12,7 @@ import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSo
 import { createTemplateClient, isTemplateId, isTemplateVersion, type CatalogueAutoRefresh, type CatalogueRefreshReport, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
+import type { TemplateGuide } from './templateGuide.ts';
 import { TemplatesViewProvider, type TemplatesNode } from './templatesView';
 import { downloadTemplatePackage, editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, saveSelectionAsTemplate, type MyLibraryHost } from './myLibrary';
 
@@ -31,6 +32,8 @@ export interface TemplatesHost {
 	organiseImportedFile?(architectureId: string, fileName: string): void;
 	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
 	activeArchitectureFolder?(): string | undefined;
+	/** Keeps the deployment guide of a template with the project documents. */
+	keepGuide?(guide: TemplateGuide): Promise<void>;
 }
 
 const MAX_SELECTION = 2000;
@@ -156,6 +159,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		...(host.seedTemplateLayout ? { seedTemplateLayout: host.seedTemplateLayout } : {}),
 		...(host.organiseImportedFile ? { organiseImportedFile: host.organiseImportedFile } : {}),
 		...(host.activeArchitectureFolder ? { activeArchitectureFolder: () => host.activeArchitectureFolder!() } : {}),
+		...(host.keepGuide ? { keepGuide: host.keepGuide } : {}),
 		assetsRoot,
 	});
 	const myLibrary: MyLibraryHost = {

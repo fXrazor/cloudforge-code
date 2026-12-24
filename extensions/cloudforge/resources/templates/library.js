@@ -27,12 +27,12 @@
 	const SOURCE = { builtin: 'Built in', local: 'My Library', remote: 'Downloaded' };
 	const LEVEL = { beginner: 1, intermediate: 2, advanced: 3 };
 	const LEVEL_LABEL = { beginner: 'Basic', intermediate: 'Intermediate', advanced: 'Advanced' };
-	const LEVEL_MEANING = { beginner: 'Learn one resource or concept', intermediate: 'Run one production workload', advanced: 'Build a shared platform or govern multiple environments' };
+	const LEVEL_MEANING = { beginner: 'Start with one service', intermediate: 'Run one production workload', advanced: 'Build a shared platform or govern multiple environments' };
 	const READINESS = { 'deployable': ['Ready to deploy', 'Plans with its defaults once you are signed in.'], 'needs-configuration': ['Needs your values', 'Fill in the parameters marked as needed first.'], 'needs-elevated-permissions': ['Needs extra permissions', 'Creates roles or directory objects, which Contributor alone cannot do.'], 'design-only': ['Design only', 'For study on the canvas; not meant to be deployed as it is.'] };
 	const EXPOSURE = { minimal: 'Minimal', low: 'Low', moderate: 'Moderate', high: 'High' };
 	/** Exam names, sent by the host. */
 	let EXAMS = {};
-	const LEVEL_SHELF = { beginner: 'Start here', intermediate: 'Run a workload', advanced: 'Build a platform' };
+	const LEVEL_SHELF = { beginner: 'Quick starts', intermediate: 'Run a workload', advanced: 'Build a platform' };
 	const PROVIDER_DOCS = {
 		azure: [
 			{ title: 'Azure Architecture Center', url: 'https://learn.microsoft.com/en-us/azure/architecture/' },
@@ -626,10 +626,13 @@
 		} else if (!all.length) {
 			results = '<div class="empty-state"><strong>No templates yet</strong><span>Import a .cftemplate.zip package, or save an architecture of yours, to add one to My Library.</span><button type="button" class="btn secondary" data-import>Import file…</button>' + (S.project && S.project.activeName ? '<button type="button" class="btn secondary" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '') + '</div>' + offers;
 		} else {
-			const eligible = all.filter(t => t.source === 'builtin' && t.trust === 'official' && t.lifecycle !== 'deprecated');
+			// Templates to work with come first. The study labs have a shelf of their own at the end.
+			const isLab = t => t.categories.includes('fundamentals');
+			const eligible = all.filter(t => t.source === 'builtin' && t.trust === 'official' && t.lifecycle !== 'deprecated' && !isLab(t));
+			const labs = sorted(all.filter(isLab));
 			const featured = Object.keys(LEVEL).flatMap(level => eligible.filter(t => t.difficulty === level).slice(0, 2));
 			const levelShelves = Object.keys(LEVEL).map(level => {
-				const entries = sorted(all.filter(t => t.difficulty === level));
+				const entries = sorted(all.filter(t => t.difficulty === level && !isLab(t)));
 				return entries.length ? '<section class="shelf"><div class="shelf-head"><h2>' + LEVEL_SHELF[level] + '</h2><span class="sub">' + LEVEL_LABEL[level] + '</span><span class="n">' + entries.length + '</span></div>' + collection(entries) + '</section>' : '';
 			}).join('');
 			// One card per template in My Library: the highest version, with a count of the others.
@@ -639,8 +642,9 @@
 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
 				(mine.length || saveMine ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span>' + saveMine + '<button type="button" class="btn ghost shelf-action" data-openfolder title="Open the folder where CloudForge keeps template packages on this computer.">Open folder</button></div>' + (mine.length ? collection(sorted(mine)) : '<p class="hint">Save an architecture as a template to reuse it in other projects. Account ids, credentials, state backends and sensitive defaults are left out, and you see the list before anything is saved.</p>') + '</section>' : '') +
 				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span><button type="button" class="btn ghost shelf-action" data-openfolder title="Open the folder where CloudForge keeps template packages on this computer.">Open folder</button></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">' + esc(downloadedHint()) + '</p>') + '</section>' +
+				levelShelves +
 				offers +
-				levelShelves;
+				(labs.length ? '<section class="shelf"><div class="shelf-head"><h2>Study labs</h2><span class="sub">Small exercises for exams, not for production</span><span class="n">' + labs.length + '</span></div>' + collection(labs) + '</section>' : '');
 		}
 		const activeChip = S.provider;
 		const quickGuide = '<details class="lib-guide"' + (S.guideOpen ? ' open' : '') + '><summary>Quick guide &amp; official docs</summary><div class="lib-guide-body">' +
@@ -706,7 +710,7 @@
 			'<div class="tbl"><table><thead><tr><th>Version</th><th>What changed</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
 			'<p class="note">Removing a version removes only its stored package. Save a new version from the ⋯ menu.</p></div>';
 	}
-	const DTABS = [['overview', 'Overview'], ['learn', 'Learn'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
+	const DTABS = [['overview', 'Overview'], ['guide', 'Deployment guide'], ['learn', 'Learn'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	// Opened from an architecture's canvas: its buttons add there. Opened from the sidebar: they create a new one.
 	const addHere = () => !!(S.project && S.project.activeName && S.project.addHere);
 	const CREATE_TIP = 'Create a new architecture from this template';
@@ -776,8 +780,9 @@
 	function markdownHtml(text) {
 		const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => isHttpsUrl(url) ? '<a href="' + url + '" data-ext="' + url + '">' + label + ' <span aria-hidden="true">↗</span></a>' : label + ' <span class="mono">(' + url + ')</span>');
 		const lines = text.split(/\r?\n/);
-		let out = '', para = [], list = [], code = null;
-		const flush = () => { if (para.length) { out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } if (list.length) { out += '<ul>' + list.map(li => '<li>' + inline(li) + '</li>').join('') + '</ul>'; list = []; } };
+		const item = li => { const box = /^\[([ xX])\]\s+(.*)$/.exec(li); return box ? '<li class="task"><span class="box" role="img" aria-label="' + (box[1] === ' ' ? 'To do' : 'Done') + '">' + (box[1] === ' ' ? '' : '✓') + '</span><span>' + inline(box[2]) + '</span></li>' : '<li>' + inline(li) + '</li>'; };
+		let out = '', para = [], list = [], rows = [], code = null;
+		const flush = () => { if (para.length) { out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } if (list.length) { out += '<ul>' + list.map(item).join('') + '</ul>'; list = []; } if (rows.length) { const [first, ...rest] = rows; out += '<div class="tbl"><table><thead><tr>' + first.map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>' + rest.map(r => '<tr>' + r.map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'; rows = []; } };
 		for (const line of lines) {
 			if (code !== null) { if (/^```/.test(line)) { out += '<pre class="mono">' + esc(code.join('\n')) + '</pre>'; code = null; } else { code.push(line); } continue; }
 			if (/^```/.test(line)) { flush(); code = []; continue; }
@@ -786,7 +791,8 @@
 			const li = /^\s*[-*]\s+(.*)$/.exec(line);
 			if (li) { if (para.length) { out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } list.push(li[1]); continue; }
 			if (!line.trim()) { flush(); continue; }
-			if (list.length) { out += '<ul>' + list.map(x => '<li>' + inline(x) + '</li>').join('') + '</ul>'; list = []; }
+			if (/^\|.*\|$/.test(line)) { if (!rows.length) { flush(); } if (!/^\|[\s:|-]+\|$/.test(line)) { rows.push(line.slice(1, -1).split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'))); } continue; }
+			if (list.length || rows.length) { flush(); }
 			para.push(line.trim());
 		}
 		if (code !== null) { out += '<pre class="mono">' + esc(code.join('\n')) + '</pre>'; }
@@ -847,6 +853,8 @@
 		switch (S.detailTab) {
 			case 'learn':
 				return learnPanel(t, det);
+			case 'guide':
+				return '<div class="panel">' + (det.guide ? '<p class="note">What it takes to deploy this template. When you use it, the same page is kept with the project documents, where you can tick things off and add your own notes.</p>' + markdownHtml(det.guide) : '<p>This template has no deployment guide. Its README is under Docs.</p>') + '</div>';
 			case 'overview': {
 				const byType = new Map();
 				dg.nodes.forEach(n => { const e = byType.get(n.label) || { n: 0, icon: n.icon }; e.n++; byType.set(n.label, e); });

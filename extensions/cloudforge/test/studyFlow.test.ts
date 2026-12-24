@@ -50,7 +50,7 @@ test('an import is reviewed first: what was read, what is left out, and no answe
 	await flow.open();
 	await flow.action('studyImport', undefined);
 	assert.match(html(), /Save 2 questions/);
-	assert.match(html(), /AZ-104[^]*Suggested from the questions/);
+	assert.match(html(), /AZ-104[^]*Suggested from the document/);
 	assert.ok(!log.calls.includes('importKeys') && !html().includes('Answer key'), 'the keys stay hidden');
 	assert.doesNotMatch(html(), /<script>|<img src=x/);
 	assert.doesNotMatch(html(), /\[\[table/);
