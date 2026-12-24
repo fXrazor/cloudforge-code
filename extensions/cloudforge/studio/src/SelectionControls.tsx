@@ -21,6 +21,7 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
 import { selectionUnits } from './selectionGeometry.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
 /** The alignment grid, row by row: across then down, each ending with its even spacing. */
@@ -135,7 +136,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  const frames = drawings.filter(item => item.kind === 'frame'); const slides = frames.length > 0 && frames.every(item => item.slide);
  const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
  const units = selectionUnits(architecture, ids).length;
- const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? 'Kanban board' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource?.label || resource?.name || 'Resource');
+ const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? 'Kanban board' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource ? resourceTitle(resource, architecture) : 'Resource');
  return <section className="selection-controls nodrag nopan" aria-label="Selection controls" aria-keyshortcuts="Alt+F10"
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
   {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
@@ -176,7 +177,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
 					<DropdownMenu.Item className="canvas-context-item" disabled={!visualParentId(resource)} onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: null, mode: 'visual' })}>Canvas</DropdownMenu.Item>
 					{architecture.resources.filter(parent => parent.id !== resource.id && isResourceContainer(parent)).map(parent =>
 						<DropdownMenu.Item key={parent.id} className="canvas-context-item" disabled={visualParentId(resource) === parent.id || !visualResourcePlacement(architecture, resource, parent.id).ok}
-							onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: parent.id, mode: 'visual' })}>{parent.label || parent.name}</DropdownMenu.Item>)}
+							onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: parent.id, mode: 'visual' })}>{resourceTitle(parent, architecture)}</DropdownMenu.Item>)}
 				</DropdownMenu.SubContent>
 			</DropdownMenu.Portal>
 		</DropdownMenu.Sub>}

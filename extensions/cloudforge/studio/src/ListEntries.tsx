@@ -3,6 +3,7 @@ import type { AttrDef } from './cloudlab-core/catalog/index.ts';
 import { acceptsVariable, type ListEntry, type ResourceRefCandidate } from './fieldBindings.ts';
 import { objectVariablePaths, type VariableDefinition } from './variables.ts';
 import { fieldLabel } from './fieldLabel.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 /** Variables (and object variable leaves) that fit one entry of the list. */
 function entryVariables(variables: VariableDefinition[], element: Pick<AttrDef, 'type'>) {
@@ -45,7 +46,7 @@ export function ListEntries({ id, labelId, name, entries, element, variables, ca
 				</select>
 				: <select aria-label={label + ' entry ' + (index + 1) + ' reference'} value={entry.resourceId + ':' + entry.attribute} onChange={event => { const choice = candidates.find(candidate => candidate.resource.id + ':' + candidate.attribute === event.target.value); if (choice) { set(index, { kind: 'ref', resourceId: choice.resource.id, attribute: choice.attribute }); } }}>
 					{!candidates.some(candidate => candidate.resource.id === entry.resourceId && candidate.attribute === entry.attribute) && <option value={entry.resourceId + ':' + entry.attribute}>Missing resource</option>}
-					{candidates.map(candidate => { const current = candidate.resource.id === entry.resourceId && candidate.attribute === entry.attribute; const note = current ? '' : candidate.inUseBy ? ' (in use by ' + (candidate.inUseBy.label || candidate.inUseBy.name) + ')' : listed(candidate) ? ' (already in this list)' : ''; return <option key={candidate.resource.id + ':' + candidate.attribute} value={candidate.resource.id + ':' + candidate.attribute} disabled={!!note}>{(candidate.resource.label || candidate.resource.name) + ' · ' + candidate.expression + note}</option>; })}
+					{candidates.map(candidate => { const current = candidate.resource.id === entry.resourceId && candidate.attribute === entry.attribute; const note = current ? '' : candidate.inUseBy ? ' (in use by ' + (resourceTitle(candidate.inUseBy, { variables })) + ')' : listed(candidate) ? ' (already in this list)' : ''; return <option key={candidate.resource.id + ':' + candidate.attribute} value={candidate.resource.id + ':' + candidate.attribute} disabled={!!note}>{(resourceTitle(candidate.resource, { variables })) + ' · ' + candidate.expression + note}</option>; })}
 				</select>}
 			<button type="button" className="literal-remove" aria-label={'Remove entry ' + (index + 1)} title={'Remove entry ' + (index + 1)} onClick={() => onChange(entries.filter((_, position) => position !== index))}><X size={14} aria-hidden="true"/></button>
 		</div>)}

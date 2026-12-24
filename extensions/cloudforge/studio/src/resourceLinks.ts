@@ -24,6 +24,7 @@ import { withInferredReferenceTypes } from './referenceInference.ts';
 import { resourceDefinition } from './fixture.ts';
 import { inheritedReferences } from './resourceHierarchy.ts';
 import { fieldLabel } from './fieldLabel.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 /** Type names of resources that exist to join two others. */
 export const ASSOCIATION_TYPE = /_(association|associations|attachment|attachments|assignment|binding|membership|member|peering|link)$/;
@@ -161,7 +162,7 @@ export function associationConflictReason(
 	if (option.type === 'azurerm_subnet_network_security_group_association') {
 		const subnet = option.self.field === 'subnet_id' ? resource : option.other?.field === 'subnet_id' ? target : undefined;
 		if (subnet && NSG_FORBIDDEN_SUBNETS.has(subnet.name.trim())) {
-			return 'Azure does not allow associating an NSG with ' + subnet.name + '.';
+			return 'Azure does not allow associating an NSG with ' + resourceTitle(subnet, architecture) + '.';
 		}
 	}
 	const singleSlot = SINGLE_SLOT_ASSOCIATIONS[option.type];
@@ -174,7 +175,7 @@ export function associationConflictReason(
 					|| inheritedReferences(architecture, item).some(reference => reference.source.id === slotResource.id && reference.path.join('.') === singleSlot.field);
 			});
 			if (existing) {
-				return slotResource.name + ' already has ' + singleSlot.label + ' (' + existing.name + ').';
+				return resourceTitle(slotResource, architecture) + ' already has ' + singleSlot.label + ' (' + resourceTitle(existing, architecture) + ').';
 			}
 		}
 	}

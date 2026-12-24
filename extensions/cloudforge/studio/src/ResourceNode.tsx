@@ -37,6 +37,7 @@ import { resourceIntelligence } from './providerKnowledge.ts';
  */
 import type { CostBadgeView } from './costBadges.ts';
 import type { CommentPinView } from './canvasComments.ts';
+import { resourceTitle } from './resourceNaming.ts';
 export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; dispatch: Dispatch<Action>; dependencies: string[]; autoSpacing: boolean; onConnections:(id:string)=>void; findings: Diagnostic[]; childCount:number; onReview:(id:string)=>void; origin: { x:number; y:number }; variables?: VariableDefinition[];
 	/** Distinct configured inputs and dependents (from infrastructure relationships). */
 	incomingCount: number; outgoingCount: number;
@@ -64,17 +65,17 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	const { boundName, boundRegion, incomingCount, outgoingCount } = data;
 	const knowledge = resourceIntelligence(metadata.type);
 	const costBadge = data.cost ? <span className={'node-cost-badge is-'+data.cost.tone} title={data.cost.title} aria-label={'Estimated cost: '+data.cost.text}>{data.cost.text}</span> : null;
-	const commentPin = data.comment ? <button className={'node-comment-pin nodrag nopan is-'+data.comment.severity} aria-label={data.comment.count+' canvas comment'+(data.comment.count===1?'':'s')+' on '+data.resource.name} title={data.comment.title} onClick={event=>{event.stopPropagation();data.onComment?.(data.comment!.id);}}><MessageSquare size={11}/><span>{data.comment.count}</span></button> : null;
-	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+data.resource.name} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
+	const commentPin = data.comment ? <button className={'node-comment-pin nodrag nopan is-'+data.comment.severity} aria-label={data.comment.count+' canvas comment'+(data.comment.count===1?'':'s')+' on '+resourceTitle(data.resource, data)} title={data.comment.title} onClick={event=>{event.stopPropagation();data.onComment?.(data.comment!.id);}}><MessageSquare size={11}/><span>{data.comment.count}</span></button> : null;
+	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+resourceTitle(data.resource, data)} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
 	const docBadge = <DocBadge id={data.resource.id} doc={data.resource.doc}/>;
-	const styleSwitch = (icon: boolean) => !technical && !data.resource.canvasLocked && <ContainerStyleSwitch id={data.resource.id} name={data.resource.label || data.resource.name} icon={icon} dispatch={data.dispatch}/>;
+	const styleSwitch = (icon: boolean) => !technical && !data.resource.canvasLocked && <ContainerStyleSwitch id={data.resource.id} name={resourceTitle(data.resource, data)} icon={icon} dispatch={data.dispatch}/>;
 	if (data.extent) {
 		return <div className={'resource-icon-container' + (selected ? ' is-selected' : '')}>
 			{/* Shown while selected or dropped on, so it is clear what is inside. */}
 			<span className="icon-container-extent" style={{ left: data.extent.x, top: data.extent.y, width: data.extent.width, height: data.extent.height }} aria-hidden="true"/>
 			<Ports label="Infrastructure"/>
 			<img src={'./assets/' + graphic.icon} alt="" draggable={false}/>
-			<span className="icon-container-name"><strong>{data.resource.label || data.resource.name}</strong><small>{metadata.label}</small>{styleSwitch(true)}</span>
+			<span className="icon-container-name"><strong>{resourceTitle(data.resource, data)}</strong><small>{metadata.label}</small>{styleSwitch(true)}</span>
 			{data.resource.canvasLocked && <LockKeyhole className="icon-container-lock" size={12} aria-label="Canvas locked"/>}{issueButton}{commentPin}{docBadge}
 		</div>;
 	}
@@ -84,7 +85,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			<ContainerBorderHit filled={!!containerFill && !technical && !data.resource.canvasLocked} />
 			<ElementResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
-			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt="" draggable={false}/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
+			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt="" draggable={false}/><strong>{resourceTitle(data.resource, data)}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
 			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
 			{!data.childCount&&<div className="container-empty">Drop compatible resources here<span>Configure inheritance and attachments in Parameters</span></div>}
 		</div>;
@@ -101,7 +102,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 				{commentPin}{docBadge}
 				{technical && <span title={metadata.label}>{metadata.label}</span>}
 			</div>
-			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??data.resource.name}><Breakable text={(technical && boundName) || data.resource.label || data.resource.name || 'Unnamed resource'}/></strong>
+			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??resourceTitle(data.resource, data)}><Breakable text={resourceTitle(data.resource, data)}/></strong>
 			<span className="resource-node-caption" title={technical ? metadata.type : metadata.label}>{technical ? metadata.type : metadata.label}</span>
 			{costBadge}
 			{technical && (
@@ -110,7 +111,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 					{data.settings.slice(0, 2).map(({ name, text }) => {
 						return <div className="node-summary-field" key={name}><span>{name}</span><code title={text}>{text}</code></div>;
 					})}
-					<div className="technical-node-footer"><button className="nodrag nopan node-relationships" aria-label={'Inspect relationships for ' + data.resource.name} onClick={event => { event.stopPropagation(); data.onConnections(data.resource.id); }}><span>{incomingCount} inputs</span><span>{outgoingCount} dependents</span></button><button className={'nodrag nopan '+(data.findings.length?'node-warning':'node-check')} onClick={()=>data.onReview(data.resource.id)}>{data.findings.length?data.findings.length+' local issues · Review':'Local checks clear'}</button><span className="technical-layer" title={knowledge.reviewStatus === 'documented' ? 'Documented infrastructure role; configuration is a draft, not observed cloud state.' : 'Provider semantics have not been reviewed for this type.'}>{knowledge.layer === 'unknown' ? 'Unreviewed type' : knowledge.layer}</span></div></div>
+					<div className="technical-node-footer"><button className="nodrag nopan node-relationships" aria-label={'Inspect relationships for ' + resourceTitle(data.resource, data)} onClick={event => { event.stopPropagation(); data.onConnections(data.resource.id); }}><span>{incomingCount} inputs</span><span>{outgoingCount} dependents</span></button><button className={'nodrag nopan '+(data.findings.length?'node-warning':'node-check')} onClick={()=>data.onReview(data.resource.id)}>{data.findings.length?data.findings.length+' local issues · Review':'Local checks clear'}</button><span className="technical-layer" title={knowledge.reviewStatus === 'documented' ? 'Documented infrastructure role; configuration is a draft, not observed cloud state.' : 'Provider semantics have not been reviewed for this type.'}>{knowledge.layer === 'unknown' ? 'Unreviewed type' : knowledge.layer}</span></div></div>
 			)}
 		</div>
 	);

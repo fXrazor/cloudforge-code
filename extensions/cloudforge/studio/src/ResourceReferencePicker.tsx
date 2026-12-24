@@ -8,8 +8,11 @@ import { Check, Link2, Search, X } from 'lucide-react';
 import type { AttrDef } from './cloudlab-core/catalog/index.ts';
 import type { ResourceRefCandidate, ResourceRefEntry } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
+import type { Architecture } from './model.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
-export function ResourceReferencePicker({ name, definition, candidates, selected, onSelect }: {
+export function ResourceReferencePicker({ name, definition, candidates, selected, onSelect, architecture }: {
+	architecture?: Pick<Architecture, 'variables'>;
 	name: string;
 	definition?: AttrDef;
 	candidates: ResourceRefCandidate[];
@@ -31,9 +34,9 @@ export function ResourceReferencePicker({ name, definition, candidates, selected
 		const needle = query.toLowerCase();
 		return candidates.filter(candidate => {
 			const meta = resourceDefinition(candidate.resource);
-			return (candidate.resource.name + ' ' + (candidate.resource.label ?? '') + ' ' + meta.type + ' ' + candidate.expression).toLowerCase().includes(needle);
+			return (resourceTitle(candidate.resource, architecture) + ' ' + meta.type + ' ' + candidate.expression).toLowerCase().includes(needle);
 		});
-	}, [open, candidates, query]);
+	}, [open, candidates, query, architecture]);
 
 	function changeOpen(next: boolean) {
 		if (next && trigger.current) {
@@ -75,9 +78,9 @@ export function ResourceReferencePicker({ name, definition, candidates, selected
 					const key = `${candidate.resource.id}:${candidate.attribute}`;
 					const active = selectedKeys.has(key);
 					const held = !active && candidate.inUseBy;
-					const heldBy = held ? (held.label || held.name) : '';
+					const heldBy = held ? (resourceTitle(held, architecture)) : '';
 					return <button type="button" key={key} className={'resource-ref-picker-item' + (held ? ' is-in-use' : '')} aria-label={'Reference ' + candidate.expression + (held ? ', already attached to ' + heldBy : '')} aria-pressed={active} disabled={!!held} title={held ? 'Already attached to ' + heldBy + '. Remove it there first.' : undefined} onClick={() => toggle(candidate)}>
-						<span><img src={'./assets/' + meta.icon} alt="" /><strong>{candidate.resource.label || candidate.resource.name}</strong>{held ? <small className="resource-ref-in-use">In use by {heldBy}</small> : <small>.{candidate.attribute}</small>}{active && <Check size={13} className="resource-ref-check" />}</span>
+						<span><img src={'./assets/' + meta.icon} alt="" /><strong>{resourceTitle(candidate.resource, architecture)}</strong>{held ? <small className="resource-ref-in-use">In use by {heldBy}</small> : <small>.{candidate.attribute}</small>}{active && <Check size={13} className="resource-ref-check" />}</span>
 						<span><code>{candidate.expression}</code></span>
 					</button>;
 				})}</div>

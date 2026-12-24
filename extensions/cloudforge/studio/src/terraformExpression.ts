@@ -14,6 +14,7 @@ import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceDefinition } from './fixture.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { formatStructuredExpression, parseStructuredExpression } from './structuredExpression.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type ExpressionPart =
 	| { readonly kind: 'resource'; readonly address: string; readonly attribute?: string; readonly resource?: Resource; readonly data: boolean }
@@ -126,7 +127,7 @@ export function expressionSummary(expression: string, architecture: Pick<Archite
 	if (part) {
 		const known = part.resource ? undefined : wellKnownData(part.address);
 		return {
-			title: part.resource ? part.resource.label || part.resource.name : known ? known[0].toUpperCase() + known.slice(1) : part.address,
+			title: part.resource ? resourceTitle(part.resource, architecture) : known ? known[0].toUpperCase() + known.slice(1) : part.address,
 			...(part.attribute ? { detail: fieldLabel(part.attribute) } : {}), ...(part.resource ? { resource: part.resource } : {}), code: !part.resource && !known, ...(missing ? { missing } : {}),
 		};
 	}
@@ -134,12 +135,12 @@ export function expressionSummary(expression: string, architecture: Pick<Archite
 }
 
 /** One plain sentence about what the expression does. */
-export function describeExpression(expression: string, parts: readonly ExpressionPart[]): string {
+export function describeExpression(expression: string, parts: readonly ExpressionPart[], architecture?: Pick<Architecture, 'variables'>): string {
 	const text = expression.trim();
 	const resources = parts.filter((part): part is Extract<ExpressionPart, { kind: 'resource' }> => part.kind === 'resource');
 	const variables = parts.filter(part => part.kind === 'variable');
 	const functions = expressionFunctions(text);
-	const name = (part: Extract<ExpressionPart, { kind: 'resource' }>) => part.resource ? (part.resource.label || part.resource.name) + ' (' + resourceDefinition(part.resource).label + ')' : wellKnownData(part.address) ?? part.address;
+	const name = (part: Extract<ExpressionPart, { kind: 'resource' }>) => part.resource ? resourceTitle(part.resource, architecture) + ' (' + resourceDefinition(part.resource).label + ')' : wellKnownData(part.address) ?? part.address;
 	const part = singleResource(text, parts);
 	if (part) {
 		return part.attribute ? 'Uses the ' + (part.attribute === 'id' ? 'ID' : fieldLabel(part.attribute).toLowerCase()) + ' of ' + name(part) + '.' : 'Uses ' + name(part) + '.';

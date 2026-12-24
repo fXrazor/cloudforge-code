@@ -9,6 +9,7 @@ import { resourceDefinition } from './fixture.ts';
 import { resourceAddress } from './resourceHierarchy.ts';
 import { assignedDefinitionParameters, parameterMismatch, policyFindings, prettyJson, type Json, type PolicyFinding, type PolicyKind } from './policyDocuments.ts';
 import { templatesFor, type PolicyTemplate } from './policyTemplates.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 type JsonObject = { [key: string]: Json };
 const isObject = (value: Json | undefined): value is JsonObject => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -69,7 +70,7 @@ export function PolicyEditor({ resource, attribute, kind, architecture, initial,
 	];
 	const use = (item: PolicyTemplate) => { setTemplate(item); change(item.value); setTab(hasBuilder ? 'builder' : 'json'); };
 	const references = useMemo(() => canvasReferences(architecture, resource), [architecture, resource]);
-	const title = kind.label + ' · ' + resource.name;
+	const title = kind.label + ' · ' + resourceTitle(resource, architecture);
 
 	return (
 		<dialog ref={dialog} className="draft-save-dialog policy-editor" aria-labelledby="policy-editor-title" onCancel={event => { event.preventDefault(); onClose(); }}>

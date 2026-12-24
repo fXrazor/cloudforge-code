@@ -103,11 +103,11 @@ test('graph presentation and pins stay outside the architecture history', () => 
 	assert.equal(history.past.length, 0);
 	assert.deepEqual(graphPresentationReducer(presentation, { type: 'clearPins' }).pins, {});
 	// Configuration edits from the graph are allowed; placement and structure edits are refused.
-	const allowed: Action[] = [{ type: 'update', id: 'cluster', patch: { label: 'AKS' } }, { type: 'update', id: 'cluster', patch: { settings: { a: 'b' } } }, { type: 'bindResourceRef', id: 'cluster', target: { kind: 'setting', name: 'x' } }];
+	const allowed: Action[] = [{ type: 'update', id: 'cluster', patch: { name: 'aks' } }, { type: 'update', id: 'cluster', patch: { settings: { a: 'b' } } }, { type: 'bindResourceRef', id: 'cluster', target: { kind: 'setting', name: 'x' } }];
 	const refused: Action[] = [{ type: 'move', id: 'cluster', mode: 'technical', position: { x: 0, y: 0 } }, { type: 'move', id: 'cluster', mode: 'visual', position: { x: 0, y: 0 } }, { type: 'placeResource', id: 'cluster', mode: 'visual' }, { type: 'resizeContainer', id: 'network', position: { x: 0, y: 0 }, width: 1, height: 1 }, { type: 'delete', id: 'cluster' }, { type: 'connect', source: 'a', target: 'b' }, { type: 'undo' }, { type: 'redo' }, { type: 'update', id: 'cluster', patch: { label: 'x', iconKind: 'storage' } }];
 	assert.ok(allowed.every(graphEditAllowed)); assert.ok(refused.every(action => !graphEditAllowed(action)));
 	history = historyReducer(history, allowed[0]);
-	assert.equal(history.present.resources.find(resource => resource.id === 'cluster')!.label, 'AKS');
+	assert.equal(history.present.resources.find(resource => resource.id === 'cluster')!.name, 'aks');
 	assert.deepEqual(history.present.resources.find(resource => resource.id === 'cluster')!.positions, sampleArchitecture().resources.find(resource => resource.id === 'cluster')!.positions);
 });
 
@@ -551,7 +551,7 @@ test('bundledGraphSvg exports radial hierarchical edge-bundling layout with colo
 test('a scope column is wide enough for its title, so titles never run into the next column', () => {
 	const architecture = hubSpokeArchitecture();
 	const long = 'azurerm_resource_group.a_very_long_resource_group_name_for_testing';
-	const renamed = { ...architecture, resources: architecture.resources.map(resource => resource.id === 'rg-hub' ? { ...resource, label: long } : resource) };
+	const renamed = { ...architecture, resources: architecture.resources.map(resource => resource.id === 'rg-hub' ? { ...resource, name: long } : resource) };
 	const scopes = layout(renamed, { layout: 'scopes' }).result;
 	const column = scopes.columns.find(item => item.label === long)!;
 	assert.ok(column, 'the long title is a column');

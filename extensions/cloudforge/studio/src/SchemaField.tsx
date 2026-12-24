@@ -18,6 +18,7 @@ import { resourceDefinition } from './fixture.ts';
 import type { Architecture, Resource } from './model.ts';
 import { helpTip } from './fieldHelp.ts';
 import { FieldIssueMarker } from './FieldIssueMarker.tsx';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type FieldInheritance = { reference?: InheritedReference; available?: InheritedReference; onInherit: (enabled:boolean)=>void; onReveal?: (id:string)=>void };
 export type FieldList = { binding?: ResourceRefBinding; candidates: ResourceRefCandidate[]; issue?: string; onChange: (items: ListEntry[] | null) => void };
@@ -92,20 +93,20 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 			</div>
 			{onBind && !terraform ? <div className="field-value-mode" role="group" aria-label={name+' value mode'}>
 				<button aria-pressed={!binding&&!reference&&!refBinding&&!mixed} onClick={fixed}>Value</button>
-				{canReference && <ResourceReferencePicker name={name} definition={definition} candidates={resourceReference.candidates} selected={resourceReference.binding?.refs ?? []} onSelect={headingRefSelect} />}
+				{canReference && <ResourceReferencePicker architecture={resourceReference.architecture} name={name} definition={definition} candidates={resourceReference.candidates} selected={resourceReference.binding?.refs ?? []} onSelect={headingRefSelect} />}
 				<VariablePicker onManageVariables={onManageVariables} sensitiveField={isSensitiveProperty(name,definition?.sensitive)} name={name} variables={variables} selectedId={binding?.variableId} selectedPath={binding?.path} definition={definition} onSelect={onBind}/>
 			</div>:null}
 		</div>
 		{terraform ? <TerraformField id={id} labelId={id+'-label'} name={name} definition={definition} terraform={terraform} alternatives={alternatives} docsUrl={docsUrl}/> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
 			<span className="inheritance-label" title={'Inherited from the container · '+reference.expression}><CornerDownRight size={13}/>Inherited</span>
-			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{reference.source.label||reference.source.name}</strong><span>{reference.attribute}</span></button>
+			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{resourceTitle(reference.source, resourceReference?.architecture ?? { variables })}</strong><span>{reference.attribute}</span></button>
 			<button className="inheritance-override" onClick={fixed}>Use own value</button>
 		</div> : refBinding ? <div className="resource-ref-field" id={id} role="group" aria-labelledby={id+'-label'} aria-describedby={id+'-help'}>
 			<div className="resource-ref-chips">{refBinding.refs.map(entry => {
 				const target = resourceReference?.architecture?.resources.find(item => item.id === entry.resourceId);
 				const expr = target ? resourceAddress(target) + '.' + entry.attribute : 'Missing resource';
 				return <div key={entry.resourceId + ':' + entry.attribute} className="resource-ref-chip">
-					{target ? <button className="inheritance-source" onClick={() => resourceReference?.onReveal?.(target.id)} title={expr}><img src={'./assets/' + resourceDefinition(target).icon} alt="" /><strong>{target.label || target.name}</strong><span>.{entry.attribute}</span></button> : <span className="resource-ref-missing">Missing resource (.{entry.attribute})</span>}
+					{target ? <button className="inheritance-source" onClick={() => resourceReference?.onReveal?.(target.id)} title={expr}><img src={'./assets/' + resourceDefinition(target).icon} alt="" /><strong>{resourceTitle(target, resourceReference?.architecture)}</strong><span>.{entry.attribute}</span></button> : <span className="resource-ref-missing">Missing resource (.{entry.attribute})</span>}
 					<button className="resource-ref-remove" aria-label={'Remove reference ' + expr} title={refBinding.refs.length > 1 ? 'Remove' : 'Use own value'} onClick={() => { const next = refBinding.refs.filter(item => !(item.resourceId === entry.resourceId && item.attribute === entry.attribute)); if (next.length) { resourceReference?.onSelect(next); } else { fixed(); } }}><X size={12} /></button>
 				</div>;
 			})}</div>

@@ -684,7 +684,7 @@ test('copying a nested container remaps its hierarchy and inheritance while keep
  const copied=applyCanvasCommand(architecture,{kind:'duplicate',fragment,idMap:ids,offset:50});
  assert.equal(copied.resources.find(resource=>resource.id==='copy-subnet')!.parentId,'copy-network');
  assert.equal(copied.resources.find(resource=>resource.id==='copy-vm')!.parentId,'copy-subnet');
- assert.match(terraformCode(copied,'copy-vm'),/azurerm_resource_group\.rg-production_copy\.name/);
+ assert.match(terraformCode(copied,'copy-vm'),/azurerm_resource_group\.rg_production_copy\.name/);
  assert.deepEqual(copied.resources.slice(0,architecture.resources.length),architecture.resources);
  const locked={...architecture,resources:architecture.resources.map(resource=>resource.id==='vm'?{...resource,canvasLocked:true}:resource)};
  assert.equal(applyCanvasCommand(locked,{kind:'delete',ids:['resource-group']}),locked);
@@ -1073,7 +1073,7 @@ test('duplicate redirects explicit Terraform dependencies only when their target
 	assert.deepEqual(copied.resources.find(resource => resource.id === 'vm-copy')?.meta?.dependsOn, ['nic-copy', 'network']);
 	assert.deepEqual(vm.meta.dependsOn, ['nic', 'network']);
 	const vmCopyHcl = terraformCode(copied, 'vm-copy');
-	assert.match(vmCopyHcl, /azurerm_network_interface\.nic-application_copy/);
+	assert.match(vmCopyHcl, /azurerm_network_interface\.nic_application_copy/);
 	assert.match(vmCopyHcl, /azurerm_virtual_network\.vnet-production/);
 });
 

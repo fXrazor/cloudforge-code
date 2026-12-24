@@ -27,7 +27,7 @@ import { ResourceOutputs } from './ResourceOutputs.tsx';
 import { ResourceLinks } from './ResourceLinks.tsx';
 import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, hasRefBinding, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
-import { namePatch } from './resourceNaming.ts';
+import { earlierCanvasName, hasNameArgument, namePatch, renameResource, resourceTitle } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
 import { addressHint, addressRanges, AZURE_SUBNET_DELEGATIONS, blockHints, buildDelegationBlock, formatUtilizationLabel, inlineSubnetsToConvert, ipv4Range, ipv6Range, networkAddressPlan, nextFreeRange, planMultiAzSubnets, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
 import { inlineAwsSgRulesToConvert, inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, type InlineAwsSgRuleConversion, type InlineNsgRuleConversion, type InlineRouteConversion } from './providerFormRules.ts';
@@ -199,7 +199,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 	const key = bindingKey(target);
 	const canBind = !!architecture && canBindField(resource, target);
 	const extra = extraFieldValue(resource,target);
-	return {path:path.join('.'),docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:'string',description:'Sensitive value for '+(resource.label||resource.name)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
+	return {path:path.join('.'),docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:'string',description:'Sensitive value for '+resourceTitle(resource, architecture)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
 		...(extra!==undefined?{terraform:{expression:terraformValueText(extra),onConfigure:onConfigureTerraform?()=>onConfigureTerraform(path.at(-1)):undefined,
 			onUnlink:()=>{const next=withoutExtraFieldValue(resource,target);if(next!==undefined){dispatch({type:'update',id:resource.id,patch:{terraformExtras:next??undefined}});}},
 			architecture,onRevealResource,onManageVariables,
@@ -469,7 +469,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
  }
 
 	const poolFields = resource.kind === 'cluster' ? ['Node count', 'VM size'] : [];
-	const settings = Object.entries(resource.settings);
+	// The name has its own field at the top of the form.
+	const settings = Object.entries(resource.settings).filter(([name]) => name !== 'name' || !hasNameArgument(resource) || !!resource.fieldBindings?.[bindingKey({ kind: 'setting', name })]);
 	const paths = new Set(settings.map(([name])=>fieldTargetPath(resource,{kind:'setting',name}).join('.')));
 	for (const property of properties) {
 		if (['name', 'location', 'region'].includes(property.name) || paths.has(property.name)) { continue; }
@@ -481,6 +482,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	}
 	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
+	const fixedName = hasSource && !hasNameArgument(resource) && resourceTitle(resource, architecture) === terraformIdentifier(resource) ? terraformIdentifier(resource) : undefined;
+	const earlierName = earlierCanvasName(resource, architecture);
+	const earlierRename = earlierName ? renameResource(resource, earlierName, architecture, !!hasSource) : undefined;
 	// Only what the form does not show as a field of its own.
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path) && !paths.has(item.path) && item.path !== 'name' && item.path !== regionField);
 	return (
@@ -488,7 +492,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
 			{architecture && <AccessGrants key={'access-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch}/>}
 			<div className="resource-primary-name">
-				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name shown in your cloud account. Terraform uses a separate label to link resources in code.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
+				{fixedName ? <label>Name<input readOnly value={fixedName} title="This resource has no name in the cloud, so CloudForge shows its Terraform name. That name is fixed once the resource is saved." /></label>
+				: hasNameArgument(resource) || resourceTitle(resource, architecture) === terraformIdentifier(resource) ? <SchemaField name="Name" value={hasNameArgument(resource) && resource.settings.name || resource.name} definition={{name:'name',type:'string',description:hasSource ? 'Most clouds rebuild a resource when its name changes.' : 'The name in your cloud account.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/> : null}
+				{earlierName && <div className="earlier-canvas-name" role="note"><p>This was called “{earlierName}” on the canvas only. The canvas shows the resource name now.</p>
+					{!('problem' in earlierRename!) && <button type="button" className="quiet-button" title={hasSource ? 'Clouds usually rebuild a resource when its name changes' : undefined} onClick={() => dispatch({ type: 'update', id: resource.id, patch: { ...earlierRename!.patch, label: undefined } })}>Use as the name</button>}
+					<button type="button" className="quiet-button" onClick={() => dispatch({ type: 'update', id: resource.id, patch: { label: undefined } })}>Forget it</button></div>}
 			</div>
 			{(() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
@@ -639,7 +647,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 						</div>
 					</label>
 					<details className="form-section form-subsection-advanced">
-						<summary>Terraform label in code</summary>
+						<summary>Terraform name in code</summary>
 						<div className="form-section-body">
 							<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
 						</div>
@@ -655,7 +663,6 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				<summary>Presentation</summary>
 				<div className="form-section-body">
 					<ResourceIconPicker resource={resource} dispatch={dispatch}/>
-					<label>Canvas label (optional)<input value={resource.label ?? ''} placeholder={resource.name} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value } })} /></label>
 					{!isResourceContainer(resource)&&<label>Icon size<input aria-label="Resource icon size" type="number" min={24} max={160} step={4} disabled={resource.canvasLocked} value={resource.iconSize ?? 48} onChange={event => { const iconSize = Number(event.target.value); if (iconSize >= 24 && iconSize <= 160) { dispatch({ type: 'resizeResource', id: resource.id, position: resource.positions.visual, iconSize }); } }}/></label>}
 				</div>
 			</details>
@@ -841,7 +848,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 									: boundVar ? 'var.' + boundVar.name : 'no range';
 								return (
 									<li key={child.id} className="separate-child-row">
-										<button type="button" className="separate-child-link" title={resourceDefinition(child).type + '.' + terraformIdentifier(child)} onClick={() => onRevealResource?.(child.id)}>{child.name || terraformIdentifier(child)}</button>
+										<button type="button" className="separate-child-link" title={resourceDefinition(child).type + '.' + terraformIdentifier(child)} onClick={() => onRevealResource?.(child.id)}>{resourceTitle(child, architecture)}</button>
 										<span className="separate-child-cidr">{rangeLabel}</span>
 									</li>
 								);
@@ -932,7 +939,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 					{separate.attachable.length > 0 && inlineCount === 0 && (
 						<div className="subnet-attach-row">
 							<select aria-label={'Attach existing ' + separate.label.toLowerCase()} value={selectedAttachId} onChange={event => setAttachSubnetId(event.target.value)}>
-								{separate.attachable.map(item => <option key={item.id} value={item.id}>{item.name || terraformIdentifier(item)}</option>)}
+								{separate.attachable.map(item => <option key={item.id} value={item.id}>{resourceTitle(item, architecture)}</option>)}
 							</select>
 							<button type="button" className="quiet-button" disabled={!selectedAttachId} onClick={() => { if (selectedAttachId) { dispatch({ type: 'placeResource', id: selectedAttachId, parentId: resource.id, mode: 'visual' }); setAttachSubnetId(''); } }}>Attach existing</button>
 						</div>
@@ -996,10 +1003,10 @@ function TerraformIdentifierField({ resource, architecture, dispatch, sourceBack
 	// Renaming a saved block needs a moved block to keep the deployed resource. Until that is a full,
 	// reviewed feature the canvas does not write one: the identifier of a saved resource is fixed here.
 	const help = sourceBacked
-		? 'Other resources refer to ' + type + '.' + current + '. Renaming a saved label can make Terraform plan a replacement. Use a moved block in code to keep its state.'
-		: 'Other resources will refer to ' + type + '.' + current + '. This label follows the cloud name until you edit it or save the resource.';
+		? 'Other resources refer to ' + type + '.' + current + '. Renaming it in saved code can make Terraform plan a replacement. Use a moved block in code to keep its state.'
+		: 'Other resources will refer to ' + type + '.' + current + '. It follows the resource name until you edit it or save the resource.';
 	return <div className="terraform-identifier-field">
-		<label>Block label<input aria-describedby={resource.id + '-tfid-help'} aria-invalid={!!issue} value={value} spellCheck={false} readOnly={sourceBacked}
+		<label>Terraform name<input aria-describedby={resource.id + '-tfid-help'} aria-invalid={!!issue} value={value} spellCheck={false} readOnly={sourceBacked}
 			onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { commit(); } if (event.key === 'Escape') { setDraft(undefined); } }} /></label>
 		<p id={resource.id + '-tfid-help'} className={issue ? 'schema-field-error' : 'field-help'}>{issue ?? help}{sourceBacked && onOpenSource && !issue && <> <button type="button" className="quiet-button" onClick={onOpenSource}>Open code</button></>}</p>
 	</div>;
