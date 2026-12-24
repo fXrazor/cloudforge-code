@@ -31,6 +31,7 @@ import { registerCloudForgeChatParticipant } from './chatParticipant';
 
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
 import { ProposalDiffProvider } from './proposalDiff';
+import type { ChangeReview } from '../aiStudio/aiStudioModel.ts';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
 import type { AiProviderView } from '../ai/model';
 import {
@@ -336,7 +337,7 @@ class CloudForgeLearnTreeProvider implements TreeDataProvider<LearnTreeNode>, Di
 	}
 }
 
-export function activateLearning(context: ExtensionContext, host: LearningHost): void {
+export function activateLearning(context: ExtensionContext, host: LearningHost): ChangeReview {
 	const store = new LearningStore(host);
 	const mcp = registerCloudForgeMcpProvider({
 		callService: (method, params) => host.callService(method, params),
@@ -445,11 +446,20 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		void window.showInformationMessage(statusMessage);
 	}
 
-	async function applyProposalGuarded(proposalId: string): Promise<void> {
+	/** `asked` is true when the person already pressed Apply on a card that names the change and its files. */
+	async function applyProposalGuarded(proposalId: string, asked = false): Promise<'applied' | 'outdated' | 'failed'> {
 		const graph = host.getGraph();
 		const proposal = store.record?.proposals.find(p => p.proposalId === proposalId);
 		if (!graph || !proposal) {
-			return;
+			return 'failed';
+		}
+		if (proposal.baseSourceRevision !== graph.sourceRevision) {
+			await host.reloadActiveArchitecture();
+			if (host.getGraph()?.sourceRevision !== proposal.baseSourceRevision) {
+				void window.showWarningMessage(l10n.t(staleUserMessage(true)));
+				return 'outdated';
+			}
+			return applyProposalGuarded(proposalId, asked);
 		}
 		const preview = await host.callService<unknown>('previewFocusedSaveBatch', {
 			workspaceId: graph.workspaceId,
@@ -463,20 +473,20 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		if (!preview.ok || !isRecord(preview.value) || typeof preview.value.previewToken !== 'string') {
 			const code = preview.ok ? 'SERVICE_ERROR' : preview.error.code;
 			void window.showErrorMessage(l10n.t('Proposal save preview failed ({0}). Refresh the architecture and try again.', code));
-			return;
+			return code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
 		const fileList = proposal.files.map(f => f.fileName).join(', ');
 		const warning = proposal.findings.length > 0
 			? l10n.t(' Warning: {0} sensitive literal finding(s) were flagged in this proposal.', proposal.findings.length)
 			: '';
 		const confirmAction = l10n.t('Apply Proposal Changes');
-		const choice = await window.showWarningMessage(
+		const choice = asked && !proposal.findings.length ? confirmAction : await window.showWarningMessage(
 			l10n.t('Apply "{0}" to {1} ({2})?{3}', proposal.title, host.architectureName() ?? 'architecture', fileList, warning),
 			{ modal: true },
 			confirmAction
 		);
 		if (choice !== confirmAction) {
-			return;
+			return 'failed';
 		}
 		// Mark accepted while the live source revision still matches baseSourceRevision
 		// (before applyFocusedSaveBatch advances the revision on disk).
@@ -495,7 +505,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			}
 			await store.refresh();
 			renderPanel();
-			return;
+			return accepted.error.code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
 		// Restore Center: a checkpoint first, then the AI change as one attributable revision.
 		const historyRef = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
@@ -518,18 +528,19 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			void window.showErrorMessage(l10n.t('Applying proposal changes failed ({0}).', applied.error.code));
 			await store.refresh();
 			renderPanel();
-			return;
+			return 'failed';
 		}
 		statusMessage = l10n.t('Applied "{0}" ({1} file(s)).', proposal.title, proposal.files.length);
 		await host.reloadActiveArchitecture();
 		await store.refresh();
 		renderPanel();
+		return 'applied';
 	}
 
-	async function rejectProposal(proposalId: string): Promise<void> {
+	async function rejectProposal(proposalId: string): Promise<boolean> {
 		const graph = host.getGraph();
 		if (!graph) {
-			return;
+			return false;
 		}
 		const reviewed = await host.callService<unknown>('reviewProposal', {
 			workspaceId: graph.workspaceId,
@@ -539,11 +550,12 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		});
 		if (!reviewed.ok) {
 			void window.showErrorMessage(l10n.t('Could not reject proposal ({0}).', reviewed.error.code));
-			return;
+			return false;
 		}
 		statusMessage = l10n.t('Proposal rejected.');
 		await store.refresh();
 		renderPanel();
+		return true;
 	}
 
 	async function proposeBlueprint(blueprintId: string, prefix?: string, region?: string, cidrBaseOctet?: number): Promise<void> {
@@ -984,4 +996,26 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 
 	// Load baked-in skills & blueprints once on activation so the sidebar is populated immediately.
 	void store.refresh();
+
+	const find = async (id: string): Promise<ProposalDraft | undefined> => {
+		// The first read can join one that began before the agent stored the change.
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const known = store.record?.proposals.find(p => p.proposalId === id);
+			if (known) { return known; }
+			await store.refresh();
+		}
+		return store.record?.proposals.find(p => p.proposalId === id);
+	};
+	return {
+		read: async id => {
+			const proposal = await find(id);
+			return proposal && { title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName) };
+		},
+		show: async (id, file) => {
+			const proposal = await find(id);
+			if (proposal) { await diffProvider.openFileDiff(proposal, file); }
+		},
+		apply: async id => await find(id) ? applyProposalGuarded(id, true) : 'failed',
+		discard: rejectProposal
+	};
 }

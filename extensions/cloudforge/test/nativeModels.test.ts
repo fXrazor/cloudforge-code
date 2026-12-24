@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeArgs, nativeFailure, nativeModels, nativeReply, requestNative } from '../src/aiStudio/nativeModels.ts';
+import { nativeArgs, nativeFailure, nativeModels, nativeReply, requestNative, shimTarget, windowsLaunch } from '../src/aiStudio/nativeModels.ts';
 
 const [claude, codex] = nativeModels;
 
@@ -40,6 +40,26 @@ test('a refused request says why without repeating CLI output', () => {
 		'Codex has reached its usage limit. It resets Dec 27th, 2026 9:23 AM.',
 		undefined,
 	]);
+});
+
+test('on Windows the program behind an npm command file is started, without a shell', () => {
+	const npm = '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n';
+	const pnpm = '@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\..\\global\\codex.js" %*\r\n)';
+	const claudeShim = '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*';
+	assert.equal(shimTarget(npm), 'node_modules\\@openai\\codex\\bin\\codex.js');
+	assert.equal(shimTarget(pnpm), '..\\global\\codex.js');
+	assert.equal(shimTarget('echo hello'), undefined);
+	const files: Record<string, string> = {
+		'C:\\tools\\codex.cmd': npm, 'C:\\tools\\node_modules\\@openai\\codex\\bin\\codex.js': '',
+		'C:\\Users\\a\\AppData\\Roaming\\npm\\claude.cmd': claudeShim, 'C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe': ''
+	};
+	const find = (command: string, environment: NodeJS.ProcessEnv) => windowsLaunch(command, environment, 'C:\\Users\\a', file => file in files, file => files[file]);
+	const environment = { Path: 'relative;"C:\\tools";C:\\Windows', APPDATA: 'C:\\Users\\a\\AppData\\Roaming' };
+	assert.deepEqual(find('codex', environment), { file: process.execPath, args: ['C:\\tools\\node_modules\\@openai\\codex\\bin\\codex.js'], env: { ELECTRON_RUN_AS_NODE: '1' } });
+	assert.deepEqual(find('claude', environment), { file: 'C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe', args: [] });
+	assert.equal(find('claude', { Path: 'C:\\tools' }), undefined);
+	files['C:\\Users\\a\\.local\\bin\\claude.exe'] = '';
+	assert.equal(find('claude', {})?.file, 'C:\\Users\\a\\.local\\bin\\claude.exe');
 });
 
 test('cancellation before dispatch starts neither CLI', async () => {

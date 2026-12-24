@@ -50,6 +50,17 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 9. **The Superpower is data plus a small router.** Workflows and skill contracts are JSON next to the skills. Choosing uses words, not a model. One step is in context at a time.
 10. **No new database.** Banks, sessions and progress are JSON files in CloudForge's own folder, written atomically.
 
+11. **Every tool has its own name for the model.** OpenCode puts plugin and MCP tools behind one tool, `execute`, for which the model writes a JavaScript program. CloudForge's engine config denies `execute`, so the tools are offered directly. Small models can use them, and AI Studio sees which tool ran, which it needs for the change card, the quiz and the labels. OpenCode's own session, machine, automation and artifact tools are denied too.
+12. **A model on this computer gets fewer tools.** The bridge leaves out what the chat does not need (`localTools`), which cuts the first request from about 43,000 to 24,000 characters. An agent that edits files itself keeps everything. Ollama is called through its own `/api/chat`, because only there can CloudForge ask for a context large enough for the request; its OpenAI address refuses anything over 4,096 tokens.
+13. **Whatever an agent waits for is in the chat.** Permission requests, questions (`question` tool) and changes sent for review are cards. A helper agent's requests appear in the chat that started it. When the turn ends, open cards close.
+
+## From a message to a changed file
+
+1. `aiStudio.ts` picks the agent (Architect unless the person chose another), checks the model and starts the engine with a grant for the open architecture.
+2. The engine asks the model through the bridge (`modelBridge.ts`), which uses the models connected in AI Providers (`src/ai/providerRuntime.ts`).
+3. The Architect reads the architecture with `cloudforge_brief` and `cloudforge_node`, and sends a change with `cloudforge_submit_proposal`. When the service refuses it, the answer says what is wrong: the file and line, the setting, or the revision to use.
+4. The chat shows the change with Apply, Compare and Discard. Apply uses the same checks and restore point as Learning Studio, and the agent hears with the next message what became of it.
+
 ## Trust boundaries
 
 | Threat | What stops it | What is left |
@@ -76,9 +87,15 @@ pnpm install
 pnpm run build:cloudforge-agents
 ```
 
-It prints the folder as `bundle`. Pass that to `build/cloudforge/package-win32-x64.ps1` as `-AgentStudioDir`, next to `-AgentEngineDir`. The script checks the target, the files and two SHA-256 values and copies it to `resources/app/cloudforge-agents`, about 320 MB before compression. For a development build, set `cloudforge.aiStudio.agentsPath` to the same folder. Without the folder the tab says that Agent Studio is not installed, and Chat and Quiz work as usual.
+It prints the folder as `bundle`. Pass that to `build/cloudforge/package-win32-x64.ps1` as `-AgentStudioDir`, next to `-AgentEngineDir`. The script checks the target, the files and two SHA-256 values and copies it to `resources/app/cloudforge-agents`, about 320 MB before compression. The bundle carries `orcad/package.json` with `"type": "commonjs"`: the application's own package.json says `module`, and without it the server stops at its first `require`. For a development build, set `cloudforge.aiStudio.agentsPath` to the same folder. Without the folder the tab says that Agent Studio is not installed, and Chat and Quiz work as usual.
 
 The server asks downloads.claude.ai for the newest Claude Code version number when it starts. That is a feature of Orca. Nothing about the project is sent, and nothing is downloaded unless a person installs Orca's own copy of Claude Code.
+
+Before the installer is made, `build/cloudforge/checkAiStudio.ts` starts the engine and the Agents server from the staged application and lets each do its work once. Run it on an installed copy to find out whether AI Studio can work there:
+
+```powershell
+node build/cloudforge/checkAiStudio.ts "$env:LOCALAPPDATA\Programs\CloudForge\resources\app" --require engine,agents
+```
 
 ## What agents cannot do yet, and limits
 

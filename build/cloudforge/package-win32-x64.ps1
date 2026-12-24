@@ -271,6 +271,16 @@ try {
         }
     }
 
+    # Every file can be in place and AI Studio still not start. Start both programs from the staged
+    # application and let each do its work once.
+    $studioParts = @()
+    if ($AgentEngineDir) { $studioParts += 'engine' }
+    if ($AgentStudioDir) { $studioParts += 'agents' }
+    if ($studioParts.Count) {
+        node build/cloudforge/checkAiStudio.ts $app --require ($studioParts -join ',')
+        if ($LASTEXITCODE -ne 0) { throw 'AI Studio does not work from the staged application.' }
+    }
+
     # Gate the payload immediately before Inno packages it. Any step that rewrites the staged
     # executable (such as the optional Authenticode signing pass above) must run before this check,
     # which fails if the executable no longer matches its manifest or the pinned build inputs.

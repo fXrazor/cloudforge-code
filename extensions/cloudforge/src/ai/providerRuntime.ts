@@ -8,6 +8,10 @@
 // providers (OpenAI, Anthropic, Gemini, OpenRouter), and user-added custom models/endpoints
 // seamlessly into VS Code's open-source Chat & Agent View model picker.
 
+import { randomUUID } from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
+import { Readable } from 'node:stream';
 import {
 	authentication,
 	ConfigurationTarget,
@@ -16,6 +20,7 @@ import {
 	l10n,
 	LanguageModelChatMessageRole,
 	LanguageModelTextPart,
+	LanguageModelThinkingPart,
 	LanguageModelToolCallPart,
 	LanguageModelToolResultPart,
 	lm,
@@ -36,12 +41,18 @@ import {
 import {
 	AI_PROVIDER_PRESETS,
 	buildAnthropicChatPayload,
+	buildOllamaChatPayload,
 	buildOpenAiChatPayload,
 	estimateMessageTokens,
 	findPreset,
 	ownsCustomModelKey,
 	isLoopbackEndpoint,
+	modelFacts,
+	ollamaAddress,
+	ollamaContext,
 	parseAnthropicSseLine,
+	parseOllamaLine,
+	parseOllamaShowResponse,
 	parseOllamaTagsResponse,
 	parseOpenAiModelsResponse,
 	parseOpenAiSseLine,
@@ -60,7 +71,8 @@ import {
 	type CustomModelEntry,
 	type DiscoveredModel,
 	type NormalizedChatMessage,
-	type NormalizedToolDef
+	type NormalizedToolDef,
+	type OllamaDetails
 } from './model';
 
 export const CLOUDFORGE_LM_VENDOR = 'cloudforge';
@@ -77,17 +89,23 @@ interface ResolvedModelTarget {
 	readonly maxInputTokens: number;
 	readonly maxOutputTokens: number;
 	readonly toolCalling: boolean;
+	readonly sizeBytes?: number;
+}
+
+/** Both answer a request the same way, so one that started before the model list was read again can go on. */
+function sameTarget(a: ResolvedModelTarget | undefined, b: ResolvedModelTarget): boolean {
+	return !!a && a.modelId === b.modelId && a.baseUrl === b.baseUrl && a.apiFormat === b.apiFormat && a.authKind === b.authKind;
 }
 
 function secretKeyFor(providerId: string): string {
 	return `${SECRET_PREFIX}${providerId}`;
 }
 
-async function fetchJsonWithTimeout(url: string, headers: Record<string, string>, timeoutMs: number): Promise<unknown> {
+async function fetchJsonWithTimeout(url: string, headers: Record<string, string>, timeoutMs: number, body?: unknown): Promise<unknown> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		const res = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+		const res = await fetch(url, { headers, signal: controller.signal, ...(body ? { method: 'POST', body: JSON.stringify(body) } : { method: 'GET' }) });
 		if (!res.ok) {
 			return undefined;
 		}
@@ -102,7 +120,7 @@ async function fetchJsonWithTimeout(url: string, headers: Record<string, string>
 function normalizeMessages(messages: readonly LanguageModelChatRequestMessage[]): NormalizedChatMessage[] {
 	const out: NormalizedChatMessage[] = [];
 	for (const msg of messages) {
-		const role = msg.role === LanguageModelChatMessageRole.Assistant ? 'assistant' : 'user';
+		const role = msg.role === LanguageModelChatMessageRole.Assistant ? 'assistant' : msg.role === LanguageModelChatMessageRole.System ? 'system' : 'user';
 		const textChunks: string[] = [];
 		const toolCalls: { id: string; name: string; argumentsJson: string }[] = [];
 		for (const part of msg.content) {
@@ -143,12 +161,27 @@ function normalizeTools(options: ProvideLanguageModelChatResponseOptions): Norma
 	}));
 }
 
+/**
+ * `fetch` gives up after five minutes without a first byte. A model on this computer can need longer than that to load
+ * and read a long request, and it is still working, so there is no limit here. The person can press Stop.
+ */
+function postLocal(url: string, init: { readonly headers: Record<string, string>; readonly body: string; readonly signal: AbortSignal }): Promise<Response> {
+	return new Promise((resolve, reject) => {
+		const request = (url.startsWith('https:') ? https : http).request(url, { method: 'POST', headers: { ...init.headers, 'content-length': Buffer.byteLength(init.body) }, signal: init.signal }, message => {
+			const headers = new Headers(Object.entries(message.headers).flatMap(([name, value]) => typeof value === 'string' ? [[name, value] as [string, string]] : []));
+			resolve(new Response(Readable.toWeb(message) as ReadableStream<Uint8Array>, { status: message.statusCode ?? 502, headers }));
+		});
+		request.on('error', reject);
+		request.end(init.body);
+	});
+}
+
 /** Opens a streamed answer. A busy provider is asked again, before anything has been shown. */
 async function openStream(name: string, url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal): Promise<Response> {
 	for (let attempt = 0; ; attempt++) {
 		let response: Response;
 		try {
-			response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+			response = await (isLoopbackEndpoint(url) ? postLocal : fetch)(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
 		} catch (error) {
 			if (signal.aborted) { throw error; }
 			throw new Error(l10n.t('CloudForge could not reach {0} at {1}. Check that it is running and that this computer is online.', name, new URL(url).origin));
@@ -189,7 +222,9 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 	readonly onDidChangeState = this.stateChangeEmitter.event;
 
 	private readonly discoveredLocal = new Map<string, DiscoveredModel[]>();
-	private readonly resolvedTargets = new Map<string, ResolvedModelTarget>();
+	private resolvedTargets: ReadonlyMap<string, ResolvedModelTarget> = new Map();
+	/** The context each Ollama model was last loaded with, by address and model. */
+	private readonly ollamaContexts = new Map<string, number>();
 	private readonly disposables: Disposable[] = [];
 	readonly lmProviderEnabled: boolean;
 
@@ -215,7 +250,6 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 	}
 
 	private notifyChanged(): void {
-		this.resolvedTargets.clear();
 		this.changeEmitter.fire();
 		this.stateChangeEmitter.fire();
 	}
@@ -320,6 +354,13 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		return views;
 	}
 
+	/** Asks an older Ollama, whose model list has no capabilities, about each model. */
+	private async ollamaDetails(root: string, tags: unknown): Promise<ReadonlyMap<string, OllamaDetails>> {
+		const listed = (tags as { models?: unknown } | undefined)?.models;
+		const names = (Array.isArray(listed) ? listed : []).slice(0, 64).flatMap((model: { name?: unknown; capabilities?: unknown } | null) => typeof model?.name === 'string' && !Array.isArray(model.capabilities) ? [model.name.trim()] : []);
+		return new Map(await Promise.all(names.map(async name => [name, parseOllamaShowResponse(await fetchJsonWithTimeout(`${root}/api/show`, { 'Content-Type': 'application/json' }, 3000, { model: name }))] as const)));
+	}
+
 	async scanLocalRuntimes(): Promise<{ readonly ollama: number; readonly lmstudio: number }> {
 		const providers = new Map(this.mergedProviders().map(p => [p.id, p]));
 		const ollamaUrl = providers.get('ollama')?.baseUrl ?? 'http://127.0.0.1:11434/v1';
@@ -331,7 +372,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			isLoopbackEndpoint(lmStudioUrl) ? fetchJsonWithTimeout(`${lmStudioUrl}/models`, {}, 2000) : Promise.resolve(undefined)
 		]);
 
-		const ollamaModels = parseOllamaTagsResponse(ollamaJson);
+		const ollamaModels = parseOllamaTagsResponse(ollamaJson, await this.ollamaDetails(ollamaRoot, ollamaJson));
 		const lmStudioModels = parseOpenAiModelsResponse(lmStudioJson, 'lmstudio', 'LM Studio');
 		this.discoveredLocal.set('ollama', ollamaModels);
 		this.discoveredLocal.set('lmstudio', lmStudioModels);
@@ -488,16 +529,17 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		_options: PrepareLanguageModelChatModelOptions,
 		_token: CancellationToken
 	): Promise<LanguageModelChatInformation[]> {
-		this.resolvedTargets.clear();
+		// Swapped in at the end: a chat that is being answered must not lose its model while the list is read.
+		const targets = new Map<string, ResolvedModelTarget>();
 		const providers = this.mergedProviders();
 		const providerMap = new Map(providers.map(p => [p.id, p]));
 		const infos: LanguageModelChatInformation[] = [];
 
 		const pushTarget = (target: ResolvedModelTarget, detail: string) => {
-			if (this.resolvedTargets.has(target.fullId)) {
+			if (targets.has(target.fullId)) {
 				return;
 			}
-			this.resolvedTargets.set(target.fullId, target);
+			targets.set(target.fullId, target);
 			infos.push({
 				id: target.fullId,
 				name: target.displayName,
@@ -528,7 +570,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 					authKind: provider.authKind,
 					maxInputTokens: m.maxInputTokens,
 					maxOutputTokens: m.maxOutputTokens,
-					toolCalling: m.toolCalling
+					toolCalling: m.toolCalling,
+					sizeBytes: m.sizeBytes
 				}, l10n.t('Local'));
 			}
 		}
@@ -583,6 +626,11 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			}, isLoopbackEndpoint(baseUrl) ? l10n.t('Custom Local') : l10n.t('Custom'));
 		}
 
+		this.resolvedTargets = targets;
+		modelFacts.clear();
+		for (const target of targets.values()) {
+			modelFacts.set(target.fullId, { local: isLoopbackEndpoint(target.baseUrl), toolCalling: target.toolCalling, maxOutputTokens: target.maxOutputTokens, sizeBytes: target.sizeBytes });
+		}
 		return infos;
 	}
 
@@ -600,18 +648,22 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		if (token.isCancellationRequested) { return; }
 		const secret = await this.resolveBearerOrKey(target.providerId, target.authKind, true);
 		if (token.isCancellationRequested) { return; }
-		if (this.resolvedTargets.get(model.id) !== target) { throw new Error(l10n.t('Model configuration changed. Select the model again.')); }
+		if (!sameTarget(this.resolvedTargets.get(model.id), target)) { throw new Error(l10n.t('Model configuration changed. Select the model again.')); }
 		if (target.authKind !== 'none' && !secret) {
 			throw new Error(`Authentication required for ${target.displayName}. Connect it in CloudForge Learning Studio → AI Models.`);
 		}
 
 		const normalizedMessages = redactNormalizedMessages(normalizeMessages(messages));
-		const normalizedTools = normalizeTools(options);
+		// A model without tool calling refuses a request that offers tools. It can still answer in words.
+		const normalizedTools = target.toolCalling ? normalizeTools(options) : [];
 		const controller = new AbortController();
 		const cancelSub = token.onCancellationRequested(() => controller.abort());
 
 		try {
-			if (target.apiFormat === 'anthropic') {
+			const ollama = target.apiFormat === 'openai' ? ollamaAddress(target.providerId, target.baseUrl) : undefined;
+			if (ollama) {
+				await this.streamOllama(target, ollama, secret, normalizedMessages, normalizedTools, progress, controller.signal);
+			} else if (target.apiFormat === 'anthropic') {
 				await this.streamAnthropic(target, secret ?? '', normalizedMessages, normalizedTools, progress, controller.signal);
 			} else {
 				await this.streamOpenAi(target, secret, normalizedMessages, normalizedTools, progress, controller.signal);
@@ -621,12 +673,44 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		}
 	}
 
+	private async streamOllama(
+		target: ResolvedModelTarget,
+		root: string,
+		bearer: string | undefined,
+		messages: readonly NormalizedChatMessage[],
+		tools: readonly NormalizedToolDef[],
+		progress: Progress<LanguageModelResponsePart | LanguageModelThinkingPart>,
+		signal: AbortSignal
+	): Promise<void> {
+		const loaded = `${root} ${target.modelId}`;
+		const context = ollamaContext(JSON.stringify([messages, tools]).length, target.maxOutputTokens, target.maxInputTokens, this.ollamaContexts.get(loaded));
+		this.ollamaContexts.set(loaded, context);
+		const body = buildOllamaChatPayload(target.modelId, messages, tools, target.maxOutputTokens, context);
+		const response = await openStream(target.displayName, `${root}/api/chat`, { 'Content-Type': 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) }, body, signal);
+		let answered = false;
+		for await (const line of streamLines(target.displayName, response)) {
+			const part = parseOllamaLine(line);
+			if (!part) { continue; }
+			if (part.error) { throw new Error(l10n.t('{0} stopped answering: {1}', target.displayName, part.error)); }
+			if (part.thinking) { progress.report(new LanguageModelThinkingPart(part.thinking)); }
+			if (part.text) { progress.report(new LanguageModelTextPart(part.text)); }
+			for (const call of part.toolCalls ?? []) {
+				// Ollama gives tool calls no id. The conversation needs one that is never used twice.
+				progress.report(new LanguageModelToolCallPart(`call_${randomUUID().replace(/-/g, '').slice(0, 24)}`, call.name, call.input));
+			}
+			answered ||= !!part.text || !!part.toolCalls;
+			if (part.done === 'length' && !answered) {
+				throw new Error(l10n.t('{0} ran out of room while it was still thinking. Ask for something smaller, or choose a larger model.', target.displayName));
+			}
+		}
+	}
+
 	private async streamOpenAi(
 		target: ResolvedModelTarget,
 		bearer: string | undefined,
 		messages: readonly NormalizedChatMessage[],
 		tools: readonly NormalizedToolDef[],
-		progress: Progress<LanguageModelResponsePart>,
+		progress: Progress<LanguageModelResponsePart | LanguageModelThinkingPart>,
 		signal: AbortSignal
 	): Promise<void> {
 		const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -642,11 +726,14 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			if (!parsed) {
 				continue;
 			}
+			if (parsed.thinking) {
+				progress.report(new LanguageModelThinkingPart(parsed.thinking));
+			}
 			if (parsed.text) {
 				progress.report(new LanguageModelTextPart(parsed.text));
 			}
 			for (const tc of parsed.toolCallDeltas ?? []) {
-				const acc = pendingToolCalls.get(tc.index) ?? { id: tc.id ?? `call-${tc.index}`, name: tc.name ?? '', args: '' };
+				const acc = pendingToolCalls.get(tc.index) ?? { id: tc.id ?? `call_${randomUUID().replace(/-/g, '').slice(0, 24)}`, name: tc.name ?? '', args: '' };
 				if (tc.id) {
 					acc.id = tc.id;
 				}
@@ -673,7 +760,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		apiKey: string,
 		messages: readonly NormalizedChatMessage[],
 		tools: readonly NormalizedToolDef[],
-		progress: Progress<LanguageModelResponsePart>,
+		progress: Progress<LanguageModelResponsePart | LanguageModelThinkingPart>,
 		signal: AbortSignal
 	): Promise<void> {
 		const body = buildAnthropicChatPayload(target.modelId, messages, tools, target.maxOutputTokens);
@@ -688,6 +775,9 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			const evt = parseAnthropicSseLine(line);
 			if (!evt) {
 				continue;
+			}
+			if (evt.thinking) {
+				progress.report(new LanguageModelThinkingPart(evt.thinking));
 			}
 			if (evt.text) {
 				progress.report(new LanguageModelTextPart(evt.text));

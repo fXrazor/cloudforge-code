@@ -1,5 +1,24 @@
 # CloudForge Code OSS handoff
 
+## AI Studio and agents work again, 24 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Not merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
+
+What was wrong in the installed app of 23 December, each found in its logs or reproduced:
+
+- The Agents tab's server never started: `require is not defined in ES module scope`. Fixed in the Orca bundle (`orcad/package.json`). The branch `claude/project-thread-dun4ng` writes a package.json one folder higher in `package-win32-x64.ps1`; both may stay.
+- Agents could reach CloudForge's tools only by writing a program for OpenCode's `execute` tool. The engine config denies it now (cloudforge-agent, `packages/cloudforge/src/engine.ts`).
+- Local models never answered: Ollama's OpenAI address refuses a request over 4,096 tokens, and the thinking of a model was thrown away. `providerRuntime.ts` uses Ollama's own `/api/chat` with a context that fits, and `localTools` halves what a local model has to read.
+- A chat often went to OpenCode's Build agent, because its list came before CloudForge's agents had loaded (`chosenAgent`).
+- A question from an agent was never shown, so it waited for ever. It is a card now, as are requests of helper agents.
+- A change an agent sent for review was only visible in Learning Studio. It is a card in the chat with Apply, Compare and Discard, and the agent hears what became of it.
+- A refused change came back to the agent as "Invalid params". The service says what is wrong now (cloudforge-backend, `mcp_feedback.rs`, `mcp_server.rs`).
+- An architecture without files had no folder, so its agent did not start. Claude Code and Codex installed with npm were not found on Windows.
+
+`build/cloudforge/checkAiStudio.ts` starts the engine and the Agents server from the staged application before the installer is made. Packaging stops when one does not work.
+
+Checked on Linux with the real engine, the real service under Wine and a real 1.7 billion parameter model in Ollama; only VS Code was a stand-in. Not checked: the Windows app, the Agents server on Windows, Claude or ChatGPT signed in.
+
 ## Panes beside a page, as in Obsidian, 24 December 2026
 
 Claude, branch `claude/project-thread-4k12dp`, code only. Not merged, not installed. User guide: docs/cloudforge/user-guide/project-documents.md.

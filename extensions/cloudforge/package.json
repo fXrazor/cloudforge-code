@@ -9,6 +9,10 @@
 	"engines": {
 		"vscode": "^1.74.0"
 	},
+	"enabledApiProposals": [
+		"languageModelSystem",
+		"languageModelThinkingPart"
+	],
 	"main": "./dist/extension.js",
 	"extensionKind": [
 		"ui"
