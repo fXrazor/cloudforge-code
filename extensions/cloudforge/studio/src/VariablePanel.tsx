@@ -250,7 +250,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : !canSecret ? 'Sensitive' : inputs?.inventory.stored?.includes(variable.name) ? 'Sensitive · secret stored' : 'Sensitive · click to set the secret') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
 			return <article className={'variable-card' + (meta?.duplicate ? ' is-duplicate' : '')} key={variable.id}>
 				<div className="variable-row">
-					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={event => {
+					<button className="variable-open" data-variable-id={variable.id} data-address={'var.' + variable.name} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={event => {
 						// Its declaration is edited in code, so opening the file would not help set the secret.
 						if (!canSecret) { edit(variable); return; }
 						const card = event.currentTarget.closest('article')!;

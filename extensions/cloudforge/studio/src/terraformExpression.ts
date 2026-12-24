@@ -81,16 +81,68 @@ export function expressionPreview(expression: string, variables: readonly Variab
 	return preview;
 }
 
+/** Data sources that describe who runs Terraform. They are never drawn, so their address alone says little. */
+const WELL_KNOWN_DATA: Readonly<Record<string, string>> = {
+	azurerm_client_config: 'the account running Terraform',
+	azuread_client_config: 'the account running Terraform',
+	azurerm_subscription: 'the current subscription',
+	aws_caller_identity: 'the account running Terraform',
+	aws_region: 'the current region',
+	aws_partition: 'the current AWS partition',
+	google_client_config: 'the account running Terraform',
+	google_project: 'the current project',
+};
+function wellKnownData(address: string): string | undefined {
+	const type = /^data\.([a-z0-9_]+)\./.exec(address)?.[1];
+	return type && Object.hasOwn(WELL_KNOWN_DATA, type) ? WELL_KNOWN_DATA[type] : undefined;
+}
+
+type ResourcePart = Extract<ExpressionPart, { kind: 'resource' }>;
+
+/** The resource, when the expression is nothing but one attribute of it. */
+function singleResource(text: string, parts: readonly ExpressionPart[]): ResourcePart | undefined {
+	const part = parts.length === 1 && parts[0].kind === 'resource' ? parts[0] : undefined;
+	return part && new RegExp('^' + part.address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\[[^\\]]*\\])?(?:\\.[A-Za-z_]\\w*)?$').test(text) ? part : undefined;
+}
+
+export interface ExpressionSummary {
+	/** What the value is, in a few words: a resource name, `var.name`, or the expression itself. */
+	readonly title: string;
+	/** The part of it that is used, or the value it has now. */
+	readonly detail?: string;
+	readonly resource?: Resource;
+	/** The title is Terraform code. */
+	readonly code: boolean;
+	/** Something the value needs is not in this architecture. */
+	readonly missing?: string;
+}
+
+/** One line for the form. The field editor explains the rest. */
+export function expressionSummary(expression: string, architecture: Pick<Architecture, 'resources' | 'variables'>, preview?: string): ExpressionSummary {
+	const text = expression.trim();
+	const parts = expressionParts(text, architecture);
+	const absent = parts.find(part => part.kind === 'variable' ? !part.variable : part.kind === 'resource' && !part.data && !part.resource);
+	const missing = !absent ? undefined : absent.kind === 'variable' ? 'var.' + absent.name + ' is not declared' : absent.kind === 'resource' ? absent.address + ' is not on the canvas' : undefined;
+	const part = singleResource(text, parts);
+	if (part) {
+		const known = part.resource ? undefined : wellKnownData(part.address);
+		return {
+			title: part.resource ? resourceTitle(part.resource, architecture) : known ? known[0].toUpperCase() + known.slice(1) : part.address,
+			...(part.attribute ? { detail: fieldLabel(part.attribute) } : {}), ...(part.resource ? { resource: part.resource } : {}), code: !part.resource && !known, ...(missing ? { missing } : {}),
+		};
+	}
+	return { title: text, ...(preview !== undefined ? { detail: preview || 'Empty text' } : {}), code: true, ...(missing ? { missing } : {}) };
+}
+
 /** One plain sentence about what the expression does. */
 export function describeExpression(expression: string, parts: readonly ExpressionPart[], architecture?: Pick<Architecture, 'variables'>): string {
 	const text = expression.trim();
 	const resources = parts.filter((part): part is Extract<ExpressionPart, { kind: 'resource' }> => part.kind === 'resource');
 	const variables = parts.filter(part => part.kind === 'variable');
 	const functions = expressionFunctions(text);
-	const name = (part: Extract<ExpressionPart, { kind: 'resource' }>) => part.resource ? (resourceTitle(part.resource, architecture)) + ' (' + resourceDefinition(part.resource).label + ')' : part.address;
-	const single = resources.length === 1 && !variables.length && !functions.length && new RegExp('^' + resources[0].address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\[[^\\]]*\\])?(?:\\.[A-Za-z_]\\w*)?$').test(text);
-	if (single) {
-		const part = resources[0];
+	const name = (part: Extract<ExpressionPart, { kind: 'resource' }>) => part.resource ? resourceTitle(part.resource, architecture) + ' (' + resourceDefinition(part.resource).label + ')' : wellKnownData(part.address) ?? part.address;
+	const part = singleResource(text, parts);
+	if (part) {
 		return part.attribute ? 'Uses the ' + (part.attribute === 'id' ? 'ID' : fieldLabel(part.attribute).toLowerCase()) + ' of ' + name(part) + '.' : 'Uses ' + name(part) + '.';
 	}
 	if (/^var\.[A-Za-z_][\w-]*$/.test(text)) { return 'Uses the value of variable ' + text.slice(4) + '.'; }

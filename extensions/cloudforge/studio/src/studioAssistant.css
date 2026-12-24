@@ -58,13 +58,19 @@
 @media (prefers-reduced-motion:reduce) { .studio-assistant.is-box { animation:none; } }
 
 /* What agents change, while they do it. */
-.agent-news { position:absolute; top:64px; left:50%; z-index:12; display:grid; gap:4px; max-width:min(560px,calc(100% - 380px)); padding:6px 10px; transform:translateX(-50%); border:1px solid var(--border); border-radius:12px; background:var(--panel-solid); box-shadow:0 4px 18px #1423371f; font-size:12px; }
+/* Below the view buttons: it stays there until the person closes it. */
+.agent-news { position:absolute; top:112px; left:50%; z-index:12; display:grid; gap:4px; max-width:min(560px,calc(100% - 380px)); padding:6px 10px; transform:translateX(-50%); border:1px solid var(--border); border-radius:12px; background:var(--panel-solid); box-shadow:0 4px 18px #1423371f; font-size:12px; }
 /* Stay above the canvas, not above the panel beside it. */
-.canvas-shell:has(>.studio-assistant.is-side) .agent-news { top:112px; left:calc(50% - 195px); max-width:min(560px,calc(100% - 420px)); }
+.canvas-shell:has(>.studio-assistant.is-side) .agent-news { left:calc(50% - 195px); max-width:min(560px,calc(100% - 420px)); }
 .agent-news>div { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
 .agent-news>div>svg { color:var(--agent,var(--accent)); }
 .agent-news span { color:var(--muted); }
 .agent-news button { display:inline-flex; align-items:center; gap:4px; min-height:0; padding:1px 7px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--text); font-size:12px; cursor:pointer; }
+.agent-news-end { display:inline-flex; gap:4px; margin-left:auto; padding-left:6px; }
+.agent-code-note { margin:0 12px 8px; font-size:12px; }
+.agent-code-note summary { cursor:pointer; }
+.agent-code-note pre { max-height:180px; overflow:auto; padding:8px; border-radius:8px; background:var(--input); }
+.agent-changed-line { background:#10b98130; box-shadow:inset 3px 0 #10b981; }
 .agent-news button:hover { background:var(--hover); }
 
 /* The conversation, with the same parts as AI Studio in the side panel. */

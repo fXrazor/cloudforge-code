@@ -243,6 +243,44 @@ test('changing the model keeps the conversation, asks first, and a no gives the 
 	s.studio.dispose();
 });
 
+test('a yes is remembered for this architecture and model, also after a restart, until it is taken back', async () => {
+	const s = await open();
+	await s.chat('first');
+	assert.match(asked.at(-1)!, /CloudForge remembers this for this architecture and model/);
+	s.studio.dispose();
+	const again = await open(s.workspaceState);
+	await again.chat('second');
+	assert.equal(asked.length, 0, 'the same architecture and model are not asked about again');
+	again.say({ type: 'model', key: 'cloudforge/test-two' });
+	await again.until('the model changes', () => again.last.modelKey === 'cloudforge/test-two');
+	await again.chat('third');
+	assert.equal(asked.length, 1, 'another model is');
+	await commands.get('cloudforge.aiStudio.askAgain')!();
+	await again.chat('fourth');
+	assert.equal(asked.filter(text => text.startsWith('Allow two')).length, 2, 'and all are after the permission is taken back');
+	again.studio.dispose();
+});
+
+test('the engine starts with an architecture the AI was used on, and with no other', async () => {
+	const first = await open();
+	await first.chat('first');
+	first.studio.dispose();
+	const starts = engine.starts;
+	const changed = new Emitter();
+	let architectureId = 'never';
+	const studio = activateAiStudio({ globalStorageUri: { fsPath: join(root, 'warm') }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState: first.workspaceState, secrets: { get: async () => undefined } } as never, {
+		changes, setGuidedPreview() { }, getGraph: () => ({ workspaceId: 'w', architectureId, sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] }) as never, selectedNode: () => undefined, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		callService: async () => ({ ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: 'r1' } }) as never
+	});
+	await wait(1_700);
+	assert.equal(engine.starts, starts, 'nobody used the AI on this one');
+	architectureId = 'arch';
+	changed.fire();
+	for (let i = 0; i < 300 && engine.starts === starts; i++) { await wait(10); }
+	assert.equal(engine.starts, starts + 1, 'no chat is open and it is ready');
+	studio.dispose();
+});
+
 test('chats go to the Architect, not to the coding agents the engine lists first', async () => {
 	const s = await open();
 	const coding = [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }];
