@@ -26,6 +26,8 @@ If a value comes from a variable or an expression, CloudForge says so and leaves
 
 **Putting this back deletes the resource and builds it again** appears where the cloud cannot change that setting on a running resource. Read the plan with care, because data in the resource can be lost.
 
+**See all changes** shows the old and new value of every setting on the graph, together with what your own edits change. See [See what a deployment changes](deployment-changes.md).
+
 ## What the check does not find
 
 - Resources that somebody added by hand. They are not in the Terraform state.

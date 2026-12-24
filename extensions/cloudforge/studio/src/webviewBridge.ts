@@ -13,7 +13,8 @@
  */
 
 import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
-import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
+import type { CloudDriftView, PlannedChange } from '../../src/deploy/cloudDrift.ts';
+import type { CloudPageKind } from '../../src/deploy/cloudLinks.ts';
 import type { ResourceDraft } from './resourceDraft.ts';
 import type { HostFormSchema } from './liveSchema.ts';
 
@@ -159,6 +160,8 @@ export interface HostResourceAppearance {
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
+	/** A name typed for the canvas only, from before the canvas showed the resource name. */
+	readonly label?: string;
 }
 
 export interface HostGraphViewState {
@@ -753,6 +756,8 @@ export interface HostDeploymentView {
 	readonly deploymentId?: string;
 	readonly targets: readonly { readonly provider: string; readonly alias?: string; readonly targetName?: string }[];
 	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' }[];
+	readonly planned?: readonly PlannedChange[];
+	readonly sourceRevision?: string;
 	readonly planDiagnostics: readonly HostDeploymentDiagnostic[];
 	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
 	readonly progress?: HostDeploymentProgress;
@@ -769,6 +774,7 @@ export interface HostEnginePlanReport {
 	readonly durationMs: number;
 	readonly summary: HostEnginePlanSummary;
 	readonly resourceChanges: readonly HostEnginePlanResourceChange[];
+	readonly planned?: readonly PlannedChange[];
 	readonly outputChanges: readonly HostEnginePlanOutputChange[];
 	readonly diagnostics: readonly HostEngineValidateDiagnostic[];
 	readonly truncated: boolean;
@@ -1136,6 +1142,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
 	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
+	| { readonly type: 'openCloudResource'; readonly address: string; readonly page: CloudPageKind }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */
 	| import('../../src/canvas/studioAi.ts').StudioRequest

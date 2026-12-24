@@ -34,7 +34,7 @@ The Studio is graph-first: circular resource nodes, dependency-level columns and
 
 - Statuses come only from engine messages. A resource the engine never mentioned stays Queued while running and shows Not run afterwards. No percentages and no estimated finish time; elapsed seconds are labelled as the engine's.
 - Animation only while the job is Applying: the ring of a resource the engine reports as applying, and the edges out of it.
-- No credentials or values reach the page, the log, the history or an export. The service never reads attribute, output, id or state values; the desktop masks anything credential-like again before showing raw lines or exporting.
+- No credentials or values reach the page, the log, the history or an export. The one exception is `planned`: the old and new value of each changed setting, for the review before a deployment. The service leaves out secrets there (see "Planned changes" in the protocol file) and the desktop keeps them in memory only. Otherwise the service never reads attribute, output, id or state values; the desktop masks anything credential-like again before showing raw lines or exporting.
 - Diagnostics show the engine's words first; CloudForge's guess is a separate, labelled suggestion and only for errors.
 - A retry always plans again (the saved plan is consumed on every start attempt).
 
@@ -46,7 +46,7 @@ The Studio is graph-first: circular resource nodes, dependency-level columns and
 | Queued, Initialising, Validating, Verifying statuses | Nothing reports them yet. They are in the vocabulary (`JobStatus`) but never shown. Stage 13 or a post-apply verification plan would supply them. |
 | Durable history across service restarts | The run lives in the per-window service. The desktop keeps history; a run interrupted by closing the window reports Interrupted / lost. Stage 13 owns durable runs. |
 | Provider SDK enrichment (adapter) | Not started. The existing read-only SDK methods (`listAzure*`, `listAws*`, `listGcp*`) are the place for an adapter; nothing in the Studio claims SDK data today. |
-| ELK / Dagre | Not added: the built-in layout handles the plan-sized graphs here (≤ 160 nodes). Revisit if crossings stay high on large plans. |
+| ELK / Dagre | Not added: the built-in layout handles the plan-sized graphs here (≤ 600 nodes; since 24 December plans of more than 36 nodes are laid out in blocks side by side). Revisit if crossings stay high on large plans. |
 | Push transport | Polling every 2 s with a cursor. A notification channel from the service would cut latency; the cursor model already supports it. |
 
 ## 5. Risks

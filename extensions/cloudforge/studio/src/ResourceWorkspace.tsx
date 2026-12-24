@@ -11,6 +11,7 @@ import { ArrowLeft, Code2, PanelRight, Variable, X, SlidersHorizontal, CircleChe
 import type { Action, Architecture, Resource } from './model.ts';
 import { providerNames, resourceDefinition } from './fixture.ts';
 import { ResourceFields, type AwsAzOfferingsProps, type AwsEksOfferingsProps, type AwsInstanceTypeOfferingsProps, type AwsRdsOfferingsProps, type AzureAksOfferingsProps, type AzureDiskOfferingsProps, type AzurePostgresOfferingsProps, type AzureStorageOfferingsProps, type AzureVmImageOfferingsProps, type AzureVmOfferingsProps, type GcpGkeOfferingsProps, type GcpMachineTypeOfferingsProps, type GcpSqlOfferingsProps, type GcpZoneOfferingsProps, type LiveInventoryOfferingsProps, type ResourceModuleInspectionProps } from './ResourceFields.tsx';
+import { FullFormContext } from './FieldEditorDialog.tsx';
 import { CodePanel } from './CodePanel.tsx';
 import { VariablePanel } from './VariablePanel.tsx';
 import type { Diagnostic } from './diagnostics.ts';
@@ -25,6 +26,7 @@ import type { ResourceDraft, SchemaPreview } from './resourceDraft.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import type { VariableProvenanceSummary } from './variableProvenance.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
 export function ResourceWorkspace({ resource, architecture, dispatch, formDispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, existingCloud, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, onAutoApply, saveFeedback, onOpenTerraform }: {
@@ -85,7 +87,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 		if (!id) { return <span className="field-help">Loose canvas endpoint</span>; }
 		const linked = architecture.resources.find(item => item.id === id);
 		const drawing = architecture.items.find(item => item.id === id);
-		return linked ? <button className="workspace-link" onClick={() => onNavigate(id)}><img src={'./assets/' + resourceDefinition(linked).icon} alt="" /><span><strong>{linked.label || linked.name}</strong><small>{resourceDefinition(linked).label}</small></span><ChevronRight size={14} /></button> : <div className="workspace-link"><span>{drawing?.text || 'Drawing'}<small>Visual annotation</small></span></div>;
+		return linked ? <button className="workspace-link" onClick={() => onNavigate(id)}><img src={'./assets/' + resourceDefinition(linked).icon} alt="" /><span><strong>{resourceTitle(linked, architecture)}</strong><small>{resourceDefinition(linked).label}</small></span><ChevronRight size={14} /></button> : <div className="workspace-link"><span>{drawing?.text || 'Drawing'}<small>Visual annotation</small></span></div>;
 	}
 	function outsideDialog(x: number, y: number) {
 		const bounds = dialog.current?.getBoundingClientRect();
@@ -100,7 +102,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 		onPointerCancel={() => { backdropPress.current = false; }}>
 		<header className="workspace-header">
 			<button type="button" className="quiet-button workspace-back" onClick={onClose}><ArrowLeft size={16} /><span>Back to canvas</span></button>
-			<div className="workspace-identity"><img src={'./assets/' + metadata.icon} alt="" /><div><h2 id="resource-workspace-title">{resource.label || resource.name}</h2><span>{providerNames[resource.provider]} · {metadata.label}</span></div></div>
+			<div className="workspace-identity"><img src={'./assets/' + metadata.icon} alt="" /><div><h2 id="resource-workspace-title">{resourceTitle(resource, architecture)}</h2><span>{providerNames[resource.provider]} · {metadata.label}</span></div></div>
 			<button className={'workspace-check-summary' + (errorIssues.length ? ' has-errors' : warningIssues.length ? ' has-findings' : '')} onClick={() => showContext('checks')} aria-label="Review local resource checks">
 				{errorIssues.length || warningIssues.length ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
 				<span>
@@ -126,8 +128,8 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 		<div className="workspace-columns">
 			<section className="workspace-code" aria-label="Node Terraform pane"><CodePanel resource={resource} architecture={architecture} dispatch={dispatch} compact hidden={!open || !codeOpen} hasSource={hasSource} onOpenSource={onOpenSource} onSaveFile={onSaveFile} liveSchema={liveSchemas?.[schemaKey(metadata.type, resource.blockKind)]} schemaPreview={schemaPreview} onRequestSchemaPreview={onRequestSchemaPreview} reveal={reveal} onAutoApply={onAutoApply}/><PaneResizeHandle side="workspace-code" width={codeWidth} minimum={280} onCommit={setCodeWidth} /></section>
 			<section className="workspace-parameters" aria-label="Node parameters">
-				<div className="workspace-pane-heading"><SlidersHorizontal size={17} /><div><h3>Parameters</h3><p>Changes update this resource and its Terraform draft. Save uses the guarded file review.</p></div><button type="button" className="quiet-button" onClick={() => configureTerraform()}><Code2 size={14} aria-hidden="true" />Review Terraform</button></div>
-				<ResourceFields resource={resource} architecture={architecture} dispatch={formDispatch} compactMetadata liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={azureVmOfferings} azureAksOfferings={azureAksOfferings} azureDiskOfferings={azureDiskOfferings} azureVmImageOfferings={azureVmImageOfferings} awsInstanceTypeOfferings={awsInstanceTypeOfferings} awsEksOfferings={awsEksOfferings} gcpMachineTypeOfferings={gcpMachineTypeOfferings} gcpGkeOfferings={gcpGkeOfferings} azurePostgresOfferings={azurePostgresOfferings} awsRdsOfferings={awsRdsOfferings} gcpSqlOfferings={gcpSqlOfferings} azureStorageOfferings={azureStorageOfferings} awsAzOfferings={awsAzOfferings} gcpZoneOfferings={gcpZoneOfferings} liveInventoryOfferings={liveInventoryOfferings} existingCloud={existingCloud} moduleInspection={moduleInspection} hasSource={hasSource} onOpenSource={onOpenSource} onRevealResource={onNavigate} onConfigureTerraform={configureTerraform} onManageVariables={() => { showContext('variables'); requestAnimationFrame(() => variablesTab.current?.focus()); }} />
+				<div className="workspace-pane-heading"><SlidersHorizontal size={17} /><div><h3>Parameters</h3></div><button type="button" className="quiet-button" onClick={() => configureTerraform()}><Code2 size={14} aria-hidden="true" />Review Terraform</button></div>
+				<FullFormContext.Provider value={true}><ResourceFields resource={resource} architecture={architecture} dispatch={formDispatch} compactMetadata liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={azureVmOfferings} azureAksOfferings={azureAksOfferings} azureDiskOfferings={azureDiskOfferings} azureVmImageOfferings={azureVmImageOfferings} awsInstanceTypeOfferings={awsInstanceTypeOfferings} awsEksOfferings={awsEksOfferings} gcpMachineTypeOfferings={gcpMachineTypeOfferings} gcpGkeOfferings={gcpGkeOfferings} azurePostgresOfferings={azurePostgresOfferings} awsRdsOfferings={awsRdsOfferings} gcpSqlOfferings={gcpSqlOfferings} azureStorageOfferings={azureStorageOfferings} awsAzOfferings={awsAzOfferings} gcpZoneOfferings={gcpZoneOfferings} liveInventoryOfferings={liveInventoryOfferings} existingCloud={existingCloud} moduleInspection={moduleInspection} hasSource={hasSource} onOpenSource={onOpenSource} onRevealResource={onNavigate} onConfigureTerraform={configureTerraform} onManageVariables={() => { showContext('variables'); requestAnimationFrame(() => variablesTab.current?.focus()); }} /></FullFormContext.Provider>
 			</section>
 			<aside className="workspace-context" aria-label="Node context"><Tabs.Root className="workspace-context-root" value={contextTab} onValueChange={setContextTab}>
 				<Tabs.List className="workspace-context-tabs" aria-label="Node context tabs"><Tabs.Trigger value="links">Connections</Tabs.Trigger><Tabs.Trigger value="variables" ref={variablesTab}>Variables</Tabs.Trigger><Tabs.Trigger value="checks">Checks{issues.length ? <span className="workspace-tab-count">{issues.length}</span> : null}</Tabs.Trigger></Tabs.List>

@@ -11,6 +11,7 @@ import { forgetReferenceIndex } from './exclusiveReferences.ts';
 import { containerRules, type ContainerRule } from './containerRules.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const containerCache = new WeakMap<Resource, boolean>();
 const isTerraformContainer = (resource: Resource) => resource.blockKind !== 'data' && !!getDef(resourceDefinition(resource).type)?.container;
@@ -142,7 +143,7 @@ export function visualResourcePlacement(architecture: Architecture, child: Resou
 		}
 	}
 	const inheritedParent = semantic.ok ? semantic.parentId : child.parentId;
-	return { ok: true, parentId: inheritedParent, reason: 'Place visually inside ' + (parent.label || parent.name) + (inheritedParent !== parentId ? ' · Terraform inheritance ' + (inheritedParent ? 'from ' + (resourceById(architecture, inheritedParent)?.name ?? inheritedParent) : 'unchanged') : '') };
+	return { ok: true, parentId: inheritedParent, reason: 'Place visually inside ' + (resourceTitle(parent, architecture)) + (inheritedParent !== parentId ? ' · Terraform inheritance ' + (inheritedParent ? 'from ' + (resourceById(architecture, inheritedParent)?.name ?? inheritedParent) : 'unchanged') : '') };
 }
 export type Placement = { ok: boolean; parentId?: string; reason: string };
 export function resourcePlacement(architecture: Architecture, child: Resource, parentId?: string): Placement {
@@ -154,7 +155,7 @@ export function resourcePlacement(architecture: Architecture, child: Resource, p
 	const { parents } = containerRules(child);
 	const candidates = [parent,...resourceAncestors(architecture,parent)];
 	const accepted = candidates.find(candidate=>isTerraformContainer(candidate) && candidate.provider===child.provider && (child.kind==='module' || parents.includes(resourceDefinition(candidate).type)));
-	if (accepted) { return {ok:true,parentId:accepted.id,reason:'Place inside '+(accepted.label||accepted.name)+(accepted.id!==parent.id?' (nearest compatible ancestor)':'')}; }
+	if (accepted) { return {ok:true,parentId:accepted.id,reason:'Place inside '+(resourceTitle(accepted, architecture))+(accepted.id!==parent.id?' (nearest compatible ancestor)':'')}; }
 	return {ok:false,reason:resourceDefinition(child).label+' cannot be placed inside '+resourceDefinition(parent).label+'.'+(parents.length?' Choose '+parents.map(type=>getDef(type)?.displayName??type).join(' or ')+'.':' This resource belongs at the top level.')};
 }
 

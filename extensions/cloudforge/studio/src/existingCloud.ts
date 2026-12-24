@@ -13,19 +13,27 @@ import type { Architecture, Resource } from './model.ts';
 import type { ResourceRefBinding } from './fieldBindings.ts';
 import type { OfferingRow } from './liveOfferings.ts';
 import { resourceDefinition } from './fixture.ts';
+import { identityPort } from './identityPorts.ts';
 import { normalizeAzureLocation } from './azureVmOfferings.ts';
 import { AZURE_EXISTING_RESOURCE_KINDS, type AzureExistingResourceInfo, type AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
 
 export interface ExistingCloudKind { readonly terraformType: string; readonly armType: string; readonly noun: string; readonly attribute: string }
 
-/** The kind of existing resource a field can take, from its reference type (`os_managed_disk_id` → managed disk). */
-export function existingCloudKind(resource: Resource, definition: AttrDef | undefined): ExistingCloudKind | undefined {
-	if (!definition || definition.type !== 'string' || definition.readOnly || definition.sensitive || resource.blockKind === 'data') { return undefined; }
-	if (!resourceDefinition(resource).type.startsWith('azurerm_')) { return undefined; }
-	const terraformType = definition.refTypes?.find(type => AZURE_EXISTING_RESOURCE_KINDS[type]);
-	if (!terraformType) { return undefined; }
-	const attribute = definition.refAttr ?? (/_name$/.test(definition.name) ? 'name' : 'id');
-	return { terraformType, ...AZURE_EXISTING_RESOURCE_KINDS[terraformType], attribute };
+/**
+ * The kinds of existing resource a field can take, from its reference types (`os_managed_disk_id` → managed disk).
+ * A field that accepts several types, such as a role assignment's scope, returns each one that can be listed.
+ */
+export function existingCloudKinds(resource: Resource, definition: AttrDef | undefined): readonly ExistingCloudKind[] {
+	if (!definition || definition.type !== 'string' || definition.readOnly || definition.sensitive || resource.blockKind === 'data') { return []; }
+	const owner = resourceDefinition(resource).type;
+	if (!owner.startsWith('azurerm_')) { return []; }
+	const attributes = identityPort(owner, definition.name)?.attributes;
+	return (definition.refTypes ?? []).filter(type => AZURE_EXISTING_RESOURCE_KINDS[type]).flatMap(terraformType => {
+		const attribute = attributes?.[terraformType] ?? definition.refAttr ?? (/_name$/.test(definition.name) ? 'name' : 'id');
+		// `identity[0].principal_id` is the identity inside another resource. "Use an existing container registry"
+		// under Principal ID made no sense, so only a resource that is the value itself is offered.
+		return attribute.includes('[') ? [] : [{ terraformType, ...AZURE_EXISTING_RESOURCE_KINDS[terraformType], attribute }];
+	});
 }
 
 /** Rows for the picker: attached disks and resources in another region are shown but marked. */

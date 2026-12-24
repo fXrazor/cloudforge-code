@@ -14,6 +14,7 @@ import { resourceDefinition } from './fixture.ts';
 import { MindIndex } from './mindMap.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { isResourceContainer, visualParentId } from './resourceHierarchy.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export const docKinds = {
 	note: { label: 'Note', card: 'Markdown note', colour: '#6d7c90', width: 300, height: 180, body: '' },
@@ -96,7 +97,7 @@ export function documentSections(architecture: Architecture): DocSection[] {
 	const section = (element: Resource | BoardItem): DocSection[] => {
 		if (seen.has(element.id)) { return []; }
 		seen.add(element.id); const inside = list(element.id);
-		if ('provider' in element) { return [{ id: element.id, title: element.label || element.name || 'Unnamed resource', type: resourceDefinition(element).label, ...(element.doc ? { doc: element.doc } : {}), container: isResourceContainer(element), children: inside }]; }
+		if ('provider' in element) { return [{ id: element.id, title: resourceTitle(element, architecture), type: resourceDefinition(element).label, ...(element.doc ? { doc: element.doc } : {}), container: isResourceContainer(element), children: inside }]; }
 		const first = element.text.trim().split('\n')[0];
 		if (element.kanban) { return [{ id: element.id, title: first || 'Kanban board', type: 'Kanban board', doc: { kind: 'note', body: [element.doc?.body, boardMarkdown(element.kanban)].filter(Boolean).join('\n\n') }, drawn: true, container: false, children: [] }]; }
 		if (element.mind) { return [{ id: element.id, title: first || 'Mind map', type: 'Mind map', doc: { kind: 'note', body: [element.doc?.body, outline(mind, element.id, 0)].filter(Boolean).join('\n\n') }, drawn: true, container: false, children: [] }]; }

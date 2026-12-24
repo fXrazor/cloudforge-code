@@ -1273,6 +1273,11 @@
 				"icon": "$(arrow-swap)"
 			},
 			{
+				"command": "cloudforge.aiStudio.askAgain",
+				"title": "%command.aiStudio.askAgain%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.aiStudio.agentsLiveOn",
 				"title": "%command.aiStudio.agentsLiveOn%",
 				"category": "%displayName%",

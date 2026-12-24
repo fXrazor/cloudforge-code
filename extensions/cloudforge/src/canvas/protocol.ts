@@ -12,7 +12,8 @@ import { knownArmType, type AzureExistingResourcesPayload } from './existingClou
 import type { FormSchema } from './schemaForm';
 import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
-import type { CloudDriftView } from '../deploy/cloudDrift';
+import type { CloudDriftView, PlannedChange } from '../deploy/cloudDrift';
+import type { CloudPageKind } from '../deploy/cloudLinks';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 
@@ -737,6 +738,8 @@ export interface CanvasEnginePlanReport {
 	readonly durationMs: number;
 	readonly summary: CanvasEnginePlanSummary;
 	readonly resourceChanges: readonly CanvasEnginePlanResourceChange[];
+	/** The old and new value of each setting, against the last saved state. */
+	readonly planned?: readonly PlannedChange[];
 	readonly outputChanges: readonly CanvasEnginePlanOutputChange[];
 	readonly diagnostics: readonly CanvasEngineValidateDiagnostic[];
 	readonly truncated: boolean;
@@ -954,6 +957,8 @@ export interface CanvasResourceAppearance {
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
+	/** A name typed for the canvas only, from before the canvas showed the resource name. */
+	readonly label?: string;
 }
 
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
@@ -1062,8 +1067,9 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const colour = (hex: unknown) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined;
 		const containerFill = colour(raw.containerFill);
 		const containerBorder = colour(raw.containerBorder);
-		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}) };
+		const canvasName = sanitizeShortText(raw.label, 200);
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc || canvasName) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}), ...(canvasName ? { label: canvasName } : {}) };
 			count++;
 		}
 	}
@@ -1667,6 +1673,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
 	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
+	/** The resource in its cloud portal, or the log there that says who changed it. */
+	| { readonly type: 'openCloudResource'; readonly address: string; readonly page: CloudPageKind }
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
 	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
@@ -2849,6 +2857,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return { type: 'selectVarFile' };
 			}
 			return isValidVarFileName(value.varFile) ? { type: 'selectVarFile', varFile: value.varFile } : undefined;
+		case 'openCloudResource':
+			return typeof value.address === 'string' && value.address.length > 0 && value.address.length <= 512 && (value.page === 'resource' || value.page === 'activity') ? { type: 'openCloudResource', address: value.address, page: value.page } : undefined;
 		case 'openCloudAccounts': {
 			const provider = value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google' ? value.provider : undefined;
 			if (value.provider !== undefined && value.provider !== '' && !provider) {

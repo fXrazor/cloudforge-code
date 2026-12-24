@@ -1078,9 +1078,11 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .board-item.icon > .board-icon-graphic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .board-item.icon > .drawing-content,
 .board-item.icon > .drawing-text-readonly { position: absolute; inset: calc(100% + 8px) -60px auto; text-align: center; align-items: center; overflow: visible; }
-.field-impact { display: flex; align-items: flex-start; gap: 8px; padding: 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; font-size: 11px; line-height: 1.5; }
-.field-impact > svg { flex: none; color: var(--warning, var(--warn)); margin-top: 1px; }
-.field-impact strong { font-size: 11px; font-weight: 600; }
+.field-impact { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.field-impact > summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
+.field-impact > summary::-webkit-details-marker { display: none; }
+.field-impact > summary:hover { color: var(--text); }
+.field-impact > summary > svg { flex: none; color: var(--warning, var(--warn)); }
 .field-impact p { margin: 4px 0; }
 .field-impact a { color: var(--accent-ink); text-underline-offset: 3px; }
 .field-impact small { color: var(--muted); }
@@ -1364,13 +1366,12 @@ details.srd-section:not([open]) > summary h3 { border-bottom: 0; }
 .issues-clear { display: flex; gap: 6px; color: var(--success); font-size: 12px; }
 .schema-field-heading > .field-help-trigger { display: inline-flex; align-items: center; justify-content: center; padding: 4px; border: 0; min-width: 24px; min-height: 24px; color: var(--muted); background: transparent; }
 .schema-field-heading > .field-help-trigger:hover { background: var(--hover); color: var(--text); }
-.inherited-field { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 9px; border: 1px dashed var(--accent); border-radius: 5px; background: var(--selection); }
-.inheritance-label { display: inline-flex; align-items: center; gap: 4px; flex-basis: 100%; font-size: 10px; color: var(--muted); }
+.inherited-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 9px; border: 1px dashed var(--accent); border-radius: 5px; background: var(--selection); }
+.inheritance-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
 .inheritance-source { display: flex; align-items: center; gap: 5px; border: 0; padding: 2px 0; background: transparent; color: inherit; font-size: 12px; text-align: left; min-width: 0; max-width: 100%; }
 .inheritance-source img { width: 18px; height: 18px; }
 .inheritance-source strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inheritance-source span { color: var(--muted); }
-.inherited-field code { flex-basis: 100%; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .inheritance-override, .restore-inheritance { border: 0; background: transparent; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; padding: 2px 0; font-size: 11px; }
 .restore-inheritance { margin-top: 6px; text-align: left; }
 .workspace-inherited-link > code { display: block; font-size: 10px; color: var(--muted); margin: 0 10px 14px; overflow-wrap: anywhere; }
@@ -1604,7 +1605,6 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .source-conflict-footer { flex-wrap: wrap; gap: 8px; }
 
 /* Bounded structured Terraform expression builder inside ConfiguredValue. */
-.expression-builder-toggle { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
 .expression-builder { border-top: 1px solid var(--border); padding-top: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .expression-builder-help { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
 .expression-builder-modes, .expression-builder-add-row, .expression-builder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -1624,7 +1624,6 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .expression-name-suffix { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .expression-name-suffix p { margin: 0; color: var(--muted); }
 .expression-name-suffix code { display: block; margin-top: 3px; }
-.expression-dependencies summary { cursor: pointer; color: var(--muted); margin-block: 4px; }
 .expression-builder-error { margin: 0; font-size: 12px; line-height: 1.55; color: var(--danger, #d14343); }
 .expression-builder-actions { justify-content: flex-end; }
 .expression-raw-note { margin: 4px 0 0; font-size: 12px; line-height: 1.55; }

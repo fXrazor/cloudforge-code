@@ -13,6 +13,7 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
 import type { Architecture, DesignMode, Position, ResourceBlock } from './model.ts';
 import { exportableArchitecture, type VariableDefinition } from './variables.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export interface Component {
 	readonly id: string;
@@ -29,7 +30,7 @@ const OMITTED = '<sensitive value omitted>';
 export function componentName(part: Architecture): string {
 	const inner = part.resources.filter(resource => !isResourceContainer(resource));
 	const lead = inner[0] ?? part.resources[0];
-	const text = lead ? lead.label || lead.name : part.items.find(item => item.text.trim())?.text.trim().split('\n')[0] ?? 'Drawing';
+	const text = lead ? resourceTitle(lead, part) : part.items.find(item => item.text.trim())?.text.trim().split('\n')[0] ?? 'Drawing';
 	const more = part.resources.length + part.items.length - 1;
 	return (text + (more > 0 ? ` + ${more} more` : '')).slice(0, MAX_COMPONENT_NAME);
 }

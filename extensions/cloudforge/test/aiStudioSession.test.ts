@@ -64,7 +64,7 @@ let provider: { resolveWebviewView(view: unknown): void };
 	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
 	Uri: { parse: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
 	env: { appRoot: root, clipboard: { writeText: async () => undefined } },
-	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000 })), onDidChangeChatModels: chatModels.event },
+	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000, sendRequest: async ([prompt]: string[]) => ({ text: [writer(prompt)] }) })), onDidChangeChatModels: chatModels.event },
 	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined) },
 	window: {
 		createStatusBarItem: () => ({ show() { }, hide() { }, dispose() { } }),
@@ -94,13 +94,15 @@ registerHooks({
 });
 const { activateAiStudio } = await import('../src/aiStudio/aiStudio.ts');
 const { fakeStudy } = await import('./fixtures/fakeStudy.ts');
+const { fakeWriter } = await import('./fixtures/fakeWriter.ts');
+const writer = fakeWriter();
 const study = fakeStudy();
 
 function memento(start: Record<string, unknown> = {}) { const values = new Map(Object.entries(start)); return { get: (key: string, fallback?: unknown) => values.get(key) ?? fallback, update: async (key: string, value: unknown) => { values.set(key, value); }, values }; }
 
 const quizTemplate = {
 	summary: { id: 'cloudforge.azure.lab-vault', name: 'Lab: Vault', version: '1.0.0', summary: 's', templateType: 'architecture', providers: ['azure'], categories: ['fundamentals'], difficulty: 'beginner', certifications: [], tags: [], lifecycle: 'stable', publisher: 'p', license: 'MIT', resourceCount: 1, compatibility: {}, source: 'builtin', trust: 'official', hasLayout: true, hasParameters: false, highRiskFindings: 0 },
-	archiveSha256: 'a'.repeat(64), manifest: { learning: { readiness: 'deployable', quiz: [{ id: 'q', question: 'Why?', options: ['a', 'b', 'c'], answer: 0, why: 'So.' }] } }, terraformFiles: [], addresses: [], variables: [], problems: [], findings: [], usable: true
+	archiveSha256: 'a'.repeat(64), manifest: { learning: { readiness: 'deployable', scenario: 'A password is in Git.' } }, terraformFiles: [], addresses: [], variables: [], problems: [], findings: [], usable: true
 };
 
 let found: () => unknown = () => ({ ok: false, error: { code: 'X' } });
@@ -243,6 +245,44 @@ test('changing the model keeps the conversation, asks first, and a no gives the 
 	s.studio.dispose();
 });
 
+test('a yes is remembered for this architecture and model, also after a restart, until it is taken back', async () => {
+	const s = await open();
+	await s.chat('first');
+	assert.match(asked.at(-1)!, /CloudForge remembers this for this architecture and model/);
+	s.studio.dispose();
+	const again = await open(s.workspaceState);
+	await again.chat('second');
+	assert.equal(asked.length, 0, 'the same architecture and model are not asked about again');
+	again.say({ type: 'model', key: 'cloudforge/test-two' });
+	await again.until('the model changes', () => again.last.modelKey === 'cloudforge/test-two');
+	await again.chat('third');
+	assert.equal(asked.length, 1, 'another model is');
+	await commands.get('cloudforge.aiStudio.askAgain')!();
+	await again.chat('fourth');
+	assert.equal(asked.filter(text => text.startsWith('Allow two')).length, 2, 'and all are after the permission is taken back');
+	again.studio.dispose();
+});
+
+test('the engine starts with an architecture the AI was used on, and with no other', async () => {
+	const first = await open();
+	await first.chat('first');
+	first.studio.dispose();
+	const starts = engine.starts;
+	const changed = new Emitter();
+	let architectureId = 'never';
+	const studio = activateAiStudio({ globalStorageUri: { fsPath: join(root, 'warm') }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState: first.workspaceState, secrets: { get: async () => undefined } } as never, {
+		changes, setGuidedPreview() { }, getGraph: () => ({ workspaceId: 'w', architectureId, sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] }) as never, selectedNode: () => undefined, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		callService: async () => ({ ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: 'r1' } }) as never
+	});
+	await wait(1_700);
+	assert.equal(engine.starts, starts, 'nobody used the AI on this one');
+	architectureId = 'arch';
+	changed.fire();
+	for (let i = 0; i < 300 && engine.starts === starts; i++) { await wait(10); }
+	assert.equal(engine.starts, starts + 1, 'no chat is open and it is ready');
+	studio.dispose();
+});
+
 test('chats go to the Architect, not to the coding agents the engine lists first', async () => {
 	const s = await open();
 	const coding = [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }];
@@ -348,24 +388,24 @@ test('a long conversation sends only what is new', async () => {
 	s.studio.dispose();
 });
 
-test('a lab opens its quiz in the Quiz tab, the tutor gets the question without its answer, and both are there after a restart', async () => {
+test('a lab gets new questions in the Quiz tab, the tutor gets the question without its answer, and both are there after a restart', async () => {
 	const s = await open();
-	await commands.get('cloudforge.aiStudio.labAdded')!('arch', { id: 'cloudforge.azure.lab-vault', name: 'Lab: Vault', questions: 1 });
+	await commands.get('cloudforge.aiStudio.labAdded')!('arch', { id: 'cloudforge.azure.lab-vault', name: 'Lab: Vault' });
 	await s.until('the quiz is offered', () => s.text().includes('Quiz me on Lab: Vault'));
 	s.say({ type: 'action', action: 'quizLab', id: 'cloudforge.azure.lab-vault' });
-	await s.until('the quiz opens', () => s.quizText().includes('1 of 1'));
-	assert.doesNotMatch(s.quizText(), /So\./, 'the reason is held back');
+	await s.until('the quiz opens', () => s.quizText().includes('1 of 5'));
+	assert.doesNotMatch(s.quizText(), /The rule decides/, 'the reason is held back');
 	await s.chat('help me');
-	assert.match(engine.prompts[0].text, /Why\?[^]*Do not tell me which option is right or wrong/);
-	assert.doesNotMatch(engine.prompts[0].text, /So\.|right answer is/i);
+	assert.match(engine.prompts[0].text, /What do you do\?[^]*Do not tell me which option is right or wrong/);
+	assert.doesNotMatch(engine.prompts[0].text, /The rule decides|right answer is/i);
 	assert.doesNotMatch(s.text(), /Do not tell me which option/, 'what CloudForge adds is not shown as the person\'s words');
 	await s.chat('and now?');
 	assert.match(engine.prompts[1].text, /is the same as before/);
 	assert.ok(engine.prompts[1].text.length < 400, 'the question is not sent again');
 	s.say({ type: 'action', action: 'studyReveal' });
-	await s.until('the answer shows', () => s.quizText().includes('So.'));
+	await s.until('the answer shows', () => s.quizText().includes('The rule decides'));
 	await s.chat('explain');
-	assert.match(engine.prompts[2].text, /The right answer is: .*\ba\b[^]*So\./);
+	assert.match(engine.prompts[2].text, /The right answer is: .*\bright\b[^]*The rule decides/);
 	s.say({ type: 'tab', text: 'chat' });
 	await s.chat('Thanks');
 	assert.match(engine.prompts[3].text, /^Thanks\n[^]*azurerm_subnet\.app/, 'on the Chat tab the architecture goes along');
@@ -375,7 +415,7 @@ test('a lab opens its quiz in the Quiz tab, the tutor gets the question without 
 	const again = await open(s.workspaceState);
 	await again.until('the last chat is offered', () => again.text().includes('Continue: help me'));
 	again.say({ type: 'tab', text: 'study' });
-	await again.until('the quiz is still open', () => again.quizText().includes('1 of 1'));
+	await again.until('the quiz is still open', () => again.quizText().includes('1 of 5'));
 	again.studio.dispose();
 });
 

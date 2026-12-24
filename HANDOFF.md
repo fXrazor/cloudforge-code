@@ -1,5 +1,68 @@
 # CloudForge Code OSS handoff
 
+## What a deployment changes, before it runs, 24 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, paired with the cloudforge-backend branch of the same name (both belong together). Merged in the evening of 24 December (code 121, backend 52), not in an installer. User guide: docs/cloudforge/user-guide/deployment-changes.md.
+
+- The service returns `planned`: the old and new value of each setting. `src/deploy/cloudDrift.ts` reads it strictly (`parsePlanned`), `studio/src/deployChanges.ts` picks the newest answer (check of the cloud, deployment plan or preview) and turns it into a list. Values are not written to workspace storage: `extension.ts` takes `planned` off before it saves a running deployment.
+- Technical view: the `plan` overlay is "Changes before deployment" now. Cards show the first settings with old and new value (`cardLines`, `lineText`), the list beside it is `studio/src/changes/ChangesPanel.tsx`. The same panel holds Keep and Ignore from `CloudChanges.tsx`. The exported image shows the values too. No new window, on Dale's wish.
+- Deployment Studio (`deployPlanModel.ts`, `deployPlan/`): more than 36 nodes gives small cards in blocks side by side (`placeBeside`), up to 600 nodes. Copies of a resource are one node. Resources in modules and resources that are no longer in the design are drawn; before, they were only in the list. Three expectations in `test/deploymentCenter.test.ts` changed for that.
+- `planCheck` has a `note` when a plan has more changes than are listed. It is shown above the graph.
+- `cloudLinks.ts` builds the links to the Azure, AWS and Google pages of a resource. The addresses follow the providers' documentation and were not tried with a real account.
+- Checked in a browser with a made-up design of 209 resources and a plan of 369 changes, light and dark. Not tested: the Windows app, a real cloud account.
+
+## Template Library for work, deployment guides, questions written by AI, 24 December 2026
+
+Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (backend 51, agent 16, code 120), not in an installer. Background: docs/cloudforge/template-library-2.md and agent-and-quiz-studio.md, decisions 22 and 23.
+
+- Dale: no built-in question bank, the AI writes the questions, a PDF can become a bank, and the library is for quick starts and work with facts from the cloud documentation.
+- `src/learning/questionWriter.ts` writes and checks questions; `src/aiStudio/studyFlow.ts` drives it. `quiz.ts` keeps only scoring helpers.
+- 88 templates, 8 of them new. Every one that is not a lab was compared with the official pages; the list is in template-library-2.md.
+- `src/templates/templateGuide.ts` writes the deployment guide. `activateDocuments` has `guide()` and `open()` for it; it never overwrites a page.
+- Library: work templates first, study labs on their own shelf, a "Deployment guide" tab.
+- Studio starts new Azure machines with `Standard_B2s_v2`: new subscriptions cannot create `Standard_B2s` since July 2026.
+- Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
+
+## One name per resource, 24 December 2026
+
+Claude, branch `claude/project-thread-8kjjr9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (code 124, backend 54, agent 18), not in an installer.
+
+- The canvas, the form and every list show one name: the name in the cloud (`resourceTitle` in studio/src/resourceNaming.ts). Do not use `resource.label` or `resource.name` for display. The separate canvas label is gone from the form.
+- The Terraform identifier stays a separate value in code. It is made from the name in lower case with underscores (`identifierFromName`), unique per type, follows the name until the resource is saved, and is fixed after that. It shows only in code and details.
+- A name written as an expression shows its value when that is known before a plan, otherwise the identifier. A resource without a name argument shows a similar argument (display_name, bucket, the AWS Name tag), otherwise the identifier.
+- A canvas label typed earlier is kept in the view state. The form offers "Use as the name" or "Forget it".
+- The service sends the Terraform address as `label` for every node. Studio took it for a typed label, so it hid the real name and overwrote typed labels on every refresh. It is ignored now.
+- Files of catalogue types filled `settings.name` as well as the name, which gave two Name fields and let the old name win over a rename. There is one place now.
+- Renaming in the technical graph changes the real name. It used to change only the label.
+- The build and edit tools of the service and the canvas abilities of the agents describe the same rule.
+
+Not checked: the Windows app, a real model, a real plan after a rename.
+
+## Shorter resource forms, 24 December 2026
+
+Claude, branch `claude/project-thread-8ny4e3`, code only. Merged 24 December (code 122), not in an installer.
+
+- A field never prints its provider description. The help icon has it (first sentence on hover, all of it with the documentation link on click). Only problems, risks and suggestions show under a field. Keep it that way for new fields: pass text in the definition, not as a paragraph.
+- A value Terraform works out is one row: what it uses, and Edit. `FieldEditorDialog.tsx` holds the row and the window with the expression, the builder, other resources, Edit in Terraform and Use my own value. `expressionSummary` in terraformExpression.ts writes the row.
+- The window is for the side panel only. In the large configuration form (`FullFormContext`) the same editor is part of the form, under each row, and nothing opens on top.
+- Additional configuration lists only what the form cannot show.
+- "Use an existing ... from Azure" is offered only where the resource is the value itself. Principal ID offers managed identities; Scope asks which type first (`existingCloudKinds`). Choosing one for a field written in Terraform now removes the old expression; before, that expression silently won.
+- Required progress counts fields filled by Terraform code, a variable, a reference or the container.
+
+Checked in the browser preview, light and dark, with a made-up list of Azure resources. Not checked: the Windows app and a real Azure listing.
+
+## Agents' changes stay visible, and a chat that is ready, 24 December 2026, evening
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code only. Not in an installer.
+
+- What an agent changed stays on the line at the top of the canvas until the person closes it. Before, it went after 15 seconds with the marks on the blocks. `followEdits` in `studio/src/liveChanges.ts` keeps the design before and after the change, from the file baseline and not from unsaved work.
+- The code view of a changed block marks the changed lines and can show the old code (`CodePanel.tsx`, `marked` in `CodeEditor.tsx`). The marks go as soon as the text differs from what the agent left.
+- A click on a variable or output in that line goes to it. The clock button opens History, where a change can be undone.
+- The permission to read an architecture is asked once per architecture and model and kept in the workspace state (`allowedModels`). The command "Forget Which AI Models May Read My Architectures" takes all of them back.
+- The engine starts 1.5 s after an architecture opens, only where a model already has that permission. Nothing is sent to a model by that.
+
+Not checked: Windows, the packaged app, real agents working together with this version.
+
 ## CloudForge Agents window: no strip, the workbench's theme, 24 December 2026
 
 Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.

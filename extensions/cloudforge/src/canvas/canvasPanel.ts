@@ -5,10 +5,11 @@
 
 import type { AzureExistingResourcesPayload } from './existingCloudResources';
 import { randomBytes } from 'node:crypto';
-import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
+import { commands, env, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { SaveReview } from './saveReview';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
 import type { CloudDriftView } from '../deploy/cloudDrift';
+import { cloudPage } from '../deploy/cloudLinks';
 import type { DeploymentView } from '../deploy/deployment';
 import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
 import {
@@ -2100,6 +2101,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.graph) {
 					this.host.onSetEngineChoice?.(this.graph.architectureId, message.choice);
 				}
+				return;
+			}
+			case 'openCloudResource': {
+				// The page only names the resource; its id comes from the service's own answer.
+				const found = [...this.deployment?.planned ?? [], ...this.cloudDrift?.planned ?? [], ...this.cloudDrift?.resources ?? []].find(item => item.address === message.address && item.cloudId);
+				const page = found?.cloudId && cloudPage(found.cloudId, message.page, found.region);
+				if (page) { await env.openExternal(Uri.parse(page, true)); }
 				return;
 			}
 			case 'openCloudAccounts': {

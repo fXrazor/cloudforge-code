@@ -97,8 +97,8 @@ import { StudyFlow } from './studyFlow.ts';
 import { renderStudy } from './studyView.ts';
 import { readPages } from '../learning/studyCheck.ts';
 import { studyLab, type StudyLab } from '../learning/studyLab.ts';
-import { EXAM_NAMES } from '../learning/templateLearning.ts';
-import { parseTemplateDetails, parseTemplateList } from '../templates/model.ts';
+import { learningText } from '../learning/templateLearning.ts';
+import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels } from '../ai/model.ts';
 import { piecesText, recall } from './library.ts';
 import { chatContext } from './chatContext.ts';
@@ -113,6 +113,10 @@ const NATIVE_STATE_KEY = 'cloudforge.aiStudio.guidedNative';
 const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
+/** The models the person let read each architecture, by conversation. */
+const ALLOWED_KEY = 'cloudforge.aiStudio.allowedModels';
+/** Opening an architecture comes first; the engine starts after that. */
+const WARM_START_MS = 1_500;
 const LABS_KEY = 'cloudforge.learning.labs';
 const STUDY_OPEN_KEY = 'cloudforge.study.open';
 const STUDY_PROFILE_KEY = 'cloudforge.study.profile';
@@ -273,6 +277,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private queue: string[] = [];
 	private paused = false;
 	private refreshPending = false;
+	private warmTimer?: NodeJS.Timeout;
 	private consent?: string;
 	private approvedModel?: string;
 	private currentScope = '';
@@ -626,6 +631,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		void this.context.secrets.get(BRIEF_KEY).then(value => { this.hasBrief = !!value; this.render(); });
 		this.registerContext();
 		this.watchComments();
+		this.warm();
 	}
 
 	// ----- quizzes and labs
@@ -633,7 +639,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private labs(): readonly LabTemplate[] {
 		const graph = this.host.getGraph();
 		const all = this.context.workspaceState.get<Record<string, LabTemplate[]>>(LABS_KEY, {});
-		return graph ? (all[graph.architectureId] ?? []).filter(lab => lab.questions > 0) : [];
+		return graph ? all[graph.architectureId] ?? [] : [];
 	}
 
 	/** A template's resources reached an architecture, from the library or from an agent's proposal. */
@@ -658,8 +664,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				if (!result.ok && result.error.code !== 'CANCELLED') { throw new Error(result.error.code === 'LIMIT_EXCEEDED' ? l10n.t('This document is too large. Split it, or import the part you need.') : l10n.t('This document could not be opened. Use a PDF, text, Markdown, CSV or JSON file.')); }
 				return result.ok ? result.value : undefined;
 			},
-			pages: async query => {
-				const result = await this.host.callService<unknown>('searchKnowledge', { query: query.slice(0, MAX_QUESTION), ...docsSettings() });
+			pages: async (query, tokens) => {
+				const result = await this.host.callService<unknown>('searchKnowledge', { query: query.slice(0, MAX_QUESTION), ...docsSettings(), ...(tokens ? { tokens } : {}) });
 				return result.ok ? readPages(result.value) : [];
 			},
 			confirm: async (message, yes) => await window.showInformationMessage(message, { modal: true }, yes) === yes,
@@ -687,7 +693,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				if (!model) { throw new Error(l10n.t('Connect a model first.')); }
 				return this.guidedRequest(prompt, signal, model.native ?? null);
 			},
-			templateQuestions: source => this.templateQuestions(source),
+			lab: template => this.labText(template),
 			tutor: message => this.tutor(message),
 			...(this.host.createArchitecture ? { build: async (question, shown, exam) => {
 				const lab = studyLab(question, shown, exam);
@@ -738,22 +744,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return piecesText(found);
 	}
 
-	private async templateQuestions(source: { readonly template: string } | { readonly exam: string }) {
-		const details = async (templateId: string) => {
-			const result = await this.host.callService<unknown>('getTemplateDetails', { templateId });
-			return result.ok ? parseTemplateDetails(result.value) : undefined;
-		};
-		if ('template' in source) {
-			const found = await details(source.template);
-			return { name: found?.summary.name ?? source.template, questions: found?.learning?.quiz ?? [] };
-		}
-		const listed = await this.host.callService<unknown>('listTemplates', { certifications: [source.exam], limit: 200 });
-		const templates = (listed.ok ? parseTemplateList(listed.value)?.templates : undefined) ?? [];
-		const found = await Promise.all(templates.filter(template => template.learning?.questionCount).map(template => details(template.id)));
-		return { name: EXAM_NAMES[source.exam] ?? source.exam, questions: found.flatMap(item => item?.learning?.quiz ?? []) };
+	/** What a template teaches, for the model that writes questions about it. */
+	private async labText(templateId: string) {
+		const result = await this.host.callService<unknown>('getTemplateDetails', { templateId });
+		const found = result.ok ? parseTemplateDetails(result.value) : undefined;
+		if (!found) { return undefined; }
+		const about = [found.summary.summary, `Resources: ${found.addresses.join(', ')}`].join('\n');
+		return { name: found.summary.name, about: found.learning ? learningText(found.learning, about) : about, exam: found.learning?.certifications[0]?.exam };
 	}
 
-	/** Opens the Quiz tab, or a template's own quiz in it: where the button was pressed, or where AI Studio is open. */
+	/** Opens the Quiz tab, or has questions about a template written in it: where the button was pressed, or where AI Studio is open. */
 	async openQuiz(template?: string, from?: Webview): Promise<void> {
 		void (from ?? await this.show())?.postMessage({ type: 'tab', tab: 'study' });
 		await this.study.quizFor(template);
@@ -1013,6 +1013,31 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return { grantId: grant.grantId, command: [launch.command, ...launch.args], environment };
 	}
 
+	private allowed(): Record<string, string[]> { return this.context.workspaceState.get<Record<string, string[]>>(ALLOWED_KEY, {}); }
+
+	private allow(chat: string, model: string): void {
+		const all = this.allowed();
+		const others = Object.entries(all).filter(([key]) => key !== chat).slice(-99);
+		void this.context.workspaceState.update(ALLOWED_KEY, Object.fromEntries([...others, [chat, [...new Set([...all[chat] ?? [], model])].slice(-20)]]));
+	}
+
+	/** Takes back every permission to read an architecture. The next message to each asks again. */
+	async askAgain(): Promise<void> {
+		await this.context.workspaceState.update(ALLOWED_KEY, undefined);
+		this.consent = undefined;
+		this.approvedModel = undefined;
+		void window.showInformationMessage(l10n.t('The AI asks again before it reads an architecture.'));
+	}
+
+	/** Someone who uses the AI on this architecture does not wait for the engine when they ask: it starts with the architecture. */
+	private warm(): void {
+		clearTimeout(this.warmTimer);
+		const chat = this.chat;
+		const stuck = () => ['failed', 'missing', 'recovering'].includes(this.engine.state);
+		if (this.live || this.starting || stuck() || !this.host.getGraph() || !this.allowed()[chat]?.length) { return; }
+		this.warmTimer = setTimeout(() => { if (!this.dead && chat === this.chat && !this.live && !this.starting && !stuck()) { void this.ensure(); } }, WARM_START_MS);
+	}
+
 	private wantedKey(): string {
 		// The engine gets ready for the open architecture at once, so the first message does not wait for it. Nothing goes
 		// to a model before `send` has asked.
@@ -1220,6 +1245,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.decisions = [];
 			if (this.webviews().length || this.live || this.starting) { await this.restart(); }
 		}
+		this.warm();
 		this.loadComments();
 	}
 
@@ -1314,7 +1340,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const input = tool?.kind === 'tool' && tool.name.endsWith('cloudforge_scaffold_from_template') ? tool.input as { templateId?: unknown } | undefined : undefined;
 		const graph = this.host.getGraph();
 		if (graph && typeof input?.templateId === 'string') {
-			void this.templateQuestions({ template: input.templateId }).then(({ name, questions }) => this.labAdded(graph.architectureId, { id: input.templateId as string, name, questions: questions.length }));
+			void this.labText(input.templateId).then(found => found && this.labAdded(graph.architectureId, { id: input.templateId as string, name: found.name }));
 		}
 	}
 
@@ -1427,12 +1453,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const current = () => turn === this.chatGeneration && chat === this.chat;
 		if (this.host.getGraph() && (this.consent !== chat || this.approvedModel !== this.model)) {
 			const destination = this.model;
+			const remembered = !!destination && this.allowed()[chat]?.includes(destination);
 			const yes = l10n.t('Allow architecture chat');
 			const earlier = this.transcript.items.some(item => item.kind !== 'notice') ? l10n.t(' It also gets this conversation so far.') : '';
-			const answer = await window.showInformationMessage(l10n.t('Allow {0} to use architecture tools, files and comments for {1}?', this.selectedModel()?.name ?? l10n.t('the selected model'), this.host.architectureName() ?? '') + earlier + l10n.t(' Guided design shares only the confirmed brief and resource addresses.'), { modal: true }, yes);
+			const answer = remembered ? yes : await window.showInformationMessage(l10n.t('Allow {0} to use architecture tools, files and comments for {1}?', this.selectedModel()?.name ?? l10n.t('the selected model'), this.host.architectureName() ?? '') + earlier + l10n.t(' Guided design shares only the confirmed brief and resource addresses. CloudForge remembers this for this architecture and model.'), { modal: true }, yes);
 			if (answer !== yes || !current() || destination !== this.model) { this.giveBack(text); return; }
 			this.approvedModel = destination;
 			this.consent = chat;
+			if (destination && !remembered) { this.allow(chat, destination); }
 		}
 		const live = await this.ensure();
 		if (!current() || !live || live !== this.live || this.transcript.busy) { this.giveBack(text); return; }
@@ -1645,7 +1673,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private async browse(action: 'history' | 'branch' | 'rewind' | 'continue'): Promise<void> {
 		if (this.transcript.busy || this.guide) { return; }
 		const scope = this.chat;
-		if (this.host.getGraph() && this.consent !== scope) {
+		if (this.host.getGraph() && this.consent !== scope && !this.allowed()[scope]?.length) {
 			if (await window.showInformationMessage('Open chat history and enable architecture tools for ' + this.host.architectureName() + '?', {modal:true}, 'Continue') !== 'Continue' || scope !== this.chat) { return; }
 			this.consent = scope;
 			this.approvedModel = undefined;
@@ -2155,6 +2183,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	dispose(): void {
+		clearTimeout(this.warmTimer);
 		this.dead = true;
 		this.revokeContext();
 		this.generation++;
@@ -2243,6 +2272,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 				await provider.quick('architect', `What if I remove ${address.trim()}? Use cloudforge_impact and list what would break.`);
 			}
 		}),
+		commands.registerCommand('cloudforge.aiStudio.askAgain', () => provider.askAgain()),
 		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart()),
 		commands.registerCommand('cloudforge.aiStudio.openInEditor', () => provider.openPanel()),
 		commands.registerCommand('cloudforge.aiStudio.agents', () => provider.openAgents()),

@@ -10,9 +10,11 @@
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, BackgroundVariant, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
-import { AlertTriangle, ArrowLeft, Ban, Box, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Circle, CircleDashed, CircleHelp, Clock, Copy, Crosshair, Loader2, Maximize2, Minus, Plus, RotateCcw, Search, X, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Ban, Box, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Circle, CircleDashed, CircleHelp, Clock, Copy, Crosshair, GitCompareArrows, Loader2, Maximize2, Minus, Plus, RotateCcw, Search, X, XCircle } from 'lucide-react';
 import type { Architecture } from './model.ts';
 import type { HostDeploymentView } from './webviewBridge.ts';
+import { plannedItem } from './deployChanges.ts';
+import { SettingChanges } from './changes/SettingChanges.tsx';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { actionVerb, arrangeDeployment, buildDeploymentModel, deploymentGrid, formatSeconds, friendlyType, stateLabels, type DeploymentBand, type DeploymentModel, type DeploymentNode, type GroupBy, type ResourceState, type StageStatus, type StatusTally } from './deploymentCentre.ts';
 
@@ -179,6 +181,8 @@ export interface DeploymentCentreProps {
 	readonly theme: 'light' | 'dark';
 	readonly onClose: () => void;
 	readonly onPlanAgain?: () => void;
+	/** Opens the Technical view with the old and new value of every setting. */
+	readonly onShowChanges?: () => void;
 	readonly onShowInDesign?: (resourceId: string) => void;
 }
 
@@ -186,7 +190,7 @@ export function DeploymentCentre(props: DeploymentCentreProps) {
 	return <ReactFlowProvider><DeploymentCentreView {...props} /></ReactFlowProvider>;
 }
 
-function DeploymentCentreView({ deployment, architecture, theme, onClose, onPlanAgain, onShowInDesign }: DeploymentCentreProps) {
+function DeploymentCentreView({ deployment, architecture, theme, onClose, onPlanAgain, onShowChanges, onShowInDesign }: DeploymentCentreProps) {
 	const flow = useReactFlow();
 	const [now, setNow] = useState(() => Date.now());
 	const live = deployment.stage === 'planning' || deployment.stage === 'applying';
@@ -206,6 +210,7 @@ function DeploymentCentreView({ deployment, architecture, theme, onClose, onPlan
 	const [logScope, setLogScope] = useState<'all' | 'problems' | 'selected'>('all');
 	const [stageFilter, setStageFilter] = useState<LogEntry['stage']>();
 	const selected = model.nodes.find(node => node.id === selectedId);
+	const selectedChange = useMemo(() => { const planned = deployment.planned?.find(change => change.address === selectedId); return planned && plannedItem(planned); }, [deployment.planned, selectedId]);
 	const icons = useMemo(() => new Map((architecture?.resources ?? []).map(resource => [resource.id, resourceGraphic(resource).icon])), [architecture]);
 	const arrangement = useMemo(() => arrangeDeployment(model, groupBy, collapsed), [model, groupBy, collapsed]);
 	const toggleBand = useMemo(() => (id: string) => setCollapsed(current => { const next = new Set(current); if (next.has(id)) { next.delete(id); } else { next.add(id); } return next; }), []);
@@ -311,6 +316,7 @@ function DeploymentCentreView({ deployment, architecture, theme, onClose, onPlan
 			</div>
 			<span className={`dc-pill tone-${stageTone[deployment.stage]}`}>{live ? <Loader2 size={13} className="dc-spin" aria-hidden /> : null}{stageTitles[deployment.stage]}</span>
 			<span className="dc-elapsed" title={deployment.times.applyStarted ? 'Time since the apply started' : 'Time since planning started'}><Clock size={14} aria-hidden />{formatSeconds(elapsedMs / 1000)}</span>
+			{onShowChanges ? <button type="button" className="dc-ghost" onClick={onShowChanges} title="Shows the old and new value of every setting in the Technical view"><GitCompareArrows size={14} /><span>See the changes</span></button> : null}
 			{terminalStage && onPlanAgain ? <button type="button" className="dc-primary" onClick={onPlanAgain} title="Plan again from the saved Terraform, review, then confirm"><RotateCcw size={14} /><span>Plan Again…</span></button> : null}
 		</header>
 
@@ -393,6 +399,7 @@ function DeploymentCentreView({ deployment, architecture, theme, onClose, onPlan
 						<div><dt>Address</dt><dd className="dc-mono">{selected.id}</dd></div>
 					</dl>
 				</section>
+				{selectedChange && (selectedChange.rows.length || selectedChange.later.length) ? <section><h4>Changes</h4><SettingChanges item={selectedChange} source="deployment"/></section> : null}
 				{selected.diagnostics.length ? <section><h4>Diagnostics</h4><ul className="dc-diagnostics">{selected.diagnostics.map((diagnostic, index) => <li key={index} className={diagnostic.severity === 'error' ? 'is-bad' : 'is-warn'}><AlertTriangle size={14} aria-hidden /><span><strong>{diagnostic.summary}</strong>{diagnostic.detail ? <small>{diagnostic.detail}</small> : null}</span></li>)}</ul><p className="dc-muted">Reported by Terraform. CloudForge does not guess a cause.</p></section> : null}
 				<section>
 					<h4>Depends on</h4>

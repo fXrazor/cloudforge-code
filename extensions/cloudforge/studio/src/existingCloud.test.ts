@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Architecture, Resource } from './model.ts';
-import { existingCloudKind, existingCloudNotice, existingOsDiskPatch, existingCloudRows, existingDataLabel, existingDataResource, existingDataSettings, findExistingDataSource } from './existingCloud.ts';
+import { existingCloudKinds, existingCloudNotice, existingOsDiskPatch, existingCloudRows, existingDataLabel, existingDataResource, existingDataSettings, findExistingDataSource } from './existingCloud.ts';
+import { identityField } from './identityPorts.ts';
 import { withInferredReferenceTypes } from './referenceInference.ts';
 
+const existingCloudKind = (...args: Parameters<typeof existingCloudKinds>) => existingCloudKinds(...args)[0];
 const vm = { id: 'vm', kind: 'generic', provider: 'azure', name: 'vm', region: 'UK South', settings: {}, blocks: [], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, catalogue: { type: 'azurerm_linux_virtual_machine', label: 'VM', service: 'Compute', category: 'Compute', icon: '', fields: [] } } as unknown as Resource;
 const disk = (overrides: Partial<Resource>) => ({ ...vm, id: 'd', blockKind: 'data', settings: { name: 'osdisk1', resource_group_name: 'rg-test' }, catalogue: { ...vm.catalogue!, type: 'azurerm_managed_disk' }, ...overrides }) as Resource;
 
@@ -62,4 +64,13 @@ test('provider-form name fields reference the target name, not its id', () => {
 	assert.equal(network?.refAttr, 'name');
 	const subnet = withInferredReferenceTypes('azurerm_network_interface', { name: 'subnet_id', type: 'string', description: '', refTypes: ['azurerm_subnet'] });
 	assert.equal(subnet?.refAttr, undefined);
+});
+
+test('a role assignment offers identities as the principal and asks which resource the scope is', () => {
+	const role = { ...vm, catalogue: { ...vm.catalogue!, type: 'azurerm_role_assignment' } } as Resource;
+	const field = (name: string) => identityField('azurerm_role_assignment', name, { name, type: 'string', description: '' });
+	assert.deepEqual(existingCloudKinds(role, field('principal_id')).map(kind => [kind.terraformType, kind.attribute]), [['azurerm_user_assigned_identity', 'principal_id']]);
+	const scopes = existingCloudKinds(role, field('scope'));
+	assert.ok(scopes.length > 1);
+	assert.ok(scopes.some(kind => kind.terraformType === 'azurerm_key_vault') && scopes.every(kind => kind.attribute === 'id'));
 });

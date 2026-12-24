@@ -4,9 +4,11 @@ import { identityCategory, identityScope } from './identityCatalogue.ts';
 import { identityFields, identityPort } from './identityPorts.ts';
 import { resourceDefinition } from './fixture.ts';
 import { eligibleReferenceTargets, fieldDefinition, bindingKey } from './fieldBindings.ts';
+import { extraFieldValue } from './additionalTerraform.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import type { Action, Architecture, Resource } from './model.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export function IdentityInspector({resource,architecture,dispatch,schemas}:{resource:Resource;architecture:Architecture;dispatch:Dispatch<Action>;schemas?:LiveSchemaMap}) {
  const [pending,setPending]=useState('');
@@ -16,6 +18,8 @@ export function IdentityInspector({resource,architecture,dispatch,schemas}:{reso
  const blockType=type.startsWith('azurerm_')?'identity':type==='google_compute_instance'?'service_account':'';
  const supportsBlock=blockType && getDef(type)?.attributes.some(attr=>attr.name===blockType&&attr.type==='block');
  if(!identityCategory(type)&&!fields.length&&!supportsBlock) return null;
+ // A role assignment is only its fields, so there is no section left when all of them are written in Terraform.
+ if(type.endsWith('_role_assignment')&&fields.length&&fields.every(name=>extraFieldValue(resource,{kind:'setting',name})!==undefined)) return null;
  const linked=resource.blocks.find(b=>b.type===blockType);
  const isAzure=blockType==='identity';
  const blockField=isAzure?'identity_ids':'email';
@@ -44,6 +48,8 @@ export function IdentityInspector({resource,architecture,dispatch,schemas}:{reso
     const candidates=eligibleReferenceTargets(architecture,resource,def,schemas);
     const current=resource.resourceRefs?.[bindingKey(field)]?.refs[0];
     if(!candidates.length&&!current) return null;
+    // Written in Terraform: the field below shows it. "Use field value" here read as if nothing was chosen.
+    if(!current&&extraFieldValue(resource,field)!==undefined) return null;
     return <label key={name}>{identityPort(type,name)?.relation} · {name.replaceAll('_',' ')}
      <select value={current?.resourceId??''} onChange={event=>{
       const ref=candidates.find(c=>c.resource.id===event.target.value);
@@ -62,7 +68,7 @@ export function IdentityInspector({resource,architecture,dispatch,schemas}:{reso
      </select>
     </label>
     {target&&<><p>{isAzure?'Uses the managed identity resource ID.':'Uses cloud-platform scope. IAM permissions still apply.'} No permission is granted.</p>
-     <button type="button" onClick={attach}>Attach to {resource.name}</button></>}
+     <button type="button" onClick={attach}>Attach to {resourceTitle(resource, architecture)}</button></>}
    </>}
    {linked&&<p>Edit the existing {blockType.replaceAll('_',' ')} block below.</p>}
   </div>

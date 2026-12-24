@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildDraftSavePayload, projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
-import { describeExpression, expressionFunctions, expressionParts, expressionPreview, replaceReference, sameTypeResources } from './terraformExpression.ts';
+import { describeExpression, expressionFunctions, expressionParts, expressionPreview, expressionSummary, replaceReference, sameTypeResources } from './terraformExpression.ts';
 import { withExtraFieldValue, withoutExtraFieldValue, extraFieldValue } from './additionalTerraform.ts';
 import { createHistory, historyReducer, type Architecture } from './model.ts';
 import { editableNameSuffix, parseStructuredExpression } from './structuredExpression.ts';
@@ -82,4 +82,17 @@ test('setting a value in the form instead removes only that field from the prese
 	// The last preserved field leaves nothing behind; a field that was never in Terraform is untouched.
 	assert.equal(withoutExtraFieldValue({ ...association, terraformExtras: { attrs: { network_security_group_id: { $expr: 'x' } }, blocks: [] } }, target), null);
 	assert.equal(withoutExtraFieldValue({ ...association, terraformExtras: undefined }, target), undefined);
+});
+
+test('the form shows one line for a calculated value', () => {
+	const spoke = expressionSummary('azurerm_network_security_group.spoke.id', architecture);
+	assert.deepEqual([spoke.title, spoke.detail, spoke.resource?.name, spoke.code, spoke.missing], ['spoke', 'ID', 'spoke', false, undefined]);
+	// Not drawn, and nothing is wrong with that: it is the account Terraform signs in with.
+	assert.deepEqual(expressionSummary('data.azurerm_client_config.current.object_id', architecture), { title: 'The account running Terraform', detail: 'Object ID', code: false });
+	assert.equal(describeExpression('data.azurerm_client_config.current.object_id', expressionParts('data.azurerm_client_config.current.object_id', architecture)), 'Uses the object id of the account running Terraform.');
+	assert.equal(expressionSummary('data.azurerm_key_vault.shared.id', architecture).missing, undefined);
+	assert.equal(expressionSummary('azurerm_key_vault.gone.id', architecture).missing, 'azurerm_key_vault.gone is not on the canvas');
+	assert.equal(expressionSummary('var.nope', architecture).missing, 'var.nope is not declared');
+	assert.deepEqual(expressionSummary('var.prefix', architecture, 'cloudforge'), { title: 'var.prefix', detail: 'cloudforge', code: true });
+	assert.equal(expressionSummary('cidrsubnet(one(azurerm_subnet.workload.address_prefixes), 4, 1)', architecture).title, 'cidrsubnet(one(azurerm_subnet.workload.address_prefixes), 4, 1)');
 });

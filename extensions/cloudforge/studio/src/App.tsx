@@ -3,6 +3,7 @@ import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
 import { resolveTag } from './noteTags.ts';
 import { ControlTips } from './ControlTips.tsx';
 import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
+import { withoutExtraFieldValue } from './additionalTerraform.ts';
 import { existingDataLabel, existingDataSettings, existingOsDiskPatch, findExistingDataSource } from './existingCloud.ts';
 import { looksLikeTerraform } from '../../src/templates/pastedTerraform.ts';
 import { knownArmType, type AzureExistingResourceInfo, type AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
@@ -92,8 +93,10 @@ import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
 import { StudioAssistant } from './StudioAssistant.tsx';
 import { GuidedPreview, type Preview } from './GuidedPreview.tsx';
-import { CloudChanges } from './CloudChanges.tsx';
+import { CloudChanges, CloudDecision, CloudDeletion } from './CloudChanges.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
+import { deployChanges } from './deployChanges.ts';
+import type { GraphChanges } from './changes/ChangesPanel.tsx';
 import { createHostBridge, type HostDeployStateSummary, type HostDeployTargetSummary, type HostDeploymentView, type HostCostBadges, type HostCanvasAgentMark, type HostCanvasComments, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import { schemaKey, type LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
@@ -124,6 +127,7 @@ import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { ChatBar, CommandBar, DrawOffers } from './CommandBar.tsx';
 import { AgentNews } from './AgentNews.tsx';
+import { followEdits, type AgentEdit } from './liveChanges.ts';
 import { OpenComments, OpenDoc } from './DocCard.tsx';
 import { CommentPanel, type CanvasAnswered, type CanvasAsking } from './CommentPanel.tsx';
 import { commentTarget } from './canvasAsk.ts';
@@ -146,6 +150,7 @@ import { isOwnShape, ownShape, ownShapesLimit } from './ownShapes.ts';
 import { diagramFromMermaid, isMermaid } from './mermaid.ts';
 import { newSwimlanes } from './swimlanes.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 // Loaded on first use so they stay out of the code the Studio parses when it opens.
 const TechnicalGraph = lazy(() => import('./TechnicalGraph.tsx').then(module => ({ default: module.TechnicalGraph })));
@@ -194,6 +199,8 @@ export function Studio() {
 	const graphEdit = useCallback((action: Action) => { if (graphEditAllowed(action)) { dispatch(action); } }, []);
 	const [mode, setMode] = useState<DesignMode>('visual');
 	const modeRef = useRef(mode); modeRef.current = mode;
+	/** The Technical view shows the changes itself, so their panel stays closed. */
+	const changesShownRef = useRef(false); const changesShown = mode === 'technical' && graphPresentation.overlay === 'plan'; changesShownRef.current = changesShown;
 	const [theme, setTheme] = useState<'light' | 'dark'>(() => detectInitialTheme(hostBridge.isHosted));
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
 	const selectedId = selectedIds.length === 1 ? selectedIds[0] : '';
@@ -310,6 +317,7 @@ export function Studio() {
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [guided, setGuided] = useState<Preview | null>(null);
 	const [agentMarks, setAgentMarks] = useState<readonly HostCanvasAgentMark[]>([]);
+	const [agentEdits, setAgentEdits] = useState<readonly AgentEdit[]>([]);
 	const agentCall = useRef<(call: AgentCanvasCall & { readonly requestId: string }, waited?: number) => void>(undefined);
 	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null); const canvasCommentsRef = useRef(canvasComments); canvasCommentsRef.current = canvasComments;
 	const [commentId, setCommentId] = useState(''); const [asking, setAsking] = useState<CanvasAsking>(); const [answered, setAnswered] = useState<CanvasAnswered>(); const askingRef = useRef(asking); askingRef.current = asking; const askCount = useRef(0);
@@ -494,6 +502,9 @@ export function Studio() {
 	const [enginePlanReport, setEnginePlanReport] = useState<HostEnginePlanReport | null>(null);
 	const [deployment, setDeployment] = useState<HostDeploymentView | null>(null);
 	const [cloudDrift, setCloudDrift] = useState<CloudDriftView>();
+	/** The last answer about the cloud, which stays in view while the next one is on its way. */
+	const [checkedDrift, setCheckedDrift] = useState<CloudDriftView>();
+	const [enginePlanAt, setEnginePlanAt] = useState<number>();
 	const [deploymentOpen, setDeploymentOpen] = useState(false);
 	/** The Deployment Centre takes the whole workspace; the library and inspector come back with Design. */
 	const centreShown = deploymentOpen && !!deployment;
@@ -764,7 +775,7 @@ export function Studio() {
 						setWorkspaceResourceId('');
 						setSelectedIds([]);
 						setDeployment(null);
-						setCloudDrift(undefined);
+						setCloudDrift(undefined); setCheckedDrift(undefined);
 						setDeploymentOpen(false);
 						setHostCloudRegions({});
 						setLibraryProvider(incoming.viewState?.libraryProvider);
@@ -1280,6 +1291,8 @@ export function Studio() {
 					break;
 				case 'canvasAgents':
 					setAgentMarks(incoming.marks);
+					// The marks come before the files they are about: this is the design before the change.
+					{ const before = hostBaselineRef.current ?? architectureRef.current; setAgentEdits(edits => followEdits(edits, incoming.marks, before)); }
 					break;
 				case 'agentCanvas':
 					agentCall.current?.(incoming);
@@ -1438,17 +1451,18 @@ export function Studio() {
 					setDeployment(incoming.deployment);
 					// A new deploy or destroy opens the Centre; later updates leave the user where they are.
 					if (incoming.deployment.stage === 'planning') { setDeploymentOpen(true); }
-					if (incoming.deployment.stage === 'succeeded') { setCloudDrift(undefined); }
+					if (incoming.deployment.stage === 'succeeded') { setCloudDrift(undefined); setCheckedDrift(undefined); }
 					break;
 				case 'cloudDrift':
 					if (incoming.drift.architectureId !== hostGraphRef.current?.architectureId) { break; }
 					setCloudDrift(incoming.drift);
-					if (incoming.drift.stage === 'checking') { setInspectorOpen(true); setDetailTab('deploy'); }
+					if (incoming.drift.stage === 'checked') { setCheckedDrift(incoming.drift); }
+					if (incoming.drift.stage === 'checking' && !changesShownRef.current) { setInspectorOpen(true); setDetailTab('deploy'); }
 					break;
 				case 'enginePlanReport':
 					setPlanning(false);
 					if (incoming.report) {
-						setEnginePlanReport(incoming.report);
+						setEnginePlanReport(incoming.report); setEnginePlanAt(Date.now());
 						const label = incoming.report.engine === 'openTofu' ? 'OpenTofu' : 'Terraform';
 						setMessage(incoming.report.status === 'planned'
 							? `${label} plan: +${incoming.report.summary.create} ~${incoming.report.summary.update} ±${incoming.report.summary.replace} -${incoming.report.summary.delete} (${incoming.report.outputChanges.length} outputs)`
@@ -1960,6 +1974,7 @@ export function Studio() {
 		hostBridge.post({ type: 'runHostAction', action: 'checkCloudDrift', ...(selectedVarFile ? { varFile: selectedVarFile } : {}) });
 	}, [hostBridge, selectedVarFile]);
 
+	const comparedChanges = useMemo(() => deployChanges({ drift: checkedDrift, deployment, preview: enginePlanReport && { ...enginePlanReport, ...(enginePlanAt ? { at: enginePlanAt } : {}) } }), [checkedDrift, deployment, enginePlanReport, enginePlanAt]);
 	const runHostDestroy = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
@@ -2707,6 +2722,13 @@ export function Studio() {
 	}, []);
 
 
+	/** Every resource that a deployment changes, with its old and new values. */
+	function showChanges() {
+		setDeploymentOpen(false);
+		if (modeRef.current !== 'technical') { switchMode('technical'); }
+		presentGraph({ type: 'set', patch: { overlay: 'plan', ...(graphPresentation.layout === 'globe' ? { layout: 'layers' } : {}) } });
+	}
+
 	function switchMode(next: DesignMode) {
 		// The renderer records its viewport on move end. A departing renderer's instance
 		// may still be mounted here, so never copy it into the next renderer's slot.
@@ -2759,7 +2781,9 @@ export function Studio() {
  const chooseExistingCloudResource = useCallback((ownerId: string, target: FieldTarget, terraformType: string, row: AzureExistingResourceInfo, attribute: string) => {
   const owner = architecture.resources.find(item => item.id === ownerId);
   const osDisk = owner && target.kind === 'setting' && target.name === 'os_managed_disk_id' ? existingOsDiskPatch(owner) : undefined;
-  const bind = (resourceId: string) => { if (osDisk) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: osDisk }); } dispatchLiveCanvasEdit({ type: 'bindResourceRef', id: ownerId, target, refs: [{ resourceId, attribute }] }); };
+  // A field written in Terraform keeps its expression until it is taken out, and the expression would win over the reference.
+  const extras = owner && withoutExtraFieldValue(owner, target);
+  const bind = (resourceId: string) => { if (extras !== undefined) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: { terraformExtras: extras ?? undefined } }); } if (osDisk) { dispatchLiveCanvasEdit({ type: 'update', id: ownerId, patch: osDisk }); } dispatchLiveCanvasEdit({ type: 'bindResourceRef', id: ownerId, target, refs: [{ resourceId, attribute }] }); };
   const found = findExistingDataSource(architecture, terraformType, row);
   if (found) { bind(found.id); setMessage('Using ' + row.name + ' (already read by data.' + terraformType + ').'); return; }
   void loadCatalogue('azure').then(snapshot => {
@@ -2807,7 +2831,7 @@ export function Studio() {
    const resource = buildAssociation(architecture, source, option, target, entry, crypto.randomUUID());
    dispatch({ type: 'add', resource });
    setSelectedId(resource.id); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
-   setMessage('Added ' + option.label + (target ? ' joining ' + source.name + ' and ' + target.name : ' for ' + source.name));
+   setMessage('Added ' + option.label + (target ? ' joining ' + resourceTitle(source, architecture) + ' and ' + resourceTitle(target, architecture) : ' for ' + resourceTitle(source, architecture)));
   }).catch(() => setMessage('Unable to load the provider catalogue.'));
  }, [architecture]);
 
@@ -3016,14 +3040,48 @@ export function Studio() {
 		if (result.architecture) { dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}. Ctrl+Z takes it back.`); }
 		answer(result.answer);
 	};
+	// The changes of a large design need the whole width, so the side panels step aside and come back afterwards.
+	const panelsBefore = useRef<{ library: boolean; inspector: boolean }>(undefined);
+	useEffect(() => {
+		if (!hostBridge.isHosted) { return; }
+		if (changesShown) {
+			panelsBefore.current = { library: libraryOpen, inspector: inspectorOpen };
+			setLibraryOpen(false); setInspectorOpen(false);
+		} else if (panelsBefore.current) {
+			setLibraryOpen(panelsBefore.current.library); setInspectorOpen(panelsBefore.current.inspector);
+			panelsBefore.current = undefined;
+		}
+	}, [changesShown]);
+	const graphChanges = useMemo((): GraphChanges | undefined => {
+		if (!hostBridge.isHosted || !hostSnapshot) { return undefined; }
+		const outdated = !comparedChanges ? undefined : canvasDirty ? 'unsaved' : comparedChanges.sourceRevision && comparedChanges.sourceRevision !== hostSnapshot.sourceRevision ? 'saved' : undefined;
+		return {
+			report: comparedChanges, outdated,
+			busy: cloudDrift?.stage === 'checking' ? 'cloud' : planning ? 'files' : undefined,
+			problem: cloudDrift?.stage === 'failed' ? cloudDrift.message : undefined,
+			onCompare: checkCloud, onPreview: runHostEnginePlan,
+			onOpenCloud: (address, page) => hostBridge.post({ type: 'openCloudResource', address, page }),
+			renderDecision: (resource, setting) => <CloudDecision resource={resource} setting={setting} architecture={architecture} schemas={liveSchemas} dispatch={dispatch} onEdit={openResource}/>,
+			renderDeleted: resource => <CloudDeletion resource={resource} architecture={architecture} dispatch={dispatch}/>,
+		};
+	}, [hostBridge, hostSnapshot, comparedChanges, canvasDirty, cloudDrift, planning, checkCloud, runHostEnginePlan, architecture, liveSchemas, dispatch]);
 	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
 	const quickAdd = () => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); };
 	/** What the bar and the chat can put on the canvas without AI. */
 	const withoutAi = { provider: quickAddDefaultProvider(architecture.resources.map(item => item.provider)), onDraw: (part: Parameters<typeof placeDrawing>[0]) => { placeDrawing(part); }, sketch: canSketchTerraform, onAddTerraform: canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined };
 	/** Opens the code of what an agent changed: a block, a variable or an output. */
+	// The files are here: what an agent holds may have changed with them. Unsaved work of the person is not in the baseline.
+	useEffect(() => { setAgentEdits(edits => followEdits(edits, agentMarks, hostBaseline ?? architectureRef.current)); }, [agentMarks, hostBaseline]);
+	useEffect(() => { setAgentEdits([]); }, [hostSnapshot?.architectureId]);
+	/** Brings a variable or an output into view, after its panel is drawn. */
+	const showRow = (address: string) => requestAnimationFrame(() => requestAnimationFrame(() => {
+		const row = document.querySelector<HTMLElement>(`[data-address="${CSS.escape(address)}"]`);
+		row?.scrollIntoView({ block: 'center' });
+		row?.focus({ preventScroll: true });
+	}));
 	const showAgentChange = (address: string) => {
 		setInspectorOpen(true);
-		if (/^(?:var|output)\./.test(address)) { setInspectorCategory(address.startsWith('var.') ? 'variables' : 'outputs'); setDetailTab('form'); return; }
+		if (/^(?:var|output)\./.test(address)) { setInspectorCategory(address.startsWith('var.') ? 'variables' : 'outputs'); setDetailTab('form'); showRow(address); return; }
 		const resource = architecture.resources.find(item => agentRef(architecture, item.id) === address);
 		if (resource) { setSelectedId(resource.id); setInspectorCategory('resources'); setOverview(false); setDetailTab('code'); }
 	};
@@ -3147,14 +3205,14 @@ export function Studio() {
 				<div className="design-area">
 					<div className="canvas-shell">
 						{!libraryOpen && !centreShown && !presenting && !documentOpen && <div className="canvas-tools library-opener"><button type="button" aria-label="Open the left panel" title="Open the left panel" aria-controls="resource-library" aria-expanded={false} onClick={() => { setPatternsOpen(false); setLibraryOpen(true); }}><PanelLeft size={18} aria-hidden="true"/></button></div>}
-						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && (
+						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && !changesShown && (
 							<aside className="organise-advice" role="status" aria-label="Organise Terraform files">
 								<p><strong>{organiseAdvice.fileName} has {organiseAdvice.count} blocks.</strong> Terraform style guides suggest splitting a file this size by purpose, such as network.tf and compute.tf. You choose what moves; comments are kept and nothing changes in your infrastructure.</p>
 								<div><button type="button" className="primary-button" onClick={() => openOrganise()}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
 							</aside>
 						)}
 						<Suspense fallback={null}>{centreShown && deployment ? <DeploymentCentre deployment={deployment} architecture={architecture} theme={theme} onClose={() => setDeploymentOpen(false)}
-							onPlanAgain={deployment.destroy ? runHostDestroy : runHostDeploy}
+							onPlanAgain={deployment.destroy ? runHostDestroy : runHostDeploy} onShowChanges={deployment.planned?.length && deployment.stage !== 'succeeded' ? showChanges : undefined}
 							onShowInDesign={id => { setDeploymentOpen(false); openResource(id); void flow?.fitView({ nodes: [{ id }], padding: 0.5, maxZoom: 1.2 }); }} /> :
 						mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
 							selectedId={selectedId} onSelect={setSelectedId} onOpenDetails={openDetails} onEdit={graphEdit}
@@ -3164,7 +3222,8 @@ export function Studio() {
 							diagnostics={findings} hasSource={hasSourceById} onOpenSource={hostBridge.isHosted ? id => hostBridge.post({ type: 'openSource', nodeId: id }) : undefined}
 							moduleInspections={hostBridge.isHosted && hostSnapshot ? moduleInspections : undefined}
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
-							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
+							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined}
+							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
 							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={pictureViewMoved}
@@ -3178,7 +3237,7 @@ export function Studio() {
 								onQuickAdd={quickAdd} offers={canvasShown && !documentOpen ? (text, done) => <DrawOffers {...withoutAi} text={text} onDone={done}/> : undefined}/>
 								: canvasShown && !presenting && !documentOpen && <ChatBar onOpen={text => { setAssistantStart(text); setAssistantOpen(true); }} onQuickAdd={quickAdd}/>
 							: canvasShown && !presenting && !documentOpen && <CommandBar {...withoutAi} onQuickAdd={quickAdd}/>}
-						{canvasShown && !presenting && !documentOpen && !buildDraft && <AgentNews architecture={architecture} marks={agentMarks} onShow={showAgentChange}/>}
+						{canvasShown && !presenting && !documentOpen && !buildDraft && <AgentNews architecture={architecture} edits={agentEdits} onShow={showAgentChange} onHistory={hostBridge.isHosted ? () => { setInspectorOpen(true); setDetailTab('history'); } : undefined} onClose={() => setAgentEdits(edits => edits.filter(edit => edit.state === 'working'))}/>}
 						{documentOpen && canvasShown && <DocumentView architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} {...(hostBridge.isHosted ? { onKeep: (page: ProjectPage) => hostBridge.post({ type: 'keepPage', page }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						<Suspense fallback={null}>{sending && <SendDocument architecture={shownDesign} only={sending.only} picture={presentationSvg} onFile={(name, text) => saveTextFile('html', name, text)} onClose={() => setSending(undefined)}/>}
@@ -3221,13 +3280,13 @@ export function Studio() {
      {inspectorCategory === 'resources' && detailTab !== 'issues' && detailTab !== 'deploy' && detailTab !== 'history' && !overview && selected && <>
 						<div className="inspector-title">
 							<button className="inspector-back" aria-label="Back to architecture overview" onClick={() => { setOverview(true); setDetailTab('form'); }}><ArrowLeft /></button>
-							<img src={'./assets/' + resourceDefinition(selected).icon} alt="" /><div><h2>{selected.label || selected.name}</h2><span>{resourceDefinition(selected).label}</span></div>
+							<img src={'./assets/' + resourceDefinition(selected).icon} alt="" /><div><h2>{resourceTitle(selected, architecture)}</h2><span>{resourceDefinition(selected).label}</span></div>
 						</div>
 						{selectedEstimate && <p className="inspector-estimate" title="Estimated from catalogue prices. This is not a bill.">{selectedEstimate}<small>Catalogue estimate. This is not a bill.</small></p>}
 						<div className="form-action-row"><span className="form-action-spacer" />{hostBridge.isHosted && hasSourceById[selected.id] && <button aria-label="Open Terraform source" title="Open Terraform source in editor" onClick={() => hostBridge.post({ type: 'openSource', nodeId: selected.id })}><FileCode2 /></button>}<button aria-label="Open focused resource workspace" title="Open focused resource workspace" onClick={() => openDetails(selected.id)}><PanelsTopLeft /></button><button aria-label="Focus selected resource" title="Focus selected resource" onClick={() => { void flow?.fitView({ nodes: [{ id: selected.id }], padding: 0.5, maxZoom: 1.5 }); }}><Scan /></button></div>
      </>}
      <div className={'inspector-content'+(detailTab==='code'&&inspectorCategory==='resources'?' inspector-content-code':'')+(detailTab==='history'?' inspector-content-history':'')}>
-     {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => { if (/^[0-9a-f]{32}$/.test(stepId)) { setStudioRestore({ revisionId: stepId, scopeKey: autoSaveScopeKey(hostSnapshot) }); } else { hostBridge.post({ type: 'revertHistoryStep', stepId }); } }} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} onFix={(finding, fix) => { const resource = architecture.resources.find(item => item.id === finding.resourceId); if (resource && finding.path && fix) { dispatch({ type: 'settleContainer', id: resource.id, path: finding.path, use: fix.use }); } else if (resource && finding.path) { dispatch({ type: 'applyResourceCode', resources: [useNameReference(resource, finding.path)] }); } }} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : detailTab === 'deploy' ? <DeployPanel onShowIssues={() => showIssues()} cloudChanges={hostSnapshot ? <CloudChanges architecture={architecture} drift={cloudDrift} schemas={liveSchemas} dispatch={dispatch} onCheck={checkCloud} onReveal={id => { setSelectedId(id); void flow?.fitView({ nodes: [{ id }], padding: 0.5, maxZoom: 1.5 }); }} onEdit={openResource} onDeploy={runHostDeploy}/> : undefined} deployment={deployment ? { stage: deployment.stage, destroy: deployment.destroy } : undefined} onOpenDeploymentCentre={() => setDeploymentOpen(true)} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, engineChoice, onSetEngineChoice: chooseEngine, validating, planning, initializingOffline, initializingProviders, isLinkedRepository, varFiles: deployVarFiles, autoVarFiles: deployAutoVarFiles, selectedVarFile, deployEnvironment, deployTargetSummary, deployStateSummary, onSelectVarFile: selectDeployVarFile, onOpenSourceFile: openDeploySourceFile, onOpenCloudAccounts: openDeployCloudAccounts, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInit: runHostEngineInit, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
+     {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => { if (/^[0-9a-f]{32}$/.test(stepId)) { setStudioRestore({ revisionId: stepId, scopeKey: autoSaveScopeKey(hostSnapshot) }); } else { hostBridge.post({ type: 'revertHistoryStep', stepId }); } }} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} onFix={(finding, fix) => { const resource = architecture.resources.find(item => item.id === finding.resourceId); if (resource && finding.path && fix) { dispatch({ type: 'settleContainer', id: resource.id, path: finding.path, use: fix.use }); } else if (resource && finding.path) { dispatch({ type: 'applyResourceCode', resources: [useNameReference(resource, finding.path)] }); } }} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : detailTab === 'deploy' ? <DeployPanel onShowIssues={() => showIssues()} cloudChanges={hostSnapshot ? <CloudChanges architecture={architecture} drift={cloudDrift} schemas={liveSchemas} dispatch={dispatch} onCheck={checkCloud} onReveal={id => { setSelectedId(id); void flow?.fitView({ nodes: [{ id }], padding: 0.5, maxZoom: 1.5 }); }} onEdit={openResource} onDeploy={runHostDeploy} onShowChanges={showChanges}/> : undefined} deployment={deployment ? { stage: deployment.stage, destroy: deployment.destroy } : undefined} onOpenDeploymentCentre={() => setDeploymentOpen(true)} onShowChanges={showChanges} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, engineChoice, onSetEngineChoice: chooseEngine, validating, planning, initializingOffline, initializingProviders, isLinkedRepository, varFiles: deployVarFiles, autoVarFiles: deployAutoVarFiles, selectedVarFile, deployEnvironment, deployTargetSummary, deployStateSummary, onSelectVarFile: selectDeployVarFile, onOpenSourceFile: openDeploySourceFile, onOpenCloudAccounts: openDeployCloudAccounts, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInit: runHostEngineInit, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
 
 					{detailTab === 'code' && !selected ? null : overview ? (
 						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} onUpdateSetting={(id, name, value) => { const resource = architecture.resources.find(item => item.id === id); if (resource) { dispatch({ type: 'update', id, patch: { settings: { ...resource.settings, [name]: value } } }); } }} />
@@ -3252,7 +3311,7 @@ export function Studio() {
      </>}
      <div className="variable-container" hidden={inspectorCategory !== 'variables' || detailTab === 'issues' || detailTab === 'deploy' || detailTab === 'history'}><VariablePanel planFile={selectedVarFile} onPlanFile={selectDeployVarFile} onNavigate={openResource} architecture={architecture} dispatch={dispatchLiveCanvasEdit} code={detailTab === 'code'} azureRegions={cloudRegions.azure} selectedIds={selectedIds} provenance={variableProvenance} fileVariables={sourceMeta.variables} onOpenTerraform={hostSnapshot ? fileName => hostBridge.post({ type: 'openSourceLocation', fileName, sourceRevision: hostSnapshot.sourceRevision }) : undefined}/></div>
      {inspectorCategory === 'outputs' && detailTab !== 'issues' && detailTab !== 'deploy' && detailTab !== 'history' && outputsProvenance && <OutputsPanel provenance={outputsProvenance} />}
-     <CodePanel reveal={codeReveal} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[schemaKey(resourceDefinition(selected).type, selected.blockKind)] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} />
+     <CodePanel reveal={codeReveal} agentEdits={agentEdits} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[schemaKey(resourceDefinition(selected).type, selected.blockKind)] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} />
      </div>
 				</aside>
 			</div>
