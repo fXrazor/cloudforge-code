@@ -1267,6 +1267,36 @@
 				"icon": "$(organization)"
 			},
 			{
+				"command": "cloudforge.aiStudio.agentsShow",
+				"title": "%command.aiStudio.agentsShow%",
+				"category": "%displayName%",
+				"icon": "$(arrow-swap)"
+			},
+			{
+				"command": "cloudforge.aiStudio.agentsLiveOn",
+				"title": "%command.aiStudio.agentsLiveOn%",
+				"category": "%displayName%",
+				"icon": "$(broadcast)"
+			},
+			{
+				"command": "cloudforge.aiStudio.agentsLiveOff",
+				"title": "%command.aiStudio.agentsLiveOff%",
+				"category": "%displayName%",
+				"icon": "$(debug-pause)"
+			},
+			{
+				"command": "cloudforge.aiStudio.agentsStop",
+				"title": "%command.aiStudio.agentsStop%",
+				"category": "%displayName%",
+				"icon": "$(debug-stop)"
+			},
+			{
+				"command": "cloudforge.aiStudio.agentsLeave",
+				"title": "%command.aiStudio.agentsLeave%",
+				"category": "%displayName%",
+				"icon": "$(debug-disconnect)"
+			},
+			{
 				"command": "cloudforge.aiStudio.openInEditor",
 				"title": "%command.aiStudio.openInEditor%",
 				"category": "%displayName%",
@@ -1768,6 +1798,26 @@
 		],
 		"menus": {
 			"commandPalette": [
+				{
+					"command": "cloudforge.aiStudio.agentsShow",
+					"when": "cloudforge.agentsElsewhere"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsLiveOn",
+					"when": "cloudforge.agentsRunning && !cloudforge.agentsLive"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsLiveOff",
+					"when": "cloudforge.agentsLive"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsStop",
+					"when": "cloudforge.agentsRunning && !cloudforge.agentsShared"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsLeave",
+					"when": "cloudforge.agentsShared"
+				},
 				{
 					"command": "cloudforge.restoreDeletedArchitecture",
 					"when": "cloudforge.projectOpen"
@@ -2923,6 +2973,36 @@
 					"command": "cloudforge.documents.openText",
 					"when": "activeCustomEditorId == cloudforge.page",
 					"group": "navigation@90"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsShow",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsElsewhere",
+					"group": "navigation@80"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsLiveOn",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsRunning && !cloudforge.agentsLive",
+					"group": "navigation@81"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsLiveOff",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsLive",
+					"group": "navigation@81"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsStop",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsRunning && !cloudforge.agentsShared",
+					"group": "2_agents@2"
+				},
+				{
+					"command": "cloudforge.aiStudio.agentsLeave",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsShared",
+					"group": "2_agents@2"
+				},
+				{
+					"command": "cloudforge.restoreCenter.open",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsRunning",
+					"group": "2_agents@1"
 				}
 			]
 		},

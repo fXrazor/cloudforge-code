@@ -15,9 +15,20 @@ Claude, branch `claude/project-thread-8kjjr9` in cloudforge-code, cloudforge-bac
 
 Not checked: the Windows app, a real model, a real plan after a rename.
 
+## CloudForge Agents window: no strip, the workbench's theme, 24 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.
+
+- Dale: the strip at the top goes, and the window must open in the theme of the workbench, not white first.
+- The strip (architecture, agents, changes, Undo, Live editing, Stop) is gone from `agentsView.ts`. The window title names the architecture and says when live editing is on. Live editing is a button in the tab row. Restore Center and Stop All Agents (or Disconnect, when another CloudForge window owns the server) are in the row's "…" menu. The commands are `cloudforge.aiStudio.agents*`, their conditions the context keys set in `renderAgentsWindow`.
+- White start: Orca's web client painted nothing until its settings had arrived, 2.5 s in the measurement. The page now hands its `--vscode-*` colours over with the address (`THEME_COLORS`), and Orca paints them first (`lib/edition/edition-host-theme.ts`). Until the interface is connected, a cover in the workbench's colours says "Opening CloudForge Agents…".
+- A theme change reaches an open window. A theme someone picked in the window's own settings wins, also for the terminal.
+
+Checked with the real server in Chromium: Tokyo Night on a light system, Tokyo Night Light on a dark system, and a change of theme while open; no white frame after the page has loaded. Extension type check and its AI Studio and agents tests pass. Not checked: the buttons in the real workbench window, Windows.
+
 ## The canvas chat, and sign-ins found by themselves, 24 December 2026, afternoon
 
-Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code and cloudforge-agent. Both belong together. Not merged, not in an installer.
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code and cloudforge-agent. Both belong together. Merged 24 December, 19:46 (code 125, agent 19), not in an installer.
 
 - The bar at the bottom of the canvas says "What shall we work on today?" and opens the chat in place. It no longer draws the first match on Enter. Drawing or pasting without AI is offered under the message and needs a click.
 - The bar and the AI button open the same chat (`studio/src/StudioAssistant.tsx`): a box in place, or a panel beside the canvas. The choice is remembered. Agents in the CloudForge Agents window show what they change on a line at the top (`AgentNews.tsx`), with a link to the code, variable or output.
