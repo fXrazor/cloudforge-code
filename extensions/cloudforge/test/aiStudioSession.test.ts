@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = mkdtempSync(join(tmpdir(), 'cf-studio-'));
 const dist = join(root, 'dist');
@@ -62,7 +62,7 @@ let provider: { resolveWebviewView(view: unknown): void };
 	Disposable, EventEmitter: Emitter, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {},
 	CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => undefined) }; cancel() { } dispose() { } },
 	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
-	Uri: { parse: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
+	Uri: { parse: (text: string) => ({ fsPath: text.startsWith('file:') ? fileURLToPath(text) : text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
 	env: { appRoot: root, clipboard: { writeText: async () => undefined } },
 	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000, sendRequest: async ([prompt]: string[]) => ({ text: [writer(prompt)] }) })), onDidChangeChatModels: chatModels.event },
 	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined) },
@@ -301,12 +301,12 @@ test('chats go to the Architect, not to the coding agents the engine lists first
 });
 
 test('an architecture with nothing in it yet still has a folder for the agent', async () => {
-	commands.set('_cloudforge.sourceFileUris', async (_w, _a, _r, names) => ({ ok: true, value: Object.fromEntries((names as string[]).map(name => [name, `file:/projects/new/${name}`])) }));
+	commands.set('_cloudforge.sourceFileUris', async (_w, _a, _r, names) => ({ ok: true, value: Object.fromEntries((names as string[]).map(name => [name, pathToFileURL(join(root, 'projects', 'new', name)).href])) }));
 	const s = await open();
 	s.empty();
 	await s.until('it is ready', () => String(s.last.chat).includes('empty') && s.last.canSend === true);
 	await s.chat('build me a hub');
-	assert.equal(engine.folder, 'file:/projects/new');
+	assert.equal(engine.folder, join(root, 'projects', 'new'));
 	commands.delete('_cloudforge.sourceFileUris');
 	s.studio.dispose();
 });
