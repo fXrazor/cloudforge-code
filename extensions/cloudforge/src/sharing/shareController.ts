@@ -51,6 +51,8 @@ export interface SharingHost {
 	refreshProject(): Promise<void>;
 	reopenCanvas(architectureId: string): Promise<void>;
 	hasUnsavedCanvas(target: LayoutTarget): boolean;
+	/** The project's own files are about to be shared at this address. */
+	beforeShare(address: string): Promise<void>;
 	readonly layouts: SharedLayouts;
 }
 
@@ -98,6 +100,12 @@ export class ShareController implements Disposable {
 	}
 
 	// ----- The project and its repository -----
+
+	/** Where the open project is shared, when it is. */
+	get address(): string | undefined {
+		const url = this.repository?.remote()?.url;
+		return url && sanitizeRemoteUrl(url);
+	}
 
 	private async git(): Promise<GitApi | undefined> {
 		const extension = extensions.getExtension<{ readonly enabled: boolean; getAPI(version: 1): GitApi }>('vscode.git');
@@ -448,6 +456,7 @@ export class ShareController implements Disposable {
 		if (await readText(readme) === undefined) {
 			await writeText(readme, projectReadme(project.displayName, await this.architectures(folder), planned));
 		}
+		await this.host.beforeShare(planned);
 		await repository.saveVersion(l10n.t('Share {0} from CloudForge', project.displayName));
 		const address = account
 			? (await account.api.createRepository({ owner: message.owner || account.login, login: account.login, name: message.name, description: l10n.t('{0}: cloud architecture designed in CloudForge', project.displayName), isPrivate: message.isPrivate })).cloneUrl

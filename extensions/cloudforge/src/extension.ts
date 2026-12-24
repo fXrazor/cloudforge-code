@@ -51,6 +51,7 @@ import { ResourceIconIndex } from './resourceIcons';
 import { activateTemplates } from './templates/index';
 import type { TemplateLayoutSeed } from './templates/libraryPanel';
 import { isValidArchitectureName } from './importSelections';
+import { ProjectFiles } from './projectFile/projectFiles';
 import { StartupSequence } from './startup/startupSequence';
 import { showStartupStatus } from './startup/startupStatus';
 import { registerTerraformEditorProviders } from './editor/providers';
@@ -8318,7 +8319,32 @@ export function activate(context: ExtensionContext): void {
 	// Stage 2: projects with repositories. Architectures chosen in the Projects view, including
 	// those that live in imported repositories, show in both the native graph tree and the canvas.
 	context.subscriptions.push(registerSketchFiles(openSketch, sketchId => canvas.startWith('openSketch', sketchId)));
+	// The project file (.cfproject): opens the project from Windows, with the window as it was left.
+	const projectFiles = new ProjectFiles(context, {
+		project: () => projectControllerRef.current?.current,
+		projectFolder: () => projectControllerRef.current?.projectFolder(),
+		activeArchitectureId: () => projectControllerRef.current?.activeArchitectureId,
+		openArchitecture: async architectureId => await projectControllerRef.current?.openArchitecture(architectureId) ?? false,
+		openTarget: async (target, title) => await projectControllerRef.current?.openTarget(target, title) ?? false,
+		canvasNames: () => canvas.openNames,
+		openCanvasIn: async (column, architectureId, open) => {
+			const workspaceId = projectControllerRef.current?.current?.workspaceId;
+			return workspaceId ? canvas.openIn(column, { workspaceId, architectureId }, open) : false;
+		},
+		repository: () => sharingRef.current?.address(),
+		openRepository: async address => { await sharingRef.current?.openRepository(address); },
+		keepCanvasLayouts: project => {
+			for (const { architectureId, displayName, source } of project.architectures) {
+				if (source === 'local') {
+					sharingRef.current?.layouts.note({ workspaceId: project.workspaceId, architectureId, name: displayName });
+				}
+			}
+		},
+	});
+	context.subscriptions.push(projectFiles);
 	projectControllerRef.current = activateProjects(context, {
+		restoreProjectWindow: project => projectFiles.restore(project),
+		projectWindowReady: () => { void projectFiles.follow(); },
 		async show(workspaceId, architectureId, architectureName, openTab = true) {
 			const current = provider.getGraph();
 			if (current?.workspaceId === workspaceId && current.architectureId === architectureId) {
@@ -8468,6 +8494,8 @@ export function activate(context: ExtensionContext): void {
 		},
 		replaceLayout: (target, layout) => canvas.restoreLayout(target, target.name, layout),
 		hasUnsaved: target => canvas.hasUnsavedChangesFor(target),
+		beforeShare: address => projectFiles.beforeShare(address),
+		keepsLayoutsInProject: () => projectFiles.keepsLayoutsInProject,
 	});
 	context.subscriptions.push(projectControllerRef.current.onDidChange(() => finopsProjectChanged.fire()));
 
@@ -9354,6 +9382,7 @@ export function activate(context: ExtensionContext): void {
 	);
 
 	void runStartupSequence();
+	void projectFiles.takeOverTextTabs();
 
 	/**
 	 * Startup warm-up, behind a usable window: start the service and reopen the project and last
