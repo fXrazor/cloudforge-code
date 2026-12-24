@@ -10,7 +10,7 @@ import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
 import { TABS_CSS } from './agentsView.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
-import { toolLabel, toolSubject, type StudioAccount, type StudioItem } from './aiStudioModel.ts';
+import { toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
 	| { readonly state: 'starting' }
@@ -146,39 +146,21 @@ export function renderStudioHeader(header: StudioHeader): string {
 		: '');
 }
 
-/** Claude and ChatGPT subscriptions: connect, sign in, or what is wrong. */
-export function renderAccounts(accounts: readonly StudioAccount[]): string {
-	if (!accounts.length) {
-		return '';
-	}
-	const items = accounts.map(a => {
-		if (a.connected && !a.problem) {
-			return `<span class="account ok">${ICON.ok} ${escapeHtml(a.name)}</span>`;
-		}
-		if (a.connected && a.problem) {
-			return `<span class="account warn">${escapeHtml(a.name)}: ${escapeHtml(a.problem.message)} <button class="small-btn" data-action="${a.id === 'claude' ? 'claudeLogin' : 'signInChatGPT'}">${a.id === 'claude' ? 'Sign in' : 'Sign in again'}</button></span>`;
-		}
-		return a.id === 'claude'
-			? '<button class="chip" data-action="connectClaude" title="Uses the Claude Code login on this computer">Use my Claude subscription</button>'
-			: '<button class="chip" data-action="signInChatGPT" title="Sign in with ChatGPT for the Codex models">Sign in with ChatGPT (Codex)</button>';
-	}).join('');
-	return `<div class="accounts">${items}</div>`;
-}
+/** Shown in a chat when nothing can answer. Connecting and troubleshooting happen in the agent settings, not here. */
+export const NO_MODEL = '<div class="empty"><h2>No AI is connected yet</h2><p>CloudForge uses Claude Code or Codex by itself when you are signed in to one of them on this computer.</p><div class="chips"><button class="primary" data-action="configureModels">Open agent settings</button></div></div>';
 
-export function renderEngineState(engine: EngineStatus, hasModels: boolean, accountsHtml = ''): string {
+export function renderEngineState(engine: EngineStatus, hasModels: boolean): string {
 	switch (engine.state) {
 		case 'starting':
-			return '<div class="empty"><span class="spin"></span> Starting the AI engine…</div>';
+			return '<div class="empty"><span class="spin"></span> Starting the AI…</div>';
 		case 'recovering':
-			return '<div class="notice" role="status"><span class="spin"></span> Restarting the AI engine. Your chat is kept.</div>';
+			return '<div class="notice" role="status"><span class="spin"></span> Restarting the AI. Your chat is kept.</div>';
 		case 'missing':
-			return `<div class="empty"><h2>AI engine not installed</h2><p>CloudForge AI Studio needs the CloudForge agent engine. It ships with the CloudForge installer. For a development build, set <code>cloudforge.aiStudio.enginePath</code> to the engine's <code>dist</code> folder.</p><p class="muted">Looked in: ${engine.searched.map(s => `<code>${escapeHtml(s)}</code>`).join(', ')}</p><div class="chips"><button class="chip" data-action="openSettings">Open settings</button></div></div>`;
+			return '<div class="empty"><h2>The AI is not installed</h2><p>Your drawing and your files work without it.</p><div class="chips"><button class="chip" data-action="configureModels">Open agent settings</button></div></div>';
 		case 'failed':
-			return `<div class="empty"><h2>The AI engine did not start</h2><p>${escapeHtml(engine.message)}</p><div class="chips"><button class="chip" data-action="restart">Try again</button><button class="chip" data-action="copyProblem">Copy the details</button></div></div>`;
+			return '<div class="empty"><h2>The AI did not start</h2><p>Your chat is kept.</p><div class="chips"><button class="primary" data-action="restart">Try again</button><button class="chip" data-action="configureModels">Open agent settings</button></div></div>';
 		case 'ready':
-			return hasModels
-				? ''
-				: `<div class="empty"><h2>Connect a model</h2><p>Use your Claude or ChatGPT subscription, or a model from CloudForge AI Providers: Anthropic, OpenAI, Gemini, OpenRouter, GitHub Models, or local Ollama and LM Studio. Provider keys stay in CloudForge; the engine never sees them. Whichever model you use, the same CloudForge agents, tools and safety rules apply.</p><div class="chips">${accountsHtml}<button class="chip" data-action="scanLocalModels">Scan local models</button><button class="chip" data-action="configureModels">Connect a model in AI Providers</button></div></div>`;
+			return hasModels ? '' : NO_MODEL;
 	}
 }
 
@@ -190,23 +172,30 @@ export const QUICK_ACTIONS = [
 	{ id: 'review', agent: 'architect', label: 'Security review', prompt: 'Review this architecture for security only. List the findings by severity with file and line.' }
 ] as const;
 
-export function renderStudioEmpty(hasArchitecture: boolean, accountsHtml = '', labs: readonly { readonly id: string; readonly name: string }[] = [], last?: string): string {
+export function renderStudioEmpty(hasArchitecture: boolean, labs: readonly { readonly id: string; readonly name: string }[] = [], last?: string): string {
 	const resume = last ? `<div class="chips"><button class="chip" data-action="continue">Continue: ${escapeHtml(last)}</button></div>` : '';
 	const quiz = `<div class="chips">${labs.map(lab => `<button class="chip quick" data-action="quizLab" data-id="${escapeHtml(lab.id)}">Quiz me on ${escapeHtml(lab.name)}</button>`).join('')}<button class="chip quick" data-action="quizNew">Take a quiz</button></div>`;
 	const quick = hasArchitecture
 		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip quick" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div><p class="muted small">Or ask "What if I remove …?" to see what depends on a block.</p>`
 		: '';
 	const suggestions = hasArchitecture ? [] : ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
-	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a> · <a href="#" data-action="contextTools">Agent Host context</a></p>`;
-	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${resume}${quick}${quiz}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${accountsHtml ? `<p class="muted small">Subscriptions</p>${accountsHtml}` : ''}${more}</div>`;
+	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="configureModels">Agent settings</a> · <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a> · <a href="#" data-action="contextTools">Agent Host context</a></p>`;
+	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${resume}${quick}${quiz}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${more}</div>`;
 }
 
-/** The first page of the conversation when it is open on the canvas, where people come to build. */
+const START_ICONS = {
+	build: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>',
+	ask: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v8H7l-3 2.5V11H2.5z"/></svg>',
+	check: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13 3.7v3.7c0 3-2 5.5-5 6.7-3-1.2-5-3.7-5-6.7V3.7zM5.8 7.8l1.6 1.6 3-3"/></svg>',
+	edit: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 13 .6-3L10.5 3l2.5 2.5L6 12.4z"/></svg>'
+};
+
+/** The first page of the conversation when it is open on the canvas: a place for questions and quick edits. */
 export function renderCanvasEmpty(last: string | undefined, blank: boolean): string {
-	const ideas = blank
-		? ['A simple web app with a database on Azure', 'A hub and spoke network on Azure', 'A static website with a CDN on AWS']
-		: ['Add a private subnet with a virtual machine', 'What would break if I remove this?', 'Make this more secure'];
-	return `<div class="empty"><h2>What do you want to build?</h2><p>Say it in your own words. It appears on the canvas while the model writes, and nothing changes until you press Apply.</p>${last ? `<div class="chips"><button class="chip" data-action="continue">Continue: ${escapeHtml(last)}</button></div>` : ''}<div class="chips">${ideas.map(idea => `<button class="chip" data-action="suggest" data-text="${escapeHtml(idea)}">${escapeHtml(idea)}</button>`).join('')}</div><p class="muted small"><a href="#" data-action="guide">Design step by step</a> · <a href="#" data-action="openSide">Open in the side panel</a></p></div>`;
+	const ideas: readonly (readonly [keyof typeof START_ICONS, string])[] = blank
+		? [['build', 'Build a simple web app with a database on Azure'], ['build', 'Build a hub and spoke network on Azure'], ['ask', 'Which cloud services do I need for a small web shop?']]
+		: [['ask', 'Explain this architecture to me'], ['check', 'What is wrong or missing here?'], ['ask', 'What would break if I remove the selected block?'], ['edit', 'Add a private subnet with a virtual machine']];
+	return `<div class="empty"><h2>How can I help?</h2><p class="muted">Ask anything. The design only changes when you ask for a change and press Apply.</p><div class="starts">${last ? `<button data-action="continue">${START_ICONS.ask}Continue: ${escapeHtml(last)}</button>` : ''}${ideas.map(([icon, idea]) => `<button data-action="suggest" data-text="${escapeHtml(idea)}">${START_ICONS[icon]}${escapeHtml(idea)}</button>`).join('')}</div><p class="muted small"><a href="#" data-action="guide">Design step by step</a> · <a href="#" data-action="openSide">Open in AI Studio</a></p></div>`;
 }
 
 export interface StudioComment {

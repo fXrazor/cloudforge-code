@@ -30,7 +30,7 @@ export function BuildDraftView({ draft, architecture, onAction }: { draft: Build
 		if (!boxes.length || seen.current && seen.current !== now) { return; }
 		const pane = bar.current?.closest('.react-flow')?.getBoundingClientRect();
 		if (!pane) { return; }
-		const chat = document.querySelector('.studio-assistant .sa-dock')?.getBoundingClientRect();
+		const chat = document.querySelector('.studio-assistant')?.getBoundingClientRect();
 		void flow.setViewport(draftView(boxes, pane, chat)).then(() => {
 			const at = flow.getViewport();
 			seen.current = [at.x, at.y, at.zoom].map(value => value.toFixed(2)).join();

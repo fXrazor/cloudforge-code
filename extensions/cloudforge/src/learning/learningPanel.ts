@@ -31,6 +31,7 @@ import { registerCloudForgeChatParticipant } from './chatParticipant';
 
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
 import { ProposalDiffProvider } from './proposalDiff';
+import { aiConnections } from '../aiStudio/aiConnections.ts';
 import type { ChangeReview } from '../aiStudio/aiStudioModel.ts';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
 import type { AiProviderView } from '../ai/model';
@@ -395,6 +396,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			blueprints: store.blueprints,
 			grants: store.grants,
 			vscodeAgentEnabled: mcp.enabled,
+			aiConnections: aiConnections.current,
 			aiProviders: cachedAiProviders,
 			customModels: aiManager.getCustomModels(),
 			lmProviderEnabled: aiManager.lmProviderEnabled,
@@ -830,6 +832,9 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 						return refreshAiViewsAndRender();
 					});
 					break;
+				case 'aiConnection':
+					void commands.executeCommand('cloudforge.aiStudio.connection', msg.action);
+					break;
 				case 'scanLocalModels':
 					void aiManager.scanLocalRuntimes().then(counts => {
 						statusMessage = l10n.t('Scanned local runtimes: {0} Ollama model(s), {1} LM Studio model(s).', counts.ollama, counts.lmstudio);
@@ -902,6 +907,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		commands.registerCommand('cloudforge.agent.explain', () => commands.executeCommand('cloudforge.aiStudio.teach')),
 		diffProvider,
 		aiManager,
+		aiConnections.onDidChange(() => { if (activeTab === 'models') { renderPanel(); } }),
 		aiManager.onDidChangeState(() => { void refreshAiViewsAndRender(); }),
 		editorNotesDisposable,
 		treeProvider,

@@ -56,7 +56,6 @@ test('canvas comments: addresses, panel cards and the pin message', () => {
 
 test('subscriptions: only connected, problem-free accounts add models; env providers never do', async () => {
 	const { allowedModels, modelLabel } = await import('../src/aiStudio/aiStudioModel.ts');
-	const { renderAccounts, renderEngineState } = await import('../src/aiStudio/aiStudioView.ts');
 	const models = [
 		{ providerID: 'cloudforge', id: 'a', name: 'Bridge' },
 		{ providerID: 'claude-agent', id: 'opus', name: 'Opus 5.5' },
@@ -72,10 +71,6 @@ test('subscriptions: only connected, problem-free accounts add models; env provi
 	assert.deepEqual(allowedModels(models, [{ ...accounts[0], problem: { message: 'Not logged in' } }], true).map(m => m.id), ['a']);
 	assert.equal(modelLabel(models[1]), 'Claude · Opus 5.5');
 	assert.equal(modelLabel(models[0]), 'Bridge');
-	const html = renderAccounts(accounts);
-	assert.match(html, /account ok/);
-	assert.match(html, /data-action="signInChatGPT"/);
-	assert.match(renderEngineState({ state: 'ready' }, false, html), /Use your Claude or ChatGPT subscription/);
 });
 
 test('canvas comments: a question keeps the comment and the proposed edits, and says when it fails', async () => {

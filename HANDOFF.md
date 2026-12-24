@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## The canvas chat, and sign-ins found by themselves, 24 December 2026, afternoon
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code and cloudforge-agent. Both belong together. Not merged, not in an installer.
+
+- The bar at the bottom of the canvas says "What shall we work on today?" and opens the chat in place. It no longer draws the first match on Enter. Drawing or pasting without AI is offered under the message and needs a click.
+- The bar and the AI button open the same chat (`studio/src/StudioAssistant.tsx`): a box in place, or a panel beside the canvas. The choice is remembered. Agents in the CloudForge Agents window show what they change on a line at the top (`AgentNews.tsx`), with a link to the code, variable or output.
+- The chats no longer hold anything about connections. Sign-ins, models and problems with the AI are on one page, "Agent settings" (Learning Studio, command `cloudforge.configureAiProviders`). `src/aiStudio/aiConnections.ts` carries the state there.
+- Claude Code and Codex sign-ins on the computer are used without asking (`Studio.connectLocal` in cloudforge-agent). The setting `cloudforge.aiStudio.subscriptions` turns that off. Codex's `auth.json` is read, never changed: using its refresh token would sign the person out of Codex. An API key saved in Codex is not used, because it is billed per use.
+- Design step by step starts with the brief. Its "Connect your AI" page and connection test are gone.
+
+Not checked: Windows, a real Codex or Claude account, a Codex that keeps its sign-in in the system keychain (then "Sign in with ChatGPT" is needed).
+
 ## Three AI surfaces and fast building, 24 December 2026
 
 Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and fXrazor/orca. Merged 24 December, 14:57 (code 123, agent 17, backend 53, orca 3), not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
