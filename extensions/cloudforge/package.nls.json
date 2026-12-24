@@ -226,6 +226,7 @@
 	"command.aiStudio.openInEditor": "AI Studio: Open in Editor Tab",
 	"command.aiStudio.agents": "Open CloudForge Agents",
 	"command.aiStudio.agentsShow": "Show the Agents of the Open Architecture",
+	"command.aiStudio.askAgain": "Forget Which AI Models May Read My Architectures",
 	"command.aiStudio.agentsLiveOn": "Turn On Live Editing",
 	"command.aiStudio.agentsLiveOff": "Turn Off Live Editing",
 	"command.aiStudio.agentsStop": "Stop All Agents",

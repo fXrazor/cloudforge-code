@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Agents' changes stay visible, and a chat that is ready, 24 December 2026, evening
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code only. Not in an installer.
+
+- What an agent changed stays on the line at the top of the canvas until the person closes it. Before, it went after 15 seconds with the marks on the blocks. `followEdits` in `studio/src/liveChanges.ts` keeps the design before and after the change, from the file baseline and not from unsaved work.
+- The code view of a changed block marks the changed lines and can show the old code (`CodePanel.tsx`, `marked` in `CodeEditor.tsx`). The marks go as soon as the text differs from what the agent left.
+- A click on a variable or output in that line goes to it. The clock button opens History, where a change can be undone.
+- The permission to read an architecture is asked once per architecture and model and kept in the workspace state (`allowedModels`). The command "Forget Which AI Models May Read My Architectures" takes all of them back.
+- The engine starts 1.5 s after an architecture opens, only where a model already has that permission. Nothing is sent to a model by that.
+
+Not checked: Windows, the packaged app, real agents working together with this version.
+
 ## CloudForge Agents window: no strip, the workbench's theme, 24 December 2026
 
 Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.

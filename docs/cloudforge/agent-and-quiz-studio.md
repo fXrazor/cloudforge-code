@@ -69,6 +69,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 17. **Provider schemas stay in memory** (8 documents, checked by size and time). This saves 20 to 130 ms a call. It is not what made building slow.
 18. **A chat never talks about connections.** Claude Code and Codex sign-ins on the computer are used without asking. The engine reads Codex's file again every few minutes, keeps only the short-lived access token with its other sign-ins, and never uses the refresh token. Everything else about sign-ins, models and faults is on the page Agent settings, and a chat shows one button to it when nothing can answer.
 19. **The canvas changes only on request.** Enter in the canvas bar sends a message. What can be drawn without AI is offered, and drawn on a click.
+20. **A permission is asked once.** Which models may read an architecture is remembered per architecture and model in the workspace, and one command takes it back. Where a model has it, the engine starts with the architecture.
+21. **An agent's change stays until it was seen.** The marks on the blocks fade after 15 seconds. The list of changes stays until the person closes it, and the code view marks the changed lines against the code before.
 
 ## From a message to a changed file
 

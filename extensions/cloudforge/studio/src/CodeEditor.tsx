@@ -28,6 +28,7 @@ interface EditorInstance extends Disposable {
   revealRangeInCenter: (range: EditorRange) => void
   setScrollLeft?: (left: number) => void
   focus: () => void
+  createDecorationsCollection: (decorations: { range: EditorRange; options: { isWholeLine: boolean; className: string } }[]) => { clear: () => void }
   addAction: (action: { id: string; label: string; keybindings: number[]; precondition: string; run: () => void }) => Disposable
   getAction: (id: string) => { run: () => Promise<void> } | null
 }
@@ -107,7 +108,7 @@ export function EditorAppearance({ settings, setSettings }: { settings: Settings
   </div>
 }
 
-export function CodeEditor({ value, onChange, settings, label, language = "hcl", readOnly = false, onApply, onDiscard, compact = false, reveal }: { value: string; onChange: (value: string) => void; settings: Settings; label: string; language?: string; readOnly?: boolean; onApply?: () => void; onDiscard?: () => void; compact?: boolean; reveal?: RevealCode }) {
+export function CodeEditor({ value, onChange, settings, label, language = "hcl", readOnly = false, onApply, onDiscard, compact = false, reveal, marked }: { value: string; onChange: (value: string) => void; settings: Settings; label: string; language?: string; readOnly?: boolean; onApply?: () => void; onDiscard?: () => void; compact?: boolean; reveal?: RevealCode; /** Lines to mark, counted from 1. */ marked?: readonly number[] }) {
   const element = useRef<HTMLDivElement>(null)
   const instance = useRef<EditorInstance | null>(null)
   const syncing = useRef(false)
@@ -176,6 +177,13 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
       } finally { syncing.current = false }
     }
   }, [value, state, generation])
+
+  useEffect(() => {
+    const editor = instance.current
+    if (!editor || state !== "ready" || !marked?.length) return
+    const lines = editor.createDecorationsCollection(marked.map((line) => ({ range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 }, options: { isWholeLine: true, className: "agent-changed-line" } })))
+    return () => lines.clear()
+  }, [marked, value, state, generation])
 
   useEffect(() => {
     if (!instance.current || state !== "ready") return
