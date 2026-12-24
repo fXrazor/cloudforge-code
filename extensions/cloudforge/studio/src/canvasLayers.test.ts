@@ -88,7 +88,7 @@ test('container colours are kept with the canvas, shown in exports and never tou
 
 test('the canvas is the direct child of its right-click menu', () => {
 	// The menu hands its handler to that child. A context provider in between dropped it, and the menu never opened.
-	assert.match(readFileSync(new URL('./DesignCanvas.tsx', import.meta.url), 'utf8'), /<CanvasActionMenu [^\n]*>\n\s*<main /);
+	assert.match(readFileSync(new URL('./DesignCanvas.tsx', import.meta.url), 'utf8'), /<CanvasActionMenu [^\n]*>\r?\n\s*<main /);
 });
 
 test('no picture on the canvas starts a browser drag', () => {
