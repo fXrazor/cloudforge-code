@@ -17,7 +17,7 @@
 	const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 	const markUri = $('meta[name="cloudforge-library-mark"]')?.content;
 	const libraryHeading = '<h1 class="library-heading">' + (markUri ? '<img src="' + esc(markUri) + '" alt="">' : '') + 'Template Library</h1>';
-	const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+	const cap = s => s === 'fundamentals' ? 'Study labs' : s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const keyOf = t => t.id + '@' + t.version;
 	const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
@@ -650,11 +650,11 @@
 		const quickGuide = '<details class="lib-guide"' + (S.guideOpen ? ' open' : '') + '><summary>Quick guide &amp; official docs</summary><div class="lib-guide-body">' +
 			'<ol class="guide-steps"><li><strong>Pick a level:</strong> Start with <em>Basic</em> for one focused component, <em>Intermediate</em> for a production workload, or <em>Advanced</em> for multi-network landing zones.</li>' +
 			'<li><strong>Create or add safely:</strong> <em>Use template</em> creates a new architecture folder; <em>Add to architecture</em> previews renamed addresses and variables first. Nothing is ever run.</li>' +
-			'<li><strong>Configure &amp; validate:</strong> Fill required parameters in <code>terraform.tfvars</code>, inspect on the canvas, then run a credential-free preview plan in the Deploy panel.</li></ol>' +
+			'<li><strong>Configure &amp; validate:</strong> Fill in the required values, look at the canvas, then run a credential-free preview plan in the Deploy panel.</li><li><strong>Follow the deployment guide:</strong> It says what you need first, what to fill in, and how to finish and check the deployment. It is kept with your project documents.</li></ol>' +
 			'<div class="doc-links">' + LIBRARY_DOCS.map(link => '<span class="doc-chip">' + extLink(link.title, link.url) + '</span>').join('') + '</div></div></details>';
 		view.innerHTML =
 			'<div class="lib">' +
-			'<div class="lib-hero"><div class="t">' + libraryHeading + '<p>Start from an architecture that already works. Every template is checked on this computer before you use it, and nothing is ever run.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button><button type="button" class="btn ghost" data-openfolder title="Open the folder where CloudForge keeps template packages on this computer.">Open templates folder</button></div>' +
+			'<div class="lib-hero"><div class="t">' + libraryHeading + '<p>Quick starts and working architectures, checked against the official cloud documentation. Each one brings a deployment guide. Nothing is run or deployed from here.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button><button type="button" class="btn ghost" data-openfolder title="Open the folder where CloudForge keeps template packages on this computer.">Open templates folder</button></div>' +
 			'<p class="fresh">' + freshness() + (S.project && S.project.activeName ? '<span>' + st('info', 'Fit is checked against ' + S.project.activeName) + '</span>' : '') + '</p>' +
 			quickGuide +
 			'<div class="toolbar"><div class="search">' + ICON.search + '<input class="input" id="q" type="search" placeholder="Search names, tags or resource types" aria-label="Search templates" value="' + esc(S.q) + '">' + (S.q ? '' : '<span class="kbd" aria-hidden="true">/</span>') + '</div>' +
