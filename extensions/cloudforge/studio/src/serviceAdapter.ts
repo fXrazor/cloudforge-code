@@ -37,7 +37,7 @@ import { variableTerraformEdits } from './projectFiles.ts';
 import type { FileVariable } from './resourceValues.ts';
 import { restoreBoard, serializeBoard } from './boardState.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
-import { earlierCanvasName } from './resourceNaming.ts';
+import { displayName } from './resourceNaming.ts';
 import type {
 	HostCloudRegionsPayload,
 	HostEngineValidateReport,
@@ -1424,7 +1424,7 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 			...(resource.containerFill ? { containerFill: resource.containerFill } : {}),
 			...(resource.containerBorder ? { containerBorder: resource.containerBorder } : {}),
 			...(resource.doc ? { doc: { ...resource.doc } } : {}),
-			...(earlierCanvasName(resource, architecture) ? { label: earlierCanvasName(resource, architecture)!.slice(0, 200) } : {}),
+			...(displayName(resource, architecture) ? { label: displayName(resource, architecture)!.slice(0, 200) } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}

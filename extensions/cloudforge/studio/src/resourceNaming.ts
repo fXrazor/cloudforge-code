@@ -2,8 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-// One name per resource. People see the name the resource has in the cloud. The Terraform identifier, the
-// second label of the block, is made from it and only shows in code and details. No other name exists.
+// Three names per resource. The name in the cloud, the Terraform identifier in code (made from that name), and a display
+// name that someone may type for the canvas. Only the display name can change without a cloud rebuilding the resource.
 
 import type { Architecture, Resource } from './model.ts';
 import type { VariableDefinition } from './variables.ts';
@@ -86,7 +86,8 @@ export function nameExpression(resource: Resource, variables?: readonly Variable
 const otherNameArguments = ['name', 'display_name', 'bucket', 'function_name', 'identifier', 'cluster_identifier'];
 const plainText = (value: string | undefined) => value?.trim() && !/[$%]\{|^(?:var|local|data|module|each|count)\./.test(value) ? value.trim() : undefined;
 
-function cloudName(resource: Resource, variables: readonly VariableDefinition[] | undefined): string {
+/** The name in the cloud, or the Terraform identifier when the resource has none or it is not known before a plan. */
+export function cloudName(resource: Resource, variables?: readonly VariableDefinition[]): string {
 	const expression = nameExpression(resource, variables);
 	if (expression) { return expressionPreview(expression, variables) || terraformIdentifier(resource); }
 	if (hasNameArgument(resource)) { return plainText(settingName(resource)) ?? (resource.name || terraformIdentifier(resource)); }
@@ -108,28 +109,26 @@ function cloudName(resource: Resource, variables: readonly VariableDefinition[] 
 const titles = new WeakMap<Resource, { readonly variables: readonly VariableDefinition[] | undefined; readonly title: string }>();
 
 /**
- * The one name a resource is shown with, everywhere. That is its name in the cloud. When the name is an
- * expression it is the value, if that is known before a plan. Otherwise, and for a resource without a
- * name of its own, it is the Terraform identifier.
+ * The name a resource is shown with, everywhere: its display name if someone typed one, otherwise its name in the cloud.
  */
 export function resourceTitle(resource: Resource, architecture?: Pick<Architecture, 'variables'>): string {
 	const variables = architecture?.variables;
 	const known = titles.get(resource);
 	if (known && known.variables === variables) { return known.title; }
-	const title = cloudName(resource, variables);
+	const title = displayName(resource, architecture) ?? cloudName(resource, variables);
 	titles.set(resource, { variables, title });
 	return title;
 }
 
-/** A name someone typed for the canvas only, before the canvas showed the resource name. Kept until they choose. */
-export function earlierCanvasName(resource: Resource, architecture?: Pick<Architecture, 'variables'>): string | undefined {
+/** The name someone typed for the canvas only, if it says something else than the other two. */
+export function displayName(resource: Resource, architecture?: Pick<Architecture, 'variables'>): string | undefined {
 	const label = resource.label?.trim();
 	const identifier = terraformIdentifier(resource);
 	// The service used to send the address as the label.
-	return !label || [resource.name, identifier, resourceTitle(resource, architecture)].includes(label) || label.endsWith('.' + identifier) && /^[a-z0-9_.]+\.[^.\s]+$/.test(label) ? undefined : label;
+	return !label || [resource.name, identifier, cloudName(resource, architecture?.variables)].includes(label) || label.endsWith('.' + identifier) && /^[a-z0-9_.]+\.[^.\s]+$/.test(label) ? undefined : label;
 }
 
-/** Changes the one name of a resource, or says why that cannot be done here. */
+/** Changes the name in the cloud, or says why that cannot be done here. */
 export function renameResource(resource: Resource, wanted: string, architecture: Pick<Architecture, 'resources' | 'variables'> | undefined, sourceBacked = !!resource.hasSource): { readonly patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'settings'>> } | { readonly problem: string } {
 	const name = wanted.trim();
 	if (!name) { return { problem: 'The new name is empty.' }; }

@@ -37,7 +37,7 @@ import { resourceIntelligence } from './providerKnowledge.ts';
  */
 import type { CostBadgeView } from './costBadges.ts';
 import type { CommentPinView } from './canvasComments.ts';
-import { resourceTitle } from './resourceNaming.ts';
+import { cloudName, resourceTitle } from './resourceNaming.ts';
 export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; dispatch: Dispatch<Action>; dependencies: string[]; autoSpacing: boolean; onConnections:(id:string)=>void; findings: Diagnostic[]; childCount:number; onReview:(id:string)=>void; origin: { x:number; y:number }; variables?: VariableDefinition[];
 	/** Distinct configured inputs and dependents (from infrastructure relationships). */
 	incomingCount: number; outgoingCount: number;
@@ -102,7 +102,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 				{commentPin}{docBadge}
 				{technical && <span title={metadata.label}>{metadata.label}</span>}
 			</div>
-			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??resourceTitle(data.resource, data)}><Breakable text={resourceTitle(data.resource, data)}/></strong>
+			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??cloudName(data.resource, data.variables)}><Breakable text={resourceTitle(data.resource, data)}/></strong>
 			<span className="resource-node-caption" title={technical ? metadata.type : metadata.label}>{technical ? metadata.type : metadata.label}</span>
 			{costBadge}
 			{technical && (

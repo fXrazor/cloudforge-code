@@ -186,7 +186,7 @@ const runs: Readonly<Record<string, Run>> = {
 		if (resource) {
 			if (resource.canvasLocked) { fail(`${before} is locked.`); }
 			const renamed = renameResource(resource, name, editor.architecture); if ('problem' in renamed) { return fail(`${before} was not renamed. ${renamed.problem}`); }
-			editor.edit({ type: 'update', id, patch: renamed.patch }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
+			editor.edit({ type: 'update', id, patch: { ...renamed.patch, ...(resource.label ? { label: name } : {}) } }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
 		} else {
 			const item = editor.item(id); if (item.canvasLocked) { fail(`${before} is locked.`); }
 			if (item.card) { editor.canvas({ kind: 'doc', id, title: name }, 'The title is the same.'); } else { editor.edit({ type: 'updateItem', id, patch: { text: name } }, `${before} already says that.`); }

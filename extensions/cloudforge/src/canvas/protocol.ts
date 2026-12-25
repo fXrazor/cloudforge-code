@@ -970,7 +970,7 @@ export interface CanvasResourceAppearance {
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
-	/** A name typed for the canvas only, from before the canvas showed the resource name. */
+	/** The display name, typed for the canvas only. */
 	readonly label?: string;
 }
 

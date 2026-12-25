@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { earlierCanvasName, identifierFromName, namePatch, renameResource, resourceTitle, withIdentifier } from './resourceNaming.ts';
+import { cloudName, displayName, identifierFromName, namePatch, renameResource, resourceTitle, withIdentifier } from './resourceNaming.ts';
 import type { Architecture, Resource } from './model.ts';
 
 function resource(id: string, name: string, terraformName?: string): Resource {
@@ -51,10 +51,11 @@ test('a resource is shown with its cloud name, and with its Terraform name when 
 	assert.equal(resourceTitle(typed('azurerm_subnet', { blockKind: 'data', settings: { name: 'snet-existing' } })), 'snet-existing');
 });
 
-test('a name typed for the canvas only is kept until someone decides; an address is not one', () => {
+test('a display name is shown instead of the name in the cloud and changes neither that nor the identifier; an address is not one', () => {
 	const group = typed('azurerm_resource_group', { name: 'rg-shop' });
-	assert.equal(earlierCanvasName({ ...group, label: 'Shop' }), 'Shop');
-	for (const label of ['rg-shop', 'main', 'azurerm_resource_group.main', '']) { assert.equal(earlierCanvasName({ ...group, label }), undefined, label); }
+	const shown = { ...group, label: 'Shop' };
+	assert.deepEqual([displayName(shown), resourceTitle(shown), cloudName(shown), shown.terraformName], ['Shop', 'Shop', 'rg-shop', group.terraformName]);
+	for (const label of ['rg-shop', 'main', 'azurerm_resource_group.main', '']) { assert.equal(displayName({ ...group, label }), undefined, label); assert.equal(resourceTitle({ ...group, label }), 'rg-shop'); }
 });
 
 test('renaming says why it cannot be done', () => {

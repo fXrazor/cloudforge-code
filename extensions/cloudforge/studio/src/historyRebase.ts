@@ -345,15 +345,17 @@ export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incom
  */
 export function rebaseHistory<H extends SnapshotHistory>(history: H, incoming: Architecture, base?: Architecture, options?: RebaseOptions): H {
 	const from = base ?? history.present;
+	// `base` can be a copy, so this compares what is in it.
+	const untouched = !base || same(history.present, base);
 	if (same(from, incoming)) {
-		if (!base || history.present === base) {
+		if (untouched) {
 			// Typically the echo of the user's own save: nothing to rebase, but adopt the loaded object
 			// so callers can compare the present against the service baseline by identity.
 			return { ...history, present: incoming };
 		}
 		return history;
 	}
-	const rebasedPresent = base && history.present !== base ? rebaseSnapshot(history.present, from, incoming, options) : incoming;
+	const rebasedPresent = untouched ? incoming : rebaseSnapshot(history.present, from, incoming, options);
 	const present = same(rebasedPresent, incoming) ? incoming : rebasedPresent;
 	const past = history.past.map(snapshot => rebaseSnapshot(snapshot, from, incoming, options));
 	const future = history.future.map(snapshot => rebaseSnapshot(snapshot, from, incoming, options));

@@ -15,7 +15,8 @@ Start here when you take over. Checked on GitHub on 25 December, 17:25; look at 
 | Choosing a project and architecture in the Agents window and the AI chat | same branch | Done | Its CloudForge Orca part waits for the same OK |
 | A wide model picker, changes from CloudForge Agents land by themselves | same branch | Done | Goes along with the branch. Dale decides about OpenCode's free models, see below |
 | Mind maps and Kanban boards made from a design, and drawings by an AI | same branch | Done | Goes along with the branch. Its small part in cloudforge-agent waits for the same OK as the others |
-| Agents on the canvas as on a shared board: a moving arrow for each, a list to follow one, new blocks one by one | same branch | Done | #137 is merged into this branch. Open: the canvas says "Modified" without an edit, see the section below |
+| Agents on the canvas as on a shared board: a moving arrow for each, a list to follow one, new blocks one by one | same branch | Done | #137 is merged into this branch |
+| A display name for the canvas, next to the name in the cloud and the Terraform name | same branch | Done | Goes along with the branch |
 | Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
 | GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
 
@@ -49,6 +50,15 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## A display name again, 25 December 2026
+
+Dale asked for the separate names back, because people who only want another word on the canvas would rename, and so replace, the real resource. This changes "One name per resource" of 24 December.
+
+- The form has "Name" (in the cloud) and below it "Display name" (`resource.label`, canvas only). The Terraform name stays in the details of the form.
+- `resourceTitle` shows the display name if there is one, otherwise the name in the cloud (`cloudName`). Pointing at a block shows the name in the cloud. An address sent by the service still does not count as a display name.
+- Double-click in the technical graph changes the display name only. Before it changed the real name.
+- When an AI renames a resource it still changes the name in the cloud, with the warning, and a display name follows.
+
 ## Agents on the canvas, as on a shared board, 25 December 2026
 
 Dale asked for "multiplayer boards" as in Miro: a fleet of agents that edits one architecture at the same time, and that you can see doing it.
@@ -60,7 +70,7 @@ Dale asked for "multiplayer boards" as in Miro: a fleet of agents that edits one
 - A block has no name tag while the arrow of its agent is on the canvas, and the hint about organising main.tf waits until the agents are done, because it covered the news.
 - Tried in a development copy: three agents on a free model built a network, storage and monitoring on one architecture at the same time, then added more in one edit each, without errors. The team build was tried with a scripted model, because the AI chat has no free model.
 - #137 is merged into this branch, so blocks that were there already stay where they are: none moved in a development copy when a second agent added four blocks.
-- Open: in that same copy the top bar said "Modified" and offered Save, while nobody had edited and the save dialog said "No changes to write" for main.tf. It was not seen before #137 was merged in, but the canvas was also opened while an agent was changing the files, so the cause is not known. Start at `canvasDirty` in App.tsx: it compares objects (`history.present !== hostBaseline`), and `placeOnCanvas` makes new ones.
+- With #137 the top bar said "Modified" after every change from outside, though nobody had edited. `placeOnCanvas` hands `rebaseHistory` a copy of the base, which it compared by identity, so the canvas kept its own order of blocks. It compares the contents now.
 - Live editing still ends when CloudForge closes. Editing together with a person on another computer does not exist.
 
 ## Mind maps and Kanban boards from a design, 25 December 2026
@@ -223,6 +233,8 @@ Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-bac
 - Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
 
 ## One name per resource, 24 December 2026
+
+Changed on 25 December: a display name exists again, see above.
 
 Claude, branch `claude/project-thread-8kjjr9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (code 124, backend 54, agent 18), not in an installer.
 

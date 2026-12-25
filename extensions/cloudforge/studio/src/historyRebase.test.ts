@@ -134,6 +134,12 @@ test('unsaved canvas edits survive a refresh and file changes land on top of the
 	let clean = createHistory(baseline);
 	clean = historyReducer(clean, { type: 'rebase', architecture: fromFiles, base: baseline });
 	assert.equal(clean.present, fromFiles);
+
+	// The same with a copy as the base, as placeOnCanvas makes one, also when the files put a new block first.
+	const newFirst = { ...fromFiles, resources: [{ ...fromFiles.resources[0], id: 'new-1', name: 'new', terraformName: 'new' }, ...fromFiles.resources] };
+	assert.equal(historyReducer(clean, { type: 'rebase', architecture: newFirst, base: structuredClone(fromFiles) }).present, newFirst);
+	const again = structuredClone(fromFiles);
+	assert.equal(historyReducer(clean, { type: 'rebase', architecture: again, base: structuredClone(fromFiles) }).present, again);
 });
 
 test('a local architecture rename survives repeated refreshes and stays undoable alongside external additions', () => {
