@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { CloudImportRequest, CloudInventory, CloudName } from './cloudInventory';
+import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName } from './cloudInventory';
 import type { AzureExistingResourcesPayload } from './existingCloudResources';
 import { randomBytes } from 'node:crypto';
 import { commands, env, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
@@ -179,7 +179,9 @@ export interface CanvasPanelHost {
 	/** What is in the linked cloud account. */
 	onLoadCloudResources?(graph: CanvasGraphSnapshot, provider: CloudName, region?: string, refresh?: boolean): Promise<CloudInventory>;
 	/** Writes the Terraform for resources picked from it, and adds that after the person confirms. */
-	onImportFromCloud?(graph: CanvasGraphSnapshot, request: CloudImportRequest): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }>;
+	onImportFromCloud?(graph: CanvasGraphSnapshot, request: CloudImportRequest): Promise<CloudImportAnswer>;
+	/** Writes what `onImportFromCloud` prepared and the person reviewed. */
+	onAddCloudImport?(graph: CanvasGraphSnapshot, reviewId: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }>;
 	/** Adds pasted Terraform to the saved files after the person confirms. */
 	onAddTerraform?(graph: CanvasGraphSnapshot, text: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }>;
 	onStudioInput?(graph: CanvasGraphSnapshot, request: Extract<WebviewToExtensionMessage, { type: 'studioInput' }>): Promise<unknown>;
@@ -379,6 +381,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private pendingSelectNodeId: string | undefined;
 	private pendingSelectFieldPath: string | undefined;
 	private pendingOpenExport = false;
+	private pendingCloudImport: { readonly provider?: CloudName } | undefined;
 	private pendingOpenTemplates = false;
 	private studioRestoreRequest: { requestId: number; workspaceId: string; architectureId: string; planToken?: string } | undefined;
 	private pendingStartIntent: { readonly intent: CanvasStartIntent; readonly sketchId?: string } | undefined;
@@ -688,6 +691,19 @@ export class CloudForgeCanvasPanel implements Disposable {
 			this.post({ type: 'openExport' });
 		} else {
 			this.pendingOpenExport = true;
+		}
+	}
+
+	openCloudImport(graph: CanvasGraphSnapshot, provider?: CloudName): void {
+		if (!this.panel) {
+			this.show(graph, false);
+		} else {
+			this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
+		}
+		if (this.ready) {
+			this.post({ type: 'openCloudImport', ...(provider ? { provider } : {}) });
+		} else {
+			this.pendingCloudImport = { provider };
 		}
 	}
 
@@ -1130,6 +1146,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.pendingOpenExport) {
 					this.pendingOpenExport = false;
 					this.post({ type: 'openExport' });
+				}
+				if (this.pendingCloudImport) {
+					const { provider } = this.pendingCloudImport;
+					this.pendingCloudImport = undefined;
+					this.post({ type: 'openCloudImport', ...(provider ? { provider } : {}) });
 				}
 				if (this.pendingOpenTemplates) {
 					this.pendingOpenTemplates = false;
@@ -2250,12 +2271,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
-			case 'addTerraform':
 			case 'importFromCloud': {
+				const graph = this.graph;
+				const answer: CloudImportAnswer = graph && graph.sourceRevision === message.sourceRevision && this.host.onImportFromCloud
+					? await this.host.onImportFromCloud(graph, message.request)
+					: { ok: false, message: l10n.t('The architecture changed. Try again.') };
+				if (graph && this.isSameArchitecture(graph)) {
+					this.post({ type: 'cloudImportReview', requestId: message.requestId, answer });
+				}
+				return;
+			}
+			case 'addTerraform':
+			case 'addCloudImport': {
 				const graph = this.graph;
 				const add = message.type === 'addTerraform'
 					? this.host.onAddTerraform && ((current: CanvasGraphSnapshot) => this.host.onAddTerraform!(current, message.text))
-					: this.host.onImportFromCloud && ((current: CanvasGraphSnapshot) => this.host.onImportFromCloud!(current, message.request));
+					: this.host.onAddCloudImport && ((current: CanvasGraphSnapshot) => this.host.onAddCloudImport!(current, message.reviewId));
 				const result = graph && graph.sourceRevision === message.sourceRevision && add
 					? await add(graph)
 					: { ok: false, message: l10n.t('The architecture changed. Try again.') };
@@ -2794,6 +2825,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	startWith(intent: CanvasStartIntent, sketchId?: string): void { this.start.startWith(intent, sketchId); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
+	openCloudImport(graph: CanvasGraphSnapshot, provider?: CloudName): void { this.forGraph(graph).openCloudImport(graph, provider); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string, fieldPath?: string): void { this.forGraph(graph).revealNode(graph, nodeId, fieldPath); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
 	postDirectoryLookup(architectureId:string, sourceRevision:string, typeName:string, selector:string, version:string): void {

@@ -1278,11 +1278,35 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .cloud-import-dialog { width: min(860px, calc(100vw - 32px)); height: min(82vh, 720px); }
 .cloud-import-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--border); }
 .cloud-import-dialog .cloud-import-tools > select { width: auto; min-height: 32px; }
-.cloud-import-clouds { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; }
-.cloud-import-clouds button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font-size: 12px; }
-.cloud-import-clouds button:hover { background: var(--hover); }
-.cloud-import-clouds button[aria-pressed="true"] { background: var(--accent-solid); color: var(--on-accent, #ffffff); }
-.cloud-import-clouds .provider-mark { width: 16px; height: 16px; }
+.cloud-import-from { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.cloud-import-from .provider-mark { width: 16px; height: 16px; }
+.cloud-import-steps { display: flex; gap: 6px; margin: 0; padding: 10px 20px; border-bottom: 1px solid var(--border); list-style: none; }
+.cloud-import-steps li { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.cloud-import-steps span { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: 50%; font-size: 11px; }
+.cloud-import-steps li[aria-current] { color: var(--text); font-weight: 600; }
+.cloud-import-steps :is(li[aria-current], li.is-done) span { border-color: var(--accent-solid); background: var(--accent-solid); color: var(--on-accent, #ffffff); }
+.cloud-import-accounts section { flex: none; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; }
+.cloud-import-accounts section > div { flex: 1; min-width: 0; }
+.cloud-import-accounts .provider-mark { flex: none; width: 28px; height: 28px; }
+.cloud-import-accounts strong { font-size: 13px; }
+.cloud-import-accounts strong small { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.cloud-import-accounts section p { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.cloud-import-accounts section button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 14px; font-size: 12px; }
+.studio .cloud-import-dialog button.primary-button { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent, #ffffff); }
+.cloud-import-review section { flex: none; }
+.cloud-import-review h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12px; font-weight: 600; }
+.cloud-import-review ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
+.cloud-import-review li { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; gap: 2px 10px; min-height: 36px; padding: 6px 10px; font-size: 12px; }
+.cloud-import-review li + li { border-top: 1px solid var(--border); }
+.cloud-import-review li :is(code, p) { margin: 0; color: var(--muted); }
+.cloud-import-review li code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-import-review li:not(.cloud-import-left) p { grid-column: 2 / -1; }
+.cloud-import-review summary { font-size: 12px; cursor: pointer; }
+.cloud-import-review pre { max-height: 320px; margin: 8px 0 0; padding: 12px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; white-space: pre; }
+.cloud-import-review .cloud-import-notes { margin-top: 8px; padding: 0 0 0 18px; border: 0; list-style: disc; }
+.cloud-import-review .cloud-import-notes li { display: list-item; min-height: 0; padding: 2px 0; border: 0; }
+.cloud-import-time { font-variant-numeric: tabular-nums; }
+.cloud-import-ok { color: var(--success, #15803d); }
 .cloud-import-search { flex: 1; min-width: 180px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
 .cloud-import-search:focus-within { outline: 2px solid var(--accent-solid); outline-offset: -1px; }
 .cloud-import-search input { flex: 1; min-width: 0; min-height: 30px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 12px; }
@@ -1296,12 +1320,13 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .cloud-import-list li + li { border-top: 1px solid var(--border); }
 .studio .cloud-import-dialog .cloud-import-list li label { display: grid; grid-template-columns: auto 20px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); min-height: 36px; padding: 4px 8px; }
 .studio .cloud-import-dialog .cloud-import-list li label:hover:not(:has(input:disabled)) { background: var(--hover); }
-.cloud-import-list li img { width: 20px; height: 20px; object-fit: contain; }
-.theme-dark .cloud-import-list li img { border-radius: 4px; background: #ffffff; }
-.cloud-import-list li :is(.cloud-import-name, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-import-dialog li img { width: 20px; height: 20px; object-fit: contain; }
+.theme-dark .cloud-import-dialog li img { border-radius: 4px; background: #ffffff; }
+.cloud-import-dialog li :is(.cloud-import-name, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cloud-import-list li small { font-size: 12px; color: var(--muted); }
 .cloud-import-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; margin: auto; max-width: 420px; text-align: center; font-size: 13px; color: var(--muted); }
 .cloud-import-empty p { margin: 0; }
+.cloud-import-empty strong { color: var(--text); }
 .cloud-import-status { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
 .cloud-import-status svg { flex: none; }
 .cloud-import-dialog .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }

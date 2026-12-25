@@ -12,7 +12,7 @@
  * preview (`pnpm dev`), `acquireVsCodeApi` is absent and Studio stays in in-memory sample mode.
  */
 
-import type { CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
+import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
 import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
 import type { CloudDriftView, PlannedChange } from '../../src/deploy/cloudDrift.ts';
 import type { CloudPageKind } from '../../src/deploy/cloudLinks.ts';
@@ -926,6 +926,9 @@ export interface HostDeployStateSummary {
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
+	| { readonly type: 'cloudImportReview'; readonly requestId: string; readonly answer: CloudImportAnswer }
+	/** Cloud Accounts and the command palette open the import here. */
+	| { readonly type: 'openCloudImport'; readonly provider?: CloudName }
 	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
@@ -1069,6 +1072,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
 	| { readonly type: 'requestCloudResources'; readonly provider: CloudName; readonly region?: string; readonly refresh?: boolean }
 	| { readonly type: 'importFromCloud'; readonly requestId: string; readonly sourceRevision: string; readonly request: CloudImportRequest }
+	/** Writes a reviewed import. Answered with `addTerraformResult`. */
+	| { readonly type: 'addCloudImport'; readonly requestId: string; readonly sourceRevision: string; readonly reviewId: string }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }

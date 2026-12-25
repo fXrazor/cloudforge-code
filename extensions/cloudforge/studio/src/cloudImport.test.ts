@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseCloudImportRequest, parseCloudInventory, parseGeneratedImport } from '../../src/canvas/cloudInventory.ts';
-import { cloudGroups, cloudProblem, cloudRows, cloudTypeLabel } from './cloudImport.ts';
+import { cloudGroups, cloudProblem, cloudRows, cloudTypeLabel, importable, needsLink } from './cloudImport.ts';
 
 const answer = {
 	status: 'ok', provider: 'aws', region: 'eu-west-2', refreshedAt: '2026-12-24T20:00:00Z', unsupported: 0, unreadable: 1, truncated: false,
@@ -31,6 +31,9 @@ test('lists what can be imported, together with what it belongs to', () => {
 test('says what to do when there is no list', () => {
 	const inventory = parseCloudInventory({ ...answer, status: 'unlinked', resources: [] }, 'aws')!;
 	assert.deepEqual([cloudProblem(inventory)?.link, cloudProblem({ ...inventory, status: 'ok' })], [true, undefined]);
+	assert.deepEqual([needsLink(inventory), needsLink({ ...inventory, status: 'throttled' })], [true, false]);
+	assert.equal(importable(parseCloudInventory(answer, 'aws')!), 2);
+	assert.equal(parseCloudInventory({ ...answer, account: 'Contoso Dev' }, 'aws')!.account, 'Contoso Dev');
 	assert.match(cloudProblem({ ...inventory, status: 'something new' })!.text, /could not list/);
 });
 
