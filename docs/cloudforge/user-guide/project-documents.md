@@ -6,7 +6,7 @@ Every project can hold its own documentation and track its own work. Each page i
 
 - **Documents** in the CloudForge side panel lists every Markdown file of the project. The `…` menu of the list groups them by type, by folder or by tag.
 - Click a page to open it as a tab. **Open as text** shows the Markdown.
-- **Open Work Board** opens the tab with all pages: Board, Table, Timeline, Calendar, To-dos and Graph.
+- **Open Work Board** opens the tab with all pages: Board, Table, Timeline, Calendar, To-dos, Zettelkasten and Graph.
 
 New pages go to the `docs` folder. The setting `cloudforge.documents.folder` changes that.
 
@@ -20,9 +20,26 @@ New pages go to the `docs` folder. The setting `cloudforge.documents.folder` cha
 | Incident | What went wrong and when | `docs/incidents` |
 | Meeting | Notes and actions | `docs/meetings` |
 | Daily note | A page for each day | `docs/daily` |
+| Fleeting, literature, permanent and index note | The [Zettelkasten](#zettelkasten) | `docs/notes/…` |
 | Concept, API, SLO, Policy, Note | Everything else | their own folders |
 
 Each type starts with its own headings and properties. **Change Page Templates** lets a project use its own.
+
+## Folders
+
+Group the **Documents** list by folder to see the folders of the project as they are on disk, including empty ones.
+
+- **New Folder…** in the menu of the list, or on a folder, makes one. Write `platform/network` to make a folder inside another.
+- Drag a page or a folder onto another folder to move it, or use **Move to Folder…**.
+- The folder name at the top of an open page moves that page.
+- Renaming or moving a folder keeps every link to its pages working, Markdown links included. An open page stays open.
+- Deleting a folder asks first and puts it in the recycle bin.
+
+## Reading a long page
+
+A page with two headings or more has a **table of contents**. You don't write or update it: it is made from the headings while you type, and nothing is added to the file. Beside the text on a wide page, above it on a narrow one. Click a heading to go there. The part you are reading is marked. Click the title of the contents to fold it.
+
+Properties without a value are folded behind a line such as **3 empty**, so the text starts higher on the page.
 
 ## Writing
 
@@ -63,6 +80,27 @@ The first button on the graph opens its settings:
 - **Spacing**: how far apart the dots sit.
 
 Click a dot to open its page. **Open Page Graph** shows the whole project in a tab, with its own settings.
+
+## Zettelkasten
+
+A Zettelkasten, German for a box of slips, is a way to keep what you learn: one idea in each note, in your own words, linked to the notes it belongs with. Open it with **Open Zettelkasten** in the menu of the Documents list, or as a tab beside the board.
+
+| Note | For |
+| --- | --- |
+| Fleeting note | A quick thought, to look at again soon |
+| Literature note | What a book, article or talk says, with its source |
+| Permanent note | One idea, written so that you still understand it next year |
+| Index note | A starting point that links to the notes about one subject |
+
+The way it works:
+
+1. Type a thought in **Write down a thought** and press Enter. It waits under Fleeting notes.
+2. Later, choose **Make it permanent** on the ones worth keeping, and delete the rest. A literature note has **Write a permanent note from this**, which keeps the source.
+3. When a note leads to another idea, choose **Continue this note**.
+
+Permanent notes get a number by themselves. A note that continues 1 becomes 1a, the next one 1b, and a note that continues 1a becomes 1a1. The number shows where an idea came from, and the list shows the notes in that order. The number stays the same when you rename or move the note.
+
+**Not linked yet** lists permanent notes without a link to or from another page.
 
 ## From the canvas
 

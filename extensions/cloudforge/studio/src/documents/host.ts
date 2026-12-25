@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { graphDefaults, type GraphKind, type GraphSettings } from '../../../src/documents/graphSettings.ts';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { PageNames } from '../../../src/documents/pageModel.ts';
-import type { FromPage, LibraryViewId, OpenPage, PaneId, ResourceRef, ToPage } from '../../../src/documents/pageProtocol.ts';
+import { pageLook, type FromPage, type LibraryViewId, type OpenPage, type PageLook, type PaneId, type ResourceRef, type ToPage } from '../../../src/documents/pageProtocol.ts';
 
 declare const acquireVsCodeApi: undefined | (() => { postMessage(message: unknown): void; getState(): unknown; setState(state: unknown): void });
 let held: ReturnType<NonNullable<typeof acquireVsCodeApi>> | undefined;
@@ -16,10 +16,10 @@ const api = () => held ??= typeof acquireVsCodeApi === 'function' ? acquireVsCod
 export interface Shown {
 	readonly pages: readonly PageSummary[]; readonly byPath: ReadonlyMap<string, PageSummary>; readonly folder: string; readonly root: string; readonly project: string; readonly resources: readonly ResourceRef[]; readonly page?: OpenPage;
 	readonly wanted?: { readonly view: LibraryViewId; readonly pageType?: string }; readonly sending: boolean; readonly find: (name: string, from: string) => PageSummary | undefined; readonly ready: boolean;
-	/** Where the page has to scroll to. A new object each time, also for the same place. */ readonly place?: Exclude<Extract<ToPage, { type: 'do' }>, { action: 'send' }>; readonly panes: readonly PaneId[];
+	/** Where the page has to scroll to. A new object each time, also for the same place. */ readonly place?: Exclude<Extract<ToPage, { type: 'do' }>, { action: 'send' }>; readonly panes: readonly PaneId[]; readonly look: PageLook;
 	/** The page the graph pane follows. */ readonly around?: string; readonly graphs: Readonly<Record<GraphKind, GraphSettings>>;
 }
-let shown: Shown = { pages: [], byPath: new Map(), folder: 'docs', root: '', project: '', resources: [], sending: false, find: () => undefined, ready: false, panes: [], graphs: graphDefaults };
+let shown: Shown = { pages: [], byPath: new Map(), folder: 'docs', root: '', project: '', resources: [], sending: false, find: () => undefined, ready: false, panes: [], look: pageLook(undefined), graphs: graphDefaults };
 const listeners = new Set<() => void>(); const pictures = new Map<string, (link: string | undefined) => void>(); const peeks = new Map<string, (body: string) => void>();
 const set = (next: Partial<Shown>) => { shown = { ...shown, ...next }; for (const listener of listeners) { listener(); } };
 
@@ -32,6 +32,7 @@ window.addEventListener('message', (event: MessageEvent<ToPage>) => {
 		case 'show': set({ wanted: { view: message.view, ...(message.pageType ? { pageType: message.pageType } : {}) } }); return;
 		case 'do': set(message.action === 'send' ? { sending: true } : { place: message }); return;
 		case 'panes': set({ panes: message.shown }); return;
+		case 'look': set({ look: message.look }); return;
 		case 'around': set({ around: message.path }); return;
 		case 'graph': set({ graphs: { ...shown.graphs, [message.kind]: message.settings } }); return;
 		case 'peek': peeks.get(message.path)?.(message.body); peeks.delete(message.path); return;
@@ -46,6 +47,7 @@ export const startSending = () => set({ sending: true });
 let keeping: ReturnType<typeof setTimeout> | undefined;
 /** A change of the graph shows at once and is kept a moment later. */
 export function changeGraph(kind: GraphKind, next: Partial<GraphSettings>): void { const settings = { ...shown.graphs[kind], ...next }; set({ graphs: { ...shown.graphs, [kind]: settings } }); clearTimeout(keeping); keeping = setTimeout(() => post({ type: 'graph', kind, settings: shown.graphs[kind] }), 300); }
+export function changeLook(next: Partial<PageLook>): void { const look = { ...shown.look, ...next }; set({ look }); post({ type: 'look', look }); }
 export const useShown = () => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => shown);
 
 /** What a tab remembers while the window is open, such as the view that was chosen. */

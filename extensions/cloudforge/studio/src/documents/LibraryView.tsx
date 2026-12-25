@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Ban, Calendar, ChartNoAxesGantt, ChevronLeft, ChevronRight, Columns3, ListTodo, Plus, Search, Table, Waypoints } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Calendar, ChartNoAxesGantt, ChevronLeft, ChevronRight, Columns3, Lightbulb, ListTodo, Plus, Search, Table, Waypoints } from 'lucide-react';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { listOf, propertyOf, type PropertyValue } from '../../../src/documents/pageModel.ts';
 import type { LibraryViewId } from '../../../src/documents/pageProtocol.ts';
@@ -11,9 +11,10 @@ import { definitionOf, pageTypes, typeOf, workStatus } from '../../../src/docume
 import { addDays, addMonths, blockersOf, boardColumns, byUrgency, dayOf, daysBetween, isLate, localDay, monthDays, progressOf, searchPages, sortPages, timeline, valueText, workTotals } from '../../../src/documents/pageViews.ts';
 import { post, remember, remembered, useShown } from './host.ts';
 import { ProjectGraph } from './GraphView.tsx';
+import { NoteBoxView } from './Notes.tsx';
 import { PropertyField } from './Properties.tsx';
 
-const views: readonly [LibraryViewId, string, typeof Table][] = [['board', 'Board', Columns3], ['table', 'Table', Table], ['timeline', 'Timeline', ChartNoAxesGantt], ['calendar', 'Calendar', Calendar], ['todos', 'To-dos', ListTodo], ['graph', 'Graph', Waypoints]];
+const views: readonly [LibraryViewId, string, typeof Table][] = [['board', 'Board', Columns3], ['table', 'Table', Table], ['timeline', 'Timeline', ChartNoAxesGantt], ['calendar', 'Calendar', Calendar], ['todos', 'To-dos', ListTodo], ['notes', 'Zettelkasten', Lightbulb], ['graph', 'Graph', Waypoints]];
 const show = (day: string, options: Intl.DateTimeFormatOptions) => new Date(day + 'T12:00:00').toLocaleDateString(undefined, options); const shortDay = (day: string) => show(day, { day: 'numeric', month: 'short' });
 const openPage = (page: PageSummary) => (event: { ctrlKey: boolean; metaKey: boolean }) => post({ type: 'open', path: page.path, beside: event.ctrlKey || event.metaKey });
 type Find = (name: string, from: string) => PageSummary | undefined;
@@ -28,14 +29,14 @@ export function LibraryView({ dark }: { dark: boolean }) {
 	useEffect(() => { setAhead(new Map()); }, [held]);
 	const pages = useMemo(() => ahead.size ? held.map(page => { const next = ahead.get(page.path); return next ? { ...page, properties: [...page.properties.filter(item => !Object.hasOwn(next, item.key.toLowerCase())), ...Object.entries(next).flatMap(([key, value]) => value === undefined ? [] : [{ key, value }])] } : page; }) : held, [held, ahead]);
 	const change = (page: PageSummary, key: string, value: PropertyValue | undefined) => { setAhead(before => new Map(before).set(page.path, { ...before.get(page.path), [key.toLowerCase()]: value })); post({ type: 'property', path: page.path, key, ...(value === undefined ? {} : { value }) }); };
-	const typed = useMemo(() => view === 'graph' || view === 'todos' || view === 'calendar' && type === 'work' ? pages : pages.filter(page => type === '*' ? page.type : page.type === type), [pages, type, view]); const listed = useMemo(() => searchPages(typed, query), [typed, query]);
+	const typed = useMemo(() => view === 'graph' || view === 'todos' || view === 'notes' || view === 'calendar' && type === 'work' ? pages : pages.filter(page => type === '*' ? page.type : page.type === type), [pages, type, view]); const listed = useMemo(() => searchPages(typed, query), [typed, query]);
 	const work = useMemo(() => pages.filter(page => page.type === 'work'), [pages]); const totals = useMemo(() => workTotals(work, today, find), [work, today, find]); const types = [...new Set([...pageTypes.map(item => item.id).filter(id => id === 'work' || pages.some(page => page.type === id)), ...pages.map(page => page.type).filter(Boolean)])];
-	const kind = type === '*' ? typeOf('note') : typeOf(type); const create = (properties?: Record<string, PropertyValue>, title?: string) => post({ type: 'create', pageType: kind.id, ...(title ? { title, quiet: true } : {}), ...(properties ? { properties } : {}) });
+	const kind = view === 'notes' ? typeOf('permanent') : type === '*' ? typeOf('note') : typeOf(type); const create = (properties?: Record<string, PropertyValue>, title?: string) => post({ type: 'create', pageType: kind.id, ...(title ? { title, quiet: true } : {}), ...(properties ? { properties } : {}) });
 	if (!ready) { return <p className="documents-wait" role="status">Reading the documents of the project…</p>; }
-	const typeless = view === 'graph' || view === 'todos';
+	const typeless = view === 'graph' || view === 'todos' || view === 'notes';
 	return <main className="library">
 		<header className="library-head"><div><h1>{project ? project + ' documents' : 'Project documents'}</h1>{work.length > 0 && <p className="work-totals"><progress value={totals.percent} max={100} aria-label="Work that is done"/><b>{totals.percent}% done</b><span>{totals.open} open</span><span>{totals.doing} in progress</span>{totals.late > 0 && <span className="is-late">{totals.late} late</span>}{totals.blocked > 0 && <span>{totals.blocked} blocked</span>}</p>}</div>
-			<button type="button" className="primary-button" onClick={() => create()}><Plus size={15}/>New {typeless || type === '*' ? 'page' : kind.label.toLowerCase()}</button></header>
+			<button type="button" className="primary-button" onClick={() => create()}><Plus size={15}/>New {view !== 'notes' && (typeless || type === '*') ? 'page' : kind.label.toLowerCase()}</button></header>
 		<div className="library-bar"><div className="library-views" role="tablist" aria-label="How to show the documents">{views.map(([id, name, Icon]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => choose({ view: id })}><Icon size={15}/>{name}</button>)}</div>
 			<div className="library-picks">{!typeless && <select aria-label="Type of page" value={type} onChange={event => choose({ type: event.target.value, group: event.target.value === '*' ? 'type' : 'status' })}><option value="*">All types</option>{types.map(id => <option key={id} value={id}>{typeOf(id).plural}</option>)}</select>}
 				{view === 'board' && <label className="library-group">by<select aria-label="Columns by" value={choices.group} onChange={event => choose({ group: event.target.value })}>{groups(typed, type).map(key => <option key={key} value={key}>{definitionOf(key, undefined, type).label}</option>)}</select></label>}
@@ -46,6 +47,7 @@ export function LibraryView({ dark }: { dark: boolean }) {
 		{view === 'timeline' && <Timeline pages={listed} today={today} change={change} find={find} all={pages}/>}
 		{view === 'calendar' && <Month pages={listed} today={today} change={change}/>}
 		{view === 'todos' && <Todos pages={listed} done={choices.done}/>}
+		{view === 'notes' && <NoteBoxView pages={listed} all={pages} find={find} searching={!!query.trim()}/>}
 		{view === 'graph' && (listed.length ? <ProjectGraph pages={listed} dark={dark}/> : <Empty query={query}/>)}
 	</main>;
 }
