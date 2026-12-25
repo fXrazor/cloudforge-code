@@ -13,6 +13,8 @@ The Terraform and the diagram layout are both shared. The layout is in `.cloudfo
 
 These files stay on your computer: Terraform state, `.tfvars` files, plan files, `.env` files, keys and certificates, and downloaded providers.
 
+To send a project with its secrets, use a [protected package](protected-package.md).
+
 ## Share one architecture
 
 Right-click the architecture in the Projects view and choose **Share Architecture on GitHub**. It gets its own repository. Do it again later to update it. For other Git hosts, share the whole project.

@@ -5,6 +5,7 @@
 
 import { commands, extensions, l10n, window, type ExtensionContext } from 'vscode';
 import type { ProjectController } from '../project/controller';
+import { registerProjectPackages } from './projectPackage';
 import { ShareController } from './shareController';
 import { SharedLayouts, type LayoutTarget } from './sharedLayout';
 import { repositoryFromLink } from './shareModel';
@@ -54,6 +55,11 @@ export function activateSharing(context: ExtensionContext, controller: ProjectCo
 	context.subscriptions.push(
 		layouts,
 		sharing,
+		...registerProjectPackages({
+			project: () => controller.current,
+			saved: () => sharing.savedToDisk(),
+			openTarget: (target, title) => controller.openTarget(target, title),
+		}),
 		controller.onDidChange(() => void sharing.projectChanged()),
 		commands.registerCommand('cloudforge.shareProject', () => sharing.show('project')),
 		commands.registerCommand('cloudforge.openFromGit', (address?: unknown) => sharing.openRepository(typeof address === 'string' ? address : undefined)),

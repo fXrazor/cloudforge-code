@@ -6,6 +6,7 @@
 import assert from 'assert';
 import type * as electron from 'electron';
 import { Emitter, Event } from '../../../base/common/event.js';
+import { join } from '../../../base/common/path.js';
 import { URI } from '../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
 import { NullLogService } from '../../../platform/log/common/log.js';
@@ -72,9 +73,10 @@ const fabrikamWindow: FakeWindow = {
 	resolved: resolved(fabrikamWorkspace, [URI.file('D:\\Work\\Fabrikam'), URI.file('D:\\Work\\fabrikam-network')])
 };
 
-function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly defaultFolder?: string; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
+function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly defaultFolder?: string; readonly saveTo?: string; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
 	const services = new Map<number, FakeService>();
 	const dialogs: electron.OpenDialogOptions[] = [];
+	const saveDialogs: electron.SaveDialogOptions[] = [];
 	const messageBoxes: electron.MessageBoxOptions[] = [];
 	const pending = [...windows];
 	const broker = new CloudForgeServiceBroker(
@@ -97,6 +99,10 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 				dialogs.push(dialogOptions);
 				return options.picked ? { canceled: false, filePaths: [...options.picked] } : { canceled: true, filePaths: [] };
 			},
+			showSaveDialog: async dialogOptions => {
+				saveDialogs.push(dialogOptions);
+				return { canceled: options.saveTo === undefined, filePath: options.saveTo ?? '' };
+			},
 			showMessageBox: async boxOptions => {
 				messageBoxes.push(boxOptions);
 				if (Array.isArray(options.confirm)) {
@@ -115,7 +121,7 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 	);
 	const call = (windowId: number, method: string, params: unknown) => broker.call<CloudForgeCallResult>(`window:${windowId}`, method, params);
 	const callsByWindow = () => Object.fromEntries([...services].map(([id, service]) => [id, service.calls]));
-	return { broker, call, callsByWindow, dialogs, messageBoxes };
+	return { broker, call, callsByWindow, dialogs, saveDialogs, messageBoxes };
 }
 
 suite('CloudForgeServiceChannel', () => {
@@ -494,6 +500,52 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(dialogs.length, 1);
 		const unknown = await call(1, 'createProject', { name: 'Shop', location: 'C:\\Windows' });
 		assert.deepStrictEqual(unknown.ok ? 'ok' : unknown.error.code, 'INVALID_PARAMS');
+		await broker.stop();
+	});
+
+	test('saves a protected package only where the native dialog says', async () => {
+		const request = { workspaceId, suggestedName: 'Shop', password: 'correct horse battery', includeSecrets: true, includeValues: false, includeState: true };
+		const { broker, call, callsByWindow, saveDialogs } = createBroker([contosoWindow], { saveTo: 'D:\\Out\\Shop', reply: () => ({ fileName: 'Shop.cfpackage' }) });
+		const refused = await Promise.all([
+			{ ...request, destinationPath: 'C:\\x.cfpackage' }, { ...request, password: 'short' }, { ...request, suggestedName: '..\\x' }, { ...request, includeState: 1 },
+		].map(params => call(1, 'saveProjectPackage', params)));
+		assert.deepStrictEqual(refused.map(result => result.ok ? 'ok' : result.error.code), refused.map(() => 'INVALID_PARAMS'));
+		const saved = await call(1, 'saveProjectPackage', request);
+		// The dialog can return a name without its extension.
+		assert.deepStrictEqual(saved, { ok: true, value: { fileName: 'Shop.cfpackage', file: URI.file('D:\\Out\\Shop.cfpackage').toString() } });
+		assert.strictEqual(saveDialogs[0].defaultPath, 'Shop.cfpackage');
+		const { suggestedName, ...rest } = request;
+		assert.deepStrictEqual(callsByWindow()[1].map(({ method, params }) => ({ method, params })), [{ method: 'saveProjectPackage', params: { ...rest, destinationPath: 'D:\\Out\\Shop.cfpackage' } }]);
+		await broker.stop();
+	});
+
+	test('opens the protected package that was chosen in the same window, also after a wrong password', async () => {
+		let tries = 0;
+		const { broker, call, callsByWindow, dialogs } = createBroker([contosoWindow, fabrikamWindow], {
+			picked: ['D:\\In\\Shop.cfpackage'],
+			defaultFolder: 'C:\\Users\\dale\\Documents\\CloudForge',
+			reply: () => {
+				if (tries++ === 0) { throw new CloudForgeServiceError('WRONG_PASSWORD'); }
+				return { folderName: 'Shop', workspaceFileName: 'Shop.code-workspace', displayName: 'Shop', secretsNotSaved: [] };
+			}
+		});
+		const open = (window: number, password: string) => call(window, 'openProjectPackage', { password, location: 'documents' });
+		const early = await open(1, 'correct horse battery');
+		assert.strictEqual(early.ok ? 'ok' : early.error.code, 'INVALID_STATE');
+		const badHint = await call(1, 'chooseProjectPackage', { near: 'C:\\Windows\\notes.txt' });
+		assert.strictEqual(badHint.ok ? 'ok' : badHint.error.code, 'INVALID_PARAMS');
+		assert.deepStrictEqual(await call(1, 'chooseProjectPackage', { near: 'D:\\In\\Shop.cfpackage' }), { ok: true, value: { fileName: 'Shop.cfpackage' } });
+		assert.strictEqual(dialogs[0].defaultPath, 'D:\\In\\Shop.cfpackage');
+		const wrong = await open(1, 'correct horse batterx');
+		assert.strictEqual(wrong.ok ? 'ok' : wrong.error.code, 'WRONG_PASSWORD');
+		const right = await open(1, 'correct horse battery');
+		assert.ok(right.ok);
+		assert.strictEqual((right.value as { workspaceFile: string }).workspaceFile, URI.file(join('C:\\Users\\dale\\Documents\\CloudForge', 'Shop', 'Shop.code-workspace')).toString());
+		assert.strictEqual(dialogs.length, 1);
+		assert.deepStrictEqual(callsByWindow()[1][1].params, { packagePath: 'D:\\In\\Shop.cfpackage', parentPath: 'C:\\Users\\dale\\Documents\\CloudForge', password: 'correct horse battery' });
+		// Another window has chosen nothing.
+		const other = await open(2, 'correct horse battery');
+		assert.strictEqual(other.ok ? 'ok' : other.error.code, 'INVALID_STATE');
 		await broker.stop();
 	});
 

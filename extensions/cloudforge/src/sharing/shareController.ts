@@ -360,6 +360,16 @@ export class ShareController implements Disposable {
 		}
 	}
 
+	/** Before the project folder is read as a whole: open files, canvases and layouts are in it. */
+	async savedToDisk(): Promise<boolean> {
+		const folder = this.host.projectFolder();
+		if (!folder || !await this.confirmUnsaved(folder)) {
+			return false;
+		}
+		await this.writeLayouts();
+		return true;
+	}
+
 	/** Unsaved text is not on disk, so it cannot be part of a version. Returns false to stop. */
 	private async confirmUnsaved(folder: Uri): Promise<boolean> {
 		const inProject = () => workspace.textDocuments.filter(document => document.isDirty && document.uri.scheme === 'file' && relativeTo(folder.fsPath, document.uri.fsPath) !== undefined);
