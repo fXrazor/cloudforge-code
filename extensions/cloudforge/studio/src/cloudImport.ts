@@ -48,6 +48,12 @@ export function cloudGroups(inventory: CloudInventory, rows: readonly CloudResou
 		.sort((a, b) => Number(b.first) - Number(a.first) || a.label.localeCompare(b.label));
 }
 
+/** How many can be picked without asking for what belongs to something else. */
+export const importable = (inventory: CloudInventory): number => inventory.resources.filter(row => !row.managed && !row.owner).length;
+
+/** The account has to be linked or signed in first. */
+export const needsLink = (inventory: CloudInventory): boolean => !!cloudProblem(inventory)?.link;
+
 /** Why there is no list, in words that say what to do. `link` offers Cloud Accounts. */
 export function cloudProblem(inventory: CloudInventory): { readonly text: string; readonly link?: boolean } | undefined {
 	const cloud = cloudNames[inventory.provider];

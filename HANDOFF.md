@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Import from the cloud in four steps, 25 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale: bringing in resources from a cloud account must work properly and have a clear workflow. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- `studio/src/CloudImportDialog.tsx` has the steps Account, Resources, Review and Deploy. It stays mounted while it is closed, because reading goes on; it opens again when the review is ready. `turn` starts it again.
+- Reading and adding are now two messages. `importFromCloud` is answered with `cloudImportReview` and writes nothing. `addCloudImport` names the review by its id; the host keeps the Terraform (`cloudImports` in extension.ts) and refuses when the files changed. The native confirmation is only for pasted Terraform now.
+- Also opened from the library, from Cloud Accounts and by the command `cloudforge.importFromCloud`, which takes a cloud as its argument.
+- Decided again after looking at the documentation: Terraform's own import blocks stay the base. `terraform query` is not in OpenTofu and lists 23 of the 40 Azure types that we had. Terraformer was archived in March 2026. Azure Export for Terraform is Azure only; the backend uses its table of types.
+- Checked: type checks, all Studio and extension unit tests, the window in Chromium. The Terraform from the real AzureRM provider and a stand-in for Azure went through this code and was deployed: 9 imported, 0 changed. Not tested: the Windows app, a real cloud account.
+
 ## Company rules and quota before a deployment, 24 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Not in the installer of 24 December. User guide: docs/cloudforge/user-guide/check-before-deploying.md.

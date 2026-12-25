@@ -32,6 +32,8 @@ export interface CloudInventory {
 	readonly status: string;
 	readonly provider: CloudName;
 	readonly region?: string;
+	/** What the person called the linked account, when it has such a name. */
+	readonly account?: string;
 	readonly refreshedAt: string;
 	readonly resources: readonly CloudResource[];
 	/** Kinds of resources in the account that CloudForge cannot import. */
@@ -56,6 +58,23 @@ export interface GeneratedImport {
 	readonly resources: readonly { readonly address: string; readonly name: string; readonly changes: readonly string[]; readonly secrets: readonly string[] }[];
 	readonly leftOut: readonly { readonly name: string; readonly type: string; readonly reason: string }[];
 }
+
+/** What an import would add, read from the cloud and checked with a plan. Nothing is written yet. */
+export interface CloudImportReview {
+	/** Names this review when the person adds it. */
+	readonly id: string;
+	readonly terraform: string;
+	readonly files: readonly string[];
+	readonly resources: GeneratedImport['resources'];
+	readonly leftOut: GeneratedImport['leftOut'];
+	/** How the Terraform was fitted to the files that are there. */
+	readonly notes: readonly string[];
+	/** Variables that need a value before a deployment. */
+	readonly secrets: readonly string[];
+}
+
+/** `link`: Cloud Accounts is the place to solve it. */
+export type CloudImportAnswer = { readonly ok: true; readonly review: CloudImportReview } | { readonly ok: false; readonly message: string; readonly link?: boolean; readonly leftOut?: GeneratedImport['leftOut'] };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -97,7 +116,7 @@ export function parseCloudInventory(value: unknown, provider: CloudName): CloudI
 		return [{ ...known, ...(group ? { group } : {}), ...(location ? { location } : {}), ...(owner ? { owner } : {}), ...(row.managed === true ? { managed: true } : {}) }];
 	});
 	return {
-		status: value.status as string, provider, ...(isAwsRegion(value.region) ? { region: value.region } : {}), refreshedAt: text(value.refreshedAt, 64) ?? '',
+		status: value.status as string, provider, ...(isAwsRegion(value.region) ? { region: value.region } : {}), ...(text(value.account, 128) ? { account: value.account as string } : {}), refreshedAt: text(value.refreshedAt, 64) ?? '',
 		resources, unsupported: count(value.unsupported), unreadable: count(value.unreadable), truncated: value.truncated === true,
 	};
 }

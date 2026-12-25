@@ -18,7 +18,7 @@ import type { LiveSchemaMap } from './liveSchema.ts';
 import { catalogueReady, loadCatalogue, groupServices, technologySections, downloadedCatalogue, paletteEntries, paletteSchemaChoices, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
-import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, Component as ComponentIcon, MapPin, Images } from 'lucide-react';
+import { CloudDownload, ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, Component as ComponentIcon, MapPin, Images } from 'lucide-react';
 import { DiagramResults, DiagramTiles } from './DiagramLibrary.tsx';
 import { findDiagrams } from './diagramTemplates.ts';
 
@@ -27,7 +27,7 @@ const providerNames = { azure: 'Microsoft Azure', aws: 'Amazon Web Services', gc
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
-export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, componentPanel, onComponentsOpen, onReady, onPatterns, onDiagrams, onLanes, onDrawing, shapesOpen, onShapesOpen, onShapesBack, onShapesClose, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions, onPaletteVersion, onUpgradeProvider, onOpenProviderLibrary }: {
+export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, onImportCloud, componentPanel, onComponentsOpen, onReady, onPatterns, onDiagrams, onLanes, onDrawing, shapesOpen, onShapesOpen, onShapesBack, onShapesClose, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions, onPaletteVersion, onUpgradeProvider, onOpenProviderLibrary }: {
  onAddPolicy?: (template: PolicyTemplate) => void;
  /** The components panel, when it is open in place of the resources. */
  componentPanel?: ReactNode; onComponentsOpen: () => void;
@@ -39,6 +39,8 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  onTemplate: (kind: 'network' | 'platform' | 'workflow') => void;
  /** Opens the Template Library, where templates live (hosted only). */
  onOpenTemplates?: () => void;
+ /** Brings what already exists in the linked account into this design. */
+ onImportCloud?: () => void;
  tab?: 'resources' | 'templates'; onTabChange?: (tab: 'resources' | 'templates') => void;
  liveSchemas?: LiveSchemaMap;
  /** Provider of the canvas selection: the palette follows it so related types are one click away. */
@@ -200,7 +202,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
     <>
      {favourites.some(value=>value.startsWith(prefix)) && section('fav',<><Star size={14}/>Favourites</>,<div className="resource-grid">{entries.filter(entry=>favourites.includes(prefix+entry.type)).map(tile)}</div>)}
      {recent.some(value=>value.startsWith(prefix)) && section('recent',<><History size={14}/>Recently used</>,<div className="resource-grid">{recent.filter(value=>value.startsWith(prefix)).map(value=>entries.find(entry=>value === prefix+entry.type)).filter((entry):entry is CatalogueEntry=>!!entry).map(tile)}</div>)}
-     <div className="lib-shortcuts"><button type="button" title="Your saved selections, with their settings" onClick={onComponentsOpen}><ComponentIcon size={14}/>Components</button><button type="button" title="Add a module from the registry, Git or a local folder" onClick={() => onImportModule(provider)}><Package size={14}/>Modules{moduleCount ? <span className="faint">{moduleCount}</span> : null}</button></div>
+     <div className="lib-shortcuts"><button type="button" title="Your saved selections, with their settings" onClick={onComponentsOpen}><ComponentIcon size={14}/>Components</button><button type="button" title="Add a module from the registry, Git or a local folder" onClick={() => onImportModule(provider)}><Package size={14}/>Modules{moduleCount ? <span className="faint">{moduleCount}</span> : null}</button>{onImportCloud && <button type="button" title="Bring in what already exists in your Azure, AWS or Google Cloud account" onClick={onImportCloud}><CloudDownload size={14}/>From cloud</button>}</div>
      {section('design',<><Shapes size={14}/>Design</>,<div className="resource-grid">{([{kind:'frame',name:'Group box',Icon:Square},{kind:'text',name:'Text',Icon:Type},{kind:'shape',name:'Shapes',Icon:Shapes},{kind:'icon',name:'Icons & logos',Icon:Images},{kind:'note',name:'Sticky note',Icon:StickyNote}] as const).map(({kind,name,Icon})=><div className="resource-tile" key={kind}><button className="tile-pick" ref={kind === 'shape' ? shapesButton : kind === 'icon' ? iconsButton : undefined} title={kind === 'icon' ? 'Brand logos, cloud and Kubernetes icons (theSVG library)' : undefined} onClick={()=>kind === 'shape' ? onShapesOpen() : kind === 'icon' ? setIconsOpen(true) : onDesignAdd(kind)}><Icon size={26}/><span className="t-name">{name}</span></button></div>)}<DiagramTiles onAdd={onReady} onAll={onDiagrams}/></div>)}
      {section('containers',<><Square size={14}/>Containers</>,<div className="res-list">
       <button className="res-pick" onClick={()=>onDesignAdd('frame','Subscription')} title="A frame for one subscription. It is drawn only and adds no Terraform."><img src={'./assets/'+frameScopeIcons.subscription} alt=""/><span className="res-name">Subscription</span></button>

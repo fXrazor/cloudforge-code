@@ -1,4 +1,4 @@
-import type { CloudImportRequest } from '../../src/canvas/cloudInventory.ts';
+import type { CloudImportAnswer, CloudImportRequest } from '../../src/canvas/cloudInventory.ts';
 import type { HostOutboundMessage, StudioHostBridge } from './webviewBridge.ts';
 import type { VariableValue } from './variables.ts';
 
@@ -51,9 +51,23 @@ export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: st
 	return addedTerraform(bridge, requestId => ({ type: 'addTerraform', requestId, sourceRevision, text }));
 }
 
-/** Asks the host to write the Terraform for resources that are already in the cloud, and to add it. */
-export function requestCloudImport(bridge: StudioHostBridge, sourceRevision: string, request: CloudImportRequest): Promise<AddedTerraform> {
-	return addedTerraform(bridge, requestId => ({ type: 'importFromCloud', requestId, sourceRevision, request }));
+/** Asks the host to write the Terraform for resources that are already in the cloud. Nothing is added yet. */
+export function requestCloudImport(bridge: StudioHostBridge, sourceRevision: string, request: CloudImportRequest): Promise<CloudImportAnswer> {
+	const requestId = crypto.randomUUID();
+	return new Promise(resolve => {
+		// Reading can take minutes, and the host always answers.
+		const unsubscribe = bridge.subscribe(message => {
+			if (message.type !== 'cloudImportReview' || message.requestId !== requestId) { return; }
+			unsubscribe();
+			resolve(message.answer);
+		});
+		bridge.post({ type: 'importFromCloud', requestId, sourceRevision, request });
+	});
+}
+
+/** Adds an import that the person reviewed. */
+export function requestAddCloudImport(bridge: StudioHostBridge, sourceRevision: string, reviewId: string): Promise<AddedTerraform> {
+	return addedTerraform(bridge, requestId => ({ type: 'addCloudImport', requestId, sourceRevision, reviewId }));
 }
 
 export interface AddedTerraform { readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }

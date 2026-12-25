@@ -974,6 +974,8 @@ export type CloudAccountsMessage =
 	| { readonly type: 'refresh' }
 	| { readonly type: 'selectProvider'; readonly provider: CloudProvider }
 	| { readonly type: 'loadAccounts'; readonly provider: CloudProvider }
+	/** Opens the Studio's import on this cloud. */
+	| { readonly type: 'importResources'; readonly provider: CloudProvider }
 	/** Pick which configuration the account list links to: the default ('' ) or an alias. */
 	| { readonly type: 'chooseFor'; readonly provider: CloudProvider; readonly alias: string }
 	| { readonly type: 'addAlias'; readonly provider: CloudProvider }
@@ -1023,6 +1025,7 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 	switch (message.type) {
 		case 'selectProvider':
 		case 'loadAccounts':
+		case 'importResources':
 		case 'addAlias':
 		case 'linkManually':
 		case 'installCli':
@@ -1190,6 +1193,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 			const isTarget = input.target === alias;
 			const actions = [
 				button(linked ? 'Change account' : 'Choose account', { message: 'chooseFor', provider, alias }, { primary: !linked }),
+				linked && !alias && input.architectureName ? button('Import resources…', { message: 'importResources', provider }, { primary: true, title: `Bring what already exists in this account into ${input.architectureName}` }) : '',
 				linked ? button(checking ? 'Checking…' : 'Check sign-in', { message: 'checkSignIn', provider, alias }, { disabled: checking }) : '',
 				alias ? button('Copy provider block', { message: 'copyBlock', provider, alias }) : '',
 				linked ? button('Unlink', { message: 'unlink', provider, alias }) : '',

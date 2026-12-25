@@ -8,7 +8,7 @@
 // Trust boundary: Webviews never receive or send filesystem paths or process commands.
 
 import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
-import { isAwsRegion, isCloudName, parseCloudImportRequest, type CloudImportRequest, type CloudInventory, type CloudName } from './cloudInventory.ts';
+import { isAwsRegion, isCloudName, parseCloudImportRequest, type CloudImportRequest, type CloudImportAnswer, type CloudInventory, type CloudName } from './cloudInventory.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
 import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
@@ -1227,6 +1227,9 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 export type ExtensionToWebviewMessage =
 	/** What became of pasted Terraform. `addresses` are the resources that are now in the architecture. */
 	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
+	| { readonly type: 'cloudImportReview'; readonly requestId: string; readonly answer: CloudImportAnswer }
+	/** Cloud Accounts and the command palette open the import here. */
+	| { readonly type: 'openCloudImport'; readonly provider?: CloudName }
 	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
@@ -1577,8 +1580,10 @@ export type WebviewToExtensionMessage =
 	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
 	| { readonly type: 'requestCloudResources'; readonly provider: CloudName; readonly region?: string; readonly refresh?: boolean }
-	/** Answered with `addTerraformResult`. */
+	/** Answered with `cloudImportReview`. Nothing is written. */
 	| { readonly type: 'importFromCloud'; readonly requestId: string; readonly sourceRevision: string; readonly request: CloudImportRequest }
+	/** Writes a reviewed import. Answered with `addTerraformResult`. */
+	| { readonly type: 'addCloudImport'; readonly requestId: string; readonly sourceRevision: string; readonly reviewId: string }
 	/** Several public values for one variables file, confirmed once. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
 	/** Whose resources are the ones deployed before each environment had its own state? The host asks the person. */
@@ -2406,6 +2411,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				? { type: value.type, requestId: value.requestId, sourceRevision: value.sourceRevision, request }
 				: undefined;
 		}
+		case 'addCloudImport':
+			return typeof value.requestId === 'string' && /^[\w-]{1,64}$/.test(value.requestId) && typeof value.sourceRevision === 'string' && /^[a-f0-9]{64}$/.test(value.sourceRevision)
+				&& typeof value.reviewId === 'string' && /^[a-f0-9]{24}$/.test(value.reviewId)
+				? { type: value.type, requestId: value.requestId, sourceRevision: value.sourceRevision, reviewId: value.reviewId }
+				: undefined;
 		case 'studioInput': {
 			const { requestId, sourceRevision, name, file, action, revision } = value;
 			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||

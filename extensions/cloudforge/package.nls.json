@@ -96,6 +96,7 @@
 	"command.openProjectStatus": "Open Project Status",
 	"command.refreshSidePanel": "Refresh",
 	"command.openCloudAccounts": "Open Cloud Accounts",
+	"command.importFromCloud": "Import from the Cloud…",
 	"command.linkCloudConnection": "Link Cloud Account…",
 	"command.storeCloudKey": "Store Key…",
 	"command.deleteCloudKey": "Delete Stored Key",
