@@ -8,7 +8,7 @@
 
 import * as path from 'node:path';
 import { BRIDGE_PROVIDER_ID, bridgeProviderConfig, type BridgeModel } from './aiStudioModel.ts';
-import type { AgentCanvasCall, CanvasAgentMark } from '../canvas/protocol.ts';
+import type { AgentCanvasCall, CanvasAgentMark, CanvasAgentPlayer } from '../canvas/protocol.ts';
 
 export interface AgentsLayout {
 	readonly dir: string;
@@ -249,6 +249,8 @@ export interface LiveAgent {
 	readonly doing: string;
 	/** Blocks it holds, so no other agent changes them. */
 	readonly claims: readonly string[];
+	/** When it claimed them. */
+	readonly claimedAt: number;
 	readonly recent: readonly string[];
 }
 export interface LiveEvent {
@@ -262,6 +264,8 @@ export interface LiveEvent {
 }
 export interface LiveRoom { readonly sequence: number; readonly agents: readonly LiveAgent[]; readonly events: readonly LiveEvent[] }
 
+/** The service lets go of a claim after this long. */
+const CLAIM_MS = 10 * 60_000;
 /** How long a block stays marked after an agent changed it. */
 export const CHANGED_MS = 15_000;
 /** White text is readable on each of them. The Studio has the same list in styles.css. */
@@ -298,6 +302,21 @@ export function canvasMarks(room: LiveRoom, now: number, given: Map<string, numb
 	return [...marks.values()];
 }
 
+/** Who is on this architecture, and those who changed something a moment ago without staying. */
+export function canvasPlayers(room: LiveRoom, now: number, given: Map<string, number>): CanvasAgentPlayer[] {
+	const edits = new Map<string, LiveEvent>();
+	for (const event of room.events) {
+		if (event.kind === 'edited' && !(Date.parse(event.at) < Date.parse(edits.get(event.agent)?.at ?? ''))) { edits.set(event.agent, event); }
+	}
+	const here = new Map(room.agents.map(agent => [agent.name, agent]));
+	const passing = [...edits.values()].filter(edit => !here.has(edit.agent) && now - Date.parse(edit.at) < CHANGED_MS).map(edit => edit.agent);
+	return [...here.keys(), ...passing].map(name => {
+		const agent = here.get(name), edit = edits.get(name);
+		const claimed = !!agent?.claims.length && !(agent.claimedAt <= Date.parse(edit?.at ?? ''));
+		return { agent: name, colour: agentColour(name, given), doing: agent?.doing ?? '', at: claimed ? agent.claims : edit?.addresses ?? agent?.recent ?? [] };
+	});
+}
+
 export const EMPTY_ROOM: LiveRoom = { sequence: 0, agents: [], events: [] };
 const EVENT_KINDS = new Set(['joined', 'edited', 'refused', 'left']);
 const KEPT_EVENTS = 60;
@@ -314,6 +333,7 @@ export function parseLiveRoom(value: unknown): LiveRoom | undefined {
 			name: text(a.name, 80),
 			doing: text(a.doing, 200),
 			claims: Array.isArray(a.claims) ? texts(a.claims.map(c => isRecord(c) ? c.address : undefined)) : [],
+			claimedAt: Array.isArray(a.claims) && isRecord(a.claims[0]) ? Number(a.claims[0].until) - CLAIM_MS : NaN,
 			recent: texts(a.recent)
 		})),
 		events: value.events.filter(isRecord).flatMap(e => typeof e.sequence === 'number' && EVENT_KINDS.has(String(e.kind)) ? [{

@@ -7,6 +7,8 @@
 .build-lines path { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .build-block { position: absolute; top: 0; left: 0; display: grid; gap: 3px; align-content: center; padding: 6px 10px; box-sizing: border-box; border: 1.5px dashed var(--accent); border-radius: 9px; background: color-mix(in srgb, var(--accent) 10%, var(--panel-solid)); color: var(--text); font-size: 13px; pointer-events: none; transition: transform .25s ease, width .25s ease, height .25s ease; animation: build-in .3s ease; }
 .build-block.is-box { display: flex; align-items: baseline; align-content: start; justify-content: start; gap: 8px; padding: 12px 14px; background: color-mix(in srgb, var(--accent) 4%, transparent); }
+/* Each helper of a team build has its own colour. */
+.build-block[class*=" colour-"] { --accent: var(--agent); }
 .build-block.is-changed { border-color: #b7791f; }
 .build-block strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .build-block small { overflow: hidden; color: var(--muted); font-size: 11.5px; line-height: 1.3; text-overflow: ellipsis; }

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -110,6 +110,22 @@ test('agents: the canvas marks what an agent holds, and for a moment what it cha
 	assert.notEqual(first, second);
 	assert.deepEqual(canvasMarks(known, Date.parse(at) + 5000, given).map(m => [m.address, m.agent, m.state, m.colour]), [['azurerm_subnet.app', 'Planner', 'working', first], ['azurerm_subnet.db', 'Builder', 'changed', second]]);
 	assert.deepEqual(canvasMarks(known, Date.parse(at) + 60_000, given).map(m => m.address), ['azurerm_subnet.app']);
+});
+
+test('agents: on the canvas an agent stands where it was last, and one that only passed by goes again', () => {
+	const at = '2026-12-23T12:00:00Z', then = Date.parse(at), until = (minutes: number) => then + (10 + minutes) * 60_000;
+	const room = parseLiveRoom({
+		sequence: 3,
+		agents: [
+			{ name: 'Editor', doing: 'Subnets', claims: [{ address: 'a.claimed', until: until(-1) }] },
+			{ name: 'Claimer', claims: [{ address: 'b.claimed', until: until(1) }] },
+			{ name: 'Reader', claims: [] }
+		],
+		events: ['Editor', 'Claimer', 'Visitor'].map((agent, index) => ({ sequence: index + 1, at, agent, kind: 'edited', addresses: [agent + '.edited'] }))
+	})!;
+	const players = (after: number) => canvasPlayers(room, then + after, new Map()).map(player => [player.agent, player.at]);
+	const here = [['Editor', ['Editor.edited']], ['Claimer', ['b.claimed']], ['Reader', []]];
+	assert.deepEqual([players(5000), players(60_000)], [[...here, ['Visitor', ['Visitor.edited']]], here]);
 });
 
 test('agents: every agent has its own colour, and a proposal says who made it', () => {

@@ -7,6 +7,13 @@ import { scanTerraformBlocks } from '../templates/hclScan.ts';
 
 /** One resource of a design the model is still writing. */
 export interface DraftNode { readonly address: string; readonly dependsOn: readonly string[] }
+/** The helpers of a team build, and which of them writes which block, as the agent that planned it handed them out. */
+export function teamOf(input: unknown): { readonly names: readonly string[]; readonly writer: ReadonlyMap<string, string> } {
+	const parts = (input as { parts?: unknown } | undefined)?.parts;
+	const read = (Array.isArray(parts) ? parts : []).flatMap((part: { name?: unknown; blocks?: unknown } | null) => typeof part?.name === 'string' ? [{ name: part.name, blocks: Array.isArray(part.blocks) ? part.blocks.map(String) : [] }] : []);
+	return { names: [...new Set(read.map(part => part.name))], writer: new Map(read.flatMap(part => part.blocks.map(address => [address, part.name] as const))) };
+}
+
 export interface Draft { readonly title: string; readonly nodes: readonly DraftNode[] }
 
 const ESCAPES: Readonly<Record<string, string>> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };

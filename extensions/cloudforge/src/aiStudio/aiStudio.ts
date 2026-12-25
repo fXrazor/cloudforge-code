@@ -111,7 +111,7 @@ import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
 import { piecesText, recall } from './library.ts';
 import { chatContext } from './chatContext.ts';
-import { DraftReader } from './buildDraft.ts';
+import { DraftReader, teamOf } from './buildDraft.ts';
 import { agentFileName, createAgent, ownAgents, ownAgentsFolder } from './ownAgents.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
 
@@ -1734,11 +1734,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.draft = { reader: new DraftReader(known, this.pieces), data: { workspaceId: graph.workspaceId, architectureId: graph.architectureId, title: '', nodes: [], state: 'writing' } };
 		}
 		if (!part) { this.draft.toolId = toolId; }
-		const project = part ? this.transcript.items.findLast(item => item.kind === 'tool' && item.name === PROJECT_TOOL && item.status === 'running') : undefined;
+		const project = part ? this.project() : undefined;
 		const found = this.draft.reader.add(text, toolId);
 		if (!found) { return; }
-		const title = project?.kind === 'tool' ? (project.input as { title?: string } | undefined)?.title : undefined;
-		this.setDraft({ ...this.draft.data, ...found, title: title ?? found.title, state: 'writing' });
+		const title = (project?.input as { title?: string } | undefined)?.title;
+		this.setDraft({ ...this.draft.data, title: title ?? found.title, ...this.credited(found.nodes, project?.input), state: 'writing' });
 		const last = found.nodes.at(-1)?.address;
 		const shown = project?.id ?? toolId;
 		if (last) {
@@ -1752,7 +1752,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		// Some models hand over the whole input at once.
 		if (!this.draft?.reader.has(toolId)) { this.writing(toolId, name, JSON.stringify(input), part); }
 		const found = this.draft?.reader.settle(toolId, input, part);
-		if (this.draft && found) { this.setDraft({ ...this.draft.data, nodes: found.nodes }); }
+		if (this.draft && found) { this.setDraft({ ...this.draft.data, ...this.credited(found.nodes, part ? this.project()?.input : undefined) }); }
+	}
+
+	/** The team build that runs now. */
+	private project(): Extract<StudioItem, { kind: 'tool' }> | undefined {
+		return this.transcript.items.findLast(item => item.kind === 'tool' && item.name === PROJECT_TOOL && item.status === 'running') as Extract<StudioItem, { kind: 'tool' }> | undefined;
+	}
+
+	/** Says which helper of a team build writes which block. */
+	private credited(nodes: BuildDraft['nodes'], project: unknown): Pick<BuildDraft, 'nodes' | 'team'> {
+		const { names, writer } = teamOf(project);
+		return { nodes: names.length ? nodes.map(node => ({ ...node, by: writer.get(node.address) })) : nodes, team: names.length ? names : undefined };
 	}
 
 	private wrote(toolId: string): void {

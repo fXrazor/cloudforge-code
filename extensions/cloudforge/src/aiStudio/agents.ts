@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { agentCalls, agentColour, agentConfig, canvasMarks, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -437,7 +437,8 @@ export class Agents {
 		const now = Date.now();
 		this.landed = this.landed.filter(event => now - Date.parse(event.at) < CHANGED_MS);
 		const events = [...this.known.events, ...this.landed.filter(event => event.architectureId === architecture.architectureId)];
-		const agents = { marks: canvasMarks({ ...this.known, events }, now, this.colours), renamed: this.renamed };
+		const room = { ...this.known, events };
+		const agents = { marks: canvasMarks(room, now, this.colours), players: canvasPlayers(room, now, this.colours), renamed: this.renamed };
 		const drawn = JSON.stringify(agents);
 		if (drawn === this.drawn) { return; }
 		this.drawn = drawn;

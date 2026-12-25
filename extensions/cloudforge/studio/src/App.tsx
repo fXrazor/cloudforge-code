@@ -98,7 +98,7 @@ import { CloudChanges, CloudDecision, CloudDeletion } from './CloudChanges.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { deployChanges } from './deployChanges.ts';
 import type { GraphChanges } from './changes/ChangesPanel.tsx';
-import { createHostBridge, type HostDeployStateSummary, type HostDeployTargetSummary, type HostDeploymentView, type HostCostBadges, type HostCanvasAgentMark, type HostCanvasComments, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
+import { createHostBridge, type HostDeployStateSummary, type HostDeployTargetSummary, type HostDeploymentView, type HostCostBadges, type HostCanvasAgentMark, type HostCanvasAgentPlayer, type HostCanvasComments, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import { schemaKey, type LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues, type FileVariable, type FileVariableSource } from './resourceValues.ts';
@@ -320,6 +320,10 @@ export function Studio() {
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [guided, setGuided] = useState<Preview | null>(null);
 	const [agentMarks, setAgentMarks] = useState<readonly HostCanvasAgentMark[]>([]);
+	const [knownPlayers, setAgentPlayers] = useState<readonly HostCanvasAgentPlayer[]>([]);
+	/** What an agent drew. Only the canvas knows, so it counts until the agent goes on to a block (`since`). */
+	const [agentDrew, setAgentDrew] = useState<Readonly<Record<string, { readonly at: readonly string[]; readonly since: string }>>>({});
+	const agentPlayers = useMemo(() => knownPlayers.map(player => { const drew = agentDrew[player.agent]; return drew?.since === player.at.join() ? { ...player, at: drew.at } : player; }), [knownPlayers, agentDrew]);
 	const [agentEdits, setAgentEdits] = useState<readonly AgentEdit[]>([]);
 	const agentCall = useRef<(call: AgentCanvasCall & { readonly requestId: string }, waited?: number) => void>(undefined);
 	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null); const canvasCommentsRef = useRef(canvasComments); canvasCommentsRef.current = canvasComments;
@@ -1309,6 +1313,7 @@ export function Studio() {
 					break;
 				case 'canvasAgents':
 					setAgentMarks(incoming.marks);
+					setAgentPlayers(incoming.players);
 					// The marks come before the files they are about: this is the design before the change.
 					{ const before = hostBaselineRef.current ?? architectureRef.current; setAgentEdits(edits => followEdits(edits, incoming.marks, before)); }
 					break;
@@ -3074,6 +3079,7 @@ export function Studio() {
 		}
 		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds);
 		if (result.architecture) { dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}. Ctrl+Z takes it back.`); }
+		if (result.touched?.length) { const design = result.architecture ?? architectureRef.current; const at = result.touched.map(id => agentRef(design, id)); setAgentDrew(drew => ({ ...drew, [call.agent]: { at, since: knownPlayers.find(player => player.agent === call.agent)?.at.join() ?? '' } })); }
 		// The person asked for this drawing, so they want to see it.
 		if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); fitArchitecture(flow, { ...result.architecture, resources: [], items: result.architecture.items.filter(item => shown.has(item.id)) }); }
 		answer(result.answer);
@@ -3244,7 +3250,7 @@ export function Studio() {
 				<div className="design-area">
 					<div className="canvas-shell">
 						{!libraryOpen && !centreShown && !presenting && !documentOpen && <div className="canvas-tools library-opener"><button type="button" aria-label="Open the left panel" title="Open the left panel" aria-controls="resource-library" aria-expanded={false} onClick={() => { setPatternsOpen(false); setLibraryOpen(true); }}><PanelLeft size={18} aria-hidden="true"/></button></div>}
-						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && !changesShown && (
+						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && !changesShown && !agentPlayers.length && !buildDraft && (
 							<aside className="organise-advice" role="status" aria-label="Organise Terraform files">
 								<p><strong>{organiseAdvice.fileName} has {organiseAdvice.count} blocks.</strong> Terraform style guides suggest splitting a file this size by purpose, such as network.tf and compute.tf. You choose what moves; comments are kept and nothing changes in your infrastructure.</p>
 								<div><button type="button" className="primary-button" onClick={() => openOrganise()}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
@@ -3264,7 +3270,7 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined}
 							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
-							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={pictureViewMoved}
 							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}

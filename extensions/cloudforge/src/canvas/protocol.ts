@@ -63,6 +63,7 @@ export interface CanvasComments {
 /** What the agents in Agent Studio are doing to this architecture now. Drawn over the canvas, never part of it. */
 export interface CanvasAgents {
 	readonly marks: readonly CanvasAgentMark[];
+	readonly players: readonly CanvasAgentPlayer[];
 	/** Terraform addresses agents renamed, so a block keeps its place under its new name. */
 	readonly renamed: readonly (readonly [string, string])[];
 }
@@ -73,6 +74,16 @@ export interface CanvasAgentMark {
 	readonly colour: number;
 	/** `working`: it holds the block, so no other agent changes it. `changed`: it changed the block just now. */
 	readonly state: 'working' | 'changed';
+}
+
+/** An agent on this architecture, like a player on a shared board. */
+export interface CanvasAgentPlayer {
+	readonly agent: string;
+	readonly colour: number;
+	/** What it says it is doing. */
+	readonly doing: string;
+	/** The addresses it works on now: what it changed last, or what it claimed after that. */
+	readonly at: readonly string[];
 }
 
 /** What an agent asks of the open drawing. The Studio checks and carries it out. */
@@ -1367,7 +1378,7 @@ export type ExtensionToWebviewMessage =
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'buildDraft'; readonly data: import('./studioAi.ts').BuildDraft | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
-	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks'] }
+	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks']; readonly players: CanvasAgents['players'] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)

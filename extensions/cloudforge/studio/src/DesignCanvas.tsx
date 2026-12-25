@@ -52,6 +52,7 @@ import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { AgentMarks } from './AgentMarks.tsx';
+import { LiveAgentPlayers } from './AgentPlayers.tsx';
 import { CloudChangeMarks } from './CloudChanges.tsx';
 import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
@@ -75,7 +76,7 @@ import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKin
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
 import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews, drawingPins } from './canvasComments.ts';
-import type { HostCanvasAgentMark, HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
+import type { HostCanvasAgentMark, HostCanvasAgentPlayer, HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2, BookOpen, TriangleAlert } from 'lucide-react';
 import { resourceTitle } from './resourceNaming.ts';
@@ -166,7 +167,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	buildDraft, onBuildDraft, canvasComments, agentMarks, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	buildDraft, onBuildDraft, canvasComments, agentMarks, agentPlayers, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -207,6 +208,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	buildDraft?: import('../../src/canvas/studioAi.ts').BuildDraft;
 	onBuildDraft?: (action: 'changeApply' | 'changeDiscard') => void;
 	agentMarks?: readonly HostCanvasAgentMark[];
+	agentPlayers?: readonly HostCanvasAgentPlayer[];
 	cloudDrift?: CloudDriftView;
 	onOpenCloudChanges?: () => void;
 	onCanvasComment?: (commentId: string) => void;
@@ -1193,7 +1195,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
 				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
 			>
-				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
+				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks} players={mode === 'visual' ? agentPlayers : undefined}/>}{!!agentPlayers?.length && mode === 'visual' && !presenting && !buildDraft?.team && <LiveAgentPlayers architecture={architecture} players={agentPlayers}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
 				{buildDraft && onBuildDraft && mode === 'visual' && !presenting && <BuildDraftView draft={buildDraft} architecture={architecture} onAction={onBuildDraft}/>}
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && <MindBranches items={architecture.items} drag={mindDrag} onPick={hand || pen || presenting ? undefined : (id, add) => { setSelectedConnectionId(''); onSelectionChange(add ? [...new Set([...selectedIds, id])] : [id]); bounds.current?.focus({ preventScroll: true }); }}/>}

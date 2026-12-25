@@ -340,11 +340,12 @@ test('the parts of a project are drawn together while Builders write them, and s
 	const build = 'cloudforge_cloudforge_build';
 	const nodes = () => drawings.at(-1)?.nodes.map(node => node.address);
 	drawings.length = 0;
-	emit({ type: 'tool', id: 'p', name: 'cloudforge_project', status: 'running', input: { title: 'Web shop' } });
+	emit({ type: 'tool', id: 'p', name: 'cloudforge_project', status: 'running', input: { title: 'Web shop', parts: [{ name: 'network', blocks: ['a_net.main'] }, { name: 'compute', blocks: ['a_vm.web'] }] } });
 	emit({ type: 'toolInput', askedBy: 'h1', id: 'a', name: build, delta: '{"title":"x","hcl":"resource \\"a_net\\" \\"main\\" {\\n}\\n' });
 	emit({ type: 'toolInput', askedBy: 'h2', id: 'b', name: build, delta: '{"title":"y","hcl":"resource \\"a_vm\\" \\"web\\" {\\n}\\n' });
 	assert.deepEqual(nodes(), ['a_net.main', 'a_vm.web']);
 	assert.equal(drawings.at(-1)!.title, 'Web shop');
+	assert.deepEqual([drawings.at(-1)!.team, drawings.at(-1)!.nodes.map(node => node.by)], [['network', 'compute'], ['network', 'compute']]);
 	emit({ type: 'tool', askedBy: 'h1', id: 'a', name: build, status: 'running', input: { title: 'x' } });
 	emit({ type: 'tool', askedBy: 'h1', id: 'a', name: build, status: 'failed', output: 'no' });
 	assert.equal(nodes()!.length, 2, 'a part that failed leaves the others');

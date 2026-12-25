@@ -15,6 +15,7 @@ Start here when you take over. Checked on GitHub on 25 December, 17:25; look at 
 | Choosing a project and architecture in the Agents window and the AI chat | same branch | Done | Its CloudForge Orca part waits for the same OK |
 | A wide model picker, changes from CloudForge Agents land by themselves | same branch | Done | Goes along with the branch. Dale decides about OpenCode's free models, see below |
 | Mind maps and Kanban boards made from a design, and drawings by an AI | same branch | Done | Goes along with the branch. Its small part in cloudforge-agent waits for the same OK as the others |
+| Agents on the canvas as on a shared board: a moving arrow for each, a list to follow one, new blocks one by one | same branch | Done | Goes along with the branch. Merge #137 too, or blocks fly around for a moment on each change |
 | Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
 | GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
 
@@ -47,6 +48,19 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Agents on the canvas, as on a shared board, 25 December 2026
+
+Dale asked for "multiplayer boards" as in Miro: a fleet of agents that edits one architecture at the same time, and that you can see doing it.
+
+- Every agent has an arrow on the canvas with its name and colour (`AgentPlayers.tsx`). It goes past each block of a change and waits at the last. The list on the right names everyone who works on the architecture; a click follows that agent until you move the canvas yourself.
+- The host sends `players` next to `marks` in the `canvasAgents` message (`canvasPlayers` in agentsModel.ts). An agent stands at what it changed last, or at what it claimed since. One that only looked around goes again. What an agent drew is known by the canvas only, so App.tsx keeps that (`agentDrew`).
+- In a team build of the AI chat (`cloudforge_project`) every Builder has an arrow, and its blocks have its colour. `teamOf` in buildDraft.ts reads from the plan who writes which address.
+- While agents work, new blocks fade in one after another (`LiveAgentPlayers`), containers first. This does not wait for the news of who changed them, because the design can arrive first. With reduced motion in Windows nothing moves.
+- A block has no name tag while the arrow of its agent is on the canvas, and the hint about organising main.tf waits until the agents are done, because it covered the news.
+- Tried in a development copy: three agents on a free model built a network, storage and monitoring on one architecture at the same time, then added more in one edit each, without errors. The team build was tried with a scripted model, because the AI chat has no free model.
+- Known: blocks that were there already fly around for half a second when a change lands, because the service numbers its nodes anew. #137 solves that; the two were not tried together.
+- Live editing still ends when CloudForge closes. Editing together with a person on another computer does not exist.
 
 ## Mind maps and Kanban boards from a design, 25 December 2026
 
