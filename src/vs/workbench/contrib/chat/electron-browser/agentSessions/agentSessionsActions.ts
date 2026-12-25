@@ -18,7 +18,7 @@ import { IModelService } from '../../../../../editor/common/services/model.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { IActionViewItemService } from '../../../../../platform/actions/browser/actionViewItemService.js';
 import { Categories } from '../../../../../platform/action/common/actionCommonCategories.js';
-import { Action2, MenuId } from '../../../../../platform/actions/common/actions.js';
+import { Action2, MenuId, MenuRegistry } from '../../../../../platform/actions/common/actions.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IsLinuxContext } from '../../../../../platform/contextkey/common/contextkeys.js';
 import { CONTEXT_ACCESSIBILITY_MODE_ENABLED } from '../../../../../platform/accessibility/common/accessibility.js';
@@ -71,6 +71,7 @@ import { AgentsWindowUsage } from '../../common/agentsWindowUsage.js';
 import { registerExperimentTreatments } from '../../../../services/assignment/common/experimentTreatments.js';
 import { IAgentHostEditorActivityService } from './agentHostEditorActivity.js';
 
+const CLOUDFORGE_AGENTS_COMMAND_ID = 'cloudforge.aiStudio.agents';
 const OPEN_WORKSPACE_IN_AGENTS_WINDOW_TITLE = localize2('openWorkspaceInAgentsWindow', "Open in Agents");
 const OPEN_WORKSPACE_IN_AGENTS_WINDOW_CHAT_TITLE_COMMAND_ID = 'workbench.action.chat.openWorkspaceInAgentsWindow.chatTitle';
 const OPEN_WORKSPACE_IN_AGENTS_WINDOW_TITLE_BAR_COMMAND_ID = 'workbench.action.chat.openWorkspaceInAgentsWindow.titleBar';
@@ -179,6 +180,15 @@ function isOpenChatSessionInAgentsWindowOptions(value: unknown): value is { read
 		&& isAgentsWindowOpenSource((value as { readonly agentsWindowOpenSource?: unknown }).agentsWindowOpenSource);
 }
 
+/** CloudForge has an Agents window of its own. The built-in icon, command and shortcut open that one. */
+function openCloudForgeAgents(accessor: ServicesAccessor): boolean {
+	if (!MenuRegistry.getCommand(CLOUDFORGE_AGENTS_COMMAND_ID)) {
+		return false;
+	}
+	void accessor.get(ICommandService).executeCommand(CLOUDFORGE_AGENTS_COMMAND_ID);
+	return true;
+}
+
 export class OpenWorkspaceInAgentsWindowAction extends Action2 {
 	constructor() {
 		super({
@@ -206,6 +216,9 @@ export class OpenWorkspaceInAgentsWindowAction extends Action2 {
 	}
 
 	async run(accessor: ServicesAccessor, options?: { readonly source?: AgentsWindowOpenSource; readonly sessionResource?: URI; readonly inputUri?: URI; readonly reveal?: IOpenAgentsWindowOptions['reveal'] }): Promise<void> {
+		if (openCloudForgeAgents(accessor)) {
+			return;
+		}
 		ensureAgentModeEnabled(accessor.get(IConfigurationService));
 		const draftOptions = options?.reveal === 'new' ? getDraftHandoffOptions(accessor, options.sessionResource, false, options.inputUri) : {};
 		const windowWorkspace = accessor.get(IWorkspaceContextService).getWorkspace();
@@ -368,6 +381,9 @@ export class OpenAgentsWindowAction extends Action2 {
 	}
 
 	async run(accessor: ServicesAccessor, args?: IOpenAgentsWindowOptions): Promise<void> {
+		if (openCloudForgeAgents(accessor)) {
+			return;
+		}
 		ensureAgentModeEnabled(accessor.get(IConfigurationService));
 		const nativeHostService = accessor.get(INativeHostService);
 		const draftOptions: Pick<IOpenAgentsWindowOptions, 'draft' | 'folderUriIsDefault'> = args?.reveal === 'new' && !args.folderUri && !args.draft ? getDraftHandoffOptions(accessor) : {};

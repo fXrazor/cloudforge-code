@@ -687,6 +687,16 @@ export class RestoreCenterPanel {
 		}
 	}
 
+	/** Undoes a change from the place that made it, with the same checks as a restore from the graph. */
+	async restoreTo(ref: ArchitectureRef, revisionId: string): Promise<boolean> {
+		const { plan, error } = await this.planForStudio(ref, revisionId, 'full', []);
+		if (!plan) {
+			if (error) { void window.showWarningMessage(error); }
+			return false;
+		}
+		return this.apply(ref, plan.planToken);
+	}
+
 	/** Puts back only what a revision deleted. Everything done since stays, and the result is a new revision. */
 	async bringBack(ref: ArchitectureRef, revisionId: string): Promise<void> {
 		if (this.restoring || !await this.ensureOpen(ref)) {

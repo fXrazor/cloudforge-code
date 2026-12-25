@@ -2120,9 +2120,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 			case 'studioRequest':
-				if (this.graph && message.scope === JSON.stringify([this.graph.workspaceId, this.graph.architectureId, this.graph.sourceRevision])) {
-					this.host.onStudioRequest?.(message);
-				}
+				this.host.onStudioRequest?.(message);
 				return;
 			case 'canvasComment':
 				await this.host.onCanvasComment?.(message.action, message.id);

@@ -25,7 +25,7 @@ export function renderAgents(view: AgentsView): string {
 			return `<div class="empty">${view.state === 'failed' ? `<h2>CloudForge Agents stopped</h2>${problem(view.message)}` : '<h2>CloudForge Agents</h2>'}
 <p>Run several agents side by side on the architecture you have open: CloudForge Agent with your connected models, and Claude Code, Codex or another agent installed on this computer.</p>
 <ul class="plain"><li>They work in the architecture's folder and ask before they run a command or change a file.</li><li>They read the architecture through CloudForge. Changes come as proposals, until you turn on live editing at the top right of this window.</li><li>With live editing on, two agents never change the same block at once, and each live change can be undone in Restore Center.</li><li>They keep working when you close this window. They end when you stop them or close CloudForge.</li></ul>
-<div class="chips">${view.architecture ? button('agentsStart', view.state === 'failed' ? 'Start again' : `Start agents on ${view.architecture}`, 'primary') : '<p class="muted">Open an architecture first, so the agents have something to work on.</p>'}</div></div>`;
+<div class="chips">${view.architecture ? button('agentsStart', view.state === 'failed' ? 'Start again' : `Start agents on ${view.architecture}`, 'primary') : button('agentsChoose', 'Choose an architecture', 'primary')}</div></div>`;
 	}
 }
 

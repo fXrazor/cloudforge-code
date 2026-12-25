@@ -154,6 +154,9 @@ export function agentConfig(input: {
 
 export interface RpcCall { readonly method: string; readonly params: Record<string, unknown> }
 
+/** CloudForge Agent, by the name Orca has for its engine. */
+const AGENT = 'opencode2';
+
 /** What CloudForge Agent needs each time the server starts: its command, and folders apart from any other OpenCode. */
 export function agentCalls(link: string, configFile: string, dataRoot: string): RpcCall[] {
 	const environment: Record<string, string> = {
@@ -171,18 +174,30 @@ export function agentCalls(link: string, configFile: string, dataRoot: string): 
 	};
 	const mutate = (params: Record<string, unknown>): RpcCall => ({ method: 'settings.mutateAgentLaunch', params });
 	return [
-		mutate({ type: 'command', agent: 'opencode2', value: `"${link}" --standalone` }),
-		...Object.entries(environment).map(([name, value]) => mutate({ type: 'environment-set', agent: 'opencode2', name, value }))
+		mutate({ type: 'command', agent: AGENT, value: `"${link}" --standalone` }),
+		...Object.entries(environment).map(([name, value]) => mutate({ type: 'environment-set', agent: AGENT, name, value }))
 	];
 }
 
-/** Applied once. Afterwards these are the user's own choices in CloudForge Agents's settings. */
-export const FIRST_START_CALLS: readonly RpcCall[] = [
-	// Orca starts agents with full access. Here they ask before they run a command or change a file.
-	{ method: 'settings.mutateAgentLaunch', params: { type: 'permission', choice: 'ask' } },
-	{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: 'opencode2' } },
-	{ method: 'settings.update', params: { botsEnabled: false } }
-];
+/** Each list is applied once. Afterwards these are the user's own choices in CloudForge Agents's settings. */
+export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
+	'first-start': [
+		// Orca starts agents with full access. Here they ask before they run a command or change a file.
+		{ method: 'settings.mutateAgentLaunch', params: { type: 'permission', choice: 'ask' } },
+		{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: AGENT } },
+		{ method: 'settings.update', params: { botsEnabled: false } }
+	],
+	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
+};
+
+/** Puts an agent in front: the newest one of the workspace, or a new chat with CloudForge Agent. */
+export function agentInFront(worktree: string, tabs: readonly { readonly id: string; readonly type?: string; readonly launchAgent?: string; readonly isActive?: boolean }[]): RpcCall | undefined {
+	const agents = tabs.filter(tab => tab.type === 'agent-session' || tab.launchAgent);
+	if (agents.some(tab => tab.isActive)) { return undefined; }
+	const agent = agents.findLast(tab => tab.type === 'agent-session') ?? agents.at(-1);
+	return agent ? { method: 'session.tabs.activate', params: { worktree, tabId: agent.id } }
+		: { method: 'agent.launch', params: { agent: AGENT, target: { kind: 'existing', worktree }, surface: 'chat', presentation: 'focused' } };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Architectures as projects

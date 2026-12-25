@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { agentConfig, agentsLayout, loopbackUrl, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { agentConfig, agentsLayout, loopbackUrl, agentInFront, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -41,6 +41,15 @@ test('agents: CloudForge Agent keeps the engine rules and uses connected models 
 	assert.equal(config.model, undefined);
 	assert.equal(config.providers.cloudforge.settings.apiKey, '{file:/key}');
 	assert.equal(config.providers.cloudforge.env, undefined);
+});
+
+test('agents: opening the window puts an agent in front, and starts a chat only when there is none', () => {
+	const terminal = { id: 't', type: 'terminal', isActive: true };
+	assert.deepEqual([
+		agentInFront('id:a', [terminal])?.params,
+		agentInFront('id:a', [terminal, { id: 'c', type: 'agent-session' }, { id: 'x', type: 'terminal', launchAgent: 'claude' }])?.params,
+		agentInFront('id:a', [{ id: 'x', type: 'terminal', launchAgent: 'claude', isActive: true }])
+	], [{ agent: 'opencode2', target: { kind: 'existing', worktree: 'id:a' }, surface: 'chat', presentation: 'focused' }, { worktree: 'id:a', tabId: 'c' }, undefined]);
 });
 
 test('agents: two architectures with one name have their own tools', () => {

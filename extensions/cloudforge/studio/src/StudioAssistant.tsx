@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUp, Brain, History, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
+import { ArrowUp, Brain, ChevronDown, History, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
 import type { StudioRequest, StudioState } from '../../src/canvas/studioAi.ts';
 import { PROMPT } from './CommandBar.tsx';
 import './studioAssistant.css';
@@ -102,10 +102,6 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 		}}>
 		<div className="sa-row sa-head">
 			<strong><Brain size={17} aria-hidden="true"/> Studio AI</strong>
-			{!!state?.models.length && <select aria-label="AI provider" value={state.modelKey ?? ''} disabled={state.busy} onChange={e => send('model', e.target.value)}>
-				<option value="" disabled>Choose provider</option>
-				{state.models.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-			</select>}
 			{state?.parts && <button title="New chat" aria-label="New chat" disabled={state.busy} onClick={() => send('new')}><SquarePen size={16}/></button>}
 			<button ref={historyButton} title="Chat history" aria-label="Chat history" aria-expanded={state?.parts ? undefined : history} onClick={() => { if (state?.parts) { send('history'); } else { setHistory(!history); } }}><History size={16}/></button>
 			<button title={side ? 'Show as a small box' : 'Show as a side panel'} aria-label={side ? 'Show as a small box' : 'Show as a side panel'} onClick={place}>{side ? <PanelBottom size={16}/> : <PanelRight size={16}/>}</button>
@@ -130,6 +126,9 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 				onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}/>
 			<div className="sa-row">
 				<button aria-label="Quick add" title="Quick add one resource or shape" onClick={onQuickAdd}><Plus size={16}/></button>
+				{state && <button className="sa-model" title="Choose a model, or connect OpenRouter and others" disabled={state.busy} onClick={() => send('chooseModel')}>
+					<span>{state.models.find(m => m.value === state.modelKey)?.label ?? (state.models.length ? 'Choose a model' : 'Connect a model')}</span><ChevronDown size={13} aria-hidden="true"/>
+				</button>}
 				{state?.busy ? <button aria-label="Stop" title="Stop" onClick={() => send('stop')}><Square size={15}/></button> :
 					<button className="primary" aria-label="Send" title="Send (Enter)" disabled={!draft.trim() || tooLong} onClick={submit}><ArrowUp size={17}/></button>}
 			</div>

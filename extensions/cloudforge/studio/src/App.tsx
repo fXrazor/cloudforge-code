@@ -91,6 +91,7 @@ import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
 import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
+import { conversationKey } from '../../src/canvas/studioAi.ts';
 import { StudioAssistant } from './StudioAssistant.tsx';
 import { GuidedPreview, type Preview } from './GuidedPreview.tsx';
 import { CloudChanges, CloudDecision, CloudDeletion } from './CloudChanges.tsx';
@@ -250,7 +251,7 @@ export function Studio() {
 		document.querySelector<HTMLElement>('main.canvas')?.focus();
 	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
-	const assistantScope = hostSnapshot ? JSON.stringify([hostSnapshot.workspaceId, hostSnapshot.architectureId]) : '';
+	const assistantScope = hostSnapshot ? conversationKey(hostSnapshot) : '';
 	useEffect(() => { setAssistant(undefined); }, [assistantScope]);
 	const [studioRestore, setStudioRestore] = useState<{ revisionId: string; scopeKey?: string }>();
 	const closeStudioRestore = useCallback(() => setStudioRestore(undefined), []);

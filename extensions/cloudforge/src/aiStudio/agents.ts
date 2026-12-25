@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -63,6 +63,7 @@ interface Shared { readonly name: string; readonly serverId: string; readonly gr
 export class Agents {
 	private state: AgentsState = 'off';
 	private message = '';
+	private focusing: Promise<void> = Promise.resolve();
 	private searched: readonly string[] = [];
 	private server: AgentsServer | undefined;
 	private starting: Promise<AgentsServer | undefined> | undefined;
@@ -132,9 +133,10 @@ export class Agents {
 			if (server.owned) {
 				await this.takeAwayAll(server);
 				await this.offerEngine(server);
-				if (!existsSync(this.file('first-start'))) {
-					await callAll(server, FIRST_START_CALLS);
-					await writeFile(this.file('first-start'), '', 'utf8');
+				for (const [done, calls] of Object.entries(FIRST_START_CALLS)) {
+					if (existsSync(this.file(done))) { continue; }
+					await callAll(server, calls);
+					await writeFile(this.file(done), '', 'utf8');
 				}
 			}
 			const renewing = setInterval(() => { void this.renewAll().catch(() => undefined); }, LOOK_AGAIN_MS);
@@ -241,16 +243,31 @@ export class Agents {
 			await this.focus();
 			if (this.live && this.live.architectureId !== architecture.architectureId) { await this.setLive(false); }
 			this.shown = architecture;
-			this.message = '';
 		} catch (error) {
 			this.message = error instanceof Error ? error.message : String(error);
 		}
 		this.host.changed();
 	}
 
-	/** A page that has just connected starts empty, so it asks for this once. */
-	async focus(): Promise<void> {
-		if (this.server && this.worktree) { await this.server.call('worktree.activate', { worktree: `id:${this.worktree}`, navigation: 'all' }); }
+	/** A page that has just connected starts empty, so it asks for this again. One after the other: two at a time would open two chats. */
+	focus(): Promise<void> {
+		return this.focusing = this.focusing.catch(() => undefined).then(() => this.toFront());
+	}
+
+	/** The person finds an agent to talk to, not an empty terminal. Says why when that does not work; the rest does. */
+	private async toFront(): Promise<void> {
+		if (!this.server || !this.worktree) { return; }
+		const worktree = `id:${this.worktree}`;
+		await this.server.call('worktree.activate', { worktree, navigation: 'all' });
+		this.message = '';
+		if (!this.host.engine()) { return; }
+		try {
+			const { tabs } = await this.server.call<{ tabs: Parameters<typeof agentInFront>[1] }>('session.tabs.list', { worktree });
+			const agent = agentInFront(worktree, tabs);
+			if (agent) { await this.server.call(agent.method, agent.params); }
+		} catch (error) {
+			this.message = error instanceof Error ? error.message : String(error);
+		}
 	}
 
 	private async shareWith(server: AgentsServer, architecture: AgentsArchitecture, repoId: string): Promise<Shared> {

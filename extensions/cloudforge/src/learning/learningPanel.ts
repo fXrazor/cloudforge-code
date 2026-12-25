@@ -47,6 +47,7 @@ import {
 	parseSkillsList,
 	parseTopologyBlueprint,
 	parseTopologyBlueprintList,
+	removedBlocks,
 	type LearningMode,
 	type LearningRecord,
 	type LearningStudioTab,
@@ -64,7 +65,7 @@ export interface LearningGraph {
 	readonly workspaceId: string;
 	readonly architectureId: string;
 	readonly sourceRevision: string;
-	readonly nodes?: readonly StudyGuideGraphNode[];
+	readonly nodes?: readonly (StudyGuideGraphNode & { readonly sourceFile?: string | null })[];
 	readonly edges?: readonly unknown[];
 }
 
@@ -74,6 +75,10 @@ export interface LearningHost {
 	readonly onDidChangeGraph: Event<unknown>;
 	architectureName(): string | undefined;
 	reloadActiveArchitecture(): Promise<void>;
+	/** Changes on the canvas or in an editor that no file has yet. */
+	hasUnsavedWork(): boolean;
+	/** Goes back to a revision of the Restore Center. */
+	restoreTo(ref: { readonly workspaceId: string; readonly architectureId: string }, revisionId: string): Promise<boolean>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -448,6 +453,9 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		void window.showInformationMessage(statusMessage);
 	}
 
+	/** Where each applied proposal can go back to, for as long as this window is open. */
+	const undoTo = new Map<string, { readonly checkpoint: string; readonly sourceRevision: string | undefined }>();
+
 	/** `asked` is true when the person already pressed Apply on a card that names the change and its files. */
 	async function applyProposalGuarded(proposalId: string, asked = false): Promise<'applied' | 'outdated' | 'failed'> {
 		const graph = host.getGraph();
@@ -511,7 +519,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		}
 		// Restore Center: a checkpoint first, then the AI change as one attributable revision.
 		const historyRef = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
-		await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
+		const checkpoint = await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
 		noteHistoryIntent(historyRef, {
 			origin: 'ai',
 			operation: 'ai',
@@ -534,6 +542,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		}
 		statusMessage = l10n.t('Applied "{0}" ({1} file(s)).', proposal.title, proposal.files.length);
 		await host.reloadActiveArchitecture();
+		if (checkpoint) { undoTo.set(proposalId, { checkpoint, sourceRevision: host.getGraph()?.sourceRevision }); }
 		await store.refresh();
 		renderPanel();
 		return 'applied';
@@ -928,6 +937,13 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		commands.registerCommand('cloudforge.configureAiProviders', () => {
 			openLearningStudio('models');
 		}),
+		commands.registerCommand('_cloudforge.aiProviders', () => aiManager.getProviderViews()),
+		commands.registerCommand('_cloudforge.connectAiProvider', async (providerId: string) => {
+			const provider = (await aiManager.getProviderViews()).find(view => view.id === providerId);
+			const result = await (provider?.id === 'openrouter' && provider.connected ? aiManager.chooseOpenRouterModels() : aiManager.connectProvider(providerId));
+			if (result) { void window.showInformationMessage(result); }
+			await refreshAiViewsAndRender();
+		}),
 		commands.registerCommand('cloudforge.scanLocalModels', async () => {
 			const counts = await aiManager.scanLocalRuntimes();
 			statusMessage = l10n.t('Scanned local runtimes: {0} Ollama model(s), {1} LM Studio model(s).', counts.ollama, counts.lmstudio);
@@ -1028,6 +1044,19 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			if (proposal) { await diffProvider.openFileDiff(proposal, file); }
 		},
 		apply: async id => await find(id) ? applyProposalGuarded(id, true) : 'failed',
+		safe: async id => {
+			const proposal = await find(id);
+			return !!proposal && !proposal.findings.length && !host.hasUnsavedWork() && !removedBlocks(host.getGraph()?.nodes ?? [], proposal.files).length;
+		},
+		undo: async id => {
+			const graph = host.getGraph();
+			const back = undoTo.get(id);
+			if (!graph || !back || back.sourceRevision !== graph.sourceRevision) {
+				await commands.executeCommand('cloudforge.restoreCenter.open', graph?.architectureId, back?.checkpoint, !!back);
+				return false;
+			}
+			return host.restoreTo({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, back.checkpoint);
+		},
 		discard: rejectProposal
 	};
 }

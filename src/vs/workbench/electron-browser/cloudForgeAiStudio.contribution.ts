@@ -10,11 +10,15 @@
 // choice; `cloudforge.aiStudio.titleBar: false` hides ours. Extensions cannot contribute to the
 // command center, so this lives in the workbench.
 
+import { getZoomLevel } from '../../base/browser/browser.js';
+import { mainWindow } from '../../base/browser/window.js';
 import { Codicon } from '../../base/common/codicons.js';
 import { localize } from '../../nls.js';
 import { MenuId, MenuRegistry } from '../../platform/actions/common/actions.js';
 import { ChatAIDisabledSettingId } from '../../platform/chat/common/chatSettings.js';
+import { CommandsRegistry } from '../../platform/commands/common/commands.js';
 import { ContextKeyExpr } from '../../platform/contextkey/common/contextkey.js';
+import { IEditorGroupsService } from '../services/editor/common/editorGroupsService.js';
 
 const AI_STUDIO_COMMAND = 'cloudforge.aiStudio.open';
 const aiFeaturesOff = ContextKeyExpr.has(`config.${ChatAIDisabledSettingId}`);
@@ -50,4 +54,24 @@ MenuRegistry.appendMenuItem(MenuId.TitleBar, {
 	group: 'navigation',
 	when: ContextKeyExpr.notEquals('config.cloudforge.aiStudio.titleBar', false),
 	order: 2,
+});
+
+/** The agents' interface is written in 9 to 11 px text, so its window starts a step and a half larger than the main one. */
+const AGENTS_ZOOM_STEPS = 1.5;
+
+// Moves the active editor to a window with room for several agents beside each other.
+CommandsRegistry.registerCommand('_cloudforge.moveAgentsToWindow', async accessor => {
+	const editorGroupsService = accessor.get(IEditorGroupsService);
+	const group = editorGroupsService.activeGroup;
+	const editor = group.activeEditor;
+	if (!editor) {
+		return;
+	}
+	const { availWidth, availHeight } = mainWindow.screen;
+	const part = await editorGroupsService.createAuxiliaryEditorPart({
+		bounds: { width: Math.round(availWidth * 0.8), height: Math.round(availHeight * 0.85) },
+		zoomLevel: getZoomLevel(mainWindow) + AGENTS_ZOOM_STEPS,
+	});
+	group.moveEditor(editor, part.activeGroup);
+	part.activeGroup.focus();
 });

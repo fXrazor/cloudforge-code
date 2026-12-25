@@ -357,7 +357,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		}
 		if (provider.authKind === 'githubOAuth') {
 			try {
-				const session = await authentication.getSession('github', ['read:user'], { silent: true });
+				// A sign-in helper that does not answer must not hold up the list of all the other providers.
+				const session = await Promise.race([authentication.getSession('github', ['read:user'], { silent: true }), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1000))]);
 				return session
 					? { connected: true, detail: l10n.t('Signed in as {0} (GitHub OAuth)', session.account.label) }
 					: { connected: false, detail: l10n.t('Not signed in — click Sign in with GitHub') };

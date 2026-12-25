@@ -828,7 +828,7 @@ export function activate(context: ExtensionContext): void {
 			note: (ref, intent) => changeRecorder.noteWrite(ref, intent),
 			checkpoint: async (ref, label) => {
 				await changeRecorder.flushAll();
-				await changeRecorder.recordNow(ref, { origin: 'system', operation: 'checkpoint', kind: 'checkpoint', label });
+				return (await changeRecorder.recordNow(ref, { origin: 'system', operation: 'checkpoint', kind: 'checkpoint', label }))?.id;
 			},
 		}),
 		{ dispose: () => { serviceCallListener = undefined; void changeRecorder.flushAll(); } },
@@ -9248,7 +9248,12 @@ export function activate(context: ExtensionContext): void {
 		reloadActiveArchitecture() {
 			const current = provider.getGraph();
 			return current ? reloadOpenArchitecture(current.workspaceId, current.architectureId).then(() => undefined) : Promise.resolve();
-		}
+		},
+		hasUnsavedWork: () => {
+			const graph = provider.getGraph();
+			return !!graph && (canvas.hasSaveInFlight(graph) || canvas.hasUnsavedChangesFor(graph) || !!dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl'));
+		},
+		restoreTo: (ref, revisionId) => restorePanel.restoreTo(ref, revisionId)
 	});
 
 	// Phase C: CloudForge AI Studio, the chat panel on CloudForge's own agent engine (Ctrl+Alt+I, chat icon).

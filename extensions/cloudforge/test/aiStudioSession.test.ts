@@ -32,6 +32,9 @@ let saved: (document: unknown) => void = () => undefined;
 const drawings: ({ title: string; nodes: { address: string }[]; state: string } | null)[] = [];
 const asked: string[] = [];
 /** A Codex sign-in on this computer: not there, there, or taken into use. */
+let restorer: { deserializeWebviewPanel: (panel: unknown) => Promise<void> } | undefined;
+/** How many times the engine still lists its models without CloudForge's own, as it does right after it starts. */
+let late = 0;
 let signedIn: 'none' | 'found' | 'used' = 'none';
 
 (globalThis as Record<string, unknown>).__engine = {
@@ -40,7 +43,7 @@ let signedIn: 'none' | 'found' | 'used' = 'none';
 		supportsContextLease: true,
 		connect: () => ({
 			agents: async () => engine.loading.shift() ?? [{ id: 'architect', name: 'Architect' }, { id: 'teach', name: 'Teach' }, { id: 'build', name: 'Build' }],
-			models: async () => ({ models: [...bridgeModels.map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
+			models: async () => ({ models: [...(late-- > 0 ? [] : bridgeModels).map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
 			accounts: async () => [{ id: 'chatgpt', providerID: 'openai', name: 'ChatGPT (Codex)', connected: signedIn === 'used' }],
 			connectLocal: async () => { if (signedIn !== 'found') { return []; } signedIn = 'used'; return ['chatgpt']; },
 			create: async ({ agent }: { agent: string }) => { engine.agents.push(agent); const id = `s${engine.sessions.size + 1}`; engine.sessions.set(id, id); return { id }; },
@@ -63,7 +66,7 @@ const chatModels = new Emitter();
 const commands = new Map<string, (...args: unknown[]) => unknown>();
 let provider: { resolveWebviewView(view: unknown): void };
 (globalThis as Record<string, unknown>).__vscode = {
-	Disposable, EventEmitter: Emitter, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {},
+	Disposable, EventEmitter: Emitter, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {}, ConfigurationTarget: { Global: 1 }, QuickPickItemKind: { Separator: -1 },
 	CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => undefined) }; cancel() { } dispose() { } },
 	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
 	Uri: { parse: (text: string) => ({ fsPath: text.startsWith('file:') ? fileURLToPath(text) : text }), file: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
@@ -77,6 +80,7 @@ let provider: { resolveWebviewView(view: unknown): void };
 		registerWebviewViewProvider: (_: string, value: typeof provider) => { provider = value; return new Disposable(() => undefined); },
 		showInformationMessage: async (text: string) => { asked.push(text); return answers.length ? answers.shift() : 'Allow architecture chat'; },
 		showWarningMessage: async () => undefined,
+		registerWebviewPanelSerializer: (_: string, value: typeof restorer) => { restorer = value; return new Disposable(() => undefined); },
 		createWebviewPanel: (type: string) => {
 			const panel = { type, revealed: 0, html: '', sent: [] as Message[], say: (_: Message) => { }, close: () => { }, reveal() { this.revealed++; }, dispose() { this.close(); }, onDidDispose(fn: () => void) { this.close = fn; return new Disposable(() => undefined); }, webview: {} as Record<string, unknown> };
 			panel.webview = { cspSource: 'x', onDidReceiveMessage: (fn: typeof panel.say) => { panel.say = fn; return new Disposable(() => undefined); }, postMessage: async (message: Message) => { panel.sent.push(message); } };
@@ -119,21 +123,26 @@ let selected: string | undefined;
 const proposal = `prop-${'a'.repeat(32)}`;
 const reviewed: string[] = [];
 let applying: 'applied' | 'outdated' | 'failed' = 'applied';
+let safe = false;
 const changes = {
 	read: async (id: string) => id === proposal ? { title: 'Add <subnet>', summary: 'Adds one subnet.', files: ['network.tf', 'outputs.tf'] } : undefined,
 	show: async (id: string, file: string) => { reviewed.push(`show ${file}`); },
 	apply: async () => { reviewed.push('apply'); return applying; },
+	safe: async () => safe,
+	undo: async () => { reviewed.push('undo'); return true; },
 	discard: async () => { reviewed.push('discard'); return true; }
 };
 
-async function open(workspaceState = memento(), models = ['one', 'two'], hasProject?: boolean) {
+// The service names the workspace anew at every start.
+let launches = 0;
+async function open(workspaceState = memento(), models = ['one', 'two'], hasProject?: boolean, chosen?: string) {
 	engine.prompts = []; engine.switched = []; engine.agents = []; engine.replies = []; engine.loading = []; reviewed.length = 0; asked.length = 0; answers = []; bridgeModels = models; engine.keepsSessions = true;
 	let shown = hasProject === undefined;
-	let graph = { workspaceId: 'w', architectureId: 'arch', sourceRevision: 'r1', nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app' }] as object[], edges: [], diagnostics: [] };
+	let graph = { workspaceId: `w${++launches}`, architectureId: 'arch', sourceRevision: 'r1', nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app' }] as object[], edges: [], diagnostics: [] };
 	const changed = new Emitter();
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
-	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState, secrets: { get: async () => undefined } } as never, {
+	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true, ...(chosen ? { 'cloudforge.aiStudio.model': chosen } : {}) }), workspaceState, secrets: { get: async () => undefined } } as never, {
 		changes, setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
@@ -376,7 +385,7 @@ test('the engine starts with an architecture the AI was used on, and with no oth
 	const changed = new Emitter();
 	let architectureId = 'never';
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: join(root, 'warm') }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState: first.workspaceState, secrets: { get: async () => undefined } } as never, {
-		changes, setGuidedPreview() { }, getGraph: () => ({ workspaceId: 'w', architectureId, sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] }) as never, selectedNode: () => undefined, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		changes, setGuidedPreview() { }, getGraph: () => ({ workspaceId: 'w', architectureId, sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] }) as never, selectedNode: () => undefined, architectureName: () => architectureId === 'arch' ? 'Shop' : 'Never used', onDidChangeGraph: changed.event as never,
 		callService: async () => ({ ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: 'r1' } }) as never
 	});
 	await wait(1_700);
@@ -386,6 +395,16 @@ test('the engine starts with an architecture the AI was used on, and with no oth
 	for (let i = 0; i < 300 && engine.starts === starts; i++) { await wait(10); }
 	assert.equal(engine.starts, starts + 1, 'no chat is open and it is ready');
 	studio.dispose();
+});
+
+test('the chosen model stays after a restart when the engine lists it later than a subscription', async () => {
+	signedIn = 'found';
+	late = 4;
+	const s = await open(memento(), ['one', 'two'], undefined, 'cloudforge/test-two');
+	assert.equal(s.last.modelKey, 'cloudforge/test-two');
+	signedIn = 'none';
+	late = 0;
+	s.studio.dispose();
 });
 
 test('chats go to the Architect, not to the coding agents the engine lists first', async () => {
@@ -432,15 +451,40 @@ test('a change the agent sends for review can be compared, applied or discarded 
 	await s.until('a failure leaves it to try again', () => reviewed.includes('apply') && s.text().includes('Apply to architecture'));
 	applying = 'applied';
 	s.say({ type: 'action', action: 'changeApply', id: proposal });
-	await s.until('it is applied', () => s.text().includes('Applied'));
+	await s.until('it is applied', () => s.text().includes('On the canvas'));
 	s.say({ type: 'action', action: 'changeApply', id: proposal });
 	assert.deepEqual(reviewed, ['show outputs.tf', 'show network.tf', 'apply', 'apply']);
 	assert.equal(s.text().match(/Add &lt;subnet&gt;/g)?.length, 1);
 	await s.chat('next');
-	assert.match(engine.prompts.at(-1)!.text, /applied your proposal "Add <subnet>"/);
+	assert.match(engine.prompts.at(-1)!.text, /Your proposal "Add <subnet>" was applied/);
 	await s.chat('and then');
-	assert.doesNotMatch(engine.prompts.at(-1)!.text, /applied your proposal/);
+	assert.doesNotMatch(engine.prompts.at(-1)!.text, /was applied/);
 	s.studio.dispose();
+});
+
+test('a change the person asked for goes straight onto the canvas and can be undone; after a question it waits', async () => {
+	const s = await open();
+	safe = true;
+	try {
+		const propose = (id: string) => engine.emit!({ type: 'tool', sessionID: engine.prompts[0].session, id, name: 'cloudforge_cloudforge_submit_proposal', status: 'done', output: `{"proposalId":"${proposal}"}` });
+		await s.chat('what is a subnet?');
+		propose('t1');
+		await s.until('it waits', () => s.text().includes('Apply to architecture'));
+		assert.deepEqual(reviewed, []);
+	} finally { safe = false; }
+	s.studio.dispose();
+
+	const again = await open();
+	safe = true;
+	try {
+		await again.chat('add a subnet');
+		engine.emit!({ type: 'tool', sessionID: engine.prompts[0].session, id: 't1', name: 'cloudforge_cloudforge_submit_proposal', status: 'done', output: `{"proposalId":"${proposal}"}` });
+		await again.until('it is on the canvas', () => again.text().includes('On the canvas'));
+		again.say({ type: 'action', action: 'changeUndo', id: proposal });
+		await again.until('it is undone', () => again.text().includes('Undone'));
+		assert.deepEqual(reviewed, ['apply', 'undo']);
+	} finally { safe = false; }
+	again.studio.dispose();
 });
 
 test('what the agent or its helper asks shows in the chat, and the answer goes to the one that asked', async () => {
@@ -599,14 +643,14 @@ test('the block selected on the canvas goes with the message, unless it is not i
 test('CloudForge Agents opens once, in a window of its own, and AI Studio has no tab for it', async () => {
 	const s = await open();
 	let moved = 0;
-	commands.set('workbench.action.moveEditorToNewWindow', () => { moved++; });
+	commands.set('_cloudforge.moveAgentsToWindow', () => { moved++; });
 	await commands.get('cloudforge.aiStudio.agents')!();
 	await commands.get('cloudforge.aiStudio.agents')!();
 	const [panel, ...others] = panels.filter(panel => panel.type === 'cloudforge.agentsPanel');
 	assert.deepEqual([others.length, panel.revealed, moved], [0, 1, 1]);
 	assert.match(String(panel.webview.html), /<main id="agents">/);
 	panel.say({ type: 'agentsHello' });
-	await s.until('the page is filled', () => panel.sent.some(message => /<h2>CloudForge Agents<\/h2>[^]*Start agents on Shop/.test(String(message.html))));
+	await s.until('the page is filled', () => panel.sent.some(message => /CloudForge Agents is not installed/.test(String(message.html))));
 	const before = panel.sent.length;
 	// A window that moved starts its page over and gets everything again.
 	panel.say({ type: 'agentsHello' });
@@ -614,6 +658,13 @@ test('CloudForge Agents opens once, in a window of its own, and AI Studio has no
 	panel.close();
 	await commands.get('cloudforge.aiStudio.agents')!();
 	assert.equal(moved, 2, 'after closing it opens again');
+	// A tab that was open when CloudForge closed comes back filled, in the window it had.
+	panels.filter(other => other.type === 'cloudforge.agentsPanel').at(-1)!.close();
+	const stub = (globalThis as unknown as { __vscode: { window: { createWebviewPanel: (type: string) => typeof panel } } }).__vscode.window;
+	const kept = stub.createWebviewPanel('cloudforge.agentsPanel');
+	await restorer!.deserializeWebviewPanel(kept);
+	assert.match(String(kept.webview.html), /<main id="agents">/);
+	assert.equal(moved, 2);
 	s.studio.dispose();
 });
 

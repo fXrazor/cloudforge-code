@@ -889,6 +889,13 @@ export interface StudyGuideGraphNode {
 	readonly label: string;
 }
 
+/** Blocks of the changed files that their new text no longer has. */
+export function removedBlocks(nodes: readonly { readonly resourceType: string | null; readonly name: string; readonly sourceFile?: string | null }[], files: readonly ProposalFile[]): readonly string[] {
+	const kept = new Set(files.flatMap(file => [...file.contents.matchAll(/^[ \t]*(?:resource|data)\s+"(?<type>[^"]+)"\s+"(?<name>[^"]+)"/gm)].map(match => `${match.groups!.type}.${match.groups!.name}`)));
+	const changed = new Set(files.map(file => file.fileName));
+	return nodes.filter(node => node.resourceType && node.sourceFile && changed.has(node.sourceFile)).map(node => `${node.resourceType}.${node.name}`).filter(address => !kept.has(address));
+}
+
 export interface StudyGuideInput {
 	readonly architectureName: string;
 	readonly sourceRevision: string;

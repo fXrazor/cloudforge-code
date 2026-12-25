@@ -404,6 +404,11 @@
 					"default": true,
 					"description": "%config.aiStudio.subscriptions%"
 				},
+				"cloudforge.aiStudio.applyDirectly": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.applyDirectly%"
+				},
 				"cloudforge.aiStudio.titleBar": {
 					"type": "boolean",
 					"default": true,
@@ -3055,6 +3060,16 @@
 					"command": "cloudforge.restoreCenter.open",
 					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsRunning",
 					"group": "2_agents@1"
+				},
+				{
+					"command": "workbench.action.zoomIn",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel'",
+					"group": "3_size@1"
+				},
+				{
+					"command": "workbench.action.zoomOut",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel'",
+					"group": "3_size@2"
 				}
 			]
 		},
@@ -3154,6 +3169,7 @@
 		"workspaceContains:*.tf",
 		"workspaceContains:*.tf.json",
 		"onWebviewPanel:cloudforge.restoreCenter",
+		"onWebviewPanel:cloudforge.agentsPanel",
 		"onStartupFinished",
 		"onUri"
 	]

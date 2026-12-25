@@ -3,6 +3,11 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+/** The conversation belongs to the architecture, not to one saved revision of it. The canvas and the chat both use this key. */
+export function conversationKey(scope: { readonly workspaceId: string; readonly architectureId: string } | undefined): string {
+	return scope ? JSON.stringify([scope.workspaceId, scope.architectureId]) : 'scratch';
+}
+
 export interface StudioRequest {
 	type: 'studioRequest';
 	scope: string;
