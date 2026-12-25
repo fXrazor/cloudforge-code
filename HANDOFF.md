@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Diagrams grow when they are resized, 25 December 2026
+
+Claude, branch `claude/project-thread-f4xxo7`. Studio only. Dale: a tree diagram kept its size and only shifted when its corner was dragged, unlike Miro.
+
+- Cause: a mind-map node is always as big as its text. The resize command set the box, then `settleMindMaps` sized it to the unchanged text again. `scaleMindNodes` in `studio/src/mindMap.ts` now scales the text, and `mind.scale` (saved on every node) scales padding, corners and the room around it. New nodes take the scale of their parent.
+- Resizing several elements also scales the text of shapes, line labels, bends and loose line ends. Notes that size their own text, frame titles, and the borders and lines of ordinary shapes stay as they are.
+- `DesignCanvas` shows the real result while a corner is dragged (`resizePreview`), from the same command as when it is let go. Nothing is written until then, and it is one undo step.
+- Same width or height leaves mind-map nodes alone; it used to shift them.
+- Checked: type check, all Studio unit tests, dragging in Chromium. Not tested: the Windows app.
+
 ## Import from the cloud in four steps, 25 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale: bringing in resources from a cloud account must work properly and have a clear workflow. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.

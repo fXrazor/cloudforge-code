@@ -232,6 +232,7 @@ const runs: Readonly<Record<string, Run>> = {
 	},
 	resize(editor, { on, width, height }) {
 		const id = on as string; const box = editor.box(id); const position = { x: box.x, y: box.y }; const wide = Math.round(width as number); const high = Math.round(height as number ?? (box.height * wide / box.width)); const resource = editor.architecture.resources.find(item => item.id === id);
+		if (editor.architecture.items.find(item => item.id === id)?.mind) { fail(`${editor.name(id)} is a mind map node, which is as big as its text. Change the text size instead.`); }
 		if (!resource) { if (wide < 24 || high < 16 || wide > 10_000 || high > 10_000) { fail('That size is outside what the canvas allows.'); } editor.edit({ type: 'resizeItem', id, mode: 'visual', position, width: wide, height: high }, `${editor.name(id)} already has that size, or is locked.`); }
 		else if (isResourceContainer(resource)) { editor.edit({ type: 'resizeContainer', id, position, width: wide, height: high }, `${editor.name(id)} cannot have that size. A container is at least 280 by 180, and may be locked.`); }
 		else { editor.edit({ type: 'resizeResource', id, position, iconSize: wide }, `${editor.name(id)} cannot have that size. An icon is 24 to 160 wide.`); }

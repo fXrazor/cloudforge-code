@@ -148,7 +148,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const [draft, setDraft] = useState<string>();
 	const live = item.mind && draft !== undefined ? mindNodeSize({ ...item, text: draft }) : undefined;
 	const mindStyle: CSSProperties | undefined = item.mind && { ...(live ? { width: live.width, height: live.height, left: data.mind?.side === 'left' ? item.width - live.width : data.mind?.side === 'down' ? (item.width - live.width) / 2 : 0, top: data.mind?.side === 'down' ? 0 : (item.height - live.height) / 2 } : {}),
-		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder, borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
+		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder(item), borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
 	return (<>
 		<ElementResizer wideLines={item.kind !== 'frame'} keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kanban ? item.kanban.columns.length * 160 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kanban ? 220 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
