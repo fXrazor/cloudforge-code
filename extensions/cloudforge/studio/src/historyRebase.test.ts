@@ -237,3 +237,27 @@ test('a new Studio declaration keeps its binding identity when the variables-onl
 	const deleted = hydrateResourceValues(incoming, graph, [], [], { resources: [], variables: files });
 	assert.deepEqual(deleted.variables, []);
 });
+
+test('undo steps still share what they have in common after a refresh', () => {
+	let h = createHistory(projectGraphSnapshotToArchitecture(snapshot([rg, vnet, rg2], 'a')).architecture);
+	const base = h.present;
+	h = historyReducer(h, { type: 'update', id: 'rg-1', patch: { region: 'westeurope' } });
+	for (const x of [100, 200, 300]) { h = historyReducer(h, { type: 'move', id: 'rg-2', mode: 'visual', position: { x, y: 0 } }); }
+
+	// The file changes rg-1 as well, and the ids of the other two swap places.
+	const swapped = { ...rg2, id: 'vnet-1' }; const moved = { ...vnet, id: 'rg-2' };
+	const graph = snapshot([{ ...rg, label: 'One' }, moved, swapped, node('new-1', 'azurerm_storage_account', 'sa')], 'b');
+	const rekey = new Map([['rg-2', 'vnet-1'], ['vnet-1', 'rg-2']]);
+	const next = projectGraphSnapshotToArchitecture(graph).architecture;
+	const incoming = { ...next, resources: next.resources.map(resource => resource.id === 'rg-1' ? { ...resource, settings: { ...resource.settings, fromFile: 'yes' } } : resource) };
+	h = historyReducer(h, { type: 'rebase', architecture: incoming, base, rekey, preserveConflicts: true });
+
+	const steps = [...h.past.slice(1), h.present];
+	assert.equal(steps.length, 4);
+	const find = (id: string) => steps.map(step => step.resources.find(resource => resource.id === id)!);
+	assert.equal(find('rg-1')[0].region, 'westeurope');
+	assert.equal(find('rg-1')[0].settings.fromFile, 'yes');
+	// Merging every step on its own made a refresh with 100 steps take most of a second in a large design.
+	for (const id of ['rg-1', 'rg-2', 'new-1']) { assert.equal(new Set(find(id)).size, 1, id + ' is one object in all steps'); }
+	assert.equal(new Set(find('vnet-1')).size, 4, 'the moved one differs in every step');
+});

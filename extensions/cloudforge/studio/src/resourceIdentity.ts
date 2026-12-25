@@ -2,10 +2,11 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import type { Architecture, Resource } from './model.ts';
+import type { Architecture, DesignConnection, Resource } from './model.ts';
 import type { HostNodeSummary } from './webviewBridge.ts';
 import type { DesignEndpoint } from './connectionEndpoints.ts';
 import { resourceDefinition } from './fixture.ts';
+import { remember } from './historyRebase.ts';
 import { terraformIdentifier } from './resourceHierarchy.ts';
 
 /**
@@ -96,9 +97,11 @@ function remapEndpoint(endpoint: DesignEndpoint, map: ReadonlyMap<string, string
 
 /** Rename resource ids everywhere an architecture refers to them. Returns the same object when nothing changes. */
 export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<string, string>): Architecture {
-	if (!map.size) { return architecture; }
-	const id = (value: string) => map.get(value) ?? value;
-	const touches = architecture.resources.some(resource => map.has(resource.id)
+	return createRekeyer(map)(architecture);
+}
+
+function touches(architecture: Architecture, map: ReadonlyMap<string, string>): boolean {
+	return architecture.resources.some(resource => map.has(resource.id)
 		|| (resource.parentId && map.has(resource.parentId))
 		|| (resource.visualParentId && map.has(resource.visualParentId))
 		|| resource.meta?.dependsOn?.some(dependencyId => map.has(dependencyId))
@@ -109,8 +112,15 @@ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<s
 		|| (architecture.layerOrder ?? []).some(member => map.has(member))
 		|| (architecture.views ?? []).some(view => view.shown.some(shown => map.has(shown)))
 		|| Object.keys(architecture.dependencyStyles ?? {}).some(key => key.startsWith('dependency:'));
-	if (!touches) { return architecture; }
-	const resources = architecture.resources.map(resource => ({
+}
+
+/**
+ * One rename for many architectures: an object seen twice maps to the same result, so identity checks still
+ * hold, and undo steps that share their resources keep sharing them.
+ */
+export function createRekeyer(map: ReadonlyMap<string, string>): <A extends Architecture | null | undefined>(architecture: A) => A {
+	const id = (value: string) => map.get(value) ?? value;
+	const rekeyResource = remember((resource: Resource): Resource => ({
 		...resource,
 		id: id(resource.id),
 		...(resource.parentId ? { parentId: id(resource.parentId) } : {}),
@@ -123,7 +133,7 @@ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<s
 			}])),
 		} : {}),
 	}));
-	const connections = architecture.connections.map(link => {
+	const rekeyConnection = remember((link: DesignConnection): DesignConnection => {
 		const parts = link.id.split('->');
 		return {
 			...link,
@@ -132,31 +142,24 @@ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<s
 			target: remapEndpoint(link.target, map),
 		};
 	});
-	const dependencyStyles = architecture.dependencyStyles && Object.fromEntries(Object.entries(architecture.dependencyStyles).map(([key, style]) => {
-		const parts = key.split(':');
-		return [parts.length === 3 && parts[0] === 'dependency' ? 'dependency:' + id(parts[1]) + ':' + id(parts[2]) : key, style];
-	}));
-	return {
-		...architecture,
-		resources,
-		connections,
-		items: architecture.items.map(item => item.members.some(member => map.has(member)) ? { ...item, members: item.members.map(id) } : item),
-		...(architecture.groups ? { groups: architecture.groups.map(group => ({ ...group, members: group.members.map(id) })) } : {}),
-		...(architecture.layerOrder ? { layerOrder: architecture.layerOrder.map(id) } : {}),
-		...(dependencyStyles ? { dependencyStyles } : {}),
-		...(architecture.views ? { views: architecture.views.map(view => ({ ...view, shown: view.shown.map(id) })) } : {}),
-	};
-}
-
-/** One rename for many architectures: an object seen twice maps to the same result, so identity checks still hold. */
-export function createRekeyer(map: ReadonlyMap<string, string>): <A extends Architecture | null | undefined>(architecture: A) => A {
-	const memo = new Map<Architecture, Architecture>();
-	return <A extends Architecture | null | undefined>(architecture: A): A => {
-		if (!architecture || !map.size) { return architecture; }
-		let result = memo.get(architecture);
-		if (!result) { result = rekeyArchitecture(architecture, map); memo.set(architecture, result); }
-		return result as A;
-	};
+	const rekeyOne = remember((architecture: Architecture): Architecture => {
+		if (!touches(architecture, map)) { return architecture; }
+		const dependencyStyles = architecture.dependencyStyles && Object.fromEntries(Object.entries(architecture.dependencyStyles).map(([key, style]) => {
+			const parts = key.split(':');
+			return [parts.length === 3 && parts[0] === 'dependency' ? 'dependency:' + id(parts[1]) + ':' + id(parts[2]) : key, style];
+		}));
+		return {
+			...architecture,
+			resources: architecture.resources.map(rekeyResource),
+			connections: architecture.connections.map(rekeyConnection),
+			items: architecture.items.map(item => item.members.some(member => map.has(member)) ? { ...item, members: item.members.map(id) } : item),
+			...(architecture.groups ? { groups: architecture.groups.map(group => ({ ...group, members: group.members.map(id) })) } : {}),
+			...(architecture.layerOrder ? { layerOrder: architecture.layerOrder.map(id) } : {}),
+			...(dependencyStyles ? { dependencyStyles } : {}),
+			...(architecture.views ? { views: architecture.views.map(view => ({ ...view, shown: view.shown.map(id) })) } : {}),
+		};
+	});
+	return <A extends Architecture | null | undefined>(architecture: A): A => architecture && map.size ? rekeyOne(architecture) as A : architecture;
 }
 
 /**
