@@ -286,8 +286,11 @@ test('the model for the parts of a project is asked about by name, and the engin
 	await s.chat('first');
 	assert.equal(engine.options!.helperModel, undefined);
 	const starts = engine.starts;
-	pick = 'two';
-	await commands.get('cloudforge.aiStudio.connection')!('helperModel');
+	const choosing = commands.get('cloudforge.aiStudio.connection')!('helperModel');
+	const dialog = panels.at(-1)!;
+	assert.equal(dialog.type, 'cloudforge.modelPicker');
+	dialog.say({ type: 'model', value: 'cloudforge/test-two' });
+	await choosing;
 	await s.until('the engine starts again', () => engine.starts > starts && s.last.canSend === true);
 	assert.deepEqual(engine.options!.helperModel, { providerID: 'cloudforge', id: 'test-two' });
 	await s.chat('second');

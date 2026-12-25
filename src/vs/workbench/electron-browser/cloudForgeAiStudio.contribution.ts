@@ -59,6 +59,19 @@ MenuRegistry.appendMenuItem(MenuId.TitleBar, {
 /** The agents' interface is written in 9 to 11 px text, so its window starts a step and a half larger than the main one. */
 const AGENTS_ZOOM_STEPS = 1.5;
 
+// Shows the active editor as a dialog over the window. Extensions cannot open one.
+CommandsRegistry.registerCommand('_cloudforge.moveToDialog', async accessor => {
+	const editorGroupsService = accessor.get(IEditorGroupsService);
+	const group = editorGroupsService.activeGroup;
+	const editor = group.activeEditor;
+	if (!editor) {
+		return;
+	}
+	const part = await editorGroupsService.createModalEditorPart();
+	group.moveEditor(editor, part.activeGroup);
+	part.activeGroup.focus();
+});
+
 // Moves the active editor to a window with room for several agents beside each other.
 CommandsRegistry.registerCommand('_cloudforge.moveAgentsToWindow', async accessor => {
 	const editorGroupsService = accessor.get(IEditorGroupsService);

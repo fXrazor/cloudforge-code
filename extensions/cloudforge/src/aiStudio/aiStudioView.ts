@@ -290,9 +290,9 @@ button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid v
 button:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { background: color-mix(in srgb, var(--vscode-button-background) 45%, transparent); }
 button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 button:disabled { opacity: 0.5; cursor: default; }
-.notice { font-size: 12px; padding: 6px 8px; border-radius: 4px; background: var(--vscode-inputValidation-infoBackground, transparent); }
-.notice.warning { background: var(--vscode-inputValidation-warningBackground, transparent); }
-.notice.error { background: var(--vscode-inputValidation-errorBackground, transparent); }
+.notice { font-size: 12px; padding: 6px 8px; border-radius: 4px; background: var(--vscode-inputValidation-infoBackground, transparent); color: var(--vscode-inputValidation-infoForeground, inherit); }
+.notice.warning { background: var(--vscode-inputValidation-warningBackground, transparent); color: var(--vscode-inputValidation-warningForeground, inherit); }
+.notice.error { background: var(--vscode-inputValidation-errorBackground, transparent); color: var(--vscode-inputValidation-errorForeground, inherit); }
 .muted { color: var(--vscode-descriptionForeground); }
 .empty { padding: 16px 4px; }
 .empty h2 { font-size: 14px; margin: 0 0 6px; }

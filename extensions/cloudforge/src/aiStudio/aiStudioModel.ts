@@ -178,6 +178,10 @@ export interface BridgeModel {
 	/** False for a model that cannot use tools: it can answer, but it cannot read or change the architecture. */
 	readonly tools?: boolean;
 	readonly sizeBytes?: number;
+	readonly source?: string;
+	/** The provider's own id, which starts with the maker on OpenRouter. */
+	readonly modelId?: string;
+	readonly price?: string;
 }
 
 /** OpenCode model keys: letters, digits, dot, dash and underscore. */
@@ -214,9 +218,14 @@ export function allowedModels<M extends { readonly providerID: string }>(models:
 	return models.filter(m => m.providerID === BRIDGE_PROVIDER_ID || usable.has(m.providerID));
 }
 
+/** The subscription a model comes from. */
+export function sourceLabel(providerID: string): string | undefined {
+	return PROVIDER_LABEL[providerID];
+}
+
 /** Picker label: subscription models say where they come from. */
 export function modelLabel(model: { readonly providerID: string; readonly name: string }): string {
-	const source = PROVIDER_LABEL[model.providerID];
+	const source = sourceLabel(model.providerID);
 	return source ? `${source} · ${model.name}` : model.name;
 }
 
@@ -551,6 +560,15 @@ export interface ProposedChange {
 	readonly colour?: number;
 }
 
+/** A change an agent handed in that nobody applied or discarded yet. */
+export interface WaitingChange {
+	readonly id: string;
+	readonly title: string;
+	readonly agent: string;
+	/** Made by CloudForge's own agent, which changes a design only when asked to. */
+	readonly ours: boolean;
+}
+
 /** Reviews a proposed change from the conversation it was made in. */
 export interface ChangeReview {
 	read(id: string): Promise<ProposedChange | undefined>;
@@ -563,9 +581,15 @@ export interface ChangeReview {
 	/** Puts the architecture back as it was before `apply`. With later changes on top, the Restore Center shows what would go. */
 	undo(id: string): Promise<boolean>;
 	discard(id: string): Promise<boolean>;
+	/** The changes of agents that wait in the open architecture, read again from the service. */
+	waiting?(): Promise<{ readonly architectureId: string; readonly changes: readonly WaitingChange[] } | undefined>;
 	/** Told just before an agent's change goes onto the canvas, and with no addresses when that failed. */
 	bindLanding?(handler: (agent: string, addresses: readonly string[]) => void): void;
 }
+
+/** The names of the access that CloudForge gives its own agents. */
+export const GRANT_LABEL = 'cloudforge-ai-studio';
+export const AGENTS_GRANT_LABEL = 'CloudForge Agents';
 
 /** The proposal a CloudForge tool just stored, from what the tool answered. */
 export function proposalIn(toolName: string, output: string | undefined): string | undefined {

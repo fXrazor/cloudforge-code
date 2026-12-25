@@ -13,10 +13,11 @@ Start here when you take over. Checked on GitHub on 25 December, 17:25; look at 
 | Second bug pass on the service | cloudforge-backend #61 | Merged | None |
 | AI chat edits the canvas directly, a plain resource is built in about a second, agents have a name and colour | `claude/project-thread-dun4ng`, no pull request | Done, main is merged into it | Its backend and agent parts are on Dale's PC only, on branches with the same name. They wait for Dale's OK to push |
 | Choosing a project and architecture in the Agents window and the AI chat | same branch | Done | Its CloudForge Orca part waits for the same OK |
+| A wide model picker, changes from CloudForge Agents land by themselves | same branch | Done | Goes along with the branch. Dale decides about OpenCode's free models, see below |
 | Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
 | GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
 
-Asked for and not started, after the dun4ng work: a better list of models, and mind maps or Kanban boards made from a design.
+Asked for and not started, after the dun4ng work: mind maps or Kanban boards made from a design.
 
 ### Not in the installed app
 
@@ -35,6 +36,7 @@ Each area has a checklist in the project's files (folders named after the work, 
 
 ### Waits for a decision by Dale
 
+- OpenCode's free models in CloudForge. They are off on purpose (`OPENCODE_DISABLE_FREE_MODELS`, `provider.use opencode` denied), because prompts with the design go to OpenCode's own service. They worked in a test copy with both rules lifted.
 - Live sharing between people. It needs a hosted service and accounts.
 - The next feature after the cloud import. Ideas on the list: a timer that cleans up labs, who changed a resource, agents that can read what the account already has.
 - The Orca repository's new name, `cloudforge-orca`. Only Dale can rename it.
@@ -46,6 +48,19 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## A wide model picker, and changes from CloudForge Agents land by themselves, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Dale: the list of models at the top of the window is too small for so many models, and the free models may be used for testing.
+
+- `src/aiStudio/modelPicker.ts` draws the picker: search, sources with counts (all, free, on this computer, each provider), and models by maker with context size and price. `pickModel` in aiStudio.ts opens it for the chat, the canvas box, the helper model and comments on the canvas. Only an offered value is accepted.
+- An extension cannot open an editor as a dialog, so `_cloudforge.moveToDialog` (`cloudForgeAiStudio.contribution.ts`) moves the page into the workbench's modal editor part.
+- The picker shows all models of a connected OpenRouter account. Choosing one that the model lists leave out adds it to `cloudforge.ai.openRouter.models` and waits until the engine has it (`addModel`).
+- Claude, ChatGPT and other models that the engine calls itself do not pass our model bridge, so nothing noticed what they made in the Agents window: a change waited until somebody pressed Refresh. `agentChanges.ts` now looks every 2 seconds while CloudForge Agents runs. A safe change by CloudForge's own agent goes onto the canvas with Undo, following `applyDirectly`. Everything else gives a message with Put on Canvas and Show Change. That includes every change while an agent that a person connected themself has access, because such an agent was promised only to propose.
+- `STUDIO_ACTION` in `src/canvas/protocol.ts` missed `chooseModel` and `changeUndo`, so the model button and Undo did nothing in the chat on the canvas. A new button there needs its action in that list.
+- Warnings in the AI chat had grey text on amber. They now take the text colour that belongs to the background.
+- Known limit: the agent still writes "waiting for your Apply" when its change has landed, because the service answers it before the change lands.
+- Checked in a development copy of the Windows app: choosing from the chat and from the canvas box, Escape, a free model that built a key vault (on the canvas 25 seconds after asking), and Undo. The picker page alone was checked in Edge with OpenRouter's public list of 398 models, dark and light. All extension tests pass. Not tested: a connected OpenRouter account, so adding a model there is untried, the pickers for the helper model and for comments in the app, and changes made with Claude or ChatGPT.
 
 ## Choose a project and architecture in one list, 25 December 2026
 

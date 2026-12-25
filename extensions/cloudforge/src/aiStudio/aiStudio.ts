@@ -23,7 +23,6 @@ import {
 	Uri,
 	ViewColumn,
 	ProgressLocation,
-	QuickPickItemKind,
 	commands,
 	env,
 	l10n,
@@ -36,7 +35,6 @@ import {
 	type WebviewView,
 	type WebviewViewProvider,
 	ThemeIcon,
-	type QuickPickItem,
 } from 'vscode';
 import { DOCS_SETTINGS, docsEnvironment, docsSettings } from '../learning/docsSettings';
 import { buildMcpServerLaunchConfig, parseIssuedMcpGrant } from '../learning/model';
@@ -44,6 +42,8 @@ import {
 	BRIDGE_CHAT_PATH,
 	BRIDGE_KEY_ENV,
 	BRIDGE_PROVIDER_ID,
+	AGENTS_GRANT_LABEL,
+	GRANT_LABEL,
 	allowedModels,
 	modelLabel,
 	type StudioAccount,
@@ -51,6 +51,7 @@ import {
 	answerQuestion,
 	applyEvent,
 	architectureFolder,
+	bridgeModelKey,
 	bridgeProviderConfig,
 	chosenAgent,
 	emptyTranscript,
@@ -80,7 +81,9 @@ import {
 } from './aiStudioModel.ts';
 import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFoundPages, withoutAttached, type FoundPages } from './examQuestion.ts';
 import { QUICK_ACTIONS, renderCanvasEmpty, buildStudioHtml, renderEngineState, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, renderWaiting, type EngineStatus } from './aiStudioView.ts';
+import { AgentChanges } from './agentChanges.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
+import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { cloudOf, directBuild, namedTypes, plainRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
@@ -114,6 +117,9 @@ import type { LabTemplate } from '../templates/libraryPanel';
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
 const AI_STUDIO_PANEL_TYPE = 'cloudforge.aiStudioPanel';
 const AGENTS_PANEL_TYPE = 'cloudforge.agentsPanel';
+const MODEL_PANEL_TYPE = 'cloudforge.modelPicker';
+/** How often CloudForge looks for a change from its Agents window. */
+const AGENT_CHANGES_MS = 2000;
 const AGENT_STATE_KEY = 'cloudforge.aiStudio.agent';
 const NATIVE_STATE_KEY = 'cloudforge.aiStudio.guidedNative';
 const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
@@ -139,8 +145,6 @@ const STUDY_ERRORS: Readonly<Record<string, string>> = {
 };
 const BUILD_TOOL = /cloudforge_build$/;
 const PROJECT_TOOL = 'cloudforge_project';
-const GRANT_LABEL = 'cloudforge-ai-studio';
-const AGENTS_GRANT_LABEL = 'CloudForge Agents';
 /** The service grant lasts 24 hours; the engine is renewed before that, between two messages. */
 const GRANT_RENEW_MS = 22 * 60 * 60 * 1000;
 /** Local models can take long to answer, so this only offers to stop. */
@@ -429,36 +433,76 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return [...(this.guide ? this.nativeChoices : []), ...this.models.filter(m => !this.guide || m.providerID === BRIDGE_PROVIDER_ID).map(m => ({ value: modelKey(m), label: modelLabel(m) }))];
 	}
 
-	/** One searchable list: every model there is, then the ways to connect more, OpenRouter first. */
+	private modelPanel?: WebviewPanel;
+
+	/** Shows models in a dialog and answers with the value of what the person chose. */
+	private async pickModel(title: string, models: readonly PickerModel[], current: string | undefined, actions: readonly PickerAction[]): Promise<string | undefined> {
+		this.modelPanel?.dispose();
+		const panel = this.modelPanel = window.createWebviewPanel(MODEL_PANEL_TYPE, title, { viewColumn: ViewColumn.Active, preserveFocus: false }, { enableScripts: true, localResourceRoots: [] });
+		panel.iconPath = new ThemeIcon('sparkle');
+		const picked = new Promise<string | undefined>(resolve => {
+			panel.onDidDispose(() => { if (this.modelPanel === panel) { this.modelPanel = undefined; } resolve(undefined); });
+			panel.webview.onDidReceiveMessage((message: { readonly type?: unknown; readonly value?: unknown }) => {
+				const offered = message?.type === 'model' ? models : message?.type === 'action' ? actions : [];
+				resolve(offered.find(item => item.value === message.value)?.value);
+				panel.dispose();
+			});
+		});
+		panel.webview.html = buildModelPicker(randomBytes(16).toString('base64'), panel.webview.cspSource, title, models, current, actions);
+		await commands.executeCommand('_cloudforge.moveToDialog');
+		return picked;
+	}
+
+	private describeNative(model: NativeModel): PickerModel {
+		return { value: model.value, name: model.label, source: l10n.t('Your account on this computer') };
+	}
+
+	private describeModel(model: StudioModel): PickerModel {
+		return pickerModel(modelKey(model), model, model.providerID === BRIDGE_PROVIDER_ID ? this.bridgeModels.get(model.id) : undefined);
+	}
+
+	/** Every model there is, also what OpenRouter has beyond the model lists, and the ways to connect more. */
 	private async chooseModel(): Promise<void> {
 		if (this.transcript.busy || this.guide?.busy) { return; }
-		type Item = QuickPickItem & { readonly model?: string; readonly provider?: string; readonly settings?: boolean };
-		const separator = (label: string): Item => ({ label, kind: QuickPickItemKind.Separator });
 		// Right after a start the engine has not named its models yet.
 		if (!this.offered().length) { await this.ensure().catch(() => undefined); }
-		const providers = await Promise.resolve(commands.executeCommand<readonly AiProviderView[]>('_cloudforge.aiProviders')).catch(() => undefined) ?? [];
-		const isOpenRouter = (provider: AiProviderView) => provider.id === 'openrouter';
-		const openRouter = providers.find(isOpenRouter);
-		const model = (m: { value: string; label: string }): Item => ({ label: m.label, model: m.value, ...(m.value === this.activeModelKey ? { iconPath: new ThemeIcon('check'), description: l10n.t('in use') } : {}) });
-		const [current, others] = [this.offered().filter(m => m.value === this.activeModelKey), this.offered().filter(m => m.value !== this.activeModelKey)];
-		// OpenRouter comes before the long list, where people find it without scrolling.
-		const items: Item[] = [
-			...current.map(model),
-			...(openRouter ? [{ provider: openRouter.id, iconPath: new ThemeIcon('globe'), label: openRouter.connected ? l10n.t('OpenRouter: choose models…') : l10n.t('Connect OpenRouter…'), description: openRouter.connected ? l10n.t('connected') : l10n.t('one key for the models of many makers') }] : []),
-			...(others.length ? [separator(l10n.t('Models')), ...others.map(model)] : []),
-			separator(l10n.t('Connect more models')),
-			...providers.filter(p => !isOpenRouter(p) && !p.connected).map(p => ({ provider: p.id, iconPath: new ThemeIcon('plug'), label: l10n.t('Connect {0}…', p.name) })),
-			{ settings: true, iconPath: new ThemeIcon('settings-gear'), label: l10n.t('All agent settings…') }
+		const [providers, others] = await Promise.all([
+			Promise.resolve(commands.executeCommand<readonly AiProviderView[]>('_cloudforge.aiProviders')).catch(() => undefined),
+			Promise.resolve(commands.executeCommand<readonly { readonly id: string; readonly name: string; readonly context: number; readonly price: string }[]>('_cloudforge.otherOpenRouterModels')).catch(() => undefined)
+		]);
+		const models: PickerModel[] = [
+			...(this.guide ? this.nativeChoices.map(m => this.describeNative(m)) : []),
+			...this.models.filter(m => !this.guide || m.providerID === BRIDGE_PROVIDER_ID).map(m => this.describeModel(m)),
+			...(others ?? []).map(m => ({ value: `${BRIDGE_PROVIDER_ID}/${bridgeModelKey('cloudforge', `openrouter/${m.id}`)}`, ...openRouterName(m.name), source: 'OpenRouter', context: m.context, price: m.price, add: m.id }))
 		];
-		const picked = await window.showQuickPick(items, { title: l10n.t('Model for this chat'), placeHolder: l10n.t('Search the models, or connect more'), matchOnDescription: true });
-		if (picked?.model) { this.useModel(picked.model); return; }
-		if (picked?.settings) { await this.onAction('configureModels', undefined, undefined); return; }
-		if (!picked?.provider) { return; }
+		const picked = await this.pickModel(l10n.t('Model for this chat'), models, this.activeModelKey, [
+			...[...providers ?? []].sort((a, b) => Number(b.id === 'openrouter') - Number(a.id === 'openrouter')).filter(p => !p.connected).map(p => ({ value: p.id, label: l10n.t('Connect {0}…', p.name) })),
+			{ value: 'settings', label: l10n.t('All agent settings…') }
+		]);
+		if (!picked) { return; }
+		if (picked === 'settings') { await this.onAction('configureModels', undefined, undefined); return; }
+		const model = models.find(m => m.value === picked);
+		if (model) {
+			if (model.add && !await this.addModel(model.add, model.value)) { this.notice(l10n.t('{0} could not be added. Try again, or choose another model.', model.name), 'warning'); return; }
+			this.useModel(model.value);
+			return;
+		}
 		const before = this.offered().length;
-		await commands.executeCommand('_cloudforge.connectAiProvider', picked.provider);
+		await commands.executeCommand('_cloudforge.connectAiProvider', picked);
 		await this.refreshModels();
 		// The new models are there: the person came here to choose one.
 		if (this.offered().length > before) { await this.chooseModel(); }
+	}
+
+	/** Puts a model of OpenRouter in the model lists, and waits until the engine has it. */
+	private async addModel(id: string, value: string): Promise<boolean> {
+		await commands.executeCommand('_cloudforge.addOpenRouterModel', id);
+		for (let attempt = 0; attempt < 20 && !this.dead; attempt++) {
+			await this.refreshModels();
+			if (this.models.some(m => modelKey(m) === value)) { return true; }
+			await new Promise(resolve => setTimeout(resolve, 250));
+		}
+		return false;
 	}
 
 	private useModel(key: unknown): void {
@@ -784,6 +828,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			const graph = this.host.getGraph();
 			if (graph) { this.agentStudio.landing({ workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId }, agent, addresses); }
 		});
+		this.disposables.push(this.watchAgentChanges());
 		host.bindStudio?.(message => { void this.handleStudio(message); });
 		this.disposables.push(window.registerWebviewPanelSerializer(AGENTS_PANEL_TYPE, { deserializeWebviewPanel: async panel => { if (this.agentsPanel) { panel.dispose(); } else { this.fillAgents(panel); } } }));
 		this.disposables.push(lm.onDidChangeChatModels(() => { queueMicrotask(() => { void this.refreshModels().catch(() => this.notice('Could not refresh models.', 'warning')); }); }));
@@ -921,11 +966,53 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return plainRequest(text, this.cloud);
 	}
 
+	private readonly landings = new Map<string, Promise<boolean>>();
+
+	/** Puts a change from CloudForge Agents on the canvas, once, however it was noticed. False when a person has to look at it first. */
+	private land(id: string): Promise<boolean> {
+		const changes = this.host.changes;
+		if (!changes || !this.appliesDirectly) { return Promise.resolve(false); }
+		const known = this.landings.get(id) ?? (async () => {
+			if (!await changes.safe(id) || await changes.apply(id) !== 'applied') { return false; }
+			const change = await changes.read(id);
+			if (change) {
+				const undo = l10n.t('Undo');
+				void window.showInformationMessage(l10n.t('{0} changed the canvas: {1}', change.agent ?? 'CloudForge', change.title), undo).then(picked => picked === undo ? changes.undo(id) : undefined);
+			}
+			return true;
+		})().catch(() => false);
+		this.landings.set(id, known);
+		return known;
+	}
+
+	/** Changes from agents whose model does not pass CloudForge: nothing else says that they are there. */
+	private watchAgentChanges(): Disposable {
+		const incoming = new AgentChanges({
+			waiting: async () => this.host.changes?.waiting?.(),
+			inChat: id => this.transcript.items.some(item => item.kind === 'change' ? item.id === id : item.kind === 'tool' && proposalIn(item.name, item.output) === id),
+			land: change => change.ours ? this.land(change.id) : Promise.resolve(false),
+			offer: change => {
+				const put = l10n.t('Put on Canvas'), show = l10n.t('Show Change');
+				void window.showInformationMessage(l10n.t('{0} has a change ready: {1}', change.agent, change.title), put, show).then(picked =>
+					picked === put ? this.host.changes?.apply(change.id) : picked === show ? commands.executeCommand('cloudforge.openLearningStudio', 'proposals') : undefined);
+			}
+		});
+		let looking = false;
+		const timer = setInterval(() => {
+			// A change of the chat is not in the conversation until its answer is.
+			if (looking || !this.agentStudio.running || this.transcript.busy || this.guide?.busy) { return; }
+			looking = true;
+			void incoming.look().catch(() => undefined).finally(() => { looking = false; });
+		}, AGENT_CHANGES_MS);
+		timer.unref();
+		return new Disposable(() => clearInterval(timer));
+	}
+
 	private startBridge(): Promise<ModelBridge> {
 		return this.bridge ??= startModelBridge({
 			live: () => this.agentStudio.view.live,
 			plan: (text, tool, chat) => this.planDirect(text, tool, chat),
-			land: async id => this.appliesDirectly && !!this.host.changes && await this.host.changes.safe(id) && await this.host.changes.apply(id) === 'applied',
+			land: id => this.land(id),
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async text => {
 				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, pieces: await recall(this.host, question) })));
@@ -1121,16 +1208,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	async chooseCommentModel(): Promise<void> {
 		if (this.guide?.busy || this.transcript.busy || this.asking) { void window.showInformationMessage(l10n.t('Wait for the current answer first.')); return; }
 		const bridge = this.models.filter(m => m.providerID === BRIDGE_PROVIDER_ID);
-		const picked = await window.showQuickPick([
-			...this.nativeChoices.map(m => ({ label: m.label, description: l10n.t('Your account on this computer'), native: m as NativeModel | undefined, key: undefined as string | undefined })),
-			...bridge.map(m => ({ label: m.name, description: l10n.t('Connected in CloudForge'), native: undefined, key: modelKey(m) })),
-			...(bridge.length ? [] : [{ label: l10n.t('Another model…'), description: l10n.t('Open AI Studio to connect one'), native: undefined, key: undefined }])
-		], { title: l10n.t('Which model answers comments on the canvas?') });
+		const picked = await this.pickModel(l10n.t('Which model answers comments on the canvas?'), [
+			...this.nativeChoices.map(m => this.describeNative(m)), ...bridge.map(m => this.describeModel(m))
+		], this.activeModelKey, bridge.length ? [] : [{ value: 'connect', label: l10n.t('Connect another model in AI Studio…') }]);
 		if (!picked) { return; }
-		if (!picked.native && !picked.key) { await this.reveal(); return; }
-		this.native = picked.native;
-		if (picked.key) { this.model = picked.key; this.choseBridge = true; this.consent = undefined; void this.context.globalState.update(MODEL_STATE_KEY, this.model); }
-		void this.context.globalState.update(NATIVE_STATE_KEY, picked.native?.value);
+		if (picked === 'connect') { await this.reveal(); return; }
+		this.native = this.nativeChoices.find(m => m.value === picked);
+		if (!this.native) { this.model = picked; this.choseBridge = true; this.consent = undefined; void this.context.globalState.update(MODEL_STATE_KEY, this.model); }
+		void this.context.globalState.update(NATIVE_STATE_KEY, this.native?.value);
 		if (this.guide) { this.startGuide(this.guide.saveBrief()); }
 		this.loadComments();
 	}
@@ -1256,13 +1341,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const live = this.live ?? await this.ensure();
 		if (!live) { return; }
 		const choices = this.models.filter(model => model.providerID !== BRIDGE_PROVIDER_ID || this.bridgeModels.get(model.id)?.tools !== false);
-		const picked = await window.showQuickPick([
-			{ label: l10n.t('The model of the chat'), model: undefined as StudioModel | undefined },
-			...choices.map(model => ({ label: modelLabel(model), model: model as StudioModel | undefined }))
-		], { title: l10n.t('Which model writes the parts of a project?'), placeHolder: l10n.t('A fast model saves the most time here. CloudForge asks before it reads an architecture.') });
-		if (!picked || (picked.model && modelKey(picked.model)) === (this.helper && modelKey(this.helper))) { return; }
-		this.helper = picked.model;
-		await this.context.globalState.update(HELPER_KEY, picked.model);
+		const now = this.helper && modelKey(this.helper);
+		const picked = await this.pickModel(l10n.t('Which model writes the parts of a project? A fast one saves the most time.'), choices.map(model => this.describeModel(model)), now, [{ value: 'chat', label: l10n.t('Use the model of the chat') }]);
+		const model = choices.find(choice => modelKey(choice) === picked);
+		if (!picked || (model && modelKey(model)) === now) { return; }
+		this.helper = model;
+		await this.context.globalState.update(HELPER_KEY, model);
 		this.consent = undefined;
 		await this.restartSoon();
 	}

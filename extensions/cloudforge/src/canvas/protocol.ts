@@ -2949,7 +2949,7 @@ function isValidVarFileName(value: unknown): value is string {
 }
 
 /** What the chat on the canvas can ask for. Its page is drawn by the extension, which checks every id again. */
-const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|comment[A-Z][a-z]+|configureModels|restart|openSide)$/;
+const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide)$/;
 
 function isAnswerFields(value: unknown): value is Readonly<Record<string, string | readonly string[]>> {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }
