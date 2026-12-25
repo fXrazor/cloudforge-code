@@ -762,9 +762,10 @@ export function Studio() {
 		[hostBridge.isHosted, architecture, hostSnapshot, validationRun, engineReport]
 	);
 	const findings = useMemo(
-		() => [...hostFindings, ...architectureDiagnostics(architecture, liveSchemas)],
+		// Until the values in the files are read, every field looks empty.
+		() => [...hostFindings, ...(hostSnapshot && !sourceValues ? [] : architectureDiagnostics(architecture, liveSchemas))],
 		// The checks read provider rules that load after the project opens, so run them again when those arrive.
-		[hostFindings, architecture, liveSchemas, providerMetadataRevision]
+		[hostFindings, architecture, liveSchemas, providerMetadataRevision, hostSnapshot, sourceValues]
 	);
 	const installedEngines = useMemo(
 		() => detectedEngines.filter(item => item.status === 'available').map(item => item.engine),

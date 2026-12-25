@@ -169,7 +169,7 @@ function resourceAtAddress(architecture: Architecture, address: string): Resourc
 	return index.get(address);
 }
 /** A Terraform expression that is exactly one attribute of a resource on the canvas. */
-function referencedResource(architecture: Architecture, value: Value): { source: Resource; attribute: string } | undefined {
+export function referencedResource(architecture: Architecture, value: Value): { source: Resource; attribute: string } | undefined {
 	if (isRef(value)) { const source = resourceById(architecture, value.$ref); return source && { source, attribute: value.attr }; }
 	const match = isExpr(value) ? /^((?:data\.)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*)\.([a-z][a-z0-9_]*)$/.exec(value.$expr.trim()) : null;
 	const source = match ? resourceAtAddress(architecture, match[1]) : undefined;

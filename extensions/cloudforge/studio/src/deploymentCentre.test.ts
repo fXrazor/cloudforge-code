@@ -14,8 +14,8 @@ const { architecture } = projectGraphSnapshotToArchitecture({
 	workspaceId: 'w', architectureId: 'a', architectureName: 'Web', sourceRevision: '1'.repeat(64), status: 'complete', diagnostics: [],
 	nodes: [node('azurerm_virtual_network', 'main'), node('azurerm_subnet', 'app'), node('azurerm_linux_web_app', 'api'), node('azurerm_storage_account', 'assets')],
 	edges: [
-		{ fromId: 'azurerm_subnet.app', toId: 'azurerm_virtual_network.main', kind: 'reference' },
-		{ fromId: 'azurerm_linux_web_app.api', toId: 'azurerm_subnet.app', kind: 'reference' },
+		{ fromId: 'azurerm_virtual_network.main', toId: 'azurerm_subnet.app', kind: 'reference' },
+		{ fromId: 'azurerm_subnet.app', toId: 'azurerm_linux_web_app.api', kind: 'reference' },
 	],
 } as never);
 

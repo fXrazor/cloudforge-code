@@ -10,7 +10,7 @@
 import { asksForDrawing, designDrawingAsked, DRAWING_GUIDANCE, drawingIn, type DesignDrawing } from '../canvas/drawingRequest.ts';
 import { planTemplateImport, type HclFile } from '../templates/importPlan.ts';
 import { readAttributes, scanTerraformBlocks } from '../templates/hclScan.ts';
-import { asksForChange, proposalIn, type BridgePart, type BridgeRequest } from './aiStudioModel.ts';
+import { asksForChange, asksForDesign, proposalIn, type BridgePart, type BridgeRequest } from './aiStudioModel.ts';
 import { withoutAttached } from './examQuestion.ts';
 
 export type Cloud = 'azurerm' | 'aws' | 'google';
@@ -79,6 +79,22 @@ export function cloudOf(types: readonly (string | null | undefined)[]): Cloud | 
 export function withCloud(text: string, open: Cloud | undefined): string {
 	const names = open && !CLOUD_WORDS.some(([word]) => word.test(text.toLowerCase())) ? ` ${open === 'azurerm' ? 'azure' : open}` : '';
 	return text + names;
+}
+
+/** Leaves something out, or goes into what is there. A whole design put down first would be in the way. */
+const NOT_FROM_SCRATCH = /\b(?:without|except|instead|no|not|don'?t|existing|already|(?:is|are) there)\b/i;
+
+/** The words to find a whole design with, when a message asks for one, in a known cloud and an architecture that has at most resource groups. Sketches are not in the way. */
+export function wholeDesignRequest(text: string, types: readonly (string | null | undefined)[]): string | undefined {
+	if (!asksForDesign(text) || asksForDrawing(text) || NOT_FROM_SCRATCH.test(text) || types.some(type => type !== GROUP && cloudOf([type]))) { return undefined; }
+	const query = withCloud(text, cloudOf(types));
+	const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+	return CLOUD_WORDS.some(([word]) => word.test(query.toLowerCase())) || words.some(word => ONLY_IN.some(([name]) => name.test(word))) ? query : undefined;
+}
+
+/** What the model hears after CloudForge put a design down for a large request, so that it adds the rest and does not start again. */
+export function designNote(about: string): string {
+	return `CloudForge built this from its checked library for the message: ${about} Compare it with the message. If something the message asks for is missing, or there are fewer of it, build only that with one cloudforge_build call that refers to what is there, and look nothing up. Leave out nothing you could not add: say so. If all is there, build nothing. Then say in two to four short sentences what is there and what the user still fills in.`;
 }
 
 export interface DirectBuild {
@@ -200,7 +216,11 @@ export function directBuild(input: { readonly target: string; readonly template:
 /** What the bridge needs from CloudForge to answer without a model. */
 export interface DirectCanvas {
 	/** The build call for a plain request, and what to say when it is on the canvas or waits for Apply. `tool` is the build tool the agent has. */
-	plan(text: string, tool: string, chat: boolean): Promise<{ readonly input: { readonly title: string; readonly hcl: string }; readonly said: string; readonly waits: string } | undefined>;
+	plan(text: string, tool: string, chat: boolean): Promise<{
+		readonly input: { readonly title: string; readonly hcl?: string; readonly use?: string }; readonly said: string; readonly waits: string;
+		/** Set when this is only the start of what was asked for: what the model hears before it adds the rest. */
+		readonly then?: string;
+	} | undefined>;
 	/** Puts a stored change on the canvas. False when a person has to look at it first. */
 	land(proposalId: string): Promise<boolean>;
 	/** What the library has for a request, for the model. One that `reads` fast gets checked blocks to copy from, when no design already is what was asked for. */
@@ -218,7 +238,7 @@ const ANSWERED = '[CloudForge]';
 
 /** Answers what needs no model, and gives the model what it would otherwise look up first. */
 export class DirectLane {
-	private readonly said = new Map<string, { readonly said: string; readonly waits: string }>();
+	private readonly said = new Map<string, DirectPlan>();
 	private readonly landed = new Map<string, Promise<boolean>>();
 	/** What was added to a message, by its call or its text. It stays in every later request, or a model on this computer has to read the conversation again. */
 	private readonly added = new Map<string, string>();
@@ -281,12 +301,13 @@ export class DirectLane {
 			// The chat shows its changes itself, with Undo beside them.
 			const landed = !!id && !chat && asksForChange(text) && await this.land(id);
 			const said = this.said.get(last.callId);
-			if (said && /"built":\s*true/.test(last.text)) {
+			if (said && !said.then && /"built":\s*true/.test(last.text)) {
 				const agent = /"agent":\s*"(?<name>[^"\\]+)"/.exec(last.text)?.groups?.name;
 				const words = chat || landed || /"applied":\s*true/.test(last.text) ? said.said : said.waits;
 				return { request, parts: [{ kind: 'text', text: agent ? `${words}\n\nMade by ${agent}.` : words }] };
 			}
-			if (landed) { this.added.set(last.callId, '[CloudForge put this on the canvas already. The user does not have to press Apply.]'); }
+			const notes = [said && /"built":\s*true/.test(last.text) ? said.then : undefined, landed ? 'CloudForge put this on the canvas already. The user does not have to press Apply.' : undefined].filter(Boolean);
+			if (notes.length) { this.added.set(last.callId, `[${notes.join(' ')}]`); }
 		}
 		if (chat) { return { request }; }
 		if (last === asked && asksForChange(text)) {

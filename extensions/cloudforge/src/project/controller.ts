@@ -325,7 +325,7 @@ export class ProjectController implements Disposable {
 			const allow = l10n.t('Allow');
 			const choice = await window.showInformationMessage(
 				l10n.t('Allow CloudForge to read this project and its imported repos?'),
-				{ detail: l10n.t('CloudForge reads project files and Terraform to show your architectures. It never changes files inside your repositories. You can withdraw access with CloudForge: Forget Project Access.') },
+				{ modal: true, detail: l10n.t('CloudForge reads project files and Terraform to show your architectures. It never changes files inside your repositories. You can withdraw access with CloudForge: Forget Project Access.') },
 				allow
 			);
 			if (choice !== allow) {

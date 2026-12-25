@@ -767,6 +767,8 @@ export function projectGraphSnapshotToArchitecture(
 
 	// Collect candidate container parents from graph edges (both directions checked against schema rules).
 	const candidateParents = new Map<string, Resource[]>();
+	/** What each resource uses: a service edge runs from the used resource to its user. */
+	const used = new Map<string, Set<string>>();
 	const addCandidate = (childId: string, parent: Resource) => {
 		const list = candidateParents.get(childId) ?? [];
 		if (!list.some(item => item.id === parent.id)) {
@@ -782,6 +784,7 @@ export function projectGraphSnapshotToArchitecture(
 		if (!a || !b || a.id === b.id) {
 			continue;
 		}
+		used.set(b.id, (used.get(b.id) ?? new Set()).add(a.id));
 		if (canDirectlyContain(b, a)) {
 			addCandidate(a.id, b);
 		}
@@ -846,7 +849,10 @@ export function projectGraphSnapshotToArchitecture(
 		// A summary edge carries no source field. It may suggest diagram nesting, but cannot
 		// establish inherited Terraform fields or ownership (e.g. a location-only RG reference).
 		if (resource.visualParentId !== undefined) { continue; }
-		const candidates = (candidateParents.get(resource.id) ?? []).slice().sort((a, b) => containerSpecificity(b) - containerSpecificity(a));
+		const named = candidateParents.get(resource.id) ?? [];
+		// A peering names two networks: its own is the one whose resource group it names as well.
+		const own = (candidate: Resource) => Number(!!candidateParents.get(candidate.id)?.some(box => used.get(resource.id)?.has(box.id)));
+		const candidates = named.slice().sort((a, b) => containerSpecificity(b) - containerSpecificity(a) || own(b) - own(a));
 		for (const candidate of candidates) {
 			if (visualResourcePlacement(baseArch, resource, candidate.id).ok) {
 				resource.visualParentId = candidate.id;

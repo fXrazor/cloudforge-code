@@ -65,9 +65,8 @@ export function layoutPairs(architecture: Architecture): LayoutPair[] {
 		if (!seen.has(key)) { seen.add(key); pairs.push([before, after]); }
 	};
 	for (const connection of architecture.connections) {
-		const source = endpointElementId(connection.source); const target = endpointElementId(connection.target);
-		// A Terraform edge runs from the referencing resource to the one it references.
-		if (connection.origin?.kind === 'service') { add(target, source); } else { add(source, target); }
+		// A Terraform edge comes from the used resource as well (`orientServiceEdgesForCanvas`).
+		add(endpointElementId(connection.source), endpointElementId(connection.target));
 	}
 	for (const dependency of inheritedDependencies(architecture)) { add(dependency.source, dependency.target); }
 	return pairs;

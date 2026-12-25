@@ -24,17 +24,25 @@ const WAIT_MS = 800;
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
 const records = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
 
+const read = (item: Record<string, unknown>, name: unknown, about: string, resources: number): Piece[] =>
+	typeof item.ref === 'string' && /^(design|block):\S+$/.test(item.ref) && typeof item.hcl === 'string'
+		? [{ ref: item.ref, name: typeof name === 'string' ? name : item.ref, hcl: item.hcl, about, resources, fits: item.fits === true }] : [];
+
+const readDesign = (item: Record<string, unknown>): Piece[] => {
+	const asks = strings(item.variablesToFill);
+	return read(item, item.name, `${item.name}. ${item.summary} Has: ${strings(item.resources).join(', ')}.${asks.length ? ` The user fills in: ${asks.join(', ')}.` : ''}`, strings(item.resources).length);
+};
+
+/** Reads from `recallLibrary` the design a large request can start from. */
+export function parseBase(value: unknown): Piece | undefined {
+	return records([(value as { base?: unknown } | undefined)?.base]).flatMap(readDesign)[0];
+}
+
 /** Reads `recallLibrary`. */
 export function parsePieces(value: unknown): Piece[] {
 	const found = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-	const read = (item: Record<string, unknown>, name: unknown, about: string, resources: number): Piece[] =>
-		typeof item.ref === 'string' && /^(design|block):\S+$/.test(item.ref) && typeof item.hcl === 'string'
-			? [{ ref: item.ref, name: typeof name === 'string' ? name : item.ref, hcl: item.hcl, about, resources, fits: item.fits === true }] : [];
 	return [
-		...records(found.designs).slice(0, MAX_DESIGNS).flatMap(item => {
-			const asks = strings(item.variablesToFill);
-			return read(item, item.name, `${item.name}. ${item.summary} Has: ${strings(item.resources).join(', ')}.${asks.length ? ` The user fills in: ${asks.join(', ')}.` : ''}`, strings(item.resources).length);
-		}),
+		...records(found.designs).slice(0, MAX_DESIGNS).flatMap(readDesign),
 		...records(found.blocks).slice(0, MAX_BLOCKS).flatMap(item => {
 			const brings = strings(item.brings);
 			return read(item, item.from, brings.length ? `brings ${brings.join(', ')}` : 'one block', brings.length + 1);

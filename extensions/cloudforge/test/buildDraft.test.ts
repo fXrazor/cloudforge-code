@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { listenToToolInput, ToolInputFeed, toolInputListener } from '../src/ai/toolInput.ts';
 import { BridgeStream, applyEvent, proposalIn, toolSubject, type Transcript } from '../src/aiStudio/aiStudioModel.ts';
 import { DraftReader, partialTexts, readDraft } from '../src/aiStudio/buildDraft.ts';
-import { parsePieces, piecesText } from '../src/aiStudio/library.ts';
+import { parseBase, parsePieces, piecesText } from '../src/aiStudio/library.ts';
 import { chatContext } from '../src/aiStudio/chatContext.ts';
 
 const HCL = `resource "azurerm_resource_group" "app" {
@@ -83,7 +83,7 @@ test('the library is offered by reference, and a strange answer is left out', ()
 	assert.deepEqual(found.map(piece => [piece.ref, piece.fits]), [['design:vm', true], ['block:vm/a.b', false]]);
 	assert.match(piecesText(found)!, /design:vm \(VM\. One\. Has: a\.b\. The user fills in: key\.\)/);
 	assert.ok(!piecesText(found)!.includes('secret text'));
-	assert.deepEqual([parsePieces(undefined), piecesText([])], [[], undefined]);
+	assert.deepEqual([parsePieces(undefined), piecesText([]), parseBase(undefined), parseBase({ base: null }), parseBase({ base: { ref: 'design:hub', name: 'Hub', summary: 'One.', resources: ['a.b'], hcl: '' } })?.about], [[], undefined, undefined, undefined, 'Hub. One. Has: a.b.']);
 });
 
 test('a tool call reaches the engine in pieces and is not sent twice', () => {

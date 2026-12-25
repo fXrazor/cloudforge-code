@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cloudOf, directBuild, DirectLane, examplesText, namedTypes, plainRequest, withCloud, type DirectCanvas } from '../src/aiStudio/directBuild.ts';
+import { cloudOf, directBuild, DirectLane, examplesText, namedTypes, plainRequest, wholeDesignRequest, withCloud, type DirectCanvas } from '../src/aiStudio/directBuild.ts';
 import type { BridgeRequest } from '../src/aiStudio/aiStudioModel.ts';
 
 test('a plain request for one resource names its type, anything more is for the model', () => {
@@ -112,6 +112,19 @@ test('a VM brings what it needs, goes into what is there, and a second one gets 
 	assert.equal(build(vault.hcl, 'azurerm_key_vault.lab'), undefined, 'its worked-out name would be there twice');
 });
 
+test('a whole design is looked for only in an empty architecture and a known cloud', () => {
+	const group = ['azurerm_resource_group', null, 'mindmap'];
+	assert.deepEqual([
+		wholeDesignRequest('Build a hub and spoke network with a firewall', group), wholeDesignRequest('build a three tier web app on AWS', []), wholeDesignRequest('build an EKS platform', [])
+	], ['Build a hub and spoke network with a firewall azure', 'build a three tier web app on AWS', 'build an EKS platform']);
+	for (const [text, types] of [
+		['build a hub and spoke network', []], ['build a hub and spoke network', [...group, 'azurerm_subnet']], ['build a hub and spoke network without a firewall', group],
+		['how do I build a hub and spoke network?', group], ['make a mind map of a hub and spoke network', group], ['build a spoke for the existing hub', group]
+	] as const) {
+		assert.equal(wholeDesignRequest(text, types), undefined, text);
+	}
+});
+
 const TOOL = 'cloudforge-shop-ab12_cloudforge_build';
 const PROPOSAL = `prop-${'a'.repeat(32)}`;
 
@@ -135,6 +148,14 @@ test('the short way builds, lands the change once and closes without a model', a
 	const stored = `{"built": true, "applied": false, "agent": "CloudForge Otter", "proposalId": "${PROPOSAL}"}`;
 	const done = request([user, ...result(call.id, stored)]);
 	assert.deepEqual([(await lane.take(done, false)).parts, (await lane.take(done, false)).parts, landed], [[{ kind: 'text', text: 'It is there.\n\nMade by CloudForge Otter.' }], [{ kind: 'text', text: 'It is there.\n\nMade by CloudForge Otter.' }], [PROPOSAL]]);
+
+	// A whole design is only the start: the model hears what is there and adds the rest.
+	const large = new DirectLane({ ...canvas, plan: async () => ({ input: { title: 'Hub', use: 'design:hub' }, said: 'It is there.', waits: 'Press Apply.', then: 'Add the rest.' }) });
+	const start = (await large.take(request([user]), false)).parts?.[0];
+	assert.ok(start?.kind === 'toolCall');
+	const rest = await large.take(request([user, ...result(start.id, stored)]), false);
+	assert.deepEqual([rest.parts, /Add the rest\. CloudForge put this on the canvas already/.test(rest.request.messages.at(-1)!.text)], [undefined, true]);
+	landed.length = 1;
 
 	// The checks refused it: the model takes over with what the tool answered.
 	assert.equal((await lane.take(request([user, ...result(call.id, '{"built": false, "reason": "no"}')]), false)).parts, undefined);

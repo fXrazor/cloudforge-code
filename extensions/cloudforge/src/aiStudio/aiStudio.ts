@@ -86,7 +86,7 @@ import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
-import { cloudOf, directBuild, examplesText, GOES_WITH, namedTypes, plainRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
+import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents } from './agentsView.ts';
 import { chosenPlace, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
@@ -109,7 +109,7 @@ import { studyLab, type StudyLab } from '../learning/studyLab.ts';
 import { learningText } from '../learning/templateLearning.ts';
 import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
-import { piecesText, recall } from './library.ts';
+import { parseBase, piecesText, recall } from './library.ts';
 import { chatContext } from './chatContext.ts';
 import { DraftReader, teamOf } from './buildDraft.ts';
 import { agentFileName, createAgent, ownAgents, ownAgentsFolder } from './ownAgents.ts';
@@ -1010,6 +1010,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private startBridge(): Promise<ModelBridge> {
+		// The first look builds the library's index. Done now, it does not hold up the first message.
+		if (!this.bridge) { void recall(this.host, 'network'); }
 		return this.bridge ??= startModelBridge({
 			live: () => this.agentStudio.view.live,
 			plan: (text, tool, chat) => this.planDirect(text, tool, chat),
@@ -1085,10 +1087,23 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (turn === this.chatGeneration) { this.notice(said, drawn ? 'info' : 'warning'); }
 	}
 
+	/** A whole design from the library for a large request. The model then only adds what the request has more. */
+	private async planDesign(text: string, types: readonly (string | null | undefined)[]): ReturnType<DirectCanvas['plan']> {
+		const query = wholeDesignRequest(text, types);
+		const found = query && await this.host.callService<unknown>('recallLibrary', { query: query.slice(0, 6000) });
+		const base = found && found.ok ? parseBase(found.value) : undefined;
+		return base && {
+			input: { title: base.name, use: base.ref }, then: designNote(base.about),
+			said: l10n.t('{0} is on the canvas, from CloudForge\'s checked library.', base.name),
+			waits: l10n.t('{0} is ready, from CloudForge\'s checked library. Press Apply in CloudForge to put it on the canvas.', base.name)
+		};
+	}
+
 	/** One resource from the library, ready to build into the open architecture without asking a model. */
 	private async planDirect(text: string, tool: string, chat: boolean): ReturnType<DirectCanvas['plan']> {
 		const graph = this.host.getGraph();
 		const type = this.plain(text);
+		if (graph && !type && !chat && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) { return this.planDesign(text, graph.nodes.map(node => node.resourceType)); }
 		if (!graph || !type || !chat && !tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) { return undefined; }
 		// The first look after a start builds the library's index.
 		const [ref, folder] = await Promise.all([
