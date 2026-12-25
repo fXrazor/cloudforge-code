@@ -16,7 +16,7 @@ import { visualAncestors } from './resourceHierarchy.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import type { HostCanvasAgentMark } from './webviewBridge.ts';
 
-export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown } }
+export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown; /** Bring the result into view. */ readonly show?: unknown } }
 export interface AgentCanvasResult { readonly answer: Readonly<Record<string, unknown>>; /** The drawing afterwards, when something changed. */ readonly architecture?: Architecture; readonly note?: string; readonly touched?: readonly string[] }
 
 /** What fits in an answer to an agent. */

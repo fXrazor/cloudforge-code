@@ -91,7 +91,8 @@ import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents } from './agentsView.ts';
 import { chosenPlace, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
-import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
+import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, onlyDraws, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
+import { asksForDrawing, designDrawingAsked, DRAWING_GUIDANCE, drawingIn, type DesignDrawing } from '../canvas/drawingRequest.ts';
 import { canvasCommentActions, type AgentCanvasCall, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
@@ -1013,6 +1014,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			live: () => this.agentStudio.view.live,
 			plan: (text, tool, chat) => this.planDirect(text, tool, chat),
 			land: id => this.land(id),
+			draw: async (what, tool) => {
+				const graph = this.host.getGraph();
+				return graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId)) ? (await this.draw(what)).said : undefined;
+			},
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async text => {
 				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, pieces: await recall(this.host, question) })));
@@ -1020,6 +1025,52 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]);
 			}
 		});
+	}
+
+	/** Draws beside the design on the open canvas, as one step that Ctrl+Z takes back. */
+	private async draw(what: DesignDrawing | { readonly mermaid: string }): Promise<{ readonly drawn: boolean; readonly said: string }> {
+		const graph = this.host.getGraph();
+		const own = typeof what === 'string';
+		const answer = graph && await this.host.agentCanvas?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, {
+			agent: 'CloudForge',
+			request: { op: 'edit', show: true, note: own ? l10n.t('{0} of this design', what === 'mind map' ? l10n.t('Mind map') : l10n.t('Kanban board')) : l10n.t('Drawing from the AI chat'), edits: [own ? { do: 'draw_design', what } : { do: 'add_diagram', mermaid: what.mermaid }] }
+		});
+		if (answer?.applied === true) {
+			return {
+				drawn: true, said: what === 'mind map' ? l10n.t('The mind map of your design is on the canvas, beside the design. Press Tab on a node to add to it, or Ctrl+Z to take the map back.')
+					: own ? l10n.t('The Kanban board is on the canvas, beside the design, with a card for every resource. Drag the cards as the work goes on, or press Ctrl+Z to take the board back.')
+						: l10n.t('The drawing is on the canvas, beside the design. You can edit every part of it, or press Ctrl+Z to take it back.')
+			};
+		}
+		const problem = Array.isArray(answer?.problems) ? answer.problems[0] : answer?.reason;
+		return { drawn: false, said: typeof problem === 'string' ? l10n.t('CloudForge could not draw this. {0}', problem) : l10n.t('Open the design on the canvas, then ask again.') };
+	}
+
+	/** "Make a mind map of this design" needs no model: CloudForge knows the design. */
+	private async drawDesign(text: string, what: DesignDrawing): Promise<void> {
+		const turn = this.chatGeneration;
+		const { drawn, said } = await this.draw(what);
+		if (turn !== this.chatGeneration) { return; }
+		const at = this.transcript.items.length;
+		this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'user', id: `user-${at}`, text }, { kind: 'assistant', id: `drawn-${at}`, text: said, reasoning: '' }] };
+		if (drawn) { this.decisions.push(`The user asked for a ${what} of the design. CloudForge drew it on the canvas already.`); }
+		this.render();
+		if (this.queue.length && !this.paused && !this.transcript.busy) { await this.send(this.queue.shift()!); }
+	}
+
+	/** Set while the message on its way asks for a drawing. */
+	private drawing = false;
+
+	/** Puts the drawing in the finished answer on the canvas. */
+	private async drawAnswer(): Promise<void> {
+		if (!this.drawing) { return; }
+		this.drawing = false;
+		const { items } = this.transcript;
+		const mermaid = drawingIn(items.slice(items.findLastIndex(item => item.kind === 'user')).flatMap(item => item.kind === 'assistant' ? [item.text] : []).join('\n\n'));
+		if (!mermaid) { return; }
+		const turn = this.chatGeneration;
+		const { drawn, said } = await this.draw({ mermaid });
+		if (turn === this.chatGeneration) { this.notice(said, drawn ? 'info' : 'warning'); }
 	}
 
 	/** One resource from the library, ready to build into the open architecture without asking a model. */
@@ -1181,8 +1232,28 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (graph) {
 			this.host.setCanvasComments?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasComments(this.comments, this.commentModel));
 		}
+		void this.drawings.look().catch(() => undefined);
 		this.render();
 	}
+
+	/** Drawings from CloudForge Agents only add to the canvas, so they land at once. One that cannot land waits at its pin for Apply. */
+	private readonly drawings = new AgentChanges<StoredComment>({
+		waiting: async () => {
+			const graph = this.host.getGraph();
+			return graph && { architectureId: graph.architectureId, changes: this.comments.filter(onlyDraws) };
+		},
+		inChat: () => false,
+		// An agent that a person connected themself was promised only to propose.
+		land: async comment => {
+			const graph = this.host.getGraph();
+			if (!graph || !this.appliesDirectly || this.lease) { return false; }
+			const answer = await this.host.agentCanvas?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, { agent: comment.author, request: { op: 'edit', show: true, note: l10n.t('Drawing beside the design'), edits: comment.edits } });
+			if (answer?.applied !== true) { return false; }
+			dropEdits(this.commentsFile(graph.architectureId), comment.id);
+			return true;
+		},
+		offer: () => undefined
+	});
 
 	/** The model that answers comments on the canvas; the canvas names it before anything is sent. */
 	private get activeModelLabel(): string | undefined {
@@ -1646,6 +1717,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (event.type === 'tool' && event.status === 'done') { this.noteLab(event.id); void this.showChange(event.id); }
 		this.scheduleRender();
 		if (event.type === 'idle') {
+			void this.drawAnswer();
 			if (this.restartPending) { this.restartPending = false; void this.restart(); }
 			else if (this.refreshPending) { void this.refreshModels(); }
 			else if (this.queue.length && !this.paused) { void this.send(this.queue.shift()!); }
@@ -1869,6 +1941,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return;
 		}
 		if (!this.host.getGraph() && await this.makeRoom(text)) { return; }
+		const design = this.host.getGraph() && designDrawingAsked(text);
+		if (design) { await this.drawDesign(text, design); return; }
 		if (!this.selectedModel()) { await this.ensure(); }
 		if (!this.selectedModel()) {
 			if (this.engine.state === 'ready') { this.notice(l10n.t('Connect a model in CloudForge AI Providers first.'), 'warning'); }
@@ -1908,7 +1982,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const studying = this.studying;
 		const context = studying || this.study.examining ? this.study.context() : undefined;
 		const again = !!context && this.told?.context === context && this.told.sessionID === this.transcript.sessionID;
-		const guidance = examGuidance(text);
+		this.drawing = !!this.host.getGraph() && asksForDrawing(text);
+		const guidance = this.drawing ? DRAWING_GUIDANCE : examGuidance(text);
 		try {
 			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text }] };
 			this.watchQuiet();
@@ -1928,7 +2003,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			const [found, about, pieces] = await Promise.all([
 				this.officialPages(text, studying && !again ? this.study.lookup : undefined),
 				studying ? undefined : chatContext(this.host, this.host.selectedNode?.() ?? '', text),
-				studying || !this.host.getGraph() || isExamQuestion(text) ? undefined : this.fromLibrary(text)
+				studying || !this.host.getGraph() || isExamQuestion(text) || this.drawing ? undefined : this.fromLibrary(text)
 			]);
 			if (!current() || live !== this.live || !this.transcript.busy) { return; }
 			if (found) {

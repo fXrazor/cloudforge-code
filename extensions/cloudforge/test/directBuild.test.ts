@@ -117,10 +117,12 @@ const PROPOSAL = `prop-${'a'.repeat(32)}`;
 
 test('the short way builds, lands the change once and closes without a model', async () => {
 	const landed: string[] = [];
+	const drawn: unknown[] = [];
 	const canvas: DirectCanvas = {
 		plan: async text => text === 'build an azure vm' ? { input: { title: 'Add', hcl: 'x' }, said: 'It is there.', waits: 'Press Apply.' } : undefined,
 		land: async id => { landed.push(id); return true; },
-		lookup: async () => 'Ready in the library: block:x'
+		lookup: async () => 'Ready in the library: block:x',
+		draw: async what => { drawn.push(what); return 'Drawn.'; }
 	};
 	const lane = new DirectLane(canvas);
 	const request = (messages: BridgeRequest['messages'], tools = [TOOL]): BridgeRequest => ({ model: 'm', stream: true, messages, tools: tools.map(name => ({ name, description: '', inputSchema: {} })) });
@@ -150,6 +152,15 @@ test('the short way builds, lands the change once and closes without a model', a
 
 	const looked = await lane.take(request([{ role: 'user', text: 'build a shop with a database' }]), false);
 	assert.ok(looked.request.messages[0].text.endsWith('block:x'));
+	// A drawing of the design needs no model. Any other one is written by the model and drawn from its answer.
+	const ask = (text: string) => request([{ role: 'user', text }]);
+	assert.deepEqual((await lane.take(ask('make a mind map of this design'), false)).parts, [{ kind: 'text', text: 'Drawn.' }]);
+	const risks = ask('make a mind map of the risks');
+	assert.match((await lane.take(risks, false)).request.messages[0].text, /```mermaid/);
+	const answer = [{ kind: 'text', text: 'Here:\n```mermaid\nmindmap\n  Risks\n```' }] as const;
+	assert.deepEqual([await lane.answered(risks, answer, false), await lane.answered(risks, answer, true), await lane.answered(ask('what is a mind map?'), answer, false)], ['Drawn.', undefined, undefined]);
+	assert.deepEqual(drawn, ['mind map', { mermaid: 'mindmap\n  Risks' }]);
+
 	const title = request([user], []);
 	assert.deepEqual(await lane.take(title, false), { request: title });
 });

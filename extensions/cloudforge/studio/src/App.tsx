@@ -2962,7 +2962,7 @@ export function Studio() {
 			return placeDrawing({ items: [{ id: 'shape', kind: 'icon', icon, text: '', width, height, positions: { visual: at, technical: at }, members: [] }] }, position) ? undefined : 'Switch to Architecture to add a drawing.';
 		}
 		const drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => crypto.randomUUID()) : undefined;
-		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph) and mindmaps can be drawn.'; }
+		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph), mindmaps and kanban boards can be drawn.'; }
 		return placeDrawing(drawing, position) ? undefined : 'Switch to Architecture to add a drawing.';
 	};
 	/** Pasted Terraform joins the saved .tf files; the host shows what changes and asks first. */
@@ -3074,6 +3074,8 @@ export function Studio() {
 		}
 		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds);
 		if (result.architecture) { dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}. Ctrl+Z takes it back.`); }
+		// The person asked for this drawing, so they want to see it.
+		if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); fitArchitecture(flow, { ...result.architecture, resources: [], items: result.architecture.items.filter(item => shown.has(item.id)) }); }
 		answer(result.answer);
 	};
 	// The changes of a large design need the whole width, so the side panels step aside and come back afterwards.
@@ -3104,7 +3106,7 @@ export function Studio() {
 	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
 	const quickAdd = () => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); };
 	/** What the bar and the chat can put on the canvas without AI. */
-	const withoutAi = { provider: quickAddDefaultProvider(architecture.resources.map(item => item.provider)), onDraw: (part: Parameters<typeof placeDrawing>[0]) => { placeDrawing(part); }, sketch: canSketchTerraform, onAddTerraform: canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined };
+	const withoutAi = { design: architecture, provider: quickAddDefaultProvider(architecture.resources.map(item => item.provider)), onDraw: (part: Parameters<typeof placeDrawing>[0]) => { placeDrawing(part); }, sketch: canSketchTerraform, onAddTerraform: canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined };
 	/** Opens the code of what an agent changed: a block, a variable or an output. */
 	// The files are here: what an agent holds may have changed with them. Unsaved work of the person is not in the baseline.
 	useEffect(() => { setAgentEdits(edits => followEdits(edits, agentMarks, hostBaseline ?? architectureRef.current)); }, [agentMarks, hostBaseline]);

@@ -40,6 +40,8 @@ export function ChatBar({ onOpen, onQuickAdd, onImportCloud }: { onOpen: (text: 
 
 interface DrawProps {
 	provider?: Provider; onDraw: (drawing: Pick<Architecture, 'items' | 'connections'>) => void;
+	/** The open design, for a mind map or board of it. */
+	design?: Architecture;
 	/** A quick sketch keeps Terraform until it becomes a project. */
 	sketch?: boolean;
 	/** Present when pasted Terraform can be added. False keeps the text, because nothing was added. */
@@ -47,11 +49,11 @@ interface DrawProps {
 }
 
 /** What the text can become without AI. */
-function useChoices(text: string, open: boolean, { provider, sketch, onAddTerraform }: DrawProps): CommandChoice[] {
+function useChoices(text: string, open: boolean, { provider, sketch, onAddTerraform, design }: DrawProps): CommandChoice[] {
 	const [catalogues, setCatalogues] = useState<Catalogues>({}); const canAdd = onAddTerraform ? sketch ? 'sketch' : true : false;
 	// The catalogues are large; they load when they are first needed.
 	useEffect(() => { if (!open) { return undefined; } let live = true; for (const cloud of ['azure', 'aws', 'gcp'] as const) { void loadCatalogue(cloud).then(({ entries }) => { if (live) { setCatalogues(now => now[cloud] ? now : { ...now, [cloud]: entries }); } }, () => undefined); } return () => { live = false; }; }, [open]);
-	return useMemo(() => open ? commandChoices(text, catalogues, provider, () => crypto.randomUUID(), canAdd) : [], [text, open, catalogues, provider, canAdd]);
+	return useMemo(() => open ? commandChoices(text, catalogues, provider, () => crypto.randomUUID(), canAdd, design) : [], [text, open, catalogues, provider, canAdd, design]);
 }
 
 /** Under a message that is still being written: pasted code or a known drawing can go on the canvas without AI, but only with a click. */

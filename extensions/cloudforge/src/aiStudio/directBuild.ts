@@ -7,6 +7,7 @@
 // know, so CloudForge takes the checked blocks from its library, fits them to the open architecture and makes the
 // build call itself. Everything else goes to the model. No `vscode` import, so the tests run in Node.
 
+import { asksForDrawing, designDrawingAsked, DRAWING_GUIDANCE, drawingIn, type DesignDrawing } from '../canvas/drawingRequest.ts';
 import { planTemplateImport, type HclFile } from '../templates/importPlan.ts';
 import { readAttributes, scanTerraformBlocks } from '../templates/hclScan.ts';
 import { asksForChange, proposalIn, type BridgePart, type BridgeRequest } from './aiStudioModel.ts';
@@ -183,6 +184,8 @@ export interface DirectCanvas {
 	land(proposalId: string): Promise<boolean>;
 	/** What the library has for a request, for the model. */
 	lookup(text: string): Promise<string | undefined>;
+	/** Draws on the open canvas and says how that went. Undefined when the agent with this build tool works on another architecture. */
+	draw(what: DesignDrawing | { readonly mermaid: string }, tool: string): Promise<string | undefined>;
 }
 
 /** Answers what needs no model, and gives the model what it would otherwise look up first. */
@@ -204,6 +207,10 @@ export class DirectLane {
 		if (!build || !asked || !last) { return { request }; }
 		const text = withoutAttached(asked.text);
 		if (last === asked) {
+			// The chat does this before it asks for a model.
+			const kind = chat ? undefined : designDrawingAsked(text);
+			const said = kind && await this.canvas.draw(kind, build.name);
+			if (said) { return { request, parts: [{ kind: 'text', text: said }] }; }
 			const plan = await this.canvas.plan(text, build.name, chat);
 			if (plan) {
 				const id = `call_direct_${Date.now().toString(36)}`;
@@ -226,7 +233,7 @@ export class DirectLane {
 		}
 		if (chat) { return { request }; }
 		if (last === asked && asksForChange(text)) {
-			const found = await this.canvas.lookup(text);
+			const found = asksForDrawing(text) ? DRAWING_GUIDANCE : await this.canvas.lookup(text);
 			if (found) { this.added.set(asked.text, found); }
 		}
 		return {
@@ -237,6 +244,15 @@ export class DirectLane {
 				})
 			}
 		};
+	}
+
+	/** Puts the drawing in a complete answer on the canvas, when the person asked for one. The chat does this itself. */
+	async answered(request: BridgeRequest, parts: readonly BridgePart[], chat: boolean): Promise<string | undefined> {
+		const build = request.tools.find(tool => /cloudforge_build$/.test(tool.name));
+		const asked = request.messages.findLast(message => message.role === 'user');
+		if (chat || !build || !asked || parts.some(part => part.kind === 'toolCall') || !asksForDrawing(withoutAttached(asked.text))) { return undefined; }
+		const mermaid = drawingIn(parts.map(part => part.kind === 'text' ? part.text : '').join(''));
+		return mermaid && this.canvas.draw({ mermaid }, build.name);
 	}
 
 	/** Once for each change: an engine that sends a request again must not apply it again. */

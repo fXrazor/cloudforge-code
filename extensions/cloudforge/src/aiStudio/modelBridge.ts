@@ -258,6 +258,12 @@ export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean
 				if (!parts.some(part => part.kind !== 'thinking') && !cts.token.isCancellationRequested) {
 					throw new Error('The model returned an empty answer. Try again, or choose another model.');
 				}
+				const drawn = await direct?.answered(request, parts, fromChat).catch(() => undefined);
+				if (drawn) {
+					const said: BridgePart = { kind: 'text', text: `\n\n${drawn}` };
+					parts.push(said);
+					if (stream) { res.write(stream.part(said)); }
+				}
 				finish(parts);
 			} catch (error) {
 				const failure = bridgeFailure(error);

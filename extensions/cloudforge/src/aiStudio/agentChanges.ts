@@ -8,22 +8,22 @@
 
 import type { WaitingChange } from './aiStudioModel.ts';
 
-export interface AgentChangesHost {
+export interface AgentChangesHost<T> {
 	/** The changes that wait in the open architecture. */
-	waiting(): Promise<{ readonly architectureId: string; readonly changes: readonly WaitingChange[] } | undefined>;
+	waiting(): Promise<{ readonly architectureId: string; readonly changes: readonly T[] } | undefined>;
 	/** The chat shows its own changes in the conversation. */
 	inChat(id: string): boolean;
 	/** Puts the change on the canvas. False when a person has to look at it first. */
-	land(change: WaitingChange): Promise<boolean>;
+	land(change: T): Promise<boolean>;
 	/** Tells the person that a change waits for them. */
-	offer(change: WaitingChange): void;
+	offer(change: T): void;
 }
 
-export class AgentChanges {
+export class AgentChanges<T extends { readonly id: string } = WaitingChange> {
 	private readonly seen = new Map<string, Set<string>>();
-	private readonly host: AgentChangesHost;
+	private readonly host: AgentChangesHost<T>;
 
-	constructor(host: AgentChangesHost) { this.host = host; }
+	constructor(host: AgentChangesHost<T>) { this.host = host; }
 
 	/** Takes what came in since the last look. What waited already at the first look at an architecture is old. */
 	async look(): Promise<void> {

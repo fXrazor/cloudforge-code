@@ -36,3 +36,9 @@ test('a mindmap becomes a mind map', () => {
 });
 
 test('text with nothing to draw gives nothing', () => { assert.equal(diagramFromMermaid('flowchart LR', { x: 0, y: 0 }, makeId), undefined); });
+
+test('a kanban block becomes a board with its columns, cards and owners', () => {
+	const text = '---\nconfig:\n  kanban:\n    ticketBaseUrl: \'x\'\n---\nkanban\n  Todo\n    [Create the network]\n    docs[Write the runbook]@{ assigned: \'Sam\', priority: \'High\' }\n  id7[In progress]\n    c3["Deploy the VM"]\n  Done\n'; assert.ok(isMermaid(text));
+	const [board] = draw(text).items; const { columns, cards } = board.kanban!;
+	assert.deepEqual(columns.map(column => [column.title, ...cards.filter(card => card.column === column.id).map(card => card.title + (card.owner ? ' / ' + card.owner : ''))]), [['Todo', 'Create the network', 'Write the runbook / Sam'], ['In progress', 'Deploy the VM'], ['Done']]);
+});

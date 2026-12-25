@@ -3,15 +3,18 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// Mermaid text to a diagram that can be edited: flowcharts become shapes and lines, mindmaps a mind map.
+// Mermaid text to a diagram that can be edited: flowcharts become shapes and lines, mindmaps a mind map, kanban a board.
 
 import { mindMapItems, mindTemplates, applyMindCommand, layoutMindMap } from './mindMap.ts';
 import { elementEndpoint } from './connectionEndpoints.ts';
+import { kanbanItem, kanbanLimits, newKanban } from './kanban.ts';
 import type { Architecture, BoardItem, DesignConnection, Position } from './model.ts';
 import { textWidth } from './drawingTextFit.ts';
 import type { ShapeId } from './shapes.ts';
 
-export const isMermaid = (text: string) => /^\s*(?:```mermaid\s*)?(?:%%[^\n]*\n\s*)*(?:(?:flowchart|graph)(?:[ \t]+(?:TB|TD|BT|RL|LR))?[ \t]*(?:;|\r?\n|$)|mindmap\s*\n)/.test(text);
+/** Without the fence of a code block and the settings between two lines of dashes. */
+const withoutSettings = (text: string) => text.replace(/^\s*```mermaid\s*|\s*```\s*$/g, '').replace(/^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/, '');
+export const isMermaid = (text: string) => /^\s*(?:%%[^\n]*\n\s*)*(?:(?:flowchart|graph)(?:[ \t]+(?:TB|TD|BT|RL|LR))?[ \t]*(?:;|\r?\n|$)|(?:mindmap|kanban)\s*\n)/.test(withoutSettings(text));
 
 interface Node { id: string; text: string; shape: ShapeId; group?: string }
 interface Edge { from: string; to: string; text?: string; pattern?: 'dotted'; thick?: boolean; arrow: boolean; back?: boolean; head?: 'circle' | 'bar' }
@@ -113,19 +116,36 @@ function layered(chart: Flowchart): string[][] {
 
 /** The drawing for some Mermaid text with its middle at `centre`; undefined when nothing in it could be read. */
 export function diagramFromMermaid(text: string, centre: Position, makeId: () => string): Pick<Architecture, 'items' | 'connections'> | undefined {
-	const source = text.replace(/^\s*```mermaid\s*|\s*```\s*$/g, '');
-	return /^\s*(?:%%[^\n]*\n\s*)*mindmap\b/.test(source) ? mindMapFrom(source, centre, makeId) : drawFlowchart(parseFlowchart(source), centre, makeId);
+	const source = withoutSettings(text); const kind = /^\s*(?:%%[^\n]*\n\s*)*(mindmap|kanban)\b/.exec(source)?.[1];
+	return kind === 'mindmap' ? mindMapFrom(mindLines(source), centre, makeId) : kind ? boardFrom(source, centre, makeId) : drawFlowchart(parseFlowchart(source), centre, makeId);
 }
 
-function mindMapFrom(source: string, centre: Position, makeId: () => string) {
-	const lines = source.split(/\r?\n/).filter(line => line.trim() && !/^\s*(?:%%|mindmap\b|:::|::icon)/.test(line)).slice(0, 300).map(line => {
+function mindLines(source: string) {
+	return source.split(/\r?\n/).filter(line => line.trim() && !/^\s*(?:%%|mindmap\b|:::|::icon)/.test(line)).slice(0, 300).map(line => {
 		const label = line.trim().replace(/^[\w-]*(\(\(|\{\{|\)\)|\[|\(|\)|\{)([\s\S]*?)(\)\)|\}\}|\(\(|\]|\)|\(|\})$/, '$2');
-		return { id: makeId(), text: plainText(label), depth: /^[\t ]*/.exec(line)![0].replace(/\t/g, '    ').length };
+		return { text: plainText(label), depth: indentOf(line) };
 	});
-	const [first, ...rest] = lines; if (!first) { return undefined; }
+}
+const indentOf = (line: string) => /^[\t ]*/.exec(line)![0].replace(/\t/g, '    ').length;
+
+/** A mind map from its lines; the first one is the centre. */
+export function mindMapFrom(lines: readonly { text: string; depth: number }[], centre: Position, makeId: () => string): Pick<Architecture, 'items' | 'connections'> | undefined {
+	const [first, ...rest] = lines.map(line => ({ ...line, id: makeId() })); if (!first) { return undefined; }
 	const [root] = mindMapItems(mindTemplates.find(item => item.id === 'curve-both')!, centre, makeId);
 	const items = applyMindCommand([{ ...root, text: first.text }], { op: 'outline', to: root.id, lines: rest });
 	return { items: centred([...layoutMindMap(items, root.id)], centre), connections: [] };
+}
+
+/** The lines that stand furthest left are the columns, everything below one is a card in it. */
+function boardFrom(source: string, centre: Position, makeId: () => string): Pick<Architecture, 'items' | 'connections'> | undefined {
+	const lines = source.split(/\r?\n/).filter(line => line.trim() && !/^\s*(?:%%|kanban\b)/.test(line)).map(line => {
+		const [, words, more = ''] = /^(.*?)(?:@\{(.*)\}?)?\s*$/.exec(line.trim())!;
+		return { depth: indentOf(line), text: plainText(/^[^\s[\]]*\[([\s\S]*)\]$/.exec(words.trim())?.[1] ?? words), owner: /\bassigned:\s*(?:'([^']*)'|"([^"]*)"|([^,'"}]+))/.exec(more)?.slice(1).find(Boolean)?.trim() };
+	});
+	const left = Math.min(...lines.map(line => line.depth)); const titles = lines.filter(line => line.depth === left).map(line => line.text); if (!titles.length) { return undefined; }
+	const board = newKanban(titles, makeId); let column = -1;
+	const cards = lines.flatMap(({ depth, text, owner }) => { if (depth === left) { column++; return []; } return text && board.columns[column] ? [{ id: makeId(), column: board.columns[column].id, title: text.slice(0, kanbanLimits.title), ...(owner ? { owner } : {}) }] : []; }).slice(0, kanbanLimits.cards);
+	return { items: centred([kanbanItem('Kanban board', { ...board, cards }, makeId(), centre)], centre), connections: [] };
 }
 
 /** Lays a chart out in layers. A node with an icon is drawn as that icon with its name below. */

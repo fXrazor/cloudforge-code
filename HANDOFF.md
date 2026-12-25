@@ -14,10 +14,9 @@ Start here when you take over. Checked on GitHub on 25 December, 17:25; look at 
 | AI chat edits the canvas directly, a plain resource is built in about a second, agents have a name and colour | `claude/project-thread-dun4ng`, no pull request | Done, main is merged into it | Its backend and agent parts are on Dale's PC only, on branches with the same name. They wait for Dale's OK to push |
 | Choosing a project and architecture in the Agents window and the AI chat | same branch | Done | Its CloudForge Orca part waits for the same OK |
 | A wide model picker, changes from CloudForge Agents land by themselves | same branch | Done | Goes along with the branch. Dale decides about OpenCode's free models, see below |
+| Mind maps and Kanban boards made from a design, and drawings by an AI | same branch | Done | Goes along with the branch. Its small part in cloudforge-agent waits for the same OK as the others |
 | Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
 | GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
-
-Asked for and not started, after the dun4ng work: mind maps or Kanban boards made from a design.
 
 ### Not in the installed app
 
@@ -48,6 +47,18 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Mind maps and Kanban boards from a design, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a small change in cloudforge-agent. Dale: like in Miro, the AI can be asked for a mind map or a Kanban board based on the design.
+
+- "Make a mind map of this design" and "make a Kanban board from this design" need no model. `designDrawingAsked` (`src/canvas/drawingRequest.ts`) recognises the question in the AI chat, the canvas box and CloudForge Agents, and `designDrawing` (`studio/src/designDrawings.ts`) draws it: the map by provider category and container, the board with a card for every resource. Agents have the same as the canvas edit `draw_design`.
+- For any other drawing, such as the risks or a flowchart, the model answers with Mermaid text and CloudForge puts it on the canvas as editable elements. `studio/src/mermaid.ts` reads `mindmap` and `kanban` too.
+- An agent without live editing can only leave its drawing as edits in a canvas comment, where it waited for Apply. A new comment whose edits only add to the drawing (`onlyDraws` in canvasComments.ts) now goes onto the canvas at once. It follows `applyDirectly`, and it does not happen while an agent that a person connected themself has access. Edits that change a resource or something that was there already still wait for Apply.
+- The view moves to a new drawing, and Undo takes it back.
+- A board stops growing at 1000 high and its columns scroll. A picture or an export still shows every card.
+- Known limits: a mind map holds 300 nodes. Sequence diagrams are drawn as flowcharts. The agent still writes "Press Apply" when its drawing has landed. The ability list in cloudforge-agent (`canvas-abilities.json`) must go along, or agents do not know `draw_design`.
+- Checked in a development copy of the Windows app, on a design with 55 blocks: the mind map, the board and Undo in the AI chat, the mind map and a flowchart in CloudForge Agents, and a board that the free model Big Pickle made there. All extension and Studio tests pass. Not tested: Claude and ChatGPT, and the last small change to the height of a board whose cards have notes, which only the tests cover.
 
 ## A wide model picker, and changes from CloudForge Agents land by themselves, 25 December 2026
 

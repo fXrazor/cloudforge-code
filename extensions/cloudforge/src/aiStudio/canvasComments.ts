@@ -147,6 +147,21 @@ function dropReply(file: string, id: string, author: string): void {
 	writeComments(file, readComments(file).map(c => c.id === id && c.replies.at(-1)?.author === author ? { ...c, replies: c.replies.slice(0, -1) } : c));
 }
 
+/** Edits that only add to the drawing: they change no resource and nothing that is there already. */
+const ADDS_DRAWING = /^(?:add_(?:diagram|board|shape|note|text|lanes|branch|pattern)|draw_design|connect)$/;
+
+/** A new comment of an agent that only draws. */
+export function onlyDraws(comment: StoredComment): boolean {
+	// An edit may do anything with what an earlier edit of the same comment added.
+	const added = new Set<unknown>();
+	return !!comment.edits?.length && !comment.resolved && !comment.replies.length && comment.author !== 'user'
+		&& comment.edits.every(edit => {
+			const { do: name, as, on, change } = (edit ?? {}) as { do?: unknown; as?: unknown; on?: unknown; change?: unknown };
+			if (typeof name === 'string' && ADDS_DRAWING.test(name)) { added.add(as); return true; }
+			return on !== undefined && [on].flat().every(target => added.has(target)) || name === 'edit_board' && typeof change === 'string' && change.startsWith('add ');
+		});
+}
+
 export function dropEdits(file: string, id: string): void {
 	const comments = readComments(file);
 	if (comments.some(c => c.id === id && c.edits)) { writeComments(file, comments.map(c => c.id === id ? { ...c, edits: undefined } : c)); }

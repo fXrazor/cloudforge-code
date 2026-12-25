@@ -16,6 +16,8 @@ import { clearSpot, componentBounds, componentBoxes, placeComponent } from './co
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { patternDrawing } from './designPatterns.ts';
 import { diagramDrawing } from './diagramTemplates.ts';
+import { designDrawing } from './designDrawings.ts';
+import type { DesignDrawing } from '../../src/canvas/drawingRequest.ts';
 import { docCard, docLimit, type DocKind } from './elementDocs.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition, fieldPath, type FieldTarget } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -317,7 +319,11 @@ const runs: Readonly<Record<string, Run>> = {
 			case 'delete column': { const gone = columnCalled(column); run({ op: 'removeColumn', id: gone.id }); editor.say(`Delete the column “${plain(gone.title)}”${cardsIn(kanban, gone.id).length ? '; its cards go to the column beside it' : ''}`); break; }
 		}
 	},
-	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart or a mindmap.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
+	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart, a mindmap or a kanban.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
+	draw_design(editor, { what, near }) {
+		const drawing = designDrawing(what as DesignDrawing, editor.architecture, () => editor.id()) ?? fail('The design has no resources yet.'); const count = editor.architecture.resources.length; editor.place(drawing, near as string | undefined);
+		editor.say(`Draw a ${what} of the design with ${count} ${count === 1 ? 'resource' : 'resources'}${drawing.left ? `; the last ${drawing.left} did not fit` : ''}`);
+	},
 	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? diagramDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
 	add_block(editor, given) { const id = given.block as BlockId; const { id: _id, positions: _positions, members: _members, ...item } = blockItem(id, '', { x: 0, y: 0 }, given.name as string | undefined); editor.add(item, given); editor.say(`Add a ${blocks[id].label.toLowerCase()} block “${plain(item.text)}”`); },
 	make_real(editor, { on, cloud }) {

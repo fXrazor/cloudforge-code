@@ -86,6 +86,12 @@ test('exports draw a board as plain shapes with every card written out', () => {
 	assert.equal(new Set(plain.items.map(entry => entry.id)).size, plain.items.length);
 });
 
+test('a board with many cards stays one screen high, and a picture of it still shows every card', () => {
+	const many = { ...board(), cards: Array.from({ length: 60 }, (_, at) => ({ id: 'n' + at, column: 'c1', title: 'Something to do' })) };
+	const after = withKanban(item(), many); const drawn = withCardText(design(after)).items.filter(entry => entry.text === 'Something to do');
+	assert.deepEqual([after.height, drawn.length], [1000, 60]);
+});
+
 test('the AI can fill in a board', () => {
 	let made = 0; const setup = { makeId: () => 'x' + ++made };
 	const start = applyEdits(design(), [canvasAbilities.find(ability => ability.id === 'add_board')!.example], setup as never); assert.deepEqual(start.problems, []);

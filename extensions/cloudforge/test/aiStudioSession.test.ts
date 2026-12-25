@@ -134,6 +134,9 @@ const changes = {
 	discard: async () => { reviewed.push('discard'); return true; }
 };
 
+const canvasEdits: unknown[] = [];
+let canvasAnswer: Record<string, unknown> | undefined;
+
 // The service names the workspace anew at every start.
 let launches = 0;
 async function open(workspaceState = memento(), models = ['one', 'two'], hasProject?: boolean, chosen?: string) {
@@ -144,7 +147,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true, ...(chosen ? { 'cloudforge.aiStudio.model': chosen } : {}) }), workspaceState, secrets: { get: async () => undefined } } as never, {
-		changes, setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		changes, agentCanvas: async (_: unknown, call: { request: { edits: unknown[] } }) => { canvasEdits.push(...call.request.edits); return canvasAnswer; }, setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -489,6 +492,29 @@ test('a change the person asked for goes straight onto the canvas and can be und
 		assert.deepEqual(reviewed, ['apply', 'undo']);
 	} finally { safe = false; }
 	again.studio.dispose();
+});
+
+test('a mind map of the design is drawn without a model, and a drawing a model writes goes onto the canvas once', async () => {
+	const s = await open();
+	canvasEdits.length = 0;
+	canvasAnswer = undefined;
+	s.say({ type: 'send', text: 'make a mind map of this design' });
+	await s.until('it says what to do', () => s.text().includes('Open the design on the canvas'));
+	canvasAnswer = { applied: true };
+	s.say({ type: 'send', text: 'make a kanban board from this design' });
+	await s.until('the board is there', () => s.text().includes('Kanban board is on the canvas'));
+	assert.deepEqual([engine.prompts.length, canvasEdits], [0, [{ do: 'draw_design', what: 'mind map' }, { do: 'draw_design', what: 'Kanban board' }]]);
+
+	s.say({ type: 'send', text: 'make a mind map of the risks' });
+	await s.until('the model is asked', () => engine.prompts.length === 1);
+	const { session: sessionID, text } = engine.prompts[0] as { session: string; text: string };
+	assert.ok(text.includes('```mermaid') && text.includes('CloudForge drew it on the canvas already'), text);
+	engine.emit!({ type: 'text', sessionID, messageID: 'm1', delta: 'The risks:\n```mermaid\nmindmap\n  Risks\n    Cost\n```' });
+	engine.emit!({ type: 'idle', sessionID });
+	engine.emit!({ type: 'idle', sessionID });
+	await s.until('the drawing is there', () => s.text().includes('The drawing is on the canvas'));
+	assert.deepEqual(canvasEdits.slice(2), [{ do: 'add_diagram', mermaid: 'mindmap\n  Risks\n    Cost' }]);
+	s.studio.dispose();
 });
 
 test('what the agent or its helper asks shows in the chat, and the answer goes to the one that asked', async () => {
