@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Unsaved canvas edits survive changes in the files, 25 December 2026
+
+Claude, branch `claude/project-thread-5v0zrg`, on top of `claude/project-thread-dun4ng`. Only this repository. Not in an installer. It is step 1 of the design "Live canvas sync for CloudForge", which takes ideas from tldraw's documentation and none of its code.
+
+- A resource, variable or output that was edited on the canvas and then deleted in the files stays, and Studio asks: "Keep it" or "Delete it". Before, the edit was gone and undo was empty. Keeping it writes the block again with the next save. Only what a save writes counts as an edit, so something that was just moved still goes.
+- While the question is open, `withUndecided` (`studio/src/sourceConflicts.ts`) puts the old block back into the base of each refresh. A block that is cut in one file and pasted into another therefore gets the canvas edit back, merged field by field. Use `refreshConflicts` for a new kind of refresh; it returns the conflicts and the base.
+- Variables, outputs, lines and drawings merge field by field, as resources did (`historyRebase.ts`). A field that both sides changed is a question for variables and outputs. For lines and drawings the canvas wins.
+- `openConflicts`: undo of the edit takes the question away, redo brings it back.
+- `acknowledgeSaved`: typing on while a save lands is not a conflict with your own save.
+- Fixed on the way: a new name for a resource that was not saved yet gave a false conflict on every refresh, because the graph arrives with the Terraform name first.
+- The other way round, something deleted on the canvas and changed in the files comes back without a question, as before.
+- Next steps of the design: undo steps as changes instead of copies (a refresh with 100 undo steps takes about 0.5 s at 1,000 resources), then sending differences only.
+- Checked: type check, all Studio unit tests, and the three ways out in Chromium with made-up messages. Not tested: the Windows app.
+
 ## Unfinished work, 25 December 2026
 
 Start here when you take over. Checked on GitHub on 25 December, 17:25; look at the state of each pull request again. Work that exists only on Dale's PC, with its folders, is in HANDOFF.md of cloudforge-backend, which is private.

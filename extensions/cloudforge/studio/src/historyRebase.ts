@@ -2,7 +2,8 @@
  *  Rebase semantic undo history onto a refreshed architecture.
  *--------------------------------------------------------------------------------------------*/
 
-import type { Architecture, DesignConnection, Resource } from './model.ts';
+import type { Architecture, DesignConnection, OutputDefinition, Resource } from './model.ts';
+import type { VariableDefinition } from './variables.ts';
 import { endpointExists } from './connectionEndpoints.ts';
 import { resourceDefinition } from './fixture.ts';
 import { terraformIdentifier } from './resourceHierarchy.ts';
@@ -25,7 +26,8 @@ export interface RebaseOptions {
 	/**
 	 * When true, same-field conflicts (where both Studio and incoming source diverged from `base`
 	 * to different values) retain Studio's draft value on canvas so the user can resolve them
-	 * explicitly without silently losing unsaved edits (Gate A #4).
+	 * explicitly without silently losing unsaved edits (Gate A #4). Something edited in Studio
+	 * that the files no longer have stays too, until the user decides.
 	 */
 	readonly preserveConflicts?: boolean;
 }
@@ -53,7 +55,8 @@ export function same(a: unknown, b: unknown): boolean {
 	return keys.length === otherKeys.length && keys.every(key => same(left[key], right[key]));
 }
 
-function mergeKeyed<T extends { id: string }>(snapshot: readonly T[] | undefined, base: readonly T[] | undefined, incoming: readonly T[] | undefined, mergeEntry?: (snapshot: T, base: T, incoming: T) => T): T[] {
+/** `keepDeleted` decides about an entry that the refresh removed: what it returns stays. */
+function mergeKeyed<T extends { id: string }>(snapshot: readonly T[] | undefined, base: readonly T[] | undefined, incoming: readonly T[] | undefined, mergeEntry?: (snapshot: T, base: T, incoming: T) => T, keepDeleted?: (snapshot: T, base: T) => T | undefined): T[] {
 	const baseById = new Map((base ?? []).map(entry => [entry.id, entry]));
 	const incomingById = new Map((incoming ?? []).map(entry => [entry.id, entry]));
 	const refreshChanged = (id: string) => !same(baseById.get(id), incomingById.get(id));
@@ -70,6 +73,9 @@ function mergeKeyed<T extends { id: string }>(snapshot: readonly T[] | undefined
 				result.push(mergeEntry(entry, before, replacement));
 			} else if (replacement) {
 				result.push(structuredClone(replacement));
+			} else if (before) {
+				const kept = keepDeleted?.(entry, before);
+				if (kept) { result.push(kept); }
 			}
 		}
 	}
@@ -120,6 +126,32 @@ function isPlainRecord(value: unknown): boolean {
 }
 
 const RESOURCE_NESTED = new Set(['settings', 'fieldBindings']);
+
+/** What a save writes. Places, sizes and colours are no reason to keep something that was deleted. */
+const SAVED_RESOURCE_FIELDS = ['name', 'terraformName', 'region', 'parentId', 'settings', 'fieldBindings', 'resourceRefs', 'blocks', 'meta', 'terraformExtras'] as const satisfies readonly (keyof Resource)[];
+export const SAVED_VARIABLE_FIELDS = ['name', 'type', 'typeConstraint', 'description', 'sensitive', 'defaultValue', 'nullable', 'ephemeral', 'validations'] as const satisfies readonly (keyof VariableDefinition)[];
+export const SAVED_OUTPUT_FIELDS = ['name', 'value', 'description', 'sensitive'] as const satisfies readonly (keyof OutputDefinition)[];
+
+export function changedIn<T extends object>(fields: readonly (keyof T)[], mine: T, base: T): boolean {
+	return fields.some(field => !same(mine[field], base[field]));
+}
+
+/** A resource whose block is not in the files, as one that was just drawn. */
+export function withoutSource(resource: Resource): Resource {
+	const { hasSource: _hasSource, sourceLine: _sourceLine, ...rest } = resource;
+	return rest;
+}
+
+/** The unsaved edit to a resource that the files no longer have; undefined when there is no edit to lose. */
+export function keptResource(mine: Resource, base: Resource): Resource | undefined {
+	return changedIn<Resource>(SAVED_RESOURCE_FIELDS, mine, base) ? withoutSource(mine) : undefined;
+}
+
+/** The same for a variable or output, which may also have come back from the files under another id. */
+export function keptNamed<T extends { id: string; name: string }>(fields: readonly (keyof T)[], incoming: readonly T[] | undefined): (mine: T, base: T) => T | undefined {
+	const names = new Set((incoming ?? []).map(entry => entry.name));
+	return (mine, base) => !names.has(mine.name) && changedIn(fields, mine, base) ? mine : undefined;
+}
 
 function resourceTypeKey(resource: Resource): string {
 	return `${resource.provider}:${resource.kind}:${resourceDefinition(resource).type}`;
@@ -269,8 +301,12 @@ export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incom
 		incoming.resources,
 		(mine, before, after) => sameResourceType(mine, after) && sameResourceType(before, after)
 			? mergeRecord(mine, before, after, RESOURCE_NESTED, preserveConflicts)
-			: structuredClone(after)
+			: structuredClone(after),
+		preserveConflicts ? keptResource : undefined
 	);
+	// Drawings are not in the files, and `SourceFieldConflict` covers the others, so with
+	// `preserveConflicts` a field that both sides changed keeps the canvas value.
+	const mergeFields = <T extends object>(mine: T, before: T, after: T) => mergeRecord(mine, before, after, new Set(), preserveConflicts);
 	const resourceIds = new Set(resources.map(resource => resource.id));
 	const sanitizedResources = resources.map(resource =>
 		(resource.parentId && !resourceIds.has(resource.parentId) || typeof resource.visualParentId === 'string' && !resourceIds.has(resource.visualParentId))
@@ -296,23 +332,23 @@ export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incom
 			byId.set(resource.id, resource);
 		}
 	}
-	const items = mergeKeyed(alignedSnapshot.items, alignedBase.items, incoming.items);
+	const items = mergeKeyed(alignedSnapshot.items, alignedBase.items, incoming.items, mergeFields);
 	const endpointIds = new Set([...resourceIds, ...items.map(item => item.id)]);
 	const merged: Architecture = {
 		...alignedSnapshot,
 		name: mergeValue(alignedSnapshot.name, alignedBase.name, incoming.name),
 		resources: sanitizedResources,
 		items,
-		connections: mergeKeyed(alignedSnapshot.connections, alignedBase.connections, incoming.connections)
+		connections: mergeKeyed(alignedSnapshot.connections, alignedBase.connections, incoming.connections, mergeFields)
 			.filter(connection => endpointExists(connection.source, endpointIds) && endpointExists(connection.target, endpointIds)),
 	};
 	if (alignedSnapshot.variables || incoming.variables) {
-		merged.variables = mergeKeyed(alignedSnapshot.variables, alignedBase.variables, incoming.variables);
+		merged.variables = mergeKeyed(alignedSnapshot.variables, alignedBase.variables, incoming.variables, mergeFields, preserveConflicts ? keptNamed<VariableDefinition>(SAVED_VARIABLE_FIELDS, incoming.variables) : undefined);
 	}
 	if (alignedSnapshot.outputs || incoming.outputs) {
 		// An output saved from the canvas comes back from the files under its own id; the canvas copy
 		// of the same name then gives way to it instead of doubling up.
-		const outputs = mergeKeyed(alignedSnapshot.outputs, alignedBase.outputs, incoming.outputs);
+		const outputs = mergeKeyed(alignedSnapshot.outputs, alignedBase.outputs, incoming.outputs, mergeFields, preserveConflicts ? keptNamed<OutputDefinition>(SAVED_OUTPUT_FIELDS, incoming.outputs) : undefined);
 		const arrived = new Set((incoming.outputs ?? []).filter(output => !alignedBase.outputs?.some(item => item.id === output.id)).map(output => output.name));
 		const fromFiles = new Set((incoming.outputs ?? []).map(output => output.id));
 		const known = new Set((alignedBase.outputs ?? []).map(output => output.id));

@@ -112,7 +112,7 @@ import { projectSourceFiles, resourceSourceFile, terraformCode } from './terrafo
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
 import { SourceConflictDialog } from './SourceConflictDialog.tsx';
-import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
+import { acknowledgeSaved, openConflicts, refreshConflicts, withUndecided, type SourceFieldConflict } from './sourceConflicts.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
 import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, pauseAutoSave, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
@@ -304,9 +304,9 @@ export function Studio() {
 	const liveFileValues = useRef<ReturnType<typeof parseResourceValues>>(undefined);
 	const nativeProjectionBase = useRef<Architecture | null>(null);
 	liveProjectionRef.current = liveProjection;
-	const [pendingConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
+	const [foundConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
 	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
-	pendingConflictsRef.current = pendingConflicts;
+	const lastSaved = useRef<Architecture>(undefined);
 	const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
 	const [liveSchemas, setLiveSchemas] = useState<LiveSchemaMap>({});
 	const liveSchemasRef = useRef<LiveSchemaMap>(liveSchemas);
@@ -625,6 +625,16 @@ export function Studio() {
 	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	const pendingConflicts = useMemo(() => openConflicts(foundConflicts, architecture), [foundConflicts, architecture]);
+	pendingConflictsRef.current = pendingConflicts;
+	/** Looks for conflicts between a refresh and the canvas, and returns the base to rebase the canvas with. */
+	const noteConflicts = (base: Architecture, incoming: Architecture, sourceRevision?: string, rekey?: ReadonlyMap<string, string>): Architecture => {
+		const next = refreshConflicts(pendingConflictsRef.current, architectureRef.current, base, incoming, sourceRevision, rekey);
+		pendingConflictsRef.current = next.conflicts;
+		setPendingConflicts(next.conflicts);
+		if (!next.conflicts.length) { setConflictDialogOpen(false); }
+		return next.base;
+	};
 	// The saved view that is open. Only the canvas, the document and pictures follow it: checks, files and deployment always use the whole design.
 	const [viewId, setViewId] = useState('');
 	const activeView = architecture.views?.find(view => view.id === viewId);
@@ -823,12 +833,13 @@ export function Studio() {
 					// are then rebased onto the refresh instead of being folded into the new baseline.
 					const saved = savedFilesRef.current;
 					savedFilesRef.current = null;
+					lastSaved.current = saved?.state;
 					// The service numbers nodes by position, so match resources to the new snapshot by Terraform
 					// address and rename Studio ids before anything is compared by id.
 					const idMap = sameArch ? snapshotIdMap(incoming.graph.nodes, [architectureRef.current, saved?.state, hostBaselineRef.current], incoming.renamed) : new Map<string, string>();
 					const rekey = createRekeyer(idMap);
 					const priorBaseline = sameArch && hostBaselineRef.current
-						? (saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current)
+						? withUndecided(saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current, pendingConflictsRef.current)
 						: null;
 					const previousBaseline = rekey(priorBaseline);
 					let projected = projectGraphSnapshotToArchitecture(incoming.graph, {
@@ -843,7 +854,7 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
-					let rebaseBase = sameArch ? nativeProjectionBase.current ?? priorBaseline : null;
+					let rebaseBase = sameArch ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
 					nativeProjectionBase.current = null;
 					if (rebaseBase) {
 						const placed = placeOnCanvas(projected.architecture, rebaseBase, architectureRef.current, projected.unplaced, rekey);
@@ -884,18 +895,7 @@ export function Studio() {
 						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
 					if (sameArch && rebaseBase) {
-						const nextConflicts = reconcilePendingConflicts(
-							pendingConflictsRef.current,
-							architectureRef.current,
-							rebaseBase,
-							projected.architecture,
-							incoming.graph.sourceRevision,
-						);
-						pendingConflictsRef.current = nextConflicts;
-						setPendingConflicts(nextConflicts);
-						if (!nextConflicts.length) {
-							setConflictDialogOpen(false);
-						}
+						rebaseBase = noteConflicts(rebaseBase, projected.architecture, incoming.graph.sourceRevision, idMap);
 					} else if (!sameArch) {
 						pendingConflictsRef.current = [];
 						setPendingConflicts([]);
@@ -1132,19 +1132,8 @@ export function Studio() {
 					setSourceValues(parsed.resources);
 					setSourceMeta({ variables: parsed.variables, outputs: parsed.outputs, variableFiles: parsed.variableFiles });
 					if (hydrated !== base) {
-						const nextConflicts = reconcilePendingConflicts(
-							pendingConflictsRef.current,
-							architectureRef.current,
-							base,
-							hydrated,
-							graph.sourceRevision,
-						);
-						pendingConflictsRef.current = nextConflicts;
-						setPendingConflicts(nextConflicts);
-						if (!nextConflicts.length) {
-							setConflictDialogOpen(false);
-						}
-						dispatch({ type: 'rebase', architecture: hydrated, base, preserveConflicts: true });
+						const rebaseBase = noteConflicts(acknowledgeSaved(base, lastSaved.current, hydrated), hydrated, graph.sourceRevision);
+						dispatch({ type: 'rebase', architecture: hydrated, base: rebaseBase, preserveConflicts: true });
 						setHostBaseline(hydrated);
 						hostBaselineRef.current = hydrated;
 					}
@@ -1180,7 +1169,8 @@ export function Studio() {
 					// The disk baseline stays what the files last said. The unsaved editor
 					// overlay is rebased onto the canvas only, so a later save still sees
 					// those edits and does not treat the buffer as already written.
-					const priorBaseline = nativeProjectionBase.current ?? hostBaselineRef.current;
+					const fileBaseline = nativeProjectionBase.current ?? hostBaselineRef.current;
+					const priorBaseline = fileBaseline && withUndecided(fileBaseline, pendingConflictsRef.current);
 					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, priorBaseline, hostBaselineRef.current]);
 					const rekey = createRekeyer(idMap);
 					if (idMap.size && hostBaselineRef.current) {
@@ -1212,20 +1202,7 @@ export function Studio() {
 						setScaffoldInventory(parseScaffoldInventory((projection.resourceValues as { scaffold?: unknown } | null)?.scaffold));
 						setSourceMeta({ variables: parsedValues.variables, outputs: parsedValues.outputs, variableFiles: parsedValues.variableFiles });
 					}
-					if (priorBaseline) {
-						const nextConflicts = reconcilePendingConflicts(
-							pendingConflictsRef.current,
-							architectureRef.current,
-							priorBaseline,
-							nextBaseline,
-							liveGraph.sourceRevision,
-						);
-						pendingConflictsRef.current = nextConflicts;
-						setPendingConflicts(nextConflicts);
-						if (!nextConflicts.length) {
-							setConflictDialogOpen(false);
-						}
-					}
+					if (priorBaseline) { noteConflicts(priorBaseline, nextBaseline, liveGraph.sourceRevision, idMap); }
 					let rebaseBase = priorBaseline;
 					if (priorBaseline) {
 						const placed = placeOnCanvas(nextBaseline, priorBaseline, architectureRef.current, projected.unplaced, rekey);
@@ -2295,7 +2272,7 @@ export function Studio() {
 			if (!next.length) { setConflictDialogOpen(false); }
 			return next;
 		});
-		setMessage('Kept Studio draft value. Save to write it to Terraform.');
+		setMessage('Kept your version. Save to write it to Terraform.');
 	}, []);
 
 	const useSourceConflict = useCallback((conflict: SourceFieldConflict) => {
@@ -2306,7 +2283,7 @@ export function Studio() {
 			if (!next.length) { setConflictDialogOpen(false); }
 			return next;
 		});
-		setMessage(`Updated ${conflict.resourceLabel} (${conflict.fieldPath}) from Terraform source. Undo reverts this change.`);
+		setMessage(conflict.scope === 'deleted' ? `Deleted ${conflict.resourceLabel}, as in the files. Undo brings it back.` : `Updated ${conflict.resourceLabel} (${conflict.fieldPath}) from Terraform source. Undo reverts this change.`);
 	}, []);
 
 	const keepAllStudioConflicts = useCallback(() => {
@@ -2326,7 +2303,7 @@ export function Studio() {
 		pendingConflictsRef.current = [];
 		setPendingConflicts([]);
 		setConflictDialogOpen(false);
-		setMessage(`Applied ${current.length} Terraform source value${current.length === 1 ? '' : 's'}. Undo reverts this change.`);
+		setMessage(`Took over ${current.length} change${current.length === 1 ? '' : 's'} from the files. Undo reverts this.`);
 	}, []);
 
 	/** Topbar Save: one changed file opens the single-file save, several open save-all. */

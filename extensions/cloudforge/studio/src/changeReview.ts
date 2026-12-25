@@ -637,7 +637,7 @@ export function evaluateSaveReadiness(input: SaveReadinessInput): SaveReadiness 
 		return {
 			canSave: false,
 			blockCode: 'UNRESOLVED_CONFLICTS',
-			blockMessage: `${count === 1 ? '1 unresolved same-field source conflict' : `${count} unresolved same-field source conflicts`} must be reviewed before saving.`,
+			blockMessage: `${count === 1 ? '1 unresolved source conflict' : `${count} unresolved source conflicts`} must be reviewed before saving.`,
 			recoveryAction: 'review-conflicts',
 		};
 	}
