@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Import from large cloud accounts, 25 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale has thousands of resources in Azure and asked for better discovery, an easy selection and a scope. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- `studio/src/cloudImport.ts`: `cloudFacets` (filters with counts), `cloudGroups` by group, type or region, and `alsoUsed`, which finds resources that the reviewed Terraform names by ID but that were not picked. It needs no extra question to the cloud.
+- `CloudImportDialog.tsx`: groups start closed above 60 rows and show 100 rows at a time, so 4,000 resources open in under 0.2 seconds.
+- Limits: 10,000 rows and 500 resources at once. 500 is in four places: `cloudInventory.ts`, `cloudForgeServiceChannel.ts`, `cloud_import/mod.rs` and the protocol file. `planPastedTerraform` has wider limits for text from the cloud.
+- Dale pointed to Terraform's query files (`.tfquery.hcl`). Checked with the provider schemas: AzureRM 5.16 lists 61 of our 224 Azure types, and `azurerm_virtual_network` needs a resource group for each question. Not in OpenTofu 1.13. So the list stays on Azure Resource Graph.
+- One architecture imports from the linked subscription only. Importing from several needs provider aliases with a link of their own (`setCloudConnection` with `alias`); not built.
+- Checked: type checks, all Studio and extension tests, the broker tests (the 6 that need Windows paths fail here, as before), the window in Chromium with 4,248 resources, light and dark. Not tested: the Windows app, a real cloud account.
+
 ## Import from the cloud in four steps, 25 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale: bringing in resources from a cloud account must work properly and have a clear workflow. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
