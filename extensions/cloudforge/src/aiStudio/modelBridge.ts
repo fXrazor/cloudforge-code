@@ -166,6 +166,12 @@ export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean
 				res.end(JSON.stringify({ object: 'list', data: models.map(m => ({ id: m.key, object: 'model', owned_by: 'cloudforge' })) }));
 				return;
 			}
+			if (req.method === 'POST' && url.endsWith('/direct') && direct) {
+				const answer = JSON.stringify(await direct.ask(await readBody(req)).catch(() => ({})));
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end(answer);
+				return;
+			}
 			if (req.method !== 'POST' || !url.endsWith('/chat/completions')) {
 				fail(res, 404, 'Not found.');
 				return;

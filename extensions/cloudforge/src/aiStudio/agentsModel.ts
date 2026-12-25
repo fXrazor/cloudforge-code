@@ -147,7 +147,7 @@ export function agentConfig(input: {
 		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
 		default_agent: 'architect',
 		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
-		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, agentDirs: [input.ownAgents] } }],
+		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, agentDirs: [input.ownAgents], door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
 		...(input.models.length ? { providers } : {})
 	};
 }
@@ -315,6 +315,17 @@ export function canvasPlayers(room: LiveRoom, now: number, given: Map<string, nu
 		const claimed = !!agent?.claims.length && !(agent.claimedAt <= Date.parse(edit?.at ?? ''));
 		return { agent: name, colour: agentColour(name, given), doing: agent?.doing ?? '', at: claimed ? agent.claims : edit?.addresses ?? agent?.recent ?? [] };
 	});
+}
+
+/** The room with the agents that began on something, also when nobody works in the files directly. */
+export function withWorking(room: LiveRoom, working: ReadonlyMap<string, string>): LiveRoom {
+	const names = new Set(room.agents.map(agent => agent.name));
+	return {
+		...room, agents: [
+			...room.agents.map(agent => ({ ...agent, doing: working.get(agent.name) ?? agent.doing })),
+			...[...working].filter(([name]) => !names.has(name)).map(([name, doing]) => ({ id: name, name, doing, claims: [], claimedAt: NaN, recent: [] }))
+		]
+	};
 }
 
 export const EMPTY_ROOM: LiveRoom = { sequence: 0, agents: [], events: [] };

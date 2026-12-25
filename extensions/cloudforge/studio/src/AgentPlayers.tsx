@@ -63,7 +63,7 @@ export function AgentPlayers({ players, boxOf }: { players: readonly HostCanvasA
 				const follows = followed === agent; const somewhere = at.some(address => boxOf(address));
 				return <button key={agent} type="button" className={'colour-' + colour} aria-pressed={follows} disabled={!somewhere} onClick={() => setFollowed(follows ? '' : agent)}
 					title={[!somewhere ? agent + ' has not worked on a block yet' : follows ? 'Stop following ' + agent : 'Follow ' + agent, doing].filter(Boolean).join('\n')}>
-					<MousePointer2 size={13} aria-hidden="true"/>{agent}
+					<MousePointer2 size={13} aria-hidden="true"/>{agent}{doing && <small>{doing}</small>}
 				</button>;
 			})}
 		</Panel>

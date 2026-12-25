@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -303,4 +303,10 @@ test('agents: a coordinated run works on the built-in server', async () => {
 	await run.close();
 	assert.equal(run.id, 'run_abcd');
 	assert.deepEqual(tasks.map(t => t.status), ['completed', 'completed', 'completed']);
+});
+
+test('agents: one that began on a message is on the canvas before it changed anything', () => {
+	const now = Date.parse('2026-12-23T12:01:00Z');
+	assert.deepEqual(canvasPlayers(withWorking(room(1), new Map([['Otter', 'build a shop'], ['<b>Codex</b>', 'fix it']])), now, new Map()).map(({ agent, doing, at }) => [agent, doing, at]),
+		[['<b>Codex</b>', 'fix it', ['azurerm_subnet.app']], ['Otter', 'build a shop', []]]);
 });

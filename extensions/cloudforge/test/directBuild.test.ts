@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cloudOf, directBuild, DirectLane, namedTypes, plainRequest, withCloud, type DirectCanvas } from '../src/aiStudio/directBuild.ts';
+import { cloudOf, directBuild, DirectLane, examplesText, namedTypes, plainRequest, withCloud, type DirectCanvas } from '../src/aiStudio/directBuild.ts';
 import type { BridgeRequest } from '../src/aiStudio/aiStudioModel.ts';
 
 test('a plain request for one resource names its type, anything more is for the model', () => {
@@ -163,4 +163,38 @@ test('the short way builds, lands the change once and closes without a model', a
 
 	const title = request([user], []);
 	assert.deepEqual(await lane.take(title, false), { request: title });
+});
+
+test('a model that does not pass CloudForge gets the same help from the engine', async () => {
+	const landed: string[] = [], working: unknown[] = [];
+	const lane = new DirectLane({
+		plan: async text => text === 'build an azure vm' ? { input: { title: 'Add', hcl: 'x' }, said: 'It is there.', waits: 'Press Apply.' } : undefined,
+		land: async id => { landed.push(id); return true; },
+		lookup: async () => 'block:x',
+		draw: async () => 'Drawn.',
+		working: (...what) => { working.push(what); }
+	});
+	const output = `{"built": true, "proposalId": "${PROPOSAL}"}`;
+	const ask = (step: string, text: string, more = {}) => lane.ask({ step, text, tool: TOOL, ...more });
+	assert.deepEqual(await Promise.all([
+		ask('plan', 'build an azure vm'), ask('plan', 'make a mind map of this design'), ask('plan', 'build a shop with a database'), ask('plan', 'what is a subnet?'),
+		ask('land', 'build an azure vm', { output }), ask('land', 'what would a firewall cost?', { output }), ask('begin', 'build\na shop', { agent: 'Otter' }), ask('end', 'x', { agent: 'Otter' }), lane.ask(null), lane.ask({ step: 'plan', text: 'build an azure vm' })
+	]), [
+		{ said: 'It is there.', input: { title: 'Add', hcl: 'x' }, waits: 'Press Apply.' }, { said: 'Drawn.' }, { change: true, facts: 'block:x' }, {},
+		{ landed: true }, { landed: false }, {}, {}, {}, {}
+	]);
+	assert.deepEqual([landed, working], [[PROPOSAL], [['Otter', TOOL, 'build a shop'], ['Otter', TOOL, undefined]]]);
+
+	// The engine told the model already: nothing is built a second time.
+	const told: BridgeRequest = { model: 'm', stream: true, messages: [{ role: 'user', text: '[CloudForge] The next message is done already.' }, { role: 'user', text: 'build an azure vm' }], tools: [{ name: TOOL, description: '', inputSchema: {} }] };
+	assert.deepEqual(await lane.take(told, false), { request: told });
+});
+
+test('a model gets one checked block of each type a message names', () => {
+	assert.deepEqual(namedTypes('a private web shop: a Linux web app, an Azure SQL database that is not public, a key vault, and a virtual network with private endpoints', 'azurerm', 8).sort(),
+		['azurerm_key_vault', 'azurerm_linux_web_app', 'azurerm_mssql_database', 'azurerm_private_endpoint', 'azurerm_virtual_network']);
+	const text = examplesText([VM, VM.replaceAll('"vm"', '"other"')])!;
+	assert.deepEqual([...text.matchAll(/^resource "(?<type>\w+)"/gm)].map(({ groups }) => groups!.type).filter((type, i, all) => all.indexOf(type) !== i || type === 'azurerm_resource_group'), []);
+	assert.ok(text.includes('azurerm_linux_virtual_machine'));
+	assert.equal(examplesText([]), undefined);
 });

@@ -26,6 +26,11 @@ const CALLED: readonly (readonly [RegExp, Readonly<Record<Cloud, string>>])[] = 
 	[/^(?:storage|storage account|blob storage|(?:s3 |storage )?bucket|s3)$/, { azurerm: 'azurerm_storage_account', aws: 'aws_s3_bucket', google: 'google_storage_bucket' }],
 	[/^(?:aks|eks|gke|kubernetes)(?: cluster)?$/, { azurerm: 'azurerm_kubernetes_cluster', aws: 'aws_eks_cluster', google: 'google_container_cluster' }],
 	[/^(?:nsg|(?:network )?security group)$/, { azurerm: 'azurerm_network_security_group', aws: 'aws_security_group', google: 'google_compute_firewall' }],
+	[/^(?:(?:azure |ms)?sql(?: server)?(?: database| db)?)$/, { azurerm: 'azurerm_mssql_database', aws: '', google: '' }],
+	[/^(?:postgres|postgresql)(?: server| database| db)?$/, { azurerm: 'azurerm_postgresql_flexible_server', aws: 'aws_db_instance', google: 'google_sql_database_instance' }],
+	[/^key vault$/, { azurerm: 'azurerm_key_vault', aws: '', google: '' }],
+	[/^private endpoint$/, { azurerm: 'azurerm_private_endpoint', aws: 'aws_vpc_endpoint', google: '' }],
+	[/^app(?:lication)? gateway$/, { azurerm: 'azurerm_application_gateway', aws: '', google: '' }],
 	[/^web app$/, { azurerm: 'azurerm_linux_web_app', aws: '', google: '' }],
 	[/^(?:function app|lambda|lambda function)$/, { azurerm: 'azurerm_linux_function_app', aws: 'aws_lambda_function', google: '' }]
 ];
@@ -46,7 +51,7 @@ export function plainRequest(text: string, open: Cloud | undefined): string | un
 }
 
 /** The types a longer message names: "a VM called web behind a security group" is a machine and a security group. */
-export function namedTypes(text: string, open: Cloud | undefined): string[] {
+export function namedTypes(text: string, open: Cloud | undefined, most = 3): string[] {
 	const cloud = CLOUD_WORDS.find(([word]) => word.test(text.toLowerCase()))?.[1] ?? open;
 	const words: string[] = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 	const types = new Set<string>();
@@ -58,8 +63,11 @@ export function namedTypes(text: string, open: Cloud | undefined): string[] {
 			if (type) { types.add(type); words.fill('', at, at + length); }
 		}
 	}
-	return [...types].slice(0, 3);
+	return [...types].slice(0, most);
 }
+
+/** What goes with a resource that nobody names. Without it a private endpoint has no address that others find. */
+export const GOES_WITH: Readonly<Record<string, readonly string[]>> = { azurerm_private_endpoint: ['azurerm_private_dns_zone_virtual_network_link'] };
 
 /** The cloud most of the architecture is in. */
 export function cloudOf(types: readonly (string | null | undefined)[]): Cloud | undefined {
@@ -102,6 +110,19 @@ function read(files: readonly HclFile[]): Block[] {
 }
 
 const typeOf = (address: string) => address.split('.')[0];
+
+/**
+ * One checked block of each type, from what the library has for the types a message names. A model remembers the
+ * arguments of an older provider, thinks about them for minutes, and gets them wrong.
+ */
+export function examplesText(found: readonly string[]): string | undefined {
+	const examples = new Map<string, string>();
+	for (const block of read(found.map(contents => ({ fileName: 'main.tf', contents })))) {
+		const type = typeOf(block.address);
+		if (block.kind === 'resource' && type !== GROUP && !examples.has(type)) { examples.set(type, block.text); }
+	}
+	return examples.size ? `Checked examples from CloudForge's library, one of each type. Their arguments are right for the provider version here, also where you remember others. Copy what you need and change names, references and values:\n\`\`\`hcl\n${[...examples.values()].join('\n\n')}\n\`\`\`` : undefined;
+}
 
 function refersTo(text: string): string[] {
 	return [...text.matchAll(/(?<![\w.-])(?<first>[a-z][\w-]*)\.(?<second>[\w-]+)(?:\.(?<third>[\w-]+))?/gi)].map(({ groups }) =>
@@ -182,11 +203,18 @@ export interface DirectCanvas {
 	plan(text: string, tool: string, chat: boolean): Promise<{ readonly input: { readonly title: string; readonly hcl: string }; readonly said: string; readonly waits: string } | undefined>;
 	/** Puts a stored change on the canvas. False when a person has to look at it first. */
 	land(proposalId: string): Promise<boolean>;
-	/** What the library has for a request, for the model. */
-	lookup(text: string): Promise<string | undefined>;
+	/** What the library has for a request, for the model. One that `reads` fast gets checked blocks to copy from, when no design already is what was asked for. */
+	lookup(text: string, reads?: boolean): Promise<string | undefined>;
 	/** Draws on the open canvas and says how that went. Undefined when the agent with this build tool works on another architecture. */
 	draw(what: DesignDrawing | { readonly mermaid: string }, tool: string): Promise<string | undefined>;
+	/** Shows on the canvas that an agent with this build tool began on something, or with no `doing` that it ended. */
+	working?(agent: string, tool: string, doing: string | undefined): void;
 }
+
+type DirectPlan = NonNullable<Awaited<ReturnType<DirectCanvas['plan']>>>;
+
+/** Starts what the engine itself told the model before a message (`door.ts` in cloudforge-agent). */
+const ANSWERED = '[CloudForge]';
 
 /** Answers what needs no model, and gives the model what it would otherwise look up first. */
 export class DirectLane {
@@ -198,6 +226,36 @@ export class DirectLane {
 
 	constructor(canvas: DirectCanvas) { this.canvas = canvas; }
 
+	/** What a message needs no model for: a drawing of the design that is there now, or the build call for one resource. */
+	private async without(text: string, tool: string, chat: boolean): Promise<{ readonly said?: string; readonly plan?: DirectPlan }> {
+		// The chat draws before it asks for a model.
+		const kind = chat ? undefined : designDrawingAsked(text);
+		const said = kind && await this.canvas.draw(kind, tool);
+		return said ? { said } : { plan: await this.canvas.plan(text, tool, chat) };
+	}
+
+	/**
+	 * The same help for a model that does not pass CloudForge, such as one from a subscription. The engine asks before
+	 * the model gets the message, makes the build call itself, and tells the model what came of it.
+	 */
+	async ask(body: unknown): Promise<object> {
+		const { step, text, tool, agent } = (body ?? {}) as Readonly<Record<string, unknown>>;
+		const asked = typeof text === 'string' ? withoutAttached(text) : '';
+		if (typeof tool !== 'string') { return {}; }
+		if ((step === 'begin' || step === 'end') && typeof agent === 'string' && agent) {
+			this.canvas.working?.(agent.slice(0, 80), tool, step === 'begin' ? asked.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined);
+			return {};
+		}
+		if (step === 'land') {
+			const id = proposalIn(tool, typeof (body as { output?: unknown }).output === 'string' ? (body as { output: string }).output : undefined);
+			return { landed: !!id && asksForChange(asked) && await this.land(id) };
+		}
+		if (step !== 'plan' || !asked) { return {}; }
+		const { said, plan } = await this.without(asked, tool, false);
+		if (said || plan) { return { said, ...plan }; }
+		return asksForChange(asked) && !asksForDrawing(asked) ? { change: true, facts: await this.canvas.lookup(asked, true) } : {};
+	}
+
 	/** `parts` is the whole answer. Without it the model answers `request`. */
 	async take(request: BridgeRequest, chat: boolean): Promise<{ readonly request: BridgeRequest; readonly parts?: readonly BridgePart[] }> {
 		const build = request.tools.find(tool => /cloudforge_build$/.test(tool.name));
@@ -205,13 +263,12 @@ export class DirectLane {
 		const asked = request.messages[at];
 		const last = request.messages.at(-1);
 		if (!build || !asked || !last) { return { request }; }
+		// The engine did not know that this model comes from CloudForge, and did all this already.
+		if ([asked, request.messages[at - 1]].some(message => message?.role === 'user' && message.text.startsWith(ANSWERED))) { return { request }; }
 		const text = withoutAttached(asked.text);
 		if (last === asked) {
-			// The chat does this before it asks for a model.
-			const kind = chat ? undefined : designDrawingAsked(text);
-			const said = kind && await this.canvas.draw(kind, build.name);
+			const { said, plan } = await this.without(text, build.name, chat);
 			if (said) { return { request, parts: [{ kind: 'text', text: said }] }; }
-			const plan = await this.canvas.plan(text, build.name, chat);
 			if (plan) {
 				const id = `call_direct_${Date.now().toString(36)}`;
 				this.said.set(id, plan);

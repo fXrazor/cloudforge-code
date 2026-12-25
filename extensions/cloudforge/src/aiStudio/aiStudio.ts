@@ -86,7 +86,7 @@ import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
-import { cloudOf, directBuild, namedTypes, plainRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
+import { cloudOf, directBuild, examplesText, GOES_WITH, namedTypes, plainRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents } from './agentsView.ts';
 import { chosenPlace, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
@@ -1014,13 +1014,25 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			live: () => this.agentStudio.view.live,
 			plan: (text, tool, chat) => this.planDirect(text, tool, chat),
 			land: id => this.land(id),
+			working: (agent, tool, doing) => {
+				const graph = this.host.getGraph();
+				if (graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) {
+					this.agentStudio.working({ workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId }, agent, doing);
+				}
+			},
 			draw: async (what, tool) => {
 				const graph = this.host.getGraph();
 				return graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId)) ? (await this.draw(what)).said : undefined;
 			},
 			// What the message names comes first: words such as "web" lead a search to whole designs.
-			lookup: async text => {
+			lookup: async (text, reads) => {
 				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, pieces: await recall(this.host, question) })));
+				if (reads && !found.pieces.some(piece => piece.fits)) {
+					const types = namedTypes(text, this.cloud, 8);
+					const blocks = await Promise.all([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])].map(async type => (await recall(this.host, type)).find(piece => piece.ref.includes(`/${type}.`))));
+					const examples = examplesText(blocks.flatMap(piece => piece?.hcl ?? []));
+					if (examples) { return examples; }
+				}
 				const exact = named.flatMap(({ question, pieces }) => pieces.filter(piece => piece.ref.includes(`/${question}.`)).slice(0, 1));
 				return piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]);
 			}

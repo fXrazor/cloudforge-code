@@ -176,6 +176,26 @@ A whole project: a web shop on Azure with 25 resources in five parts, the same s
 
 A real provider can be slower when several requests run at once, or refuse some of them. That was not measured.
 
+## Building speed with real models, 25 December 2026
+
+Measured in the app on Windows, from sending the message to the resources on the canvas, in an architecture with one resource group. One run each, with OpenCode's free models, whose speed varies.
+
+| Message | Model | Before | After |
+| --- | --- | --- | --- |
+| "Build an Azure Linux VM" | Big Pickle | 40 s, then Apply | about 5 s |
+| A private web shop (web app, SQL, key vault, private endpoints) | DeepSeek V4.1 Flash | 132 s, then Apply | 53 s |
+| The same web shop | Big Pickle | not measured | about 2 minutes |
+| A container app that reads storage without keys, with logging and an alert | DeepSeek V4.1 Flash | not measured | 42 s |
+
+What made the difference, in this order:
+
+1. CloudForge hears the message before the model does, with every provider (`door.ts` in the engine's plugin, `POST …/direct` in `modelBridge.ts`). A request the library covers is built without the model, which only says so.
+2. For everything else the model gets the design and one checked block of each resource type the message names (`examplesText`). Before, it made about 30 calls to read those.
+3. A model that has these facts is asked for little thinking (`low`), unless the user chose a level. Big Pickle has no levels, so it stays slow on large designs.
+4. The service rewrites the link of a private DNS zone to the current provider's form when the checks refuse the old one. It also takes a whole design that was sent with `finish`.
+
+Claude Code and Codex as command-line agents are programs of their own and do not have this door. Models through a Claude or ChatGPT account use it, but were not timed.
+
 ## Checks
 
 - Service: 547 tests pass, 9 fail that fail only under Wine (junctions, job objects, long paths), the same nine as before.

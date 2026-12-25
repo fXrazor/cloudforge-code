@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -21,6 +21,8 @@ const BUSY_POLL_MS = 400;
 /** A server that ran this long and then stopped is started again, once in this time. */
 const STARTS_AGAIN_MS = 60_000;
 const KEPT_RENAMES = 100;
+/** An agent says again that it works before each step. One that was stopped says nothing. */
+const WORKING_MS = 180_000;
 /** A shared architecture is good for a day. It is shared again well before that. */
 const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
 /** How often a running CloudForge Agents looks whether an architecture needs that. */
@@ -433,11 +435,26 @@ export class Agents {
 		setTimeout(() => this.draw(architecture), CHANGED_MS + 100).unref();
 	}
 
+	/** Agents that began on a message, each with its end in case nobody says so. */
+	private readonly busy = new Map<string, { readonly architectureId: string; readonly doing: string; readonly until: number }>();
+
+	/** An agent began on a message, or ended with no `doing`. */
+	working(architecture: AgentsArchitecture, agent: string, doing: string | undefined): void {
+		if (doing) {
+			this.busy.set(agent, { architectureId: architecture.architectureId, doing, until: Date.now() + WORKING_MS });
+			setTimeout(() => this.draw(architecture), WORKING_MS + 100).unref();
+		} else {
+			this.busy.delete(agent);
+		}
+		this.draw(architecture);
+	}
+
 	private draw(architecture: AgentsArchitecture): void {
 		const now = Date.now();
+		const working = new Map([...this.busy].filter(([, work]) => work.architectureId === architecture.architectureId && now < work.until).map(([agent, work]) => [agent, work.doing]));
 		this.landed = this.landed.filter(event => now - Date.parse(event.at) < CHANGED_MS);
 		const events = [...this.known.events, ...this.landed.filter(event => event.architectureId === architecture.architectureId)];
-		const room = { ...this.known, events };
+		const room = withWorking({ ...this.known, events }, working);
 		const agents = { marks: canvasMarks(room, now, this.colours), players: canvasPlayers(room, now, this.colours), renamed: this.renamed };
 		const drawn = JSON.stringify(agents);
 		if (drawn === this.drawn) { return; }

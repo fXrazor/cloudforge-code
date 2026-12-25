@@ -38,6 +38,8 @@ test('list members with indexes are parsed whole, and a rule inside a block appl
 	assert.equal(unmet.length, 1);
 	assert.deepEqual(unmet[0].members, ['initialize_params', 'source']);
 	assert.equal(unmet[0].values, resource.blocks[0].values);
+	// A reference to another resource fills an argument in a block too.
+	assert.deepEqual(unmetOneOf({ ...resource, resourceRefs: { '["block","a","source"]': { refs: [{ resourceId: 'disk', attribute: 'id' }] } } }, rule), []);
 });
 
 test('set-together rules (RequiredWith) and one-member groups', () => {
