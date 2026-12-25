@@ -46,7 +46,7 @@ import {
 import { askSecret } from './secretInput';
 import { activateProjects } from './project/index';
 import { activateSharing, type Sharing } from './sharing/index';
-import { architectureForFile, buildStartScreenContext, isPathComponent } from './project/model';
+import { architectureForFile, buildArchitectureSwitchItems, buildStartScreenContext, isPathComponent } from './project/model';
 import { isArchitectureSourceName } from './templates/importPlan';
 import { ResourceIconIndex } from './resourceIcons';
 import { activateTemplates } from './templates/index';
@@ -3960,7 +3960,7 @@ export function activate(context: ExtensionContext): void {
 			await commands.executeCommand('cloudforge.projects.focus').then(undefined, () => undefined);
 		}
 		if (preset.editorLayout) {
-			await commands.executeCommand('vscode.setEditorLayout', preset.editorLayout).then(undefined, () => undefined);
+			await commands.executeCommand('_cloudforge.applyEditorGrid', preset.editorLayout).then(undefined, () => undefined);
 		}
 		canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
 		if (preset.id === 'architecture-code') {
@@ -9279,6 +9279,24 @@ export function activate(context: ExtensionContext): void {
 		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
 		agentCanvas: (scope, call) => canvas.agentCanvas(scope, call),
 		hasProject: () => !!templatesController.current,
+		onDidChangePlaces: templatesController.onDidChange,
+		places() {
+			const project = templatesController.current;
+			return {
+				...(project ? { project: { name: project.displayName, folder: templatesController.projectFolder()?.fsPath, architectures: buildArchitectureSwitchItems(project).map(item => ({ id: item.architectureId, name: item.displayName, available: item.available })) } } : {}),
+				open: provider.getGraph()?.architectureId,
+				others: templatesController.otherProjects
+			};
+		},
+		async openPlace(place, from) {
+			switch (place.kind) {
+				case 'architecture': await templatesController.openArchitecture(place.id); return;
+				case 'project': return templatesController.openPlace(from, place.target, place.architecture);
+				case 'findProject': return templatesController.openPlace(from);
+				case 'newArchitecture': return templatesController.addArchitecture();
+				case 'newProject': await commands.executeCommand('cloudforge.createProject'); return;
+			}
+		},
 		async createArchitecture(wanted, files, layout) {
 			const taken = new Set(templatesController.current?.architectures.map(item => item.displayName.toLowerCase()));
 			let name = wanted;

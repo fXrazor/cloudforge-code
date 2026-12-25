@@ -252,7 +252,7 @@ export class ProjectFiles implements Disposable {
 				await this.run('_cloudforge.applyWindowLayout', layout.window);
 			}
 			if (layout.grid && (whole || window.tabGroups.all.length < layout.groups.length)) {
-				await this.run('vscode.setEditorLayout', layout.grid);
+				await this.run('_cloudforge.applyEditorGrid', layout.grid);
 			}
 			const active = layout.architecture !== undefined && idOf(layout.architecture) ? layout.architecture : undefined;
 			for (const [index, group] of layout.groups.entries()) {
@@ -461,7 +461,7 @@ export class ProjectFiles implements Disposable {
 		return describeWindow({
 			// Focus mode hides everything for a moment. The side bars stay as they were before it.
 			parts: await ask('_cloudforge.readWindowLayout') ?? this.remembered()?.layout.window,
-			grid: await ask('vscode.getEditorLayout'),
+			grid: await ask('_cloudforge.readEditorGrid'),
 			groups: window.tabGroups.all.map(group => ({ active: group.isActive, tabs: group.tabs.map(tab => this.openTabOf(tab, folder)) })),
 			canvasNames: new Set(this.host.canvasNames()),
 			architecture: project.architectures.find(item => item.architectureId === active)?.displayName,

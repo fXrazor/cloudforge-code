@@ -10,6 +10,7 @@ import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
 import { AGENT_COLOURS } from './agentsModel.ts';
 import { TABS_CSS } from './agentsView.ts';
+import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
 
@@ -22,6 +23,7 @@ export type EngineStatus =
 
 export interface StudioHeader {
 	readonly sharing?: 'graph' | 'comments';
+	readonly places?: Places;
 	readonly engine: EngineStatus;
 	readonly architecture?: { readonly name: string; readonly blocks: number; readonly problems: number };
 	readonly agents: readonly { readonly id: string; readonly name: string; readonly description?: string }[];
@@ -139,9 +141,10 @@ export function renderExamSteps(steps: readonly { readonly id: string; readonly 
 }
 
 export function renderStudioHeader(header: StudioHeader): string {
+	const name = header.places ? renderPlaces(header.places) : header.architecture ? `<strong>${escapeHtml(header.architecture.name)}</strong>` : '';
 	const arch = header.architecture
-		? `<div class="context"><strong>${escapeHtml(header.architecture.name)}</strong><span>${header.architecture.blocks} block${header.architecture.blocks === 1 ? '' : 's'}</span>${header.architecture.problems ? `<span class="warn">${header.architecture.problems} problems</span>` : ''}</div>`
-		: '<div class="context muted">No architecture open. The agent can still answer general questions.</div>';
+		? `<div class="context">${name}<span>${header.architecture.blocks} block${header.architecture.blocks === 1 ? '' : 's'}</span>${header.architecture.problems ? `<span class="warn">${header.architecture.problems} problems</span>` : ''}</div>`
+		: `<div class="context muted">${name}<span>No architecture open. The agent can still answer general questions.</span></div>`;
 	return arch + (header.sharing
 		? `<div class="context" role="status">Sharing ${header.sharing === 'comments' ? 'graph and comments' : 'graph only'}</div><button data-action="revokeContext">Stop sharing architecture</button>`
 		: '');
@@ -350,7 +353,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
-${TABS_CSS}${CODE_CSS}${STUDY_CSS}</style>
+${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}</style>
 </head>
 <body>
 <div class="tabs" role="tablist" aria-label="AI Studio">
@@ -391,6 +394,7 @@ ${STUDY_HTML}
 	const send = document.getElementById('send');
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
+	let shownHeader;
 	let busy = false, guiding = false, chat, targetState = {}, canSend = false;
 	/** Replaces only the parts that changed, so selected text, open details, what was typed and scrolling survive. */
 	function pane(place) {
@@ -416,7 +420,7 @@ ${STUDY_HTML}
 			});
 		};
 	}
-	const draw = pane(() => thread);
+${PLACES_SCRIPT}	const draw = pane(() => thread);
 	function countSeconds() {
 		for (const node of thread.querySelectorAll('[data-since]')) {
 			const s = Math.max(0, Math.round((Date.now() - Number(node.dataset.since)) / 1000));
@@ -519,7 +523,8 @@ ${STUDY_SCRIPT}
 		model.disabled = busy;
 		agent.disabled = busy;
 		send.disabled = !canSend || (guiding && busy);
-		header.innerHTML = m.headerHtml;
+		// Only when it changed: the list in it may be open.
+		if (m.headerHtml !== shownHeader) { header.innerHTML = shownHeader = m.headerHtml; }
 		const previous = document.activeElement;
 		const restoreFocus = thread.contains(previous) || (previous === input && input.disabled);
 		const follow = stick;

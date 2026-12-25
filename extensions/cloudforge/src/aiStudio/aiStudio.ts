@@ -86,6 +86,7 @@ import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { cloudOf, directBuild, namedTypes, plainRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents } from './agentsView.ts';
+import { chosenPlace, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
 import { canvasCommentActions, type AgentCanvasCall, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
@@ -189,6 +190,11 @@ export interface AiStudioHost {
 	bindBeforeRefresh?(ready: () => Promise<void>): void;
 	/** Shows the canvas of the open architecture and makes it the active editor. */
 	revealCanvas?(): Promise<boolean>;
+	/** The open project with its architectures, and the projects opened before. */
+	places?(): Places;
+	readonly onDidChangePlaces?: Event<void>;
+	/** Opens what the person chose from them, on the canvas. `from` is where they come back to when the window changes to another project. */
+	openPlace?(place: Place, from: 'agents' | 'chat'): Promise<void>;
 	/** Whether a project is open, so that a new architecture has a place. */
 	hasProject?(): boolean;
 	/** Creates a new architecture in the open project, under this name or this name with a number, and opens it. False when it was not created. */
@@ -563,7 +569,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			},
 			architecture: () => {
 				const graph = this.host.getGraph();
-				return graph && { workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId };
+				return graph && { workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId, project: this.host.places?.().project?.name };
 			},
 			prepare: async architecture => {
 				const graph = this.graphOf(architecture);
@@ -616,7 +622,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Opens CloudForge Agents in a window of its own, or brings that window to the front. Closing it ends no agent. */
 	async openAgents(): Promise<void> {
 		if (this.agentsPanel) { this.agentsPanel.reveal(); return; }
-		if (!this.host.getGraph()) { await this.chooseArchitecture(); }
 		const panel = window.createWebviewPanel(AGENTS_PANEL_TYPE, l10n.t('CloudForge Agents'), { viewColumn: ViewColumn.Active, preserveFocus: false }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
 		this.fillAgents(panel);
 		await commands.executeCommand('_cloudforge.moveAgentsToWindow');
@@ -629,11 +634,43 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.disposables.push(panel.webview.onDidReceiveMessage(message => { void this.onAgentsMessage(message, panel.webview); }));
 		panel.onDidDispose(() => { this.agentsPanel = undefined; });
 		panel.webview.html = buildAgentsHtml(randomBytes(16).toString('base64'), panel.webview.cspSource);
-		if (this.host.getGraph() && !this.agentStudio.running) { void this.agentStudio.show(); }
+		if (this.host.getGraph()) { void this.agentStudio.show(); }
 	}
 
 	private async chooseArchitecture(): Promise<void> {
 		await commands.executeCommand(this.host.hasProject?.() ? 'cloudforge.switchArchitecture' : 'cloudforge.openProjectGallery');
+	}
+
+	/** shortcut: the page puts its saved tab or a new terminal in front just after it opens a project, so ask once more. Drop this when it tells us that it is done. */
+	private async focusAgain(): Promise<void> {
+		await new Promise(resolve => setTimeout(resolve, 1500));
+		await this.agentStudio.focus().catch(() => undefined);
+	}
+
+	/** The server whose page shows what CloudForge asked for. Before that, the page reports what it showed last time. */
+	private agentsSettled = 0;
+
+	/** The page shows agents of another project: the person chose them, or another CloudForge window moved every page along. */
+	private agentsAway: 'chosen' | 'moved' | undefined;
+
+	/** A project chosen in the list of CloudForge Agents opens on the canvas too. */
+	private async followAgents(worktree: string): Promise<void> {
+		if (this.agentsSettled !== this.agentStudio.view.generation) { return; }
+		const folder = await this.agentStudio.chosenFolder(worktree).catch(() => undefined);
+		const places = this.host.places?.();
+		const place = folder && places && placeOfFolder(folder, places);
+		this.agentsAway = folder && !place ? window.state.focused ? 'chosen' : 'moved' : undefined;
+		this.scheduleRender();
+		if (place && !(place.kind === 'architecture' && place.id === places.open)) { await this.host.openPlace?.(place, 'agents'); }
+	}
+
+	private async goTo(value: unknown, from: 'agents' | 'chat', page: Webview): Promise<void> {
+		const place = this.host.places && chosenPlace(value, this.host.places());
+		try {
+			if (place) { await this.host.openPlace?.(place, from); }
+		} finally {
+			void page.postMessage({ type: 'placed' });
+		}
 	}
 
 	private async onAgentsMessage(message: unknown, from: Webview): Promise<void> {
@@ -644,16 +681,19 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsHello': this.lastAgents = ''; return this.renderAgentsWindow();
 			case 'agentsFrame': {
 				const { generation } = this.agentStudio.view;
+				this.agentsSettled = 0;
 				const url = await this.agentStudio.address().catch(() => undefined);
 				if (url) { void from.postMessage({ type: 'agentsFrame', url, generation }); }
 				return;
 			}
 			case 'agentsReady':
 				await this.agentStudio.focus().catch(() => undefined);
-				// shortcut: the page puts its saved tab back just after it is ready, so ask once more. Drop this when it tells us that it is done.
-				await new Promise(resolve => setTimeout(resolve, 1500));
-				return this.agentStudio.focus().catch(() => undefined);
+				await this.focusAgain();
+				this.agentsSettled = this.agentStudio.view.generation;
+				return;
+			case 'agentsPlace': return typeof m.text === 'string' ? this.followAgents(m.text) : undefined;
 			case 'agentsOpen': return typeof m.text === 'string' ? this.openLink(m.text) : undefined;
+			case 'place': return this.goTo((message as { value?: unknown }).value, 'agents', from);
 			case 'action': return typeof m.action === 'string' ? this.agentsAction(m.action) : undefined;
 		}
 	}
@@ -673,7 +713,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const name = running ? view.elsewhere ?? view.architecture : undefined;
 		const title = [l10n.t('CloudForge Agents'), ...name ? [name] : [], ...keys.agentsLive ? [l10n.t('Live editing')] : []].join(' · ');
 		if (this.agentsPanel.title !== title) { this.agentsPanel.title = title; }
-		const message = { type: 'agents', html: renderAgents(view), ready: view.state === 'ready', generation: view.generation };
+		const places = this.host.places?.();
+		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>` : '';
+		const message = { type: 'agents', html: renderAgents(view), place, ready: view.state === 'ready', generation: view.generation };
 		const text = JSON.stringify(message);
 		if (text === this.lastAgents) { return; }
 		this.lastAgents = text;
@@ -727,6 +769,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.native = nativeModels.find(m => m.value === context.globalState.get(NATIVE_STATE_KEY));
 		this.choseBridge = !!this.model;
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
+		this.disposables.push(window.onDidChangeWindowState(state => {
+			if (!state.focused || this.agentsAway !== 'moved') { return; }
+			this.agentsAway = undefined;
+			void this.agentStudio.focus().catch(() => undefined);
+			this.scheduleRender();
+		}));
+		if (host.onDidChangePlaces) { this.disposables.push(host.onDidChangePlaces(() => this.scheduleRender())); }
 		this.currentScope = scopeKey(host.getGraph());
 		this.chat = conversationKey(host.getGraph());
 		host.bindBeforeRefresh?.(() => this.agentStudio.sync());
@@ -1479,8 +1528,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.approvedModel = undefined;
 			this.focusedComment = undefined;
 			this.decisions = [];
-			// The window was waiting for an architecture.
-			if (graph && this.agentsPanel && this.agentStudio.view.state === 'off') { void this.agentStudio.show(); }
+			// The window goes with the canvas.
+			if (graph && this.agentsPanel && !['missing', 'failed'].includes(this.agentStudio.view.state)) { void this.agentStudio.show().then(() => this.focusAgain()); }
 			if (this.webviews().length || this.live || this.starting) { await this.restart(); }
 		}
 		this.warm();
@@ -1889,6 +1938,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.render();
 			return this.study.open();
 		}
+		if (agents.type === 'place' && from) { return this.goTo((message as { value?: unknown }).value, 'chat', from); }
 		if (agents.type === 'action' && typeof agents.action === 'string' && agents.action.startsWith('agents')) { return this.agentsAction(agents.action); }
 		if (agents.type === 'action' && typeof agents.action === 'string' && /^(study|quiz)/.test(agents.action)) { return this.studyAction(agents.action, message as Record<string, unknown>, from); }
 		const m = message as { scope?: unknown; modelKey?: unknown; session?: unknown; type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown; fields?: unknown };
@@ -2443,7 +2493,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			scope: this.guide ? this.currentScope : this.chat,
 			chat: this.chat,
 			canSend: this.guide?.acceptsText ?? (this.engine.state === 'ready' && this.models.length > 0 && this.queue.length < 20),
-			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [], sharing: this.lease?.sharing }),
+			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [], sharing: this.lease?.sharing, places: this.host.places?.() }),
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,
 			models: this.offered(),

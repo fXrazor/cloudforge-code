@@ -26,11 +26,15 @@ const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
 /** How often a running CloudForge Agents looks whether an architecture needs that. */
 const LOOK_AGAIN_MS = 60 * 60 * 1000;
 const SHARED_MINUTES = 24 * 60;
+/** The page of CloudForge Agents answers well within this. */
+const ECHO_MS = 3000;
 
 export interface AgentsArchitecture {
 	readonly workspaceId: string;
 	readonly architectureId: string;
 	readonly name: string;
+	/** The project it is in. */
+	readonly project?: string;
 }
 
 export interface AgentsHost {
@@ -64,6 +68,7 @@ export class Agents {
 	private state: AgentsState = 'off';
 	private message = '';
 	private focusing: Promise<void> = Promise.resolve();
+	private showing: Promise<void> = Promise.resolve();
 	private searched: readonly string[] = [];
 	private server: AgentsServer | undefined;
 	private starting: Promise<AgentsServer | undefined> | undefined;
@@ -71,6 +76,8 @@ export class Agents {
 	/** The architecture whose agents are on screen. */
 	private shown: AgentsArchitecture | undefined;
 	private worktree: string | undefined;
+	/** What CloudForge just brought to the front, and when. The page reports that back once, and it is not a choice of the person. */
+	private readonly brought = new Map<string, number>();
 	private live: AgentsArchitecture | undefined;
 	private known: LiveRoom = EMPTY_ROOM;
 	private renamed: CanvasAgents['renamed'] = [];
@@ -227,13 +234,27 @@ export class Agents {
 		const scopes = await this.read<AgentScope>('scopes.json');
 		await this.replace('scopes.json', { ...scopes, [ready.folder]: { engineFile: ready.engineFile, commentsFile: ready.commentsFile, cache: path.join(this.host.dataRoot, 'context', 'graph-cache.json') } });
 		const { repo } = await server.call<{ repo: { id: string } }>('repo.add', { path: ready.folder, kind: 'folder', displayName: architecture.name });
+		// Only how the list looks, so the agents work without it too.
+		if (architecture.project) { await this.putUnder(server, repo.id, architecture.project).catch(() => undefined); }
 		return repo.id;
 	}
 
-	/** Brings the open architecture to the front and lets its agents read it. */
-	async show(): Promise<void> {
-		const architecture = this.host.architecture();
+	/** The list shows an architecture under its project. */
+	private async putUnder(server: AgentsServer, repoId: string, project: string): Promise<void> {
+		const { groups } = await server.call<{ groups: { id: string; name: string }[] }>('projectGroup.list', {});
+		const group = groups.find(g => g.name === project) ?? (await server.call<{ group: { id: string } }>('projectGroup.create', { name: project })).group;
+		await server.call('projectGroup.moveProject', { repo: `id:${repoId}`, groupId: group.id });
+	}
+
+	/** Brings the open architecture to the front and lets its agents read it. One after the other, so the last one opened stays. */
+	show(): Promise<void> {
+		return this.showing = this.showing.catch(() => undefined).then(() => this.showOpen());
+	}
+
+	private async showOpen(): Promise<void> {
 		const server = await this.start();
+		// Asked after the start: that takes seconds, and by then another architecture can be open.
+		const architecture = this.host.architecture();
 		if (!server || !architecture) { return; }
 		try {
 			const repoId = await this.project(server, architecture);
@@ -252,6 +273,15 @@ export class Agents {
 		this.host.changed();
 	}
 
+	/** The folder of a project that the person chose in the interface. Nothing when CloudForge itself brought it to the front. */
+	async chosenFolder(worktree: string): Promise<string | undefined> {
+		const at = this.brought.get(worktree);
+		this.brought.delete(worktree);
+		if (!this.server || worktree === this.worktree || at !== undefined && Date.now() - at < ECHO_MS) { return undefined; }
+		const { worktrees } = await this.server.call<{ worktrees: { id: string; path?: string }[] }>('worktree.list', {});
+		return worktrees.find(w => w.id === worktree)?.path;
+	}
+
 	/** A page that has just connected starts empty, so it asks for this again. One after the other: two at a time would open two chats. */
 	focus(): Promise<void> {
 		return this.focusing = this.focusing.catch(() => undefined).then(() => this.toFront());
@@ -261,6 +291,7 @@ export class Agents {
 	private async toFront(): Promise<void> {
 		if (!this.server || !this.worktree) { return; }
 		const worktree = `id:${this.worktree}`;
+		this.brought.set(this.worktree, Date.now());
 		await this.server.call('worktree.activate', { worktree, navigation: 'all' });
 		this.message = '';
 		if (!this.host.engine()) { return; }

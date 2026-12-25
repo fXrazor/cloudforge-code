@@ -7,6 +7,7 @@
 
 import { escapeHtml } from '../agent/agentModel.ts';
 import type { AgentsView } from './agentsModel.ts';
+import { PLACES_CSS, PLACES_SCRIPT } from './placesView.ts';
 
 const button = (action: string, label: string, kind: string) => `<button class="${kind}" data-action="${action}">${escapeHtml(label)}</button>`;
 
@@ -42,11 +43,13 @@ const AGENTS_CSS = `
 #agents > div { flex: none; }
 #agents .empty { padding: 16px 14px; overflow-y: auto; }
 #agents .plain { margin: 0 0 14px; padding-left: 18px; color: var(--vscode-descriptionForeground); line-height: 1.5; }
-#agents iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+#frame iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
 #agents .said { display: flex; align-items: center; gap: 10px; margin: 6px 10px; }
 #agents .said span { flex: 1; }
-#agents { position: relative; }
-#agents > #cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--vscode-editor-background); color: var(--vscode-descriptionForeground); }
+#agents > #place { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+#place .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#agents > #frame { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+#cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--vscode-editor-background); color: var(--vscode-descriptionForeground); }
 `;
 
 /** The workbench colors that the agents' interface takes over, so its window has the theme of the workbench. */
@@ -84,14 +87,15 @@ button:focus-visible, summary:focus-visible { outline: 1px solid var(--vscode-fo
 .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--violet); border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; vertical-align: -1px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
-${AGENTS_CSS}</style>
+${AGENTS_CSS}${PLACES_CSS}</style>
 </head>
 <body>
-<main id="agents"><div id="head"></div><div id="cover" role="status" hidden><span class="spin"></span> Opening CloudForge Agents…</div></main>
+<main id="agents"><div id="place"></div><div id="head"></div><div id="frame"><div id="cover" role="status" hidden><span class="spin"></span> Opening CloudForge Agents…</div></div></main>
 <script nonce="${nonce}">
 (function () {
 	const vscode = acquireVsCodeApi();
-	const pane = document.getElementById('agents');
+	const pane = document.getElementById('frame');
+	const place = document.getElementById('place');
 	const head = document.getElementById('head');
 	const cover = document.getElementById('cover');
 	const names = ${JSON.stringify(THEME_COLORS)};
@@ -131,7 +135,7 @@ ${AGENTS_CSS}</style>
 		pane.appendChild(node);
 		frame = { node, origin: url.origin, generation: m.generation };
 	}
-	const themes = new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', ...theme() }, frame.origin); } });
+${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', ...theme() }, frame.origin); } });
 	themes.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 	themes.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 	document.body.addEventListener('click', e => {
@@ -142,14 +146,16 @@ ${AGENTS_CSS}</style>
 		const m = event.data;
 		if (!m) { return; }
 		if (frame && event.source === frame.node.contentWindow) {
-			// The page in the frame can say that it is connected and ask to open a web link. CloudForge checks the link.
+			// The page in the frame can say that it is connected, which project was chosen, and ask to open a web link. CloudForge checks both.
 			if (event.origin !== frame.origin) { return; }
 			if (m.type === 'cloudforge-agents-ready') { uncover(); vscode.postMessage({ type: 'agentsReady' }); }
+			if (m.type === 'cloudforge-agents-place' && typeof m.worktree === 'string') { vscode.postMessage({ type: 'agentsPlace', text: m.worktree }); }
 			if (m.type === 'cloudforge-agents-open' && typeof m.url === 'string') { vscode.postMessage({ type: 'agentsOpen', text: m.url }); }
 			return;
 		}
 		if (m.type === 'agentsFrame') { openFrame(m); return; }
 		if (m.type !== 'agents') { return; }
+		if (m.place !== studio.place) { place.innerHTML = m.place; }
 		if (m.html !== studio.html) {
 			const held = head.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
 			head.innerHTML = m.html;

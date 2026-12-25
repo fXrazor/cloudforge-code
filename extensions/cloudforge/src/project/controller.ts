@@ -53,6 +53,7 @@ import { SecretFindings } from './secretFindings';
 import { callProjectService, projectErrorMessage, showProjectError } from './service';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 import { pendingDraftMatches, type PendingCanvasDraft } from './pendingCanvasDraft';
+import { isNextPlace, recentProjects, type NextPlace, type ProjectPlace } from './places';
 import {
 	architectureDeleteQuestion,
 	discardQuestion,
@@ -76,6 +77,7 @@ const IGNORED_ROOT_TERRAFORM_KEY = 'cloudforge.ignoredRootTerraform';
 const LAST_ARCHITECTURE_NAME_KEY = 'cloudforge.lastArchitectureName';
 const PENDING_CLONE_KEY = 'cloudforge.pendingClone';
 const PENDING_CLONE_LIFETIME_MS = 15 * 60 * 1000;
+const NEXT_PLACE_KEY = 'cloudforge.nextPlace';
 /** A project this window just created; the reopened window gives it a first blank architecture. */
 const PENDING_NEW_PROJECT_KEY = 'cloudforge.pendingNewProject';
 /** A canvas drawn before any project existed, carried across the window reload that opens one. */
@@ -180,6 +182,8 @@ export class ProjectController implements Disposable {
 	private readonly changeEmitter = new EventEmitter<void>();
 	readonly onDidChange: Event<void> = this.changeEmitter.event;
 	private readonly diagnosticsSubscription: Disposable | undefined;
+	private readonly focusSubscription: Disposable;
+	private others: readonly ProjectPlace[] = [];
 	private summaries: Map<string, ArchitectureSummary> | undefined;
 	private summaryWorkspaceId: string | undefined;
 	private summaryTicket = 0;
@@ -192,6 +196,8 @@ export class ProjectController implements Disposable {
 	constructor(private readonly context: ExtensionContext, private readonly graph: GraphHost) {
 		this.secrets = new SecretFindings(context.workspaceState);
 		this.diagnosticsSubscription = graph.onDidChangeDiagnostics?.(() => this.changeEmitter.fire());
+		// A project that was open already only comes to the front, without a reload.
+		this.focusSubscription = window.onDidChangeWindowState(state => { if (state.focused && this.project && !this.connecting) { void this.takeNextPlace().then(next => next && this.arrive(next)); } });
 	}
 
 	architectureDiagnostics(architectureId: string): ArchitectureDiagnosticCounts | undefined {
@@ -249,7 +255,50 @@ export class ProjectController implements Disposable {
 		if (explicit) {
 			this.consentDeclined = false;
 		}
+		void this.findOtherProjects();
 		return this.connecting ??= this.doConnect().finally(() => { this.connecting = undefined; });
+	}
+
+	/** Projects opened before, to choose from beside the open one. */
+	get otherProjects(): readonly ProjectPlace[] {
+		return this.others;
+	}
+
+	private async findOtherProjects(): Promise<void> {
+		const recent = await commands.executeCommand<{ readonly workspaces?: readonly { readonly folderUri?: Uri; readonly workspace?: { readonly configPath: Uri } }[] }>('_workbench.getRecentlyOpened').then(value => value, () => undefined);
+		const paths = (recent?.workspaces ?? []).map(entry => entry.folderUri ?? entry.workspace?.configPath).flatMap(uri => uri?.scheme === 'file' ? [Uri.from(uri).fsPath] : []);
+		this.others = await recentProjects(paths, this.projectFolder()?.fsPath);
+		this.changeEmitter.fire();
+	}
+
+	/** Opens another project, and there the architecture and the place the person came from. Without a target it asks for one. */
+	async openPlace(from: NextPlace['from'], target?: string, architecture?: string): Promise<void> {
+		const uri = target ? Uri.file(target) : await this.pickProjectToOpen(l10n.t('Open CloudForge Project'), l10n.t('Open'));
+		if (!uri) {
+			return;
+		}
+		const next: NextPlace = { target: uri.fsPath, ...(architecture ? { architecture } : {}), from, at: Date.now() };
+		await this.context.globalState.update(NEXT_PLACE_KEY, next);
+		// Not asked each time: in a window of its own, the agents in this one keep working. A project that is open already only comes to the front.
+		await commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: this.projectWindowAction() !== 'currentWindow' });
+	}
+
+	private async takeNextPlace(): Promise<NextPlace | undefined> {
+		const next = this.context.globalState.get<unknown>(NEXT_PLACE_KEY);
+		const folder = this.projectFolder();
+		if (!folder || !isNextPlace(next, folder.fsPath, Date.now())) {
+			return undefined;
+		}
+		await this.context.globalState.update(NEXT_PLACE_KEY, undefined);
+		return next;
+	}
+
+	private async arrive(next: NextPlace): Promise<void> {
+		const architecture = next.architecture && this.project?.architectures.find(item => item.displayName.toLowerCase() === next.architecture?.toLowerCase());
+		if (architecture && architecture.architectureId !== this.graph.currentArchitecture?.()?.architectureId) {
+			await this.openArchitecture(architecture.architectureId);
+		}
+		await commands.executeCommand(next.from === 'agents' ? 'cloudforge.aiStudio.agents' : 'cloudforge.aiStudio.open');
 	}
 
 	private async doConnect(): Promise<void> {
@@ -304,8 +353,9 @@ export class ProjectController implements Disposable {
 		} else if (await this.savePendingCanvasDraft(project)) {
 			project = this.project ?? project;
 		}
+		const next = await this.takeNextPlace();
 		if (!this.hasAutoOpenedArchitecture && !await this.graph.restoreProjectWindow?.(project)) {
-			const lastName = this.context.workspaceState.get<string>(LAST_ARCHITECTURE_NAME_KEY);
+			const lastName = next?.architecture ?? this.context.workspaceState.get<string>(LAST_ARCHITECTURE_NAME_KEY);
 			const initial = selectDefaultArchitecture(project, lastName);
 			if (initial) {
 				this.hasAutoOpenedArchitecture = true;
@@ -313,6 +363,9 @@ export class ProjectController implements Disposable {
 			}
 		}
 		this.graph.projectWindowReady?.();
+		if (next) {
+			await this.arrive(next);
+		}
 		void this.offerMissingRepositories(project);
 		if (!project.hasWorkspaceFile) {
 			void this.offerWorkspaceFile(project, folder);
@@ -1107,13 +1160,17 @@ export class ProjectController implements Disposable {
 		}
 	}
 
+	private projectWindowAction(): ReturnType<typeof resolveProjectWindowOpenAction> {
+		const hasOpenWorkspace = Boolean(workspace.workspaceFile) || (workspace.workspaceFolders?.length ?? 0) > 0;
+		const configured = parseProjectWindowPreference(workspace.getConfiguration('cloudforge').get<string>('projects.openInNewWindow', 'ask'));
+		return resolveProjectWindowOpenAction(configured, hasOpenWorkspace);
+	}
+
 	private async chooseForceNewWindow(actionTitle: string, explicitNewWindow?: boolean): Promise<boolean | undefined> {
 		if (explicitNewWindow !== undefined) {
 			return explicitNewWindow;
 		}
-		const hasOpenWorkspace = Boolean(workspace.workspaceFile) || (workspace.workspaceFolders?.length ?? 0) > 0;
-		const configured = parseProjectWindowPreference(workspace.getConfiguration('cloudforge').get<string>('projects.openInNewWindow', 'ask'));
-		const action = resolveProjectWindowOpenAction(configured, hasOpenWorkspace);
+		const action = this.projectWindowAction();
 		if (action === 'newWindow') {
 			return true;
 		}
@@ -2098,6 +2155,7 @@ export class ProjectController implements Disposable {
 
 	dispose(): void {
 		this.diagnosticsSubscription?.dispose();
+		this.focusSubscription.dispose();
 		this.changeEmitter.dispose();
 		this.secrets.dispose();
 	}

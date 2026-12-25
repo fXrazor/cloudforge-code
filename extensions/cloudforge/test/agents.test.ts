@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { Agents, type AgentsHost } from '../src/aiStudio/agents.ts';
+import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
 import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
@@ -79,12 +79,12 @@ test('agents: while they run the window shows nothing but their interface, excep
 	assert.ok(renderAgents({ ...view, state: 'off' }).includes('Start agents on A&lt;i&gt;'));
 });
 
-interface Bench { readonly agents: Agents; readonly root: string; readonly service: [string, Record<string, unknown>][]; open: { workspaceId: string; architectureId: string; name: string }; sent(): [string, Record<string, unknown>][]; confirm: boolean }
+interface Bench { readonly agents: Agents; readonly root: string; readonly service: [string, Record<string, unknown>][]; open: AgentsArchitecture; sent(): [string, Record<string, unknown>][]; confirm: boolean }
 
 function bench(environment: NodeJS.ProcessEnv = {}, root = mkdtempSync(path.join(tmpdir(), 'cf-agents-'))): Bench {
 	const service: Bench['service'] = [];
 	const layout = { dir: '', node: process.execPath, server: path.join(import.meta.dirname, 'fixtures', 'fakeAgentsServer.cjs'), web: '' };
-	const self: Bench = { root, service, confirm: true, open: { workspaceId: 'ws', architectureId: 'arch_0001', name: 'Hub' }, agents: undefined!, sent: () => readFileSync(path.join(root, 'agents', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
+	const self: Bench = { root, service, confirm: true, open: { workspaceId: 'ws', architectureId: 'arch_0001', name: 'Hub', project: 'Shop' }, agents: undefined!, sent: () => readFileSync(path.join(root, 'agents', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
 	let grants = 0;
 	const host: AgentsHost = {
 		dataRoot: root, environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...environment },
@@ -127,13 +127,20 @@ test('agents: every agent has its own colour, and a proposal says who made it', 
 test('agents: start, share, live editing and stop leave nothing behind', async () => {
 	const b = bench();
 	try {
-		await b.agents.show();
+		// The person opens another architecture while CloudForge Agents starts.
+		const hub = b.open;
+		b.open = { ...hub, architectureId: 'arch_0000', name: 'Old' };
+		const shown = b.agents.show();
+		b.open = hub;
+		await shown;
+		assert.deepEqual(b.sent().filter(([method]) => method === 'repo.add').map(([, p]) => p.displayName), ['Hub']);
 		assert.equal(b.agents.view.message, '');
 		assert.equal(b.agents.view.state, 'ready');
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=first');
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=again');
 		assert.ok(b.sent().some(([method, p]) => method === 'settings.mutateAgentLaunch' && p.choice === 'ask'), 'agents ask before they act');
 		assert.ok(b.sent().some(([method, p]) => method === 'worktree.activate' && p.worktree === 'id:tree'));
+		assert.deepEqual([await b.agents.chosenFolder('tree'), await b.agents.chosenFolder('other')], [undefined, 'C:\\other']);
 
 		b.confirm = false;
 		await b.agents.setLive(true);
@@ -145,9 +152,12 @@ test('agents: start, share, live editing and stop leave nothing behind', async (
 		assert.deepEqual(b.service[0], ['setMcpGrantLive', { grantId: 'grant1', live: true }]);
 
 		// Another architecture never inherits the switch.
-		b.open = { workspaceId: 'ws', architectureId: 'arch_0002', name: 'Spoke' };
+		b.open = { workspaceId: 'ws', architectureId: 'arch_0002', name: 'Spoke', project: 'Shop' };
 		assert.equal(b.agents.view.elsewhere, 'Hub');
-		await b.agents.show();
+		// Asked twice at once, for example by a click and by the canvas.
+		await Promise.all([b.agents.show(), b.agents.show()]);
+		assert.equal(b.sent().filter(([method]) => method === 'mcpServers.add').length, 2);
+		assert.deepEqual(b.sent().filter(([method]) => method.startsWith('projectGroup.') && method !== 'projectGroup.list').map(([method, p]) => [method, p.name ?? p.groupId]), [['projectGroup.create', 'Shop'], ...Array(3).fill(['projectGroup.moveProject', 'group:Shop'])]);
 		assert.equal(b.agents.view.live, false);
 		assert.equal(b.agents.view.elsewhere, undefined);
 

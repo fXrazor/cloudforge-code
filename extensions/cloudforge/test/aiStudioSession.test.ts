@@ -74,6 +74,7 @@ let provider: { resolveWebviewView(view: unknown): void };
 	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000, sendRequest: async ([prompt]: string[]) => ({ text: [writer(prompt)] }) })), onDidChangeChatModels: chatModels.event },
 	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
 	window: {
+		onDidChangeWindowState: () => ({ dispose: () => undefined }),
 		showQuickPick: async (items: { label: string }[]) => items.find(item => item.label === pick),
 		showInputBox: async () => pick, showTextDocument: async () => undefined,
 		createStatusBarItem: () => ({ show() { }, hide() { }, dispose() { } }),
