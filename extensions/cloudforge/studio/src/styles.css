@@ -2146,9 +2146,15 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .kanban { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 0; padding: 0 10px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-solid); color: var(--text); box-shadow: 0 1px 5px #1423371a; font-size: 13px; text-align: left; }
 .is-selected > .kanban { border-color: var(--accent); }
 .kanban-head { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; color: var(--accent); }
-.kanban-head > strong { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.kanban-head > strong { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .kanban-head > input { flex: 1; min-width: 0; min-height: 30px; padding: 2px 6px; font-size: 15px; font-weight: 650; }
-.kanban-tools { display: flex; gap: 6px; }
+.kanban-tools { display: flex; gap: 6px; margin-left: auto; }
+strong.inline-name { border-radius: 5px; cursor: text; }
+strong.inline-name:hover { box-shadow: 0 0 0 3px var(--hover); background: var(--hover); }
+.kanban-column-head > input { flex: 1; min-width: 0; min-height: 26px; padding: 2px 5px; font-size: 12.5px; font-weight: 650; }
+.inline-name-pencil { display: grid; flex: none; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); opacity: 0; }
+.kanban-head:hover > .inline-name-pencil, .is-selected > .kanban .inline-name-pencil, .inline-name-pencil:focus-visible { opacity: 1; }
+.inline-name-pencil:hover { background: var(--hover); color: var(--text); }
 .kanban-tools button { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 8px; border: 1px solid var(--brand-line); border-radius: 7px; background: var(--brand-tint); color: var(--accent-ink, var(--accent)); font-size: 12px; white-space: nowrap; }
 .kanban-tools button:hover { background: var(--brand-tint-hover); }
 .kanban-columns { display: flex; flex: 1; gap: 10px; min-height: 0; }

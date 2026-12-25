@@ -112,8 +112,8 @@ const startDeploymentTimeoutMs = 2 * 60 * 1000;
 const cloudInventoryTimeoutMs = 90 * 1000;
 /** `checkCloudLimits` stops by itself after 45 s, and reports that as an answer. */
 const cloudLimitsTimeoutMs = 60 * 1000;
-/** `generateCloudImport` stops starting new plans after 8 min, and may download a provider before that. */
-const cloudImportTimeoutMs = 20 * 60 * 1000;
+/** `generateCloudImport` stops starting new plans after 12 min; the last one can take 8 min, and it may download a provider before that. */
+const cloudImportTimeoutMs = 30 * 60 * 1000;
 /** Stage 10 `runEngineInitOffline` allows 120 s; the broker waits 125 s. */
 const engineInitOfflineTimeoutMs = 125 * 1000;
 /** Stage 10 `extractProviderSchemaFromMirror` allows 120 s init + 120 s schema; the broker waits 245 s. */
@@ -1262,7 +1262,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			const { expectedSourceRevision, engine, items } = value;
 			if (typeof expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(expectedSourceRevision)
 				|| (engine !== undefined && engine !== 'openTofu' && engine !== 'terraform')
-				|| !Array.isArray(items) || !items.length || items.length > 50) {
+				|| !Array.isArray(items) || !items.length || items.length > 500) {
 				return undefined;
 			}
 			const checked: { type: string; id: string; name: string }[] = [];
