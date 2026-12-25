@@ -15,7 +15,7 @@ Start here when you take over. Checked on GitHub on 25 December, 17:25; look at 
 | Choosing a project and architecture in the Agents window and the AI chat | same branch | Done | Its CloudForge Orca part waits for the same OK |
 | A wide model picker, changes from CloudForge Agents land by themselves | same branch | Done | Goes along with the branch. Dale decides about OpenCode's free models, see below |
 | Mind maps and Kanban boards made from a design, and drawings by an AI | same branch | Done | Goes along with the branch. Its small part in cloudforge-agent waits for the same OK as the others |
-| Agents on the canvas as on a shared board: a moving arrow for each, a list to follow one, new blocks one by one | same branch | Done | Goes along with the branch. Merge #137 too, or blocks fly around for a moment on each change |
+| Agents on the canvas as on a shared board: a moving arrow for each, a list to follow one, new blocks one by one | same branch | Done | #137 is merged into this branch. Open: the canvas says "Modified" without an edit, see the section below |
 | Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
 | GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
 
@@ -59,7 +59,8 @@ Dale asked for "multiplayer boards" as in Miro: a fleet of agents that edits one
 - While agents work, new blocks fade in one after another (`LiveAgentPlayers`), containers first. This does not wait for the news of who changed them, because the design can arrive first. With reduced motion in Windows nothing moves.
 - A block has no name tag while the arrow of its agent is on the canvas, and the hint about organising main.tf waits until the agents are done, because it covered the news.
 - Tried in a development copy: three agents on a free model built a network, storage and monitoring on one architecture at the same time, then added more in one edit each, without errors. The team build was tried with a scripted model, because the AI chat has no free model.
-- Known: blocks that were there already fly around for half a second when a change lands, because the service numbers its nodes anew. #137 solves that; the two were not tried together.
+- #137 is merged into this branch, so blocks that were there already stay where they are: none moved in a development copy when a second agent added four blocks.
+- Open: in that same copy the top bar said "Modified" and offered Save, while nobody had edited and the save dialog said "No changes to write" for main.tf. It was not seen before #137 was merged in, but the canvas was also opened while an agent was changing the files, so the cause is not known. Start at `canvasDirty` in App.tsx: it compares objects (`history.present !== hostBaseline`), and `placeOnCanvas` makes new ones.
 - Live editing still ends when CloudForge closes. Editing together with a person on another computer does not exist.
 
 ## Mind maps and Kanban boards from a design, 25 December 2026
@@ -117,6 +118,18 @@ Claude, branch `claude/project-thread-dun4ng`. Dale: "build a VM" in CloudForge 
 - Other build requests in the Agents window get what the library has for the resources they name. What is added to a message stays in later requests, or a model on this computer reads the whole conversation again.
 - `OPENCODE_DISABLE_AGENTS_SKILLS` keeps the person's own skills for other tools out of the instructions. An agent chat that was open before keeps its long instructions; a new chat has the short ones.
 - ChatGPT and Claude subscriptions do not go through the bridge. They get the shorter instructions, not the direct build.
+
+## The canvas stays put when the design updates, 25 December 2026
+
+Claude, branch `claude/project-thread-qxp1vx`, only this repository. Dale: the canvas refreshes or moves when the design is updated.
+
+- The service numbers resources by address, so one added resource renumbers the ones after it. `shownUnderNewIds` in `studio/src/glide.ts` matches what is shown to the new ids by address; before, every element slid in from a neighbour's place. Never compare two versions of the canvas by id alone.
+- `placeOnCanvas` in `serviceAdapter.ts`: places are not in the files, so on a refresh the canvas decides them, for both sides of the rebase. New resources are laid out beside what is on the canvas now, not beside the last save.
+- `liveProjection`: going from unsaved text to saved files is one step now (the refresh that follows), and the file baseline gets the same new ids as the canvas.
+- The view: `showPart` in `fitCanvas.ts` moves it only as far as needed to show what was added (templates, pasted Terraform). An AI draft leaves the view alone when something is drawn already; the bar has a Show button. On an empty canvas it follows, animated.
+- Panning and zooming are saved on their own, and a refresh of the same architecture no longer applies the host's older copy of the view or of the side panel.
+- Known: a container that grew for unsaved text that is then thrown away keeps its larger size.
+- Checked: type check, all Studio tests (new: `canvasStaysPut.test.ts`), and each case in Chromium with simulated host messages, before and after. `scripts/hosted-refresh-verify.mjs` stops at the selection caption, on main too. Not tested: the Windows app.
 
 ## Import from large cloud accounts, 25 December 2026
 

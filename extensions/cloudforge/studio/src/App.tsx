@@ -107,7 +107,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -124,7 +124,7 @@ import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName }
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { ComponentLibrary } from './ComponentLibrary.tsx';
 import { clearSpot, componentBounds, componentBoxes, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
-import { fitArchitecture } from './fitCanvas.ts';
+import { fitArchitecture, showPart } from './fitCanvas.ts';
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
@@ -620,6 +620,8 @@ export function Studio() {
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	// The latest view-state send that has not gone out yet (see the view-state effect).
 	const pendingViewStateRef = useRef<(() => void) | null>(null);
+	const sendViewStateRef = useRef<(() => void) | undefined>(undefined);
+	const viewMovedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
@@ -684,6 +686,7 @@ export function Studio() {
 		const present = new Set(history.present.resources.map(resourceIdentity));
 		const keep: PendingTemplateLayout[] = [];
 		let next = history.present;
+		const added = new Set<string>();
 		const notes: string[] = [];
 		for (const pending of queue) {
 			if (pending.architectureId !== architectureId) {
@@ -700,6 +703,7 @@ export function Studio() {
 			}
 			const result = applyTemplateLayout(next, pending.layout, { remaps: pending.remaps, placement: pending.placement });
 			next = result.architecture;
+			for (const address of wanted) { added.add(address); }
 			notes.push('Placed ' + pending.templateName + ': ' + result.placed + ' resource' + (result.placed === 1 ? '' : 's') + (result.missing.length ? ', ' + result.missing.length + ' left where the graph put them' : '') + '.');
 		}
 		pendingTemplateLayouts.current = keep;
@@ -707,7 +711,11 @@ export function Studio() {
 			flushViewStateNowRef.current = true;
 			dispatch({ type: 'applyContent', architecture: next });
 			setMessage(notes.join(' '));
-			fitArchitecture(flow, next);
+			// A new architecture is shown whole. In one that was there already, the view only moves to show what was added.
+			const drawnBefore = new Set(history.present.items.map(item => item.id));
+			const ids = new Set([...next.resources.filter(resource => added.has(resourceIdentity(resource))).map(resource => resource.id), ...next.items.filter(item => !drawnBefore.has(item.id)).map(item => item.id)]);
+			if (next.resources.every(resource => ids.has(resource.id)) && !drawnBefore.size) { fitArchitecture(flow, next); }
+			else { showPart(flow, next, ids); }
 		}
 		if (keep.length) {
 			const timer = setTimeout(() => setPendingLayoutTick(tick => tick + 1), TEMPLATE_LAYOUT_WAIT_MS + 50);
@@ -722,7 +730,7 @@ export function Studio() {
 		if (added.architectureId !== hostGraphRef.current?.architectureId || Date.now() - added.since > TEMPLATE_LAYOUT_WAIT_MS) { pendingAdded.current = null; return; }
 		const ids = history.present.resources.filter(resource => added.addresses.has(resourceIdentity(resource))).map(resource => resource.id); if (!ids.length) { return; }
 		pendingAdded.current = null; setSelectedIds(ids);
-		requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ nodes: ids.map(id => ({ id })), padding: 0.3, maxZoom: 1, duration: 300 }); }));
+		showPart(flow, history.present, new Set(ids));
 	}, [history.present, pendingLayoutTick, flow]);
 	// Provider definitions are metadata. Loading them never enters semantic project history.
 	const providerMetadataRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
@@ -823,7 +831,7 @@ export function Studio() {
 						? (saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current)
 						: null;
 					const previousBaseline = rekey(priorBaseline);
-					const projected = projectGraphSnapshotToArchitecture(incoming.graph, {
+					let projected = projectGraphSnapshotToArchitecture(incoming.graph, {
 						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
 						preferSnapshotName: sameArch && !!hostGraphRef.current && hostGraphRef.current.architectureName !== incoming.graph.architectureName,
 						viewState: incoming.viewState,
@@ -835,8 +843,13 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
-					const rebaseBase = sameArch ? nativeProjectionBase.current ?? priorBaseline : null;
+					let rebaseBase = sameArch ? nativeProjectionBase.current ?? priorBaseline : null;
 					nativeProjectionBase.current = null;
+					if (rebaseBase) {
+						const placed = placeOnCanvas(projected.architecture, rebaseBase, architectureRef.current, projected.unplaced, rekey);
+						projected = { ...projected, architecture: placed.architecture };
+						rebaseBase = placed.base;
+					}
 					liveFileValues.current = undefined;
 					const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
 					liveProjectionRef.current = resetLive;
@@ -854,7 +867,8 @@ export function Studio() {
 					} else if (incoming.viewState?.theme === 'workbench') {
 						setTheme(detectInitialTheme(true));
 					}
-					if (typeof incoming.viewState?.inspectorOpen === 'boolean') {
+					// The host's copy of the view is a moment old: a refresh must not open a closed panel or bring an old view back.
+					if (!sameArch && typeof incoming.viewState?.inspectorOpen === 'boolean') {
 						setInspectorOpen(incoming.viewState.inspectorOpen);
 					}
 					const storedGraph = parseGraphPresentation(incoming.viewState?.graph);
@@ -866,7 +880,7 @@ export function Studio() {
 					if (graphIdMap.size) {
 						presentGraph({ type: 'rekey', map: graphIdMap });
 					}
-					if (incoming.viewState?.viewports) {
+					if (!sameArch && incoming.viewState?.viewports) {
 						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
 					if (sameArch && rebaseBase) {
@@ -1154,9 +1168,8 @@ export function Studio() {
 					liveProjectionRef.current = nextLive;
 					setLiveProjection(nextLive);
 					if (projection.status === 'saved' && nativeProjectionBase.current && hostBaselineRef.current) {
-						dispatch({ type: 'rebase', architecture: hostBaselineRef.current, base: nativeProjectionBase.current, preserveConflicts: true });
-						nativeProjectionBase.current = null;
-						liveFileValues.current = undefined;
+						// The refresh that follows takes the canvas from these unsaved edits to the files in one step. Going back
+						// to the last files first made a new block disappear and come back, often in another place.
 						const saved = sourceValuesRef.current;
 						setSourceMeta({ variables: saved?.variables, outputs: saved?.outputs, variableFiles: saved?.variableFiles });
 					}
@@ -1168,8 +1181,14 @@ export function Studio() {
 					// overlay is rebased onto the canvas only, so a later save still sees
 					// those edits and does not treat the buffer as already written.
 					const priorBaseline = nativeProjectionBase.current ?? hostBaselineRef.current;
-					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, priorBaseline]);
+					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, priorBaseline, hostBaselineRef.current]);
 					const rekey = createRekeyer(idMap);
+					if (idMap.size && hostBaselineRef.current) {
+						// What the files say gets the same new ids as the canvas, or the next refresh would mix up two numberings.
+						const renamed = rekey(hostBaselineRef.current);
+						hostBaselineRef.current = renamed;
+						setHostBaseline(renamed);
+					}
 					const previousBaseline = rekey(priorBaseline);
 					const projected = projectGraphSnapshotToArchitecture(liveGraph, {
 						previousArchitecture: refreshPrevious(previousBaseline, rekey(architectureRef.current)),
@@ -1207,11 +1226,17 @@ export function Studio() {
 							setConflictDialogOpen(false);
 						}
 					}
+					let rebaseBase = priorBaseline;
+					if (priorBaseline) {
+						const placed = placeOnCanvas(nextBaseline, priorBaseline, architectureRef.current, projected.unplaced, rekey);
+						nextBaseline = placed.architecture;
+						rebaseBase = placed.base;
+					}
 					nativeProjectionBase.current = nextBaseline;
 					dispatch({
 						type: 'rebase',
 						architecture: nextBaseline,
-						...(priorBaseline ? { base: priorBaseline } : {}),
+						...(rebaseBase ? { base: rebaseBase } : {}),
 						...(idMap.size ? { rekey: idMap } : {}),
 						preserveConflicts: true,
 					});
@@ -1812,6 +1837,7 @@ export function Studio() {
 				}),
 			});
 		};
+		sendViewStateRef.current = send;
 		// The send is kept so a window that hides, reloads or closes can flush it at once (see the effect below).
 		pendingViewStateRef.current = send;
 		if (flushViewStateNowRef.current) {
@@ -1822,6 +1848,16 @@ export function Studio() {
 		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
 	}, [hostBridge, hostSnapshot, architecture, mode, theme, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation]);
+
+	// Panning and zooming change nothing else, so they are saved on their own.
+	const canvasViewMoved = useCallback(() => {
+		pictureViewMoved();
+		const send = sendViewStateRef.current;
+		if (!send) { return; }
+		pendingViewStateRef.current = () => sendViewStateRef.current?.();
+		clearTimeout(viewMovedTimer.current);
+		viewMovedTimer.current = setTimeout(() => pendingViewStateRef.current?.(), 350);
+	}, [pictureViewMoved]);
 
 	// Send a pending debounced view state at once when the webview hides, reloads or closes, so the last move is kept.
 	useEffect(() => {
@@ -3271,7 +3307,7 @@ export function Studio() {
 							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
 							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
-							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={pictureViewMoved}
+							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={canvasViewMoved}
 							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
