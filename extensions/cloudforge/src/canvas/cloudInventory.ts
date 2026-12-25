@@ -11,7 +11,9 @@
 export type CloudName = 'azure' | 'aws' | 'google';
 
 /** The service plans all picked resources together. Keep in step with MAX_ITEMS in cloudforge-backend. */
-export const MAX_CLOUD_IMPORT = 50;
+export const MAX_CLOUD_IMPORT = 500;
+/** Rows in one list. Keep in step with MAX_RESOURCES in cloudforge-backend. */
+const MAX_CLOUD_ROWS = 10_000;
 
 export interface CloudResource {
 	/** What Terraform imports it by. */
@@ -22,6 +24,8 @@ export interface CloudResource {
 	/** Azure resource group, or the ID of an AWS network. */
 	readonly group?: string;
 	readonly location?: string;
+	/** Tags, or labels in Google Cloud. */
+	readonly tags?: Readonly<Record<string, string>>;
 	/** What looks after this resource, when it is normally left alone. */
 	readonly owner?: string;
 	/** This architecture already has it. */
@@ -32,10 +36,15 @@ export interface CloudInventory {
 	readonly status: string;
 	readonly provider: CloudName;
 	readonly region?: string;
+	/** What the person called the linked account, when it has such a name. */
+	readonly account?: string;
 	readonly refreshedAt: string;
 	readonly resources: readonly CloudResource[];
 	/** Kinds of resources in the account that CloudForge cannot import. */
 	readonly unsupported: number;
+	readonly unsupportedKinds?: readonly { readonly kind: string; readonly count: number }[];
+	/** Other subscriptions that the same sign-in can read. */
+	readonly elsewhere?: readonly { readonly name: string; readonly count: number }[];
 	/** Kinds that this account may not read. */
 	readonly unreadable: number;
 	readonly truncated: boolean;
@@ -57,12 +66,40 @@ export interface GeneratedImport {
 	readonly leftOut: readonly { readonly name: string; readonly type: string; readonly reason: string }[];
 }
 
+/** What an import would add, read from the cloud and checked with a plan. Nothing is written yet. */
+export interface CloudImportReview {
+	/** Names this review when the person adds it. */
+	readonly id: string;
+	readonly terraform: string;
+	readonly files: readonly string[];
+	readonly resources: GeneratedImport['resources'];
+	readonly leftOut: GeneratedImport['leftOut'];
+	/** How the Terraform was fitted to the files that are there. */
+	readonly notes: readonly string[];
+	/** Variables that need a value before a deployment. */
+	readonly secrets: readonly string[];
+}
+
+/** `link`: Cloud Accounts is the place to solve it. */
+export type CloudImportAnswer = { readonly ok: true; readonly review: CloudImportReview } | { readonly ok: false; readonly message: string; readonly link?: boolean; readonly leftOut?: GeneratedImport['leftOut'] };
+
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 const text = (value: unknown, max: number): string | undefined =>
 	typeof value === 'string' && value.trim() && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined;
 
 const count = (value: unknown): number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+
+/** Rows with a name and a count, such as the kinds that cannot be imported. */
+const counted = <Key extends string>(value: unknown, key: Key) => (Array.isArray(value) ? value.slice(0, 200) : []).flatMap(row => {
+	const name = isRecord(row) ? text(row[key], 256) : undefined;
+	return name ? [{ [key]: name, count: count((row as Record<string, unknown>).count) } as { readonly [name in Key]: string } & { readonly count: number }] : [];
+});
+
+function tagsOf(value: unknown): Readonly<Record<string, string>> | undefined {
+	const tags = isRecord(value) ? Object.entries(value).filter((entry): entry is [string, string] => !!text(entry[0], 128) && typeof entry[1] === 'string' && entry[1].length <= 128).slice(0, 20) : [];
+	return tags.length ? Object.fromEntries(tags) : undefined;
+}
 
 export function isCloudName(value: unknown): value is CloudName {
 	return value === 'azure' || value === 'aws' || value === 'google';
@@ -90,15 +127,15 @@ export function parseCloudImportRequest(value: Record<string, unknown>): CloudIm
 /** Validates the service's `listCloudResources` answer; malformed rows are dropped. */
 export function parseCloudInventory(value: unknown, provider: CloudName): CloudInventory | undefined {
 	if (!isRecord(value) || value.provider !== provider || !text(value.status, 32) || !Array.isArray(value.resources)) { return undefined; }
-	const resources = value.resources.slice(0, 2000).flatMap((row): CloudResource[] => {
+	const resources = value.resources.slice(0, MAX_CLOUD_ROWS).flatMap((row): CloudResource[] => {
 		const known = item(row);
 		if (!known || !isRecord(row)) { return []; }
-		const group = text(row.group, 256), location = text(row.location, 64), owner = text(row.owner, 256);
-		return [{ ...known, ...(group ? { group } : {}), ...(location ? { location } : {}), ...(owner ? { owner } : {}), ...(row.managed === true ? { managed: true } : {}) }];
+		const group = text(row.group, 256), location = text(row.location, 64), owner = text(row.owner, 256), tags = tagsOf(row.tags);
+		return [{ ...known, ...(group ? { group } : {}), ...(location ? { location } : {}), ...(tags ? { tags } : {}), ...(owner ? { owner } : {}), ...(row.managed === true ? { managed: true } : {}) }];
 	});
 	return {
-		status: value.status as string, provider, ...(isAwsRegion(value.region) ? { region: value.region } : {}), refreshedAt: text(value.refreshedAt, 64) ?? '',
-		resources, unsupported: count(value.unsupported), unreadable: count(value.unreadable), truncated: value.truncated === true,
+		status: value.status as string, provider, ...(isAwsRegion(value.region) ? { region: value.region } : {}), ...(text(value.account, 128) ? { account: value.account as string } : {}), refreshedAt: text(value.refreshedAt, 64) ?? '',
+		resources, unsupported: count(value.unsupported), unreadable: count(value.unreadable), unsupportedKinds: counted(value.unsupportedKinds, 'kind'), elsewhere: counted(value.elsewhere, 'name'), truncated: value.truncated === true,
 	};
 }
 

@@ -1110,6 +1110,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			case 'loadAccounts':
 				await loadAccountList(message.provider);
 				return;
+			case 'importResources':
+				await commands.executeCommand('cloudforge.importFromCloud', message.provider);
+				return;
 			case 'chooseFor':
 				accounts.provider = message.provider;
 				accounts.target = message.alias;

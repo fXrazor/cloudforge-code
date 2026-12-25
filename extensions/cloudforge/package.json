@@ -961,6 +961,12 @@
 				"icon": "$(cloud)"
 			},
 			{
+				"command": "cloudforge.importFromCloud",
+				"title": "%command.importFromCloud%",
+				"category": "%displayName%",
+				"icon": "$(cloud-download)"
+			},
+			{
 				"command": "cloudforge.linkCloudConnection",
 				"title": "%command.linkCloudConnection%",
 				"category": "%displayName%",
@@ -2401,6 +2407,11 @@
 					"command": "cloudforge.openCloudAccounts",
 					"when": "view == cloudforge.connections",
 					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.importFromCloud",
+					"when": "view == cloudforge.connections",
+					"group": "navigation@1"
 				},
 				{
 					"command": "cloudforge.linkCloudConnection",

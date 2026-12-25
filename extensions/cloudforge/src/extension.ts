@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { parseCloudInventory, parseGeneratedImport, type CloudImportRequest, type CloudInventory, type CloudName } from './canvas/cloudInventory';
+import { isCloudName, parseCloudInventory, parseGeneratedImport, type CloudImportAnswer, type CloudImportRequest, type CloudInventory, type CloudName } from './canvas/cloudInventory';
 import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload } from './canvas/existingCloudResources';
 import { randomBytes } from 'node:crypto';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
@@ -204,7 +204,7 @@ import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCh
 import { parseCloudDrift, type CloudDriftView } from './deploy/cloudDrift';
 import { deployedText, environmentOfVarFile, isEnvironmentUndecided, type EnvironmentStates } from './deploy/environmentState';
 import { varFileChoices } from './deploy/varFileChoice';
-import { planPastedTerraform } from './templates/pastedTerraform';
+import { planPastedTerraform, type PastedPlan } from './templates/pastedTerraform';
 import { ENGINE_CHOICES, effectiveEngine, engineChoiceKey, engineChoiceProblem, engineName, parseEngineChoice, type EngineChoice, type EngineName } from './deploy/engineChoice';
 import {
 	createCoordinatorRequestKey,
@@ -2487,7 +2487,8 @@ export function activate(context: ExtensionContext): void {
 	/** Unified per-architecture `-var-file` selection shared across Studio, Deployment Center, Deployment Studio and Command Palette. */
 	const selectedVarFileByArch = new Map<string, string | undefined>();
 	/** Set once the project controller is ready: pasted Terraform joins the files the way a template does. */
-	let importFromCloud: ((graph: CanvasGraphSnapshot, request: CloudImportRequest) => Promise<{ ok: boolean; message: string; addresses?: readonly string[] }>) | undefined;
+	let importFromCloud: ((graph: CanvasGraphSnapshot, request: CloudImportRequest) => Promise<CloudImportAnswer>) | undefined;
+	let addCloudImport: ((graph: CanvasGraphSnapshot, reviewId: string) => Promise<{ ok: boolean; message: string; addresses?: readonly string[] }>) | undefined;
 	let addPastedTerraform: ((graph: CanvasGraphSnapshot, text: string) => Promise<{ ok: boolean; message: string; addresses?: readonly string[] }>) | undefined;
 	let deployTargetGeneration = 0;
 	let deployTargetInventory: StudioInputInventory | undefined;
@@ -3341,6 +3342,9 @@ export function activate(context: ExtensionContext): void {
 		async onImportFromCloud(graph, request) {
 			return importFromCloud ? importFromCloud(graph, request) : { ok: false, message: l10n.t('Open an architecture of a CloudForge project first.') };
 		},
+		async onAddCloudImport(graph, reviewId) {
+			return addCloudImport ? addCloudImport(graph, reviewId) : { ok: false, message: l10n.t('Open an architecture of a CloudForge project first.') };
+		},
 		async onAddTerraform(graph, text) {
 			return addPastedTerraform ? addPastedTerraform(graph, text) : { ok: false, message: l10n.t('Open an architecture of a CloudForge project first.') };
 		},
@@ -3836,6 +3840,14 @@ export function activate(context: ExtensionContext): void {
 	context.subscriptions.push(commands.registerCommand('cloudforge.openCanvas', () => {
 		const graph = provider.getGraph();
 		canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
+	}));
+	context.subscriptions.push(commands.registerCommand('cloudforge.importFromCloud', (cloud?: unknown) => {
+		const graph = provider.getGraph();
+		if (!graph) {
+			void window.showInformationMessage(l10n.t('Open or create an architecture first. The imported resources go into its Terraform files.'));
+			return;
+		}
+		canvas.openCloudImport(toCanvasSnapshot(graph, currentArchitectureName), isCloudName(cloud) ? cloud : undefined);
 	}));
 	// A Problems row's code link (and the quick fix below) open the Studio form on the issue's field.
 	context.subscriptions.push(commands.registerCommand(SHOW_ISSUE_COMMAND, async (...args: unknown[]) => {
@@ -8739,6 +8751,8 @@ export function activate(context: ExtensionContext): void {
 		const architecture = await readyForTerraform(graph);
 		return architecture.ok ? confirmTerraform(architecture, text) : architecture;
 	};
+	/** The last import that was read for each architecture, until it is added or read again. */
+	const cloudImports = new Map<string, { readonly id: string; readonly sourceRevision: string; readonly planned: PastedPlan }>();
 	importFromCloud = async (graph, request) => {
 		const { workspaceId, architectureId } = graph;
 		const architecture = await readyForTerraform(graph);
@@ -8752,43 +8766,65 @@ export function activate(context: ExtensionContext): void {
 		});
 		const generated = answer.ok ? parseGeneratedImport(answer.value) : undefined;
 		if (!generated) {
-			const code = answer.ok ? undefined : answer.error.code;
-			return {
-				ok: false, message: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or its answer was unusable. Initialise providers first.')
-					: code === 'LIMIT_EXCEEDED' ? l10n.t('Reading these resources took too long. Pick fewer at once.')
-						: code === 'STALE_SOURCE' ? l10n.t('The architecture changed. Try again.')
-							: code === 'INVALID_STATE' ? l10n.t('One of these resources is already in this architecture, or the linked account changed. Refresh the list and try again.')
-								: l10n.t('CloudForge could not read these resources. Check that the linked cloud account is signed in.')
-			};
+			switch (answer.ok ? undefined : answer.error.code) {
+				case 'WORKSPACE_UNAVAILABLE': return { ok: false, message: l10n.t('No compatible local Terraform or OpenTofu engine was found, or its answer was unusable. Initialise providers first.') };
+				case 'LIMIT_EXCEEDED':
+				case 'REQUEST_TIMEOUT': return { ok: false, message: l10n.t('Reading these resources took too long. Choose fewer at once.') };
+				case 'STALE_SOURCE': return { ok: false, message: l10n.t('The architecture changed. Try again.') };
+				case 'INVALID_STATE': return { ok: false, link: true, message: l10n.t('CloudForge could not use the linked account. Check its sign-in in Cloud Accounts. If that is fine, one of these resources is already in this architecture: go back and refresh the list.') };
+				default: return { ok: false, link: true, message: l10n.t('CloudForge could not read these resources. Check that the linked cloud account is signed in.') };
+			}
 		}
-		const leftOut = generated.leftOut.map(item => l10n.t('Left out: {0}. {1}', item.name || item.type, item.reason));
 		if (!generated.terraform || !generated.resources.length) {
-			return { ok: false, message: (generated.detail ?? leftOut.join(' ')) || l10n.t('CloudForge could not read these resources.') };
+			return { ok: false, message: generated.detail ?? l10n.t('CloudForge could not write Terraform for any of these resources.'), leftOut: generated.leftOut };
 		}
 		// Reading took a while, so the files may have changed.
 		const now = await readyForTerraform(graph);
 		if (!now.ok || now.sourceRevision !== architecture.sourceRevision) {
 			return now.ok ? { ok: false, message: l10n.t('The architecture changed while CloudForge was reading the cloud. Try again.') } : now;
 		}
-		cachedCloudResources.clear();
-		return confirmTerraform(now, generated.terraform, [
-			...leftOut,
-			...generated.resources.filter(item => item.changes.length).map(item => l10n.t('{0} is not exactly as in the cloud yet. The first deployment would set: {1}.', item.name, item.changes.join(', '))),
-		]);
+		const planned = planPastedTerraform({ architectureName: now.architectureName, existing: now.files, text: generated.terraform, fromCloud: true });
+		if ('problem' in planned) {
+			return { ok: false, message: planned.problem };
+		}
+		const id = randomBytes(12).toString('hex');
+		cloudImports.set(architectureId, { id, sourceRevision: now.sourceRevision, planned });
+		return {
+			ok: true, review: {
+				id, terraform: generated.terraform, files: planned.plan.files.map(file => file.fileName), resources: generated.resources, leftOut: generated.leftOut,
+				notes: planned.notes, secrets: [...new Set([...generated.resources.flatMap(item => item.secrets), ...planned.secrets])],
+			}
+		};
 	};
-	/** `cloud`: what to know about resources that came from the linked account. */
-	const confirmTerraform = async (architecture: Extract<Awaited<ReturnType<typeof readActiveArchitecture>>, { ok: true }>, text: string, cloud?: readonly string[]): Promise<{ ok: boolean; message: string; addresses?: readonly string[] }> => {
-		const planned = planPastedTerraform({ architectureName: architecture.architectureName, existing: architecture.files, text, fromCloud: !!cloud });
+	addCloudImport = async (graph, reviewId) => {
+		const kept = cloudImports.get(graph.architectureId);
+		const architecture = await readyForTerraform(graph);
+		if (!architecture.ok) {
+			return architecture;
+		}
+		if (kept?.id !== reviewId || kept.sourceRevision !== architecture.sourceRevision) {
+			return { ok: false, message: l10n.t('The architecture changed after this was read. Read the resources again.') };
+		}
+		const { plan, addresses } = kept.planned;
+		const applied = await applyNewArchitectureFiles(architecture.sourceRevision, plan.files, true);
+		if (!applied.ok) {
+			return { ok: false, message: applied.message };
+		}
+		cloudImports.delete(graph.architectureId);
+		cachedCloudResources.clear();
+		return { ok: true, message: l10n.t('Imported {0}. Deploy to take them over.', plan.summary), addresses };
+	};
+	const confirmTerraform = async (architecture: Extract<Awaited<ReturnType<typeof readActiveArchitecture>>, { ok: true }>, text: string): Promise<{ ok: boolean; message: string; addresses?: readonly string[] }> => {
+		const planned = planPastedTerraform({ architectureName: architecture.architectureName, existing: architecture.files, text });
 		if ('problem' in planned) {
 			return { ok: false, message: planned.problem };
 		}
 		const add = l10n.t('Add to {0}', architecture.architectureName);
 		const listed = planned.addresses.slice(0, 12).join(', ') + (planned.addresses.length > 12 ? l10n.t(' and {0} more', planned.addresses.length - 12) : '');
 		const fileNames = planned.plan.files.map(file => file.fileName).join(', ');
-		const notes = [...cloud ?? [], ...planned.notes];
 		const picked = await window.showInformationMessage(
-			cloud ? l10n.t('Import these resources into {0}?', architecture.architectureName) : l10n.t('Add this Terraform to {0}?', architecture.architectureName),
-			{ modal: true, detail: [...(listed ? [listed, ''] : []), (cloud ? l10n.t('Writes to {0}. Nothing in the cloud changes. They belong to this architecture after the next deployment.', fileNames) : l10n.t('Writes to {0}. Nothing is deployed.', fileNames)), ...(notes.length ? ['', ...notes.slice(0, 14).map(note => '• ' + note), ...(notes.length > 14 ? [l10n.t('• and {0} more changes', notes.length - 14)] : [])] : [])].join('\n') },
+			l10n.t('Add this Terraform to {0}?', architecture.architectureName),
+			{ modal: true, detail: [...(listed ? [listed, ''] : []), l10n.t('Writes to {0}. Nothing is deployed.', fileNames), ...(planned.notes.length ? ['', ...planned.notes.slice(0, 14).map(note => '• ' + note), ...(planned.notes.length > 14 ? [l10n.t('• and {0} more changes', planned.notes.length - 14)] : [])] : [])].join('\n') },
 			add,
 		);
 		if (picked !== add) {
@@ -8796,7 +8832,7 @@ export function activate(context: ExtensionContext): void {
 		}
 		const applied = await applyNewArchitectureFiles(architecture.sourceRevision, planned.plan.files, true);
 		return applied.ok
-			? { ok: true, message: (cloud ? l10n.t('Imported {0}. Deploy to take them over.', planned.plan.summary) : l10n.t('Added {0}.', planned.plan.summary)) + (planned.secrets.length ? ' ' + l10n.t('Set {0} under Variables before you deploy.', planned.secrets.join(', ')) : ''), addresses: planned.addresses }
+			? { ok: true, message: l10n.t('Added {0}.', planned.plan.summary) + (planned.secrets.length ? ' ' + l10n.t('Set {0} under Variables before you deploy.', planned.secrets.join(', ')) : ''), addresses: planned.addresses }
 			: { ok: false, message: applied.message };
 	};
 	const createGeneratedArchitecture = async (name: string, files: readonly { readonly fileName: string; readonly contents: string }[], layout?: TemplateLayoutSeed): Promise<boolean> => {

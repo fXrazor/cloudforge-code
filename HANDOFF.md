@@ -1,5 +1,64 @@
 # CloudForge Code OSS handoff
 
+## Unfinished work, 25 December 2026
+
+Start here when you take over. Checked on GitHub on 25 December, 17:25; look at the state of each pull request again. Work that exists only on Dale's PC, with its folders, is in HANDOFF.md of cloudforge-backend, which is private.
+
+### Open now
+
+| What | Where | State | Next step |
+| --- | --- | --- | --- |
+| Canvas stays still when a design updates | code #137, `claude/project-thread-qxp1vx` | Done, waits for Dale | Merge. Conflicts with #135 in HANDOFF.md and DesignCanvas.tsx: keep both sides |
+| Diagrams grow when resized, boards can be renamed | code #135, `claude/project-thread-f4xxo7` | Done, waits for Dale | Merge |
+| Second bug pass on the service | cloudforge-backend #61 | Merged | None |
+| AI chat edits the canvas directly, a plain resource is built in about a second, agents have a name and colour | `claude/project-thread-dun4ng`, no pull request | Done, main is merged into it | Its backend and agent parts are on Dale's PC only, on branches with the same name. They wait for Dale's OK to push |
+| Choosing a project and architecture in the Agents window and the AI chat | same branch | Done | Its CloudForge Orca part waits for the same OK |
+| Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
+| GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
+
+Asked for and not started, after the dun4ng work: a better list of models, and mind maps or Kanban boards made from a design.
+
+### Not in the installed app
+
+The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Merged since and not in it: company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
+
+### Never tried
+
+Everything since 21 December was tested with unit tests, Chromium, Wine and stand-ins. Still open, most important first:
+
+1. The Windows app itself: open a project, edit, save, restore, delete and bring back.
+2. One real deployment, a drift check and an import from a real cloud account.
+3. AI chat and CloudForge Agents with a real model, with Claude and ChatGPT signed in, and with an OpenRouter key.
+4. Sharing a project with a real GitHub account, a real PDF in Quiz Studio, a real PowerPoint.
+
+Each area has a checklist in the project's files (folders named after the work, `TEST-CHECKLIST*.md`).
+
+### Waits for a decision by Dale
+
+- Live sharing between people. It needs a hosted service and accounts.
+- The next feature after the cloud import. Ideas on the list: a timer that cleans up labs, who changed a resource, agents that can read what the account already has.
+- The Orca repository's new name, `cloudforge-orca`. Only Dale can rename it.
+- The checks of cloudforge-agent wait for runners that we do not have, so they never run. They could move to GitHub's own runners.
+- Before an installer goes to other people: the Agents bundle holds Anthropic's Claude Agent SDK, which is not open source. Check its terms.
+
+### Known limits
+
+- Deploy takes local state only. An architecture imports from one linked subscription.
+- draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
+- Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Choose a project and architecture in one list, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a change in CloudForge Orca. Dale: opening the agents app must be a case of choosing a project and an architecture and building there, with the canvas always linked.
+
+- `src/project/places.ts` finds the projects (the open one and up to 20 opened before) and `src/aiStudio/placesView.ts` draws the one list for the Agents window and the AI chat. A page can only choose what its list offers.
+- Another project opens in its own window, or comes to the front when it is open already. `openPlace` leaves the choice in `globalState` for that window (`cloudforge.nextPlace`, 5 minutes); `arrive` there opens the architecture and then the agents or the chat.
+- The Agents window follows the open architecture (`followAgents`), and the canvas follows a click in its left list. That click needs CloudForge Orca with `cloudforge-agents-place`; with an older build only the list works. What CloudForge itself brought to the front comes back once as an echo (`brought` in agents.ts) and is not a choice.
+- Every Agents page shares one server, so bringing something to the front moves the pages of other CloudForge windows too. Such a window says so, and gets its own architecture back when it has the focus.
+- The columns of a project go to its main window (`_cloudforge.applyEditorGrid`, `_cloudforge.readEditorGrid`). `vscode.setEditorLayout` uses the window in front, so the Agents window got the columns, and a project could be saved with empty ones.
+- Known limits: clicking an architecture of another project in the left list does not open that project. Live editing is allowed for each architecture, so it is off after a switch. Architectures shared before stand outside a project in the left list until they are opened again.
+- Checked in a development copy of the Windows app with two projects: both lists, the left list, another project closed and open, a restart. All extension tests pass. Not tested: "Open another project…", "New architecture…" and "New project…" from the list, a window without a project.
+
 ## Every agent has its own name and colour, 25 December 2026
 
 Claude, branch `claude/project-thread-dun4ng`, with a change in the service (`fXrazor/cloudforge-backend`, `service/src/live/mod.rs`, same branch name). Dale: agents that edit need a random name and colour, and it must say which agent made an edit.
@@ -18,6 +77,27 @@ Claude, branch `claude/project-thread-dun4ng`. Dale: "build a VM" in CloudForge 
 - Other build requests in the Agents window get what the library has for the resources they name. What is added to a message stays in later requests, or a model on this computer reads the whole conversation again.
 - `OPENCODE_DISABLE_AGENTS_SKILLS` keeps the person's own skills for other tools out of the instructions. An agent chat that was open before keeps its long instructions; a new chat has the short ones.
 - ChatGPT and Claude subscriptions do not go through the bridge. They get the shorter instructions, not the direct build.
+
+## Import from large cloud accounts, 25 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale has thousands of resources in Azure and asked for better discovery, an easy selection and a scope. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- `studio/src/cloudImport.ts`: `cloudFacets` (filters with counts), `cloudGroups` by group, type or region, and `alsoUsed`, which finds resources that the reviewed Terraform names by ID but that were not picked. It needs no extra question to the cloud.
+- `CloudImportDialog.tsx`: groups start closed above 60 rows and show 100 rows at a time, so 4,000 resources open in under 0.2 seconds.
+- Limits: 10,000 rows and 500 resources at once. 500 is in four places: `cloudInventory.ts`, `cloudForgeServiceChannel.ts`, `cloud_import/mod.rs` and the protocol file. `planPastedTerraform` has wider limits for text from the cloud.
+- Dale pointed to Terraform's query files (`.tfquery.hcl`). Checked with the provider schemas: AzureRM 5.16 lists 61 of our 224 Azure types, and `azurerm_virtual_network` needs a resource group for each question. Not in OpenTofu 1.13. So the list stays on Azure Resource Graph.
+- One architecture imports from the linked subscription only. Importing from several needs provider aliases with a link of their own (`setCloudConnection` with `alias`); not built.
+- Checked: type checks, all Studio and extension tests, the broker tests (the 6 that need Windows paths fail here, as before), the window in Chromium with 4,248 resources, light and dark. Not tested: the Windows app, a real cloud account.
+
+## Import from the cloud in four steps, 25 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale: bringing in resources from a cloud account must work properly and have a clear workflow. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- `studio/src/CloudImportDialog.tsx` has the steps Account, Resources, Review and Deploy. It stays mounted while it is closed, because reading goes on; it opens again when the review is ready. `turn` starts it again.
+- Reading and adding are now two messages. `importFromCloud` is answered with `cloudImportReview` and writes nothing. `addCloudImport` names the review by its id; the host keeps the Terraform (`cloudImports` in extension.ts) and refuses when the files changed. The native confirmation is only for pasted Terraform now.
+- Also opened from the library, from Cloud Accounts and by the command `cloudforge.importFromCloud`, which takes a cloud as its argument.
+- Decided again after looking at the documentation: Terraform's own import blocks stay the base. `terraform query` is not in OpenTofu and lists 23 of the 40 Azure types that we had. Terraformer was archived in March 2026. Azure Export for Terraform is Azure only; the backend uses its table of types.
+- Checked: type checks, all Studio and extension unit tests, the window in Chromium. The Terraform from the real AzureRM provider and a stand-in for Azure went through this code and was deployed: 9 imported, 0 changed. Not tested: the Windows app, a real cloud account.
 
 ## Company rules and quota before a deployment, 24 December 2026
 

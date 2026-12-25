@@ -13,6 +13,8 @@ import { planTemplateImport, type HclFile, type ImportPlan, type PlannedFile } f
 
 export const MAX_PASTED_TERRAFORM = 200_000;
 const MAX_PASTED_BLOCKS = 500;
+/** What a large import from the cloud can need: a resource and an `import` block for each of 500 resources, and what ties them together. */
+const CLOUD_LIMITS = { characters: 1_500_000, blocks: 4000 };
 
 const LABELS: Readonly<Record<string, number>> = { resource: 2, data: 2, ephemeral: 2, module: 1, variable: 1, output: 1, provider: 1, check: 1, locals: 0, terraform: 0, moved: 0, import: 0, removed: 0 };
 const IDENTIFIER = /^[A-Za-z_][\w-]*$/;
@@ -35,17 +37,17 @@ export function looksLikeTerraform(text: string): boolean {
 }
 
 /** Reads pasted Terraform. `undefined` when the text is something else. */
-export function readPastedTerraform(raw: string): PastedRead | undefined {
+export function readPastedTerraform(raw: string, limits = { characters: MAX_PASTED_TERRAFORM, blocks: MAX_PASTED_BLOCKS }): PastedRead | undefined {
 	if (!looksLikeTerraform(raw)) {
 		return undefined;
 	}
-	if (raw.length > MAX_PASTED_TERRAFORM) {
+	if (raw.length > limits.characters) {
 		return { problem: 'This is too much Terraform to paste at once. Add it as a .tf file instead.' };
 	}
 	const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 	const blocks = scanTerraformBlocks(text, 'pasted.tf');
-	if (blocks.length > MAX_PASTED_BLOCKS) {
-		return { problem: `Paste at most ${MAX_PASTED_BLOCKS} blocks at once.` };
+	if (blocks.length > limits.blocks) {
+		return { problem: `Paste at most ${limits.blocks} blocks at once.` };
 	}
 	let at = 0;
 	for (const block of [...blocks, undefined]) {
@@ -118,7 +120,7 @@ export interface PastedPlan {
 }
 
 export function planPastedTerraform(input: { readonly architectureName: string; readonly existing: readonly HclFile[]; readonly text: string; /** The text came from the linked cloud account, so its `import` blocks belong here. */ readonly fromCloud?: boolean }): PastedPlan | { readonly problem: string } {
-	const read = readPastedTerraform(input.text);
+	const read = input.fromCloud ? readPastedTerraform(input.text, CLOUD_LIMITS) : readPastedTerraform(input.text);
 	if (!read) {
 		return { problem: 'This is not Terraform.' };
 	}

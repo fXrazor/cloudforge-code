@@ -20,7 +20,7 @@ import { readPenSettings, rememberPenSettings, type PenSettings } from './penSet
 import { endpointElementId, remapEndpoint } from './connectionEndpoints.ts';
 import { VariablePanel } from './VariablePanel.tsx';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
-import { requestAddTerraform, requestCloudImport, type AddedTerraform } from './inputFiles.ts';
+import { requestAddCloudImport, requestAddTerraform, requestCloudImport, type AddedTerraform } from './inputFiles.ts';
 import { exportableArchitecture } from './variables.ts';
 import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
 import { storedShapeLook } from './shapeLook.ts';
@@ -120,7 +120,7 @@ import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAc
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
 import { CloudImportDialog, cloudListKey } from './CloudImportDialog.tsx';
-import type { CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
+import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { ComponentLibrary } from './ComponentLibrary.tsx';
 import { clearSpot, componentBounds, componentBoxes, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
@@ -482,10 +482,10 @@ export function Studio() {
 		setCloudLists(current => ({ ...current, [key]: { ...(refresh ? {} : current[key]), loading: true } }));
 		hostBridge.post({ type: 'requestCloudResources', provider, ...(region ? { region } : {}), ...(refresh ? { refresh: true } : {}) });
 	}, [hostBridge]);
-	const openCloudImport = useCallback(() => {
+	const openCloudImport = useCallback((start?: CloudName) => {
 		// Asked again each time: something may have been imported, linked or removed since.
 		setCloudLists({});
-		setCloudImportOpen(true);
+		setCloudImport(current => ({ open: true, start, turn: (current?.turn ?? 0) + 1 }));
 	}, []);
 	const requestAzureExistingResources = useCallback((armType: string, refresh = false) => {
 		if (!hostBridge.isHosted || !knownArmType(armType)) { return; }
@@ -550,7 +550,8 @@ export function Studio() {
 	const [scaffoldInventory, setScaffoldInventory] = useState<ScaffoldInventory | undefined>(undefined);
 	const [addProjectFiles, setAddProjectFiles] = useState(true);
 	// Organise files: move blocks of a large file into files by purpose (Rust previewBlockMoves).
-	const [cloudImportOpen, setCloudImportOpen] = useState(false);
+	/** Kept while it is closed, because reading the cloud goes on. */
+	const [cloudImport, setCloudImport] = useState<{ readonly open: boolean; readonly start?: CloudName; readonly turn: number }>();
 	const [cloudLists, setCloudLists] = useState<Readonly<Record<string, { readonly loading: boolean; readonly data?: CloudInventory }>>>({});
 	const [organiseOpen, setOrganiseOpen] = useState(false);
 	const [organiseImportFile, setOrganiseImportFile] = useState<string>();
@@ -1685,6 +1686,9 @@ export function Studio() {
 				case 'cancelValidation':
 					setValidating(false);
 					setMessage('Validation cancelled');
+					break;
+				case 'openCloudImport':
+					openCloudImport(incoming.provider);
 					break;
 				case 'openExport': {
 					const exportMenu = document.querySelector<HTMLDetailsElement>('.shell-export');
@@ -2968,18 +2972,21 @@ export function Studio() {
 		setMessage('Checking the Terraform…');
 		return showAdded(snapshot, await requestAddTerraform(hostBridge, snapshot.sourceRevision, text));
 	};
-	const importFromCloud = async (request: CloudImportRequest): Promise<string | undefined> => {
-		const snapshot = hostGraphRef.current; if (!snapshot) { return 'Open an architecture first.'; }
-		const result = await requestCloudImport(hostBridge, snapshot.sourceRevision, request);
+	const readFromCloud = async (request: CloudImportRequest): Promise<CloudImportAnswer> => {
+		const snapshot = hostGraphRef.current;
+		return snapshot ? requestCloudImport(hostBridge, snapshot.sourceRevision, request) : { ok: false, message: 'Open an architecture first.' };
+	};
+	const addFromCloud = async (reviewId: string): Promise<AddedTerraform> => {
+		const snapshot = hostGraphRef.current; if (!snapshot) { return { ok: false, message: 'Open an architecture first.' }; }
+		const result = await requestAddCloudImport(hostBridge, snapshot.sourceRevision, reviewId);
 		showAdded(snapshot, result);
-		return result.ok ? undefined : result.message;
+		return result;
 	};
 	const showAdded = (snapshot: { readonly architectureId: string }, result: AddedTerraform): boolean => {
 		setMessage(result.message);
 		if (result.ok && result.addresses?.length) { pendingAdded.current = { architectureId: snapshot.architectureId, addresses: new Set(result.addresses), since: Date.now() }; setPendingLayoutTick(tick => tick + 1); }
 		return result.ok;
 	};
-	const cloudImportFirst = quickAddDefaultProvider(architecture.resources.map(item => item.provider)) ?? 'azure';
 	/** Terraform pasted into a quick sketch: drawn, with its code kept until the sketch becomes a project. */
 	const canSketchTerraform = hostBridge.isHosted && !hostSnapshot && drawing;
 	const addSketchTerraform = async (text: string): Promise<boolean> => {
@@ -3203,7 +3210,7 @@ export function Studio() {
 					isDirty: hostBaseline ? history.present !== hostBaseline : history.past.length > 0,
 					missingProjectFiles: projectFileAdditions.length,
 					onOrganiseFiles: organiseFileBlocks.length > 1 ? openOrganise : undefined,
-					onImportCloud: canAddTerraform ? openCloudImport : undefined,
+					onImportCloud: canAddTerraform ? () => openCloudImport() : undefined,
 					validating,
 					saving,
 					focusMode,
@@ -3219,7 +3226,7 @@ export function Studio() {
 					onSaveAsTemplate: () => hostBridge.post({ type: 'runHostAction', action: 'saveAsTemplate' }),
 				} : undefined} />
 			<div className="studio-body">
-				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onPaletteVersion={hostSnapshot ? (provider, version) => hostBridge.post({ type: 'selectPaletteVersion', provider, version }) : undefined} onUpgradeProvider={hostSnapshot ? runHostUpgradeProvider : undefined} onOpenProviderLibrary={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openProviderLibrary' }) : undefined} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
+				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onPaletteVersion={hostSnapshot ? (provider, version) => hostBridge.post({ type: 'selectPaletteVersion', provider, version }) : undefined} onUpgradeProvider={hostSnapshot ? runHostUpgradeProvider : undefined} onOpenProviderLibrary={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openProviderLibrary' }) : undefined} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onImportCloud={canAddTerraform ? () => openCloudImport() : undefined} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
 					onComponentsOpen={openComponents} onReady={id => addReady(id)} onPatterns={openPatterns} onDiagrams={openDiagrams} componentPanel={patternsOpen && diagramsPicked ? <DiagramLibrary onAdd={id => addReady(id)} onClose={() => setPatternsOpen(false)}/> : patternsOpen ? <PatternLibrary onAdd={id => addReady(id)} onClose={() => { setPatternsOpen(false); setLibraryOpen(false); }} onDeployable={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined}/> : componentsOpen && <ComponentLibrary components={components} project={hostBridge.isHosted ? componentHome.project : 'this project'} loose={componentHome.loose} onMoveIn={() => hostBridge.post({ type: 'componentsMoveIn' })} currentArchitecture={architecture.name} naming={namingComponent} onNamed={() => setNamingComponent(undefined)}
 						onBack={() => setComponentsOpen(false)} onClose={() => { setComponentsOpen(false); setLibraryOpen(false); }} onAdd={item => insertComponent(item.id)}
 						onRename={(componentId, name) => hostBridge.isHosted ? hostBridge.post({ type: 'componentRename', componentId, name }) : changeLocalComponents(list => list.map(item => item.id === componentId ? { ...item, name } : item))}
@@ -3265,7 +3272,7 @@ export function Studio() {
 						{hostBridge.isHosted && assistantScope
 							? assistantOpen ? !presenting && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}
 								onQuickAdd={quickAdd} offers={canvasShown && !documentOpen ? (text, done) => <DrawOffers {...withoutAi} text={text} onDone={done}/> : undefined}/>
-								: canvasShown && !presenting && !documentOpen && <ChatBar onOpen={text => { setAssistantStart(text); setAssistantOpen(true); }} onQuickAdd={quickAdd} onImportCloud={canAddTerraform && !architecture.resources.length ? openCloudImport : undefined}/>
+								: canvasShown && !presenting && !documentOpen && <ChatBar onOpen={text => { setAssistantStart(text); setAssistantOpen(true); }} onQuickAdd={quickAdd} onImportCloud={canAddTerraform && !architecture.resources.length ? () => openCloudImport() : undefined}/>
 							: canvasShown && !presenting && !documentOpen && <CommandBar {...withoutAi} onQuickAdd={quickAdd}/>}
 						{canvasShown && !presenting && !documentOpen && !buildDraft && <AgentNews architecture={architecture} edits={agentEdits} onShow={showAgentChange} onHistory={hostBridge.isHosted ? () => { setInspectorOpen(true); setDetailTab('history'); } : undefined} onClose={() => setAgentEdits(edits => edits.filter(edit => edit.state === 'working'))}/>}
 						{documentOpen && canvasShown && <DocumentView architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
@@ -3362,7 +3369,7 @@ export function Studio() {
 			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
 			{studioRestore && hostSnapshot && studioRestore.scopeKey === autoSaveScopeKey(hostSnapshot) && <StudioRestoreDialog bridge={hostBridge} revisionId={studioRestore.revisionId} onClose={closeStudioRestore} />}
 			{workspaceResource && <ResourceWorkspace onOpenTerraform={hostSnapshot ? fileName => hostBridge.post({ type: 'openSourceLocation', fileName, sourceRevision: hostSnapshot.sourceRevision }) : undefined} saveFeedback={saveFeedback} formDispatch={dispatchLiveCanvasEdit} open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={hostBridge.isHosted ? { byLocation: azureVmSizesByLocation, onLoad: requestAzureVmSizes, pricesByLocation: azureVmPricesByLocation, onLoadPrices: requestAzureVmPrices } : undefined} azureAksOfferings={hostBridge.isHosted ? { byLocation: azureAksVersionsByLocation, onLoad: requestAzureAksVersions } : undefined} azureDiskOfferings={hostBridge.isHosted ? { byLocation: azureDiskSkusByLocation, onLoad: requestAzureDiskSkus } : undefined} azureVmImageOfferings={hostBridge.isHosted ? { byLocation: azureVmImagesByLocation, onLoad: requestAzureVmImages } : undefined} awsInstanceTypeOfferings={hostBridge.isHosted ? { byRegion: awsInstanceTypesByRegion, onLoad: requestAwsInstanceTypes } : undefined} awsEksOfferings={hostBridge.isHosted ? { byRegion: awsEksVersionsByRegion, onLoad: requestAwsEksVersions } : undefined} gcpMachineTypeOfferings={hostBridge.isHosted ? { byLocation: gcpMachineTypesByLocation, onLoad: requestGcpMachineTypes } : undefined} gcpGkeOfferings={hostBridge.isHosted ? { byLocation: gcpGkeVersionsByLocation, onLoad: requestGcpGkeVersions } : undefined} azurePostgresOfferings={hostBridge.isHosted ? { byLocation: azurePostgresSkusByLocation, onLoad: requestAzurePostgresSkus } : undefined} awsRdsOfferings={hostBridge.isHosted ? { byKey: awsRdsOfferingsByKey, onLoad: requestAwsRdsOfferings } : undefined} gcpSqlOfferings={hostBridge.isHosted ? { byLocation: gcpSqlTiersByLocation, onLoad: requestGcpSqlTiers } : undefined} azureStorageOfferings={hostBridge.isHosted ? { byLocation: azureStorageSkusByLocation, onLoad: requestAzureStorageSkus } : undefined} awsAzOfferings={hostBridge.isHosted ? { byRegion: awsAzsByRegion, onLoad: requestAwsAvailabilityZones } : undefined} gcpZoneOfferings={hostBridge.isHosted ? { byLocation: gcpZonesByLocation, onLoad: requestGcpZones } : undefined} liveInventoryOfferings={hostBridge.isHosted ? { azureResourceGroups: azureResourceGroupsState, onLoadAzureResourceGroups: requestAzureResourceGroups, awsVpcsByRegion, onLoadAwsVpcs: requestAwsVpcs, gcpNetworks: gcpNetworksState, onLoadGcpNetworks: requestGcpNetworks } : undefined} existingCloud={hostBridge.isHosted ? { byType: azureExistingByType, onLoad: requestAzureExistingResources, onUse: chooseExistingCloudResource } : undefined} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
-			{cloudImportOpen && hostSnapshot && <CloudImportDialog architectureName={architecture.name} provider={cloudImportFirst === 'gcp' ? 'google' : cloudImportFirst} awsRegion={defaultRegionFor(architecture, 'aws')} awsRegions={hostCloudRegions.aws?.regions.map(region => region.name) ?? providerRegions.aws} lists={cloudLists} dirty={canvasDirty} onLoad={loadCloudList} onLink={openDeployCloudAccounts} onImport={importFromCloud} onClose={() => setCloudImportOpen(false)} />}
+			{cloudImport && hostSnapshot && <CloudImportDialog key={hostSnapshot.architectureId} open={cloudImport.open} start={cloudImport.start} turn={cloudImport.turn} architectureName={architecture.name} awsRegion={defaultRegionFor(architecture, 'aws')} awsRegions={hostCloudRegions.aws?.regions.map(region => region.name) ?? providerRegions.aws} lists={cloudLists} dirty={canvasDirty} onLoad={loadCloudList} onLink={openDeployCloudAccounts} onRead={readFromCloud} onAdd={addFromCloud} onDeploy={showDeploy} onReady={() => setCloudImport(current => current && { ...current, open: true })} onClose={() => setCloudImport(current => current && { ...current, open: false })} />}
 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseImportFile ?? organiseAdvice?.fileName} dirty={organiseDirty} checking={saving} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
 			{hostBridge.isHosted && !hostSnapshot && <NewProjectDialog open={setupOpen} busy={setupBusy} error={setupError}
 				sketchName={drawing && sketch && (sketch.id || hasStartCanvasContent(architecture)) ? sketch.name : undefined}
