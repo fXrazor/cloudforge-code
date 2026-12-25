@@ -12,7 +12,7 @@ Claude, branch `claude/project-thread-5v0zrg`, on top of `claude/project-thread-
 - Fixed on the way: a new name for a resource that was not saved yet gave a false conflict on every refresh, because the graph arrives with the Terraform name first.
 - The other way round, something deleted on the canvas and changed in the files comes back without a question, as before.
 - A refresh with a long undo list is fast (own commit). Undo steps stay whole states, but they share their entries: `snapshotRebaser` works out once what the refresh changed, and `remember` merges or renames each entry once for all steps. With 100 steps, in a cloud container: 1,000 resources from about 450 ms to 45 ms, 2,000 from about 870 ms to 110 ms. So never write into an entry of an architecture that is in the history; make a copy. What undo does is unchanged: 30,000 random histories gave the same result with the old and the new code.
-- Open for Dale: whether Ctrl+Z takes back only your own edits, with a separate undo for agents. Now it takes back both. After that comes sending differences only.
+- Decided by Dale on 25 December: Ctrl+Z keeps taking back the latest edit, also when an agent made it. No separate undo for agents. The next step of the design is sending differences only; it is not started.
 - Checked: type check, all Studio unit tests, and the three ways out in Chromium with made-up messages. Not tested: the Windows app.
 
 ## Unfinished work, 25 December 2026
