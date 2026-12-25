@@ -1,0 +1,155 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { cloudOf, directBuild, DirectLane, namedTypes, plainRequest, withCloud, type DirectCanvas } from '../src/aiStudio/directBuild.ts';
+import type { BridgeRequest } from '../src/aiStudio/aiStudioModel.ts';
+
+test('a plain request for one resource names its type, anything more is for the model', () => {
+	const types = Object.fromEntries(['build an azure vm', 'Build a VM', 'please create me a linux VM in Azure.', 'can you add a key vault to the canvas?', 'add a storage account', 'build an ec2 instance', 'make a vm on aws', 'add a windows server please'].map(text => [text, plainRequest(text.replace('?', ''), 'azurerm')]));
+	assert.deepEqual(types, {
+		'build an azure vm': 'azurerm_linux_virtual_machine',
+		'Build a VM': 'azurerm_linux_virtual_machine',
+		'please create me a linux VM in Azure.': 'azurerm_linux_virtual_machine',
+		'can you add a key vault to the canvas?': 'azurerm_key_vault',
+		'add a storage account': 'azurerm_storage_account',
+		'build an ec2 instance': 'aws_instance',
+		'make a vm on aws': 'aws_instance',
+		'add a windows server please': 'azurerm_windows_virtual_machine'
+	});
+	for (const text of ['build a vm with two disks', 'build a vm called web', 'how do I build a vm?', 'delete the vm', 'build a vm and a database', 'build a vm in my hub network', 'add a vm on azure and aws']) {
+		const type = plainRequest(text, 'azurerm');
+		assert.ok(!type || !/virtual_machine$/.test(type), `${text}: ${type}`);
+	}
+	assert.equal(plainRequest('build a vm', undefined), undefined);
+	assert.deepEqual(['a vm', 'a vm on AWS'].map(text => withCloud(text, 'azurerm')), ['a vm azure', 'a vm on AWS']);
+	assert.deepEqual(namedTypes('add two VMs called web behind a network security group', 'azurerm'), ['azurerm_network_security_group', 'azurerm_linux_virtual_machine']);
+	assert.equal(cloudOf(['aws_vpc', 'azurerm_subnet', 'azurerm_key_vault', null]), 'azurerm');
+});
+
+const VM = `resource "azurerm_resource_group" "main" {
+  name     = "\${var.prefix}-vm"
+  location = var.location
+}
+resource "azurerm_virtual_network" "main" {
+  name                = "\${var.prefix}-vnet"
+  address_space       = ["10.42.0.0/16"]
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+}
+resource "azurerm_subnet" "vm" {
+  name                 = "vm"
+  resource_group_name  = azurerm_resource_group.main.name
+  virtual_network_name = azurerm_virtual_network.main.name
+  address_prefixes     = ["10.42.1.0/24"]
+}
+resource "azurerm_network_interface" "vm" {
+  name                = "\${var.prefix}-vm"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  ip_configuration {
+    name      = "private"
+    subnet_id = azurerm_subnet.vm.id
+  }
+}
+resource "azurerm_linux_virtual_machine" "vm" {
+  name                  = "\${var.prefix}-vm"
+  resource_group_name   = azurerm_resource_group.main.name
+  network_interface_ids = [azurerm_network_interface.vm.id]
+  admin_ssh_key {
+    username   = "azureuser"
+    public_key = var.ssh_public_key
+  }
+}
+resource "azurerm_bastion_host" "developer" {
+  name               = "bastion"
+  virtual_network_id = azurerm_virtual_network.main.id
+}
+resource "azurerm_key_vault" "lab" {
+  name = "\${substr(var.prefix, 0, 12)}-kv"
+}
+variable "prefix" {
+  type    = string
+  default = "cloudforge"
+}
+variable "location" {
+  type    = string
+  default = "uksouth"
+}
+variable "ssh_public_key" {
+  type = string
+}
+`;
+const build = (existing: string, target = 'azurerm_linux_virtual_machine.vm') => directBuild({ target, template: [{ fileName: 'main.tf', contents: VM }], templateId: 't.vm', templateName: 'Linux VM', templateVersion: '1.0.0', existing: existing ? [{ fileName: 'main.tf', contents: existing }] : [], architectureName: 'Shop' });
+const added = (hcl: string) => [...hcl.matchAll(/^(?:resource|variable) "(.+?)"(?: "(.+?)")? \{/gm)].map(match => [match[1], match[2]].filter(Boolean).join('.'));
+
+test('a VM brings what it needs, goes into what is there, and a second one gets its own name', () => {
+	const alone = build('')!;
+	assert.deepEqual([added(alone.hcl), alone.inside, alone.fill], [
+		['azurerm_resource_group.main', 'azurerm_virtual_network.main', 'azurerm_subnet.vm', 'azurerm_network_interface.vm', 'azurerm_linux_virtual_machine.vm', 'prefix', 'location', 'ssh_public_key'], [], ['ssh_public_key']]);
+
+	const group = build('resource "azurerm_resource_group" "new-group-1" {\n  name = "new-group-1"\n}\n')!;
+	assert.deepEqual(group.inside, ['azurerm_resource_group.new-group-1']);
+	assert.ok(!group.hcl.includes('azurerm_resource_group.main') && !added(group.hcl).some(name => name.startsWith('azurerm_resource_group')));
+
+	const second = build(alone.hcl)!;
+	assert.deepEqual([added(second.hcl), second.address, second.inside], [['azurerm_network_interface.vm_2', 'azurerm_linux_virtual_machine.vm_2'], 'azurerm_linux_virtual_machine.vm_2', ['azurerm_resource_group.main', 'azurerm_subnet.vm']]);
+	assert.match(second.hcl, /"vm_2" \{\n {2}name {18}= "\$\{var\.prefix\}-vm-2"/);
+	assert.match(second.hcl, /name {6}= "private"/);
+	assert.match(second.hcl, /network_interface_ids = \[azurerm_network_interface\.vm_2\.id\]/);
+
+	const network = 'resource "azurerm_virtual_network" "hub" {\n  name = "hub"\n}\n';
+	assert.equal(build(network), undefined, 'a second network is a choice');
+	assert.equal(build(network + 'resource "azurerm_subnet" "bastion" {\n  name = "AzureBastionSubnet"\n  virtual_network_name = azurerm_virtual_network.hub.name\n}\n'), undefined);
+	assert.equal(build('', 'azurerm_key_vault.none'), undefined);
+	assert.deepEqual(['azurerm', 'aws'].map(name => !!build(`provider "${name}" {\n}\n`)), [true, false], 'another cloud needs more than the resource');
+
+	const vault = build('', 'azurerm_key_vault.lab')!;
+	assert.deepEqual([added(vault.hcl), vault.address], [['azurerm_key_vault.main', 'prefix'], 'azurerm_key_vault.main']);
+	assert.equal(build(vault.hcl, 'azurerm_key_vault.lab'), undefined, 'its worked-out name would be there twice');
+});
+
+const TOOL = 'cloudforge-shop-ab12_cloudforge_build';
+const PROPOSAL = `prop-${'a'.repeat(32)}`;
+
+test('the short way builds, lands the change once and closes without a model', async () => {
+	const landed: string[] = [];
+	const canvas: DirectCanvas = {
+		plan: async text => text === 'build an azure vm' ? { input: { title: 'Add', hcl: 'x' }, said: 'It is there.', waits: 'Press Apply.' } : undefined,
+		land: async id => { landed.push(id); return true; },
+		lookup: async () => 'Ready in the library: block:x'
+	};
+	const lane = new DirectLane(canvas);
+	const request = (messages: BridgeRequest['messages'], tools = [TOOL]): BridgeRequest => ({ model: 'm', stream: true, messages, tools: tools.map(name => ({ name, description: '', inputSchema: {} })) });
+	const user = { role: 'user', text: 'build an azure vm' } as const;
+
+	const first = await lane.take(request([user]), false);
+	const call = first.parts?.[0];
+	assert.ok(call?.kind === 'toolCall');
+	const result = (id: string, text: string) => [{ role: 'assistant', text: '', toolCalls: [{ id, name: TOOL, input: {} }] }, { role: 'tool', callId: id, text }] as const;
+	const stored = `{"built": true, "applied": false, "proposalId": "${PROPOSAL}"}`;
+	const done = request([user, ...result(call.id, stored)]);
+	assert.deepEqual([(await lane.take(done, false)).parts, (await lane.take(done, false)).parts, landed], [[{ kind: 'text', text: 'It is there.' }], [{ kind: 'text', text: 'It is there.' }], [PROPOSAL]]);
+
+	// The checks refused it: the model takes over with what the tool answered.
+	assert.equal((await lane.take(request([user, ...result(call.id, '{"built": false, "reason": "no"}')]), false)).parts, undefined);
+
+	// A change the model made lands as well, but not one nobody asked for.
+	const other = `prop-${'b'.repeat(32)}`;
+	const own = (text: string) => request([{ role: 'user', text }, ...result('call_1', `{"proposalId": "${other}"}`)]);
+	const question = await lane.take(own('what would a firewall cost?'), false);
+	assert.ok(!question.request.messages.at(-1)!.text.includes('already'));
+	const change = await lane.take(own('add a firewall with two rules'), false);
+	assert.ok(change.request.messages.at(-1)!.text.includes('already'));
+	const later = await lane.take(request([...change.request.messages.map((message, i) => i ? message : { role: 'user', text: 'add a firewall with two rules' } as const).slice(0, 2), { role: 'tool', callId: 'call_1', text: '{}' }, { role: 'assistant', text: 'Done', toolCalls: [] }, { role: 'user', text: 'thanks' }]), false);
+	assert.ok(later.request.messages[2].text.includes('already'), 'what was added stays, so the start of the conversation does not change');
+	assert.deepEqual(landed, [PROPOSAL, other]);
+
+	const looked = await lane.take(request([{ role: 'user', text: 'build a shop with a database' }]), false);
+	assert.ok(looked.request.messages[0].text.endsWith('block:x'));
+	const title = request([user], []);
+	assert.deepEqual(await lane.take(title, false), { request: title });
+});

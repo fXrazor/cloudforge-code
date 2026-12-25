@@ -201,11 +201,11 @@ test('a question is answered by a click, by own words or not at all, and never o
 });
 
 test('a model on this computer is offered what the chat needs, and a coding agent keeps everything', () => {
-	const names = (tools: string[], chat: boolean) => localTools(tools.map(name => ({ name })), chat).map(tool => tool.name);
+	const names = (tools: string[], live: boolean) => localTools(tools.map(name => ({ name })), live).map(tool => tool.name);
 	const architect = ['question', 'read', 'shell', 'subagent', 'cloudforge_brief', 'cloudforge_path', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs', 'cloudforge_cloudforge_get_guide', 'cloudforge_cloudforge_live_edit'];
-	assert.deepEqual(names(architect, true), ['question', 'read', 'cloudforge_brief', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs']);
-	assert.ok(names(architect, false).includes('cloudforge_cloudforge_live_edit'), 'the Agents tab edits live');
-	assert.deepEqual(names([...architect, 'edit'], true), [...architect, 'edit']);
+	assert.deepEqual(names(architect, false), ['question', 'read', 'cloudforge_brief', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs']);
+	assert.ok(names(architect, true).includes('cloudforge_cloudforge_live_edit'), 'the Agents tab edits live');
+	assert.deepEqual(names([...architect, 'edit'], false), [...architect, 'edit']);
 });
 
 test('tool labels read as plain English, MCP prefixes included', () => {

@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Plain build requests without a model, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Dale: "build a VM" in CloudForge Agents took minutes, also with small models.
+
+- `src/aiStudio/directBuild.ts`: a message that asks for one resource and nothing else ("build an azure vm", "add a key vault") is answered in the model bridge, without a model. It takes the resource and what it needs from the library, uses the resource group and subnet that are there, and makes the `cloudforge_build` call itself. Anything it is not sure about goes to the model: extra wishes, a second network, a name that would be there twice.
+- `DirectLane` puts a stored change on the canvas when the person asked for it, under the same rules as the chat (`cloudforge.aiStudio.applyDirectly`, no findings, nothing removed, no unsaved work).
+- Other build requests in the Agents window get what the library has for the resources they name. What is added to a message stays in later requests, or a model on this computer reads the whole conversation again.
+- `OPENCODE_DISABLE_AGENTS_SKILLS` keeps the person's own skills for other tools out of the instructions. An agent chat that was open before keeps its long instructions; a new chat has the short ones.
+- ChatGPT and Claude subscriptions do not go through the bridge. They get the shorter instructions, not the direct build.
+
 ## Company rules and quota before a deployment, 24 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Not in the installer of 24 December. User guide: docs/cloudforge/user-guide/check-before-deploying.md.

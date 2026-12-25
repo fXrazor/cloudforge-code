@@ -42,9 +42,9 @@ export function parsePieces(value: unknown): Piece[] {
 	];
 }
 
-export async function recall(host: Pick<AiStudioHost, 'callService'>, question: string): Promise<Piece[]> {
+export async function recall(host: Pick<AiStudioHost, 'callService'>, question: string, wait = WAIT_MS): Promise<Piece[]> {
 	const asked = host.callService<unknown>('recallLibrary', { query: question.slice(0, 6000) }).then(found => found.ok ? parsePieces(found.value) : [], () => []);
-	return Promise.race([asked, new Promise<Piece[]>(resolve => setTimeout(() => resolve([]), WAIT_MS))]);
+	return Promise.race([asked, new Promise<Piece[]>(resolve => setTimeout(() => resolve([]), wait))]);
 }
 
 /** What the model is told. References only: the text itself would cost it more time than writing it saves. */

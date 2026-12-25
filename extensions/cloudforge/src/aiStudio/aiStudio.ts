@@ -13,7 +13,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
-import { mkdir, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import {
@@ -82,7 +82,8 @@ import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFound
 import { QUICK_ACTIONS, renderCanvasEmpty, buildStudioHtml, renderEngineState, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, renderWaiting, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
-import { agentsCandidates } from './agentsModel.ts';
+import { agentsCandidates, mcpServerName } from './agentsModel.ts';
+import { cloudOf, directBuild, namedTypes, plainRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents } from './agentsView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
@@ -577,7 +578,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			},
 			call: (method, params) => this.host.callService<unknown>(method, params),
 			models: async () => {
-				const bridge = await (this.bridge ??= startModelBridge());
+				const bridge = await this.startBridge();
 				return { baseURL: bridge.baseURL, key: bridge.key, models: (await bridge.models()).models };
 			},
 			subscriptions: () => workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true) ? this.accounts.filter(a => a.connected && !a.problem).map(a => a.providerID) : [],
@@ -847,15 +848,76 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Finds what the library has for a message, and shows a design that already is what was asked for. */
 	private async fromLibrary(text: string): Promise<string | undefined> {
 		const turn = this.chatGeneration;
-		const found = await recall(this.host, text);
+		const found = await recall(this.host, withCloud(text, this.cloud));
 		if (turn !== this.chatGeneration) { return undefined; }
 		for (const piece of found) { this.pieces.set(piece.ref, piece.hcl); }
-		const ready = asksForDesign(text) ? found.find(piece => piece.fits) : undefined;
+		// One plain resource is built from CloudForge's designs at once. A design somebody made is still worth offering.
+		const ready = asksForDesign(text) ? found.find(piece => piece.fits && !(this.plain(text) && piece.ref.startsWith('design:cloudforge.'))) : undefined;
 		if (ready && !this.transcript.items.some(item => item.kind === 'ready' && item.template === ready.ref)) {
 			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'ready', id: `ready-${this.transcript.items.length}`, template: ready.ref, name: ready.name, resources: ready.resources }] };
 			this.render();
 		}
 		return piecesText(found);
+	}
+
+	private get cloud(): Cloud | undefined {
+		return cloudOf(this.host.getGraph()?.nodes.map(node => node.resourceType) ?? []);
+	}
+
+	private plain(text: string): string | undefined {
+		return plainRequest(text, this.cloud);
+	}
+
+	private startBridge(): Promise<ModelBridge> {
+		return this.bridge ??= startModelBridge({
+			live: () => this.agentStudio.view.live,
+			plan: (text, tool, chat) => this.planDirect(text, tool, chat),
+			land: async id => this.appliesDirectly && !!this.host.changes && await this.host.changes.safe(id) && await this.host.changes.apply(id) === 'applied',
+			// What the message names comes first: words such as "web" lead a search to whole designs.
+			lookup: async text => {
+				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, pieces: await recall(this.host, question) })));
+				const exact = named.flatMap(({ question, pieces }) => pieces.filter(piece => piece.ref.includes(`/${question}.`)).slice(0, 1));
+				return piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]);
+			}
+		});
+	}
+
+	/** One resource from the library, ready to build into the open architecture without asking a model. */
+	private async planDirect(text: string, tool: string, chat: boolean): ReturnType<DirectCanvas['plan']> {
+		const graph = this.host.getGraph();
+		const type = this.plain(text);
+		if (!graph || !type || !chat && !tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) { return undefined; }
+		// The first look after a start builds the library's index.
+		const [ref, folder] = await Promise.all([
+			recall(this.host, type, 5000).then(found => found.map(piece => /^block:(?<template>[^/]+)\/(?<target>.+)$/.exec(piece.ref)?.groups).find(found => found?.target.startsWith(`${type}.`))),
+			this.folderOf(graph)
+		]);
+		if (!ref || !folder) { return undefined; }
+		const [details, existing] = await Promise.all([
+			this.host.callService<unknown>('getTemplateDetails', { templateId: ref.template }).then(result => result.ok ? parseTemplateDetails(result.value) : undefined),
+			readdir(folder).then(names => Promise.all(names.filter(name => name.endsWith('.tf')).map(async name => ({ fileName: name, contents: await readFile(path.join(folder, name), 'utf8') }))))
+		]);
+		const built = details?.usable ? directBuild({
+			target: ref.target, template: details.terraformFiles, templateId: ref.template, templateName: details.summary.name, templateVersion: details.summary.version,
+			existing, architectureName: this.host.architectureName() ?? ''
+		}) : undefined;
+		if (!built) { return undefined; }
+		const more = [
+			...(built.inside.length ? [l10n.t('It uses what you already have: {0}.', built.inside.join(', '))] : []),
+			...(built.fill.length ? [l10n.t('Before you deploy, fill in: {0}.', built.fill.join(', '))] : []),
+			l10n.t('Nothing is deployed.')
+		].join(' ');
+		const input = { title: l10n.t('Add {0}', built.address), hcl: built.hcl };
+		if (chat) {
+			// The change itself, just above, says if it is on the canvas.
+			const said = `${l10n.t('Built {0}, with what it needs from CloudForge\'s checked library.', built.address)} ${more}`;
+			return { input, said, waits: said };
+		}
+		return {
+			input,
+			said: `${l10n.t('{0} is on the canvas, with what it needs from CloudForge\'s checked library.', built.address)} ${more}`,
+			waits: `${l10n.t('{0} is ready, with what it needs from CloudForge\'s checked library. Press Apply in CloudForge to put it on the canvas.', built.address)} ${more}`
+		};
 	}
 
 	/** What a template teaches, for the model that writes questions about it. */
@@ -1245,7 +1307,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const graph = key === 'scratch' ? undefined : this.host.getGraph();
 		let grantId: string | undefined;
 		try {
-			const bridge = await (this.bridge ??= startModelBridge());
+			const bridge = await this.startBridge();
 			const { models } = await bridge.models();
 			this.bridgeModels = new Map(models.map(model => [model.key, model]));
 			const directory = graph

@@ -299,12 +299,12 @@ const LIVE_TOOL = /cloudforge_live_\w+$/;
 /**
  * The tools a model on this computer is offered. It reads every description before its first word, which takes minutes
  * without a fast graphics card, and the more it has to choose from the more often it chooses wrong. An agent that edits
- * files itself keeps everything, because it works with those tools. In the chat a change goes out as a proposal, so
- * live edits stay with the CloudForge Agents window.
+ * files itself keeps everything, because it works with those tools. Live edits are of use only in the CloudForge Agents
+ * window, while the person has them on.
  */
-export function localTools<T extends { readonly name: string }>(tools: readonly T[], chat: boolean): readonly T[] {
+export function localTools<T extends { readonly name: string }>(tools: readonly T[], live: boolean): readonly T[] {
 	if (tools.some(tool => /^(edit|write|patch)$/.test(tool.name))) { return tools; }
-	return tools.filter(tool => !HEAVY_TOOL.test(tool.name) && !(chat && LIVE_TOOL.test(tool.name)));
+	return tools.filter(tool => !HEAVY_TOOL.test(tool.name) && (live || !LIVE_TOOL.test(tool.name)));
 }
 
 export type BridgeMessage =

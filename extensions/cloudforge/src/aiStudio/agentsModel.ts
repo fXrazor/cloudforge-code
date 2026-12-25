@@ -170,6 +170,8 @@ export function agentCalls(link: string, configFile: string, dataRoot: string): 
 		OPENCODE_DISABLE_MODELS_FETCH: '1',
 		OPENCODE_DISABLE_FREE_MODELS: '1',
 		OPENCODE_DISABLE_CLAUDE_CODE: '1',
+		// A person's own skills for other tools: a hundred of them make each message several times as long, and a small model slow.
+		OPENCODE_DISABLE_AGENTS_SKILLS: '1',
 		OPENCODE_DISABLE_PROJECT_CONFIG: '1'
 	};
 	const mutate = (params: Record<string, unknown>): RpcCall => ({ method: 'settings.mutateAgentLaunch', params });
