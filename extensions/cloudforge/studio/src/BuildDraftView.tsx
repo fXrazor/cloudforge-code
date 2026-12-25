@@ -5,14 +5,20 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { getBezierPath, Panel, useReactFlow, ViewportPortal } from '@xyflow/react';
-import { Check, LoaderCircle, X } from 'lucide-react';
+import { Check, LoaderCircle, Scan, X } from 'lucide-react';
 import type { BuildDraft } from '../../src/canvas/studioAi.ts';
 import { draftDrawing, draftView } from './buildDraftLayout.ts';
 import { floatingAnchors } from './connectionGeometry.ts';
+import { viewToShow } from './fitCanvas.ts';
 import type { Architecture } from './model.ts';
 import './buildDraft.css';
 
 const label = (type: string) => type.replace(/^[a-z]+_/, '').replaceAll('_', ' ');
+
+const around = (boxes: readonly { readonly x: number; readonly y: number; readonly width: number; readonly height: number }[]) => {
+	const x = Math.min(...boxes.map(box => box.x)); const y = Math.min(...boxes.map(box => box.y));
+	return { x, y, width: Math.max(...boxes.map(box => box.x + box.width)) - x, height: Math.max(...boxes.map(box => box.y + box.height)) - y };
+};
 
 /**
  * A design while the AI writes it. Each block shows as soon as it is finished, where the canvas will put it. It is drawn
@@ -22,20 +28,27 @@ export function BuildDraftView({ draft, architecture, onAction }: { draft: Build
 	const flow = useReactFlow();
 	const bar = useRef<HTMLDivElement>(null);
 	const { boxes, lines } = useMemo(() => draftDrawing(draft.nodes, architecture), [draft.nodes, architecture]);
-	// The view follows the design until the person moves it themselves.
-	const seen = useRef('');
-	useEffect(() => {
-		const { x, y, zoom } = flow.getViewport();
-		const now = [x, y, zoom].map(value => value.toFixed(2)).join();
-		if (!boxes.length || seen.current && seen.current !== now) { return; }
+	const show = () => {
 		const pane = bar.current?.closest('.react-flow')?.getBoundingClientRect();
-		if (!pane) { return; }
-		const chat = document.querySelector('.studio-assistant')?.getBoundingClientRect();
-		void flow.setViewport(draftView(boxes, pane, chat)).then(() => {
-			const at = flow.getViewport();
-			seen.current = [at.x, at.y, at.zoom].map(value => value.toFixed(2)).join();
-		});
-	}, [boxes, flow]);
+		if (!pane || !boxes.length) { return undefined; }
+		const to = draftView(boxes, pane, document.querySelector('.studio-assistant')?.getBoundingClientRect());
+		void flow.setViewport(to, { duration: 240 });
+		return to;
+	};
+	// On an empty canvas the view grows with the design until the person moves it. Where something is drawn already, they
+	// are looking at that, so the view stays and the bar offers to go there.
+	const empty = !architecture.resources.length && !architecture.items.length;
+	const following = useRef<{ x: number; y: number; zoom: number; until: number }>(undefined);
+	useEffect(() => {
+		if (!empty || !boxes.length) { return; }
+		const now = flow.getViewport(); const last = following.current;
+		if (last && performance.now() > last.until && Math.abs(last.x - now.x) + Math.abs(last.y - now.y) + Math.abs(last.zoom - now.zoom) > 0.5) { return; }
+		const pane = bar.current?.closest('.react-flow')?.getBoundingClientRect();
+		// Another block that can be seen where it is needs no move. The chat may cover it, so with a chat the view follows.
+		if (last && pane && !document.querySelector('.studio-assistant') && !viewToShow(around(boxes), last, pane)) { return; }
+		const to = show();
+		if (to) { following.current = { ...to, until: performance.now() + 300 }; }
+	}, [boxes, flow, empty]);
 	const count = draft.nodes.length;
 	const busy = draft.state !== 'ready';
 	const status = draft.state === 'writing' ? count ? `${count} ${count === 1 ? 'block' : 'blocks'} so far` : 'Starting…'
@@ -51,6 +64,7 @@ export function BuildDraftView({ draft, architecture, onAction }: { draft: Build
 		<Panel ref={bar} position="top-center" className="build-bar nopan">
 			{busy && <LoaderCircle size={16} className="build-spin" aria-hidden="true"/>}
 			<span role="status"><strong>{draft.title || 'Building'}</strong> {status}</span>
+			{!empty && boxes.length > 0 && <button type="button" onClick={show}><Scan size={15}/> Show</button>}
 			{draft.state === 'ready' && <>
 				<button type="button" className="primary" onClick={() => onAction('changeApply')}><Check size={15}/> Apply</button>
 				<button type="button" onClick={() => onAction('changeDiscard')}><X size={15}/> Discard</button>

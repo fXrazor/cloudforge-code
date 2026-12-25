@@ -28,6 +28,7 @@ import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts
 import { fieldAliases } from './fieldBindings.ts';
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
+import { rebaseSnapshot } from './historyRebase.ts';
 import { containerRules } from './containerRules.ts';
 import { drawnDimensions, fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
@@ -65,6 +66,8 @@ export interface ProjectedGraphResult {
 	readonly status: 'complete' | 'partial';
 	/** Old resource ID -> new opaque node ID when a refresh shifts Rust node IDs or adopts newly saved canvas nodes. */
 	readonly idRemap: Readonly<Record<string, string>>;
+	/** Resources that had no place on the canvas yet, neither open nor saved. */
+	readonly unplaced: ReadonlySet<string>;
 }
 
 const KNOWN_TYPE_TO_KIND: Readonly<Record<string, ResourceKind>> = {
@@ -947,7 +950,38 @@ export function projectGraphSnapshotToArchitecture(
 		sourceRevision: snapshot.sourceRevision,
 		status: snapshot.status,
 		idRemap: idRemapRecord,
+		unplaced: new Set(resources.filter(resource => !preservedIds.has(resource.id)).map(resource => resource.id)),
 	};
+}
+
+/** A copy of the architecture with every resource where `places` has it. */
+function withPlaces(architecture: Architecture, places: Architecture): Architecture {
+	const byId = new Map(places.resources.map(resource => [resource.id, resource]));
+	return {
+		...architecture, resources: architecture.resources.map(resource => {
+			const at = byId.get(resource.id);
+			if (!at) { return { ...resource }; }
+			const { containerSize: _size, ...rest } = resource;
+			return { ...rest, positions: structuredClone(at.positions), ...(at.containerSize ? { containerSize: { ...at.containerSize } } : {}) };
+		})
+	};
+}
+
+/**
+ * A refresh is projected from what the files said last, which knows only the places of the last save. The person may
+ * have moved things since, and places are not in the files, so the canvas decides: what is on it stays where it is, and
+ * what is new gets its place beside it. Both sides of the rebase get those places, so it moves nothing by itself.
+ * `present` and `base` still have the ids from before the refresh; `rekey` gives them the new ones.
+ */
+export function placeOnCanvas(incoming: Architecture, base: Architecture, present: Architecture, unplaced: ReadonlySet<string>, rekey: (architecture: Architecture) => Architecture = architecture => architecture): { readonly architecture: Architecture; readonly base: Architecture } {
+	const standing = rekey(present);
+	const here = new Set(standing.resources.map(resource => resource.id));
+	let canvas = withPlaces(rebaseSnapshot(standing, rekey(base), incoming, { preserveConflicts: true }), standing);
+	if (canvas.resources.some(resource => !here.has(resource.id))) {
+		layoutNewResources(canvas, new Set(canvas.resources.filter(resource => here.has(resource.id) || !unplaced.has(resource.id)).map(resource => resource.id)));
+		canvas = fitResourceContainers(canvas);
+	}
+	return { architecture: withPlaces(incoming, canvas), base: withPlaces(base, present) };
 }
 
 export interface HostDiagnostic extends Diagnostic {

@@ -69,7 +69,8 @@ import {
 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
-import { glideAt, planGlide } from './glide.ts';
+import { glideAt, planGlide, shownUnderNewIds } from './glide.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
 import { CanvasNodeCache, designCanvasNodes, keepMeasured } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
@@ -418,8 +419,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// diagram is not re-measured and re-laid out after every edit.
 	const pushedNodes = useRef(new Map<string, CanvasNode>());
 	const shownNodes = useRef(nodes); shownNodes.current = nodes;
+	const addresses = useMemo(() => new Map(architecture.resources.map(resource => [resource.id, resourceIdentity(resource)])), [architecture.resources]);
+	const shownAddresses = useRef<ReadonlyMap<string, string>>(addresses);
 	useEffect(() => {
-		const pushed = pushedNodes.current; const shown = shownNodes.current;
+		const pushed = pushedNodes.current; const shown = shownUnderNewIds(shownNodes.current, shownAddresses.current, addresses); shownAddresses.current = addresses;
 		const glide = shown[0]?.data.mode === displayNodes[0]?.data.mode && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches ? planGlide(shown, displayNodes) : undefined;
 		const put = (elapsed: number) => (node: CanvasNode) => { const position = glide && !node.dragging && glideAt(glide, node.id, elapsed); return position ? { ...node, position } : node; };
 		setNodes(current => {
@@ -433,7 +436,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		frame = requestAnimationFrame(step);
 		// The next change starts from where things belong, not from halfway.
 		return () => { if (frame) { cancelAnimationFrame(frame); setNodes(current => current.map(put(glide.ms))); } };
-	}, [displayNodes, setNodes]);
+	}, [displayNodes, setNodes, addresses]);
 	// Only the drop-target container gets a new object; every other node keeps its identity, so React Flow
 	// does not rebuild 1,000 internal nodes on each drag step.
 	const flowNodes = useMemo(() => {

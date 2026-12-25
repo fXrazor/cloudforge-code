@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## The canvas stays put when the design updates, 25 December 2026
+
+Claude, branch `claude/project-thread-qxp1vx`, only this repository. Dale: the canvas refreshes or moves when the design is updated.
+
+- The service numbers resources by address, so one added resource renumbers the ones after it. `shownUnderNewIds` in `studio/src/glide.ts` matches what is shown to the new ids by address; before, every element slid in from a neighbour's place. Never compare two versions of the canvas by id alone.
+- `placeOnCanvas` in `serviceAdapter.ts`: places are not in the files, so on a refresh the canvas decides them, for both sides of the rebase. New resources are laid out beside what is on the canvas now, not beside the last save.
+- `liveProjection`: going from unsaved text to saved files is one step now (the refresh that follows), and the file baseline gets the same new ids as the canvas.
+- The view: `showPart` in `fitCanvas.ts` moves it only as far as needed to show what was added (templates, pasted Terraform). An AI draft leaves the view alone when something is drawn already; the bar has a Show button. On an empty canvas it follows, animated.
+- Panning and zooming are saved on their own, and a refresh of the same architecture no longer applies the host's older copy of the view or of the side panel.
+- Known: a container that grew for unsaved text that is then thrown away keeps its larger size.
+- Checked: type check, all Studio tests (new: `canvasStaysPut.test.ts`), and each case in Chromium with simulated host messages, before and after. `scripts/hosted-refresh-verify.mjs` stops at the selection caption, on main too. Not tested: the Windows app.
+
 ## Import from large cloud accounts, 25 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale has thousands of resources in Azure and asked for better discovery, an easy selection and a scope. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
