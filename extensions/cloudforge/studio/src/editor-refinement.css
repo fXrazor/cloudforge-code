@@ -1310,11 +1310,40 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .cloud-import-search { flex: 1; min-width: 180px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
 .cloud-import-search:focus-within { outline: 2px solid var(--accent-solid); outline-offset: -1px; }
 .cloud-import-search input { flex: 1; min-width: 0; min-height: 30px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 12px; }
+.cloud-import-dialog.is-choosing { width: min(1120px, calc(100vw - 32px)); height: min(88vh, 860px); }
+.cloud-import-by { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.cloud-import-dialog .cloud-import-by select { width: auto; min-height: 32px; }
+.cloud-import-browse { flex: 1; display: flex; min-height: 0; }
+.cloud-import-browse > .cloud-import-list { flex: 1; min-width: 0; gap: 6px; }
+.studio .cloud-import-dialog button.link-button { min-height: 0; padding: 0; }
+.cloud-import-browse > aside { flex: none; width: 230px; padding: 12px 8px 12px 20px; overflow-y: auto; border-right: 1px solid var(--border); }
+.cloud-import-browse > aside details + details { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.cloud-import-browse > aside summary { font-size: 12px; font-weight: 600; cursor: pointer; }
+.cloud-import-browse > aside summary span { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--accent-solid); color: var(--on-accent, #ffffff); font-size: 11px; }
+.studio .cloud-import-browse > aside input[type="search"] { width: 100%; min-height: 28px; margin: 8px 0 0; padding: 2px 8px; font-size: 12px; }
+.cloud-import-values { max-height: 190px; margin-top: 6px; overflow-y: auto; }
+.studio .cloud-import-dialog .cloud-import-values label { display: flex; width: 100%; align-items: center; gap: 8px; min-height: 26px; margin: 0; font-size: 12px; cursor: pointer; }
+.cloud-import-values input { flex: none; margin: 0; }
+.cloud-import-values span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-import-values small { padding-right: 6px; font-size: 11px; color: var(--muted); }
+.cloud-import-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 12px; color: var(--muted); }
+.cloud-import-kinds { max-height: 160px; margin: 6px 0 0; padding-left: 18px; overflow-y: auto; }
+.cloud-import-missing { display: flex; align-items: center; gap: 16px; padding: 12px 14px; border: 1px solid var(--accent-solid); border-radius: 8px; }
+.cloud-import-missing > div { flex: 1; min-width: 0; }
+.cloud-import-missing p { margin: 0; font-size: 12px; color: var(--muted); }
+.cloud-import-missing h3 { margin-bottom: 4px; }
+.cloud-import-missing button { flex: none; }
+@media (max-width: 760px) {
+	.cloud-import-browse { flex-direction: column; }
+	.cloud-import-browse > aside { width: auto; max-height: 180px; padding: 12px 20px; border-right: 0; border-bottom: 1px solid var(--border); }
+}
 .cloud-import-list section { flex: none; }
 .studio .cloud-import-dialog .cloud-import-list label { display: flex; align-items: center; gap: 10px; font-size: 12px; cursor: pointer; }
 .cloud-import-list input[type="checkbox"] { flex: none; margin: 0; }
 .studio .cloud-import-dialog .cloud-import-list label:has(input:disabled) { cursor: default; }
-.cloud-import-group { padding: 0 8px 6px; }
+.cloud-import-group { display: flex; align-items: center; gap: 4px; min-height: 30px; }
+.cloud-import-group label { flex: 1; min-width: 0; min-height: 30px; }
+.studio .cloud-import-dialog .cloud-import-toggle { display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
 .cloud-import-group span { color: var(--muted); }
 .cloud-import-list ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
 .cloud-import-list li + li { border-top: 1px solid var(--border); }

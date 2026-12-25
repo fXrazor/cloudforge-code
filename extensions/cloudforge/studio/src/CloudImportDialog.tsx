@@ -3,9 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronLeft, CloudDownload, LoaderCircle, RefreshCw, Rocket, Search, TriangleAlert, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CloudDownload, LoaderCircle, RefreshCw, Rocket, Search, TriangleAlert, X } from 'lucide-react';
 import { MAX_CLOUD_IMPORT, type CloudImportAnswer, type CloudImportRequest, type CloudInventory, type CloudName, type CloudResource } from '../../src/canvas/cloudInventory.ts';
-import { cloudGroups, cloudNames, cloudProblem, cloudRows, cloudTypeLabel, importable, needsLink } from './cloudImport.ts';
+import { alsoUsed, cloudFacets, cloudGroups, cloudNames, cloudProblem, cloudRows, cloudTypeLabel, facetNames, importable, needsLink, noFilters, type CloudFacet, type CloudFacetValue, type CloudFilters, type CloudGroup } from './cloudImport.ts';
 import { catalogueIconFor } from './catalogue.ts';
 import type { AddedTerraform } from './inputFiles.ts';
 import { ProviderMark } from './ProviderMark.tsx';
@@ -39,7 +39,11 @@ export const cloudListKey = (provider: CloudName, region?: string) => region ? p
 const clouds: readonly CloudName[] = ['azure', 'aws', 'google'];
 const markOf = { azure: 'azure', aws: 'aws', google: 'gcp' } as const;
 const steps: readonly (readonly [Step, string])[] = [['account', 'Account'], ['choose', 'Resources'], ['review', 'Review'], ['done', 'Deploy']];
-const plural = (count: number, one: string, many = one + 's') => `${count} ${count === 1 ? one : many}`;
+const number = (count: number) => count.toLocaleString('en');
+const plural = (count: number, one: string, many = one + 's') => `${number(count)} ${count === 1 ? one : many}`;
+/** A longer list starts with its groups closed. */
+const OPEN_ROWS = 60;
+const ROWS_AT_ONCE = 100;
 
 function TypeIcon({ type }: { readonly type: string }) {
 	const icon = catalogueIconFor(type);
@@ -53,6 +57,50 @@ function Elapsed({ since }: { readonly since: number }) {
 	return <span className="cloud-import-time" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>;
 }
 
+/** One way to narrow the list down. A long one has a search of its own. */
+function Facet({ facet, label, values, chosen, onChange }: { readonly facet: CloudFacet; readonly label: string; readonly values: readonly CloudFacetValue[]; readonly chosen: ReadonlySet<string>; readonly onChange: (facet: CloudFacet, value: string, on: boolean) => void }) {
+	const [find, setFind] = useState('');
+	const shown = values.filter(item => !find || item.label.toLowerCase().includes(find.trim().toLowerCase()));
+	return <details open={facet !== 'tag' || chosen.size > 0}>
+		<summary>{label}{chosen.size > 0 && <span>{chosen.size}</span>}</summary>
+		{values.length > 10 && <input type="search" aria-label={`Find in ${label}`} placeholder={`Find in ${number(values.length)}`} value={find} onChange={event => setFind(event.currentTarget.value)} />}
+		<div className="cloud-import-values">
+			{shown.slice(0, 200).map(item => <label key={item.value} title={item.label}><input type="checkbox" checked={chosen.has(item.value)} onChange={event => onChange(facet, item.value, event.currentTarget.checked)} /><span>{item.label}</span><small>{number(item.count)}</small></label>)}
+			{shown.length > 200 && <p className="field-help">Type to find the other {number(shown.length - 200)}.</p>}
+		</div>
+	</details>;
+}
+
+interface GroupProps {
+	readonly group: CloudGroup;
+	readonly open: boolean;
+	readonly picked: ReadonlyMap<string, CloudResource>;
+	readonly full: boolean;
+	readonly onOpen: (key: string, open: boolean) => void;
+	readonly onPick: (rows: readonly CloudResource[], on: boolean) => void;
+}
+
+function ResourceGroupRows({ group, open, picked, full, onOpen, onPick }: GroupProps) {
+	const [shown, setShown] = useState(ROWS_AT_ONCE);
+	const some = group.rows.filter(row => !row.managed);
+	const on = some.filter(row => picked.has(row.id)).length;
+	return <section aria-label={group.label}>
+		<div className="cloud-import-group">
+			<button type="button" className="cloud-import-toggle" aria-expanded={open} aria-label={`${open ? 'Close' : 'Open'} ${group.label}`} onClick={() => onOpen(group.key, !open)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
+			<label><input type="checkbox" disabled={!some.length || (full && !on)} checked={!!some.length && on === some.length} ref={box => { if (box) { box.indeterminate = on > 0 && on < some.length; } }} onChange={event => onPick(some, event.currentTarget.checked)} /><strong>{group.label}</strong><span>{on ? `${number(on)} of ${number(group.rows.length)}` : number(group.rows.length)}</span></label>
+		</div>
+		{open && <ul>{group.rows.slice(0, shown).map(row => <li key={row.id}><label title={row.id}>
+			<input type="checkbox" disabled={row.managed || (full && !picked.has(row.id))} checked={!!row.managed || picked.has(row.id)} onChange={event => onPick([row], event.currentTarget.checked)} />
+			<TypeIcon type={row.type} />
+			<span className="cloud-import-name">{row.name}</span>
+			<small>{cloudTypeLabel(row.type)}</small>
+			<small>{row.managed ? 'Already here' : row.owner ? `Belongs to ${row.owner}` : row.location}</small>
+		</label></li>)}
+			{group.rows.length > shown && <li><button type="button" className="link-button" onClick={() => setShown(value => value + ROWS_AT_ONCE)}>Show {Math.min(ROWS_AT_ONCE, group.rows.length - shown)} more</button></li>}
+		</ul>}
+	</section>;
+}
+
 /** Brings resources that already exist in a linked account into the architecture: account, resources, review, deploy. */
 export function CloudImportDialog({ open, start, turn, architectureName, awsRegion, awsRegions, lists, dirty, onLoad, onLink, onRead, onAdd, onDeploy, onReady, onClose }: CloudImportDialogProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
@@ -61,6 +109,12 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 	const [chosenRegion, setRegion] = useState(awsRegion);
 	const [query, setQuery] = useState('');
 	const [owned, setOwned] = useState(false);
+	const [filters, setFilters] = useState<CloudFilters>(noFilters);
+	const [by, setBy] = useState<'group' | 'type' | 'place'>('group');
+	/** Groups that the person opened or closed. */
+	const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
+	/** Only what is picked. */
+	const [chosenOnly, setChosenOnly] = useState(false);
 	const [picked, setPicked] = useState<ReadonlyMap<string, CloudResource>>(new Map());
 	const [reading, setReading] = useState<{ readonly count: number; readonly since: number }>();
 	const [answer, setAnswer] = useState<CloudImportAnswer>();
@@ -73,6 +127,7 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 	const problem = inventory && cloudProblem(inventory);
 	const review = answer?.ok ? answer.review : undefined;
 
+	const resetView = () => { setQuery(''); setFilters(noFilters); setOpened(new Map()); setChosenOnly(false); };
 	/** Answers of a reading that was stopped do not count. */
 	const readings = useRef(0);
 	const isOpen = useRef(open);
@@ -90,7 +145,7 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 		setPicked(new Map());
 		setAnswer(undefined);
 		setAdded(undefined);
-		setQuery('');
+		resetView();
 		if (start) { setProvider(start); }
 		setStep(start ? 'choose' : 'account');
 	// Only a new opening starts again.
@@ -117,15 +172,19 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 		return () => removeEventListener('focus', again);
 	}, [open, chosenRegion, lists, onLoad]);
 
-	const rows = useMemo(() => inventory ? cloudRows(inventory, { query, owned }) : [], [inventory, query, owned]);
-	const groups = useMemo(() => inventory ? cloudGroups(inventory, rows) : [], [inventory, rows]);
+	const found = useMemo(() => inventory ? cloudRows(inventory, { query, owned, filters }) : [], [inventory, query, owned, filters]);
+	const rows = useMemo(() => chosenOnly ? [...picked.values()] : found, [chosenOnly, picked, found]);
+	const groups = useMemo(() => inventory ? cloudGroups(inventory, rows, by) : [], [inventory, rows, by]);
+	const facets = useMemo(() => inventory ? cloudFacets(inventory, { query, owned, filters }).filter(item => item.values.length > (item.facet === 'tag' ? 0 : 1) || filters[item.facet].size) : [], [inventory, query, owned, filters]);
+	const narrowed = !!query.trim() || Object.values(filters).some(set => set.size);
+	const missing = useMemo(() => inventory && review ? alsoUsed(inventory, review.terraform, picked) : [], [inventory, review, picked]);
 	const hidden = useMemo(() => inventory?.resources.filter(row => row.owner && !row.managed).length ?? 0, [inventory]);
 	const full = picked.size >= MAX_CLOUD_IMPORT;
 	const free = rows.filter(row => !row.managed);
 	const allShown = free.length > 0 && free.every(row => picked.has(row.id));
 
 	const choose = (next: { provider?: CloudName; region?: string }) => {
-		if (next.provider && next.provider !== provider || next.region && next.region !== chosenRegion) { setPicked(new Map()); }
+		if (next.provider && next.provider !== provider || next.region && next.region !== chosenRegion) { setPicked(new Map()); resetView(); }
 		if (next.provider) { setProvider(next.provider); }
 		if (next.region) { setRegion(next.region); }
 	};
@@ -136,12 +195,19 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 		}
 		return next;
 	});
-	const read = async () => {
+	const filter = (facet: CloudFacet, value: string, on: boolean) => setFilters(current => {
+		const next = new Set(current[facet]);
+		if (on) { next.add(value); } else { next.delete(value); }
+		return { ...current, [facet]: next };
+	});
+	const read = async (more: readonly CloudResource[] = []) => {
+		const chosen = new Map([...picked, ...more.map(row => [row.id, row] as const)].slice(0, MAX_CLOUD_IMPORT));
+		setPicked(chosen);
 		const mine = ++readings.current;
 		setStep('review');
 		setAnswer(undefined);
-		setReading({ count: picked.size, since: Date.now() });
-		const result = await onRead({ provider, ...(region ? { region } : {}), items: [...picked.values()].map(({ type, id, name }) => ({ type, id, name })) });
+		setReading({ count: chosen.size, since: Date.now() });
+		const result = await onRead({ provider, ...(region ? { region } : {}), items: [...chosen.values()].map(({ type, id, name }) => ({ type, id, name })) });
 		if (mine !== readings.current) { return; }
 		setReading(undefined);
 		setAnswer(result);
@@ -171,7 +237,7 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 		<ul>{leftOut.map((item, index) => <li key={index} className="cloud-import-left"><TypeIcon type={item.type} /><span className="cloud-import-name">{item.name || cloudTypeLabel(item.type)}</span><p>{item.reason}</p></li>)}</ul>
 	</section>;
 
-	return <dialog ref={dialog} className="draft-save-dialog cloud-import-dialog" aria-labelledby="cloud-import-title" onCancel={event => { event.preventDefault(); onClose(); }}>
+	return <dialog ref={dialog} className={`draft-save-dialog cloud-import-dialog${step === 'choose' ? ' is-choosing' : ''}`} aria-labelledby="cloud-import-title" onCancel={event => { event.preventDefault(); onClose(); }}>
 		<header className="draft-save-header">
 			<div>
 				<h2 id="cloud-import-title">Import from the cloud</h2>
@@ -195,6 +261,7 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 					<div>
 						<strong>{cloudNames[name]}{data?.account && !wrong ? <small>{data.account}</small> : null}</strong>
 						<p role="status">{!data ? <><LoaderCircle size={13} className="spin" /> Looking at the account…</> : wrong ? wrong.text : `${plural(count, 'resource')} to import${name === 'aws' ? ` in ${chosenRegion}` : ''}.`}</p>
+						{!!data?.elsewhere?.length && !wrong && <p>This sign-in also reaches {data.elsewhere.slice(0, 4).map(item => `${item.name} (${number(item.count)})`).join(', ')}{data.elsewhere.length > 4 ? ` and ${plural(data.elsewhere.length - 4, 'more subscription')}` : ''}. <button type="button" className="link-button" onClick={() => onLink(name)}>Change subscription</button></p>}
 					</div>
 					{data && wrong && !link && <button type="button" className="quiet-button" onClick={() => onLoad(name, regionOf(name), true)}>Try again</button>}
 					{link ? <button type="button" className="quiet-button" onClick={() => onLink(name)}>{data.status === 'unlinked' ? 'Link account' : 'Check sign-in'}</button>
@@ -211,27 +278,29 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 					{[...new Set([chosenRegion, ...awsRegions])].map(name => <option key={name}>{name}</option>)}
 				</select>}
 				<label className="cloud-import-search"><Search size={14} aria-hidden="true" /><input type="search" aria-label="Search resources" placeholder="Search by name, type or place" value={query} onChange={event => setQuery(event.currentTarget.value)} /></label>
-				<button type="button" className="quiet-button" disabled={!free.length || full && !allShown} onClick={() => pick(free, !allShown)}>{allShown ? 'Clear these' : 'Select all'}</button>
+				<label className="cloud-import-by">Group by <select value={by} onChange={event => { setBy(event.currentTarget.value as typeof by); setOpened(new Map()); }}>
+					<option value="group">{provider === 'azure' ? 'Resource group' : provider === 'aws' ? 'Network' : 'Type'}</option>
+					{provider !== 'google' && <option value="type">Type</option>}
+					<option value="place">Region</option>
+				</select></label>
 				<button type="button" className="quiet-button" aria-label="Refresh the list" title="Refresh the list" disabled={!!list?.loading} onClick={() => onLoad(provider, region, true)}><RefreshCw size={14} /></button>
 			</div>
+			<div className="cloud-import-browse">
+			{inventory && !problem && facets.length > 0 && <aside aria-label="Filters">
+				{facets.map(item => <Facet key={item.facet} facet={item.facet} label={item.facet === 'group' && provider === 'aws' ? 'Network' : item.facet === 'tag' && provider === 'google' ? 'Label' : facetNames[item.facet]} values={item.values} chosen={filters[item.facet]} onChange={(facet, value, on) => { setChosenOnly(false); filter(facet, value, on); }} />)}
+			</aside>}
 			<div className="draft-save-body cloud-import-list" aria-busy={!!list?.loading}>
 				{!inventory && <p className="cloud-import-empty" role="status"><LoaderCircle size={16} className="spin" /> Looking at what is in {cloudNames[provider]}…</p>}
 				{problem && <div className="cloud-import-empty"><p role="status">{problem.text}</p>{problem.link && <button type="button" className="quiet-button" onClick={() => onLink(provider)}>Open Cloud Accounts</button>}</div>}
-				{inventory && !problem && !rows.length && <p className="cloud-import-empty">{query ? 'Nothing matches this search.' : region ? `Nothing to import in ${region}. Try another region.` : 'Nothing to import in this account.'}</p>}
-				{groups.map(group => {
-					const some = group.rows.filter(row => !row.managed);
-					const on = some.filter(row => picked.has(row.id)).length;
-					return <section key={group.key} aria-label={group.label}>
-						<label className="cloud-import-group"><input type="checkbox" disabled={!some.length || (full && !on)} checked={!!some.length && on === some.length} ref={box => { if (box) { box.indeterminate = on > 0 && on < some.length; } }} onChange={event => pick(some, event.currentTarget.checked)} /><strong>{group.label}</strong><span>{group.rows.length}</span></label>
-						<ul>{group.rows.map(row => <li key={row.id}><label title={row.id}>
-							<input type="checkbox" disabled={row.managed || (full && !picked.has(row.id))} checked={!!row.managed || picked.has(row.id)} onChange={event => pick([row], event.currentTarget.checked)} />
-							<TypeIcon type={row.type} />
-							<span className="cloud-import-name">{row.name}</span>
-							<small>{cloudTypeLabel(row.type)}</small>
-							<small>{row.managed ? 'Already here' : row.owner ? `Belongs to ${row.owner}` : row.location}</small>
-						</label></li>)}</ul>
-					</section>;
-				})}
+				{inventory && !problem && (rows.length > 0 || picked.size > 0) && <div className="cloud-import-head">
+					<span role="status">{chosenOnly ? `${number(rows.length)} selected` : narrowed ? `${number(rows.length)} of ${plural(inventory.resources.length, 'resource')}` : plural(rows.length, 'resource')}</span>
+					{!allShown && free.length > MAX_CLOUD_IMPORT ? <span>Filter to {MAX_CLOUD_IMPORT} or fewer to select them all at once.</span>
+						: <button type="button" className="link-button" disabled={!free.length || full && !allShown} onClick={() => pick(free, !allShown)}>{allShown ? 'Clear these' : `Select all ${number(free.length)}`}</button>}
+					{narrowed && !chosenOnly && <button type="button" className="link-button" onClick={() => { setQuery(''); setFilters(noFilters); }}>Clear filters</button>}
+					{(picked.size > 0 || chosenOnly) && <button type="button" className="link-button" aria-pressed={chosenOnly} onClick={() => setChosenOnly(value => !value)}>{chosenOnly ? 'Show all' : `Show selected (${number(picked.size)})`}</button>}
+				</div>}
+				{inventory && !problem && !rows.length && <p className="cloud-import-empty">{chosenOnly ? 'Nothing is selected.' : narrowed ? 'Nothing matches this search and these filters.' : region ? `Nothing to import in ${region}. Try another region.` : 'Nothing to import in this account.'}</p>}
+				{groups.map(group => <ResourceGroupRows key={by + group.key} group={group} open={opened.get(group.key) ?? (rows.length <= OPEN_ROWS || groups.length === 1)} picked={picked} full={full} onOpen={(key, on) => setOpened(current => new Map(current).set(key, on))} onPick={pick} />)}
 				{inventory && !problem && <p className="field-help">
 					{[
 						hidden && !owned && `${plural(hidden, 'resource belongs', 'resources belong')} to something else, such as a cluster, a machine or the default network.`,
@@ -241,6 +310,8 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 					].filter(Boolean).join(' ')}
 					{hidden > 0 && <> <button type="button" className="link-button" onClick={() => setOwned(value => !value)}>{owned ? 'Hide those' : 'Show those too'}</button></>}
 				</p>}
+				{!!inventory?.unsupportedKinds?.length && !problem && <details className="field-help"><summary>What cannot be imported yet</summary><ul className="cloud-import-kinds">{inventory.unsupportedKinds.map(item => <li key={item.kind}>{item.kind} ({number(item.count)})</li>)}</ul></details>}
+			</div>
 			</div>
 		</>}
 
@@ -256,6 +327,11 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 		</div>}
 
 		{step === 'review' && review && <div className="draft-save-body cloud-import-review">
+			{missing.length > 0 && <section aria-label="Also used" className="cloud-import-missing">
+				<div><h3>These also use {plural(missing.length, 'resource')} that you did not choose</h3>
+					<p>{missing.slice(0, 6).map(row => `${row.name} (${cloudTypeLabel(row.type)})`).join(', ')}{missing.length > 6 ? ` and ${number(missing.length - 6)} more` : ''}. Without them, the Terraform refers to them by their ID and the canvas shows no connection.</p></div>
+				<button type="button" className="quiet-button" disabled={adding || full} onClick={() => { void read(missing); }}>Add and read again</button>
+			</section>}
 			<section aria-label="Ready to add">
 				<h3>Ready to add: {review.resources.length}</h3>
 				<ul>{review.resources.map(item => <li key={item.address}>
