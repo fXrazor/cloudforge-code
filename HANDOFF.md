@@ -1,5 +1,52 @@
 # CloudForge Code OSS handoff
 
+## Unfinished work, 25 December 2026
+
+Start here when you take over. Checked on GitHub on 25 December, 17:25; look at the state of each pull request again. Work that exists only on Dale's PC, with its folders, is in HANDOFF.md of cloudforge-backend, which is private.
+
+### Open now
+
+| What | Where | State | Next step |
+| --- | --- | --- | --- |
+| Canvas stays still when a design updates | code #137, `claude/project-thread-qxp1vx` | Done, waits for Dale | Merge. Conflicts with #135 in HANDOFF.md and DesignCanvas.tsx: keep both sides |
+| Diagrams grow when resized, boards can be renamed | code #135, `claude/project-thread-f4xxo7` | Done, waits for Dale | Merge |
+| Second bug pass on the service | cloudforge-backend, `claude/project-thread-oflxot` | Done, waits for Dale | Merge. No desktop change needed |
+| AI chat edits the canvas directly, a plain resource is built in about a second, agents have a name and colour | `claude/project-thread-dun4ng`, no pull request | In progress, 3 commits ahead and 4 behind main | Needs its backend and agent parts, which are not on GitHub yet. Then merge main into it |
+| Choosing a project and architecture in the Agents window and the AI chat | same branch, not committed | In progress on Dale's PC | Also needs a change in CloudForge Orca |
+| Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
+| GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
+
+Asked for and not started, after the dun4ng work: a better list of models, and mind maps or Kanban boards made from a design.
+
+### Not in the installed app
+
+The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Merged since and not in it: company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
+
+### Never tried
+
+Everything since 21 December was tested with unit tests, Chromium, Wine and stand-ins. Still open, most important first:
+
+1. The Windows app itself: open a project, edit, save, restore, delete and bring back.
+2. One real deployment, a drift check and an import from a real cloud account.
+3. AI chat and CloudForge Agents with a real model, with Claude and ChatGPT signed in, and with an OpenRouter key.
+4. Sharing a project with a real GitHub account, a real PDF in Quiz Studio, a real PowerPoint.
+
+Each area has a checklist in the project's files (folders named after the work, `TEST-CHECKLIST*.md`).
+
+### Waits for a decision by Dale
+
+- Live sharing between people. It needs a hosted service and accounts.
+- The next feature after the cloud import. Ideas on the list: a timer that cleans up labs, who changed a resource, agents that can read what the account already has.
+- The Orca repository's new name, `cloudforge-orca`. Only Dale can rename it.
+- The checks of cloudforge-agent wait for runners that we do not have, so they never run. They could move to GitHub's own runners.
+- Before an installer goes to other people: the Agents bundle holds Anthropic's Claude Agent SDK, which is not open source. Check its terms.
+
+### Known limits
+
+- Deploy takes local state only. An architecture imports from one linked subscription.
+- draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
+- Do not add prices for each resource to the canvas again. Dale had them removed.
+
 ## Import from large cloud accounts, 25 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale has thousands of resources in Azure and asked for better discovery, an easy selection and a scope. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
