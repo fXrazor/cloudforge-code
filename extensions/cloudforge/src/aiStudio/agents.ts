@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, canvasMarks, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -75,6 +75,9 @@ export class Agents {
 	private known: LiveRoom = EMPTY_ROOM;
 	private renamed: CanvasAgents['renamed'] = [];
 	private drawn = '';
+	/** What agents changed without live editing: a proposal that went onto the canvas. */
+	private landed: (LiveEvent & { readonly architectureId: string })[] = [];
+	private readonly colours = new Map<string, number>();
 	/** Agents take turns on the canvas, in the order they asked. */
 	private canvasTurn: Promise<void> = Promise.resolve();
 	private readonly canvasTaken = new Set<number>();
@@ -387,8 +390,23 @@ export class Agents {
 		}).catch(() => undefined);
 	}
 
+	colourOf(agent: string): number { return agentColour(agent, this.colours); }
+
+	/** An agent's proposal goes onto the canvas now. Called before the files change, so the canvas knows what was there. No addresses: it did not work out. */
+	landing(architecture: AgentsArchitecture, agent: string, addresses: readonly string[]): void {
+		this.landed = addresses.length
+			? [...this.landed, { sequence: 0, at: new Date().toISOString(), agent, kind: 'edited', text: '', addresses, renamed: [], architectureId: architecture.architectureId }]
+			: this.landed.filter(event => event.agent !== agent);
+		this.draw(architecture);
+		// The marks go by themselves, also when nothing else draws.
+		setTimeout(() => this.draw(architecture), CHANGED_MS + 100).unref();
+	}
+
 	private draw(architecture: AgentsArchitecture): void {
-		const agents = { marks: canvasMarks(this.known, Date.now()), renamed: this.renamed };
+		const now = Date.now();
+		this.landed = this.landed.filter(event => now - Date.parse(event.at) < CHANGED_MS);
+		const events = [...this.known.events, ...this.landed.filter(event => event.architectureId === architecture.architectureId)];
+		const agents = { marks: canvasMarks({ ...this.known, events }, now, this.colours), renamed: this.renamed };
 		const drawn = JSON.stringify(agents);
 		if (drawn === this.drawn) { return; }
 		this.drawn = drawn;

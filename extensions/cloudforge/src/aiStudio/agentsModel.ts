@@ -263,20 +263,36 @@ export interface LiveEvent {
 export interface LiveRoom { readonly sequence: number; readonly agents: readonly LiveAgent[]; readonly events: readonly LiveEvent[] }
 
 /** How long a block stays marked after an agent changed it. */
-const CHANGED_MS = 15_000;
-const COLOURS = 6;
+export const CHANGED_MS = 15_000;
+/** White text is readable on each of them. The Studio has the same list in styles.css. */
+export const AGENT_COLOURS = ['#6d4bd8', '#0f766e', '#a8480b', '#be185d', '#1d4ed8', '#4d7c0f', '#b91c1c', '#0369a1', '#a21caf', '#15803d', '#854d0e', '#475569'] as const;
+
+/** An agent's colour follows from its random name and stays the same everywhere. Only a colour another agent has already moves on to the next. */
+export function agentColour(name: string, given: Map<string, number>): number {
+	const known = given.get(name);
+	if (known !== undefined) { return known; }
+	const start = [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 0) % AGENT_COLOURS.length;
+	const taken = new Set(given.values());
+	const colour = AGENT_COLOURS.map((_, step) => (start + step) % AGENT_COLOURS.length).find(colour => !taken.has(colour)) ?? start;
+	given.set(name, colour);
+	return colour;
+}
+
+/** The name of the agent that made a proposal, from its origin. Undefined for what CloudForge or a person made. */
+export function agentOf(origin: string): string | undefined {
+	return /^mcp:(?<name>.+)$/.exec(origin)?.groups?.name;
+}
 
 /** The marks for the canvas: what each agent holds, then what was changed a moment ago. One mark per block. */
-export function canvasMarks(room: LiveRoom, now: number): CanvasAgentMark[] {
-	const colour = new Map(room.agents.map((agent, index) => [agent.name, index % COLOURS]));
+export function canvasMarks(room: LiveRoom, now: number, given: Map<string, number>): CanvasAgentMark[] {
 	const marks = new Map<string, CanvasAgentMark>();
 	for (const agent of room.agents) {
-		for (const address of agent.claims) { marks.set(address, { address, agent: agent.name, colour: colour.get(agent.name)!, state: 'working' }); }
+		for (const address of agent.claims) { marks.set(address, { address, agent: agent.name, colour: agentColour(agent.name, given), state: 'working' }); }
 	}
 	for (const event of room.events.toReversed()) {
 		if (event.kind !== 'edited' || !(now - Date.parse(event.at) < CHANGED_MS)) { continue; }
 		for (const address of event.addresses) {
-			if (!marks.has(address)) { marks.set(address, { address, agent: event.agent, colour: colour.get(event.agent) ?? 0, state: 'changed' }); }
+			if (!marks.has(address)) { marks.set(address, { address, agent: event.agent, colour: agentColour(event.agent, given), state: 'changed' }); }
 		}
 	}
 	return [...marks.values()];

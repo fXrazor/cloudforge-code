@@ -546,6 +546,9 @@ export interface ProposedChange {
 	readonly title: string;
 	readonly summary: string;
 	readonly files: readonly string[];
+	/** The agent that made it, with the colour it has on the canvas. */
+	readonly agent?: string;
+	readonly colour?: number;
 }
 
 /** Reviews a proposed change from the conversation it was made in. */
@@ -560,6 +563,8 @@ export interface ChangeReview {
 	/** Puts the architecture back as it was before `apply`. With later changes on top, the Restore Center shows what would go. */
 	undo(id: string): Promise<boolean>;
 	discard(id: string): Promise<boolean>;
+	/** Told just before an agent's change goes onto the canvas, and with no addresses when that failed. */
+	bindLanding?(handler: (agent: string, addresses: readonly string[]) => void): void;
 }
 
 /** The proposal a CloudForge tool just stored, from what the tool answered. */

@@ -69,7 +69,7 @@ export interface CanvasAgents {
 export interface CanvasAgentMark {
 	readonly address: string;
 	readonly agent: string;
-	/** 0 to 5: every agent has its own colour. */
+	/** An index in `AGENT_COLOURS`: every agent has its own colour. */
 	readonly colour: number;
 	/** `working`: it holds the block, so no other agent changes it. `changed`: it changed the block just now. */
 	readonly state: 'working' | 'changed';

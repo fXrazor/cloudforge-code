@@ -16,6 +16,7 @@ import {
 	ThemeIcon,
 	TreeItem,
 	TreeItemCollapsibleState,
+	Uri,
 	ViewColumn,
 	window,
 	workspace,
@@ -32,6 +33,7 @@ import { registerCloudForgeChatParticipant } from './chatParticipant';
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
 import { ProposalDiffProvider } from './proposalDiff';
 import { aiConnections } from '../aiStudio/aiConnections.ts';
+import { agentOf } from '../aiStudio/agentsModel.ts';
 import type { ChangeReview } from '../aiStudio/aiStudioModel.ts';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
 import type { AiProviderView } from '../ai/model';
@@ -48,12 +50,14 @@ import {
 	parseTopologyBlueprint,
 	parseTopologyBlueprintList,
 	removedBlocks,
+	touchedBlocks,
 	type LearningMode,
 	type LearningRecord,
 	type LearningStudioTab,
 	type McpGrantSummary,
 	type PinnedSkill,
 	type ProposalDraft,
+	type ProposalFile,
 	type SkillCategory,
 	type StudyGuideGraphNode,
 	type TopologyBlueprintSummary
@@ -457,6 +461,21 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 	const undoTo = new Map<string, { readonly checkpoint: string; readonly sourceRevision: string | undefined }>();
 
 	/** `asked` is true when the person already pressed Apply on a card that names the change and its files. */
+	let landing: ((agent: string, addresses: readonly string[]) => void) | undefined;
+
+	/** The files of the architecture as they are now. A file that is not there yet is left out. Undefined when they cannot be read. */
+	async function currentFiles(graph: LearningGraph, names: readonly string[]): Promise<ProposalFile[] | undefined> {
+		const result = await commands.executeCommand<unknown>('_cloudforge.sourceFileUris', graph.workspaceId, graph.architectureId, graph.sourceRevision, names);
+		if (!isRecord(result) || result.ok !== true || !isRecord(result.value)) { return undefined; }
+		const uris = result.value;
+		const files = await Promise.all(names.map(async fileName => {
+			const uri = uris[fileName];
+			const bytes = typeof uri === 'string' && uri.startsWith('file:') ? await workspace.fs.readFile(Uri.parse(uri)).then(bytes => bytes, () => undefined) : undefined;
+			return bytes && { fileName, contents: new TextDecoder().decode(bytes) };
+		}));
+		return files.filter(file => !!file);
+	}
+
 	async function applyProposalGuarded(proposalId: string, asked = false): Promise<'applied' | 'outdated' | 'failed'> {
 		const graph = host.getGraph();
 		const proposal = store.record?.proposals.find(p => p.proposalId === proposalId);
@@ -517,6 +536,9 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			renderPanel();
 			return accepted.error.code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
+		const agent = agentOf(proposal.origin);
+		const before = agent && landing ? await currentFiles(graph, proposal.files.map(file => file.fileName)).catch(() => undefined) : undefined;
+		if (agent && before) { landing?.(agent, touchedBlocks(before, proposal.files)); }
 		// Restore Center: a checkpoint first, then the AI change as one attributable revision.
 		const historyRef = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
 		const checkpoint = await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
@@ -526,7 +548,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			authoring: 'generated',
 			label: l10n.t('AI proposal: {0}', proposal.title),
 			description: proposal.summary.slice(0, 600),
-			agent: { source: (proposal.origin || 'agent').slice(0, 80), task: proposal.title.slice(0, 160), outcome: 'applied' },
+			agent: { source: (agent ?? proposal.origin).slice(0, 80), task: proposal.title.slice(0, 160), outcome: 'applied' },
 		});
 		const applied = await host.callService<unknown>('applyFocusedSaveBatch', {
 			workspaceId: graph.workspaceId,
@@ -535,6 +557,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			previewToken: preview.value.previewToken
 		});
 		if (!applied.ok) {
+			if (agent) { landing?.(agent, []); }
 			void window.showErrorMessage(l10n.t('Applying proposal changes failed ({0}).', applied.error.code));
 			await store.refresh();
 			renderPanel();
@@ -1037,7 +1060,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 	return {
 		read: async id => {
 			const proposal = await find(id);
-			return proposal && { title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName) };
+			return proposal && { title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName), agent: agentOf(proposal.origin) };
 		},
 		show: async (id, file) => {
 			const proposal = await find(id);
@@ -1057,6 +1080,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			}
 			return host.restoreTo({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, back.checkpoint);
 		},
-		discard: rejectProposal
+		discard: rejectProposal,
+		bindLanding: handler => { landing = handler; }
 	};
 }

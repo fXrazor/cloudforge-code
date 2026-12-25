@@ -217,7 +217,11 @@ export class DirectLane {
 			// The chat shows its changes itself, with Undo beside them.
 			const landed = !!id && !chat && asksForChange(text) && await this.land(id);
 			const said = this.said.get(last.callId);
-			if (said && /"built":\s*true/.test(last.text)) { return { request, parts: [{ kind: 'text', text: chat || landed || /"applied":\s*true/.test(last.text) ? said.said : said.waits }] }; }
+			if (said && /"built":\s*true/.test(last.text)) {
+				const agent = /"agent":\s*"(?<name>[^"\\]+)"/.exec(last.text)?.groups?.name;
+				const words = chat || landed || /"applied":\s*true/.test(last.text) ? said.said : said.waits;
+				return { request, parts: [{ kind: 'text', text: agent ? `${words}\n\nMade by ${agent}.` : words }] };
+			}
 			if (landed) { this.added.set(last.callId, '[CloudForge put this on the canvas already. The user does not have to press Apply.]'); }
 		}
 		if (chat) { return { request }; }

@@ -130,9 +130,9 @@ test('the short way builds, lands the change once and closes without a model', a
 	const call = first.parts?.[0];
 	assert.ok(call?.kind === 'toolCall');
 	const result = (id: string, text: string) => [{ role: 'assistant', text: '', toolCalls: [{ id, name: TOOL, input: {} }] }, { role: 'tool', callId: id, text }] as const;
-	const stored = `{"built": true, "applied": false, "proposalId": "${PROPOSAL}"}`;
+	const stored = `{"built": true, "applied": false, "agent": "CloudForge Otter", "proposalId": "${PROPOSAL}"}`;
 	const done = request([user, ...result(call.id, stored)]);
-	assert.deepEqual([(await lane.take(done, false)).parts, (await lane.take(done, false)).parts, landed], [[{ kind: 'text', text: 'It is there.' }], [{ kind: 'text', text: 'It is there.' }], [PROPOSAL]]);
+	assert.deepEqual([(await lane.take(done, false)).parts, (await lane.take(done, false)).parts, landed], [[{ kind: 'text', text: 'It is there.\n\nMade by CloudForge Otter.' }], [{ kind: 'text', text: 'It is there.\n\nMade by CloudForge Otter.' }], [PROPOSAL]]);
 
 	// The checks refused it: the model takes over with what the tool answered.
 	assert.equal((await lane.take(request([user, ...result(call.id, '{"built": false, "reason": "no"}')]), false)).parts, undefined);

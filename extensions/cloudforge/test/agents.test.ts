@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { agentConfig, agentsLayout, loopbackUrl, agentInFront, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -105,8 +105,23 @@ test('agents: the canvas marks what an agent holds, and for a moment what it cha
 		agents: [{ id: '1', name: 'Planner', claims: [{ address: 'azurerm_subnet.app' }] }, { id: '2', name: 'Builder', claims: [] }],
 		events: [{ sequence: 1, at, agent: 'Builder', kind: 'edited', addresses: ['azurerm_subnet.app', 'azurerm_subnet.db'] }, { sequence: 2, at, agent: 'Builder', kind: 'refused', addresses: ['azurerm_subnet.x'] }]
 	})!;
-	assert.deepEqual(canvasMarks(known, Date.parse(at) + 5000).map(m => [m.address, m.agent, m.state, m.colour]), [['azurerm_subnet.app', 'Planner', 'working', 0], ['azurerm_subnet.db', 'Builder', 'changed', 1]]);
-	assert.deepEqual(canvasMarks(known, Date.parse(at) + 60_000).map(m => m.address), ['azurerm_subnet.app']);
+	const given = new Map<string, number>();
+	const [first, second] = [agentColour('Planner', given), agentColour('Builder', given)];
+	assert.notEqual(first, second);
+	assert.deepEqual(canvasMarks(known, Date.parse(at) + 5000, given).map(m => [m.address, m.agent, m.state, m.colour]), [['azurerm_subnet.app', 'Planner', 'working', first], ['azurerm_subnet.db', 'Builder', 'changed', second]]);
+	assert.deepEqual(canvasMarks(known, Date.parse(at) + 60_000, given).map(m => m.address), ['azurerm_subnet.app']);
+});
+
+test('agents: every agent has its own colour, and a proposal says who made it', () => {
+	const given = new Map<string, number>();
+	const names = Array.from({ length: AGENT_COLOURS.length }, (_, index) => `Claude ${index}`);
+	assert.equal(new Set(names.map(name => agentColour(name, given))).size, AGENT_COLOURS.length);
+	assert.equal(agentColour('Claude 3', given), given.get('Claude 3'));
+	assert.ok(agentColour('One more', given) < AGENT_COLOURS.length);
+	assert.deepEqual(['mcp:Claude Otter', 'blueprint', ''].map(agentOf), ['Claude Otter', undefined, undefined]);
+	// The Studio is another bundle with its own list.
+	const css = readFileSync(new URL('../studio/src/styles.css', import.meta.url), 'utf8');
+	assert.deepEqual([...css.matchAll(/\.agent-news > div\)\.colour-\d+ \{ --agent: (?<colour>#\w+)/g)].map(match => match.groups!.colour), [...AGENT_COLOURS]);
 });
 
 test('agents: start, share, live editing and stop leave nothing behind', async () => {

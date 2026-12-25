@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Every agent has its own name and colour, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a change in the service (`fXrazor/cloudforge-backend`, `service/src/live/mod.rs`, same branch name). Dale: agents that edit need a random name and colour, and it must say which agent made an edit.
+
+- The service gives each agent process a random part for its name ("Claude Otter", "CloudForge Pelican"). It is on live edits, on proposals (`origin` is `mcp:<name>`), in the history and in the answer of `cloudforge_build`. With an older service the desktop shows the name of the shared access instead.
+- `AGENT_COLOURS` in `agentsModel.ts` has twelve colours; `agentColour` starts from the name and skips colours in use. `studio/src/styles.css` has the same list and a test compares them.
+- A proposal that goes onto the canvas is marked too, also without live editing: `applyProposalGuarded` compares the files before and after (`touchedBlocks`) and tells `Agents.landing` just before the files change.
+- Chats of one CloudForge Agent process share a name, because they share one connection to the service.
+
 ## Plain build requests without a model, 25 December 2026
 
 Claude, branch `claude/project-thread-dun4ng`. Dale: "build a VM" in CloudForge Agents took minutes, also with small models.

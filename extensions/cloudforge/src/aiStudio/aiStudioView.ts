@@ -8,6 +8,7 @@
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
+import { AGENT_COLOURS } from './agentsModel.ts';
 import { TABS_CSS } from './agentsView.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
@@ -84,7 +85,7 @@ export function renderStudioItem(item: StudioItem): string {
 			return renderQuestion(item);
 		case 'change': {
 			const id = escapeHtml(item.id);
-			const { title, summary, files } = item.change;
+			const { title, summary, files, agent, colour } = item.change;
 			const list = files.map(file => `<li><button class="link" data-action="changeShow" data-id="${id}" data-answer="${escapeHtml(file)}" title="Compare ${escapeHtml(file)} with your version">${escapeHtml(file)}</button></li>`).join('');
 			const end = item.state === 'waiting'
 				? `<div class="actions"><button class="primary" data-action="changeApply" data-id="${id}">Apply to architecture</button><button data-action="changeShow" data-id="${id}">Compare</button><button data-action="changeDiscard" data-id="${id}">Discard</button></div>`
@@ -92,7 +93,7 @@ export function renderStudioItem(item: StudioItem): string {
 					: item.state === 'applied' ? `<div class="actions" role="status"><span class="pill ok">On the canvas</span><button data-action="changeUndo" data-id="${id}">Undo</button><button data-action="changeShow" data-id="${id}">Compare</button></div>`
 						: item.state === 'undone' ? '<p role="status"><span class="pill">Undone</span></p>' : item.state === 'discarded' ? '<p role="status"><span class="pill bad">Discarded</span></p>'
 							: '<p role="status"><span class="pill bad">Out of date</span> <span class="muted small">Your architecture changed after the agent wrote this. Ask the agent to do it again.</span></p>';
-			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong></header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
+			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong>${agent ? `<span class="agent-name colour-${colour ?? 0}" title="The agent that made this change">${escapeHtml(agent)}</span>` : ''}</header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
 		}
 		case 'pages':
 			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
@@ -277,6 +278,8 @@ pre code { background: none; padding: 0; }
 .question input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .resources { list-style: none; margin: 4px 0; padding: 0; font-size: 11px; }
 .pill { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.agent-name { margin-left: auto; padding: 1px 7px; border-radius: 8px; background: #6d4bd8; color: #fff; font-size: 11px; white-space: nowrap; }
+${AGENT_COLOURS.map((colour, index) => `.agent-name.colour-${index} { background: ${colour}; }`).join('\n')}
 .pill.ok { background: var(--vscode-testing-iconPassed, #3fb950); color: #fff; }
 .pill.bad { background: var(--vscode-errorForeground); color: #fff; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }

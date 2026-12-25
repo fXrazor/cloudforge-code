@@ -731,6 +731,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.chat = conversationKey(host.getGraph());
 		host.bindBeforeRefresh?.(() => this.agentStudio.sync());
 		host.bindCanvasAsk?.(ask => this.askOnCanvas(ask));
+		host.changes?.bindLanding?.((agent, addresses) => {
+			const graph = this.host.getGraph();
+			if (graph) { this.agentStudio.landing({ workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId }, agent, addresses); }
+		});
 		host.bindStudio?.(message => { void this.handleStudio(message); });
 		this.disposables.push(window.registerWebviewPanelSerializer(AGENTS_PANEL_TYPE, { deserializeWebviewPanel: async panel => { if (this.agentsPanel) { panel.dispose(); } else { this.fillAgents(panel); } } }));
 		this.disposables.push(lm.onDidChangeChatModels(() => { queueMicrotask(() => { void this.refreshModels().catch(() => this.notice('Could not refresh models.', 'warning')); }); }));
@@ -1636,7 +1640,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const id = tool?.kind === 'tool' ? proposalIn(tool.name, tool.output) : undefined;
 		if (!id || !this.host.changes || this.transcript.items.some(item => item.kind === 'change' && item.id === id)) { return; }
 		const turn = this.chatGeneration;
-		const change = await this.host.changes.read(id).catch(() => undefined);
+		const read = await this.host.changes.read(id).catch(() => undefined);
+		const change = read?.agent ? { ...read, colour: this.agentStudio.colourOf(read.agent) } : read;
 		if (!change || turn !== this.chatGeneration || this.transcript.items.some(item => item.kind === 'change' && item.id === id)) { return; }
 		this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'change', id, change, state: 'waiting' }] };
 		if (this.draft?.toolId === toolId) { this.setDraft({ ...this.draft.data, title: change.title, state: 'ready', proposalId: id }); }

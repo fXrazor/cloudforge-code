@@ -8,6 +8,7 @@
 // No `vscode` imports so every parser and renderer is unit tested directly.
 
 import { AI_CONNECTION_ACTIONS, type AiConnectionAction, type AiConnections } from '../aiStudio/aiConnections.ts';
+import { scanTerraformBlocks } from '../templates/hclScan.ts';
 import type {
 	AiApiFormat,
 	AiAuthKind,
@@ -894,6 +895,16 @@ export function removedBlocks(nodes: readonly { readonly resourceType: string | 
 	const kept = new Set(files.flatMap(file => [...file.contents.matchAll(/^[ \t]*(?:resource|data)\s+"(?<type>[^"]+)"\s+"(?<name>[^"]+)"/gm)].map(match => `${match.groups!.type}.${match.groups!.name}`)));
 	const changed = new Set(files.map(file => file.fileName));
 	return nodes.filter(node => node.resourceType && node.sourceFile && changed.has(node.sourceFile)).map(node => `${node.resourceType}.${node.name}`).filter(address => !kept.has(address));
+}
+
+/** The blocks a proposal adds or changes, by address. `before` has the same files as they are now. */
+export function touchedBlocks(before: readonly ProposalFile[], after: readonly ProposalFile[]): readonly string[] {
+	const read = (files: readonly ProposalFile[]) => new Map(files.flatMap(file => scanTerraformBlocks(file.contents, file.fileName).filter(block => block.labels.length).map(block => {
+		const name = block.labels.join('.');
+		return [block.kind === 'resource' ? name : `${block.kind === 'variable' ? 'var' : block.kind}.${name}`, block.body.trim()] as const;
+	})));
+	const old = read(before);
+	return [...read(after)].filter(([address, body]) => old.get(address) !== body).map(([address]) => address);
 }
 
 export interface StudyGuideInput {

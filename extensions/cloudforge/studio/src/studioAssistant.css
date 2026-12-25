@@ -69,6 +69,7 @@
 .agent-news>div { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
 .agent-news>div>svg { color:var(--agent,var(--accent)); }
 .agent-news span { color:var(--muted); }
+.agent-news>div>strong { padding:1px 7px; border-radius:7px; background:var(--agent); color:#fff; }
 .agent-news button { display:inline-flex; align-items:center; gap:4px; min-height:0; padding:1px 7px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--text); font-size:12px; cursor:pointer; }
 .agent-news-end { display:inline-flex; gap:4px; margin-left:auto; padding-left:6px; }
 .agent-code-note { margin:0 12px 8px; font-size:12px; }

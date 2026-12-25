@@ -21,7 +21,8 @@ import {
 	parseTopologyBlueprint,
 	parseTopologyBlueprintList,
 	renderAiConnections,
-	removedBlocks
+	removedBlocks,
+	touchedBlocks
 } from '../src/learning/model.ts';
 
 test('parses baked-in skills list and rejects malformed entries', () => {
@@ -506,4 +507,10 @@ test('a change that drops a block of a changed file is noticed', () => {
 	];
 	assert.deepEqual(removedBlocks(nodes, [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {}\n# resource "azurerm_subnet" "db" {}\n' }]), ['azurerm_subnet.db']);
 	assert.deepEqual(removedBlocks(nodes, [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {}' }, { fileName: 'db.tf', contents: 'resource "azurerm_subnet" "db" {}' }]), []);
+});
+
+test('a proposal marks only the blocks it adds or changes', () => {
+	const before = [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {\n  name = "a"\n}\nresource "azurerm_subnet" "db" {\n  name = "b"\n}\n' }];
+	const after = [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {\n  name = "a"\n}\nresource "azurerm_subnet" "db" {\n  name = "c"\n}\nvariable "size" {}\n' }, { fileName: 'kv.tf', contents: 'resource "azurerm_key_vault" "kv" {}\n' }];
+	assert.deepEqual(touchedBlocks(before, after), ['azurerm_subnet.db', 'var.size', 'azurerm_key_vault.kv']);
 });
