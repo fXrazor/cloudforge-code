@@ -6,7 +6,7 @@
 import type * as electron from 'electron';
 import { Event } from '../../base/common/event.js';
 import { Schemas } from '../../base/common/network.js';
-import { dirname, isAbsolute, join } from '../../base/common/path.js';
+import { dirname, isAbsolute, join, win32 } from '../../base/common/path.js';
 import { URI } from '../../base/common/uri.js';
 import type { IServerChannel } from '../../base/parts/ipc/common/ipc.js';
 import { localize } from '../../nls.js';
@@ -61,6 +61,7 @@ const coordinatorShutdownRpcTimeoutMs = 3000;
 
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
+	'previewProjectPackage', 'saveProjectPackage', 'chooseProjectPackage', 'openProjectPackage',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
 	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
 	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData',
@@ -101,6 +102,8 @@ const maxLiveCanvasAnswerChars = 60 * 1024;
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;
+/** Reading and encrypting up to 1 GB, or the way back, also on a slow drive. */
+const projectPackageTimeoutMs = 15 * 60 * 1000;
 /** Stage 9B `runEnginePlan` allows 60 s for `plan` + 30 s for `show -json`; the broker waits 120 s. */
 // A cloud plan first runs up to three 25 s sign-in checks, then plan (60 s) and show (30 s).
 const enginePlanTimeoutMs = 3 * 60 * 1000;
@@ -165,6 +168,11 @@ const serviceErrorMessages: Readonly<Record<string, string>> = {
 	RESTORE_BLOCKED: 'This restore has conflicts that must be resolved first.',
 	RESTORE_ROLLED_BACK: 'The restore could not finish, so every file it changed was put back.',
 	HISTORY_BUSY: 'Another CloudForge window is updating this history. Try again in a moment.',
+	WRONG_PASSWORD: 'That password does not open this package.',
+	PACKAGE_DAMAGED: 'This is not a CloudForge project package, or the file is damaged.',
+	SECRET_UNREADABLE: 'A saved secret of this project cannot be read on this computer.',
+	FILE_IN_USE: 'A file of this project is in use by another program.',
+	DISK_FULL: 'There is not enough space on that drive.',
 	STILL_DEPLOYED: 'Resources are still deployed. Destroy them before deleting their files for good.',
 	IDEMPOTENCY_CONFLICT: 'This deployment request key was already used with different inputs.',
 	PLAN_MISMATCH: 'The deployment plan changed and must be reviewed again before approving.',
@@ -463,6 +471,13 @@ function isEphemeralRelativePath(value: unknown): value is string {
 }
 
 /** A local absolute Windows path with a drive letter. UNC and device paths are refused. */
+const packageExtension = '.cfpackage';
+
+/** The service checks the same limits. */
+function isPackagePassword(value: unknown): value is string {
+	return typeof value === 'string' && value.length <= 2048 && [...value].length >= 12 && [...value].length <= 1024;
+}
+
 function isLocalPath(value: string): boolean {
 	return value.length > 0 && value.length <= maxPathLength && /^[a-zA-Z]:\\/.test(value) && !value.includes('\0');
 }
@@ -609,6 +624,32 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				architectureId: value.architectureId,
 				...(value.expectedSourceRevision === undefined ? {} : { expectedSourceRevision: value.expectedSourceRevision })
 			};
+		}
+		case 'previewProjectPackage': {
+			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'saveProjectPackage': {
+			// The password is passed through once and never logged. The place comes from the native save dialog.
+			const { workspaceId, suggestedName, password, includeSecrets, includeValues, includeState } = value;
+			if (!hasOnlyKeys(value, ['workspaceId', 'suggestedName', 'password', 'includeSecrets', 'includeValues', 'includeState']) || !isOpaqueId(workspaceId) || !isPathComponent(suggestedName) || !isPackagePassword(password)
+				|| typeof includeSecrets !== 'boolean' || typeof includeValues !== 'boolean' || typeof includeState !== 'boolean') {
+				return undefined;
+			}
+			return { workspaceId, suggestedName, password, includeSecrets, includeValues, includeState };
+		}
+		case 'chooseProjectPackage': {
+			// `near` only sets where the native dialog starts: the person still picks the file there.
+			const near = value.near;
+			if (!hasOnlyKeys(value, ['near']) || (near !== undefined && (typeof near !== 'string' || !isLocalPath(near) || !near.toLowerCase().endsWith(packageExtension)))) {
+				return undefined;
+			}
+			return near === undefined ? {} : { near };
+		}
+		case 'openProjectPackage': {
+			if (!hasOnlyKeys(value, ['password', 'location']) || !isPackagePassword(value.password) || (value.location !== 'documents' && value.location !== 'choose')) {
+				return undefined;
+			}
+			return { password: value.password, location: value.location };
 		}
 		case 'createProject': {
 			// `location` says where, never a path: 'documents' is Documents\CloudForge, anything else asks with the native picker.
@@ -2849,6 +2890,10 @@ export interface ICloudForgeRequestContext {
 	pickExportDestination?(): Promise<string | undefined>;
 	/** Opens a native template package `.zip` picker owned by the calling window. `undefined` when cancelled. */
 	pickTemplatePackage?(): Promise<string | undefined>;
+	/** Opens a native save dialog for a project package. `undefined` when cancelled. */
+	pickPackageDestination?(suggestedName: string): Promise<string | undefined>;
+	/** The package the person last chose in this window with `chooseProjectPackage`. */
+	chosenPackage?(): string | undefined;
 	/** A document with questions, for Quiz Studio. */
 	pickStudyDocument?(): Promise<string | undefined>;
 }
@@ -2876,6 +2921,27 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
 				return { kind: 'failure', code: 'SCOPE_DENIED' };
 			}
 			return { kind: 'call', params: { parentPath, name: params.name } };
+		}
+		case 'saveProjectPackage': {
+			const { suggestedName, ...rest } = params;
+			const destinationPath = await context.pickPackageDestination?.(suggestedName as string);
+			if (destinationPath === undefined) {
+				return { kind: 'failure', code: 'CANCELLED' };
+			}
+			return isLocalPath(destinationPath) ? { kind: 'call', params: { ...rest, destinationPath } } : { kind: 'failure', code: 'SCOPE_DENIED' };
+		}
+		case 'openProjectPackage': {
+			const packagePath = context.chosenPackage?.();
+			if (packagePath === undefined) {
+				return { kind: 'failure', code: 'INVALID_STATE' };
+			}
+			const parentPath = params.location === 'documents' && context.defaultProjectsFolder
+				? await context.defaultProjectsFolder() ?? await context.pickParentFolder()
+				: await context.pickParentFolder();
+			if (parentPath === undefined) {
+				return { kind: 'failure', code: 'CANCELLED' };
+			}
+			return isLocalPath(parentPath) ? { kind: 'call', params: { packagePath, parentPath, password: params.password } } : { kind: 'failure', code: 'SCOPE_DENIED' };
 		}
 		case 'adoptProject': {
 			const nameParam = typeof params.name === 'string' ? { name: params.name } : {};
@@ -2970,7 +3036,7 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
  * Adds the new workspace file's location to a `createProject` result, so the desktop can open
  * it. The broker joins only names it validated onto the folder the user picked.
  */
-function completeCreateProject(value: unknown, parentPath: unknown): unknown {
+function completeCreateProject(value: unknown, parentPath: unknown): { readonly folderName: string; readonly workspaceFileName: string; readonly workspaceFile: string } {
 	if (!isRecord(value) || typeof parentPath !== 'string' || !isPathComponent(value.folderName) || !isPathComponent(value.workspaceFileName) || !hasWorkspaceFileExtension(value.workspaceFileName)) {
 		throw new CloudForgeServiceError('SERVICE_ERROR');
 	}
@@ -3019,6 +3085,7 @@ export interface ICloudForgeWorkspaces {
 
 export interface ICloudForgeDialogs {
 	showOpenDialog(options: electron.OpenDialogOptions, window?: electron.BrowserWindow): Promise<electron.OpenDialogReturnValue>;
+	showSaveDialog?(options: electron.SaveDialogOptions, window?: electron.BrowserWindow): Promise<electron.SaveDialogReturnValue>;
 	showMessageBox?(options: electron.MessageBoxOptions, window?: electron.BrowserWindow): Promise<electron.MessageBoxReturnValue>;
 }
 
@@ -3319,6 +3386,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 	private readonly windowBatchScopes = new Map<number, Set<string>>();
 	private readonly windowWorkspaceIds = new Map<number, string>();
 	private readonly windowRepositories = new Map<number, Map<string, number>>();
+	/** The package each window chose, so a mistyped password does not mean choosing the file again. */
+	private readonly windowPackages = new Map<number, string>();
 	private readonly windowMetadata = new Map<number, IWindowProjectMetadata>();
 	private coordinator: ICloudForgeServiceConnection | undefined;
 	private coordinatorStartPromise: Promise<void> | undefined;
@@ -3375,6 +3444,14 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			}
 			params = { ...params, confirmationToken: pending.token };
 		}
+		if (method === 'chooseProjectPackage') {
+			const path = await this.pickPackage(params.near as string | undefined, window.win ?? undefined);
+			if (path === undefined || !isLocalPath(path)) {
+				return safeFailure(new CloudForgeServiceError(path === undefined ? 'CANCELLED' : 'SCOPE_DENIED')) as T;
+			}
+			this.windowPackages.set(id!, path);
+			return { ok: true, value: { fileName: win32.basename(path) } } as T;
+		}
 		try {
 			const request = await resolveCloudForgeRequest(method, params, {
 				resolveScope: () => resolveCloudForgeWindowScope(window.openedWorkspace, configPath => this.workspacesManagementMainService.resolveLocalWorkspace(configPath)),
@@ -3385,6 +3462,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				pickMirrorArchive: () => this.pickMirrorArchive(window.win ?? undefined),
 				pickExportDestination: () => this.pickExportDestination(window.win ?? undefined),
 				pickTemplatePackage: () => this.pickTemplatePackage(window.win ?? undefined),
+				pickPackageDestination: name => this.pickPackageDestination(name, window.win ?? undefined),
+				chosenPackage: () => this.windowPackages.get(id!),
 				pickStudyDocument: () => this.pickStudyDocument(window.win ?? undefined)
 			});
 			if (request.kind === 'failure') {
@@ -3392,6 +3471,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			}
 			const timeoutMs = method === 'installGit'
 				? installGitTimeoutMs
+				: method === 'saveProjectPackage' || method === 'openProjectPackage'
+					? projectPackageTimeoutMs
 				: method === 'runEnginePlan'
 					? enginePlanTimeoutMs
 					: method === 'prepareDeployment' || method === 'checkCloudDrift'
@@ -3420,6 +3501,10 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			let value = await service.call(method, request.params, timeoutMs);
 			if (method === 'createProject') {
 				value = completeCreateProject(value, request.params.parentPath);
+			} else if (method === 'openProjectPackage' && isRecord(value)) {
+				value = { ...value, ...completeCreateProject(value, request.params.parentPath) };
+			} else if (method === 'saveProjectPackage' && isRecord(value)) {
+				value = { ...value, file: URI.file(request.params.destinationPath as string).toString() };
 			} else if (method === 'adoptProject' && typeof request.params.projectPath === 'string' && isRecord(value)) {
 				const workspaceFile = isPathComponent(value.workspaceFileName) && hasWorkspaceFileExtension(value.workspaceFileName)
 					? URI.file(join(request.params.projectPath, value.workspaceFileName)).toString()
@@ -3462,6 +3547,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		this.windowBatchScopes.clear();
 		this.windowWorkspaceIds.clear();
 		this.windowRepositories.clear();
+		this.windowPackages.clear();
 		this.windowMetadata.clear();
 		const services = [...this.services.values()];
 		this.services.clear();
@@ -4049,6 +4135,31 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		return result.filePaths[0];
 	}
 
+	private async pickPackageDestination(name: string, window: electron.BrowserWindow | undefined): Promise<string | undefined> {
+		const result = await this.dialogMainService.showSaveDialog?.({
+			title: localize('cloudForge.savePackage', "Save as Protected Package"),
+			buttonLabel: localize('cloudForge.savePackageHere', "Save Package"),
+			defaultPath: name + packageExtension,
+			filters: [{ name: localize('cloudForge.packageFilter', "CloudForge Protected Package"), extensions: [packageExtension.slice(1)] }],
+			properties: ['createDirectory', 'showOverwriteConfirmation']
+		}, window);
+		if (!result || result.canceled || !result.filePath) {
+			return undefined;
+		}
+		return result.filePath.toLowerCase().endsWith(packageExtension) ? result.filePath : result.filePath + packageExtension;
+	}
+
+	private async pickPackage(near: string | undefined, window: electron.BrowserWindow | undefined): Promise<string | undefined> {
+		const result = await this.dialogMainService.showOpenDialog({
+			title: localize('cloudForge.openPackage', "Open Protected Package"),
+			buttonLabel: localize('cloudForge.openPackageButton', "Open Package"),
+			...(near === undefined ? {} : { defaultPath: near }),
+			filters: [{ name: localize('cloudForge.packageFilter', "CloudForge Protected Package"), extensions: [packageExtension.slice(1)] }],
+			properties: ['openFile']
+		}, window);
+		return result.canceled || result.filePaths.length !== 1 ? undefined : result.filePaths[0];
+	}
+
 	private async pickStudyDocument(window: electron.BrowserWindow | undefined): Promise<string | undefined> {
 		const result = await this.dialogMainService.showOpenDialog({
 			title: localize('cloudForge.pickStudyDocument', "Choose a Document with Questions"),
@@ -4075,6 +4186,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		this.pendingDeployments.delete(windowId);
 		this.windowWorkspaceIds.delete(windowId);
 		this.windowRepositories.delete(windowId);
+		this.windowPackages.delete(windowId);
 		this.windowMetadata.delete(windowId);
 		this.revokeWindowScopes(windowId);
 		const service = this.services.get(windowId);

@@ -52,6 +52,16 @@
 				"priority": "default"
 			},
 			{
+				"viewType": "cloudforge.projectPackage",
+				"displayName": "%customEditor.projectPackage%",
+				"selector": [
+					{
+						"filenamePattern": "*.cfpackage"
+					}
+				],
+				"priority": "default"
+			},
+			{
 				"viewType": "cloudforge.page",
 				"displayName": "%customEditor.page%",
 				"selector": [
@@ -611,6 +621,18 @@
 				"title": "%command.saveProjectFile%",
 				"category": "%displayName%",
 				"icon": "$(save)"
+			},
+			{
+				"command": "cloudforge.saveProtectedPackage",
+				"title": "%command.saveProtectedPackage%",
+				"category": "%displayName%",
+				"icon": "$(lock)"
+			},
+			{
+				"command": "cloudforge.openProtectedPackage",
+				"title": "%command.openProtectedPackage%",
+				"category": "%displayName%",
+				"icon": "$(unlock)"
 			},
 			{
 				"command": "cloudforge.restoreProjectLayout",
@@ -2057,6 +2079,10 @@
 					"when": "cloudforge.projectOpen"
 				},
 				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "cloudforge.projectOpen"
+				},
+				{
 					"command": "cloudforge.restoreProjectLayout",
 					"when": "cloudforge.projectOpen"
 				},
@@ -2287,6 +2313,16 @@
 					"command": "cloudforge.restoreProjectLayout",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
 					"group": "file@3"
+				},
+				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "package@1"
+				},
+				{
+					"command": "cloudforge.openProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/",
+					"group": "package@2"
 				},
 				{
 					"command": "cloudforge.openFromGit",

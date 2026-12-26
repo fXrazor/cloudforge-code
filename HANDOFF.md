@@ -51,6 +51,18 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## Protected project packages, 25 December 2026
+
+Claude, branch `claude/project-thread-96r7ea`, paired with the cloudforge-backend branch of the same name. Merge the backend first; an older engine does not know these methods. User guide: docs/cloudforge/user-guide/protected-package.md.
+
+- File menu, the Projects view menu and the start page: Save Project as Protected Package, Open Protected Package. One `.cfpackage` file, encrypted with a password.
+- `extensions/cloudforge/src/sharing/projectPackage.ts` has the questions, `packageModel.ts` the pure rules. The Rust service does all encryption.
+- `cloudForgeServiceChannel.ts`: Electron main shows the save and open dialogs, so the extension never sends a path. The chosen package is remembered for the window, so a wrong password asks only for the password.
+- Double-click needs the file association in `build/win32/code.iss`, so a new installer. Windows then shows the open dialog on that file, which is one more click.
+- Share Project now also keeps `*.cfpackage` out of Git.
+- Checked: type checks, all extension tests, the broker tests (the 6 that need Windows paths fail here, as before). Not checked: the windows and questions in the app itself, real Windows, the installer.
+- Idea, not started: add the rules that keep `.tfvars` and state out of Git when a project is made, not only in Share Project.
+
 ## A display name again, 25 December 2026
 
 Dale asked for the separate names back, because people who only want another word on the canvas would rename, and so replace, the real resource. This changes "One name per resource" of 24 December.
