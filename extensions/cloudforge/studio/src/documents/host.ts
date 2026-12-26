@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useSyncExternalStore } from 'react';
+import { pageAsker } from '../pageAsker.ts';
 import { graphDefaults, type GraphKind, type GraphSettings } from '../../../src/documents/graphSettings.ts';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { PageNames } from '../../../src/documents/pageModel.ts';
@@ -26,6 +27,7 @@ const set = (next: Partial<Shown>) => { shown = { ...shown, ...next }; for (cons
 window.addEventListener('message', (event: MessageEvent<ToPage>) => {
 	const message = event.data;
 	switch (message?.type) {
+		case 'pageAnswer': asker.hear(message.answer); return;
 		case 'library': { const byPath = new Map(message.pages.map(page => [page.path, page])); const names = new PageNames(message.pages.map(page => ({ path: page.path, title: page.title, aliases: page.properties.filter(item => item.key.toLowerCase() === 'aliases').flatMap(item => Array.isArray(item.value) ? item.value.map(String) : item.value ? [String(item.value)] : []) })));
 			set({ pages: message.pages, byPath, folder: message.folder, root: message.root, project: message.project, resources: message.resources, ready: true, find: (name, from) => { const path = names.find({ kind: 'page', target: name, wiki: true }, from); return path === undefined ? undefined : byPath.get(path); } }); return; }
 		case 'page': set({ page: message.page }); return;
@@ -44,6 +46,8 @@ export const post = (message: FromPage) => { api()?.postMessage(message); };
 export const peekAt = (path: string, show: (body: string) => void) => { peeks.set(path, show); post({ type: 'peek', path }); };
 export const stopSending = () => set({ sending: false });
 export const startSending = () => set({ sending: true });
+const asker = pageAsker(ask => post({ type: 'pageAsk', ask }), id => post({ type: 'pageStop', id }));
+export const askAbout = asker.ask;
 let keeping: ReturnType<typeof setTimeout> | undefined;
 /** A change of the graph shows at once and is kept a moment later. */
 export function changeGraph(kind: GraphKind, next: Partial<GraphSettings>): void { const settings = { ...shown.graphs[kind], ...next }; set({ graphs: { ...shown.graphs, [kind]: settings } }); clearTimeout(keeping); keeping = setTimeout(() => post({ type: 'graph', kind, settings: shown.graphs[kind] }), 300); }

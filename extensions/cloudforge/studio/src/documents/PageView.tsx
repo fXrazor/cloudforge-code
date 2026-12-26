@@ -14,7 +14,8 @@ import { linkedName } from '../../../src/documents/pageViews.ts';
 import { isNote, numberOf } from '../../../src/documents/zettelkasten.ts';
 import { Markdown, OpenElement } from '../Markdown.tsx';
 import type { PageElement } from '../pageLinks.ts';
-import { keepPicture, post, startSending, stopSending, useShown } from './host.ts';
+import type { PageHelp } from '../pageAsker.ts';
+import { askAbout, keepPicture, post, startSending, stopSending, useShown } from './host.ts';
 import { keepSource } from './keepSource.ts';
 import { Contents } from './Contents.tsx';
 import { LinkPreview } from './LinkPreview.tsx';
@@ -58,6 +59,7 @@ function Page({ page }: { page: OpenPage }) {
 	useEffect(() => wanted && (wanted.action === 'heading' ? goToIndex(wanted.index) : goTo(sheet => lineIn(sheet, wanted.text, wanted.words))), [wanted]);
 	useEffect(() => { const again = () => { reading.current = -2; tellReading(); }; window.addEventListener('focus', again); return () => window.removeEventListener('focus', again); }, []);
 
+	const help = useMemo((): PageHelp => ({ ask: (question, signal) => { send(); return askAbout(page.title, question, signal); }, chat: (text, task) => { send(); post({ type: 'chat', text: text.slice(0, 24_000), task }); } }), [page.title]);
 	const parts = pages.filter(item => listOf(propertyOf(item, 'part of')).some(name => find(linkedName(name), item.path)?.path === path)); const done = read.tasks.filter(task => task.done).length;
 	const rename = (title: string) => { if (title.trim() && title.trim() !== page.title) { send(); post({ type: 'rename', title: title.trim() }); } };
 	const choices = [...new Set([...pageTypes.map(item => item.id), ...pages.map(item => item.type).filter(Boolean), type.id])];
@@ -66,7 +68,7 @@ function Page({ page }: { page: OpenPage }) {
 		const key = event.key.toLowerCase(); if (!(event.ctrlKey || event.metaKey)) { return; }
 		if (key === 's' && !event.shiftKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); (document.activeElement as HTMLElement | null)?.matches('input, textarea') && (document.activeElement as HTMLElement).blur(); send(); post({ type: 'save' }); return; }
 		// The page editor has its own undo and formatting keys. VS Code would answer the same keys a second time.
-		if ((event.target as HTMLElement).closest('.page-editor, input, textarea') && ['a', 'z', 'y', 'b', 'i', 'u', 'e', 'k', 'd'].includes(key)) { event.stopPropagation(); }
+		if ((event.target as HTMLElement).closest('.page-editor, input, textarea') && ['a', 'z', 'y', 'b', 'i', 'u', 'e', 'k', 'd', 'j'].includes(key)) { event.stopPropagation(); }
 	}}>
 		<header className="page-head"><label className="page-kind" style={{ '--kind': type.colour } as React.CSSProperties}><i className="type-dot" style={{ background: type.colour }}/><select aria-label="Type of page" value={type.id} disabled={page.readOnly} onChange={event => { const next = typeOf(event.target.value); post({ type: 'property', key: 'type', value: next.id }); if (!latest.current.trim() && next.body.trim()) { write(next.body.trimEnd()); } }}>{choices.map(id => <option key={id} value={id}>{typeOf(id).label}</option>)}</select></label><button type="button" className="page-place" title="Move to another folder" disabled={page.readOnly} onClick={() => { send(); post({ type: 'move' }); }}><Folder size={13}/><span>{folderOf(path) || 'Project folder'}</span></button><p className="page-count">{[read.tasks.length > 0 && `${done} of ${read.tasks.length} to-dos done`, page.updated > 0 && 'Changed ' + new Date(page.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · ')}</p>
 			<button type="button" className="tab-tool" aria-label="Give this page to AI Studio" title={type.id === 'work' ? 'Let AI Studio do this work' : 'Ask AI Studio about this page'} onClick={() => { send(); post({ type: 'ask' }); }}><Sparkles size={16}/></button><button type="button" className="tab-tool" aria-label="Send this page encrypted" title="Send this page as an encrypted file" disabled={!page.body.trim()} onClick={() => { send(); startSending(); }}><LockKeyhole size={16}/></button><button type="button" className="tab-tool" aria-label="Open as text" title="Open the Markdown text" onClick={() => { send(); post({ type: 'text' }); }}><FileCode2 size={16}/></button><i className="page-divide"/>{panes.map(([id, name, Icon]) => { const on = shown.includes(id); const label = (on ? 'Hide ' : 'Show ') + name; return <button key={id} type="button" className="tab-tool" aria-label={label} title={label} aria-pressed={on} onClick={() => { send(); post({ type: 'pane', pane: id }); }}><Icon size={16}/></button>; })}</header>
@@ -78,7 +80,7 @@ function Page({ page }: { page: OpenPage }) {
 			{isNote(type.id) && <NoteStrip path={path} type={type.id} locked={page.readOnly} before={send}/>}
 			<Contents headings={read.headings} reading={at} go={goToIndex}/>
 			{page.readOnly ? <div className="page-read"><p className="page-notice" role="status">{page.body.length >= MAX_BODY ? 'This page is too long to edit here. Open it as text to change it.' : 'This page cannot be changed here.'}</p><OpenElement.Provider value={open}><Markdown text={text}/></OpenElement.Provider></div>
-				: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={text} onChange={write} limit={MAX_BODY - 2000} label={'Text of ' + page.title} elements={elements} onOpenElement={open} templates={templates} look={look} newPageRef={wikiRef} onPicture={async file => { const link = await keepPicture(file); return link && pictureRef(link); }}/></Suspense>}
+				: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={text} onChange={write} limit={MAX_BODY - 2000} label={'Text of ' + page.title} elements={elements} onOpenElement={open} templates={templates} look={look} newPageRef={wikiRef} help={help} onPicture={async file => { const link = await keepPicture(file); return link && pictureRef(link); }}/></Suspense>}
 		</article></div>
 		<LinkPreview place={place} pageAt={aim} open={open}/>
 		{sending && <Suspense fallback={null}><SendPage page={{ ...page, body: keepSource(base.current.source, latest.current) }} onClose={stopSending}/></Suspense>}

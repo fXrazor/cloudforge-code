@@ -11,6 +11,7 @@ import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
 import { isAwsRegion, isCloudName, parseCloudImportRequest, type CloudImportRequest, type CloudImportAnswer, type CloudInventory, type CloudName } from './cloudInventory.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
+import { pageAskId, parsePageAsk, type PageAnswer, type PageAsk } from '../aiStudio/pageAi.ts';
 import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
 import type { CloudDriftView, PlannedChange } from '../deploy/cloudDrift';
@@ -1383,6 +1384,7 @@ export type ExtensionToWebviewMessage =
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
+	| { readonly type: 'pageAnswer'; readonly answer: PageAnswer }
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1673,6 +1675,9 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	/** A page of the canvas that becomes a Markdown file among the project documents. */
 	| { readonly type: 'keepPage'; readonly page: KeptPage }
+	/** The writing help inside a page. */
+	| { readonly type: 'pageAsk'; readonly ask: PageAsk }
+	| { readonly type: 'pageStop'; readonly id: string }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. `file` saves to its file, or asks for one. */
@@ -2735,6 +2740,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return value.engine ? { type: 'requestEngineInitOffline', engine: value.engine } : { type: 'requestEngineInitOffline' };
 		}
+		case 'pageAsk': { const ask = parsePageAsk(value.ask); return ask && { type: 'pageAsk', ask }; }
+		case 'pageStop': return pageAskId(value.id) ? { type: 'pageStop', id: value.id } : undefined;
 		case 'keepPage': {
 			const page = keptPage(value.page);
 			return page && { type: 'keepPage', page };
@@ -2963,7 +2970,7 @@ function isValidVarFileName(value: unknown): value is string {
 }
 
 /** What the chat on the canvas can ask for. Its page is drawn by the extension, which checks every id again. */
-const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide)$/;
+const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|openDocument|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide)$/;
 
 function isAnswerFields(value: unknown): value is Readonly<Record<string, string | readonly string[]>> {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }

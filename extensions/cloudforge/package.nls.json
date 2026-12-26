@@ -228,6 +228,7 @@
 	"config.aiStudio.enginePath": "Folder with the CloudForge agent engine (`cloudforge-agent.exe`, `studio/`, `plugin/`). Leave empty to use the engine that ships with CloudForge. For development, point it at `cloudforge-agent/packages/cloudforge/dist` after `bun run build && bun run bundle`.",
 	"config.aiStudio.agentsPath": "Folder with CloudForge Agents (`orcad/`, `runtimes/`, `web/`). Leave empty to use the one that ships with CloudForge.",
 	"config.aiStudio.codexModel": "Optional Codex model ID for Studio AI. Leave empty for the signed-in CLI default. Reload the window after changing this setting.",
+	"config.aiStudio.useDocuments": "Send the parts of your project documents that match a question to the AI model along with it. The chat lists the pages that were used.",
 	"config.aiStudio.statusBar": "Show the AI Studio button in the status bar.",
 	"command.aiStudio.improve": "AI Studio: Improve This Architecture",
 	"command.aiStudio.teach": "AI Studio: Teach Me This Architecture",

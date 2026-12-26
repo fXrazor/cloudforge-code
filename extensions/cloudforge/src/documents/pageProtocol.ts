@@ -6,6 +6,7 @@
 // The messages between the documents pages (a page in a tab, and the tab with the board and the graph) and the
 // extension. The extension reads and writes the files; everything that comes from a page is checked here.
 
+import { pageAskId, parsePageAsk, type PageAnswer, type PageAsk } from '../aiStudio/pageAi.ts';
 import type { PageProperty, PropertyValue } from './pageModel.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { graphKinds, graphSettings, type GraphKind, type GraphSettings } from './graphSettings.ts';
@@ -33,6 +34,7 @@ export type ToPage =
 	| { readonly type: 'page'; readonly page: OpenPage }
 	| { readonly type: 'show'; readonly view: LibraryViewId; readonly pageType?: string }
 	| { readonly type: 'picture'; readonly id: string; /** Relative to the page. */ readonly link?: string }
+	| { readonly type: 'pageAnswer'; readonly answer: PageAnswer }
 	| { readonly type: 'do'; readonly action: 'send' }
 	/** Scrolls to a heading, by its place among the headings. */ | { readonly type: 'do'; readonly action: 'heading'; readonly index: number }
 	/** Scrolls to a line, by what it says and by the part of it that matters. */ | { readonly type: 'do'; readonly action: 'line'; readonly text: string; readonly words: string }
@@ -44,6 +46,7 @@ export type ToPage =
 
 export type FromPage =
 	| { readonly type: 'ready' | 'save' | 'text' | 'reveal' | 'ask' }
+	/** The writing help inside the page, and a part of the page for the chat. */ | { readonly type: 'pageAsk'; readonly ask: PageAsk } | { readonly type: 'pageStop'; readonly id: string } | { readonly type: 'chat'; readonly text: string; readonly task: string }
 	| { readonly type: 'edit'; readonly rev: number; readonly body: string }
 	| { readonly type: 'property'; /** Missing for the page that is open. */ readonly path?: string; readonly key: string; readonly value?: PropertyValue }
 	| { readonly type: 'rename'; readonly title: string }
@@ -75,6 +78,9 @@ export function fromPage(raw: unknown): FromPage | undefined {
 	switch (type) {
 		case 'ready': case 'save': case 'text': case 'reveal': case 'ask': case 'move': return { type };
 		case 'look': return { type, look: pageLook(message.look) };
+		case 'pageAsk': { const ask = parsePageAsk(message.ask); return ask && { type, ask }; }
+		case 'pageStop': return pageAskId(message.id) ? { type, id: message.id } : undefined;
+		case 'chat': return text(message.text, 24_000) && text(message.task, 2000) ? { type, text: message.text, task: message.task } : undefined;
 		case 'continue': case 'keep': return path === undefined || inProject(path) ? { type, ...(path === undefined ? {} : { path }) } : undefined;
 		case 'edit': return text(message.body, MAX_BODY) && Number.isInteger(message.rev) ? { type, rev: message.rev as number, body: message.body } : undefined;
 		case 'property': return propertyKey(key) && (value === undefined || propertyValue(value)) && (path === undefined || inProject(path)) ? { type, key, ...(value === undefined ? {} : { value }), ...(path === undefined ? {} : { path }) } : undefined;

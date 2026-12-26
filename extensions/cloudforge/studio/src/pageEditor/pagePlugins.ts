@@ -17,6 +17,7 @@ import { Decoration, DecorationSet, type EditorView, type NodeView } from 'prose
 import { codeLanguages, codeTokens } from '../codeTokens.ts';
 import { calloutKinds, readPage, rowCells, safeLink, writeText, type CalloutKind } from '../markdownBlocks.ts';
 import { cellNode, pageMarkdown, pageNodes, pageSchema, runsOf, tableGrid } from './pageSchema.ts';
+import { askedPart } from './pageHelp.ts';
 import { cellStart, tableTransaction } from './tableEdits.ts';
 
 const { nodes, marks } = pageSchema;
@@ -42,6 +43,28 @@ export function moveBlock(state: EditorState, index: number, to: number): Transa
 }
 const moveBy = (by: number): Command => (state, dispatch) => { const block = currentBlock(state); const tr = block && moveBlock(state, block.index, block.index + by); if (!tr) { return false; } dispatch?.(tr); return true; };
 export function duplicateBlock(state: EditorState, index: number): Transaction | undefined { const block = blockAt(state.doc, index); return block && state.tr.insert(block.pos + block.node.nodeSize, block.node); }
+/** Which blocks a selection touches, first and last. */
+export const selectedBlocks = (state: EditorState): { first: number; last: number } => { const { $from, $to } = state.selection; const last = $to.index(0) - ($to.depth || $to.index(0) <= $from.index(0) ? 0 : 1); return { first: Math.min($from.index(0), state.doc.childCount - 1), last: Math.min(last, state.doc.childCount - 1) }; };
+const spanOf = (doc: PageNode, first: number, last: number) => { const from = blockAt(doc, first); const to = blockAt(doc, last); return from && to && last >= first ? { from: from.pos, to: to.pos + to.node.nodeSize, blocks: Array.from({ length: last - first + 1 }, (_, at) => doc.child(first + at)) } : undefined; };
+export function duplicateBlocks(state: EditorState, first: number, last: number): Transaction | undefined { const span = spanOf(state.doc, first, last); return span && state.tr.insert(span.to, span.blocks); }
+export function deleteBlocks(state: EditorState, first: number, last: number): Transaction | undefined {
+	const span = spanOf(state.doc, first, last); if (!span) { return undefined; } const tr = span.blocks.length === state.doc.childCount ? state.tr.replaceWith(span.from, span.to, nodes.paragraph.create()) : state.tr.delete(span.from, span.to); return tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(span.from + 1, tr.doc.content.size)))).scrollIntoView();
+}
+/** Moves blocks past the one above or below them. The selection goes along. */
+export function shiftBlocks(state: EditorState, first: number, last: number, by: -1 | 1): Transaction | undefined {
+	const over = by < 0 ? first - 1 : last + 1; const span = spanOf(state.doc, first, last); const other = blockAt(state.doc, over); if (!span || !other || over < 0) { return undefined; }
+	// Moving the neighbour leaves the blocks, and the selection in them, untouched.
+	const tr = state.tr; if (by < 0) { tr.insert(span.to, other.node).delete(other.pos, other.pos + other.node.nodeSize); } else { tr.delete(other.pos, other.pos + other.node.nodeSize).insert(span.from, other.node); } return tr.scrollIntoView();
+}
+/** All selected blocks as another kind. Lists, quotes, toggles and code become one block together. */
+export function turnBlocks(state: EditorState, first: number, last: number, kind: BlockKind): Transaction | undefined {
+	if (first === last) { return turnBlock(state, first, kind); } const span = spanOf(state.doc, first, last); if (!span) { return undefined; }
+	const blocks = span.blocks.filter(node => node.type !== nodes.horizontal_rule && (node.content.size || kind === 'text')); if (!blocks.length) { return undefined; }
+	const next = kind === 'text' || /^h\d$/.test(kind) ? blocks.flatMap(node => turnInto(node, kind)) : kind === 'toggle' ? turnInto(blocks[0], kind).map((node, at) => at ? node : nodes.toggle.create({ open: true }, [node.firstChild!, ...node.content.content.slice(1).filter(child => child.content.size || child.isAtom), ...blocks.slice(1)])) : ['bullets', 'numbers', 'tasks', 'code'].includes(kind) ? turnInto(nodes.blockquote.create(null, blocks), kind) : [kind === 'quote' ? nodes.blockquote.create(null, blocks) : nodes.callout.create({ kind }, blocks)];
+	const tr = state.tr.replaceWith(span.from, span.to, next); const end = span.from + next.reduce((sum, node) => sum + node.nodeSize, 0); return tr.setSelection(TextSelection.between(tr.doc.resolve(span.from + 1), tr.doc.resolve(end - 1))).scrollIntoView();
+}
+/** A colour for all the text of these blocks. */
+export function colourBlocks(state: EditorState, first: number, last: number, type: MarkType, colour: string | null): Transaction | undefined { const span = spanOf(state.doc, first, last); return span && (colour ? state.tr.addMark(span.from, span.to, type.create({ colour })) : state.tr.removeMark(span.from, span.to, type)); }
 export function deleteBlock(state: EditorState, index: number): Transaction | undefined {
 	const block = blockAt(state.doc, index); if (!block) { return undefined; }
 	return state.doc.childCount === 1 ? state.tr.replaceWith(0, state.doc.content.size, nodes.paragraph.create()) : state.tr.delete(block.pos, block.pos + block.node.nodeSize);
@@ -54,15 +77,16 @@ function linesOf(node: PageNode): PageNode[] {
 	if (node.isTextblock) { return [nodes.paragraph.create(null, node.content)]; }
 	const out: PageNode[] = []; node.forEach(child => { out.push(...linesOf(child)); }); return out;
 }
-export type BlockKind = 'text' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'bullets' | 'numbers' | 'tasks' | 'quote' | 'code' | CalloutKind;
+export type BlockKind = 'text' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'bullets' | 'numbers' | 'tasks' | 'quote' | 'code' | 'toggle' | CalloutKind;
 export function kindOf(node: PageNode): BlockKind | undefined {
-	if (node.type === nodes.paragraph) { return 'text'; } if (node.type === nodes.heading) { return 'h' + node.attrs.level as BlockKind; } if (node.type === nodes.blockquote) { return 'quote'; } if (node.type === nodes.code_block) { return 'code'; } if (node.type === nodes.callout) { return node.attrs.kind; }
+	if (node.type === nodes.paragraph) { return 'text'; } if (node.type === nodes.heading) { return 'h' + node.attrs.level as BlockKind; } if (node.type === nodes.blockquote) { return 'quote'; } if (node.type === nodes.code_block) { return 'code'; } if (node.type === nodes.callout) { return node.attrs.kind; } if (node.type === nodes.toggle) { return 'toggle'; }
 	if (node.type === nodes.ordered_list) { return 'numbers'; } if (node.type === nodes.bullet_list) { return node.firstChild?.attrs.done === null ? 'bullets' : 'tasks'; } return undefined;
 }
 /** One block as another kind. Every line of its text is kept. */
 export function turnInto(node: PageNode, kind: BlockKind): PageNode[] {
-	const lines = linesOf(node); const whole = node.type === nodes.blockquote || node.type === nodes.callout ? node.content.content : [node];
-	if (kind === 'text') { return node.type === nodes.blockquote || node.type === nodes.callout ? [...whole] : lines; }
+	const lines = linesOf(node); const box = node.type === nodes.blockquote || node.type === nodes.callout || node.type === nodes.toggle; const whole = !box ? [node] : node.content.content.map(child => child.type === nodes.toggle_title ? nodes.paragraph.create(null, child.content) : child);
+	if (kind === 'text') { return box ? [...whole] : lines; }
+	if (kind === 'toggle') { const [first, ...rest] = box ? whole : lines; const title = first?.isTextblock && first.type !== nodes.code_block; return [nodes.toggle.create({ open: true }, [nodes.toggle_title.create(null, title ? first.content : null), ...(title || !first ? rest : [first, ...rest]), ...((title || !first) && !rest.length ? [nodes.paragraph.create()] : [])])]; }
 	if (kind[0] === 'h' && kind.length === 2) { return lines.map(line => nodes.heading.create({ level: Number(kind[1]) }, line.content)); }
 	if (kind === 'code') { return [nodes.code_block.create(null, lines.some(line => line.content.size) ? pageSchema.text(lines.map(line => line.textBetween(0, line.content.size, '\n', '\n')).join('\n') || ' ') : null)]; }
 	if (kind === 'bullets' || kind === 'numbers' || kind === 'tasks') { return [(kind === 'numbers' ? nodes.ordered_list : nodes.bullet_list).create(null, lines.map(line => nodes.list_item.create({ done: kind === 'tasks' ? false : null }, line)))]; }
@@ -132,6 +156,15 @@ const fence: Command = (state, dispatch) => { const { $from } = state.selection;
 const tick: Command = (state, dispatch) => { const { $from } = state.selection; const item = $from.node(-1); if (item?.type !== nodes.list_item) { return false; } dispatch?.(state.tr.setNodeMarkup($from.before(-1), null, { done: item.attrs.done === null ? false : !item.attrs.done })); return true; };
 const indentCode: Command = (state, dispatch) => { if (state.selection.$from.parent.type !== nodes.code_block) { return false; } dispatch?.(state.tr.insertText('  ')); return true; };
 const turn = (kind: BlockKind): Command => (state, dispatch) => { const block = currentBlock(state); if (!block || isInTable(state)) { return false; } const tr = turnBlock(state, block.index, kind); if (tr) { dispatch?.(tr); } return !!tr; };
+/** Enter in the title of a toggle goes to what is below it, and opens it. An empty toggle becomes plain text again. */
+const enterToggle: Command = (state, dispatch) => {
+	const { $from, $to } = state.selection; if ($from.parent.type !== nodes.toggle_title || !$from.sameParent($to)) { return false; } const toggle = $from.node(-1); const pos = $from.before(-1);
+	if (!toggle.textContent && toggle.childCount === 2) { const tr = state.tr.replaceWith(pos, pos + toggle.nodeSize, nodes.paragraph.create()); dispatch?.(tr.setSelection(TextSelection.create(tr.doc, pos + 1))); return true; }
+	const rest = $from.parent.content.cut($to.parentOffset); const tr = state.tr.setNodeMarkup(pos, null, { open: true }).delete($from.pos, $from.end()); const at = $from.pos + 1; const first = toggle.child(1);
+	if (rest.size || first.type !== nodes.paragraph || first.content.size) { tr.insert(at, nodes.paragraph.create(null, rest)); } dispatch?.(tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView()); return true;
+};
+/** Backspace at the start of the title takes the toggle away and keeps its text. */
+const plainToggle: Command = (state, dispatch) => { const { $from } = state.selection; if (!startOfBlock(state) || $from.parent.type !== nodes.toggle_title) { return false; } const pos = $from.before(-1); const toggle = $from.node(-1); const kept = turnInto(toggle, 'text'); if (kept.length > 1 && !kept.at(-1)!.content.size && kept.at(-1)!.type === nodes.paragraph) { kept.pop(); } const tr = state.tr.replaceWith(pos, pos + toggle.nodeSize, kept); dispatch?.(tr.setSelection(TextSelection.create(tr.doc, pos + 1))); return true; };
 /** Tab stays in the page, so that an indent never throws the reader out of it; Escape then Tab leaves. */
 const keep: Command = () => true;
 
@@ -139,7 +172,7 @@ const keys = keymap({
 	'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo, 'Mod-b': toggleMark(marks.bold), 'Mod-i': toggleMark(marks.italic), 'Mod-u': toggleMark(marks.underline), 'Mod-e': toggleMark(marks.code), 'Mod-Shift-s': toggleMark(marks.strike), 'Mod-Shift-h': toggleMark(marks.highlight, { colour: 'yellow' }),
 	'Mod-Alt-0': turn('text'), 'Mod-Alt-1': turn('h1'), 'Mod-Alt-2': turn('h2'), 'Mod-Alt-3': turn('h3'), 'Mod-Shift-7': wrapInList(nodes.ordered_list), 'Mod-Shift-8': wrapInList(nodes.bullet_list), 'Mod-Shift-9': turn('tasks'), 'Mod-Shift-.': wrapIn(nodes.blockquote),
 	'Mod-Shift-ArrowUp': moveBy(-1), 'Mod-Shift-ArrowDown': moveBy(1), 'Mod-d': (state, dispatch) => { const block = currentBlock(state); const tr = block && duplicateBlock(state, block.index); if (tr) { dispatch?.(tr); } return !!tr; },
-	'Mod-Enter': tick, 'Shift-Enter': lineBreak, Enter: chainCommands(fence, cellBelow, splitItem), Backspace: chainCommands(undoInputRule, plainItem, plainFirst), Tab: chainCommands(nextCell, sinkListItem(nodes.list_item), indentCode, keep), 'Shift-Tab': chainCommands(goToNextCell(-1), liftListItem(nodes.list_item), keep)
+	'Mod-Enter': tick, 'Shift-Enter': lineBreak, Enter: chainCommands(fence, enterToggle, cellBelow, splitItem), Backspace: chainCommands(undoInputRule, plainToggle, plainItem, plainFirst), Tab: chainCommands(nextCell, sinkListItem(nodes.list_item), indentCode, keep), 'Shift-Tab': chainCommands(goToNextCell(-1), liftListItem(nodes.list_item), keep)
 });
 
 // --- Upkeep ---------------------------------------------------------------------------------------------------
@@ -187,7 +220,7 @@ function coloured(doc: PageNode): DecorationSet {
 const placeholder = new Plugin({ props: { decorations: state => {
 	const { $from, empty } = state.selection; const { parent } = $from; const alone = state.doc.childCount === 1 && !state.doc.textContent && state.doc.firstChild!.type === nodes.paragraph;
 	if (!empty || parent.content.size || !parent.isTextblock || parent.type === nodes.code_block || (isInTable(state))) { return null; }
-	const text = parent.type === nodes.heading ? 'Heading ' + parent.attrs.level : $from.node(-1).type === nodes.list_item ? 'List' : alone ? 'Write, or type / for blocks and @ to link an element' : 'Type / for blocks';
+	const text = parent.type === nodes.heading ? 'Heading ' + parent.attrs.level : parent.type === nodes.toggle_title ? 'Toggle' : $from.node(-1).type === nodes.list_item ? 'List' : alone ? 'Write, or type / for blocks and @ to link an element' : 'Type / for blocks';
 	return DecorationSet.create(state.doc, [Decoration.node($from.before(), $from.after(), { class: 'is-empty', 'data-placeholder': text })]);
 } } });
 
@@ -206,7 +239,7 @@ export function linkLooks(look: () => LinkLook | undefined): Plugin<DecorationSe
 	const key = new PluginKey<DecorationSet>('linkLooks');
 	return new Plugin<DecorationSet>({ key, state: { init: (_, state) => build(state.doc), apply: (tr, set) => tr.docChanged || tr.getMeta('looks') ? build(tr.doc) : set }, props: { decorations: state => key.getState(state) } });
 }
-export const pagePlugins = () => [rules, keys, keymap(baseKeymap), history(), dropCursor({ color: 'var(--accent)', width: 2 }), gapCursor(), tableEditing({ allowTableNodeSelection: true }), upkeep, folds, colours, placeholder];
+export const pagePlugins = () => [rules, keys, keymap(baseKeymap), history(), dropCursor({ color: 'var(--accent)', width: 2 }), gapCursor(), tableEditing({ allowTableNodeSelection: true }), upkeep, folds, colours, placeholder, askedPart];
 
 // --- Copy and paste -------------------------------------------------------------------------------------------
 
@@ -267,6 +300,22 @@ class CalloutView implements NodeView {
 	ignoreMutation(change: { type: string; target: Node }) { return change.type !== 'selection' && !this.contentDOM.contains(change.target); }
 }
 
+/** A line with an arrow that shows or hides what is below it. Whether it is open is kept in the page. */
+class ToggleView implements NodeView {
+	readonly dom = element('div', 'page-toggle'); readonly contentDOM = element('div'); private readonly arrow = element('button'); private node: PageNode;
+	constructor(node: PageNode, view: EditorView, getPos: () => number | undefined) {
+		this.node = node; this.arrow.type = 'button'; this.arrow.contentEditable = 'false'; this.arrow.tabIndex = -1; this.arrow.addEventListener('mousedown', event => event.preventDefault());
+		this.arrow.addEventListener('click', () => { const pos = getPos(); if (pos === undefined) { return; } const open = !this.node.attrs.open; const { state } = view; const tr = state.tr.setNodeMarkup(pos, null, { open }).setMeta('addToHistory', false); const { from } = state.selection;
+			// The caret never stays behind in text that cannot be seen.
+			if (!open && from > pos + 1 + this.node.firstChild!.nodeSize && from < pos + this.node.nodeSize) { tr.setSelection(TextSelection.create(tr.doc, pos + 1 + this.node.firstChild!.nodeSize - 1)); } view.dispatch(tr); });
+		this.dom.append(this.arrow, this.contentDOM); this.show();
+	}
+	private show() { const { open } = this.node.attrs; this.dom.classList.toggle('is-shut', !open); this.arrow.setAttribute('aria-expanded', String(open)); this.arrow.setAttribute('aria-label', open ? 'Close this toggle' : 'Open this toggle'); }
+	update(node: PageNode) { if (node.type !== this.node.type) { return false; } this.node = node; this.show(); return true; }
+	stopEvent(event: Event) { return event.target === this.arrow; }
+	ignoreMutation(change: { type: string; target: Node }) { return change.type !== 'selection' && !this.contentDOM.contains(change.target); }
+}
+
 /** A table, or the same table as a board: one column per value, one card per row. */
 class TableView implements NodeView {
 	readonly dom = element('div', 'page-table'); readonly contentDOM = element('tbody'); private readonly board = element('div', 'page-board'); private readonly table = element('table'); private node: PageNode;
@@ -297,7 +346,7 @@ class TableView implements NodeView {
 	ignoreMutation(change: { type: string; target: Node }) { return change.type !== 'selection' && !this.contentDOM.contains(change.target); }
 }
 
-export const pageViews = { list_item: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new TaskView(node, view, getPos), code_block: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new CodeView(node, view, getPos), callout: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new CalloutView(node, view, getPos), table: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new TableView(node, view, getPos) };
+export const pageViews = { toggle: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new ToggleView(node, view, getPos), list_item: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new TaskView(node, view, getPos), code_block: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new CodeView(node, view, getPos), callout: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new CalloutView(node, view, getPos), table: (node: PageNode, view: EditorView, getPos: () => number | undefined) => new TableView(node, view, getPos) };
 
 /** The link round the caret or the selection, whole. */
 export function linkAt(state: EditorState): { from: number; to: number; href: string } | undefined {

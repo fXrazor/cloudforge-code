@@ -9297,6 +9297,7 @@ export function activate(context: ExtensionContext): void {
 		changes,
 		bindStudio: handler => { studioRequest = handler; },
 		bindCanvasAsk: handler => { canvasAsk = handler; },
+		documentPassages: async (question, about) => await documents?.passages(question, about) ?? [],
 		selectedNode: () => selectedNode,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,

@@ -97,6 +97,8 @@ export function renderStudioItem(item: StudioItem): string {
 							: '<p role="status"><span class="pill bad">Out of date</span> <span class="muted small">Your architecture changed after the agent wrote this. Ask the agent to do it again.</span></p>';
 			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong>${agent ? `<span class="agent-name colour-${colour ?? 0}" title="The agent that made this change">${escapeHtml(agent)}</span>` : ''}</header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
 		}
+		case 'documents':
+			return `<div class="pages"><span class="muted small">From your project documents</span><ul>${item.passages.map((passage, index) => `<li><button class="link" data-action="openDocument" data-id="${escapeHtml(item.id)}:${index}" title="${escapeHtml(passage.path)}">${escapeHtml(passage.title)}${passage.heading && passage.heading !== passage.title ? ' · ' + escapeHtml(passage.heading) : ''}</button></li>`).join('')}</ul></div>`;
 		case 'pages':
 			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
 		case 'ready':

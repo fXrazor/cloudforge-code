@@ -11,6 +11,7 @@ import { DocumentTabs, type DocumentsHost } from './documentTabs.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { nameOf, newPageText } from './pageModel.ts';
 import { typeOf } from './pageTypes.ts';
+import { PassageFinder, type Passage } from './passages.ts';
 import { PagePanes, type LinkNode } from './pagePanes.ts';
 import { libraryViews, type KeptPage, type LibraryViewId } from './pageProtocol.ts';
 
@@ -21,6 +22,8 @@ export interface ProjectDocuments {
 	/** Writes the deployment guide of a template as a runbook. One with this title that is already there stays as it is. Gives the path back. */
 	guide(title: string, service: string, body: string): Promise<{ readonly path: string; readonly written: boolean } | undefined>;
 	open(path: string): Promise<void>;
+	/** The parts of the pages that a question is about, best first. `about` are addresses of resources. */
+	passages(question: string, about: readonly string[], without?: string): Promise<readonly Passage[]>;
 }
 
 /** Project documents: the list in the side panel, pages as tabs, and the tab with the work of the project. */
@@ -64,7 +67,9 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	};
 	// A page that was only just made is in the list after the next scan.
 	context.subscriptions.push(window.tabGroups.onDidChangeTabs(follow), index.onDidChange(follow), tree.onDidChangeVisibility(follow));
+	const finder = new PassageFinder();
 	return {
+		passages: async (question, about, without) => { await index.ready; return finder.find(index.pages.map(page => ({ path: page.path, title: page.title, text: index.text(page.path) ?? '', resources: page.resources, links: page.links })), question, { about, without }); },
 		keep: page => actions.keep(page),
 		open: path => actions.open(path),
 		guide: async (title, service, body) => {

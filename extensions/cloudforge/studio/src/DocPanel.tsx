@@ -9,6 +9,7 @@ import { docKindIds, docKinds, docLimit, type DocKind } from './elementDocs.ts';
 import { resourceDefinition } from './fixture.ts';
 import { usePageDraft } from './pageDraft.ts';
 import { PageBacklinks } from './PageBacklinks.tsx';
+import type { PageHelp } from './pageAsker.ts';
 import { projectPage, type PageElement, type ProjectPage } from './pageLinks.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceTitle } from './resourceNaming.ts';
@@ -18,7 +19,7 @@ export const PageEditor = lazy(() => import('./pageEditor/PageEditor.tsx'));
 export const pageTemplates = docKindIds.filter(id => docKinds[id].body).map(id => ({ label: docKinds[id].card, body: docKinds[id].body }));
 
 /** The page beside the canvas: the Markdown documentation of one element. */
-export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLocate, onOpenElement, onSend, onKeep }: { element: Resource | BoardItem; dispatch: Dispatch<Action>; onClose: () => void; onLocate: () => void;
+export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLocate, onOpenElement, onSend, onKeep, help }: { /** The writing help. */ help?: PageHelp; element: Resource | BoardItem; dispatch: Dispatch<Action>; onClose: () => void; onLocate: () => void;
 	/** What a page can link to, and what following such a link does. */
 	elements: readonly PageElement[]; onOpenElement: (ref: string) => void;
 	/** The pages and boards that mention this element. */
@@ -41,7 +42,7 @@ export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLo
 			{/* Keeps its place while there is nothing to remove: saving on a click must not move the buttons beside it. */ !card && <button type="button" className="doc-remove" style={saved ? undefined : { visibility: 'hidden' }} aria-label="Remove documentation" title="Remove documentation" onClick={() => write('')}><Trash2 size={14}/></button>}
 		</div>
 		{source ? <textarea className="doc-editor" aria-label="Documentation in Markdown" autoFocus spellCheck maxLength={docLimit} value={draft} onChange={event => setDraft(event.target.value)} onBlur={flush}/>
-			: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={draft} onChange={setDraft} limit={docLimit} label={'Page of ' + (title || 'this element')} elements={elements} onOpenElement={onOpenElement} templates={pageTemplates}/></Suspense>}
+			: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={draft} onChange={setDraft} limit={docLimit} label={'Page of ' + (title || 'this element')} elements={elements} onOpenElement={onOpenElement} templates={pageTemplates} help={help}/></Suspense>}
 		<PageBacklinks pages={backlinks} onOpen={onOpenElement}/>
 		{!draft.trim() && <div className="doc-starters"><span>Start from</span>{docKindIds.filter(id => id !== 'note' && id !== 'slo').map(id => <button key={id} type="button" onClick={() => write(docKinds[id].body, id)}>{docKinds[id].label}</button>)}</div>}
 	</aside>;

@@ -8,7 +8,7 @@
 
 export const markColours = ['yellow', 'red', 'orange', 'green', 'blue', 'purple', 'grey'] as const;
 export type MarkColour = typeof markColours[number];
-export interface Marks { readonly link?: string; readonly bold?: true; readonly italic?: true; readonly underline?: true; readonly strike?: true; readonly highlight?: MarkColour; readonly code?: true }
+export interface Marks { readonly link?: string; readonly bold?: true; readonly italic?: true; readonly underline?: true; readonly strike?: true; /** The colour of the letters. */ readonly colour?: MarkColour; readonly highlight?: MarkColour; readonly code?: true }
 /** A run of text that looks the same throughout. A line break is a "\n" in the text. */
 export interface Run { readonly text: string; readonly marks: Marks }
 
@@ -25,6 +25,7 @@ export type Block =
 	| { readonly type: 'rule' }
 	| { readonly type: 'quote'; readonly blocks: readonly Block[] }
 	| { readonly type: 'callout'; readonly kind: CalloutKind; readonly blocks: readonly Block[] }
+	/** A line that opens and closes what is below it. */ | { readonly type: 'toggle'; readonly open: boolean; readonly runs: readonly Run[]; readonly blocks: readonly Block[] }
 	| { readonly type: 'table'; readonly align: readonly Align[]; /** The first row is the header. */ readonly rows: readonly (readonly Cell[])[]; /** The heading of the column the table is grouped by when it shows as a board. */ readonly board?: string }
 	| { readonly type: 'list'; readonly ordered: boolean; readonly start: number; readonly items: readonly ListEntry[] };
 
@@ -69,6 +70,8 @@ export function readText(text: string, marks: Marks = {}): Run[] {
 		}
 		if (char === '<') {
 			const line = /^<br\s*\/?>/i.exec(rest); if (line) { plain += '\n'; at += line[0].length; continue; }
+			const colour = new RegExp(`^<span class="(${markColours.join('|')})">`).exec(rest);
+			if (colour) { const end = rest.indexOf('</span>', colour[0].length); if (end > colour[0].length) { inner(rest.slice(colour[0].length, end), { colour: colour[1] as MarkColour }); at += end + 7; continue; } }
 			const tag = /^<(b|strong|i|em|u|s|del|mark)(?: class="([a-z]+)")?>/i.exec(rest);
 			if (tag) {
 				const name = tag[1].toLowerCase(); const end = rest.toLowerCase().indexOf('</' + name + '>', tag[0].length);
@@ -104,7 +107,7 @@ export function readText(text: string, marks: Marks = {}): Run[] {
 	flush(); return joined(out);
 }
 
-const keys = ['link', 'bold', 'italic', 'underline', 'strike', 'highlight', 'code'] as const;
+const keys = ['link', 'bold', 'italic', 'underline', 'strike', 'colour', 'highlight', 'code'] as const;
 const same = (a: Marks, b: Marks) => keys.every(key => a[key] === b[key]);
 export function joined(runs: readonly Run[]): Run[] {
 	const out: Run[] = [];
@@ -131,7 +134,7 @@ function trimmed(runs: readonly Run[]): Run[] {
 	return joined(chars as Run[]);
 }
 
-const escaped = (text: string) => text.replace(/[\\`*]/g, '\\$&').replace(/~~/g, '\\~\\~').replace(/==/g, '\\=\\=').replace(/(^|[^\p{L}\p{N}])(_+)/gu, (_, before: string, marks: string) => before + marks.replace(/_/g, '\\_')).replace(/\[(?=[^\]]*\]\()/g, '\\[').replace(/<(?=\/?(?:br|b|strong|i|em|u|s|del|mark)\b)/gi, '\\<');
+const escaped = (text: string) => text.replace(/[\\`*]/g, '\\$&').replace(/~~/g, '\\~\\~').replace(/==/g, '\\=\\=').replace(/(^|[^\p{L}\p{N}])(_+)/gu, (_, before: string, marks: string) => before + marks.replace(/_/g, '\\_')).replace(/\[(?=[^\]]*\]\()/g, '\\[').replace(/<(?=\/?(?:br|b|strong|i|em|u|s|del|mark)\b|\/span>|span class=")/gi, '\\<');
 
 function written(runs: readonly Run[], html: boolean): string {
 	const open: (typeof keys[number])[] = []; const values: unknown[] = []; let out = ''; const ends: string[] = [];
@@ -142,7 +145,7 @@ function written(runs: readonly Run[], html: boolean): string {
 		close(depth);
 		for (const key of wanted.slice(depth)) {
 			const [start, end] = key === 'link' ? ['[', `](${marks.link})`] : key === 'bold' ? html ? ['<b>', '</b>'] : ['**', '**'] : key === 'italic' ? html ? ['<i>', '</i>'] : ['*', '*'] : key === 'underline' ? ['<u>', '</u>'] : key === 'strike' ? html ? ['<s>', '</s>'] : ['~~', '~~']
-				: marks.highlight === 'yellow' && !html ? ['==', '=='] : [`<mark class="${marks.highlight}">`, '</mark>'];
+				: key === 'colour' ? [`<span class="${marks.colour}">`, '</span>'] : marks.highlight === 'yellow' && !html ? ['==', '=='] : [`<mark class="${marks.highlight}">`, '</mark>'];
 			out += start; ends.push(end); open.push(key); values.push(marks[key]);
 		}
 		if (marks.code) { const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(match => match[0].length)); const ticks = '`'.repeat(longest + 1); out += longest || /^ .* $/s.test(text) ? ticks + (longest ? ' ' + text + ' ' : text) + ticks : ticks + text + ticks; }
@@ -165,7 +168,7 @@ export function writeText(runs: readonly Run[]): string {
 const itemLine = /^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(?:\[([ xX])\](?:\s+|$))?(.*))?$/;
 const isItem = (line: string) => /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(line) && !isRule(line);
 const isRule = (line: string) => /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
-const isBlock = (line: string) => /^(?:#{1,6}\s|\s*(?:```|~~~)|>|<!-- table )/.test(line) || isRule(line) || isItem(line);
+const isBlock = (line: string) => /^(?:#{1,6}\s|\s*(?:```|~~~)|>|<!-- table |<details(?: open)?>|<\/details>)/.test(line) || isRule(line) || isItem(line);
 const isDivision = (line: string | undefined) => !!line && line.includes('-') && /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
 const width = (space: string) => space.replace(/\t/g, '    ').length;
 
@@ -194,6 +197,13 @@ export function readPage(text: string, depth = 0, each?: (blocks: readonly Block
 		const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 		if (heading) { out.push({ type: 'heading', level: heading[1].length, runs: readText(heading[2]) }); at++; continue; }
 		if (isRule(line)) { out.push({ type: 'rule' }); at++; continue; }
+		const toggle = depth < 6 && /^<details( open)?>\s*(<summary>.*)?$/.exec(line);
+		if (toggle) {
+			// Everything up to its own end belongs to it. A toggle that never ends is text, so nothing below it disappears.
+			let end = at + 1; let deep = 1; let code = ''; for (; end < lines.length; end++) { const mark = /^\s*(`{3,}|~{3,})/.exec(lines[end])?.[1]; if (mark && (!code || mark.startsWith(code))) { code = code ? '' : mark; } if (code) { continue; } if (/^<details(?: open)?>/.test(lines[end])) { deep++; } else if (/^<\/details>\s*$/.test(lines[end]) && !--deep) { break; } }
+			const first = toggle[2] ? at : at + 1; const summary = /^(?:<details(?: open)?>)?\s*<summary>(.*?)<\/summary>\s*$/.exec(lines[first] ?? '');
+			if (end < lines.length && summary && first < end) { out.push({ type: 'toggle', open: !!toggle[1], runs: readText(summary[1]), blocks: readPage(lines.slice(first + 1, end).join('\n'), depth + 1) }); at = end + 1; continue; }
+		}
 		if (line[0] === '>' && depth < 6) {
 			const quote: string[] = []; while (at < lines.length && lines[at][0] === '>') { quote.push(lines[at++].replace(/^>\s?/, '')); }
 			const kind = /^\s*\[!([a-z]+)\]\s*$/i.exec(quote[0])?.[1].toLowerCase();
@@ -254,6 +264,7 @@ function writeBlock(block: Block): string {
 		case 'rule': return '---';
 		case 'code': { const fence = '`'.repeat(Math.max(3, ...[...block.text.matchAll(/^`+/gm)].map(match => match[0].length + 1))); return fence + block.language + '\n' + block.text + '\n' + fence; }
 		case 'quote': case 'callout': return [...(block.type === 'callout' ? [`[!${block.kind.toUpperCase()}]`] : []), ...writePage(block.blocks).split('\n')].map(line => line ? '> ' + line : '>').join('\n');
+		case 'toggle': { const inside = writePage(block.blocks); return `<details${block.open ? ' open' : ''}>\n<summary>${single(block.runs).replace(/<(?=\/summary>)/g, '\\<')}</summary>\n${inside ? '\n' + inside + '\n' : ''}\n</details>`; }
 		case 'list': return writeList(block, '');
 		case 'table': {
 			const cell = (runs: readonly Run[]) => writeText(runs).trim().replace(/\n/g, '<br>').replace(/\|/g, '\\|') || ' '; const row = (cells: readonly string[]) => '| ' + cells.join(' | ') + ' |';

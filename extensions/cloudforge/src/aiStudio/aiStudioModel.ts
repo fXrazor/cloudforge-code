@@ -546,6 +546,8 @@ export type StudioItem =
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
 	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
 	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' | 'undone' }
+	/** Parts of the project's own documents that went along with a message. */
+	| { readonly kind: 'documents'; readonly id: string; readonly passages: readonly { readonly path: string; readonly title: string; readonly heading: string }[] }
 	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }
 	/** A design from the library that fits what was asked, there before the model has answered. */
 	| { readonly kind: 'ready'; readonly id: string; readonly template: string; readonly name: string; readonly resources: number }

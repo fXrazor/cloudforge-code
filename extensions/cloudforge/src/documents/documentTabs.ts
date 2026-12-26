@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { commands, EventEmitter, l10n, Uri, ViewColumn, window, workspace, type CustomTextEditorProvider, type Disposable, type Event, type ExtensionContext, type TextDocument, type Webview, type WebviewPanel } from 'vscode';
+import { answerPage } from '../aiStudio/pageAnswer.ts';
 import { autoSave, today, writeText, type DocumentActions, type PagePlace } from './documentActions.ts';
 import { graphSettings, type GraphKind } from './graphSettings.ts';
 import { headingIndex } from './pageAround.ts';
@@ -138,6 +139,9 @@ export class DocumentTabs implements CustomTextEditorProvider {
 				case 'property': if (message.path !== undefined && message.path !== path) { break; } if (!readOnly) { void change(text => message.key.toLowerCase() === 'status' ? withStatus(text, valueText(message.value), today()) : withProperty(text, message.key, message.value === '' ? undefined : message.value)); } return;
 				case 'save': void work.then(() => { clearTimeout(timer); return document.save(); }); return;
 				case 'text': void work.then(() => commands.executeCommand('vscode.openWith', document.uri, 'default', { viewColumn: panel.viewColumn, preview: false })); return;
+				case 'pageAsk': void work.then(() => answerPage(message.ask, path)).then(answer => tab.post({ type: 'pageAnswer', answer })); return;
+				case 'pageStop': void commands.executeCommand('cloudforge.aiStudio.stopPage', message.id); return;
+				case 'chat': void work.then(() => this.actions.chat(path, page().title, message.text, message.task)); return;
 				case 'ask': { const page = this.actions.index.pathOf(document.uri); if (page) { void this.actions.ask(page); } return; }
 				case 'reveal': void commands.executeCommand('revealInExplorer', document.uri); return;
 				case 'rename': void work.then(async () => { const known = this.index.page(path); if (known) { if (await this.actions.rename({ ...known, title: page().title }, message.title) === undefined) { tab.post({ type: 'page', page: page() }); } } else { await change(text => withProperty(text, 'title', message.title.trim())); } }); return;

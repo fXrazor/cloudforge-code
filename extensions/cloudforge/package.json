@@ -409,6 +409,11 @@
 					"default": true,
 					"description": "%config.aiStudio.statusBar%"
 				},
+				"cloudforge.aiStudio.useDocuments": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.useDocuments%"
+				},
 				"cloudforge.aiStudio.subscriptions": {
 					"type": "boolean",
 					"default": true,

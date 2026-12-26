@@ -69,6 +69,11 @@ export class DocumentActions {
 			await workspace.fs.writeFile(this.index.uriOf(path)!, new TextEncoder().encode(newPageText(title, start, body ?? (own === undefined ? type.body : pageBody(own))))); return path;
 		} catch { void window.showErrorMessage(l10n.t('CloudForge could not make the page in {0}. Check that you may write to that folder.', folder)); return undefined; }
 	}
+	/** Puts a part of a page in the message box of the chat, as a quote, with the page it is from. */
+	async chat(path: string, title: string, part: string, task: string): Promise<void> {
+		const quote = part.trim() && part.trim().split('\n').map(line => '> ' + line).join('\n'); const text = `${l10n.t('About the page “{0}” ({1}):', title, path)}\n${quote ? '\n' + quote + '\n' : ''}\n${task}`;
+		try { await commands.executeCommand('cloudforge.aiStudio.open', text, true); } catch { void window.showInformationMessage(l10n.t('AI Studio is not available in this window.')); }
+	}
 	/** Puts the page in front of the AI. The person reads the message and sends it. */
 	async ask(path: string): Promise<void> {
 		const page = this.index.page(path); if (!page) { return; } const name = `“${page.title}” (${path})`;

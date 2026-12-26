@@ -139,6 +139,7 @@ import { CommentPanel, type CanvasAnswered, type CanvasAsking } from './CommentP
 import { commentTarget } from './canvasAsk.ts';
 import type { EditResult } from './canvasEdits.ts';
 import { DocPanel } from './DocPanel.tsx';
+import { pageAsker, type PageHelp } from './pageAsker.ts';
 import { DocumentView } from './DocumentView.tsx';
 import { isPackedDocument, type PackedDocument } from './securePackage.ts';
 import { findElement, pageBacklinks, pageElements, pageRef, type ProjectPage } from './pageLinks.ts';
@@ -190,6 +191,7 @@ const INSPECTOR_MIN_WIDTH = 440;
 
 export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
+	const pageAsks = useMemo(() => pageAsker(ask => hostBridge.post({ type: 'pageAsk', ask }), id => hostBridge.post({ type: 'pageStop', id })), [hostBridge]);
 	useEffect(warmCodeEditor, []);
 	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
 	// The browser version keeps the drawing over a reload; an emptied canvas brings the sample back.
@@ -1327,6 +1329,9 @@ export function Studio() {
 					break;
 				case 'agentCanvas':
 					agentCall.current?.(incoming);
+					break;
+				case 'pageAnswer':
+					pageAsks.hear(incoming.answer);
 					break;
 				case 'canvasAnswer':
 					if (askingRef.current?.requestId === incoming.requestId) { setAnswered({ ...askingRef.current, id: incoming.id, problem: incoming.problem }); setAsking(undefined); }
@@ -3100,6 +3105,7 @@ export function Studio() {
 		ask: (ids, text, send) => { tagInChat(askable(architecture, ids), send); setChatAsk({ text, send }); setAssistantOpen(true); },
 		problems: ids => findings.filter(item => item.severity === 'error' && item.resourceId && ids.includes(item.resourceId)).map(item => item.message)
 	} : undefined;
+	const pageHelp = (id: string, title: string): PageHelp | undefined => askAi && { ask: (question, signal) => pageAsks.ask(title, question, signal), chat: (text, task) => askAi.ask([id], text.trim() ? `${text.trim().slice(0, 6000).split('\n').map(line => '> ' + line).join('\n')}\n\n${task}` : task, false) };
 	const chatTags = assistantOpen ? askable(architecture, chatIds).map(id => ({ id, tag: canvasTag(architecture, id) })) : [];
 	const chatOffered = assistantOpen && mode === 'visual' ? askable(architecture, selectedIds).filter(id => !chatIds.includes(id)).slice(0, MAX_CANVAS_TAGS).map(id => ({ id, tag: canvasTag(architecture, id) })) : [];
 	const applyModelEdits = (result: EditResult, id: string) => {
@@ -3320,7 +3326,7 @@ export function Studio() {
 							: canvasShown && !presenting && !documentOpen && <CommandBar {...withoutAi} onQuickAdd={quickAdd}/>}
 						{canvasShown && !presenting && !documentOpen && !buildDraft && <AgentNews architecture={architecture} edits={agentEdits} onShow={showAgentChange} onHistory={hostBridge.isHosted ? () => { setInspectorOpen(true); setDetailTab('history'); } : undefined} onClose={() => setAgentEdits(edits => edits.filter(edit => edit.state === 'working'))}/>}
 						{documentOpen && canvasShown && <DocumentView architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
-						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} {...(hostBridge.isHosted ? { onKeep: (page: ProjectPage) => hostBridge.post({ type: 'keepPage', page }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} help={pageHelp(documented.id, linkable.find(item => item.id === documented.id)?.title ?? 'Untitled')} {...(hostBridge.isHosted ? { onKeep: (page: ProjectPage) => hostBridge.post({ type: 'keepPage', page }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						<Suspense fallback={null}>{sending && <SendDocument architecture={shownDesign} only={sending.only} picture={presentationSvg} onFile={(name, text) => saveTextFile('html', name, text)} onClose={() => setSending(undefined)}/>}
 							{received && <OpenDocument text={received} onAdd={addPackedPages} onClose={() => setReceived('')}/>}</Suspense>
 						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}

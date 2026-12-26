@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, Bold, Calendar, ChevronDown, CodeXml, Columns3, Copy, CopyPlus, Eraser, ExternalLink, FileText, GripVertical, Heading, Highlighter, Info, Italic, Link, List, ListOrdered, ListTodo, Minus, MousePointer2, Plus, Quote, Strikethrough, Table, Trash2, Type, Underline } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, Baseline, Bold, Calendar, ChevronDown, ChevronRight, CodeXml, Columns3, Copy, CopyPlus, Eraser, ExternalLink, FileText, GripVertical, Heading, Info, Italic, Link, List, ListOrdered, ListTodo, Minus, MousePointer2, Plus, Quote, Sparkles, Strikethrough, Table, Trash2, Type, Underline } from 'lucide-react';
 import { toggleMark } from 'prosemirror-commands';
 import type { MarkType } from 'prosemirror-model';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
@@ -12,24 +12,28 @@ import { CellSelection, isInTable } from 'prosemirror-tables';
 import { EditorView } from 'prosemirror-view';
 import { calloutKinds, markColours, type Align, type CalloutKind, type MarkColour } from '../markdownBlocks.ts';
 import type { PageElement } from '../pageLinks.ts';
-import { blockAt, copiedText, currentBlock, deleteBlock, duplicateBlock, insertBlocks, kindOf, linkAt, linkLooks, type LinkLook, markdownOf, menuWord, moveBlock, pagePlugins, pageViews, pastedText, setLink, tableAt, turnBlock, type BlockKind } from './pagePlugins.ts';
+import { AskPage } from './AskPage.tsx';
+import { askedNow, markAsked, pageAround, pagePart, withAnswer, type PagePart } from './pageHelp.ts';
+import type { PageHelp } from '../pageAsker.ts';
+import { blockAt, colourBlocks, copiedText, currentBlock, deleteBlock, deleteBlocks, duplicateBlock, duplicateBlocks, insertBlocks, kindOf, linkAt, linkLooks, type LinkLook, markdownOf, menuWord, moveBlock, pagePlugins, pageViews, pastedText, selectedBlocks, setLink, shiftBlocks, tableAt, turnBlock, turnBlocks, type BlockKind } from './pagePlugins.ts';
 import { pageDocument, pageMarkdown, pageNodes, pageSchema } from './pageSchema.ts';
 import { newBoard, newTable, tableTransaction, type TableEdit } from './tableEdits.ts';
 
 const { marks, nodes } = pageSchema;
 interface Choice { key: string; label: string; hint?: string; group: string; icon: ReactNode; words?: string; run: () => void }
 interface Place { x: number; y: number }
-type Open = { kind: 'block'; index: number; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'turn' } | { kind: 'colour' } | { kind: 'link'; from: number; to: number; href: string };
+type Open = { kind: 'ask'; part: PagePart; at: Place } | { kind: 'block'; index: number; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'turn' } | { kind: 'colour' } | { kind: 'link'; from: number; to: number; href: string };
 
 const turns: { kind: BlockKind; label: string; icon: ReactNode; hint?: string; words?: string }[] = [
 	{ kind: 'text', label: 'Text', icon: <Type/>, words: 'paragraph plain' }, { kind: 'h1', label: 'Heading 1', icon: <Heading/>, hint: '#', words: 'title h1' }, { kind: 'h2', label: 'Heading 2', icon: <Heading/>, hint: '##', words: 'h2' }, { kind: 'h3', label: 'Heading 3', icon: <Heading/>, hint: '###', words: 'h3' },
 	{ kind: 'bullets', label: 'Bulleted list', icon: <List/>, hint: '-', words: 'bullet unordered' }, { kind: 'numbers', label: 'Numbered list', icon: <ListOrdered/>, hint: '1.', words: 'ordered' }, { kind: 'tasks', label: 'To-do list', icon: <ListTodo/>, hint: '[]', words: 'task checkbox todo check' },
-	{ kind: 'quote', label: 'Quote', icon: <Quote/>, hint: '>' }, { kind: 'code', label: 'Code', icon: <CodeXml/>, hint: '```', words: 'terraform hcl json yaml script' }, { kind: 'note', label: 'Callout', icon: <Info/>, words: 'info banner note' }
+	{ kind: 'quote', label: 'Quote', icon: <Quote/>, hint: '>' }, { kind: 'toggle', label: 'Toggle', icon: <ChevronRight/>, words: 'fold collapse details hide' }, { kind: 'code', label: 'Code', icon: <CodeXml/>, hint: '```', words: 'terraform hcl json yaml script' }, { kind: 'note', label: 'Callout', icon: <Info/>, words: 'info banner note' }
 ];
 const isoDay = (days: number) => { const day = new Date(); day.setDate(day.getDate() + days); return day.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }); };
 
 /** A page of documentation, written the way it looks. What it saves is Markdown. */
-export default function PageEditor({ value, onChange, limit, elements, onOpenElement, templates, label, look, onPicture, newPageRef }: {
+export default function PageEditor({ value, onChange, limit, elements, onOpenElement, templates, label, look, onPicture, newPageRef, help }: {
+	/** Whoever can reach an AI model. Without it there is no Ask AI. */ help?: PageHelp;
 	value: string; onChange: (markdown: string) => void; limit: number; label: string;
 	/** What "@" can link to. */
 	elements: readonly PageElement[]; onOpenElement: (ref: string) => void; templates: readonly { label: string; body: string }[];
@@ -83,6 +87,11 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const word = state && focused ? menuWord(state) : undefined; const wordKey = word ? word.sign + word.from : ''; const searching = word && dismissed !== wordKey ? word : undefined;
 	useEffect(() => { setPick(0); }, [searching?.word, wordKey]);
 	const inTable = !!state && isInTable(state);
+	/** Opens Ask AI for a part of the page, below it. */
+	const askHeld = useRef(false);
+	const startAsk = (part: PagePart) => { const editor = view.current!; editor.dispatch(markAsked(editor.state, part)); const spot = caret(Math.min(part.inline ? part.to : Math.max(0, part.to - 1), editor.state.doc.content.size)); const start = caret(part.from); setOpen({ kind: 'ask', part, at: { x: part.inline && spot.above === start.above ? start.x : Math.min(start.x, 48), y: spot.y + 8 } }); };
+	const endAsk = () => { const editor = view.current; if (editor) { editor.dispatch(markAsked(editor.state, null)); } setOpen(null); editor?.focus(); };
+	useEffect(() => { const editor = view.current; if (editor && open?.kind !== 'ask') { editor.dispatch(markAsked(editor.state, null)); } }, [open?.kind === 'ask']);
 
 	const choose = (make: () => Transaction | undefined) => () => { const editor = view.current!; const at = menuWord(editor.state); if (at) { editor.dispatch(editor.state.tr.delete(at.from, at.to)); } run(make()); };
 	const say = (text: string) => choose(() => now().tr.insertText(text).scrollIntoView());
@@ -93,9 +102,10 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		const dates: Choice[] = [['Today', 0], ['Tomorrow', 1], ['Yesterday', -1]].map(([name, days]) => ({ key: name as string, label: name as string, hint: isoDay(days as number), group: 'Date', icon: <Calendar/>, words: 'date day', run: say(isoDay(days as number)) }));
 		dates.push({ key: 'now', label: 'Now', hint: new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), group: 'Date', icon: <Calendar/>, words: 'time', run: say(new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })) });
 		const link: Choice = { key: 'element', label: elements.some(item => item.group === 'Pages') ? 'Link a page or resource' : 'Link an element', hint: '@', group: 'Insert', icon: <MousePointer2/>, words: 'mention reference resource linked', run: say('@') };
+		const ask: Choice[] = help ? [{ key: 'ask', label: 'Ask AI', hint: 'Ctrl+J', group: 'AI', icon: <Sparkles/>, words: 'ai write generate summarise continue', run: () => { choose(() => undefined)(); startAsk(pagePart(now())); } }] : [];
 		if (table) { return [link, ...dates]; }
 		const step = (by: number) => choose(() => { const current = currentBlock(now()); return current && moveBlock(now(), current.index, current.index + by); });
-		return [
+		return [...ask,
 			...turns.map((item): Choice => ({ key: item.kind, label: item.label, hint: item.hint, group: 'Basic', icon: item.icon, words: item.words, run: fresh(item.kind) })),
 			...Object.entries(calloutKinds).slice(1).map(([kind, name]): Choice => ({ key: kind, label: name + ' callout', group: 'Basic', icon: <Info/>, words: 'callout', run: fresh(kind as CalloutKind) })),
 			{ key: 'table', label: 'Table', group: 'Insert', icon: <Table/>, words: 'grid rows columns', run: made(() => [newTable()]) }, { key: 'board', label: 'Board', hint: 'cards by status', group: 'Insert', icon: <Columns3/>, words: 'kanban database cards', run: made(() => [newBoard()]) },
@@ -113,6 +123,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const startLink = () => { const { from, to } = now().selection; const whole = linkAt(now()); setOpen({ kind: 'link', from: whole?.from ?? from, to: whole?.to ?? to, href: whole?.href ?? '' }); };
 	latest.current.menu = event => {
 		if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') { event.preventDefault(); startLink(); return true; }
+		if (help && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') { event.preventDefault(); startAsk(pagePart(now())); return true; }
 		if (!searching || !choices.length || event.isComposing) { if (event.key === 'Escape' && open) { setOpen(null); event.stopPropagation(); return true; } return false; }
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { setPick(at => (at + (event.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length); return true; }
 		if (event.key === 'Enter' || event.key === 'Tab') { choices[Math.min(pick, choices.length - 1)].run(); event.preventDefault(); return true; }
@@ -146,15 +157,15 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const dropAt = (y: number) => { const { children } = view.current!.dom; let to = children.length; let top = local(0, children[children.length - 1].getBoundingClientRect().bottom).y; for (let at = 0; at < children.length; at++) { const box = children[at].getBoundingClientRect(); if (y < box.top + box.height / 2) { to = at; top = local(0, box.top).y; break; } } return { to, top }; };
 	const edit = (pos: number, change: TableEdit, at?: { row: number; column: number }) => run(tableTransaction(now(), pos, change, at));
 
-	const selection = state && !state.selection.empty && !(state.selection instanceof CellSelection) && state.selection instanceof TextSelection && state.selection.$from.parent.type !== nodes.code_block ? state.selection : null;
-	const link = state && !selection && focused ? linkAt(state) : undefined; const webLink = link && link.href[0] !== '#' ? link : undefined;
+	const selection = open?.kind !== 'ask' && state && !state.selection.empty && !(state.selection instanceof CellSelection) && state.selection instanceof TextSelection && state.selection.$from.parent.type !== nodes.code_block ? state.selection : null;
+	const link = state && !selection && focused && open?.kind !== 'ask' ? linkAt(state) : undefined; const webLink = link && link.href[0] !== '#' ? link : undefined;
 	const has = (type: MarkType) => !!state && (state.selection.empty ? !!type.isInSet(state.storedMarks ?? state.selection.$from.marks()) : state.doc.rangeHasMark(state.selection.from, state.selection.to, type));
 	const toggle = (type: MarkType, attrs?: { colour: MarkColour }) => { const editor = view.current!; toggleMark(type, attrs)(editor.state, editor.dispatch); setOpen(null); editor.focus(); };
 	const strip = selection ?? (open?.kind === 'link' ? open : null); const spot = strip ? caret(strip.from) : webLink ? caret(webLink.from) : null;
 	const count = state ? (state.doc.textBetween(0, state.doc.content.size, ' ', ' ').match(/[\p{L}\p{N}][\p{L}\p{N}'’_.-]*/gu)?.length ?? 0) : 0;
 	const current = state && currentBlock(state); const kind = current && kindOf(current.node);
 
-	return <div className="page-editor" ref={place} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip')) { setOpen(null); } }}>
+	return <div className="page-editor" ref={place} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip, .page-ask') && !(open.kind === 'ask' && askHeld.current)) { setOpen(null); } }}>
 		{state && <div className="page-toolbar" role="toolbar" aria-label="Formatting" onMouseDown={event => { if (!(event.target as HTMLElement).closest('select')) { event.preventDefault(); } }}>
 			<select aria-label="Block type" value={kind ?? 'text'} disabled={inTable} onChange={event => { if (current) { run(turnBlock(now(), current.index, event.target.value as BlockKind)); } }}>{turns.map(item => <option key={item.kind} value={item.kind}>{item.label}</option>)}{kind && !turns.some(item => item.kind === kind) && <option value={kind}>Callout</option>}</select>
 			{([['Bold', marks.bold, <Bold/>], ['Italic', marks.italic, <Italic/>], ['Code', marks.code, <CodeXml/>]] as const).map(([name, type, icon]) => <button key={name} type="button" aria-label={name} title={name} aria-pressed={has(type)} onClick={() => toggle(type)}>{icon}</button>)}
@@ -180,24 +191,28 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		{spot && (open?.kind !== 'block' && open?.kind !== 'line') && <div className="page-strip" role="toolbar" aria-label="Text" style={{ left: spot.x, top: spot.above > 46 ? spot.above - 42 : spot.y + 6 }} ref={fit} onMouseDown={event => { if (!(event.target as HTMLElement).closest('input')) { event.preventDefault(); } }}>
 			{open?.kind === 'link' ? <form onSubmit={event => { event.preventDefault(); run(setLink(now(), open.from, open.to, String(new FormData(event.currentTarget).get('link')))); }}><input name="link" aria-label="Web address" autoFocus placeholder="https://…" defaultValue={open.href} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(null); view.current?.focus(); } }}/><button type="submit">Apply</button>{open.href && <button type="button" onClick={() => run(setLink(now(), open.from, open.to, ''))}>Remove</button>}</form>
 				: webLink && !selection ? <><a href={webLink.href} target="_blank" rel="noreferrer noopener" title={webLink.href}><ExternalLink size={13}/>Open</a><button type="button" onClick={() => setOpen({ kind: 'link', ...webLink })}>Edit link</button></> : <>
+					{help && <><button type="button" className="is-ask" title="Ask AI about this text (Ctrl+J)" onClick={() => startAsk(pagePart(now()))}><Sparkles size={14}/>Ask AI</button><i/></>}
 					{!inTable && <button type="button" className="is-wide" aria-expanded={open?.kind === 'turn'} onClick={() => setOpen(open?.kind === 'turn' ? null : { kind: 'turn' })}>{turns.find(item => item.kind === kind)?.label ?? (kind && kind in calloutKinds ? 'Callout' : 'Text')}<ChevronDown size={12}/></button>}
 					{([['Bold', marks.bold, Bold, 'Ctrl+B'], ['Italic', marks.italic, Italic, 'Ctrl+I'], ['Underline', marks.underline, Underline, 'Ctrl+U'], ['Strikethrough', marks.strike, Strikethrough, 'Ctrl+Shift+S'], ['Code', marks.code, CodeXml, 'Ctrl+E']] as const).map(([name, type, Icon, keys]) => <button key={name} type="button" aria-label={name} title={`${name} (${keys})`} aria-pressed={has(type)} onClick={() => toggle(type)}><Icon size={14}/></button>)}
-					<button type="button" aria-label="Highlight" title="Highlight" aria-expanded={open?.kind === 'colour'} aria-pressed={has(marks.highlight)} onClick={() => setOpen(open?.kind === 'colour' ? null : { kind: 'colour' })}><Highlighter size={14}/></button>
+					<button type="button" aria-label="Colour" title="Text colour and highlight" aria-expanded={open?.kind === 'colour'} aria-pressed={has(marks.highlight) || has(marks.colour)} onClick={() => setOpen(open?.kind === 'colour' ? null : { kind: 'colour' })}><Baseline size={14}/><ChevronDown size={11}/></button>
 					<button type="button" aria-label="Link" title="Link (Ctrl+K)" aria-pressed={has(marks.link)} onClick={startLink}><Link size={14}/></button>
 				</>}
-			{open?.kind === 'turn' && current && <div className="page-menu" role="menu">{turns.map(item => <button key={item.kind} type="button" role="menuitemradio" aria-checked={kind === item.kind} onClick={() => run(turnBlock(now(), current.index, item.kind))}>{item.icon}<span>{item.label}</span></button>)}</div>}
-			{open?.kind === 'colour' && <div className="page-menu is-colours" role="menu"><Swatches onPick={colour => { const { from, to } = now().selection; run(colour ? now().tr.addMark(from, to, marks.highlight.create({ colour })) : now().tr.removeMark(from, to, marks.highlight)); }}/></div>}
+			{open?.kind === 'turn' && current && <div className="page-menu" role="menu">{turns.map(item => <button key={item.kind} type="button" role="menuitemradio" aria-checked={kind === item.kind} onClick={() => { const { first, last } = selectedBlocks(now()); run(turnBlocks(now(), first, last, item.kind)); }}>{item.icon}<span>{item.label}</span></button>)}</div>}
+			{open?.kind === 'colour' && <div className="page-menu is-colours" role="menu"><Palette onPick={(type, colour) => { const { from, to } = now().selection; run(colour ? now().tr.addMark(from, to, type.create({ colour })) : now().tr.removeMark(from, to, type)); }}/></div>}
 		</div>}
 
 		{searching && choices.length > 0 && <div className="page-menu is-search" role="listbox" aria-label={searching.sign === '/' ? 'Blocks' : 'Elements'} style={{ left: caret(searching.from).x, top: caret(searching.from).y + 4 }} ref={fit} onMouseDown={event => event.preventDefault()}>
 			{choices.map((item, index) => <div key={item.key + index} role="presentation">{!searching.word && item.group !== choices[index - 1]?.group && <h6>{item.group}</h6>}<button type="button" role="option" aria-selected={index === pick} ref={index === pick ? node => node?.scrollIntoView({ block: 'nearest' }) : undefined} onClick={item.run}>{item.icon}<span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</button></div>)}
 		</div>}
 
-		{open?.kind === 'block' && state && (() => { const block = blockAt(state.doc, open.index); if (!block) { return null; } const is = kindOf(block.node); return <Menu at={open.at} close={() => { setOpen(null); view.current?.focus(); }} items={[
-			...(is ? [{ head: 'Turn into' }, ...turns.map(item => ({ label: item.label, icon: item.icon, on: is === item.kind, run: () => run(turnBlock(now(), open.index, item.kind)) }))] : []), ...(block.node.type === nodes.table ? [{ head: 'Table' }, { label: 'Add a row', icon: <Plus/>, run: () => edit(block.pos, { do: 'insert', axis: 'row', at: block.node.childCount }, { row: block.node.childCount, column: 0 }) }] : []), { head: 'Block' },
-			{ label: 'Move up', icon: <ArrowUp/>, off: !open.index, run: () => run(moveBlock(now(), open.index, open.index - 1)) }, { label: 'Move down', icon: <ArrowDown/>, off: open.index >= state.doc.childCount - 1, run: () => run(moveBlock(now(), open.index, open.index + 1)) }, { label: 'Duplicate', icon: <CopyPlus/>, run: () => run(duplicateBlock(now(), open.index)) },
-			{ label: 'Copy as Markdown', icon: <Copy/>, run: () => { void navigator.clipboard.writeText(markdownOf(block.node)).catch(() => undefined); setOpen(null); } }, { label: 'Delete', icon: <Trash2/>, run: () => run(deleteBlock(now(), open.index)) }
+		{open?.kind === 'block' && state && (() => { const block = blockAt(state.doc, open.index); if (!block) { return null; } const is = kindOf(block.node); const chosen = selectedBlocks(state); const many = !state.selection.empty && chosen.last > chosen.first && open.index >= chosen.first && open.index <= chosen.last; const { first, last } = many ? chosen : { first: open.index, last: open.index }; const end = blockAt(state.doc, last)!; return <Menu at={open.at} close={() => { setOpen(null); view.current?.focus(); }} items={[
+			...(help ? [{ label: 'Ask AI', icon: <Sparkles/>, run: () => startAsk(pagePart(now(), { from: block.pos, to: end.pos + end.node.nodeSize })) }] : []),
+			...(is ? [{ head: many ? `Turn ${last - first + 1} blocks into` : 'Turn into' }, ...turns.map(item => ({ label: item.label, icon: item.icon, on: is === item.kind, run: () => run(turnBlocks(now(), first, last, item.kind)) }))] : []), ...(block.node.type === nodes.table ? [{ head: 'Table' }, { label: 'Add a row', icon: <Plus/>, run: () => edit(block.pos, { do: 'insert', axis: 'row', at: block.node.childCount }, { row: block.node.childCount, column: 0 }) }] : []), ...(block.node.type === nodes.code_block || block.node.type === nodes.horizontal_rule ? [] : [{ head: 'Text colour' }, { swatches: (colour: MarkColour | null) => run(colourBlocks(now(), first, last, marks.colour, colour)), ink: true }, { head: 'Highlight' }, { swatches: (colour: MarkColour | null) => run(colourBlocks(now(), first, last, marks.highlight, colour)) }]), { head: many ? `${last - first + 1} blocks` : 'Block' },
+			{ label: 'Move up', icon: <ArrowUp/>, off: !first, run: () => run(shiftBlocks(now(), first, last, -1)) }, { label: 'Move down', icon: <ArrowDown/>, off: last >= state.doc.childCount - 1, run: () => run(shiftBlocks(now(), first, last, 1)) }, { label: 'Duplicate', icon: <CopyPlus/>, run: () => run(duplicateBlocks(now(), first, last)) },
+			{ label: 'Copy as Markdown', icon: <Copy/>, run: () => { void navigator.clipboard.writeText(many ? pageMarkdown(nodes.doc.create(null, state.doc.slice(block.pos === undefined ? 0 : blockAt(state.doc, first)!.pos, end.pos + end.node.nodeSize).content)) : markdownOf(block.node)).catch(() => undefined); setOpen(null); } }, { label: 'Delete', icon: <Trash2/>, run: () => run(deleteBlocks(now(), first, last)) }
 		]}/>; })()}
+		{open?.kind === 'ask' && help && state && <AskPage part={open.part} around={() => pageAround(now(), open.part)} help={help} at={open.at} left={(place.current?.clientWidth ?? 460) - 16} fit={fit} held={held => { askHeld.current = held; }} canReplace={() => !!askedNow(state, open.part)} close={endAsk}
+			use={(answer, where) => { const there = askedNow(now(), open.part) ?? (where === 'below' ? pagePart(now(), { from: Math.min(open.part.to, now().doc.content.size), to: Math.min(open.part.to, now().doc.content.size) }) : undefined); if (there) { view.current!.dispatch(withAnswer(now(), there, answer, where)); } endAsk(); }}/>}
 		{open?.kind === 'line' && state && (() => { const { pos, axis, index: at } = open; const table = state.doc.nodeAt(pos); if (table?.type !== nodes.table) { return null; } const row = axis === 'row'; const last = (row ? table.childCount : table.firstChild!.childCount) - 1; const caret = (to: number) => row ? { row: to, column: 0 } : { row: 0, column: to }; const align = table.firstChild!.maybeChild(at)?.attrs.align as Align;
 			return <Menu at={open.at} close={() => { setOpen(null); view.current?.focus(); }} items={[
 				...(row ? [] : [{ head: 'Column' }, { label: 'Sort A to Z', icon: <ArrowDownAZ/>, run: () => edit(pos, { do: 'sort', at, down: false }) }, { label: 'Sort Z to A', icon: <ArrowUpAZ/>, run: () => edit(pos, { do: 'sort', at, down: true }) }, { label: 'Show as board by this column', icon: <Columns3/>, off: !table.firstChild!.child(at).textContent.trim(), run: () => edit(pos, { do: 'board', at }) },
@@ -210,16 +225,17 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	</div>;
 }
 
-type Item = { head: string } | { swatches: (colour: MarkColour | null) => void } | { label: string; icon: ReactNode; run: () => void; on?: boolean; off?: boolean };
+type Item = { head: string } | { swatches: (colour: MarkColour | null) => void; ink?: boolean } | { label: string; icon: ReactNode; run: () => void; on?: boolean; off?: boolean };
 function Menu({ at, items, close }: { at: Place; items: readonly Item[]; close: () => void }) {
 	const box = useRef<HTMLDivElement>(null); useLayoutEffect(() => { fit(box.current); box.current?.querySelector('button')?.focus(); }, []);
 	return <div className="page-menu is-floating" role="menu" ref={box} style={{ left: at.x, top: at.y }} onKeyDown={event => {
 		if (event.key === 'Escape') { event.stopPropagation(); close(); return; }
 		if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') { return; }
 		event.preventDefault(); const all = [...box.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]; all[(all.indexOf(document.activeElement as HTMLButtonElement) + (event.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
-	}}>{items.map((item, index) => 'head' in item ? <h6 key={index}>{item.head}</h6> : 'swatches' in item ? <Swatches key={index} onPick={item.swatches}/> : <button key={index} type="button" role={item.on === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.on} disabled={item.off} onClick={item.run}>{item.icon}<span>{item.label}</span></button>)}</div>;
+	}}>{items.map((item, index) => 'head' in item ? <h6 key={index}>{item.head}</h6> : 'swatches' in item ? <Swatches key={index} onPick={item.swatches} ink={item.ink}/> : <button key={index} type="button" role={item.on === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.on} disabled={item.off} onClick={item.run}>{item.icon}<span>{item.label}</span></button>)}</div>;
 }
-const Swatches = ({ onPick }: { onPick: (colour: MarkColour | null) => void }) => <div className="page-swatches" role="group" aria-label="Colour"><button type="button" aria-label="No colour" title="No colour" onClick={() => onPick(null)}/>{markColours.map(colour => <button key={colour} type="button" className={colour} aria-label={colour[0].toUpperCase() + colour.slice(1)} title={colour[0].toUpperCase() + colour.slice(1)} onClick={() => onPick(colour)}/>)}</div>;
+const Palette = ({ onPick }: { onPick: (type: MarkType, colour: MarkColour | null) => void }) => <><h6>Text</h6><Swatches ink onPick={colour => onPick(marks.colour, colour)}/><h6>Highlight</h6><Swatches onPick={colour => onPick(marks.highlight, colour)}/></>;
+const Swatches = ({ onPick, ink }: { onPick: (colour: MarkColour | null) => void; /** Colours for the letters. */ ink?: boolean }) => <div className={'page-swatches' + (ink ? ' is-ink' : '')} role="group" aria-label={ink ? 'Text colour' : 'Colour'}><button type="button" aria-label="No colour" title="No colour" onClick={() => onPick(null)}/>{markColours.map(colour => <button key={colour} type="button" className={colour} aria-label={colour[0].toUpperCase() + colour.slice(1)} title={colour[0].toUpperCase() + colour.slice(1)} onClick={() => onPick(colour)}>{ink && 'A'}</button>)}</div>;
 
 /** Keeps something floating inside the part of the page that shows. */
 function fit(box: HTMLDivElement | null) {

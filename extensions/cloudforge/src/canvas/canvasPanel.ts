@@ -87,6 +87,7 @@ import type { FormSchema } from './schemaForm';
 import type { KeptPage } from '../documents/pageProtocol';
 import type { ValidationRun } from './validationRunner';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
+import { answerPage } from '../aiStudio/pageAnswer';
 
 const VIEW_STATE_KEY = 'cloudforge.canvasViewStates';
 const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and its name
@@ -2008,6 +2009,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'pageAsk':
+				void answerPage(message.ask).then(answer => this.post({ type: 'pageAnswer', answer }));
+				return;
+			case 'pageStop':
+				void commands.executeCommand('cloudforge.aiStudio.stopPage', message.id);
+				return;
 			case 'keepPage':
 				await this.host.onKeepPage?.(message.page);
 				return;
