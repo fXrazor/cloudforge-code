@@ -148,7 +148,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const [draft, setDraft] = useState<string>();
 	const live = item.mind && draft !== undefined ? mindNodeSize({ ...item, text: draft }) : undefined;
 	const mindStyle: CSSProperties | undefined = item.mind && { ...(live ? { width: live.width, height: live.height, left: data.mind?.side === 'left' ? item.width - live.width : data.mind?.side === 'down' ? (item.width - live.width) / 2 : 0, top: data.mind?.side === 'down' ? 0 : (item.height - live.height) / 2 } : {}),
-		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder, borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
+		...(item.mind.shape ? { background: item.fill ?? 'var(--panel-solid)', borderStyle: item.strokeStyle ?? 'solid', borderColor: item.strokeColor ?? 'var(--text)', borderWidth: item.strokeWidth ?? mindBorder(item), borderRadius: mindCorner(live ? { ...item, height: live.height } : item) } : {}) };
 	return (<>
 		<ElementResizer wideLines={item.kind !== 'frame'} keepAspectRatio={!!item.slide} isVisible={data.mode === 'visual' && !item.mind && drawingResizeVisible(item, selected, rotation)} minWidth={item.kanban ? item.kanban.columns.length * 160 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 140} minHeight={item.kanban ? 220 : item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
@@ -164,7 +164,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 {drawingIcon(item) && <img className="board-icon-graphic" src={iconUrl(drawingIcon(item)!)} alt="" draggable={false}/>}
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? 'var(--text)'} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.card && item.doc && <DocCard id={item.id} title={item.text} doc={item.doc}/>}
-   {item.kanban && <KanbanBoard item={item} editable={data.mode === 'visual' && !item.canvasLocked} dispatch={dispatch}/>}
+   {item.kanban && <KanbanBoard item={item} editable={data.mode === 'visual' && !item.canvasLocked} selected={!!selected} editToken={data.editToken} dispatch={dispatch}/>}
    {!item.card && <DocBadge id={item.id} doc={item.doc}/>}
    <DrawingPin id={item.id}/>
 {item.kind !== 'ink' && !item.card && !item.kanban && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken} onDraft={item.mind ? setDraft : undefined} keepEmpty={!!data.mind?.below || data.mind?.centre} onAdd={item.mind && data.onMindAdd ? as => data.onMindAdd!(item.id, as) : undefined} after={item.kind === 'frame' && !item.canvasLocked ? <ContainerStyleSwitch id={item.id} name={item.text} icon={item.containerStyle === 'icon'} dispatch={dispatch}/> : undefined}/>)}{item.kind === 'note' && <NoteTagChips item={item}/>}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}

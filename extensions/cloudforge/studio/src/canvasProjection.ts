@@ -179,10 +179,12 @@ function sameNode(a: CanvasNode, b: CanvasNode): boolean {
 /**
  * An edited node keeps the size React Flow measured for it. Without one the node is hidden until it is
  * measured again, and everything anchored to it (the + handles, the selection bar) unmounts between
- * pointer down and up, so the first click after typing is lost. A node whose size was edited is measured again.
+ * pointer down and up, so the first click after typing is lost. A node whose size was edited has its new size.
  */
 export function keepMeasured(node: CanvasNode, current: CanvasNode | undefined): CanvasNode {
-	return current?.measured && current.type === node.type && current.data.mode === node.data.mode
-		&& current.style?.width === node.style?.width && current.style?.height === node.style?.height
-		? { ...node, measured: current.measured } : node;
+	if (!current?.measured || current.type !== node.type || current.data.mode !== node.data.mode) { return node; }
+	const { width, height } = node.style ?? {};
+	if (current.style?.width === width && current.style?.height === height) { return { ...node, measured: current.measured }; }
+	// An element with a size is exactly as big as its style says. Without a size it would be invisible until it is measured, which flickers while it is resized.
+	return typeof width === 'number' && typeof height === 'number' ? { ...node, measured: { width, height } } : node;
 }

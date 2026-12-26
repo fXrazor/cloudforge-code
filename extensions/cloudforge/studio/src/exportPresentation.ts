@@ -55,7 +55,7 @@ function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const colour = item.textColor ?? (item.kind === 'text' || item.kind === 'frame' || (item.kind === 'shape' && (isOpenShape(item.shape) || captionsBelow(item.shape))) ? '#203049' : shapeTextColor(fill));
 	const border = escape(item.strokeColor ?? (item.kind === 'shape' ? shapeDefaults(item.shape, LINE_INK).stroke : item.mind ? LINE_INK : '#b8c6dc'));
 	const plain = item.kind === 'frame' && item.containerStyle === 'icon';
-	const strokeWidth = item.strokeWidth ?? (item.mind ? mindBorder : item.kind === 'shape' ? 1.5 : 1);
+	const strokeWidth = item.strokeWidth ?? (item.mind ? mindBorder(item) : item.kind === 'shape' ? 1.5 : 1);
 	const dash = shapeStrokeDash(item.strokeStyle ?? (item.kind === 'frame' ? 'dashed' : 'solid'), strokeWidth);
 	const geometry = item.kind === 'shape' ? `<svg width="${item.width}" height="${item.height}" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${shapeDefinition(item.shape).path}" fill="${escape(fill)}" stroke="${border}" stroke-width="${strokeWidth}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` : `<rect width="${item.width}" height="${item.height}" rx="${item.kind === 'frame' ? 8 : mindCorner(item)}" fill="${plain ? 'none' : escape(fill)}" stroke="${(item.kind === 'text' && !item.mind?.shape) || plain ? 'none' : border}" stroke-width="${strokeWidth}" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
 	const clipId = item.kind === 'note' || item.kind === 'shape' ? 'clip-' + escape(item.id.replace(/[^a-zA-Z0-9_-]/g, '_')) : '';

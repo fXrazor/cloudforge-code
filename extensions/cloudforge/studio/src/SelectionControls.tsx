@@ -121,6 +121,9 @@ export function resizable(architecture: Architecture, ids: string[], mode: Desig
 	return items.length + icons.length;
 }
 
+/** A name that leaves room for the buttons beside it. */
+const shortName = (name: string) => name.length > 32 ? name.slice(0, 31).trimEnd() + '…' : name;
+
 export function SelectionControls({ architecture, ids, dispatch, run, hasClipboard, hasStyleClipboard = false, canSaveTemplate = false, mode, onInspect, onMindAdd, container }: {
  architecture: Architecture; ids: string[]; dispatch: Dispatch<Action>; run: (action: SelectionAction) => void; hasClipboard: boolean; hasStyleClipboard?: boolean; canSaveTemplate?: boolean;
  mode: DesignMode; onInspect: (id: string) => void; onMindAdd?: (of: string, as: MindPlace) => void; container: HTMLElement | null;
@@ -136,7 +139,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  const frames = drawings.filter(item => item.kind === 'frame'); const slides = frames.length > 0 && frames.every(item => item.slide);
  const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
  const units = selectionUnits(architecture, ids).length;
- const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? 'Kanban board' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource ? resourceTitle(resource, architecture) : 'Resource');
+ const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.lanes ? shortName(first.text) || 'Swimlanes' : first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? shortName(first.text) || 'Kanban board' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource ? resourceTitle(resource, architecture) : 'Resource');
  return <section className="selection-controls nodrag nopan" aria-label="Selection controls" aria-keyshortcuts="Alt+F10"
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
   {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}

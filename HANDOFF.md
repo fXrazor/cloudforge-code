@@ -169,6 +169,24 @@ Claude, branch `claude/project-thread-qxp1vx`, only this repository. Dale: the c
 - Known: a container that grew for unsaved text that is then thrown away keeps its larger size.
 - Checked: type check, all Studio tests (new: `canvasStaysPut.test.ts`), and each case in Chromium with simulated host messages, before and after. `scripts/hosted-refresh-verify.mjs` stops at the selection caption, on main too. Not tested: the Windows app.
 
+## Diagrams grow when they are resized, 25 December 2026
+
+Claude, branch `claude/project-thread-f4xxo7`. Studio only. Dale: a tree diagram kept its size and only shifted when its corner was dragged, unlike Miro.
+
+- Cause: a mind-map node is always as big as its text. The resize command set the box, then `settleMindMaps` sized it to the unchanged text again. `scaleMindNodes` in `studio/src/mindMap.ts` now scales the text, and `mind.scale` (saved on every node) scales padding, corners and the room around it. New nodes take the scale of their parent.
+- Resizing several elements also scales the text of shapes, line labels, bends and loose line ends. Notes that size their own text, frame titles, and the borders and lines of ordinary shapes stay as they are.
+- `DesignCanvas` shows the real result while a corner is dragged (`resizePreview`), from the same command as when it is let go. Nothing is written until then, and it is one undo step.
+- Same width or height leaves mind-map nodes alone; it used to shift them.
+- Checked: type check, all Studio unit tests, dragging in Chromium. Not tested: the Windows app.
+
+## Boards are renamed where they stand, 25 December 2026
+
+Claude, same branch and pull request as above. Dale: a Kanban board could only be called "Kanban board". Renaming was a double-click that nothing mentioned.
+
+- `studio/src/InlineName.tsx` is the one field for names on a board: click the name of a selected board, double-click it, or use the pencil. Column names use it too. Lane titles in swimlanes also open with a click.
+- The selection bar shows the name of a board or of swimlanes instead of what it is.
+- Edit from the keyboard or the menu now renames a Kanban board (`editToken`); before, it did nothing.
+
 ## Import from large cloud accounts, 25 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale has thousands of resources in Azure and asked for better discovery, an easy selection and a scope. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.

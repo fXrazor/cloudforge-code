@@ -264,7 +264,7 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 	const below = item.kind === 'shape' && captionsBelow(item.shape);
 	const inside: TextStyle = { ...style, insets: [inner.insetTop, inner.insetRight, inner.insetBottom, inner.insetLeft] };
 	slide.shape(item.text.split('\n')[0] || { note: 'Sticky note', shape: 'Shape', text: 'Text' }[item.kind], box, {
-		fill: isOpenShape(item.shape) && item.kind === 'shape' ? '' : colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? (item.mind ? mindBorder : item.kind === 'shape' ? 1.5 : 1), dash: item.strokeStyle, ...(mindCorner(item) ? { corner: mindCorner(item) } : {}),
+		fill: isOpenShape(item.shape) && item.kind === 'shape' ? '' : colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? (item.mind ? mindBorder(item) : item.kind === 'shape' ? 1.5 : 1), dash: item.strokeStyle, ...(mindCorner(item) ? { corner: mindCorner(item) } : {}),
 		...(item.kind === 'shape' ? { path: shapeDefinition(item.shape).path, open: isOpenShape(item.shape) } : {}),
 	}, turn, item.text && !below ? { value: item.text, style: inside } : undefined);
 	if (item.text && below) {

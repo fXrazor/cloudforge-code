@@ -74,7 +74,7 @@ function FontSize({ item, onChange }: { item: BoardItem; onChange: (size: number
 	const value = item.fontSize ?? (item.kind === 'note' ? undefined : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16);
 	const from = value ?? 16; const up = sizes.find(size => size > from); const down = [...sizes].reverse().find(size => size < from);
 	return <div className="strip-stepper">
-		<StripMenu label="Element font size" tip="Font size" trigger={<span className="strip-size-value">{value ?? 'Auto'}</span>}>
+		<StripMenu label="Element font size" tip="Font size" trigger={<span className="strip-size-value">{value === undefined ? 'Auto' : Math.round(value)}</span>}>
 			<div className="strip-list">
 				{item.kind === 'note' && <button type="button" className="strip-list-item" aria-pressed={value === undefined} onClick={() => onChange(undefined)}>Auto</button>}
 				{sizes.map(size => <button key={size} type="button" className="strip-list-item" aria-pressed={value === size} onClick={() => onChange(size)}>{size}</button>)}

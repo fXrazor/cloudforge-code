@@ -8,7 +8,8 @@
 
 import type { Architecture, BoardItem, Position } from './model.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
-import { DRAWING_LINE_HEIGHT, drawingTargetFontSize, mindPadding, mindTextLines, textWidth } from './drawingTextFit.ts';
+import { DRAWING_LINE_HEIGHT, drawingTargetFontSize, fontLimits, mindPadding, mindScale, mindTextLines, textWidth } from './drawingTextFit.ts';
+import { resizeAnchorPoint, resizeBounds, type ResizeAnchor } from './resizeGeometry.ts';
 
 export const mindLayouts = ['right', 'both', 'down'] as const;
 export type MindLayout = typeof mindLayouts[number];
@@ -26,6 +27,8 @@ export interface MindNode {
 	readonly side?: 'left';
 	/** Everything below this node is folded away. */
 	readonly collapsed?: true;
+	/** How much larger or smaller than drawn at first, after resizing: padding, corners and the room around it follow. */
+	readonly scale?: number;
 	// The rest is kept on the centre and applies to the whole map.
 	readonly layout?: MindLayout;
 	readonly line?: MindLine;
@@ -135,7 +138,7 @@ function arrange(index: MindIndex, root: BoardItem, sizes: ReadonlyMap<string, {
 	const stack = (children: readonly BoardItem[], between: number) => children.reduce((total, child) => total + span(child), 0) + Math.max(0, children.length - 1) * between;
 	const span = (item: BoardItem): number => {
 		const known = spans.get(item.id); if (known !== undefined) { return known; }
-		const value = Math.max(across(item.id), stack(childrenOf(item), gap.across)); spans.set(item.id, value); return value;
+		const value = Math.max(across(item.id), stack(childrenOf(item), gap.across * mindScale(item))); spans.set(item.id, value); return value;
 	};
 	const out = new Map<string, Position>([[root.id, origin]]);
 	const place = (parent: BoardItem, children: readonly BoardItem[], start: number, middle: number, back: boolean, between: number) => {
@@ -144,16 +147,17 @@ function arrange(index: MindIndex, root: BoardItem, sizes: ReadonlyMap<string, {
 			const own = span(child); const centre = at + own / 2; const from = back ? start - along(child.id) : start;
 			const position = down ? { x: centre - across(child.id) / 2, y: from } : { x: from, y: centre - across(child.id) / 2 };
 			out.set(child.id, { x: Math.round(position.x * 10) / 10, y: Math.round(position.y * 10) / 10 });
-			place(child, childrenOf(child), back ? from - gap.along : from + along(child.id) + gap.along, centre, back, gap.across);
+			const room = gap.along * mindScale(child);
+			place(child, childrenOf(child), back ? from - room : from + along(child.id) + room, centre, back, gap.across * mindScale(child));
 			at += own + between;
 		}
 	};
-	const size = sizes.get(root.id)!; const children = childrenOf(root);
+	const size = sizes.get(root.id)!; const children = childrenOf(root); const scale = mindScale(root);
 	const middle = down ? origin.x + size.width / 2 : origin.y + size.height / 2;
 	const left = layout === 'both' ? children.filter(child => child.mind?.side === 'left') : [];
 	const right = left.length ? children.filter(child => !left.includes(child)) : children;
-	place(root, right, (down ? origin.y + size.height : origin.x + size.width) + gap.along, middle, false, gap.branches);
-	place(root, left, origin.x - gap.along, middle, true, gap.branches);
+	place(root, right, (down ? origin.y + size.height : origin.x + size.width) + gap.along * scale, middle, false, gap.branches * scale);
+	place(root, left, origin.x - gap.along * scale, middle, true, gap.branches * scale);
 	return out;
 }
 
@@ -170,11 +174,12 @@ function stayPut(index: MindIndex, nodes: readonly BoardItem[], sizes: ReadonlyM
 	for (const node of nodes) {
 		const size = sizes.get(node.id)!; const parent = index.byId.get(node.mind?.parent ?? '');
 		if (node.width || !parent) { out.set(node.id, grow(node, size, layout, node === nodes[0])); continue; }
+		const scale = mindScale(parent);
 		const last = index.children(parent.id).filter(item => item !== node && item.width && (item.mind?.side === node.mind?.side)).at(-1);
 		const by = last ? { ...(out.get(last.id) ?? last.positions.visual), ...sizes.get(last.id)! } : undefined; const at = { ...(out.get(parent.id) ?? parent.positions.visual), ...sizes.get(parent.id)! };
-		if (layout === 'down') { out.set(node.id, { x: by ? by.x + by.width + gaps.down.across : at.x + (at.width - size.width) / 2, y: by?.y ?? at.y + at.height + gaps.down.along }); continue; }
+		if (layout === 'down') { out.set(node.id, { x: by ? by.x + by.width + gaps.down.across * scale : at.x + (at.width - size.width) / 2, y: by?.y ?? at.y + at.height + gaps.down.along * scale }); continue; }
 		const back = node.mind?.side === 'left' || at.x < (nodes[0].positions.visual.x);
-		out.set(node.id, { x: by ? (back ? by.x + by.width - size.width : by.x) : back ? at.x - gaps.right.along - size.width : at.x + at.width + gaps.right.along, y: by ? by.y + by.height + gaps.right.across : at.y + (at.height - size.height) / 2 });
+		out.set(node.id, { x: by ? (back ? by.x + by.width - size.width : by.x) : back ? at.x - gaps.right.along * scale - size.width : at.x + at.width + gaps.right.along * scale, y: by ? by.y + by.height + gaps.right.across * scale : at.y + (at.height - size.height) / 2 });
 	}
 	return out;
 }
@@ -226,8 +231,8 @@ function inLoop(index: MindIndex, item: BoardItem): boolean {
 }
 
 function asCentre(item: BoardItem, from?: BoardItem): MindNode {
-	const { shape, collapsed } = item.mind ?? {}; const { layout, line, weight, free, colourful } = from?.mind ?? {};
-	return { shape: shape ?? 'pill', ...(collapsed ? { collapsed } : {}), layout: layout ?? 'right', line: line ?? 'curve', ...(weight ? { weight } : {}), ...(free ? { free } : {}), ...(colourful ? { colourful } : {}) };
+	const { shape, collapsed, scale } = item.mind ?? {}; const { layout, line, weight, free, colourful } = from?.mind ?? {};
+	return { shape: shape ?? 'pill', ...(collapsed ? { collapsed } : {}), ...(scale ? { scale } : {}), layout: layout ?? 'right', line: line ?? 'curve', ...(weight ? { weight } : {}), ...(free ? { free } : {}), ...(colourful ? { colourful } : {}) };
 }
 
 // ---- Edits --------------------------------------------------------------------------------------
@@ -246,14 +251,14 @@ function newNode(index: MindIndex, id: string, text: string, parent: BoardItem, 
 	const root = index.root(parent.id)!; const main = parent.id === root.id; const siblings = index.children(parent.id);
 	// Looks like its neighbours; the first of a branch looks like the node it hangs from.
 	const model = siblings.at(-1) ?? (main ? undefined : parent);
-	const { strokeColor: _colour, strokeWidth: _width, ...style } = model ? look(model) : { fontSize: Math.max(12, Math.round((root.fontSize ?? 20) * 0.8)) } as Partial<BoardItem>;
+	const { strokeColor: _colour, strokeWidth: _width, ...style } = model ? look(model) : { fontSize: Math.max(12 * mindScale(root), Math.round((root.fontSize ?? 20) * 0.8)) } as Partial<BoardItem>;
 	const colour = main ? nextColour(index, root) : parent.strokeColor;
 	const left = main && root.mind?.layout === 'both' && (side ? side === 'left' : siblings.filter(item => item.mind?.side === 'left').length < siblings.length / 2);
 	const shape = model ? model.mind?.shape : undefined;
 	return {
 		textAlign: shape || root.mind?.layout === 'down' ? 'center' : 'left', ...style, ...(colour ? { strokeColor: colour } : {}),
 		id, kind: 'text', text, verticalAlign: 'middle', members: [], width: 0, height: 0, positions: { visual: { ...parent.positions.visual }, technical: { ...parent.positions.visual } },
-		mind: { parent: parent.id, ...(shape ? { shape } : {}), ...(left ? { side: 'left' } : {}) },
+		mind: { parent: parent.id, ...(shape ? { shape } : {}), ...(left ? { side: 'left' } : {}), ...(parent.mind?.scale ? { scale: parent.mind.scale } : {}) },
 	};
 }
 
@@ -302,7 +307,9 @@ export function applyMindCommand(items: readonly BoardItem[], command: MindComma
 				const colour = stays ? item.strokeColor : main ? nextColour(index, root) : to.strokeColor;
 				patch.set(id, { ...withMind(item, { parent: to.id, side: left ? 'left' : undefined, layout: undefined, line: undefined, weight: undefined, free: undefined, colourful: undefined }) });
 				if (!stays) {
-					for (const node of [patch.get(id)!, ...index.descendants(id)]) { const next = { ...node }; if (colour) { next.strokeColor = colour; } else { delete next.strokeColor; } patch.set(node.id, next); }
+					// In a map of another size it takes the size of that map.
+					const factor = mindScale(to) / mindScale(item);
+					for (const node of [patch.get(id)!, ...index.descendants(id)]) { const next = factor === 1 ? { ...node } : scaledNode(node, factor); if (colour) { next.strokeColor = colour; } else { delete next.strokeColor; } patch.set(node.id, next); }
 				}
 			}
 			const next = items.map(item => patch.get(item.id) ?? (item.id === to.id && item.mind?.collapsed ? withMind(item, { collapsed: undefined }) : item));
@@ -388,6 +395,52 @@ export function outlineFromText(text: string, makeId: () => string, limit = 300)
 	});
 }
 
+// ---- Resizing -----------------------------------------------------------------------------------
+
+const minMindScale = 0.01; const maxMindScale = 100;
+const clampFont = (size: number) => Math.min(fontLimits.max, Math.max(fontLimits.min, size));
+
+/** A node with its text, padding and own line thickness `by` times as large. */
+function scaledNode(item: BoardItem, by: number): BoardItem {
+	const before = drawingTargetFontSize(item); const fontSize = clampFont(Math.round(before * by * 100) / 100);
+	// Text that reached its limit holds the rest back too, so the node keeps its proportions.
+	const real = fontSize / before; const scale = Math.min(maxMindScale, Math.max(minMindScale, Math.round(mindScale(item) * real * 1000) / 1000));
+	const thick = (width: number) => Math.min(maxMindWeight, Math.max(1, Math.round(width * real * 10) / 10));
+	const next = withMind(item, { scale: scale === 1 ? undefined : scale, ...(item.mind?.parent ? {} : { weight: thick(item.mind?.weight ?? 3) }) });
+	return { ...next, fontSize, ...(item.strokeWidth === undefined ? {} : { strokeWidth: thick(item.strokeWidth) }) };
+}
+
+/**
+ * Makes mind-map nodes `by` times as large. A node is always as big as its text, so its text, padding and
+ * the room around it grow, not just its box. A map picked as a whole keeps its `anchor` corner where it is
+ * among everything else that is resized, whose `fixed` point stays still.
+ */
+export function scaleMindNodes(items: readonly BoardItem[], ids: ReadonlySet<string>, by: number, fixed: Position, anchor: ResizeAnchor): readonly BoardItem[] {
+	const index = new MindIndex(items); const picked = new Set([...ids].filter(id => index.byId.has(id)));
+	if (!picked.size) { return items; }
+	// What is folded away grows with the node it is folded into.
+	for (const id of [...picked]) { if (index.byId.get(id)!.mind?.collapsed) { index.descendants(id).forEach(item => picked.add(item.id)); } }
+	const about = (at: Position) => ({ x: fixed.x + (at.x - fixed.x) * by, y: fixed.y + (at.y - fixed.y) * by });
+	let next: readonly BoardItem[] = items.map(item => {
+		if (!picked.has(item.id)) { return item; }
+		const at = about(item.positions.visual); const node = scaledNode(item, by);
+		// The new size is set here as well, or the layout would take it for text that grew and move the node.
+		return { ...node, ...mindNodeSize(node), positions: { visual: at, technical: at } };
+	});
+	const hidden = hiddenMindIds(items);
+	const boxes = (of: readonly BoardItem[], map: ReadonlySet<string>) => resizeBounds(of.filter(item => map.has(item.id) && !hidden.has(item.id)).map(item => ({ ...item.positions.visual, width: item.width, height: item.height })))!;
+	for (const root of new Set([...picked].map(id => index.root(id)!))) {
+		// Resizing only a branch leaves the centre in place, and the layout makes room for the branch.
+		if (!picked.has(root.id)) { continue; }
+		const map = new Set([root.id, ...index.descendants(root.id).map(item => item.id)]);
+		next = layoutMindMap(next, root.id);
+		if ([...map].some(id => !picked.has(id))) { continue; }
+		const goal = about(resizeAnchorPoint(boxes(items, map), anchor)); const now = resizeAnchorPoint(boxes(next, map), anchor); const dx = goal.x - now.x; const dy = goal.y - now.y;
+		if (dx || dy) { next = next.map(item => { if (!map.has(item.id)) { return item; } const at = { x: item.positions.visual.x + dx, y: item.positions.visual.y + dy }; return { ...item, positions: { visual: at, technical: at } }; }); }
+	}
+	return next;
+}
+
 /** Style changes that reach further than the picked nodes: a line colour runs down its branch, and the text size of the centre scales the map. */
 export function spreadMindStyle(before: readonly BoardItem[], after: readonly BoardItem[], ids: ReadonlySet<string>, patch: { readonly strokeColor?: string; readonly fontSize?: number }): readonly BoardItem[] {
 	if (!patch.strokeColor && !patch.fontSize || !before.some(item => item.mind && ids.has(item.id))) { return after; }
@@ -397,7 +450,7 @@ export function spreadMindStyle(before: readonly BoardItem[], after: readonly Bo
 		const centre = !item.mind?.parent; const scale = centre && patch.fontSize ? patch.fontSize / drawingTargetFontSize(item) : 1;
 		for (const node of index.descendants(id)) {
 			if (ids.has(node.id)) { continue; }
-			change.set(node.id, { ...change.get(node.id), ...(patch.strokeColor && !centre ? { strokeColor: patch.strokeColor } : {}), ...(scale !== 1 ? { fontSize: Math.min(128, Math.max(10, Math.round(drawingTargetFontSize(node) * scale))) } : {}) });
+			change.set(node.id, { ...change.get(node.id), ...(patch.strokeColor && !centre ? { strokeColor: patch.strokeColor } : {}), ...(scale !== 1 ? { fontSize: clampFont(Math.round(drawingTargetFontSize(node) * scale)) } : {}) });
 		}
 	}
 	return after.map(item => { const extra = change.get(item.id); return extra && Object.keys(extra).length ? { ...item, ...extra } : item; });
@@ -413,17 +466,17 @@ export const maxMindWeight = 16;
 export const branchWidth = (item: BoardItem, depth: number, weight = 3) => item.strokeWidth ?? (depth === 1 ? weight : Math.max(1, Math.round(weight * 1.34) / 2));
 
 /** The border of a boxed node, when nobody chose another. */
-export const mindBorder = 2;
+export const mindBorder = (item: Pick<BoardItem, 'mind'>) => 2 * mindScale(item);
 /** How round a node's box is. */
-export const mindCorner = (item: Pick<BoardItem, 'mind' | 'height'>) => item.mind?.shape === 'pill' ? item.height / 2 : item.mind?.shape === 'rounded' ? 8 : 0;
+export const mindCorner = (item: Pick<BoardItem, 'mind' | 'height'>) => item.mind?.shape === 'pill' ? item.height / 2 : item.mind?.shape === 'rounded' ? 8 * mindScale(item) : 0;
 
 /** The line from a parent to one node. Text without a box sits on its line, which runs on under it. */
 export function branchPath(parent: BoardItem, from: MindBox, child: BoardItem, to: MindBox, layout: MindLayout, line: MindLine): string {
-	const n = (value: number) => Math.round(value * 10) / 10;
+	const n = (value: number) => Math.round(value * 10) / 10; const bend = 8 * mindScale(parent);
 	if (layout === 'down') {
 		const x1 = n(from.x + from.width / 2); const y1 = n(from.y + from.height); const x2 = n(to.x + to.width / 2); const y2 = n(to.y); const mid = n((y1 + y2) / 2);
 		if (line === 'curve') { return `M${x1} ${y1}C${x1} ${mid} ${x2} ${mid} ${x2} ${y2}`; }
-		const r = Math.min(8, Math.abs(x2 - x1) / 2, Math.abs(y2 - mid)); const h = Math.sign(x2 - x1) * r; const v = Math.sign(y2 - y1) * r;
+		const r = Math.min(bend, Math.abs(x2 - x1) / 2, Math.abs(y2 - mid)); const h = Math.sign(x2 - x1) * r; const v = Math.sign(y2 - y1) * r;
 		return r < 0.5 ? `M${x1} ${y1}L${x2} ${y2}` : `M${x1} ${y1}L${x1} ${n(mid - v)}Q${x1} ${mid} ${n(x1 + h)} ${mid}L${n(x2 - h)} ${mid}Q${x2} ${mid} ${x2} ${n(mid + v)}L${x2} ${y2}`;
 	}
 	const back = to.x + to.width / 2 < from.x + from.width / 2;
@@ -431,7 +484,7 @@ export function branchPath(parent: BoardItem, from: MindBox, child: BoardItem, t
 	const x1 = n(back ? from.x : from.x + from.width); const y1 = low(parent, from); const x2 = n(back ? to.x + to.width : to.x); const y2 = low(child, to); const mid = n((x1 + x2) / 2);
 	const under = child.mind?.shape ? '' : `L${n(back ? to.x : to.x + to.width)} ${y2}`;
 	if (line === 'curve') { return `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}${under}`; }
-	const r = Math.min(8, Math.abs(y2 - y1) / 2, Math.abs(x2 - mid)); const h = Math.sign(x2 - x1) * r; const v = Math.sign(y2 - y1) * r;
+	const r = Math.min(bend, Math.abs(y2 - y1) / 2, Math.abs(x2 - mid)); const h = Math.sign(x2 - x1) * r; const v = Math.sign(y2 - y1) * r;
 	return (r < 0.5 ? `M${x1} ${y1}L${x2} ${y2}` : `M${x1} ${y1}L${n(mid - h)} ${y1}Q${mid} ${y1} ${mid} ${n(y1 + v)}L${mid} ${n(y2 - v)}Q${mid} ${y2} ${n(mid + h)} ${y2}L${x2} ${y2}`) + under;
 }
 
@@ -458,7 +511,7 @@ export function mindDrop(items: readonly BoardItem[], id: string, box: MindBox):
 	let best: { cost: number; item: BoardItem; side: 'left' | 'right' } | undefined;
 	for (const item of index.byId.values()) {
 		if (moving.has(item.id) || hidden.has(item.id)) { continue; }
-		const root = index.root(item.id)!; const down = root.mind?.layout === 'down'; const { x, y } = item.positions.visual;
+		const root = index.root(item.id)!; const down = root.mind?.layout === 'down'; const { x, y } = item.positions.visual; const scale = Math.max(1, mindScale(item));
 		const over = middle.x > x - 6 && middle.x < x + item.width + 6 && middle.y > y - 6 && middle.y < y + item.height + 6;
 		const main = item.id === root.id; const both = root.mind?.layout === 'both';
 		let top = main ? item : index.byId.get(item.id)!; while (top.mind?.parent && top.mind.parent !== root.id) { top = index.byId.get(top.mind.parent)!; }
@@ -467,11 +520,11 @@ export function mindDrop(items: readonly BoardItem[], id: string, box: MindBox):
 		// A whole map joins another only when it is dropped right on a node.
 		if (!dragged.mind?.parent || root.mind?.free) { continue; }
 		const ahead = down ? box.y - (y + item.height) : side === 'left' ? x - (box.x + box.width) : box.x - (x + item.width);
-		if (ahead < -12 || ahead > 260) { continue; }
+		if (ahead < -12 * scale || ahead > 260 * scale) { continue; }
 		const shown = item.mind?.collapsed ? [] : index.children(item.id).filter(child => !both || !main || (child.mind?.side === 'left') === (side === 'left'));
 		const spans = [item, ...shown].map(node => { const at = node.positions.visual; return down ? [at.x, at.x + node.width] : [at.y, at.y + node.height]; });
 		const centre = down ? middle.x : middle.y; const aside = Math.max(0, Math.min(...spans.map(([low]) => low)) - centre, centre - Math.max(...spans.map(([, high]) => high)));
-		if (aside > 90) { continue; }
+		if (aside > 90 * scale) { continue; }
 		const cost = Math.max(0, ahead) + aside * 2;
 		if (!best || cost < best.cost) { best = { cost, item, side }; }
 	}
@@ -546,6 +599,7 @@ export function parseMindNode(value: unknown): MindNode | undefined {
 	const shape = one(mindShapes, raw.shape); const layout = one(mindLayouts, raw.layout); const line = one(mindLines, raw.line);
 	return {
 		...(typeof raw.parent === 'string' && raw.parent ? { parent: raw.parent } : {}), ...(shape && shape !== 'none' ? { shape } : {}), ...(raw.side === 'left' ? { side: 'left' } : {}), ...(raw.collapsed === true ? { collapsed: true } : {}),
+		...(typeof raw.scale === 'number' && raw.scale >= minMindScale && raw.scale <= maxMindScale && raw.scale !== 1 ? { scale: raw.scale } : {}),
 		...(layout ? { layout } : {}), ...(line ? { line } : {}), ...(typeof raw.weight === 'number' && raw.weight >= 1 && raw.weight <= maxMindWeight ? { weight: raw.weight } : {}), ...(raw.free === true ? { free: true } : {}), ...(raw.colourful === true ? { colourful: true } : {}),
 	};
 }
