@@ -91,6 +91,8 @@ export class DocumentIndex implements Disposable {
 		const path = this.pathOf(uri); if (!path) { return; } const before = this.files.get(path); if (!before && this.files.size >= MAX_FILES || text.length > MAX_BYTES) { return; }
 		if (before?.text === text && (!times || before.updated === times.updated)) { return; } this.files.set(path, readFile({ path, text, created: times?.created ?? before?.created ?? Date.now(), updated: times?.updated ?? Date.now() })); this.uris.set(path, uri); this.tell();
 	}
+	/** Reads pages that were only just made, so that they are there before the news of them arrives. */
+	async knows(paths: readonly string[]): Promise<void> { await Promise.all(paths.map(path => { const uri = this.files.has(path) ? undefined : this.uriOf(path); return uri && this.read(uri); })); }
 	private drop(uri: Uri): void { const path = this.pathOf(uri); if (path && this.files.delete(path)) { this.uris.delete(path); this.tell(); } }
 	private tell(): void { this.built = undefined; clearTimeout(this.timer); this.timer = setTimeout(() => this.changed.fire(), 150); }
 

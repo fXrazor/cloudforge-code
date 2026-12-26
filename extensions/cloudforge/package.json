@@ -424,6 +424,11 @@
 					"default": true,
 					"description": "%config.aiStudio.applyDirectly%"
 				},
+				"cloudforge.aiStudio.documentDesigns": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.documentDesigns%"
+				},
 				"cloudforge.aiStudio.titleBar": {
 					"type": "boolean",
 					"default": true,

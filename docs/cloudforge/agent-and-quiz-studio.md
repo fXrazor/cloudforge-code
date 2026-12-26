@@ -41,6 +41,7 @@ Written before the first change to the panel. A change that touches a row marked
 | The library in memory, with references | service `src/knowledge/recall.rs` (`cloudforge_recall`, `recallLibrary`), `src/aiStudio/library.ts` |
 | The design drawn while the model writes it | `src/ai/toolInput.ts`, `src/aiStudio/buildDraft.ts`, `studio/src/BuildDraftView.tsx`; for CloudForge Agents also `follow` in the engine plugin's `door.ts` (step `write`) and `AgentDrafts` |
 | What CloudForge does before a model gets the message | the engine plugin's `door.ts`, `src/aiStudio/directBuild.ts` (steps `begin`, `plan`, `write`, `land`, `end`), service `src/knowledge/recall.rs` |
+| The pages and the diagram that go with a design | `src/aiStudio/designPapers.ts`, `src/documents/index.ts` (`addPapers`, `withdrawPapers`), skill `cloudforge-documentation` |
 | Live edits of several agents | service `src/live/` |
 | Agent marks on the canvas | `src/canvas/protocol.ts` (`CanvasAgents`), `studio/src/AgentMarks.tsx` |
 | CloudForge Superpower | cloudforge-agent `packages/cloudforge-context/src/superpower.ts`, `packages/cloudforge-plugin/skills/` |
@@ -95,6 +96,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 | Facts are looked up before the model writes (v0) | One checked block of each resource type the message names (`examplesText`), whole designs for large requests |
 | A small model corrects known mistakes (v0) | Rules in the service without a model: provider setup, known old forms, every argument checked against the provider's schema. No model was trained |
 | A quick model for small edits (v0) | Not needed so far: another VM size takes about 2 seconds with the ordinary model |
+
+32. **A design comes with its papers, written after the build.** The model writes the pages as text at the end of its answer, not through a tool: the resources are on the canvas first, no turn is added, and models that call tools badly can do it too. CloudForge files them only when the change is applied, and Undo takes them back unless somebody changed them.
 
 ## From a message to a changed file
 

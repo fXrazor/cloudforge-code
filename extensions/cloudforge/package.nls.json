@@ -256,6 +256,7 @@
 	"config.docs.tokens": "Most tokens of documentation given to the AI for one question. Lower it for small local models or to spend less; raise it for more detail.",
 	"config.docs.cacheMegabytes": "Most disk space, in megabytes, for documentation kept on this computer. The oldest is removed first.",
 	"config.aiStudio.applyDirectly": "Put a change you ask the AI for straight on the canvas, with Undo in the chat. A change that removes blocks, has a warning, or meets unsaved work still waits for Apply. Nothing is ever deployed.",
+	"config.aiStudio.documentDesigns": "When the AI builds a design of several resources, let it also write a project page with a diagram of how the design works, and a decision record or runbook where one is needed. Without this it does so only when you ask. A model on your own computer always waits to be asked, because it writes slowly.",
 	"config.aiStudio.titleBar": "Show the AI Studio button in the command center (title bar), also when GitHub Copilot chat is on.",
 	"command.shareProject": "Share Project…",
 	"command.openFromGit": "Open from GitHub or Git…",

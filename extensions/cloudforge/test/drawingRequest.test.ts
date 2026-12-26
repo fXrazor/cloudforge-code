@@ -18,6 +18,13 @@ test('other drawings are for the model, and cloud designs and questions are not 
 	assert.deepEqual(asked.map(asksForDrawing), [true, true, true, false, false, false]);
 });
 
+test('a design with a drawing beside it is still a design', () => {
+	const both = ['build a web shop with a flowchart', 'Create a hub and spoke network and also draw a data flow diagram', 'build me an API with SQL, and add a sequence diagram'];
+	assert.deepEqual(both.map(asksForDrawing), [false, false, false]);
+	const drawings = ['make a flowchart and a mind map of the risks', 'draw a flowchart of the login with a queue', 'create a simple mind map of a web shop'];
+	assert.deepEqual(drawings.map(asksForDrawing), [true, true, true]);
+});
+
 test('the last readable drawing in an answer is taken', () => {
 	const block = (text: string) => '```mermaid\n' + text + '\n```';
 	assert.equal(drawingIn(`First ${block('mindmap\n  a')}\nBetter:\n${block('%% v2\nkanban\n  todo[To do]\n    a[Card]')}\nDone.`), '%% v2\nkanban\n  todo[To do]\n    a[Card]');

@@ -7,6 +7,8 @@
 // Every piece of text is escaped here; the webview only inserts this HTML.
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
+import { drawingIn } from '../canvas/drawingRequest.ts';
+import { withoutPapers } from './designPapers.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
 import { AGENT_COLOURS } from './agentsModel.ts';
 import { MAX_CANVAS_TAGS, mentionAt, mentionsFor } from '../canvas/studioAi.ts';
@@ -64,7 +66,8 @@ export function renderStudioItem(item: StudioItem): string {
 			const reasoning = item.reasoning.trim()
 				? `<details class="reasoning"><summary>Thinking</summary><div>${escapeHtml(item.reasoning.trim()).replace(/\n/g, '<br>')}</div></details>`
 				: '';
-			const body = item.text.trim() ? renderMarkdown(item.text) : reasoning ? '' : '<p class="muted">Thinking…</p>';
+			const text = withoutPapers(item.text);
+			const body = text.trim() ? renderMarkdown(text) : reasoning ? '' : '<p class="muted">Thinking…</p>';
 			return `<div class="msg assistant">${reasoning}${body}</div>`;
 		}
 		case 'tool': {
@@ -97,6 +100,20 @@ export function renderStudioItem(item: StudioItem): string {
 						: item.state === 'undone' ? '<p role="status"><span class="pill">Undone</span></p>' : item.state === 'discarded' ? '<p role="status"><span class="pill bad">Discarded</span></p>'
 							: '<p role="status"><span class="pill bad">Out of date</span> <span class="muted small">Your architecture changed after the agent wrote this. Ask the agent to do it again.</span></p>';
 			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong>${agent ? `<span class="agent-name colour-${colour ?? 0}" title="The agent that made this change">${escapeHtml(agent)}</span>` : ''}</header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
+		}
+		case 'papers': {
+			const id = escapeHtml(item.id);
+			const list = item.papers.map((paper, index) => {
+				const filed = item.filed?.[index];
+				const note = filed?.state === 'kept' ? ' <span class="muted small">already there, left as it is</span>' : filed?.state === 'changed' ? ' <span class="muted small">rewritten</span>' : '';
+				return `<li>${filed && item.state === 'there' ? `<button class="link" data-action="papersOpen" data-id="${id}:${index}" title="${escapeHtml(filed.path)}">${escapeHtml(paper.title)}</button>${note}` : escapeHtml(paper.title)}</li>`;
+			}).join('');
+			const end = item.state === 'waiting' ? '<p class="muted small">Added when you apply the change.</p>'
+				: item.state === 'offered' || item.state === 'failed' ? `<div class="actions">${item.state === 'failed' ? '<span class="pill bad">Not added</span>' : ''}<button data-action="papersAdd" data-id="${id}">${item.state === 'failed' ? 'Try again' : 'Add to project'}</button></div>`
+					: item.state === 'working' ? '<p class="muted" role="status"><span class="spin" aria-hidden="true"></span> Adding…</p>'
+						: item.state === 'there' ? `<p role="status"><span class="pill ok">${item.drawn?.length ? 'In Documents and on the canvas' : 'In Documents'}</span></p>`
+							: `<p role="status"><span class="pill">${item.state === 'undone' ? 'Undone' : 'Not added'}</span></p>`;
+			return `<section class="card papers" aria-label="Documents for the design"><header><strong>${item.papers.some(paper => drawingIn(paper.body)) ? 'Documents and diagram' : 'Documents'}</strong></header><ul class="resources">${list}</ul>${end}</section>`;
 		}
 		case 'documents':
 			return `<div class="pages"><span class="muted small">From your project documents</span><ul>${item.passages.map((passage, index) => `<li><button class="link" data-action="openDocument" data-id="${escapeHtml(item.id)}:${index}" title="${escapeHtml(passage.path)}">${escapeHtml(passage.title)}${passage.heading && passage.heading !== passage.title ? ' · ' + escapeHtml(passage.heading) : ''}</button></li>`).join('')}</ul></div>`;
