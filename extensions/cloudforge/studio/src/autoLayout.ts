@@ -21,6 +21,7 @@
 import type { Architecture, Resource } from './model.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
+import { copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
 import { inheritedDependencies, isResourceContainer, visualAncestors, visualParentId } from './resourceHierarchy.ts';
@@ -152,9 +153,13 @@ interface Laid {
 	readonly children: Map<string, { x: number; y: number }>;
 }
 
-function leafBox(resource: Resource): Box {
-	const icon = resourceIconSize(resource);
-	return { width: Math.max(LAYOUT.cellWidth, icon + 108), height: LAYOUT.iconTop + icon + LAYOUT.labelHeight };
+/** The cell of one icon and its name. */
+const cellWidth = (icon: number) => Math.max(LAYOUT.cellWidth, icon + 108);
+
+/** A block that repeats takes the room of all its copies. The first one stands in the top left cell. */
+function leafBox(resource: Resource, architecture: Architecture): Box {
+	const icon = resourceIconSize(resource); const reach = copiesReach(resource, architecture, icon);
+	return { width: cellWidth(icon) + reach.x, height: LAYOUT.iconTop + icon + LAYOUT.labelHeight + reach.y };
 }
 
 function categoryKey(resource: Resource): string {
@@ -379,8 +384,8 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 	const layout = (resource: Resource): Laid => {
 		const known = laid.get(resource.id); if (known) { return known; }
 		if (!isResourceContainer(resource)) {
-			const box = leafBox(resource);
-			const result: Laid = { box, anchors: new Map([[resource.id, { x: box.width / 2, y: LAYOUT.iconTop + resourceIconSize(resource) / 2 }]]), children: new Map() };
+			const box = leafBox(resource, architecture); const icon = resourceIconSize(resource);
+			const result: Laid = { box, anchors: new Map([[resource.id, { x: cellWidth(icon) / 2, y: LAYOUT.iconTop + icon / 2 }]]), children: new Map() };
 			laid.set(resource.id, result); return result;
 		}
 		const inside = children.get(resource.id) ?? [];
@@ -425,7 +430,7 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 	const place = (resource: Resource, x: number, y: number) => {
 		const result = laid.get(resource.id)!;
 		const icon = isResourceContainer(resource) ? 0 : resourceIconSize(resource);
-		const position = isResourceContainer(resource) ? { x, y } : { x: x + Math.round((result.box.width - icon) / 2), y: y + LAYOUT.iconTop };
+		const position = isResourceContainer(resource) ? { x, y } : { x: x + Math.round((cellWidth(icon) - icon) / 2), y: y + LAYOUT.iconTop };
 		const updated: Resource = { ...resource, positions: { visual: { ...position }, technical: { ...position } }, ...(isResourceContainer(resource) ? { containerSize: { ...result.box } } : {}) };
 		next.set(resource.id, updated);
 		for (const child of children.get(resource.id) ?? []) {

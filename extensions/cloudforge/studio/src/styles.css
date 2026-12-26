@@ -1644,6 +1644,16 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .expression-raw-note { margin: 4px 0 0; font-size: 12px; line-height: 1.55; }
 
 /* FinOps list-price badge (saved files' estimate, not a bill). */
+.copies-tag { display: inline-block; flex: none; padding: 0 6px; border: 1px solid var(--accent-ink); border-radius: 999px; background: var(--surface); color: var(--accent-ink); font-size: 10px; font-weight: 650; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.copies-outline { position: absolute; box-sizing: border-box; border: 1px dashed color-mix(in srgb, var(--muted) 60%, transparent); border-radius: 10px; pointer-events: none; }
+.copies-outline > .copies-tag { position: absolute; left: 10px; top: -9px; pointer-events: auto; }
+.resource-node.is-selected > .copies-outline { border-color: var(--accent); }
+.resource-copy { position: absolute; }
+.resource-copy > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.studio .resource-node.visual .resource-copy > strong { position: absolute; top: calc(100% + 8px); left: 50%; width: 132px; transform: translateX(-50%); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--on-fill, var(--text)); font-size: 11px; font-weight: 500; line-height: 1.4; text-align: center; }
+.resource-node.visual .resource-node-heading > .copies-tag { position: absolute; right: -14px; bottom: -6px; }
+.resource-node.is-none .resource-node-heading > img { opacity: .4; }
+.canvas[data-detail='far'] .resource-node .resource-copy > strong { display: none; }
 .node-cost-badge { display: inline-block; max-width: 100%; margin-top: 2px; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 10px; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
 .node-cost-badge.is-partial { border-style: dashed; }
 .node-cost-badge.is-free, .node-cost-badge.is-unpriced { opacity: .7; }

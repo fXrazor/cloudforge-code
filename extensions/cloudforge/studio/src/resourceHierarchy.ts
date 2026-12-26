@@ -12,6 +12,7 @@ import { containerRules, type ContainerRule } from './containerRules.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
 import { resourceTitle } from './resourceNaming.ts';
+import { copiesReach } from './copies.ts';
 
 const containerCache = new WeakMap<Resource, boolean>();
 const isTerraformContainer = (resource: Resource) => resource.blockKind !== 'data' && !!getDef(resourceDefinition(resource).type)?.container;
@@ -344,6 +345,7 @@ export function resourceDimensions(architecture: Architecture, resource: Resourc
 /** Everything a resource covers. A closed container covers its icon and what is in it, wherever that was moved to. */
 function footprint(architecture: Architecture, resource: Resource, mode: DesignMode, visited = new Set<string>()): { x: number; y: number; width: number; height: number } {
 	const at = resource.positions[mode];
+	if (mode === 'visual' && !isResourceContainer(resource)) { const icon = resourceIconSize(resource); const reach = copiesReach(resource, architecture, icon); return { ...at, width: icon + reach.x, height: icon + reach.y }; }
 	if (!isIconContainer(resource, mode) || visited.has(resource.id)) { return { ...at, ...resourceDimensions(architecture, resource, mode, visited) }; }
 	const seen = new Set(visited).add(resource.id); let left = at.x; let top = at.y; let right = at.x + containerIconSize; let bottom = at.y + containerIconSize;
 	for (const child of visualChildren(architecture, resource.id)) {
