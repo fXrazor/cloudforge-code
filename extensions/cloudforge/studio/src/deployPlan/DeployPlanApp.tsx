@@ -20,13 +20,15 @@ import {
 	type Edge, type Node, type NodeProps,
 } from '@xyflow/react';
 import type { PlannedChange } from '../../../src/deploy/cloudDrift.ts';
-import type { HistoryItem, NodeStatus, PlanGraphNode, PlanGraphPage, PlanLane, PlanOperation, PlanTile, RiskImpact } from '../../../src/deploy/deployPlanModel.ts';
+import type { NodeStatus, PlanGraphNode, PlanGraphPage, PlanLane, PlanOperation, PlanTile, RiskImpact } from '../../../src/deploy/deployPlanModel.ts';
 import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from '../../../src/deploy/deployObservability.ts';
 import { Breakable } from '../Breakable.tsx';
 import { catalogueIconFor } from '../catalogue.ts';
 import { SettingChanges } from '../changes/SettingChanges.tsx';
 import { plainAddress, plannedItems, type ResourceChange } from '../deployChanges.ts';
 import { DeployGlobe } from './DeployGlobe.tsx';
+import { RunHistory } from './RunHistory.tsx';
+import type { RunDetail, RunRow } from '../../../src/deploy/runHistory.ts';
 
 type Action = 'plan' | 'confirm' | 'discard' | 'log' | 'export';
 type GroupBy = 'scope' | 'module' | 'service' | 'none';
@@ -407,7 +409,7 @@ function Graph({ page, selected, onSelect, query, filter, onToggleGroup, fitSign
 	</ReactFlow></div>;
 }
 
-// ---- Inspector, history, console -----------------------------------------------------------
+// ---- Inspector, console --------------------------------------------------------------------
 
 function DiagnosticList({ items }: { items: readonly DiagnosticView[] }) {
 	if (!items.length) { return <p className="dp-muted">No errors or warnings.</p>; }
@@ -551,21 +553,6 @@ function Review({ page, onAck, onSelect, onClose }: { page: PlanGraphPage; onAck
 	</Drawer>;
 }
 
-function History({ items, viewing, onPick, onClose }: { items: readonly HistoryItem[]; viewing?: string; onPick(id: string | null): void; onClose(): void }) {
-	const tone = (state: HistoryItem['state']) => state === 'succeeded' ? 'done' : state === 'cancelled' ? 'neutral' : state === 'running' ? 'running' : 'error';
-	return <Drawer title="History" onClose={onClose}>
-		{viewing ? <button type="button" className="dp-btn dp-back" onClick={() => onPick(null)}>Back to the current run</button> : null}
-		{items.length ? <ol className="dp-history">
-			{items.map(item => <li key={item.id}>
-				<button type="button" className={'dp-history-item' + (viewing === item.id ? ' is-active' : '')} disabled={!item.detailed} onClick={() => onPick(item.id)} title={item.detailed ? 'Open this run' : 'Only the summary was kept for this older run'}>
-					<span className={'dp-history-dot tone-' + tone(item.state)} aria-hidden="true" />
-					<span><b>{item.title}</b><small>{new Date(item.startedAt).toLocaleString()}</small><small className="dp-muted">{item.counts}</small></span>
-				</button>
-			</li>)}
-		</ol> : <p className="dp-muted">No runs yet for this architecture.</p>}
-	</Drawer>;
-}
-
 type ConsoleTab = 'operations' | 'log' | 'raw' | 'diagnostics';
 
 function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, onTab, onExport }: { page: PlanGraphPage; selected: string; onSelect(id: string): void; query: string; filter: string; open: boolean; onOpen(open: boolean): void; tab: ConsoleTab; onTab(tab: ConsoleTab): void; onExport(): void }) {
@@ -652,7 +639,12 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 	const [selected, setSelected] = useState('');
 	const [query, setQuery] = useState('');
 	const [filter, setFilter] = useState('all');
-	const [drawer, setDrawer] = useState<'inspector' | 'history' | 'review' | undefined>(undefined);
+	const [drawer, setDrawer] = useState<'inspector' | 'review' | undefined>(undefined);
+	/** The list of past runs takes the page over from the graph. */
+	const [showRuns, setShowRuns] = useState(false);
+	const [runs, setRuns] = useState<readonly RunRow[]>([]);
+	const [pickedRun, setPickedRun] = useState('');
+	const [runDetail, setRunDetail] = useState<{ readonly key: string; readonly detail?: RunDetail }>();
 	const [consoleOpen, setConsoleOpen] = useState(false);
 	const [consoleTab, setConsoleTab] = useState<ConsoleTab>('operations');
 	const [groupBy, setGroupBy] = useState<GroupBy>('scope');
@@ -661,7 +653,10 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 	// Graph or globe; the choice lasts while the tab is open.
 	const [view, setView] = useState<'graph' | 'globe'>('graph');
 	useEffect(() => {
-		const listener = (event: MessageEvent) => { if (event.data?.type === 'state') { setPage(event.data.page as PlanGraphPage); } if (event.data?.type === 'values') { setPlanned(event.data.values as PlannedChange[]); } };
+		const listener = (event: MessageEvent) => { if (event.data?.type === 'state') { setPage(event.data.page as PlanGraphPage); } if (event.data?.type === 'runs') { setRuns(event.data.runs as RunRow[]); }
+			if (event.data?.type === 'runDetail') { setRunDetail({ key: event.data.key as string, detail: event.data.detail as RunDetail | undefined }); }
+			if (event.data?.type === 'openHistory') { setShowRuns(true); }
+			if (event.data?.type === 'values') { setPlanned(event.data.values as PlannedChange[]); } };
 		window.addEventListener('message', listener);
 		host.post({ type: 'ready' });
 		return () => window.removeEventListener('message', listener);
@@ -674,10 +669,13 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 		if (job === 'failed' && hasDiagnostics) { setConsoleTab('diagnostics'); setConsoleOpen(true); }
 	}, [job, hasDiagnostics]);
 	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (selected) { setSelected(''); } else if (drawer) { setDrawer(undefined); } else { setFull(false); } } };
+		const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (showRuns) { if (pickedRun) { setPickedRun(''); } else { setShowRuns(false); } } else if (selected) { setSelected(''); } else if (drawer) { setDrawer(undefined); } else { setFull(false); } } };
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [selected, drawer]);
+	}, [selected, drawer, showRuns, pickedRun]);
+	// Asked again when the run itself changes, so the details of a run that finishes are not old.
+	const pickedState = runs.find(row => row.key === pickedRun)?.outcome;
+	useEffect(() => { if (pickedState) { host.post({ type: 'runDetail', value: pickedRun }); } }, [host, pickedRun, pickedState]);
 	const toggleGroup = useCallback((key: string) => setCollapsed(current => {
 		const next = current.includes(key) ? current.filter(k => k !== key) : [...current, key];
 		host.post({ type: 'layout', action: groupBy, value: next });
@@ -725,16 +723,22 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 			</div>
 			<div className="dp-top-actions">
 				<div className="dp-view-switch" role="radiogroup" aria-label="View">
-					<button type="button" role="radio" aria-checked={view === 'graph'} onClick={() => setView('graph')} title="Dependency graph: what changes, in apply order">Graph</button>
-					<button type="button" role="radio" aria-checked={view === 'globe'} onClick={() => setView('globe')} title="Globe: where each resource deploys, by region and zone, live while it applies">Globe</button>
+					<button type="button" role="radio" aria-checked={!showRuns && view === 'graph'} onClick={() => { setShowRuns(false); setView('graph'); }} title="Dependency graph: what changes, in apply order">Graph</button>
+					<button type="button" role="radio" aria-checked={!showRuns && view === 'globe'} onClick={() => { setShowRuns(false); setView('globe'); }} title="Globe: where each resource deploys, by region and zone, live while it applies">Globe</button>
+					<button type="button" role="radio" aria-checked={showRuns} onClick={() => setShowRuns(true)} title="Every past run of this project: look into one or delete it">Run history{runs.length ? ` · ${runs.length}` : ''}</button>
 				</div>
-				<button type="button" className={'dp-btn' + (drawer === 'history' ? ' is-on' : '')} aria-pressed={drawer === 'history'} onClick={() => setDrawer(drawer === 'history' ? undefined : 'history')}>History{page.history.length ? ` · ${page.history.length}` : ''}</button>
+				{viewingPast && !showRuns ? <button type="button" className="dp-btn" onClick={() => { setSelected(''); host.post({ type: 'history', value: null }); }}>Back to the current run</button> : null}
 				{page.phase === 'planned' && !viewingPast ? <button type="button" className="dp-btn" onClick={() => act('discard')}>Discard</button> : null}
 				{!viewingPast ? <button type="button" className="dp-btn" disabled={busy} onClick={() => act('plan')}>{graph ? 'Plan again' : 'Plan deployment'}</button> : null}
 				{page.phase === 'planned' && !viewingPast && page.review?.pending.length ? <button type="button" className="dp-btn dp-danger" onClick={() => setDrawer('review')} title="Deploy unlocks when each replaced or destroyed resource is marked reviewed">Review {page.review.pending.length} risky change{page.review.pending.length === 1 ? '' : 's'}…</button>
 					: page.phase === 'planned' && !viewingPast ? <button type="button" className={destructive ? 'dp-btn dp-danger' : 'dp-btn dp-primary'} disabled={!page.canApprove} onClick={() => act('confirm')}>{page.destroy ? 'Destroy…' : 'Approve and deploy…'}</button> : null}
 			</div>
 		</header>
+		{showRuns ? <main className="dp-main"><RunHistory rows={runs} picked={pickedRun} onPick={setPickedRun} duration={duration}
+			detail={runDetail?.key === pickedRun ? runDetail.detail ?? null : undefined}
+			onOpenGraph={id => { setSelected(''); setView('graph'); setShowRuns(false); host.post({ type: 'history', value: id }); }}
+			onDelete={keys => host.post({ type: 'deleteRuns', value: keys })}
+			problems={detail => <DiagnosticList items={detail.problems} />} /></main> : <>
 		<StageRail stages={page.stages} page={page} />
 		<main className="dp-main">
 			{page.notice || unlisted || (destructive && page.phase === 'planned') ? <div className="dp-banners">
@@ -782,11 +786,10 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 						: <><span><i className="tone-create" />Create</span><span><i className="tone-update" />Update</span><span><i className="tone-replace" />Replace</span><span><i className="tone-delete" />Destroy</span></>}
 					{offGraph ? <button type="button" className="dp-linkish dp-legend-note" title="The graph has room for 600 resources. Open the full list of changes." onClick={() => { setConsoleTab('operations'); setConsoleOpen(true); }}>{offGraph} not drawn</button> : null}
 				</div> : null}
-				{drawer === 'history' ? <History items={page.history} viewing={page.viewingHistory} onPick={id => { setSelected(''); host.post({ type: 'history', value: id }); }} onClose={() => setDrawer(undefined)} />
-					: drawer === 'review' ? <Review page={page} onAck={ack} onSelect={visit} onClose={() => setDrawer(undefined)} />
+				{drawer === 'review' ? <Review page={page} onAck={ack} onSelect={visit} onClose={() => setDrawer(undefined)} />
 					: drawer === 'inspector' ? <Inspector page={page} values={values} node={node} operation={operation} timing={timing} onClose={() => { setDrawer(undefined); setSelected(''); }} onReveal={id => host.post({ type: 'reveal', value: id })} onAck={ack} /> : null}
 			</div>
 			<Console page={page} selected={selected} onSelect={visit} query={query} filter={filter} open={consoleOpen} onOpen={setConsoleOpen} tab={consoleTab} onTab={setConsoleTab} onExport={() => act('export')} />
-		</main>
+		</main></>}
 	</div>;
 }

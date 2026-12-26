@@ -666,7 +666,6 @@ export interface PlanGraphPage {
 	readonly log: { readonly entries: readonly LogEntry[]; readonly raw: readonly string[]; readonly diagnostics: readonly DiagnosticView[]; readonly gap: boolean };
 	/** Wall clock apply start, to turn event offsets into times. */
 	readonly applyStartedAt?: number;
-	readonly history: readonly HistoryItem[];
 	/** Set when the page shows a stored past run instead of the live one. */
 	readonly viewingHistory?: string;
 	/** True when the page has a run worth exporting. */
@@ -685,16 +684,6 @@ export interface PlanGraphPage {
 	readonly placements?: Readonly<Record<string, Placement>>;
 	/** Regions on the linked AWS and Google accounts (their resources take the region from the provider). */
 	readonly accountRegions?: AccountRegions;
-}
-
-export interface HistoryItem {
-	readonly id: string;
-	readonly title: string;
-	readonly state: RunRecord['state'];
-	readonly startedAt: number;
-	readonly durationMs: number;
-	readonly counts: string;
-	readonly detailed: boolean;
 }
 
 /** What the plan's resources cost at list price, from the FinOps estimate (never billed cost). */

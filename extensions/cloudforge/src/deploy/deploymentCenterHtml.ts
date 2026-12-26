@@ -10,7 +10,7 @@
  * reaches the page; the page only posts action names back.
  */
 
-import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, groupTargetDestinations, isDestructive, planCheck, progressCounts, reviewGate, runStats, secondsLeft, ungroupedTargetBlockers, type CoordinatorCenterState, type DeploymentCenterState, type RunRecord, type TargetConfigGroup } from './deploymentCenterModel.ts';
+import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, groupTargetDestinations, isDestructive, planCheck, progressCounts, reviewGate, secondsLeft, ungroupedTargetBlockers, type CoordinatorCenterState, type DeploymentCenterState, type RunRecord, type TargetConfigGroup } from './deploymentCenterModel.ts';
 import { hasNewerWorkspaceEdits, isCoordinatorBatchActive, isCoordinatorBatchTerminal, isCoordinatorRunActive, isCoordinatorRunTerminal, type CoordinatorBatchStatus, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorOperationStatus, type CoordinatorRunSnapshot, type CoordinatorRunStatus } from './coordinatorClient.ts';
 import { describeTargets, isStateSummaryBlocked, type DeploymentInputSummary, type StateSummary, type TargetBlocker, type TargetVerification } from './deployment.ts';
 import { checkLines } from './planChecks.ts';
@@ -47,13 +47,8 @@ const CHECK_ICON = {
 	block: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
 } as const;
 
-function section(title: string, body: string, options: { open?: boolean; count?: number; className?: string } = {}): string {
-	return `<details${options.className ? ` class="${options.className}"` : ''}${options.open === false ? '' : ' open'}><summary>${escapeHtml(title)}${options.count !== undefined ? `<span class="count">${options.count}</span>` : ''}</summary>${body}</details>`;
-}
-
-function runRow(run: RunRecord, now: number, showName: boolean): string {
-	const counts = ([[run.add, 'added'], [run.change, 'changed'], [run.remove, 'destroyed']] as const).filter(([count]) => count > 0).map(([count, verb]) => `${count} ${verb}`).join(', ') || (run.state === 'succeeded' ? 'Nothing changed' : 'No changes reported');
-	return `<li class="run"><span class="state ${escapeHtml(run.state)}" aria-hidden="true"></span><span class="run-main"><span class="run-title">${escapeHtml(describeRunState(run.state, run.kind))}</span><span class="note">${showName ? `${escapeHtml(run.architectureName)} · ` : ''}${escapeHtml(counts)} · ${escapeHtml(formatDuration(run.durationMs))}${run.errors ? ` · ${run.errors} error${run.errors === 1 ? '' : 's'}` : ''}</span>${run.target ? `<span class="note">${escapeHtml(run.target)}</span>` : ''}</span><span class="when" title="${escapeHtml(new Date(run.startedAt).toLocaleString())}">${escapeHtml(ago(run.startedAt, now))}</span></li>`;
+function section(title: string, body: string, options: { open?: boolean; count?: number; className?: string; keep?: string } = {}): string {
+	return `<details${options.keep ? ` data-keep="${options.keep}"` : ''}${options.className ? ` class="${options.className}"` : ''}${options.open === false ? '' : ' open'}><summary>${escapeHtml(title)}${options.count !== undefined ? `<span class="count">${options.count}</span>` : ''}</summary>${body}</details>`;
 }
 
 function stepBar(state: DeploymentCenterState): string {
@@ -312,6 +307,9 @@ function sharedBatchComposerHtml(coordinator: CoordinatorCenterState, busy: bool
 	return `<details class="batch-composer"><summary>Start architecture batch<span class="count">${archs.length}</span></summary><div class="batch-composer-body"><p class="note">Dependent architectures plan only after prerequisites succeed. Each architecture requires its own exact-plan approval — there is no batch-level approval.</p><ul class="batch-composer-list" aria-label="Batch architectures">${rows}</ul><p class="notice error" id="batch-composer-error" role="alert" hidden></p><div class="row-actions"><button type="button" class="primary" data-action="startSharedBatch"${submitDisabled ? ' disabled' : ''}>Start shared batch</button></div></div></details>`;
 }
 
+/** A finished run leaves the panel for the run history. */
+const FINISHED_ACTIONS = '<div class="row-actions"><button type="button" class="secondary" data-action="history">Open run history</button><button type="button" class="secondary" data-action="closeSharedRun">Close</button></div>';
+
 function sharedBatchDetailHtml(coordinator: CoordinatorCenterState, now: number): string {
 	const batch = coordinator.selectedBatch;
 	if (!batch) {
@@ -362,7 +360,7 @@ function sharedBatchDetailHtml(coordinator: CoordinatorCenterState, now: number)
 		? `<div class="shared-events"><span class="note">Recent batch events</span>${coordinator.selectedBatchCursorGap ? '<p class="note">Earlier events were pruned; batch state was resynchronized from the latest coordinator snapshot.</p>' : ''}${batchEvents.length ? `<ul class="event-list">${batchEvents.slice(-20).map(event => `<li class="mono"><span class="event-msg">${escapeHtml(formatCoordinatorEvent(event))}</span><span class="when" title="${escapeHtml(event.at)}">${escapeHtml(formatIsoTimestamp(event.at, now))}</span></li>`).join('')}</ul>` : ''}</div>`
 		: '';
 
-	return `<div class="shared-detail" aria-label="Selected shared batch details"><div class="shared-detail-head"><span class="shared-title">Batch · ${batch.children.length} ${batch.children.length === 1 ? 'architecture' : 'architectures'}</span><span class="shared-run-main">${cancelBadge}<span class="pill ${tone}">${words(batch.status)}</span></span></div><span class="note mono">Batch ${escapeHtml(batch.batchId)}</span><p class="note"><strong>Each architecture requires its own exact-plan approval</strong> — there is no batch-level approval. Open a child run below to review and approve its plan.</p>${phaseHtml}${childrenHtml}${eventsBlock}</div>`;
+	return `<div class="shared-detail" aria-label="Selected shared batch details"><div class="shared-detail-head"><span class="shared-title">Batch · ${batch.children.length} ${batch.children.length === 1 ? 'architecture' : 'architectures'}</span><span class="shared-run-main">${cancelBadge}<span class="pill ${tone}">${words(batch.status)}</span></span></div><span class="note mono">Batch ${escapeHtml(batch.batchId)}</span><p class="note"><strong>Each architecture requires its own exact-plan approval</strong> — there is no batch-level approval. Open a child run below to review and approve its plan.</p>${phaseHtml}${childrenHtml}${terminal ? FINISHED_ACTIONS : eventsBlock}</div>`;
 }
 
 function sharedOperationsHtml(
@@ -459,7 +457,7 @@ function sharedRunDetailHtml(coordinator: CoordinatorCenterState, now: number): 
 		}
 	}
 
-	const opsBlock = (coordinator.operations.length > 0 || run.plan || run.status === 'applying' || terminal)
+	const opsBlock = (coordinator.operations.length > 0 || run.plan || run.status === 'applying')
 		? sharedOperationsHtml(run, coordinator.operations, coordinator.nextOperationCursor, coordinator)
 		: '';
 
@@ -467,6 +465,9 @@ function sharedRunDetailHtml(coordinator: CoordinatorCenterState, now: number): 
 		? `<div class="shared-events"><span class="note">Recent coordinator events</span>${coordinator.cursorGap ? '<p class="note">Earlier events were pruned; state was resynchronized from the latest coordinator snapshot.</p>' : ''}${coordinator.events.length ? `<ul class="event-list">${coordinator.events.slice(-20).map(event => `<li class="mono"><span class="event-msg">${escapeHtml(formatCoordinatorEvent(event))}</span><span class="when" title="${escapeHtml(event.at)}">${escapeHtml(formatIsoTimestamp(event.at, now))}</span></li>`).join('')}</ul>` : ''}</div>`
 		: '';
 
+	if (terminal) {
+		return `<div class="shared-detail" aria-label="Selected shared run details"><div class="shared-detail-head"><span class="shared-title">${escapeHtml(run.displayName)}</span><span class="pill ${tone}">${words(run.status)}</span></div>${phaseHtml}${FINISHED_ACTIONS}</div>`;
+	}
 	return `<div class="shared-detail" aria-label="Selected shared run details"><div class="shared-detail-head"><span class="shared-title">${escapeHtml(run.displayName)}</span><span class="pill ${tone}">${words(run.status)}</span></div><span class="note mono">Run ${escapeHtml(run.runId)}${run.stage ? ` · stage ${escapeHtml(run.stage)}` : ''}</span>${driftBanner}<dl class="target-dl">${metaRows.join('')}</dl>${phaseHtml}${opsBlock}${eventsBlock}</div>`;
 }
 
@@ -500,7 +501,9 @@ function sharedRunsSectionHtml(state: DeploymentCenterState, ready: boolean, bus
 		: '';
 	const actionsRow = `<div class="row-actions"><button type="button" class="primary" data-action="startSharedRun"${startDisabled ? ' disabled' : ''}>Start shared run</button><button type="button" class="secondary" data-action="refreshSharedRuns">Refresh</button></div>`;
 	const batchComposer = sharedBatchComposerHtml(coordinator, busy);
-	const batches = coordinator.batches ?? [];
+	// Only what is going on now: finished runs are in the run history.
+	const batches = (coordinator.batches ?? []).filter(batch => isCoordinatorBatchActive(batch.status));
+	const activeRuns = coordinator.runs.filter(run => isCoordinatorRunActive(run.status));
 	const listItems: string[] = [
 		...batches.map(batch => {
 			const selected = coordinator.selectedBatch?.batchId === batch.batchId;
@@ -508,22 +511,23 @@ function sharedRunsSectionHtml(state: DeploymentCenterState, ready: boolean, bus
 			const countLabel = `Batch · ${batch.children.length} ${batch.children.length === 1 ? 'architecture' : 'architectures'}`;
 			return `<li><button type="button" class="shared-run-item${selected ? ' selected' : ''}" data-action="selectSharedBatch" data-batch-id="${escapeHtml(batch.batchId)}" aria-current="${selected ? 'true' : 'false'}"><span class="shared-run-main"><span class="badge local">${escapeHtml(countLabel)}</span><span class="shared-run-name">${escapeHtml(formatBatchSummaryTitle(batch))}</span><span class="pill ${tone}">${words(batch.status)}</span></span><span class="when" title="${escapeHtml(batch.updatedAt)}">${escapeHtml(formatIsoTimestamp(batch.updatedAt, state.now))}</span></button></li>`;
 		}),
-		...coordinator.runs.map(run => {
+		...activeRuns.map(run => {
 			const selected = coordinator.selectedRun?.runId === run.runId;
 			const tone = coordinatorPillTone(run.status);
 			return `<li><button type="button" class="shared-run-item${selected ? ' selected' : ''}" data-action="selectSharedRun" data-run-id="${escapeHtml(run.runId)}" aria-current="${selected ? 'true' : 'false'}"><span class="shared-run-main"><span class="shared-run-name">${escapeHtml(run.displayName)}</span><span class="pill ${tone}">${words(run.status)}</span></span><span class="when" title="${escapeHtml(run.updatedAt)}">${escapeHtml(formatIsoTimestamp(run.updatedAt, state.now))}</span></button></li>`;
 		}),
 	];
 	const runsList = listItems.length
-		? `<ul class="shared-runs" aria-label="Shared deployment runs across windows">${listItems.join('')}</ul>`
-		: '<p class="note">No shared deployment runs across open windows yet.</p>';
+		? `<ul class="shared-runs" aria-label="Shared deployment runs of this project">${listItems.join('')}</ul>`
+		: '<p class="note">No shared run is in progress.</p>';
 	const batchDetail = sharedBatchDetailHtml(coordinator, state.now);
 	const detail = sharedRunDetailHtml(coordinator, state.now);
-	const totalEntries = batches.length + coordinator.runs.length;
+	const totalEntries = listItems.length;
 
-	return section('Shared Runs (App-Wide)', `${unavailableHtml}${actionsRow}${activeBanner}${batchComposer}${runsList}${batchDetail}${detail}`, {
-		open: true,
+	return section('Shared runs', `${unavailableHtml}${actionsRow}${activeBanner}${batchComposer}${runsList}${batchDetail}${detail}`, {
+		open: totalEntries > 0 || !!coordinator.selectedRun || !!coordinator.selectedBatch || !!coordinator.unavailableMessage,
 		count: totalEntries || undefined,
+		keep: 'shared',
 	});
 }
 
@@ -616,10 +620,10 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	if (state.notice) {
 		body += `<p class="notice ${state.notice.tone}" role="${state.notice.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(state.notice.text)}</p>`;
 	}
-	const history = state.history.filter(run => !state.architectureId || run.architectureId === state.architectureId);
-	const stats = runStats(history);
-	const statsLine = stats.runs ? `<div class="stats" role="group" aria-label="Recent runs"><span><b>${stats.succeeded}</b> succeeded</span><span><b class="${stats.failed ? 'err' : ''}">${stats.failed}</b> failed</span>${stats.cancelled ? `<span><b>${stats.cancelled}</b> discarded</span>` : ''}${stats.medianMs !== undefined ? `<span title="Median time of successful runs"><b>${escapeHtml(formatDuration(stats.medianMs))}</b> typical</span>` : ''}</div>${stats.lastSuccessAt ? `<p class="note">Last success ${escapeHtml(ago(stats.lastSuccessAt, state.now))}${stats.runs > 1 ? ` · newest ${stats.runs} runs` : ''}</p>` : ''}` : '';
-	body += section('Run history', history.length ? `${statsLine}<ul class="runs">${history.map(run => runRow(run, state.now, !state.architectureId)).join('')}</ul>` : '<p class="note">No deployments from this project yet.</p>', { open: history.length > 0, count: history.length || undefined });
+	// Past runs are listed in the Deployment Studio; here only the last one and the way there.
+	const last = state.history.reduce<RunRecord | undefined>((newest, run) => !newest || run.startedAt > newest.startedAt ? run : newest, undefined);
+	const runCount = state.history.length + (state.coordinator?.runs.length ?? 0) + (state.coordinator?.batches?.length ?? 0);
+	body += `<div class="history-line"><span class="note">${last ? `${escapeHtml(describeRunState(last.state, last.kind))} ${escapeHtml(ago(last.startedAt, state.now))}` : runCount ? 'Past runs of this project' : 'No deployments from this project yet.'}</span>${runCount ? `<button type="button" class="link" data-action="history" title="Look through past runs and delete them, in the Deployment Studio">Run history (${runCount})</button>` : ''}</div>`;
 	body += section('Destroy', `<p class="note">Plans the removal of everything this architecture deployed. You review the list, then confirm in a window that names the account.</p><button type="button" class="danger" data-action="planDestroy"${ready && !busy ? '' : ' disabled'}>Plan destroy…</button>`, { open: false, className: 'danger-zone' });
 
 	let footer: string;
@@ -710,8 +714,6 @@ main > .status { margin: 10px 0; }
 .diags li.error { border-color: color-mix(in srgb, var(--delete) 45%, transparent); background: color-mix(in srgb, var(--delete) 8%, transparent); }
 .diags .mono { font-weight: 600; }
 .notice { margin: 10px 0; } .notice.error { color: var(--vscode-errorForeground); } .notice.warn { color: var(--update); }
-.runs { display: grid; gap: 10px; }
-.runs .run { display: flex; gap: 8px; align-items: flex-start; }
 .run-main { flex: 1; min-width: 0; } .run-title { display: block; }
 .state { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--vscode-descriptionForeground); }
 .state.succeeded { background: var(--create); } .state.failed, .state.lost { background: var(--delete); } .state.interrupted { background: var(--update); }
@@ -744,8 +746,7 @@ footer .danger { background: var(--delete); color: var(--vscode-button-foregroun
 .ack .box { width: 10px; height: 10px; border: 1.5px solid currentColor; border-radius: 2px; }
 .ack.on { color: var(--create); border-color: color-mix(in srgb, var(--create) 50%, transparent); }
 .ack svg { width: 12px; height: 12px; }
-.stats { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--vscode-descriptionForeground); }
-.stats b { color: var(--vscode-foreground); font-variant-numeric: tabular-nums; } .stats b.err { color: var(--delete); }
+.history-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--vscode-panel-border); }
 select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .varfile-picker { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .varfile-picker select { width: 100%; min-width: 0; padding: 6px 8px; font: inherit; font-size: 13px; color: var(--vscode-dropdown-foreground, var(--vscode-foreground)); background: var(--vscode-dropdown-background, var(--vscode-input-background)); border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, transparent)); border-radius: 2px; }
@@ -822,6 +823,12 @@ select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 <footer>${footer}</footer>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
+// The page is written again on every update, so a section the person opened is opened again.
+document.querySelectorAll('details[data-keep]').forEach(details => {
+	const kept = vscode.getState() || {};
+	if (kept[details.dataset.keep]) { details.open = true; }
+	details.addEventListener('toggle', () => vscode.setState({ ...(vscode.getState() || {}), [details.dataset.keep]: details.open }));
+});
 document.addEventListener('click', event => {
 	const ack = event.target.closest('[data-ack]');
 	if (ack) { vscode.postMessage({ type: 'ack', value: ack.dataset.ack, on: ack.getAttribute('aria-pressed') !== 'true' }); return; }

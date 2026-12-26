@@ -80,11 +80,14 @@ export type CloudForgeServiceMethod =
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
 	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
 
+/** Methods the broker sends to a window's service for itself; a window cannot call them. */
+export type CloudForgeBrokerMethod = 'identifyDeploymentArchitectures';
+
 /** Stage 13 run and batch methods sent only to the app-scoped deployment coordinator process. */
 export type CloudForgeCoordinatorMethod =
 	| 'registerDeploymentScope' | 'revokeDeploymentScope'
 	| 'startDeploymentRun' | 'startDeploymentBatch' | 'approveDeploymentPlan'
-	| 'listDeploymentRuns' | 'getDeploymentRun' | 'pollDeploymentRun' | 'cancelDeploymentRun';
+	| 'listDeploymentRuns' | 'getDeploymentRun' | 'pollDeploymentRun' | 'cancelDeploymentRun' | 'deleteDeploymentRuns';
 
 export class CloudForgeServiceError extends Error {
 	constructor(readonly code: string, readonly kind?: string) {
@@ -489,7 +492,7 @@ export class CloudForgeServiceProcess {
 		}
 	}
 
-	async call(method: CloudForgeServiceMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
+	async call(method: CloudForgeServiceMethod | CloudForgeBrokerMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
 		await this.startPromise;
 		const child = this.child;
 		if (!this.ready || this.stopping || !child || !this.responseReader) {

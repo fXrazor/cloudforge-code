@@ -20,11 +20,15 @@ cloudforge-agent `dev` now also has the OpenCode version of 25 December, which D
 
 Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `actions/checkout` goes from 4 to 7: read what changed.
 
-### Open since 26 December, afternoon
+### Merged on 26 December, evening
 
-Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, the line menu in pages, more arrows, the password in the project list, database diagrams (ERD), feedback on every click, and the bar at the bottom of a page: code 143 and cloudforge-agent 23, branch `claude/project-thread-sqguli`. See the three sections below. code 144 and cloudforge-agent 24 are built on top of these two.
+Dale asked to merge everything and to build a new installer.
 
-The AI adds a flow diagram and pages when it builds a design: branch `claude/project-thread-0m6l5d` in cloudforge-code and cloudforge-agent. It is built on the two pull requests above and holds their work. See the section below.
+| What | Where |
+| --- | --- |
+| Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, database diagrams (ERD), feedback on clicks, the bar and the line menu in pages, more arrows, the password in the project list | code 143, cloudforge-agent 23 |
+| The AI adds a flow diagram and pages when it builds a design | code 144, cloudforge-agent 24 |
+| Run history on a page of its own, only for the open project | code 145, cloudforge-backend 64 |
 
 ### Not in the installed app
 
@@ -119,6 +123,15 @@ Claude, branch `claude/project-thread-sqguli`, with a skill text on the cloudfor
 - The property `architecture` holds one name or a list. Renaming an architecture renames it in the pages. Deleting one keeps the pages, marks the name as deleted, and offers to keep the notes that were only on its canvas.
 - What the AI gets: a short map of the documents (`documentMap`), sent when it changed, and the passages that fit the question (`passages.ts`). The search is on words and on meaning, on the computer itself, so no text goes to an embedding service (see the section above). Tagged items, linked pages and pages of the open architecture count more.
 - Checked: type checks, unit tests, Chromium in light and dark, and `canvasLink.ts` with `documentsView.ts` inside a real VS Code 1.151 on Linux. Not checked: the whole CloudForge app, Windows, a real AI model.
+
+## Run history in the Deployment Center, 26 December 2026
+
+Claude, branch `claude/project-thread-2wzws2` in this repository and cloudforge-backend. Merge the backend first; both are needed. Not in an installer, not tried in the Windows app.
+
+- The side panel shows active shared runs only, and one line with the last run and "Run history (N)". That opens the **Run history** page of the Deployment Studio (`studio/src/deployPlan/RunHistory.tsx`, rows and details from `src/deploy/runHistory.ts`): find, filter, details, delete.
+- The coordinator keeps the runs of every project on the PC. The broker (`cloudForgeServiceChannel.ts`) asks the window's own service for the open project's architectures (`identifyDeploymentArchitectures`) and lists and deletes only those. A page can never name architectures itself. Closing the app still lists every run, to cancel active ones.
+- The id is a hash of the folder's identity, so runs follow a moved or restored architecture, and a new project in the same place does not get the old runs.
+- Deleting removes the record only, never cloud resources, state or files. Runs that are active, interrupted or need reconciliation stay. A batch goes only when all its architectures are in the open project.
 
 ## Unsaved canvas edits survive changes in the files, 25 December 2026
 

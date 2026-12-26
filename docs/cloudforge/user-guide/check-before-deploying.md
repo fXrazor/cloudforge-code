@@ -60,4 +60,4 @@ For virtual machines, scale sets and Kubernetes nodes, CloudForge adds up the vC
 
 Spot machines on AWS and Google Cloud, and the newest Google Cloud families, have separate limits that are not checked. Quota is also not checked for a cloud where the architecture uses more than one account.
 
-An architecture in **Shared Runs** follows the same company rules. A run that breaks one is blocked with the code `COMPANY_RULES`. Plan it in **Deploy** to see which rule. Shared runs do not check the quota.
+An architecture in **Shared runs** follows the same company rules. A run that breaks one is blocked with the code `COMPANY_RULES`. Plan it in **Deploy** to see which rule. Shared runs do not check the quota.
