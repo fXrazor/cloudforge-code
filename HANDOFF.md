@@ -187,6 +187,17 @@ Claude, same branch and pull request as above. Dale: a Kanban board could only b
 - The selection bar shows the name of a board or of swimlanes instead of what it is.
 - Edit from the keyboard or the menu now renames a Kanban board (`editToken`); before, it did nothing.
 
+## Documents: layout, contents, folders and Zettelkasten, 25 December 2026
+
+Claude, branch `claude/project-thread-2ix1ig`, paired with a skill text change on the cloudforge-agent branch of the same name (either can merge first). Dale asked for a better layout of the Markdown documents, a Zettelkasten, a table of contents from the headings, and directories. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- `studio/src/documents/Contents.tsx` makes the contents from the headings of the open page. Nothing is written to the file.
+- `src/documents/zettelkasten.ts` holds the rules: Luhmann numbers (1, 1a, 1a1), the note tree and the box. A note's parent is its `follows` property, else its number. The number is the property `id`, given in `documentActions.create`. `studio/src/documents/Notes.tsx` draws it.
+- Folders: `documentIndex.ts` lists real folders, empty ones too. Rename, drag and move all go through `relocate` in `documentActions.ts`, which rewrites links with `relinkPage` in `pageModel.ts`. A page name used twice gets a link with its folder.
+- `plainScalar` puts quotes around a value such as `1e2`, which YAML reads as a number.
+- Checked: type checks, all Extension and Studio tests, the pages in Chromium in light and dark, and the built extension in VS Code 1.151.1 on Linux (new folder, rename and drag of a folder with a page open, move, make permanent, continue). Not tested: deleting a folder, the Windows app. Not in an installer.
+- Next: Dale tries it, then merge.
+
 ## Import from large cloud accounts, 25 December 2026
 
 Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale has thousands of resources in Azure and asked for better discovery, an easy selection and a scope. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.

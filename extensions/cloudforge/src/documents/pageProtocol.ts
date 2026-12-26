@@ -10,13 +10,17 @@ import type { PageProperty, PropertyValue } from './pageModel.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { graphKinds, graphSettings, type GraphKind, type GraphSettings } from './graphSettings.ts';
 
-export const libraryViews = ['board', 'table', 'timeline', 'calendar', 'todos', 'graph'] as const;
+export const libraryViews = ['board', 'table', 'timeline', 'calendar', 'todos', 'notes', 'graph'] as const;
 export type LibraryViewId = typeof libraryViews[number];
 export interface ResourceRef { readonly address: string; readonly label: string; readonly type: string }
 
 /** The panes beside a page. They are views of the workbench, so they can be moved, resized and hidden like any other. */
 export const paneIds = ['links', 'outline', 'graph'] as const;
 export type PaneId = typeof paneIds[number];
+
+/** How pages are shown, the same for every page. */
+export interface PageLook { /** The table of contents is open. */ readonly contents: boolean; /** Properties without a value are shown too. */ readonly empty: boolean }
+export const pageLook = (value: unknown): PageLook => { const held = (value ?? {}) as Partial<PageLook>; return { contents: held.contents !== false, empty: held.empty === true }; };
 
 /** The page that is open in a tab. */
 export interface OpenPage {
@@ -33,6 +37,7 @@ export type ToPage =
 	/** Scrolls to a heading, by its place among the headings. */ | { readonly type: 'do'; readonly action: 'heading'; readonly index: number }
 	/** Scrolls to a line, by what it says and by the part of it that matters. */ | { readonly type: 'do'; readonly action: 'line'; readonly text: string; readonly words: string }
 	/** Which panes can be seen. */ | { readonly type: 'panes'; readonly shown: readonly PaneId[] }
+	| { readonly type: 'look'; readonly look: PageLook }
 	/** The page the graph pane follows. */ | { readonly type: 'around'; readonly path?: string }
 	/** The start of a page, to look at without opening it. */ | { readonly type: 'peek'; readonly path: string; readonly body: string }
 	| { readonly type: 'graph'; readonly kind: GraphKind; readonly settings: GraphSettings };
@@ -43,6 +48,9 @@ export type FromPage =
 	| { readonly type: 'property'; /** Missing for the page that is open. */ readonly path?: string; readonly key: string; readonly value?: PropertyValue }
 	| { readonly type: 'rename'; readonly title: string }
 	| { readonly type: 'open'; readonly path?: string; /** A name that a page links to, for a page that may not exist yet. */ readonly name?: string; readonly heading?: string; readonly beside?: boolean }
+	| { readonly type: 'look'; readonly look: PageLook }
+	/** Asks where to move the page that is open. */ | { readonly type: 'move' }
+	/** Writes a permanent note that goes on from this one, or makes a fleeting note permanent. Without a path: the page that is open. */ | { readonly type: 'continue' | 'keep'; readonly path?: string }
 	/** Asks for the start of a page. */ | { readonly type: 'peek'; readonly path: string }
 	| { readonly type: 'file'; readonly link: string }
 	| { readonly type: 'resource'; readonly address: string }
@@ -65,7 +73,9 @@ const inProject = (value: unknown): value is string => text(value, 1000) && !!va
 export function fromPage(raw: unknown): FromPage | undefined {
 	if (typeof raw !== 'object' || raw === null) { return undefined; } const message = raw as Record<string, unknown>; const { type, path, key, value, title, name } = message;
 	switch (type) {
-		case 'ready': case 'save': case 'text': case 'reveal': case 'ask': return { type };
+		case 'ready': case 'save': case 'text': case 'reveal': case 'ask': case 'move': return { type };
+		case 'look': return { type, look: pageLook(message.look) };
+		case 'continue': case 'keep': return path === undefined || inProject(path) ? { type, ...(path === undefined ? {} : { path }) } : undefined;
 		case 'edit': return text(message.body, MAX_BODY) && Number.isInteger(message.rev) ? { type, rev: message.rev as number, body: message.body } : undefined;
 		case 'property': return propertyKey(key) && (value === undefined || propertyValue(value)) && (path === undefined || inProject(path)) ? { type, key, ...(value === undefined ? {} : { value }), ...(path === undefined ? {} : { path }) } : undefined;
 		case 'rename': return text(title, 200) && title.trim() ? { type, title } : undefined;

@@ -15,7 +15,7 @@ import { graphSettings, type GraphKind } from './graphSettings.ts';
 import { headingIndex } from './pageAround.ts';
 import { slimPage, type PageSummary } from './pageLibrary.ts';
 import { folderOf, nameOf, pageBody, pageFileName, propertyOf, readProperties, relativePath, withBody, withProperty, withStatus } from './pageModel.ts';
-import { fromPage, MAX_BODY, MAX_PEEK, pictureKind, type FromPage, type LibraryViewId, type OpenPage, type PaneId, type ResourceRef, type ToPage } from './pageProtocol.ts';
+import { fromPage, MAX_BODY, MAX_PEEK, pictureKind, pageLook, type FromPage, type LibraryViewId, type OpenPage, type PaneId, type ResourceRef, type ToPage } from './pageProtocol.ts';
 import { typeOf } from './pageTypes.ts';
 import { valueText } from './pageViews.ts';
 
@@ -24,7 +24,7 @@ export interface DocumentsHost {
 	/** Selects a resource on the canvas. */ reveal(address: string): Promise<boolean>; projectName(): string | undefined;
 }
 
-const GRAPH_KEY = 'cloudforge.documents.graph.';
+const GRAPH_KEY = 'cloudforge.documents.graph.'; const LOOK_KEY = 'cloudforge.documents.look';
 export type DocumentsPage = 'page' | 'library' | 'graph';
 export function buildDocumentsHtml(params: { nonce: string; cspSource: string; baseUri: string; scriptUri: string; styleUri: string; view: DocumentsPage; title: string }): string {
 	const csp = [`default-src 'none'`, `base-uri ${params.cspSource}`, `img-src ${params.cspSource} data:`, `font-src ${params.cspSource} data:`, `style-src ${params.cspSource} 'unsafe-inline'`, `script-src ${params.cspSource} 'nonce-${params.nonce}'`].join('; ');
@@ -47,6 +47,8 @@ export class DocumentTabs implements CustomTextEditorProvider {
 
 	/** The settings of a graph, kept with the project. */
 	graphMessage(kind: GraphKind): ToPage { return { type: 'graph', kind, settings: graphSettings(this.context.workspaceState.get(GRAPH_KEY + kind), kind) }; }
+	/** How pages are shown. It is the same in every project. */
+	private lookMessage(): ToPage { return { type: 'look', look: pageLook(this.context.globalState.get(LOOK_KEY)) }; }
 	/** Tells every page which panes can be seen, for the buttons above it. */
 	showPanes(shown: readonly PaneId[]): void { this.shown = shown; for (const page of this.pages.values()) { page.post({ type: 'panes', shown }); } }
 
@@ -83,6 +85,8 @@ export class DocumentTabs implements CustomTextEditorProvider {
 			case 'resource': await this.reveal(message.address); return;
 			case 'create': if (message.quiet && message.title) { await this.actions.create(typeOf(message.pageType), message.title, message.properties); } else { await this.actions.createAndOpen(message.pageType, message.title, message.properties); } return;
 			case 'search': this.actions.search(message.query); return;
+			case 'continue': await this.actions.continueNote(message.path ?? from); return;
+			case 'keep': await this.actions.keepNote(message.path ?? from); return;
 			case 'tick': await this.actions.tick(message.path, message.line, message.text, message.done); return;
 			case 'property': if (message.path !== undefined && this.index.page(message.path)) { await this.actions.property(message.path, message.key, message.value); } return;
 			case 'download': await this.saveFile(message.name, message.html); return;
@@ -122,7 +126,11 @@ export class DocumentTabs implements CustomTextEditorProvider {
 		tab.parts.push(panel.webview.onDidReceiveMessage((raw: unknown) => {
 			const message = fromPage(raw); if (!message) { return; }
 			switch (message.type) {
-				case 'ready': void this.index.ready.then(() => { tab.start(); open.ready = true; tab.post({ type: 'panes', shown: this.shown }); const key = document.uri.toString(); const next = this.waiting.get(key); if (next && this.waiting.delete(key)) { tab.post(next); } }); return;
+				case 'ready': void this.index.ready.then(() => { tab.start(); open.ready = true; tab.post({ type: 'panes', shown: this.shown }); tab.post(this.lookMessage()); const key = document.uri.toString(); const next = this.waiting.get(key); if (next && this.waiting.delete(key)) { tab.post(next); } }); return;
+				case 'look': void this.context.globalState.update(LOOK_KEY, message.look); for (const [other, { post }] of this.pages) { if (other !== panel) { post({ type: 'look', look: message.look }); } } return;
+				case 'move': void work.then(() => this.actions.move(path)); return;
+				// What was typed last goes into the file first.
+				case 'continue': case 'keep': void work.then(() => this.common(message, path, panel.webview)); return;
 				case 'pane': this.paneWanted.fire(message.pane); return;
 				case 'at': this.read.fire({ path, heading: message.heading }); return;
 				// An edit made on a page that has changed since would undo that change, so the tab shows the page again.

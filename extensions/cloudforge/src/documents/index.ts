@@ -25,7 +25,7 @@ export interface ProjectDocuments {
 
 /** Project documents: the list in the side panel, pages as tabs, and the tab with the work of the project. */
 export function activateDocuments(context: ExtensionContext, host: DocumentsHost): ProjectDocuments {
-	const index = new DocumentIndex(); const actions = new DocumentActions(index); const view = new DocumentsView(index, context.workspaceState); const tabs = new DocumentTabs(context, actions, host); const panes = new PagePanes(context, actions, tabs);
+	const index = new DocumentIndex(); const actions = new DocumentActions(index); const view = new DocumentsView(actions, context.workspaceState); const tabs = new DocumentTabs(context, actions, host); const panes = new PagePanes(context, actions, tabs);
 	const tree = window.createTreeView('cloudforge.documents', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true, canSelectMany: false });
 	const pageOf = (target: unknown): PageSummary | undefined => { const node = target as DocumentNode | undefined; if (node?.kind === 'page') { return index.page(node.page.path) ?? node.page; } const uri = target instanceof Uri ? target : tree.selection[0]?.kind === 'page' ? undefined : activePage(); const path = uri && index.pathOf(uri); const [selected] = tree.selection; return path ? index.page(path) : selected?.kind === 'page' ? selected.page : undefined; };
 	const activePage = () => { const input = window.tabGroups.activeTabGroup.activeTab?.input as { uri?: Uri } | undefined; return input?.uri; };
@@ -33,8 +33,12 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	const command = (name: string, run: (...args: never[]) => unknown) => commands.registerCommand('cloudforge.documents.' + name, run as (...args: unknown[]) => unknown);
 	const isView = (value: unknown): value is LibraryViewId => libraryViews.includes(value as LibraryViewId);
 	context.subscriptions.push(index, tree, index.onDidChange(count), window.registerCustomEditorProvider(PAGE_EDITOR, tabs, { webviewOptions: { retainContextWhenHidden: true, enableFindWidget: true }, supportsMultipleEditorsPerDocument: true }),
-		command('new', (target?: DocumentNode) => actions.createAndOpen(target?.kind === 'type' ? target.type : undefined)), command('newWork', () => actions.createAndOpen('work')), command('daily', () => actions.daily()), command('search', () => { actions.search(); }),
-		command('board', (target?: DocumentNode) => tabs.showLibrary('board', target?.kind === 'type' ? target.type : 'work')), command('graph', () => tabs.showLibrary('graph')), command('show', (wanted?: unknown) => tabs.showLibrary(isView(wanted) ? wanted : 'table')),
+		command('new', (target?: DocumentNode) => actions.createAndOpen(target?.kind === 'type' ? target.type : undefined, undefined, undefined, false, target?.kind === 'folder' ? target.path : undefined)), command('newWork', () => actions.createAndOpen('work')), command('daily', () => actions.daily()), command('search', () => { actions.search(); }),
+		command('board', (target?: DocumentNode) => tabs.showLibrary('board', target?.kind === 'type' ? target.type : 'work')), command('notes', () => tabs.showLibrary('notes')), command('fleeting', () => actions.createAndOpen('fleeting')),
+		command('continueNote', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.continueNote(page.path); } }), command('keepNote', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.keepNote(page.path); } }),
+		command('newFolder', async (target?: DocumentNode) => { const path = await actions.newFolder(target?.kind === 'folder' ? target.path : undefined); if (path) { view.group('folder'); await Promise.resolve(tree.reveal({ kind: 'folder', path }, { select: true, focus: true })).catch(() => undefined); } }),
+		command('move', async (target?: unknown) => { const node = target as DocumentNode | undefined; const path = node?.kind === 'folder' ? node.path : pageOf(target)?.path; if (path) { await actions.move(path); } }),
+		command('graph', () => tabs.showLibrary('graph')), command('show', (wanted?: unknown) => tabs.showLibrary(isView(wanted) ? wanted : 'table')),
 		command('goTo', async (path: unknown, place?: PagePlace) => {
 			const uri = typeof path === 'string' ? index.uriOf(path) : undefined; if (!uri || typeof path !== 'string') { return; } const { input } = window.tabGroups.activeTabGroup.activeTab ?? {};
 			// A page that is open as text goes to the line of the heading there.
@@ -46,8 +50,8 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 		command('groupByFolder', () => { view.group('folder'); }), command('groupByType', () => { view.group('type'); }), command('groupByTag', () => { view.group('tag'); }),
 		command('open', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { preview: true }); } else if (target instanceof Uri) { await commands.executeCommand('vscode.openWith', target, PAGE_EDITOR); } }), command('openBeside', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { beside: true }); } }),
 		command('openText', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { asText: true }); } }),
-		command('rename', async (target?: unknown) => { const page = pageOf(target); if (!page) { return; } const title = await window.showInputBox({ title: l10n.t('Rename “{0}”', page.title), value: page.title, prompt: l10n.t('The file gets the same name, and links to the page follow.'), validateInput: value => !value.trim() ? l10n.t('Type a title.') : value.length > 200 ? l10n.t('Keep the title under 200 characters.') : undefined }); if (title) { await actions.rename(page, title); } }),
-		command('delete', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.remove(page); } }), command('send', async (target?: unknown) => { const page = pageOf(target); if (page) { await tabs.send(page.path); } }),
+		command('rename', async (target?: unknown) => { const node = target as DocumentNode | undefined; if (node?.kind === 'folder') { await actions.renameFolder(node.path); return; } const page = pageOf(target); if (!page) { return; } const title = await window.showInputBox({ title: l10n.t('Rename “{0}”', page.title), value: page.title, prompt: l10n.t('The file gets the same name, and links to the page follow.'), validateInput: value => !value.trim() ? l10n.t('Type a title.') : value.length > 200 ? l10n.t('Keep the title under 200 characters.') : undefined }); if (title) { await actions.rename(page, title); } }),
+		command('delete', async (target?: unknown) => { const node = target as DocumentNode | undefined; if (node?.kind === 'folder') { await actions.removeFolder(node.path); return; } const page = pageOf(target); if (page) { await actions.remove(page); } }), command('send', async (target?: unknown) => { const page = pageOf(target); if (page) { await tabs.send(page.path); } }),
 		command('ask', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.ask(page.path); } }), command('copyLink', async (target?: unknown) => { const page = pageOf(target); if (page) { await env.clipboard.writeText(`[[${nameOf(page.path)}]]`); } }),
 		command('reveal', async (target?: unknown) => { const page = pageOf(target); const uri = page ? index.uriOf(page.path) : nodeUri(index, target as DocumentNode); if (uri) { await commands.executeCommand('revealInExplorer', uri); } }),
 		command('templates', async () => { const { home } = index; if (!home) { return; } const type = await actions.pickType(l10n.t('Change what a new page starts with')); if (!type) { return; } const uri = index.uriOf(`${index.folder}/templates/${type.label}.md`); if (!uri) { return; } if (!await workspace.fs.stat(uri).then(() => true, () => false)) { await workspace.fs.writeFile(uri, new TextEncoder().encode(newPageText(type.label, { type: type.id }, type.body))); } await commands.executeCommand('vscode.openWith', uri, PAGE_EDITOR); }),
@@ -76,10 +80,15 @@ function pageTabsAfterRename() {
 	const tabsOf = (test: (tab: Tab) => boolean) => window.tabGroups.all.flatMap(group => group.tabs.filter(test).map(tab => ({ tab, column: group.viewColumn, active: tab.isActive, front: group.isActive && tab.isActive })));
 	const pages = new Map<string, readonly number[]>();
 	return [
-		workspace.onWillRenameFiles(({ files }) => { for (const { oldUri, newUri } of files) { const columns = tabsOf(tab => tab.input instanceof TabInputCustom && tab.input.viewType === PAGE_EDITOR && tab.input.uri.toString() === oldUri.toString()).map(({ column }) => column); if (columns.length) { pages.set(newUri.toString(), columns); } } }),
+		workspace.onWillRenameFiles(({ files }) => {
+			for (const { oldUri, newUri } of files) {
+				// The file itself, or a page inside a folder that moves.
+				for (const { tab, column } of tabsOf(tab => tab.input instanceof TabInputCustom && tab.input.viewType === PAGE_EDITOR)) { const uri = (tab.input as TabInputCustom).uri; const inside = uri.path === oldUri.path ? '' : uri.path.startsWith(oldUri.path + '/') ? uri.path.slice(oldUri.path.length) : undefined; if (inside !== undefined) { const to = newUri.with({ path: newUri.path + inside }).toString(); pages.set(to, [...pages.get(to) ?? [], column]); } }
+			}
+		}),
 		workspace.onDidRenameFiles(async ({ files }) => {
-			for (const { newUri } of files) {
-				const columns = pages.get(newUri.toString()); pages.delete(newUri.toString()); if (!columns) { continue; }
+			for (const [key, columns] of [...pages]) {
+				const newUri = Uri.parse(key, true); if (!files.some(file => newUri.path === file.newUri.path || newUri.path.startsWith(file.newUri.path + '/'))) { continue; } pages.delete(key);
 				const isText = (tab: Tab) => tab.input instanceof TabInputText && tab.input.uri.toString() === newUri.toString();
 				for (const { tab, column, active, front } of tabsOf(isText).filter(item => columns.includes(item.column))) {
 					if (active) { await commands.executeCommand('vscode.openWith', newUri, PAGE_EDITOR, { viewColumn: column, preserveFocus: !front, preview: tab.isPreview }); }

@@ -2,13 +2,13 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useId, useState, type ReactNode } from 'react';
-import { AlignLeft, ArrowUpRight, Boxes, Calendar, CircleDot, Hash, Link2, ListOrdered, Plus, SquareCheck, X } from 'lucide-react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { AlignLeft, ArrowUpRight, Boxes, Calendar, ChevronRight, CircleDot, Hash, Link2, ListOrdered, Plus, SquareCheck, X } from 'lucide-react';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { listOf, propertyOf, type PageProperty, type PropertyValue } from '../../../src/documents/pageModel.ts';
 import { definitionOf, propertyDefinitions, typeOf, type PropertyKind } from '../../../src/documents/pageTypes.ts';
 import { linkedName, valueText } from '../../../src/documents/pageViews.ts';
-import { post, useShown } from './host.ts';
+import { changeLook, post, useShown } from './host.ts';
 
 const icons: Record<PropertyKind, ReactNode> = { text: <AlignLeft/>, number: <Hash/>, check: <SquareCheck/>, date: <Calendar/>, choice: <CircleDot/>, list: <ListOrdered/>, page: <Link2/>, pages: <Link2/>, resource: <Boxes/> };
 type Save = (value: PropertyValue | undefined) => void;
@@ -42,9 +42,13 @@ function Chips({ kind, label, items, suggestions, save, path, compact, locked }:
 export function PageProperties({ type, path, properties, save, locked }: { type: string; path: string; properties: readonly PageProperty[]; save: (key: string, value: PropertyValue | undefined) => void; locked: boolean }) {
 	const [added, setAdded] = useState<readonly string[]>([]); const [naming, setNaming] = useState(false); const held = properties.filter(item => !['type', 'title'].includes(item.key.toLowerCase())); const has = (key: string) => held.some(item => item.key.toLowerCase() === key);
 	const expected = [...typeOf(type).properties, ...added].filter((key, at, all) => all.indexOf(key) === at); const rows = [...expected.map(key => held.find(item => item.key.toLowerCase() === key) ?? { key }), ...held.filter(item => !expected.includes(item.key.toLowerCase()))];
+	const { look } = useShown(); const numbered = useRef(valueText(propertyOf({ properties }, 'id')) !== ''); const filled = (row: { key: string; value?: PropertyValue }) => has(row.key.toLowerCase()) && (row.value === undefined || valueText(row.value) !== '');
+	// A property that was cleared a moment ago, or added, stays where it is.
+	const seen = useRef(new Set<string>()); for (const row of rows) { if (filled(row) || added.includes(row.key.toLowerCase())) { seen.current.add(row.key.toLowerCase()); } } const without = rows.filter(row => !seen.current.has(row.key.toLowerCase())).length; // The number of a note stands above its title and does not change.
+	const listed = type === 'permanent' && numbered.current ? rows.filter(row => row.key.toLowerCase() !== 'id') : rows; const shown = look.empty ? listed : listed.filter(row => seen.current.has(row.key.toLowerCase()));
 	const others = propertyDefinitions.filter(item => !has(item.key) && !expected.includes(item.key)); const name = (raw: string) => { setNaming(false); const key = raw.trim().replace(/[^\p{L}\p{N}_ .-]/gu, '').replace(/^[ .-]+/, '').slice(0, 60); if (key) { setAdded([...added, key.toLowerCase()]); } };
-	return <dl className="page-properties">{rows.map(row => { const { value } = row as PageProperty; const definition = definitionOf(row.key, value, type); const rich = has(row.key.toLowerCase()) && value === undefined; return <div key={row.key.toLowerCase()}>
+	return <dl className="page-properties">{shown.map(row => { const { value } = row as PageProperty; const definition = definitionOf(row.key, value, type); const rich = has(row.key.toLowerCase()) && value === undefined; return <div key={row.key.toLowerCase()}>
 		<dt>{icons[definition.kind]}<span title={definition.label}>{definition.label}</span></dt><dd>{rich ? <small title="This value is richer than one line. Change it in the text.">Kept as written</small> : <PropertyField name={row.key} value={value} type={type} path={path} locked={locked} save={next => save(row.key, next)}/>}</dd></div>; })}
-		{!locked && <div className="property-add">{naming ? <input autoFocus aria-label="Name of the property" placeholder="Name of the property" maxLength={60} onKeyDown={event => { if (event.key === 'Enter') { name(event.currentTarget.value); } else if (event.key === 'Escape') { setNaming(false); event.stopPropagation(); } }} onBlur={event => name(event.target.value)}/> : <><Plus size={13} aria-hidden="true"/><select aria-label="Add a property" value="" onChange={event => { if (event.target.value === '+') { setNaming(true); } else { setAdded([...added, event.target.value]); } }}><option value="" disabled>Add a property</option>{others.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}<option value="+">Another name…</option></select></>}</div>}
+		{(!locked || without > 0) && <div className="property-add">{without > 0 && <button type="button" className="property-more" aria-expanded={look.empty} onClick={() => changeLook({ empty: !look.empty })}><ChevronRight size={13}/>{look.empty ? 'Hide empty' : without + ' empty'}</button>}{locked ? null : naming ? <input autoFocus aria-label="Name of the property" placeholder="Name of the property" maxLength={60} onKeyDown={event => { if (event.key === 'Enter') { name(event.currentTarget.value); } else if (event.key === 'Escape') { setNaming(false); event.stopPropagation(); } }} onBlur={event => name(event.target.value)}/> : <><Plus size={13} aria-hidden="true"/><select aria-label="Add a property" value="" onChange={event => { if (event.target.value === '+') { setNaming(true); } else { setAdded([...added, event.target.value]); } }}><option value="" disabled>Add a property</option>{others.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}<option value="+">Another name…</option></select></>}</div>}
 	</dl>;
 }

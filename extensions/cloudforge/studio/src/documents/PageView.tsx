@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { FileCode2, Link2, ListTree, LockKeyhole, Plus, Sparkles, Waypoints } from 'lucide-react';
+import { FileCode2, Folder, Link2, ListTree, LockKeyhole, Plus, Sparkles, Waypoints } from 'lucide-react';
 import { headingIndex } from '../../../src/documents/pageAround.ts';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { editorRef, folderOf, joinPath, listOf, nameOf, pictureRef, propertyOf, readPageText, toEditorLinks, wikiRef } from '../../../src/documents/pageModel.ts';
@@ -11,12 +11,15 @@ import type { OpenPage, PaneId } from '../../../src/documents/pageProtocol.ts';
 import { MAX_BODY } from '../../../src/documents/pageProtocol.ts';
 import { pageTypes, typeOf, workStatus } from '../../../src/documents/pageTypes.ts';
 import { linkedName } from '../../../src/documents/pageViews.ts';
+import { isNote, numberOf } from '../../../src/documents/zettelkasten.ts';
 import { Markdown, OpenElement } from '../Markdown.tsx';
 import type { PageElement } from '../pageLinks.ts';
 import { keepPicture, post, startSending, stopSending, useShown } from './host.ts';
 import { keepSource } from './keepSource.ts';
+import { Contents } from './Contents.tsx';
 import { LinkPreview } from './LinkPreview.tsx';
-import { flash, headingsIn, lineIn, readingAt } from './places.ts';
+import { atEnd, flash, headingsIn, lineIn, readingAt } from './places.ts';
+import { NoteStrip } from './Notes.tsx';
 import { PageProperties } from './Properties.tsx';
 
 const PageEditor = lazy(() => import('../pageEditor/PageEditor.tsx')); const SendPage = lazy(() => import('./SendPage.tsx'));
@@ -41,8 +44,7 @@ function Page({ page }: { page: OpenPage }) {
 	const look = useMemo(() => (ref: string) => { const { kind, target } = editorRef(ref); if (kind === 'wiki') { return find(target.replace(/#.*$/, ''), path) ? undefined : { missing: true }; } if ((kind === 'picture' || kind === 'embed') && isPicture(target) && root && !/^[a-z][a-z0-9+.-]*:|^\//i.test(target)) { try { return { picture: new URL(target.split('/').map(part => encodeURIComponent(decodeURIComponent(part))).join('/'), root).href }; } catch { return undefined; } } return undefined; }, [find, path, root]);
 	/** Scrolls there once the text is on the page, which takes a moment for a page that is still opening. */
 	const goTo = (find: (sheet: Element) => Element | undefined) => { let tries = 0; let timer: ReturnType<typeof setTimeout> | undefined; const attempt = () => { const sheet = place.current?.querySelector('.page-text, .page-read'); const target = sheet && find(sheet); if (target) { target.scrollIntoView({ behavior: tries ? 'auto' : 'smooth', block: target.matches('h1, h2, h3, h4, h5, h6') ? 'start' : 'center' }); flash(target); } else if (++tries < 60) { timer = setTimeout(attempt, 50); } }; attempt(); return () => clearTimeout(timer); };
-	const goToHeading = (name: string) => { const index = headingIndex(read.headings, name); if (index >= 0) { goTo(sheet => headingsIn(sheet)[index]); } };
-	useEffect(() => wanted && goTo(sheet => wanted.action === 'heading' ? headingsIn(sheet)[wanted.index] : lineIn(sheet, wanted.text, wanted.words)), [wanted]);
+	const goToHeading = (name: string) => { const index = headingIndex(read.headings, name); if (index >= 0) { goToIndex(index); } };
 	/** What a link means, seen from the page it is on. */
 	const aim = (ref: string, from = path) => { const { kind, target } = editorRef(ref); const at = target.indexOf('#'); const name = at < 0 ? target : target.slice(0, at); const heading = at < 0 ? '' : target.slice(at + 1); const named = kind === 'wiki' || kind === 'embed' && !isPicture(target); const full = named || kind === 'resource' ? undefined : joinPath(folderOf(from), name); const page = named ? name.trim() ? find(name, from) : byPath.get(from) : kind === 'file' && full ? byPath.get(full) : undefined; return { kind, target, name, heading, named, page }; };
 	const open = (ref: string, from = path) => {
@@ -50,8 +52,10 @@ function Page({ page }: { page: OpenPage }) {
 		if (kind === 'resource') { if (/^[a-z]\w*\.[\w-]/i.test(target)) { post({ type: 'resource', address: target }); } else { goToHeading(target); } }
 		else if (there?.path === path) { goToHeading(heading); } else if (there) { post({ type: 'open', path: there.path, ...part }); } else if (named) { if (name.trim()) { post({ type: 'open', name, ...part }); } } else { post({ type: 'file', link: target }); }
 	};
-	// The outline marks the heading that is being read.
-	const reading = useRef(-2); const tellReading = () => { const now = place.current ? readingAt(place.current) : -1; if (now !== reading.current) { reading.current = now; post({ type: 'at', heading: now }); } };
+	// The outline and the contents mark the heading that is being read. One near the end cannot come up to the top, so there the one that was asked for counts.
+	const chosen = useRef(-1); const goToIndex = (index: number) => { chosen.current = index; if (place.current && atEnd(place.current)) { tellReading(); } return goTo(sheet => headingsIn(sheet)[index]); };
+	const [at, setAt] = useState(-1); const reading = useRef(-2); const tellReading = () => { const now = !place.current ? -1 : atEnd(place.current) && chosen.current >= 0 ? chosen.current : readingAt(place.current); if (now !== reading.current) { reading.current = now; setAt(now); post({ type: 'at', heading: now }); } };
+	useEffect(() => wanted && (wanted.action === 'heading' ? goToIndex(wanted.index) : goTo(sheet => lineIn(sheet, wanted.text, wanted.words))), [wanted]);
 	useEffect(() => { const again = () => { reading.current = -2; tellReading(); }; window.addEventListener('focus', again); return () => window.removeEventListener('focus', again); }, []);
 
 	const parts = pages.filter(item => listOf(propertyOf(item, 'part of')).some(name => find(linkedName(name), item.path)?.path === path)); const done = read.tasks.filter(task => task.done).length;
@@ -64,13 +68,15 @@ function Page({ page }: { page: OpenPage }) {
 		// The page editor has its own undo and formatting keys. VS Code would answer the same keys a second time.
 		if ((event.target as HTMLElement).closest('.page-editor, input, textarea') && ['a', 'z', 'y', 'b', 'i', 'u', 'e', 'k', 'd'].includes(key)) { event.stopPropagation(); }
 	}}>
-		<header className="page-head"><label className="page-kind" style={{ '--kind': type.colour } as React.CSSProperties}><i className="type-dot" style={{ background: type.colour }}/><select aria-label="Type of page" value={type.id} disabled={page.readOnly} onChange={event => { const next = typeOf(event.target.value); post({ type: 'property', key: 'type', value: next.id }); if (!latest.current.trim() && next.body.trim()) { write(next.body.trimEnd()); } }}>{choices.map(id => <option key={id} value={id}>{typeOf(id).label}</option>)}</select></label><p className="page-count">{[read.tasks.length > 0 && `${done} of ${read.tasks.length} to-dos done`, page.updated > 0 && 'Changed ' + new Date(page.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · ')}</p>
+		<header className="page-head"><label className="page-kind" style={{ '--kind': type.colour } as React.CSSProperties}><i className="type-dot" style={{ background: type.colour }}/><select aria-label="Type of page" value={type.id} disabled={page.readOnly} onChange={event => { const next = typeOf(event.target.value); post({ type: 'property', key: 'type', value: next.id }); if (!latest.current.trim() && next.body.trim()) { write(next.body.trimEnd()); } }}>{choices.map(id => <option key={id} value={id}>{typeOf(id).label}</option>)}</select></label><button type="button" className="page-place" title="Move to another folder" disabled={page.readOnly} onClick={() => { send(); post({ type: 'move' }); }}><Folder size={13}/><span>{folderOf(path) || 'Project folder'}</span></button><p className="page-count">{[read.tasks.length > 0 && `${done} of ${read.tasks.length} to-dos done`, page.updated > 0 && 'Changed ' + new Date(page.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · ')}</p>
 			<button type="button" className="tab-tool" aria-label="Give this page to AI Studio" title={type.id === 'work' ? 'Let AI Studio do this work' : 'Ask AI Studio about this page'} onClick={() => { send(); post({ type: 'ask' }); }}><Sparkles size={16}/></button><button type="button" className="tab-tool" aria-label="Send this page encrypted" title="Send this page as an encrypted file" disabled={!page.body.trim()} onClick={() => { send(); startSending(); }}><LockKeyhole size={16}/></button><button type="button" className="tab-tool" aria-label="Open as text" title="Open the Markdown text" onClick={() => { send(); post({ type: 'text' }); }}><FileCode2 size={16}/></button><i className="page-divide"/>{panes.map(([id, name, Icon]) => { const on = shown.includes(id); const label = (on ? 'Hide ' : 'Show ') + name; return <button key={id} type="button" className="tab-tool" aria-label={label} title={label} aria-pressed={on} onClick={() => { send(); post({ type: 'pane', pane: id }); }}><Icon size={16}/></button>; })}</header>
-		<div className="page-scroll" onScroll={tellReading}><article className="page-sheet">
-			<div className="page-title">
+		<div className="page-scroll" onScroll={tellReading} onWheel={() => { chosen.current = -1; }}><article className="page-sheet">
+			<div className="page-title">{type.id === 'permanent' && numberOf(page) && <span className="note-number" title="The number of this note">{numberOf(page)}</span>}
 				<input key={page.title} aria-label="Title" defaultValue={page.title} maxLength={200} disabled={page.readOnly} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); place.current?.querySelector<HTMLElement>('.page-text')?.focus(); } else if (event.key === 'Escape') { event.currentTarget.value = page.title; event.currentTarget.blur(); } }} onBlur={event => rename(event.target.value)}/></div>
 			<PageProperties key={page.type} type={type.id} path={path} properties={page.properties} locked={page.readOnly} save={(key, value) => { send(); post({ type: 'property', key, ...(value === undefined ? {} : { value }) }); }}/>
 			{(type.id === 'work' || parts.length > 0) && <Parts parts={parts} name={nameOf(path)} locked={page.readOnly}/>}
+			{isNote(type.id) && <NoteStrip path={path} type={type.id} locked={page.readOnly} before={send}/>}
+			<Contents headings={read.headings} reading={at} go={goToIndex}/>
 			{page.readOnly ? <div className="page-read"><p className="page-notice" role="status">{page.body.length >= MAX_BODY ? 'This page is too long to edit here. Open it as text to change it.' : 'This page cannot be changed here.'}</p><OpenElement.Provider value={open}><Markdown text={text}/></OpenElement.Provider></div>
 				: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={text} onChange={write} limit={MAX_BODY - 2000} label={'Text of ' + page.title} elements={elements} onOpenElement={open} templates={templates} look={look} newPageRef={wikiRef} onPicture={async file => { const link = await keepPicture(file); return link && pictureRef(link); }}/></Suspense>}
 		</article></div>

@@ -64,7 +64,8 @@ function readFront(text: string): Front | undefined {
 export const pageBodyStart = (text: string) => readFront(text)?.body ?? 0;
 export const readProperties = (text: string): PageProperty[] => (readFront(text)?.entries ?? []).map(({ key, value }) => ({ key, ...(value === undefined ? {} : { value }) }));
 
-const plainScalar = (value: string) => /^[\p{L}\p{N}_/][^\r\n]*$/u.test(value) && !/:(?:\s|$)|\s#|\s$/.test(value) && typeof scalar(value) === 'string';
+// Some YAML readers take 1e2 for a number, and the number of a note can look like that.
+const plainScalar = (value: string) => !/^\d+e\d+$/i.test(value) && /^[\p{L}\p{N}_/][^\r\n]*$/u.test(value) && !/:(?:\s|$)|\s#|\s$/.test(value) && typeof scalar(value) === 'string';
 const written = (value: string | number | boolean) => typeof value !== 'string' ? String(value) : value && plainScalar(value) ? value : JSON.stringify(value);
 
 /** The text with one property set, or removed when `value` is undefined. Every other line stays as it was. */
@@ -147,24 +148,36 @@ export function withHeading(text: string, before: string, after: string): string
 	if (heading?.[1] !== before) { return text; } const from = start + heading[0].lastIndexOf(before); return text.slice(0, from) + after + text.slice(from + before.length);
 }
 
-/** The text of a page after another page (or this one) moved: links that meant `before` now mean `after`. */
-export function relinkPage(text: string, path: string, moved: { readonly before: string; readonly after: string }, names: PageNames): string {
+/** A page or a whole folder that gets another path. */
+export interface Move { readonly before: string; readonly after: string }
+/** Where a file is after the move. */
+export function movedPath(path: string, { before, after }: Move): string {
+	const now = path.toLowerCase(); const from = before.toLowerCase(); return now === from ? after : now.startsWith(from + '/') ? after + path.slice(before.length) : path;
+}
+
+/**
+ * The text of a page after a page or a folder moved: every link still leads to what it led to. With `later`, the names
+ * as they are after the move, a wiki link gets the whole path when its name alone would now find another page.
+ */
+export function relinkPage(text: string, path: string, moved: Move, names: PageNames, later?: PageNames): string {
+	const place = movedPath(path, moved);
+	const wikiName = (written: string): string | undefined => {
+		const target = written.trim(); const now = names.find({ kind: 'page', target, wiki: true }, path); if (now === undefined) { return undefined; } const goal = movedPath(now, moved); const whole = goal.replace(/\.(?:md|markdown)$/i, '');
+		const name = nameOf(now) !== nameOf(goal) ? nameOf(goal) : goal !== now && /[\\/]/.test(target) ? whole : target; const next = later && later.find({ kind: 'page', target: name, wiki: true }, place) !== goal ? whole : name; return next === target ? undefined : next;
+	};
 	for (const { key, value } of readProperties(text)) {
 		if (typeof value !== 'string' && !Array.isArray(value)) { continue; }
-		const next = (Array.isArray(value) ? value : [value]).map((item: string) => item.replace(/\[\[([^\][\n|#]+)([^\][\n]*)\]\]/g, (whole, name: string, rest: string) => names.find({ kind: 'page', target: name.trim(), wiki: true }, path) === moved.before ? `[[${nameOf(moved.after)}${rest}]]` : whole));
+		const next = (Array.isArray(value) ? value : [value]).map((item: string) => item.replace(/\[\[([^\][\n|#]+)([^\][\n]*)\]\]/g, (whole, name: string, rest: string) => { const to = wikiName(name); return to === undefined ? whole : `[[${to}${rest}]]`; }));
 		if (next.join('\n') !== (Array.isArray(value) ? value.join('\n') : value)) { text = withProperty(text, key, Array.isArray(value) ? next : next[0]); }
 	}
-	const start = pageBodyStart(text); const self = path === moved.before; const folder = folderOf(self ? moved.after : path);
+	const start = pageBodyStart(text); const folder = folderOf(place);
 	const body = text.slice(start).replace(PARTS, (whole: string, ...parts: unknown[]) => {
 		const [, , , , wiki, label, , words, link, title] = parts as (string | undefined)[]; const picture = whole[0] === '!' ? '!' : '';
-		if (wiki !== undefined) {
-			const [target, ...heading] = wiki.split('#'); if (names.find({ kind: 'page', target: target.trim(), wiki: true }, path) !== moved.before) { return whole; }
-			return `${picture}[[${nameOf(moved.after)}${heading.length ? '#' + heading.join('#') : ''}${label ? '|' + label : ''}]]`;
-		}
+		if (wiki !== undefined) { const [target, ...heading] = wiki.split('#'); const to = target.trim() ? wikiName(target) : undefined; return to === undefined ? whole : `${picture}[[${to}${heading.length ? '#' + heading.join('#') : ''}${label ? '|' + label : ''}]]`; }
 		if (link === undefined || isWeb(bare(link)) || bare(link)[0] === '#') { return whole; }
-		const [target, ...heading] = bare(link).split('#'); const meant = joinPath(folderOf(path), decoded(target)); if (meant === undefined || target[0] === '/') { return whole; }
-		const to = meant.toLowerCase() === moved.before.toLowerCase() ? moved.after : self && folderOf(moved.before) !== folderOf(moved.after) ? meant : undefined; if (to === undefined) { return whole; }
-		return `${picture}[${words}](${linkTo(relativePath(folder, to))}${heading.length ? '#' + heading.join('#') : ''}${title ?? ''})`;
+		const [target, ...heading] = bare(link).split('#'); const meant = joinPath(folderOf(path), decoded(target)); if (meant === undefined) { return whole; }
+		const goal = movedPath(meant, moved); if (joinPath(folder, decoded(target))?.toLowerCase() === goal.toLowerCase()) { return whole; }
+		return `${picture}[${words}](${target[0] === '/' ? '/' + linkTo(goal) : linkTo(relativePath(folder, goal))}${/[\\/]$/.test(target) ? '/' : ''}${heading.length ? '#' + heading.join('#') : ''}${title ?? ''})`;
 	});
 	return text.slice(0, start) + body;
 }
