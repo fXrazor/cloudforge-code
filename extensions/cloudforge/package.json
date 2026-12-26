@@ -1265,6 +1265,12 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "cloudforge.deploy.openRunHistory",
+				"title": "%command.deploy.openRunHistory%",
+				"category": "%displayName%",
+				"icon": "$(history)"
+			},
+			{
 				"command": "cloudforge.deploy.openPlanGraph",
 				"title": "%command.deploy.openPlanGraph%",
 				"category": "%displayName%",
@@ -2642,6 +2648,11 @@
 					"command": "cloudforge.deploy.openPlanGraph",
 					"when": "view == cloudforge.deploy",
 					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.deploy.openRunHistory",
+					"when": "view == cloudforge.deploy",
+					"group": "navigation@2"
 				},
 				{
 					"command": "cloudforge.deploy.companyRules",

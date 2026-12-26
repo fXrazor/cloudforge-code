@@ -50,6 +50,15 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## Run history in the Deployment Center, 26 December 2026
+
+Claude, branch `claude/project-thread-2wzws2` in this repository and cloudforge-backend. Merge the backend first; both are needed. Not in an installer, not tried in the Windows app.
+
+- The side panel shows active shared runs only, and one line with the last run and "Run history (N)". That opens the **Run history** page of the Deployment Studio (`studio/src/deployPlan/RunHistory.tsx`, rows and details from `src/deploy/runHistory.ts`): find, filter, details, delete.
+- The coordinator keeps the runs of every project on the PC. The broker (`cloudForgeServiceChannel.ts`) asks the window's own service for the open project's architectures (`identifyDeploymentArchitectures`) and lists and deletes only those. A page can never name architectures itself. Closing the app still lists every run, to cancel active ones.
+- The id is a hash of the folder's identity, so runs follow a moved or restored architecture, and a new project in the same place does not get the old runs.
+- Deleting removes the record only, never cloud resources, state or files. Runs that are active, interrupted or need reconciliation stay. A batch goes only when all its architectures are in the open project.
+
 ## Unsaved canvas edits survive changes in the files, 25 December 2026
 
 Claude, branch `claude/project-thread-5v0zrg`, on top of `claude/project-thread-dun4ng`. Only this repository. Not in an installer. It is step 1 of the design "Live canvas sync for CloudForge", which takes ideas from tldraw's documentation and none of its code.

@@ -220,6 +220,8 @@ export type DeploymentCenterAction =
 	| 'export'
 	| 'startSharedRun'
 	| 'refreshSharedRuns'
+	| 'closeSharedRun'
+	| 'history'
 	| 'chooseEngine'
 	| 'companyRules'
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
@@ -233,7 +235,7 @@ export type DeploymentCenterAction =
 	| { readonly type: 'cancelSharedBatch'; readonly batchId: string }
 	| { readonly type: 'startSharedBatch'; readonly children: readonly { readonly architectureId: string; readonly dependsOn?: string }[] };
 
-const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns', 'chooseEngine', 'companyRules']);
+const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns', 'closeSharedRun', 'history', 'chooseEngine', 'companyRules']);
 const VALID_ROW_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
 
@@ -271,7 +273,7 @@ export function parseDeploymentCenterMessage(raw: unknown): DeploymentCenterActi
 		return undefined;
 	}
 	if (SIMPLE_CENTER_ACTIONS.has(message.type)) {
-		return message.type as 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'startSharedRun' | 'refreshSharedRuns' | 'chooseEngine' | 'companyRules';
+		return message.type as 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'startSharedRun' | 'refreshSharedRuns' | 'closeSharedRun' | 'history' | 'chooseEngine' | 'companyRules';
 	}
 	const rowId = typeof message.rowId === 'string' && VALID_ROW_ID.test(message.rowId) ? message.rowId : undefined;
 	switch (message.type) {

@@ -205,6 +205,7 @@
 	"command.deploy.plan": "Plan Deployment",
 	"command.deploy.companyRules": "Company Rules",
 	"command.deploy.chooseEngine": "Choose Engine (OpenTofu or Terraform)",
+	"command.deploy.openRunHistory": "Open Run History",
 	"command.deploy.openPlanGraph": "Open Deployment Studio",
 	"viewContainer.finops": "FinOps Center",
 	"view.finops": "Cost Estimate",

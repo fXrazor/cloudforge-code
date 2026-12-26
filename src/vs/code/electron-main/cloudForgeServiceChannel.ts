@@ -13,7 +13,7 @@ import { localize } from '../../nls.js';
 import type { ILogService } from '../../platform/log/common/log.js';
 import type { ICodeWindow } from '../../platform/window/electron-main/window.js';
 import { hasWorkspaceFileExtension, isSingleFolderWorkspaceIdentifier, isWorkspaceIdentifier, type IResolvedWorkspace } from '../../platform/workspace/common/workspace.js';
-import { CloudForgeServiceError, CloudForgeServiceProcess, type CloudForgeCoordinatorMethod, type CloudForgeServiceMethod } from './cloudForgeService.js';
+import { CloudForgeServiceError, CloudForgeServiceProcess, type CloudForgeBrokerMethod, type CloudForgeCoordinatorMethod, type CloudForgeServiceMethod } from './cloudForgeService.js';
 
 export interface CloudForgeCallSuccess {
 	readonly ok: true;
@@ -37,7 +37,8 @@ export type CloudForgeCoordinatorCommand =
 	| 'coordinatorListRuns'
 	| 'coordinatorGetRun'
 	| 'coordinatorPollRun'
-	| 'coordinatorCancelRun';
+	| 'coordinatorCancelRun'
+	| 'coordinatorDeleteRuns';
 
 const cloudForgeCoordinatorCommands: ReadonlySet<string> = new Set<CloudForgeCoordinatorCommand>([
 	'coordinatorStartRun',
@@ -47,6 +48,7 @@ const cloudForgeCoordinatorCommands: ReadonlySet<string> = new Set<CloudForgeCoo
 	'coordinatorGetRun',
 	'coordinatorPollRun',
 	'coordinatorCancelRun',
+	'coordinatorDeleteRuns',
 ]);
 
 const activeCoordinatorRunStatuses: ReadonlySet<string> = new Set([
@@ -2813,6 +2815,17 @@ export function validateCloudForgeCoordinatorParams(command: string, value: unkn
 				...(value.maxEvents === undefined ? {} : { maxEvents: value.maxEvents }),
 			};
 		}
+		case 'coordinatorDeleteRuns': {
+			const { runIds = [], batchIds = [] } = value;
+			if (
+				!hasOnlyKeys(value, ['runIds', 'batchIds']) || !Array.isArray(runIds) || !Array.isArray(batchIds) ||
+				runIds.length + batchIds.length < 1 || runIds.length + batchIds.length > 200 ||
+				!runIds.every(isOpaqueId) || !batchIds.every(isOpaqueId)
+			) {
+				return undefined;
+			}
+			return { runIds, batchIds };
+		}
 		case 'coordinatorCancelRun': {
 			const hasRunId = value.runId !== undefined;
 			const hasBatchId = value.batchId !== undefined;
@@ -3068,7 +3081,7 @@ function safeFailure(error: unknown): CloudForgeCallFailure {
 export interface ICloudForgeServiceConnection {
 	start(): Promise<void>;
 	stop(): Promise<void>;
-	call(method: CloudForgeServiceMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
+	call(method: CloudForgeServiceMethod | CloudForgeBrokerMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
 }
 
 /** The part of the windows main service the broker uses. */
@@ -3669,6 +3682,26 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		};
 	}
 
+	/** The coordinator's ids for the architectures that the window's open project has now. */
+	private async deploymentArchitectureIds(windowId: number, service: ICloudForgeServiceConnection): Promise<string[]> {
+		const workspaceId = this.windowWorkspaceIds.get(windowId);
+		if (workspaceId === undefined) {
+			return [];
+		}
+		const value = await service.call('identifyDeploymentArchitectures', { workspaceId });
+		if (!isRecord(value) || !Array.isArray(value.architectures)) {
+			throw new CloudForgeServiceError('SERVICE_ERROR');
+		}
+		const ids = new Set<string>();
+		for (const architecture of value.architectures) {
+			if (!isRecord(architecture) || !isOpaqueId(architecture.deploymentArchitectureId)) {
+				throw new CloudForgeServiceError('SERVICE_ERROR');
+			}
+			ids.add(architecture.deploymentArchitectureId);
+		}
+		return [...ids];
+	}
+
 	private trackWindowBatchScope(windowId: number, scopeId: string): void {
 		let scopes = this.windowBatchScopes.get(windowId);
 		if (!scopes) {
@@ -3866,8 +3899,18 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 					return { ok: true, value };
 				}
 				case 'coordinatorListRuns': {
+					// The coordinator keeps the runs of every project on this computer; a window lists only its own.
+					const architectureIds = await this.deploymentArchitectureIds(windowId, service);
+					if (architectureIds.length === 0) {
+						return { ok: true, value: { entries: [] } };
+					}
 					const coordinator = await this.ensureCoordinator();
-					return { ok: true, value: await coordinator.call('listDeploymentRuns', params) };
+					return { ok: true, value: await coordinator.call('listDeploymentRuns', { ...params, architectureIds }) };
+				}
+				case 'coordinatorDeleteRuns': {
+					const architectureIds = await this.deploymentArchitectureIds(windowId, service);
+					const coordinator = await this.ensureCoordinator();
+					return { ok: true, value: await coordinator.call('deleteDeploymentRuns', { ...params, architectureIds }) };
 				}
 				case 'coordinatorGetRun': {
 					const coordinator = await this.ensureCoordinator();
