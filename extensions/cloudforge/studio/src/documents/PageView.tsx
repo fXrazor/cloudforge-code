@@ -3,10 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { FileCode2, Folder, Link2, ListTree, LockKeyhole, Plus, Sparkles, Waypoints } from 'lucide-react';
+import { CircleCheckBig, FilePlus2, FileCode2, Folder, Link2, ListTree, LockKeyhole, Plus, Sparkles, Waypoints } from 'lucide-react';
 import { headingIndex } from '../../../src/documents/pageAround.ts';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
-import { editorRef, folderOf, joinPath, listOf, nameOf, pictureRef, propertyOf, readPageText, toEditorLinks, wikiRef } from '../../../src/documents/pageModel.ts';
+import { editorRef, folderOf, fromEditorLinks, joinPath, listOf, nameOf, pictureRef, propertyOf, readPageText, toEditorLinks, wikiRef } from '../../../src/documents/pageModel.ts';
 import type { OpenPage, PaneId } from '../../../src/documents/pageProtocol.ts';
 import { MAX_BODY } from '../../../src/documents/pageProtocol.ts';
 import { pageTypes, typeOf, workStatus } from '../../../src/documents/pageTypes.ts';
@@ -14,13 +14,14 @@ import { linkedName } from '../../../src/documents/pageViews.ts';
 import { isNote, numberOf } from '../../../src/documents/zettelkasten.ts';
 import type { PageElement } from '../pageLinks.ts';
 import type { PageHelp } from '../pageAsker.ts';
-import { askAbout, keepPicture, peekAt, post, startSending, stopSending, useShown } from './host.ts';
+import { askAbout, keepPicture, peekAt, post, splitPage, startSending, stopSending, useShown } from './host.ts';
 import { keepSource } from './keepSource.ts';
 import { Contents } from './Contents.tsx';
 import { LinkPreview } from './LinkPreview.tsx';
 import { createRoot } from 'react-dom/client';
 import { partOf } from '../../../src/documents/pageAround.ts';
 import { Markdown, OpenElement } from '../Markdown.tsx';
+import type { PageMove } from '../pageEditor/PageEditor.tsx';
 import type { LinkLook } from '../pageEditor/pagePlugins.ts';
 import { atEnd, flash, headingsIn, lineIn, readingAt } from './places.ts';
 import { NoteStrip } from './Notes.tsx';
@@ -73,6 +74,10 @@ function Page({ page }: { page: OpenPage }) {
 	useEffect(() => { const again = () => { reading.current = -2; tellReading(); }; window.addEventListener('focus', again); return () => window.removeEventListener('focus', again); }, []);
 
 	const help = useMemo((): PageHelp => ({ ask: (question, signal) => { send(); return askAbout(page.title, question, signal); }, chat: (text, task) => { send(); post({ type: 'chat', text: text.slice(0, 24_000), task }); } }), [page.title]);
+	/** Blocks can go to a page of their own; a link to it stays here. The last text goes to the file first. */
+	const moves = useMemo((): PageMove[] => { const go = (type: string) => async (title: string, body: string) => { send(); const made = await splitPage(type, title, fromEditorLinks(body)); return made && wikiRef(find(nameOf(made), path) ? made.replace(/\.[^.]+$/, '') : nameOf(made)); };
+		return [{ label: 'To a page of its own', icon: <FilePlus2/>, go: go('note') }, { label: 'To a new work item', icon: <CircleCheckBig/>, go: go('work') }]; }, [find, path]);
+	const tags = useMemo(() => { const count = new Map<string, number>(); for (const tag of pages.flatMap(item => item.tags)) { count.set(tag, (count.get(tag) ?? 0) + 1); } return [...count].sort((a, b) => b[1] - a[1]).map(([tag]) => tag); }, [pages]);
 	const parts = pages.filter(item => listOf(propertyOf(item, 'part of')).some(name => find(linkedName(name), item.path)?.path === path)); const done = read.tasks.filter(task => task.done).length;
 	const rename = (title: string) => { if (title.trim() && title.trim() !== page.title) { send(); post({ type: 'rename', title: title.trim() }); } };
 	const choices = [...new Set([...pageTypes.map(item => item.id), ...pages.map(item => item.type).filter(Boolean), type.id])];
@@ -93,7 +98,7 @@ function Page({ page }: { page: OpenPage }) {
 			{isNote(type.id) && <NoteStrip path={path} type={type.id} locked={page.readOnly} before={send}/>}
 			<Contents headings={read.headings} reading={at} go={goToIndex}/>
 			{page.readOnly ? <div className="page-read"><p className="page-notice" role="status">{page.body.length >= MAX_BODY ? 'This page is too long to edit here. Open it as text to change it.' : 'This page cannot be changed here.'}</p><OpenElement.Provider value={open}><Markdown text={text}/></OpenElement.Provider></div>
-				: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={text} onChange={write} limit={MAX_BODY - 2000} label={'Text of ' + page.title} elements={elements} onOpenElement={open} templates={templates} look={look} newPageRef={wikiRef} help={help} onPicture={async file => { const link = await keepPicture(file); return link && pictureRef(link); }}/></Suspense>}
+				: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={text} onChange={write} limit={MAX_BODY - 2000} label={'Text of ' + page.title} elements={elements} onOpenElement={open} templates={templates} look={look} newPageRef={wikiRef} help={help} moves={moves} tags={tags} onPicture={async file => { const link = await keepPicture(file); return link && pictureRef(link); }}/></Suspense>}
 		</article></div>
 		<LinkPreview place={place} pageAt={aim} open={open}/>
 		{sending && <Suspense fallback={null}><SendPage page={{ ...page, body: keepSource(base.current.source, latest.current) }} onClose={stopSending}/></Suspense>}

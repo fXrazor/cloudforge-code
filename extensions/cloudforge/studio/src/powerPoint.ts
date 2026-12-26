@@ -7,6 +7,7 @@
 // pictures that can be edited in PowerPoint. Without slide frames the whole design is one slide.
 // No DOM here; powerPointFile.ts draws the icons in the browser.
 
+import { withPlainTables } from './schema.ts';
 import { officeFont } from './fonts.ts';
 import { mindBorder, mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
 import { lineHead, type ArrowHeadId, type LinePattern } from './arrowHeads.ts';
@@ -384,7 +385,7 @@ function themeXml(): string {
 
 /** The slides in order and the icons they use, before the icons have been drawn. */
 export function powerPointSlides(whole: Architecture): { xml: string; pictures: readonly string[] }[] {
-	const architecture = withCardText(withoutHiddenNodes(whole));
+	const architecture = withPlainTables(withCardText(withoutHiddenNodes(whole)));
 	const frames = slideFrames(architecture);
 	return frames.length ? frames.map(frame => writeSlide(architecture, { ...frame.positions.visual, width: frame.width, height: frame.height }, frame)) : [writeSlide(architecture, wholeDesign(architecture))];
 }

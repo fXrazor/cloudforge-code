@@ -57,6 +57,7 @@ import { CloudChangeMarks } from './CloudChanges.tsx';
 import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
 import { MindMapMenu } from './MindMapMenu.tsx';
+import { settleTables } from './schema.ts';
 import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, settleMindMaps, type MindCommand, type MindDrop, type MindPlace, type MindTemplate } from './mindMap.ts';
 import { DrawingPins, OpenDoc } from './DocCard.tsx';
 import { lineCrossings } from './lineJumps.ts';
@@ -230,7 +231,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const [resizePreview, setResizePreview] = useState<{ scale: number; anchor: ResizeAnchor }>(); const resizing = useRef(false); if (resizePreview) { resizing.current = true; }
 	const architecture = useMemo(() => {
 		if (!resizePreview) { return saved; }
-		return settleMindMaps(saved, applyCanvasCommand(saved, { kind: 'resize', ids: selectedIds, mode, ...resizePreview }));
+		return settleTables(saved, settleMindMaps(saved, applyCanvasCommand(saved, { kind: 'resize', ids: selectedIds, mode, ...resizePreview })));
 	}, [saved, resizePreview, selectedIds, mode]);
 	const [nodes, setNodes] = useNodesState<CanvasNode>([]);
 	const openDoc = useContext(OpenDoc);
@@ -984,7 +985,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		{ id: 'frame', label: 'Frame', icon: Frame, run: () => addAt('frame') },
 	];
 	// Miro-style "+" handles on every side of one selected note, shape or text box.
-	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
+	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && !item.table && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 	// The <main> must stay the direct child of the menu: its right-click handler goes to that child.
 	return (
 		<DrawingPins.Provider value={pins}><CanvasActionMenu addHere={addHere} under={underPointer} onPick={id => { setSelectedConnectionId(''); pick(id, false, false); }} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
@@ -1051,7 +1052,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
 			onDrop={event => {
 				event.preventDefault(); if (mode !== 'visual') { return; }
-    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio|html?)$/i.test(entry.name));
+    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio|html?|sql|dbml|mmd)$/i.test(entry.name));
     if (file && flow) { const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }); void file.text().then(text => onPlaceDrawing(text, point)); return; }
     const ready = event.dataTransfer.getData('application/x-cloudforge-ready');
     if (ready && ready.length < 80 && flow) { onAddReady(ready, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }

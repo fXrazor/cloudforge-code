@@ -11,6 +11,8 @@ import { applyEdits, drawingName, elementKind, elementName, type EditSetup } fro
 import { componentBoxes } from './components.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
 import { boardText } from './kanban.ts';
+import { relationText, schemaOf } from './schemaDrawing.ts';
+import { toDbml } from './schemaText.ts';
 import type { Architecture } from './model.ts';
 import { visualAncestors } from './resourceHierarchy.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
@@ -35,10 +37,10 @@ function look(architecture: Architecture, words: string, marks: readonly HostCan
 		const box = boxes.get(item.id); if (!box) { return []; }
 		const resource = architecture.resources.find(entry => entry.id === item.id); const drawing = resource ? undefined : architecture.items.find(entry => entry.id === item.id)!;
 		const parent = resource ? visualAncestors(architecture, resource)[0]?.id : architecture.items.find(entry => entry.kind === 'frame' && entry.members.includes(item.id))?.id; const ref = agentRef(architecture, item.id);
-		const row = { on: ref, name: elementName(architecture, item.id).slice(0, 80), kind: drawing ? drawingName(drawing) : elementKind(architecture, item.id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), ...(parent ? { in: agentRef(architecture, parent) } : {}), ...(locked.has(item.id) ? { locked: true } : {}), ...(held.has(ref) ? { heldBy: held.get(ref) } : {}), ...(drawing?.kanban ? { board: boardText(drawing.kanban).slice(0, 4_000) } : {}) };
+		const row = { on: ref, name: elementName(architecture, item.id).slice(0, 80), kind: drawing ? drawingName(drawing) : elementKind(architecture, item.id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), ...(parent ? { in: agentRef(architecture, parent) } : {}), ...(locked.has(item.id) ? { locked: true } : {}), ...(held.has(ref) ? { heldBy: held.get(ref) } : {}), ...(drawing?.kanban ? { board: boardText(drawing.kanban).slice(0, 4_000) } : {}), ...(drawing?.table ? { table: toDbml(schemaOf(architecture, [drawing.id])).trim().slice(0, 4_000) } : {}) };
 		const said = `${row.on} ${row.name} ${row.kind}`.toLowerCase(); return !wanted.length || wanted.some(word => said.includes(word)) ? [row] : [];
 	});
-	const lines = architecture.connections.flatMap(link => { const from = endpointElementId(link.source); const to = endpointElementId(link.target); return from && to ? [{ from: agentRef(architecture, from), to: agentRef(architecture, to), ...(link.label ? { label: link.label.slice(0, 80) } : {}) }] : []; }).slice(0, 200);
+	const lines = architecture.connections.flatMap(link => { const from = endpointElementId(link.source); const to = endpointElementId(link.target); return from && to ? [{ from: agentRef(architecture, from), to: agentRef(architecture, to), ...(link.label ? { label: link.label.slice(0, 80) } : {}), ...(link.relation ? { relation: relationText(architecture, link) } : {}) }] : []; }).slice(0, 200);
 	const answer = (count: number) => ({ design: architecture.name, axes: 'x grows to the right, y grows downwards; x and y are the top left corner', selected: selected.slice(0, 20).map(id => agentRef(architecture, id)), elements: rows.slice(0, count), lines, ...(count < rows.length ? { more: `${rows.length - count} more elements. Use words to narrow the list down.` } : {}) });
 	let count = Math.min(rows.length, 400); while (count > 1 && JSON.stringify(answer(count)).length > answerLimit) { count = Math.floor(count * 0.7); }
 	return answer(count);

@@ -11,6 +11,7 @@
 // Zero React/DOM imports; tested directly in Node.
 
 import { parseKanban } from './kanban.ts';
+import { parseTable } from './schema.ts';
 import { isBlockId } from './blocks.ts';
 import type { BoardItem, DesignMode, Position } from './model.ts';
 import { parseMindNode } from './mindMap.ts';
@@ -89,6 +90,8 @@ export function parseItem(value: unknown): BoardItem | undefined {
 	if (lanes) { item.lanes = lanes; }
 	const kanban = value.kind === 'shape' ? parseKanban(value.kanban) : undefined;
 	if (kanban) { item.kanban = kanban; }
+	const table = value.kind === 'shape' && !kanban ? parseTable(value.table) : undefined;
+	if (table) { item.table = table; }
 	const mind = value.kind === 'text' ? parseMindNode(value.mind) : undefined;
 	if (mind) { item.mind = mind; }
 	const tags = parseNoteTags(value.tags);

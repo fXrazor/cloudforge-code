@@ -1,3 +1,4 @@
+import { Loading } from './Loading.tsx';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Search, StickyNote, Type, Frame, Square, Circle, Diamond } from 'lucide-react';
 import type { CatalogueEntry, Provider } from './model.ts';
@@ -86,7 +87,7 @@ export function QuickAdd({ at, containerName, defaultProvider, onPick, onClose }
 					{choice.kind === 'resource' && recent.includes(choice.key) && !query && <span className="quick-add-provider">Recent</span>}
 				</li>;
 			})}
-			{!choices.length && <li className="quick-add-empty" role="presentation">{failed && !Object.keys(catalogues).length ? 'The provider catalogue could not be loaded.' : Object.keys(catalogues).length ? 'Nothing matches “' + query + '”.' : 'Loading the provider catalogue…'}</li>}
+			{!choices.length && <li className="quick-add-empty" role="presentation">{failed && !Object.keys(catalogues).length ? 'The provider catalogue could not be loaded.' : Object.keys(catalogues).length ? 'Nothing matches “' + query + '”.' : <Loading>Loading the provider catalogue…</Loading>}</li>}
 		</ul>
 		<footer className="quick-add-hint">{containerName ? 'Goes into ' + containerName + ' · ' : ''}↑↓ choose · Enter add · Tab provider · Esc close</footer>
 	</div>;

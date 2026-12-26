@@ -1,3 +1,4 @@
+import { Loading } from './Loading.tsx';
 import { IdentityInspector } from './IdentityInspector.tsx';
 import { ExistingCloudResourcePicker, type ExistingCloudProps } from './ExistingCloudResourcePicker.tsx';
 import { quickStartValue } from './quickStartDefaults.ts';
@@ -318,7 +319,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
     <LiveOfferingPicker noun="VM size" location={vmLocation} loading={!!vmOfferingState?.loading} loaded={!!vmOfferingPayload} problem={problemOf(vmOfferingPayload, vmSizesStatusNotice)} rows={rows} columns={columns} value={display} onSelect={update} onLoad={refresh => azureVmOfferings.onLoad(vmLocation, refresh)} notice={vmPricesNotice(vmPrices, vmOs)}>
-     {priceProblem && <p className="field-help">{priceProblem}{vmPrices?.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
+     {priceProblem && <p className="field-help">{priceProblem}{vmPrices?.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" aria-busy={!!vmPriceState?.loading || undefined} disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
     </LiveOfferingPicker>
    </div>;
@@ -523,7 +524,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 								azureVmOfferings.onLoad(next);
 							}
 						}} {...(regionField ? binding({kind:'region'}) : {})}/>}
-						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'You can edit other arguments in the Terraform tab. Studio keeps them when you save.' : 'Loading provider fields…'}</p>}
+						{!hasAny && resource.kind !== 'module' && (catalogueLoaded ? <p className="field-help" role="status">You can edit other arguments in the Terraform tab. Studio keeps them when you save.</p> : <Loading>Loading provider fields…</Loading>)}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
 						{pool.length > 0 && <details className="nested-block" open>
 							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
@@ -557,7 +558,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					<summary>Child module interface<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Rust Stage 7'}</span></summary>
 					<div className="form-section-body">
 						<div className="module-inspect-actions">
-							<button type="button" className="quiet-button" disabled={moduleInspection.loading} onClick={moduleInspection.onInspect}>
+							<button type="button" className="quiet-button" aria-busy={moduleInspection.loading || undefined} disabled={moduleInspection.loading} onClick={moduleInspection.onInspect}>
 								{moduleInspection.loading ? 'Inspecting module…' : moduleInspection.inspection ? 'Refresh module inspection' : 'Inspect child module'}
 							</button>
 						</div>
@@ -733,7 +734,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 				<summary>VM image presets<span className="schema-type">{vmImagePayload?.status === 'ok' ? vmImagePayload.images.length + ' live' : 'Optional'}</span></summary>
 				<div className="form-section-body">
 					<div className="live-sku-bar">
-						<button type="button" className="quiet-button" disabled={!!vmImageState?.loading} onClick={() => azureVmImageOfferings.onLoad(vmImageLocation, !!vmImagePayload)}>
+						<button type="button" className="quiet-button" aria-busy={!!vmImageState?.loading || undefined} disabled={!!vmImageState?.loading} onClick={() => azureVmImageOfferings.onLoad(vmImageLocation, !!vmImagePayload)}>
 							{vmImageState?.loading ? 'Loading VM images…' : vmImagePayload ? 'Refresh VM images (' + vmImageLocation + ')' : 'Load live VM images (' + vmImageLocation + ')'}
 						</button>
 					</div>
@@ -756,7 +757,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 				<summary>Cloud SQL tier presets<span className="schema-type">{gcpSqlPayload?.status === 'ok' ? gcpSqlPayload.tiers.length + ' live' : 'Optional'}</span></summary>
 				<div className="form-section-body">
 					<div className="live-sku-bar">
-						<button type="button" className="quiet-button" disabled={!!gcpSqlState?.loading} onClick={() => gcpSqlOfferings.onLoad(gcpSqlLocation, !!gcpSqlPayload)}>
+						<button type="button" className="quiet-button" aria-busy={!!gcpSqlState?.loading || undefined} disabled={!!gcpSqlState?.loading} onClick={() => gcpSqlOfferings.onLoad(gcpSqlLocation, !!gcpSqlPayload)}>
 							{gcpSqlState?.loading ? 'Loading Cloud SQL tiers…' : gcpSqlPayload ? 'Refresh Cloud SQL tiers (' + gcpSqlLocation + ')' : 'Load live Cloud SQL tiers (' + gcpSqlLocation + ')'}
 						</button>
 					</div>

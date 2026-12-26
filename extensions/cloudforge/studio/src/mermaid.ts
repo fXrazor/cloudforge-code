@@ -86,7 +86,7 @@ function splitOutside(line: string): string[] {
 }
 
 /** Layers from the longest way in, then a few sweeps that line each node up with its neighbours so fewer lines cross. */
-function layered(chart: Flowchart): string[][] {
+export function layered(chart: Pick<Flowchart, 'nodes' | 'edges' | 'groups'>): string[][] {
 	const ids = [...chart.nodes.keys()]; const next = new Map(ids.map(id => [id, [] as string[]])); chart.edges.forEach(edge => next.get(edge.from)!.push(edge.to));
 	const state = new Map<string, 1 | 2>(); const forward: Edge[] = []; const order: string[] = [];
 	for (const root of ids) {

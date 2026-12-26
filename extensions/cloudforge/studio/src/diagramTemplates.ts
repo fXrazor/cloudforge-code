@@ -12,13 +12,14 @@ import { elementEndpoint, type EndpointPort } from './connectionEndpoints.ts';
 import { drawFlowchart, parseFlowchart } from './mermaid.ts';
 import { applyMindCommand, layoutMindMap, mindMapItems, mindTemplates, outlineFromText, type MindTemplate } from './mindMap.ts';
 import type { Architecture, BoardItem, DesignConnection } from './model.ts';
+import { drawSchemaText } from './schemaDrawing.ts';
 import { shapeLooks, type ShapeId, type ShapeLookId } from './shapes.ts';
 
 type Drawing = Pick<Architecture, 'items' | 'connections'>;
 type Look = Partial<BoardItem>;
 type LineLook = Partial<Omit<DesignConnection, 'id' | 'source' | 'target'>> & { from?: EndpointPort; to?: EndpointPort; /** How far along that side the line sits, 0 to 1. */ fromAt?: number; toAt?: number };
 
-export const diagramGroups = ['Mind maps', 'Flow and process', 'Software and data', 'Plans and teams', 'Ideas and decisions'] as const;
+export const diagramGroups = ['Mind maps', 'Flow and process', 'Databases', 'Software and data', 'Plans and teams', 'Ideas and decisions'] as const;
 export type DiagramGroup = typeof diagramGroups[number];
 export interface DiagramTemplate { readonly id: string; readonly title: string; readonly detail: string; readonly group: DiagramGroup; readonly words: string; readonly draw: (pen: Pen) => void }
 
@@ -49,6 +50,8 @@ class Pen {
 	board(title: string, columns: readonly string[], cards: readonly string[]) {
 		const kanban = newKanban(columns, this.makeId); this.items.push(kanbanItem(title, { ...kanban, cards: cards.map(card => ({ id: this.makeId(), column: kanban.columns[0].id, title: card })) }, this.makeId(), { x: 0, y: 0 }));
 	}
+	/** Real tables with their relations, from DBML. */
+	tables(dbml: string) { const drawing = drawSchemaText(dbml, { x: 0, y: 0 }, this.makeId)!.drawing; this.items.push(...drawing.items); this.connections.push(...drawing.connections); }
 	line(from: string, to: string, { from: out = 'output', to: into = 'input', fromAt, toAt, ...look }: LineLook = {}) {
 		const end = (id: string, port: EndpointPort, at?: number) => elementEndpoint(id, port, at === undefined ? undefined : port === 'input' || port === 'output' ? { x: port === 'input' ? 0 : 1, y: at } : { x: at, y: port === 'top' ? 0 : 1 });
 		this.connections.push({ id: this.makeId(), source: end(from, out, fromAt), target: end(to, into, toAt), routing: 'elbow', width: 2, ...look });
@@ -66,6 +69,101 @@ class Pen {
 
 const none = { endArrow: false } as const;
 const heads = (startHead: ArrowHeadId | undefined, endHead: ArrowHeadId | undefined): LineLook => ({ startArrow: !!startHead, endArrow: !!endHead, ...(startHead ? { startHead } : {}), ...(endHead ? { endHead } : {}) });
+
+const shopTables = `Table customers [headercolor: #1f6feb] {
+  id integer [pk, increment]
+  name varchar(120) [not null]
+  email varchar(255) [not null, unique]
+}
+Table orders {
+  id integer [pk, increment]
+  customer_id integer [not null, ref: > customers.id]
+  status varchar(20) [not null, default: 'new']
+  placed_at timestamp [not null, default: \`now()\`]
+}
+Table order_lines {
+  order_id integer [pk, ref: > orders.id]
+  product_id integer [pk, ref: > products.id]
+  quantity integer [not null, default: 1]
+  price numeric(10,2) [not null]
+}
+Table products [headercolor: #0f9d8a] {
+  id integer [pk, increment]
+  title varchar(200) [not null]
+  price numeric(10,2) [not null]
+}`;
+const accountTables = `Table organisations [headercolor: #1f6feb] {
+  id uuid [pk]
+  name varchar(120) [not null]
+}
+Table users {
+  id uuid [pk]
+  email varchar(255) [not null, unique]
+  created_at timestamp [not null, default: \`now()\`]
+}
+Table members {
+  organisation_id uuid [pk, ref: > organisations.id]
+  user_id uuid [pk, ref: > users.id]
+  role_id integer [not null, ref: > roles.id]
+}
+Table roles [headercolor: #0f9d8a] {
+  id integer [pk, increment]
+  name varchar(60) [not null, unique]
+  may_deploy boolean [not null, default: false]
+}
+Table sessions [headercolor: #6b7285] {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  expires_at timestamp [not null]
+}`;
+const starTables = `Table sales_facts {
+  id bigint [pk, increment]
+  date_id integer [not null, ref: > dates.id]
+  product_id integer [not null, ref: > products.id]
+  shop_id integer [not null, ref: > shops.id]
+  quantity integer [not null]
+  amount numeric(12,2) [not null]
+}
+Table dates [headercolor: #0f9d8a] {
+  id integer [pk]
+  day date [not null, unique]
+  month integer [not null]
+  year integer [not null]
+}
+Table products [headercolor: #0f9d8a] {
+  id integer [pk]
+  name varchar(200) [not null]
+  category varchar(80)
+}
+Table shops [headercolor: #0f9d8a] {
+  id integer [pk]
+  name varchar(120) [not null]
+  country varchar(60)
+}`;
+const blogTables = `Table authors [headercolor: #1f6feb] {
+  id integer [pk, increment]
+  name varchar(120) [not null]
+}
+Table posts {
+  id integer [pk, increment]
+  author_id integer [not null, ref: > authors.id]
+  title varchar(200) [not null]
+  body text
+  published_at timestamp
+}
+Table comments [headercolor: #6b7285] {
+  id integer [pk, increment]
+  post_id integer [not null, ref: > posts.id]
+  body text [not null]
+}
+Table post_tags {
+  post_id integer [pk, ref: > posts.id]
+  tag_id integer [pk, ref: > tags.id]
+}
+Table tags [headercolor: #0f9d8a] {
+  id integer [pk, increment]
+  name varchar(60) [not null, unique]
+}`;
 
 export const diagramTemplates: readonly DiagramTemplate[] = [
 	// ---- Mind maps
@@ -109,10 +207,10 @@ export const diagramTemplates: readonly DiagramTemplate[] = [
 		const say = (from: number, to: number, at: number, label: string, answer = false) => pen.line(life[from], life[to], { from: to > from ? 'output' : 'input', to: to > from ? 'input' : 'output', fromAt: at, toAt: at, routing: 'straight', label, labelPosition: 'above', labelFontSize: 13, ...(answer ? { pattern: 'dashed', endHead: 'open' } as const : {}) });
 		say(0, 1, 0.12, 'POST /orders'); say(1, 2, 0.34, 'save order'); say(2, 1, 0.58, 'order 42', true); say(1, 0, 0.82, '201 created', true);
 	} },
-	{ id: 'erd', title: 'Entity relationship', detail: 'Tables, keys and how they relate', group: 'Software and data', words: 'erd er database tables keys crows foot one many schema', draw: pen => {
-		const customer = pen.table(0, 0, 'Customer', ['id  (key)', 'name', 'email'], 'blue'); const order = pen.table(330, 0, 'Order', ['id  (key)', 'customer_id', 'placed_at'], 'violet'); const line = pen.table(660, 0, 'Order line', ['order_id', 'product_id', 'quantity'], 'violet'); const product = pen.table(660, 220, 'Product', ['id  (key)', 'title', 'price'], 'teal');
-		pen.line(customer, order, heads('bar', 'many')); pen.line(order, line, heads('bar', 'many')); pen.line(product, line, { from: 'top', to: 'bottom', ...heads('bar', 'many') });
-	} },
+	{ id: 'erd', title: 'Database diagram (ERD)', detail: 'Tables, keys and how they relate', group: 'Databases', words: 'entity relationship erd er database tables keys crows foot one many schema sql shop store orders', draw: pen => pen.tables(shopTables) },
+	{ id: 'erd-accounts', title: 'Users and access', detail: 'People, teams, roles and sessions', group: 'Databases', words: 'entity relationship erd database tables schema sql login auth permission role saas tenant multi', draw: pen => pen.tables(accountTables) },
+	{ id: 'erd-warehouse', title: 'Star schema', detail: 'Sales facts with their dimensions', group: 'Databases', words: 'entity relationship erd database tables schema sql data warehouse fact dimension analytics reporting bi', draw: pen => pen.tables(starTables) },
+	{ id: 'erd-blog', title: 'Posts and tags', detail: 'Writing, comments, and many to many', group: 'Databases', words: 'entity relationship erd database tables schema sql blog content cms many', draw: pen => pen.tables(blogTables) },
 	{ id: 'class', title: 'Class diagram', detail: 'Classes, what they hold and inherit', group: 'Software and data', words: 'uml object oriented inheritance interface code', draw: pen => {
 		const base = pen.table(170, 0, 'Resource', ['+ name', '+ region', 'deploy()'], 'violet'); const vm = pen.table(0, 220, 'VirtualMachine', ['+ size', 'restart()']); const store = pen.table(340, 220, 'Storage', ['+ tier', 'upload()']); const disk = pen.table(0, 410, 'Disk', ['+ sizeGb'], 'grey');
 		pen.line(vm, base, { from: 'top', to: 'bottom', ...heads(undefined, 'triangle-hollow') }); pen.line(store, base, { from: 'top', to: 'bottom', ...heads(undefined, 'triangle-hollow') }); pen.line(vm, disk, { from: 'bottom', to: 'top', ...heads('diamond', undefined) });

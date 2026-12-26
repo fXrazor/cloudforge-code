@@ -22,7 +22,7 @@ export interface Shown {
 	/** The page the graph pane follows. */ readonly around?: string; /** The architectures of the project, and the deleted ones. */ readonly architectures: ArchitectureNames; readonly graphs: Readonly<Record<GraphKind, GraphSettings>>;
 }
 let shown: Shown = { pages: [], byPath: new Map(), folder: 'docs', root: '', project: '', resources: [], architectures: { here: [], deleted: [] }, sending: false, find: () => undefined, ready: false, panes: [], look: pageLook(undefined), graphs: graphDefaults };
-const listeners = new Set<() => void>(); const pictures = new Map<string, (link: string | undefined) => void>(); const peeks = new Map<string, ((body: string) => void)[]>();
+const listeners = new Set<() => void>(); const splits = new Map<string, (path: string | undefined) => void>(); const pictures = new Map<string, (link: string | undefined) => void>(); const peeks = new Map<string, ((body: string) => void)[]>();
 const set = (next: Partial<Shown>) => { shown = { ...shown, ...next }; for (const listener of listeners) { listener(); } };
 
 window.addEventListener('message', (event: MessageEvent<ToPage>) => {
@@ -39,6 +39,7 @@ window.addEventListener('message', (event: MessageEvent<ToPage>) => {
 		case 'around': set({ around: message.path }); return;
 		case 'graph': set({ graphs: { ...shown.graphs, [message.kind]: message.settings } }); return;
 		case 'peek': { const waiting = peeks.get(message.path) ?? []; peeks.delete(message.path); for (const show of waiting) { show(message.body); } return; }
+		case 'split': splits.get(message.id)?.(message.path); splits.delete(message.id); return;
 		case 'picture': pictures.get(message.id)?.(message.link); pictures.delete(message.id); return;
 	}
 });
@@ -59,6 +60,8 @@ export const useShown = () => useSyncExternalStore(listener => { listeners.add(l
 export const remembered = <T extends object>(first: T): T => ({ ...first, ...(api()?.getState() as Partial<T> | undefined) });
 export const remember = (state: object) => { api()?.setState({ ...(api()?.getState() as object | undefined), ...state }); };
 
+/** Writes a part of the open page as a page of its own and gives back where it is. */
+export const splitPage = (pageType: string, title: string, body: string) => new Promise<string | undefined>(done => { const id = crypto.randomUUID(); splits.set(id, done); post({ type: 'split', id, pageType, title: title.slice(0, 200), body }); });
 const maxPicture = 10_000_000;
 /** Keeps a picture with the project's documents and gives back the link to it. */
 export async function keepPicture(file: File): Promise<string | undefined> {

@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Loading } from './Loading.tsx';
 import { useContext, useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Layers3, LockKeyhole, Plus, Undo2, X } from 'lucide-react';
@@ -80,7 +81,7 @@ function Table({ variables, planFile, onPlanFile }: Props) {
 			{onPlanFile && saved.includes(column) && <label><input type="radio" name="plan-environment" checked={planFile === column} onChange={() => onPlanFile(column)}/>Plan with this</label>}</th>; })}</tr></thead>
 			<tbody>{shown.map(row => <tr key={row.variable.id} className={row.differs ? 'differs' : undefined}><th scope="row"><code>{row.variable.name}</code>{row.variable.description && <small title={row.variable.description}>{row.variable.description}</small>}</th><td>{cell(row, '', row.shared)}</td>{columns.map(column => <td key={column}>{cell(row, column, row.cells[column])}</td>)}</tr>)}
 				{!shown.length && <tr><td colSpan={columns.length + 2}>{variables.length ? 'Nothing differs and nothing is missing.' : 'This design has no variables yet.'}</td></tr>}</tbody></table></div>
-		<footer><p role="status">{busy ? 'Saving…' : loading || !inventory.files ? 'Reading values…' : status}</p>
+		<footer>{busy || loading || !inventory.files ? <Loading>{busy ? 'Saving…' : 'Reading values…'}</Loading> : <p role="status">{status}</p>}
 			{planFile && onPlanFile && <button type="button" className="quiet-button" onClick={() => onPlanFile(undefined)}>Plan with shared values only</button>}
 			{orphans.length > 0 && <p>Still deployed, but the variables file is gone: {orphans.map(item => `${item.name} (${resourcesText(item.resources)})`).join(', ')}. Add the environment again with the same name to change or destroy it.</p>}
 			<p>{states ? <><strong>Each environment has its own Terraform state.</strong> A plan of one never changes another. Secrets are also kept for each environment.{states.shared.environment ? <> {states.shared.environment} uses the state this architecture was first deployed with.</> : null}</> : states === null ? <>This architecture keeps its state somewhere else, so CloudForge cannot show what is deployed for each environment.</> : <>What is deployed for each environment shows after the values are read.</>}</p></footer>

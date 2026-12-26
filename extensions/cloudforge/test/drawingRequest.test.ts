@@ -24,3 +24,8 @@ test('the last readable drawing in an answer is taken', () => {
 	assert.equal(drawingIn('```\nflowchart LR\n A --> B\n```'), 'flowchart LR\n A --> B');
 	assert.equal(drawingIn(`${block('pie\n "a": 1')} and \`\`\`hcl\nresource "x" "y" {}\n\`\`\``), undefined);
 });
+
+test('a database diagram is a drawing, and the answer to it is found', () => {
+	assert.deepEqual(['draw an ERD for a web shop', 'make an entity relationship diagram of our orders', 'what is an ERD?'].map(asksForDrawing), [true, true, false]);
+	assert.match(drawingIn('Here it is.\n\n```mermaid\nerDiagram\n  USER ||--o{ ORDER : places\n```')!, /^erDiagram/);
+});

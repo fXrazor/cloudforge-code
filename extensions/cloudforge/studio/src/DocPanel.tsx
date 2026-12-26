@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { lazy, Suspense, useState, type Dispatch } from 'react';
-import { BookPlus, FileCode2, FileSymlink, FileText, LocateFixed, LockKeyhole, Maximize2, Minimize2, PencilLine, Trash2, X } from 'lucide-react';
+import { BookPlus, FileCode2, FileSymlink, FileText, LocateFixed, LockKeyhole, Maximize2, Minimize2, PencilLine, SquareArrowOutUpRight, Trash2, X } from 'lucide-react';
 import type { Action, BoardItem, Resource } from './model.ts';
 import { docKindIds, docKinds, docLimit, type DocKind } from './elementDocs.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -21,7 +21,7 @@ export const PageEditor = lazy(() => import('./pageEditor/PageEditor.tsx'));
 export const pageTemplates = docKindIds.filter(id => docKinds[id].body).map(id => ({ label: docKinds[id].card, body: docKinds[id].body }));
 
 /** The page beside the canvas: the Markdown documentation of one element. */
-export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLocate, onOpenElement, onSend, onKeep, onOpenFile, help }: { /** Opens the project page in a tab of its own. */ onOpenFile?: (file: string) => void; /** The writing help. */ help?: PageHelp; element: Resource | BoardItem; dispatch: Dispatch<Action>; onClose: () => void; onLocate: () => void;
+export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLocate, onOpenElement, onSend, onKeep, onOpenFile, help, onSplit, onDraw }: { /** A part of the page becomes a card of its own; gives back its id. */ onSplit?: (title: string, body: string) => Promise<string | undefined>; /** Draws the text of a diagram on the canvas. */ onDraw?: (text: string) => void; /** Opens the project page in a tab of its own. */ onOpenFile?: (file: string) => void; /** The writing help. */ help?: PageHelp; element: Resource | BoardItem; dispatch: Dispatch<Action>; onClose: () => void; onLocate: () => void;
 	/** What a page can link to, and what following such a link does. */
 	elements: readonly PageElement[]; onOpenElement: (ref: string) => void;
 	/** The pages and boards that mention this element. */
@@ -49,7 +49,7 @@ export function DocPanel({ element, elements, backlinks, dispatch, onClose, onLo
 			{/* Keeps its place while there is nothing to remove: saving on a click must not move the buttons beside it. */ !card && <button type="button" className="doc-remove" style={saved ? undefined : { visibility: 'hidden' }} aria-label={file ? 'Take the page off this element' : 'Remove documentation'} title={file ? 'Take it off this element. The page stays in the project documents.' : 'Remove documentation'} onClick={remove}><Trash2 size={14}/></button>}
 		</div>}
 		{locked ? <div className="doc-read"><Markdown text={saved}/></div> : source ? <textarea className="doc-editor" aria-label="Documentation in Markdown" autoFocus spellCheck maxLength={docLimit} value={draft} onChange={event => setDraft(event.target.value)} onBlur={flush}/>
-			: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={draft} onChange={setDraft} limit={docLimit} label={'Page of ' + (title || 'this element')} elements={elements} onOpenElement={onOpenElement} templates={pageTemplates} help={help}/></Suspense>}
+			: <Suspense fallback={<div className="page-editor" aria-busy="true"/>}><PageEditor value={draft} onChange={setDraft} limit={docLimit} label={'Page of ' + (title || 'this element')} elements={elements} onOpenElement={onOpenElement} templates={pageTemplates} help={help} onDraw={onDraw} moves={onSplit && [{ label: 'To a card of its own', icon: <SquareArrowOutUpRight/>, go: onSplit }]}/></Suspense>}
 		<PageBacklinks pages={backlinks} onOpen={onOpenElement}/>
 		{!draft.trim() && !file && <div className="doc-starters"><span>Start from</span>{docKindIds.filter(id => id !== 'note' && id !== 'slo').map(id => <button key={id} type="button" onClick={() => write(docKinds[id].body, id)}>{docKinds[id].label}</button>)}</div>}
 	</aside>;

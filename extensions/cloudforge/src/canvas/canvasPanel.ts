@@ -861,7 +861,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 		panel.webview.html = this.buildHtml(panel.webview, studioAvailable);
 
 		const messageListener = panel.webview.onDidReceiveMessage(raw => {
-			void this.handleMessage(raw);
+			// A number comes along when somebody clicked for it. It goes back when the work is done, so that the control stops moving.
+			const { work, ...rest } = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>; const asked = typeof work === 'number';
+			const handled = this.handleMessage(asked ? rest : raw);
+			void (asked ? handled.finally(() => { if (this.panel === panel) { this.post({ type: 'workDone', work }); } }) : handled);
 		});
 		const visibilityListener = panel.onDidChangeViewState(({ webviewPanel }) => {
 			if (webviewPanel.active) {

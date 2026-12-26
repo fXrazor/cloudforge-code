@@ -18,7 +18,7 @@ import type { LiveSchemaMap } from './liveSchema.ts';
 import { catalogueReady, loadCatalogue, groupServices, technologySections, downloadedCatalogue, paletteEntries, paletteSchemaChoices, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
-import { CloudDownload, ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, Component as ComponentIcon, MapPin, Images } from 'lucide-react';
+import { CloudDownload, LoaderCircle, ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, Component as ComponentIcon, MapPin, Images } from 'lucide-react';
 import { DiagramResults, DiagramTiles } from './DiagramLibrary.tsx';
 import { findDiagrams } from './diagramTemplates.ts';
 
@@ -184,9 +184,9 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
     </select>
    </label>
    <div className="lib-region-status">
-    <span id="region-source" className="lib-docs" role="status">{regionSource} · {regions.length} {regions.length === 1 ? 'region' : 'regions'}{notice && <span>{notice}</span>}</span>
+    <span id="region-source" className="lib-docs" role="status">{regionSource} · {regions.length} {regions.length === 1 ? 'region' : 'regions'}{notice && <span>{loading && <LoaderCircle size={11} className="spin" aria-hidden="true"/>}{notice}</span>}</span>
     {provider === 'azure' && onChooseSubscription && <button type="button" className="quiet-button" onClick={onChooseSubscription} title="Choose the Azure subscription this project deploys to" aria-label="Choose Azure subscription">Subscription…</button>}
-    {onDiscover && <button type="button" className="quiet-button" disabled={loading} onClick={() => onDiscover(provider)}>{source?.discovery === 'ok' ? 'Refresh' : 'Check live'}</button>}
+    {onDiscover && <button type="button" className="quiet-button" aria-busy={loading || undefined} disabled={loading} onClick={() => onDiscover(provider)}>{source?.discovery === 'ok' ? 'Refresh' : 'Check live'}</button>}
    </div></>}
    <label className="lab-search"><Search size={14}/><input aria-label="Search resource library" placeholder="Search resources and icons" value={search} onChange={event=>{onSearch(event.target.value);setServiceKey('');setLimit(80);}}/></label>
 

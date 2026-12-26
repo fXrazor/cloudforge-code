@@ -35,6 +35,7 @@ export type ToPage =
 	| { readonly type: 'page'; readonly page: OpenPage }
 	| { readonly type: 'show'; readonly view: LibraryViewId; readonly pageType?: string }
 	| { readonly type: 'picture'; readonly id: string; /** Relative to the page. */ readonly link?: string }
+	/** Where the part of a page went, or nothing when it could not be written. */ | { readonly type: 'split'; readonly id: string; readonly path?: string }
 	| { readonly type: 'pageAnswer'; readonly answer: PageAnswer }
 	| { readonly type: 'do'; readonly action: 'send' }
 	/** Scrolls to a heading, by its place among the headings. */ | { readonly type: 'do'; readonly action: 'heading'; readonly index: number }
@@ -50,6 +51,7 @@ export type FromPage =
 	/** The writing help inside the page, and a part of the page for the chat. */ | { readonly type: 'pageAsk'; readonly ask: PageAsk } | { readonly type: 'pageStop'; readonly id: string } | { readonly type: 'chat'; readonly text: string; readonly task: string }
 	| { readonly type: 'edit'; readonly rev: number; readonly body: string }
 	| { readonly type: 'property'; /** Missing for the page that is open. */ readonly path?: string; readonly key: string; readonly value?: PropertyValue }
+	/** A part of the open page becomes a page of its own. */ | { readonly type: 'split'; readonly id: string; readonly pageType: string; readonly title: string; readonly body: string }
 	| { readonly type: 'rename'; readonly title: string }
 	| { readonly type: 'open'; readonly path?: string; /** A name that a page links to, for a page that may not exist yet. */ readonly name?: string; readonly heading?: string; readonly beside?: boolean }
 	| { readonly type: 'look'; readonly look: PageLook }
@@ -86,6 +88,7 @@ export function fromPage(raw: unknown): FromPage | undefined {
 		case 'edit': return text(message.body, MAX_BODY) && Number.isInteger(message.rev) ? { type, rev: message.rev as number, body: message.body } : undefined;
 		case 'property': return propertyKey(key) && (value === undefined || propertyValue(value)) && (path === undefined || inProject(path)) ? { type, key, ...(value === undefined ? {} : { value }), ...(path === undefined ? {} : { path }) } : undefined;
 		case 'rename': return text(title, 200) && title.trim() ? { type, title } : undefined;
+		case 'split': return text(message.id, 60) && text(message.pageType, 40) && /^[a-z]+$/.test(message.pageType) && text(title, 200) && title.trim() && text(message.body, MAX_BODY) ? { type, id: message.id, pageType: message.pageType, title: title.trim(), body: message.body } : undefined;
 		case 'open': return (path === undefined || inProject(path)) && (name === undefined || text(name, 300) && !!name.trim()) && (path !== undefined || name !== undefined) ? { type, ...(path === undefined ? {} : { path }), ...(name === undefined ? {} : { name }), ...(text(message.heading, 300) && message.heading ? { heading: message.heading } : {}), beside: message.beside === true } : undefined;
 		case 'peek': return inProject(path) ? { type, path } : undefined;
 		case 'file': return text(message.link, 2000) && message.link ? { type, link: message.link } : undefined;

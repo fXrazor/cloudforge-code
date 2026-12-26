@@ -58,6 +58,7 @@ test('types: unknown ones work, status has the words of its type', () => {
 test('messages from a page are checked', () => {
 	assert.deepEqual(fromPage({ type: 'open', path: 'docs/a.md', extra: 1 }), { type: 'open', path: 'docs/a.md', beside: false }); assert.equal(fromPage({ type: 'open', path: '../secret.md' }), undefined); assert.equal(fromPage({ type: 'tick', path: 'a\\..\\b.md', line: 1, text: 'x', done: true }), undefined);
 	assert.equal(fromPage({ type: 'property', key: 'a: b\nc', value: 'x' }), undefined); assert.equal(fromPage({ type: 'property', key: 'due', value: { a: 1 } }), undefined); assert.deepEqual(fromPage({ type: 'property', key: 'due' }), { type: 'property', key: 'due' }); assert.equal(fromPage({ type: 'edit', rev: 1, body: 'x'.repeat(300_001) }), undefined);
+	assert.deepEqual(fromPage({ type: 'split', id: 'a', pageType: 'work', title: ' Restore ', body: 'Text' }), { type: 'split', id: 'a', pageType: 'work', title: 'Restore', body: 'Text' }); assert.equal(fromPage({ type: 'split', id: 'a', pageType: '../x', title: 'Restore', body: '' }), undefined);
 	assert.equal(fromPage({ type: 'resource', address: 'command:evil' }), undefined); assert.equal(fromPage({ type: 'create', pageType: '../x' }), undefined); assert.equal(fromPage({ type: 'constructor' }), undefined); assert.equal(fromPage(null), undefined);
 	assert.equal(pictureKind(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1])), 'png'); assert.equal(pictureKind(new TextEncoder().encode('<svg onload=')), undefined);
 });

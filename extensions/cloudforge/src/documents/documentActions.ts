@@ -69,6 +69,12 @@ export class DocumentActions {
 			await workspace.fs.writeFile(this.index.uriOf(path)!, new TextEncoder().encode(newPageText(title, start, body ?? (own === undefined ? type.body : pageBody(own))))); return path;
 		} catch { void window.showErrorMessage(l10n.t('CloudForge could not make the page in {0}. Check that you may write to that folder.', folder)); return undefined; }
 	}
+	/** A part of a page as a page of its own. What it links to stays the same, also from another folder; work stays a part of where it was written. */
+	async split(from: string, typeId: string, title: string, body: string): Promise<string | undefined> {
+		const type = typeOf(typeId); const folder = [this.index.folder, type.folder].filter(Boolean).join('/'); const here = [folderOf(from), 'part.md'].filter(Boolean).join('/');
+		const text = relinkPage(body, here, { before: here, after: folder + '/part.md' }, this.index.names);
+		return this.create(type, title, type.id === 'work' ? { 'part of': `[[${nameOf(from)}]]` } : {}, text, folder);
+	}
 	/** Puts a part of a page in the message box of the chat, as a quote, with the page it is from. */
 	async chat(path: string, title: string, part: string, task: string): Promise<void> {
 		const quote = part.trim() && part.trim().split('\n').map(line => '> ' + line).join('\n'); const text = `${l10n.t('About the page “{0}” ({1}):', title, path)}\n${quote ? '\n' + quote + '\n' : ''}\n${task}`;

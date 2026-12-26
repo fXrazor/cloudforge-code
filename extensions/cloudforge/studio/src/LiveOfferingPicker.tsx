@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Loading } from './Loading.tsx';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowDown, ArrowUp, Maximize2, RefreshCw, X } from 'lucide-react';
@@ -48,7 +49,7 @@ export function LiveOfferingPicker({ noun, location, loading, loaded, problem, r
 	const current = rows.find(row => sameValue(row.value, value));
 	const summaryColumns = columns.slice(1).filter(column => !column.hideInSummary);
 	const summary = (row: OfferingRow) => [String(row.cells[columns[0]?.key] ?? row.value), ...summaryColumns.map(column => row.cells[column.key]).filter(cell => cell !== undefined && cell !== '').map(String)].join(' · ') + (row.restricted ? ' · restricted' : '');
-	const refresh = <button type="button" className="icon-button vm-size-refresh" disabled={loading} onClick={() => onLoad(true)} aria-label={'Refresh live ' + inSentence(noun) + ' list' + scope} title={'Refresh' + scope}><RefreshCw size={13} aria-hidden="true" className={loading ? 'is-spinning' : undefined}/></button>;
+	const refresh = <button type="button" className="icon-button vm-size-refresh" disabled={loading} onClick={() => onLoad(true)} aria-label={'Refresh live ' + inSentence(noun) + ' list' + scope} title={'Refresh' + scope}><RefreshCw size={13} aria-hidden="true" className={loading ? 'spin' : undefined}/></button>;
 
 	return <div className="live-sku-panel" ref={anchor}>
 		{!loaded && !loading && loadLabel
@@ -62,7 +63,7 @@ export function LiveOfferingPicker({ noun, location, loading, loaded, problem, r
 						</select>
 						<button type="button" className="icon-button vm-size-refresh" onClick={() => setOpen(true)} aria-label={'Browse ' + inSentence(noun) + 's' + scope} title={'Browse ' + inSentence(noun) + 's'}><Maximize2 size={13} aria-hidden="true"/></button>
 					</>
-					: <span className="field-help live-sku-status">{loading ? 'Loading' + scope + '…' : problem ?? 'Nothing available' + scope + '.'}</span>}
+					: <span className="field-help live-sku-status">{loading ? <Loading>{'Loading' + scope + '…'}</Loading> : problem ?? 'Nothing available' + scope + '.'}</span>}
 				{refresh}
 			</div>}
 		{children}

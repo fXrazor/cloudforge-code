@@ -1,3 +1,4 @@
+import { Loading } from './Loading.tsx';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch } from 'react';
 import { type Action, type Resource, type Architecture } from './model.ts';
 import { applyTerraformDraft, resourceSourceFile, terraformCode } from './terraformProjection.ts';
@@ -113,7 +114,7 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
 
 /** Result of rendering the resource against its pinned provider schema in the Rust service. */
 function SchemaCheck({ preview }: { readonly preview: SchemaPreview | null | undefined }) {
- if (preview === undefined) { return <p className="schema-check" role="status">Checking against the provider schema…</p>; }
+ if (preview === undefined) { return <Loading className="schema-check">Checking against the provider schema…</Loading>; }
  if (preview === null) { return <p className="schema-check">Provider schema check is not available for this resource.</p>; }
  const errors=preview.diagnostics.filter(item=>item.severity==='error');
  const warnings=preview.diagnostics.filter(item=>item.severity==='warning');

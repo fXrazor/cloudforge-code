@@ -3514,6 +3514,8 @@ export function activate(context: ExtensionContext): void {
 				? { 'CloudForge Project Bundle': ['zip'] }
 				: format === 'svg'
 				? { 'SVG Diagram': ['svg'] }
+				: format === 'schema'
+				? { [l10n.t('Database Schema')]: [suggestedFileName.split('.').pop() ?? 'sql'] }
 				: format === 'pptx'
 				? { [l10n.t('PowerPoint Presentation')]: ['pptx'] }
 				: format === 'html'

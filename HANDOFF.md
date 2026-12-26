@@ -22,7 +22,7 @@ Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `ac
 
 ### Open since 26 December, afternoon
 
-Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, the line menu in pages, more arrows, and the password in the project list: code 143 and cloudforge-agent 23, branch `claude/project-thread-sqguli`. See the two sections below.
+Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, the line menu in pages, more arrows, the password in the project list, database diagrams (ERD), feedback on every click, and the bar at the bottom of a page: code 143 and cloudforge-agent 23, branch `claude/project-thread-sqguli`. See the three sections below. code 144 and cloudforge-agent 24 are built on top of these two.
 
 ### Not in the installed app
 
@@ -53,6 +53,34 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Database diagrams, feedback on clicks and the bar in pages, 26 December 2026
+
+Claude, branch `claude/project-thread-sqguli`, the same pull requests as the two sections below. Not in an installer.
+
+### Database diagrams (ERD)
+
+Compared: dbdiagram, DrawSQL, ChartDB, drawDB, Azimutt, Mermaid. What we took is the idea that the drawing and the text are one thing, dragging one column onto another to relate them, and reading several kinds of SQL. ChartDB and drawDB are AGPL: never copy their code. `@dbml/core` is Apache-2.0 but 37 MB, so the reader is our own; it was only used to check our text.
+
+- A table is a `BoardItem` with `table`, a relation is a connection with `relation {from, to, many, onDelete, onUpdate}`; the source is the side with the foreign key. The ends of the line come from the columns (`schema.ts`), so do not set them by hand. Height follows the columns, only the width can be dragged.
+- `schemaText.ts` reads and writes DBML, SQL (PostgreSQL, MySQL, SQL Server, SQLite) and Mermaid `erDiagram`. `schemaDrawing.ts` puts text on the canvas and merges it: a table that is alone on both sides counts as renamed. `TableCard.tsx`, `SchemaPanel.tsx` (the live text beside the canvas) and `RelationMenu.tsx` are what people see.
+- Ways in: the library tile Database (ERD), four templates, pasting or dropping SQL, DBML or `.mmd`, Export menu, and the AI with `write_schema`, `edit_table` and `tidy_tables` in `canvasAbilities.ts`.
+- In pages: `/erd` or Insert puts in a `dbml` block that is drawn (`schemaPicture.ts`), and Draw on the canvas makes it real tables. The document of an architecture has the diagram with a table of every column.
+- It describes a database. It does not connect to one, and it makes no migration scripts.
+
+### Feedback on clicks
+
+`working.ts`: a click pulses; a message to the desktop part carries a `work` number, and the button shows that it works from 120 ms until `workDone` comes back, at least 450 ms and at most 3 minutes. `Loading.tsx` is the one loading line. Everything is still with reduced motion.
+
+### The bar in pages
+
+Dale likes the bar and the line menu of Capacities; ours is built from scratch.
+
+- `PageDock.tsx`: a bar at the bottom of every page. At a caret it has the look of the text and Insert; with several blocks chosen it changes to Turn into, Colour, Tag, Move, Copy, Delete. It replaces the old bar at the top. Shift+click on the six dots chooses the blocks up to there.
+- `pageMenu.tsx`: the menus, with rows that open more beside them. `pageMoves.ts`: tags, and blocks as a page of their own.
+- Only in CloudForge: blocks move to a page of their own or a new work item (documents), or a card beside it (canvas), and leave a link. The text goes only after the new page is written, message `split` in `pageProtocol.ts`.
+
+Checked: type checks, 984 Studio tests and 846 of the extension, our SQL and DBML with real PostgreSQL 16, SQLite and `@dbml/core`, Chromium in light and dark. Not checked: Windows, the whole app, a real AI model, and `split` in a real VS Code.
 
 ## Search by meaning, `@` in the chat, the line menu, arrows and the password, 26 December 2026
 

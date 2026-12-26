@@ -126,7 +126,7 @@ export type CanvasGridMode = 'lines' | 'dots' | 'none';
 export type ArchitectureLayer = 'infrastructure' | 'platforms' | 'applications' | 'security' | 'operations';
 export type CanvasFrameColor = 'blue' | 'emerald' | 'amber' | 'violet' | 'slate';
 export type CanvasAnnotationColor = 'amber' | 'blue' | 'emerald' | 'rose';
-export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
+export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle' | 'schema';
 
 export const ARCHITECTURE_LAYERS: readonly ArchitectureLayer[] = [
 	'infrastructure',
@@ -1239,6 +1239,8 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 }
 
 export type ExtensionToWebviewMessage =
+	/** What a click asked for is done, so its control stops moving. */
+	| { readonly type: 'workDone'; readonly work: number }
 	/** What became of pasted Terraform. `addresses` are the resources that are now in the architecture. */
 	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
 	| { readonly type: 'cloudImportReview'; readonly requestId: string; readonly answer: CloudImportAnswer }
@@ -1908,6 +1910,7 @@ export function isValidExportFileName(value: unknown, format: ExportFormat): val
 		case 'markdown': return lower.endsWith('.md');
 		case 'html': return lower.endsWith('.html');
 		case 'bundle': return lower.endsWith('.zip');
+		case 'schema': return /\.(?:sql|dbml|mmd)$/.test(lower);
 		case 'bicep': return lower.endsWith('.bicep');
 		case 'arm': return lower.endsWith('.json');
 		case 'cloudformation':
@@ -2758,6 +2761,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.format !== 'cloudformation'
 				&& value.format !== 'k8s'
 				&& value.format !== 'bundle'
+				&& value.format !== 'schema'
 			) {
 				return undefined;
 			}

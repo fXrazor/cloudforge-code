@@ -63,6 +63,11 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'kanban': return { add: 'Added a card', addMany: 'Added cards', card: 'Changed a card', move: 'Moved a card', remove: 'Deleted a card', addColumn: 'Added a column', column: 'Changed a column', moveColumn: 'Moved a column', removeColumn: 'Deleted a column' }[command.edit.op];
 				case 'kanbanTake': return 'Put sticky notes on a board';
 				case 'kanbanOut': return 'Took a card off a board';
+				case 'table': return { add: 'Added a column', column: 'Changed a column', move: 'Moved a column', remove: 'Deleted a column', table: 'Changed a table', index: 'Added an index', removeIndex: 'Deleted an index' }[command.edit.op];
+				case 'relate': return 'Related two tables';
+				case 'relation': return 'Changed a relation';
+				case 'schema': return 'Changed the database diagram';
+				case 'tidyTables': return 'Tidied the tables';
 				case 'doc': return command.title !== undefined ? 'Renamed a page' : command.doc ? 'Wrote documentation' : 'Removed documentation';
 				case 'insertOnLine': return 'Put a shape on a connector';
 				case 'mind': return { add: 'Added a mind-map node', reparent: 'Moved a mind-map branch', detach: 'Split a mind map', collapse: 'Folded a mind-map branch', foldAll: 'Folded a mind map', step: 'Moved a mind-map node', map: 'Changed a mind map', weight: 'Changed the thickness of mind-map lines', tidy: 'Tidied a mind map', shape: 'Changed mind-map nodes', outline: 'Added mind-map branches' }[command.edit.op];

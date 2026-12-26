@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Loading } from './Loading.tsx';
 import { useContext, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, FileSymlink } from 'lucide-react';
 import { BlockTiles, matchingBlocks } from './BlockTools.tsx';
@@ -48,7 +49,7 @@ export function CloudPacks({ needle, first, onResource, onIcon, onProvider, onIc
 			// Well-known services first, one tile for each picture.
 			const seen = new Set<string>(); const tiles = [...found].sort((a, b) => Number(!!b.curated) - Number(!!a.curated) || a.label.length - b.label.length).filter(entry => !seen.has(entry.icon) && !!seen.add(entry.icon)).slice(0, shown);
 			return <Pack key={cloud.id} title={cloud.label} open={!!needle || open.has(cloud.id)} onToggle={() => toggle(cloud.id)}>
-				{all ? <div className="pack-grid">{tiles.map(entry => <button key={entry.type} type="button" aria-label={'Add ' + entry.label} title={entry.label + ' · a real ' + entry.type + ' resource'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-catalogue', JSON.stringify({ provider: cloud.id, type: entry.type }))} onClick={() => onResource(entry, cloud.id)}><img src={'./assets/' + entry.icon} alt="" draggable={false}/></button>)}</div> : <p role="status">Loading…</p>}
+				{all ? <div className="pack-grid">{tiles.map(entry => <button key={entry.type} type="button" aria-label={'Add ' + entry.label} title={entry.label + ' · a real ' + entry.type + ' resource'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-catalogue', JSON.stringify({ provider: cloud.id, type: entry.type }))} onClick={() => onResource(entry, cloud.id)}><img src={'./assets/' + entry.icon} alt="" draggable={false}/></button>)}</div> : <Loading>Loading…</Loading>}
 				{found.length > tiles.length && <button type="button" className="pack-more" onClick={() => onProvider(cloud.id)}>+{(found.length - tiles.length).toLocaleString()} resources</button>}
 			</Pack>;
 		})}

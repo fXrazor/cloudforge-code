@@ -17,7 +17,8 @@ import { elementTitle } from './canvasHit.ts';
 import { AppearanceStrip, ContainerColours, StripMenu } from './AppearanceStrip.tsx';
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, FlipHorizontal2, FlipVertical2, Scaling } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack } from 'lucide-react';
+import { TableContext } from './TableCard.tsx';
+import { FileCode2, MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack } from 'lucide-react';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
@@ -122,6 +123,15 @@ export function resizable(architecture: Architecture, ids: string[], mode: Desig
 	return items.length + icons.length;
 }
 
+/** For tables: how they look and lie, and the way to their SQL. */
+function TableTools({ tables, dispatch }: { tables: readonly Architecture['items'][number][]; dispatch: Dispatch<Action> }) {
+ const { openText } = useContext(TableContext); const ids = tables.map(item => item.id);
+ return <>
+  <button className="strip-button" aria-label="Show as SQL or DBML" data-tip="As text: DBML or SQL" onClick={() => openText(ids)}><FileCode2 size={16}/></button>
+  {tables.length > 1 && <button className="strip-button" aria-label="Tidy the tables" data-tip="Lay the tables out by their relations" onClick={() => dispatch({ type: 'canvas', command: { kind: 'tidyTables', ids } })}><LayoutGrid size={16}/></button>}
+ </>;
+}
+
 /** A name that leaves room for the buttons beside it. */
 const shortName = (name: string) => name.length > 32 ? name.slice(0, 31).trimEnd() + '…' : name;
 
@@ -140,17 +150,18 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  const frames = drawings.filter(item => item.kind === 'frame'); const slides = frames.length > 0 && frames.every(item => item.slide);
  const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
  const units = selectionUnits(architecture, ids).length;
- const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.lanes ? shortName(first.text) || 'Swimlanes' : first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? shortName(first.text) || 'Kanban board' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource ? resourceTitle(resource, architecture) : 'Resource');
+ const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.lanes ? shortName(first.text) || 'Swimlanes' : first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? shortName(first.text) || 'Kanban board' : first.table ? shortName(first.text) || 'Table' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource ? resourceTitle(resource, architecture) : 'Resource');
  return <section className="selection-controls nodrag nopan" aria-label="Selection controls" aria-keyshortcuts="Alt+F10"
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
-  {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
+  {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban && !first.table) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
    {mode === 'visual' && <AskAiButton architecture={architecture} ids={ids}/>}
    {!locked && resource && <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>}
    {!locked && mode === 'visual' && <MakeRealMenu architecture={architecture} ids={ids} container={container}/>}
    {!locked && allDrawings && drawings.every(item => item.mind) && mode === 'visual' && <MindTools items={architecture.items} ids={ids} dispatch={dispatch} onAdd={onMindAdd}/>}
-   {!locked && allDrawings && !drawings.every(item => item.card || item.kanban) && <AppearanceStrip item={first} items={architecture.items} ids={ids} dispatch={dispatch}/>}
+   {!locked && allDrawings && !drawings.every(item => item.card || item.kanban || item.table) && <AppearanceStrip item={first} items={architecture.items} ids={ids} dispatch={dispatch}/>}
    {!locked && mode === 'visual' && realBoxes.length > 0 && realBoxes.length === selected.length && <ContainerColours boxes={realBoxes} dispatch={dispatch}/>}
+   {mode === 'visual' && !locked && drawings.some(item => item.table) && <TableTools tables={drawings.filter(item => item.table)} dispatch={dispatch}/>}
    {allDrawings && !locked && <button className="strip-button" aria-label="Duplicate" data-tip="Duplicate (Ctrl+D)" onClick={() => run('duplicate')}><CopyPlus size={16}/></button>}
    {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}
    {mode === 'visual' && !locked && boxes.length > 0 && <button className="strip-button" aria-label={plain ? 'Show box' : 'Show just the icon'} aria-pressed={plain} data-tip={plain ? 'Show the box' : 'Just the icon, no box'} onClick={() => dispatch({ type: 'canvas', command: { kind: 'containerStyle', ids: boxes.map(item => item.id), icon: !plain } })}>{plain ? <SquareDashed size={16}/> : <SquareX size={16}/>}</button>}

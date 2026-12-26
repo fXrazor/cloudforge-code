@@ -18,6 +18,7 @@ import type { SavedView } from './savedViews.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import type { Swimlanes } from './swimlanes.ts';
 import type { Kanban } from './kanban.ts';
+import { settleTables, type DbTable, type Relation } from './schema.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
 import { withPageTexts, type PageText } from './projectPages.ts';
@@ -172,6 +173,8 @@ export interface DesignConnection {
 	endHead?: ArrowHeadId;
 	/** Hop over the lines it crosses; straight and elbow lines only. */
 	jumps?: boolean;
+	/** Between two database tables: the columns it joins. */
+	relation?: Relation;
 }
 
 /** The thickest line the menu offers. */
@@ -219,6 +222,8 @@ export interface BoardItem {
 	card?: true;
 	/** Shapes only: a Kanban board, with its columns and cards. */
 	kanban?: Kanban;
+	/** Shapes only: a database table, with its columns. */
+	table?: DbTable;
 	/** Frames only: split into titled lanes. */
 	lanes?: Swimlanes;
 	/** Text drawings only: a node of a mind map. */
@@ -736,7 +741,7 @@ export function historyReducer(history: History, action: Action): History {
 			steps: { past: [...steps.past, steps.future[0]], future: steps.future.slice(1) },
 		} : history;
 	}
-	const next = settleMindMaps(history.present, followResourceChanges(history.present, editArchitecture(history.present, action)));
+	const next = settleTables(history.present, settleMindMaps(history.present, followResourceChanges(history.present, editArchitecture(history.present, action))));
 	if (next === history.present) {
 		return history;
 	}

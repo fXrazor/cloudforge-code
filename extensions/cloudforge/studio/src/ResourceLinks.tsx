@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Loading } from './Loading.tsx';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link2, Plus } from 'lucide-react';
 import type { Architecture, Resource } from './model.ts';
@@ -43,7 +44,7 @@ export function ResourceLinks({ resource, architecture, onReveal, onCreateAssoci
 				{!incoming.length && <p className="field-help">Nothing points at this resource yet.</p>}
 				{onCreateAssociation && <div className="links-associate">
 					<span className="meta-label">Associate with</span>
-					{!options.length && <p className="field-help">{candidates.length ? 'Loading association types…' : 'The provider has no association resource for this type.'}</p>}
+					{!options.length && (candidates.length ? <Loading>Loading association types…</Loading> : <p className="field-help">The provider has no association resource for this type.</p>)}
 					{options.map(option => {
 						const selfConflict = associationConflictReason(architecture, resource, option);
 						const allTargets = associationTargets(architecture, resource, option);
