@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { commands, env, l10n, Range, TabInputCustom, TabInputText, Uri, window, workspace, type ExtensionContext, type Tab } from 'vscode';
+import { isDocumentTag, PAGE_TAG, type CanvasTag } from '../canvas/studioAi.ts';
 import { CanvasLink } from './canvasLink.ts';
 import { architecturesOf, documentMap, notePath, placeOf, readNotePath, requiredNotes, type CanvasNote } from './canvasPages.ts';
 import { DocumentActions, PAGE_EDITOR, type PagePlace } from './documentActions.ts';
@@ -13,6 +14,7 @@ import { DocumentTabs, type DocumentsHost } from './documentTabs.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { nameOf, newPageText } from './pageModel.ts';
 import { typeOf } from './pageTypes.ts';
+import { Meaning } from './meaning.ts';
 import { PassageFinder, passagesText, type Passage } from './passages.ts';
 import { PagePanes, type LinkNode } from './pagePanes.ts';
 import { libraryViews, type FromCanvasPages, type LibraryViewId, type ToCanvasPages } from './pageProtocol.ts';
@@ -31,8 +33,10 @@ export interface ProjectDocuments {
 	map(): Promise<string>;
 	/** Writes the deployment guide of a template as a runbook. One with this title that is already there stays as it is. Gives the path back. */
 	guide(title: string, service: string, body: string): Promise<{ readonly path: string; readonly written: boolean } | undefined>;
+	/** The pages of the project and the notes on its canvases, for "@" in the chat. */
+	tags(): Promise<readonly CanvasTag[]>;
 	open(path: string): Promise<void>;
-	/** The parts of the pages that a question is about, best first. `about` are addresses of resources. */
+	/** The parts of the pages that a question is about, best first. `about` are the refs of tags: a page or a note among them is sent whole. */
 	passages(question: string, about: readonly string[], without?: string): Promise<readonly Passage[]>;
 	/** Passages as the model reads them, each with its place and its architecture. */
 	written(passages: readonly Passage[], max?: number): string | undefined;
@@ -82,18 +86,27 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	};
 	// A page that was only just made is in the list after the next scan.
 	context.subscriptions.push(window.tabGroups.onDidChangeTabs(follow), index.onDidChange(follow), tree.onDidChangeVisibility(follow));
-	const finder = new PassageFinder();
+	const finder = new PassageFinder(); let model: Promise<Meaning | undefined> | undefined;
+	// Read at the first question. Without it the search goes by words alone.
+	const loadMeaning = () => model ??= Promise.resolve(workspace.fs.readFile(Uri.joinPath(context.extensionUri, 'search', 'potion-base-8M.bin'))).then(file => new Meaning(file)).catch(error => { console.warn('CloudForge searches documents by words only:', error); return undefined; });
 	return {
-		passages: async (question, about, without) => {
-			await index.ready; const names = host.architectures(); const written = without === undefined ? undefined : index.page(without);
+		tags: async () => { await index.ready; return [...index.pages.map(page => ({ ref: PAGE_TAG + page.path, name: page.title.slice(0, 200), kind: `${typeOf(page.type).label} · ${page.path}`.slice(0, 700) })), ...host.notes().filter(note => !note.sticky).map(note => ({ ref: notePath(note), name: note.title.slice(0, 200), kind: l10n.t('Note on the canvas {0}', note.architecture) }))]; },
+		passages: async (question, tagged, without) => {
+			await index.ready; const about = tagged.filter(ref => !isDocumentTag({ ref })); const meaning = question.trim() ? await loadMeaning() : undefined; const names = host.architectures(); const written = without === undefined ? undefined : index.page(without);
 			// A page that is written on may be about another architecture than the one on the canvas.
 			const own = written ? architecturesOf(written) : []; const near = own.find(name => name.toLowerCase() === names.open?.toLowerCase()) ?? own[0] ?? names.open; const notes = host.notes(); const required = requiredNotes(notes, about, names.open); const sent = new Set(required.map(item => item.path));
 			// Sticky notes of one canvas are short, and only say something together.
 			const sticky = names.here.flatMap(architecture => { const own = notes.filter(note => note.sticky && note.architecture === architecture); return own.length ? [{ path: notePath({ architecture, ref: own[0].ref }), title: l10n.t('Sticky notes of {0}', architecture), text: own.map(note => '- ' + note.body.replace(/\s*\n\s*/g, ' ')).join('\n'), architectures: [architecture] }] : []; });
 			const pages = [...index.pages.map(page => ({ path: page.path, title: page.title, text: index.text(page.path) ?? '', resources: page.resources, links: page.links, architectures: architecturesOf(page) })), ...notes.filter(note => !note.sticky).map(note => ({ path: notePath(note), title: note.title, text: note.body, resources: note.about ? [note.about] : [], architectures: [note.architecture] })), ...sticky];
 			// A tagged card that shows a project page: the page itself is what the question is about.
-			const shown = about.flatMap(ref => { const file = host.pageOn(ref); const page = file === undefined ? undefined : link.page(file); const text = page && index.text(page.path); return page && text !== undefined ? [{ path: page.path, title: page.title, heading: '', line: 1, text, score: Infinity, architectures: architecturesOf(page) }] : []; }); for (const item of shown) { sent.add(item.path); }
-			return [...shown, ...required, ...finder.find(pages.filter(page => !sent.has(page.path)), question, { about, without, ...(near === undefined ? {} : { open: near }) })];
+			const shown = about.flatMap(ref => { const file = host.pageOn(ref); const page = file === undefined ? undefined : link.page(file); const text = page && index.text(page.path); return page && text !== undefined ? [{ path: page.path, title: page.title, heading: '', line: 1, text, score: Infinity, architectures: architecturesOf(page) }] : []; }); 
+			// Pages and notes a person added with "@".
+			for (const ref of tagged) {
+				const path = ref.startsWith(PAGE_TAG) ? ref.slice(PAGE_TAG.length) : undefined; const page = path === undefined ? undefined : index.page(path); const text = page && index.text(page.path); const note = path === undefined ? notes.find(item => notePath(item) === ref) : undefined; const known = page?.path ?? ref; if (sent.has(known) || shown.some(item => item.path === known)) { continue; }
+				if (page && text !== undefined) { shown.push({ path: page.path, title: page.title, heading: '', line: 1, text, score: Infinity, architectures: architecturesOf(page) }); } else if (note) { shown.push({ path: ref, title: note.title, heading: '', line: 1, text: note.body, score: Infinity, architectures: [note.architecture] }); }
+			}
+			for (const item of shown) { sent.add(item.path); }
+			return [...shown, ...required, ...finder.find(pages.filter(page => !sent.has(page.path)), question, { ...(meaning ? { meaning } : {}), about, without, ...(near === undefined ? {} : { open: near }) })];
 		},
 		written: (passages, max) => { const names = host.architectures(); return passagesText(passages, max, ({ architectures }) => placeOf(architectures ?? [], names)); },
 		place: path => { const page = index.page(path); return page && placeOf(architecturesOf(page), host.architectures()); },

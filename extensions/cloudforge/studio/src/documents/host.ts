@@ -22,7 +22,7 @@ export interface Shown {
 	/** The page the graph pane follows. */ readonly around?: string; /** The architectures of the project, and the deleted ones. */ readonly architectures: ArchitectureNames; readonly graphs: Readonly<Record<GraphKind, GraphSettings>>;
 }
 let shown: Shown = { pages: [], byPath: new Map(), folder: 'docs', root: '', project: '', resources: [], architectures: { here: [], deleted: [] }, sending: false, find: () => undefined, ready: false, panes: [], look: pageLook(undefined), graphs: graphDefaults };
-const listeners = new Set<() => void>(); const pictures = new Map<string, (link: string | undefined) => void>(); const peeks = new Map<string, (body: string) => void>();
+const listeners = new Set<() => void>(); const pictures = new Map<string, (link: string | undefined) => void>(); const peeks = new Map<string, ((body: string) => void)[]>();
 const set = (next: Partial<Shown>) => { shown = { ...shown, ...next }; for (const listener of listeners) { listener(); } };
 
 window.addEventListener('message', (event: MessageEvent<ToPage>) => {
@@ -38,13 +38,13 @@ window.addEventListener('message', (event: MessageEvent<ToPage>) => {
 		case 'look': set({ look: message.look }); return;
 		case 'around': set({ around: message.path }); return;
 		case 'graph': set({ graphs: { ...shown.graphs, [message.kind]: message.settings } }); return;
-		case 'peek': peeks.get(message.path)?.(message.body); peeks.delete(message.path); return;
+		case 'peek': { const waiting = peeks.get(message.path) ?? []; peeks.delete(message.path); for (const show of waiting) { show(message.body); } return; }
 		case 'picture': pictures.get(message.id)?.(message.link); pictures.delete(message.id); return;
 	}
 });
 export const post = (message: FromPage) => { api()?.postMessage(message); };
 /** The start of another page, as it is in its file now. */
-export const peekAt = (path: string, show: (body: string) => void) => { peeks.set(path, show); post({ type: 'peek', path }); };
+export const peekAt = (path: string, show: (body: string) => void) => { const waiting = peeks.get(path); if (waiting) { waiting.push(show); return; } peeks.set(path, [show]); post({ type: 'peek', path }); };
 export const stopSending = () => set({ sending: false });
 export const startSending = () => set({ sending: true });
 const asker = pageAsker(ask => post({ type: 'pageAsk', ask }), id => post({ type: 'pageStop', id }));

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
 import { ArrowRightLeft, CopyPlus, MoreHorizontal, RotateCcw, Shapes, Trash2, Type, X } from 'lucide-react';
-import type { Action, DesignConnection } from './model.ts';
+import { MAX_LINE_WIDTH, type Action, type DesignConnection } from './model.ts';
 import { shapeDefinition, type ShapeId } from './shapes.ts';
 import { rememberLineWidth } from './lineLook.ts';
-import { arrowHeads, lineHead, type ArrowHeadId } from './arrowHeads.ts';
+import { arrowHead, arrowHeadGroups, coversLine, lineHead, type ArrowHeadId } from './arrowHeads.ts';
 
 /** Miro-style single edit bar for a line: type, colour, style, weight, arrows, label, then less common options behind menus. */
 export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, onClose, ask, children }: { /** "Ask AI" about the line. */ ask?: ReactNode; /** Put a shape in the middle of the line. */ onInsert?: (shape: ShapeId) => void; connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
@@ -43,6 +43,7 @@ const paths: { value: NonNullable<DesignConnection['routing']>; label: string; d
 ];
 const patterns: { value: NonNullable<DesignConnection['pattern']>; label: string; dash?: string }[] = [
 	{ value: 'solid', label: 'Solid' }, { value: 'dashed', label: 'Dashed', dash: '5 3.5' }, { value: 'dotted', label: 'Dotted', dash: '0.1 3.2' },
+	{ value: 'long-dash', label: 'Long dashes', dash: '8.5 3.5' }, { value: 'dash-dot', label: 'Dash and dot', dash: '7 3.2 0.1 3.2' }, { value: 'dash-dot-dot', label: 'Dash and two dots', dash: '6 3 0.1 3 0.1 3' },
 ];
 
 const swatches = ['#1d2233', '#6b7285', '#1f6feb', '#0f9d8a', '#2e7d32', '#e3a008', '#e8590c', '#d6336c', '#7565bd', '#ffffff'];
@@ -62,7 +63,7 @@ export function LineStyleControls({ prefix, value, fallbackColour, defaultPatter
 	return <>
 		<LineMenu className="line-type-menu" label="Line type" trigger={<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d={paths.find(path => path.value === routing)!.d} fill="none" stroke="currentColor" strokeWidth={Math.min(4, Math.max(1.4, width))} strokeDasharray={patterns.find(item => item.value === pattern)!.dash} strokeLinecap="round" strokeLinejoin="round"/></svg>}>
 			<div className="line-bar-panel line-type-panel">
-				<label className="line-type-width"><input type="range" aria-label={prefix + ' weight'} min={1} max={12} step={0.5} value={sliding ?? width} onChange={event => setSliding(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}/><span>{sliding ?? width} px</span></label>
+				<label className="line-type-width"><input type="range" aria-label={prefix + ' weight'} min={1} max={MAX_LINE_WIDTH} step={0.5} value={sliding ?? width} onChange={event => setSliding(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}/><span>{sliding ?? width} px</span></label>
 				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' path'}>{paths.map(path => <button key={path.value} type="button" role="radio" aria-checked={routing === path.value} aria-label={path.label} title={path.label} onClick={() => onChange({ routing: path.value })}>
 					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={path.d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></button>)}</div>
 				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' stroke style'}>{patterns.map(item => <button key={item.value} type="button" role="radio" aria-checked={pattern === item.value} aria-label={item.label} title={item.label} onClick={() => onChange({ pattern: item.value })}>
@@ -78,7 +79,7 @@ export function LineStyleControls({ prefix, value, fallbackColour, defaultPatter
 }
 
 function HeadGlyph({ head, flip }: { head?: ReturnType<typeof lineHead>; flip: boolean }) {
-	return <svg viewBox="0 0 24 14" width="24" height="14" aria-hidden="true" style={flip ? { scale: '-1 1' } : undefined}><path d={head ? `M2 7H${head.filled || head.hollow ? 14 : 22}` : 'M2 7H22'} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+	return <svg viewBox="0 0 24 14" width="24" height="14" aria-hidden="true" style={flip ? { scale: '-1 1' } : undefined}><path d={head ? `M2 7H${coversLine(head) || head.hollow ? 14 : 22}` : 'M2 7H22'} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
 		{head && <path d={head.d} transform="translate(12.5 2)" fill={head.filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"/>}</svg>;
 }
 
@@ -88,7 +89,7 @@ function HeadMenu({ end, connection, onChange }: { end: 'start' | 'end'; connect
 	const pick = (id?: ArrowHeadId) => { const chosen = id === 'triangle' ? undefined : id; onChange(flip ? { startArrow: !!id, startHead: chosen } : { endArrow: !!id, endHead: chosen }); };
 	return <LineMenu label={name} trigger={<HeadGlyph head={head} flip={flip}/>}><div className="line-bar-panel line-head-panel" role="radiogroup" aria-label={name}>
 		<button type="button" role="radio" aria-checked={!head} aria-label="Plain" title="Plain" onClick={() => pick()}><HeadGlyph flip={flip}/></button>
-		{arrowHeads.map(item => <button key={item.id} type="button" role="radio" aria-checked={head?.id === item.id} aria-label={item.label} title={item.label} onClick={() => pick(item.id)}><HeadGlyph head={item} flip={flip}/></button>)}
+		{arrowHeadGroups.map(group => <Fragment key={group.label}><h6>{group.label}</h6>{group.ids.map(id => { const item = arrowHead(id); return <button key={id} type="button" role="radio" aria-checked={head?.id === id} aria-label={item.label} title={item.label} onClick={() => pick(id)}><HeadGlyph head={item} flip={flip}/></button>; })}</Fragment>)}
 	</div></LineMenu>;
 }
 

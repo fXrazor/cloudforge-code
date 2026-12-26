@@ -96,6 +96,7 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 				const item = new TreeItem(l10n.t('Project architectures'), localCount ? TreeItemCollapsibleState.Expanded : TreeItemCollapsibleState.None);
 				item.iconPath = new ThemeIcon('folder');
 				item.description = localCount === 1 ? l10n.t('1 architecture') : l10n.t('{0} architectures', localCount);
+				item.contextValue = 'cloudforge.localProject';
 				item.tooltip = l10n.t('Drop a template here to create a new draft architecture.');
 				if (!localCount) {
 					item.command = { command: 'cloudforge.addArchitecture', title: l10n.t('Add Architecture') };

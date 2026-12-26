@@ -50,6 +50,7 @@ import {
 	answerPermission,
 	answerQuestion,
 	applyEvent,
+	chatFill,
 	architectureFolder,
 	bridgeModelKey,
 	bridgeProviderConfig,
@@ -96,7 +97,7 @@ import { asksForDrawing, designDrawingAsked, DRAWING_GUIDANCE, drawingIn, type D
 import { canvasCommentActions, type AgentCanvasCall, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
-import { conversationKey, type BuildDraft, type CanvasTag, type StudioRequest, type StudioState } from '../canvas/studioAi.ts';
+import { conversationKey, isDocumentTag, parseCanvasTagList, parseCanvasTags, type BuildDraft, type CanvasTag, type StudioRequest, type StudioState } from '../canvas/studioAi.ts';
 import { aiConnections, type AiConnectionAction } from './aiConnections.ts';
 import { claudeLocation, codexModelId, nativeModels, requestNative, type NativeModel } from './nativeModels.ts';
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
@@ -213,6 +214,8 @@ export interface AiStudioHost {
 	documentText?(passages: readonly Passage[], max?: number): string | undefined;
 	/** The architectures a page belongs to, in words. */
 	documentPlace?(path: string): string | undefined;
+	/** The pages of the project and the notes on its canvases, for "@". */
+	documentTags?(): Promise<readonly CanvasTag[]>;
 	/** Which pages and canvas notes belong to which architecture. */
 	documentMap?(): Promise<string>;
 }
@@ -233,6 +236,9 @@ interface Connection {
 	switchModel(sessionID: string, model: StudioModel): Promise<void>;
 	interrupt(sessionID: string): Promise<void>;
 	reply(sessionID: string, requestID: string, decision: 'once' | 'always' | 'reject'): Promise<void>;
+	// How full a chat is, and making room in it (engine 26 Dec and later).
+	usage?(sessionID: string): Promise<{ readonly used: number; readonly limit: number; readonly full: number }>;
+	compact?(sessionID: string): Promise<void>;
 	// Questions from the agent (engine 24 Dec and later; an older one never reports them).
 	answer?(sessionID: string, questionID: string, answer: QuestionAnswer): Promise<void>;
 	skip?(sessionID: string, questionID: string): Promise<void>;
@@ -347,6 +353,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private canvasOpen = false;
 	private canvasSelection = '';
 	private canvasVersion = 0;
+	/** How full the conversation is, as the engine last measured it. */
+	private usage: { readonly sessionID: string; readonly used: number; readonly limit: number; readonly full: number } | undefined;
+	private compacting = false;
+	private shownOnCanvas: StudioState | undefined;
 	private lastCanvasHtml = '';
 	private hasBrief = false;
 	private unscopedToolsDisabled = false;
@@ -1747,6 +1757,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return;
 		}
 		this.transcript = applyEvent(this.transcript, event);
+		if (event.type === 'compacting') { this.compacting = true; }
+		if (event.type === 'compacted' || event.type === 'compactionFailed' || event.type === 'disconnected') { this.compacting = false; }
+		// What was sent with an earlier message is only in the summary now, so the next message brings it again.
+		if (event.type === 'compacted') { this.grounded = undefined; this.mapped = undefined; this.told = undefined; }
+		if (event.type === 'idle' || event.type === 'failed' || event.type === 'compacted') { void this.measure(); }
 		this.watchQuiet();
 		if (event.type === 'tool') { this.wrote(event.id); }
 		if (event.type === 'idle' || event.type === 'failed' || event.type === 'disconnected') { this.endDraft(); }
@@ -1758,6 +1773,19 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			else if (this.refreshPending) { void this.refreshModels(); }
 			else if (this.queue.length && !this.paused) { void this.sendNext(); }
 		}
+	}
+
+	/** Asks the engine how full the conversation is. */
+	private async measure(): Promise<void> {
+		const { sessionID } = this.transcript; const live = this.live; if (!sessionID || !live?.connection.usage) { return; }
+		const usage = await live.connection.usage(sessionID).catch(() => undefined);
+		if (usage && live === this.live && sessionID === this.transcript.sessionID) { this.usage = { sessionID, ...usage }; this.scheduleRender(); }
+	}
+	private get fill() { return this.guide || this.usage?.sessionID !== this.transcript.sessionID ? undefined : chatFill(this.usage, this.compacting); }
+	/** What "@" offers: the documents, and in the side panel the resources of the design too. */
+	private async mentions(resources: boolean): Promise<readonly CanvasTag[]> {
+		const graph = resources ? this.host.getGraph() : undefined; const blocks = graph?.nodes.flatMap(node => { const ref = nodeAddress(node); return ref ? [{ ref, name: node.name || ref, kind: ref }] : []; }) ?? [];
+		return parseCanvasTagList([...blocks, ...await this.host.documentTags?.().catch(() => []) ?? []]);
 	}
 
 	/** The open architecture, when an agent with this tool works on it. */
@@ -2091,7 +2119,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.told = context ? { sessionID, context } : undefined;
 			const [found, about, pieces, passages, map] = await Promise.all([
 				this.officialPages(text, studying && !again ? this.study.lookup : undefined),
-				studying ? undefined : chatContext(this.host, tags.length ? '' : this.host.selectedNode?.() ?? '', [text, ...tags.map(tag => tag.ref)].join(' ')),
+				studying ? undefined : chatContext(this.host, tags.length ? '' : this.host.selectedNode?.() ?? '', [text, ...tags.filter(tag => !isDocumentTag(tag)).map(tag => tag.ref)].join(' ')),
 				studying || !this.host.getGraph() || isExamQuestion(text) || this.drawing ? undefined : this.fromLibrary(text),
 				studying || isExamQuestion(text) ? [] : this.fromDocuments(text, tags.map(tag => tag.ref)),
 				studying || isExamQuestion(text) ? '' : this.documentMap()
@@ -2124,7 +2152,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	/** What the team wrote down about the question. Searching takes milliseconds; a project that is still being read never holds up the message. */
 	private async fromDocuments(text: string, tags: readonly string[], page?: string): Promise<readonly Passage[]> {
-		if (!this.host.documentPassages || !workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('useDocuments', true)) { return []; }
+		if (!this.host.documentPassages) { return []; }
+		// What a person added goes along, also when CloudForge may not look for more by itself.
+		if (!workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('useDocuments', true)) { text = ''; tags = tags.filter(ref => isDocumentTag({ ref })); if (!tags.length) { return []; } }
 		return Promise.race([this.host.documentPassages(text, tags, page), new Promise<readonly Passage[]>(resolve => setTimeout(() => resolve([]), DOCS_WAIT_MS))]).catch(() => []);
 	}
 
@@ -2209,7 +2239,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		if (!this.canvasOpen || this.guide && m.version !== this.canvasVersion) { this.render(); return; }
 		const target = { scope: this.guide ? this.currentScope : this.chat, modelKey: this.activeModelKey, session: this.transcript.sessionID };
-		if (m.action === 'send' && m.tags?.length) {
+		if (m.action === 'mentions') {
+			const mentions = await this.mentions(false); const shown = this.shownOnCanvas; const graph = this.host.getGraph();
+			if (shown && graph && shown.scope === this.chat) { this.host.showStudioState?.(graph, { ...shown, mentions }); }
+		} else if (m.action === 'send' && m.tags?.length) {
 			if (m.value.trim()) { await this.send(m.value.trim(), m.tags); }
 		} else if (m.action === 'model' || m.action === 'send' || m.action === 'stop') {
 			await this.onMessage({ ...target, type: m.action, key: m.value, text: m.value });
@@ -2240,6 +2273,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.render();
 			return this.study.open();
 		}
+		if (agents.type === 'mentions' && from) { void from.postMessage({ type: 'mentions', items: await this.mentions(true) }); return; }
 		if (agents.type === 'place' && from) { return this.goTo((message as { value?: unknown }).value, 'chat', from); }
 		if (agents.type === 'action' && typeof agents.action === 'string' && agents.action.startsWith('agents')) { return this.agentsAction(agents.action); }
 		if (agents.type === 'action' && typeof agents.action === 'string' && /^(study|quiz)/.test(agents.action)) { return this.studyAction(agents.action, message as Record<string, unknown>, from); }
@@ -2261,7 +2295,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			case 'send':
 				if (typeof m.text === 'string' && m.text.trim()) {
-					await this.send(m.text.trim());
+					await this.send(m.text.trim(), parseCanvasTags((message as { tags?: unknown }).tags ?? []) ?? []);
 				}
 				return;
 			case 'stop':
@@ -2360,6 +2394,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.transcript = {sessionID: session, items: restored.items.map(item => item.kind === 'user' ? { ...item, text: withoutAttached(item.text) } : item), busy: false};
 			this.sessionModel = this.model;
 			this.rememberSession(session, sessionTitle(restored.items.find(item => item.kind === 'user')?.text ?? ''));
+			void this.measure();
 			this.render();
 		} catch {
 			if (valid()) { this.notice('Could not open this conversation. Check its project and model.', 'error'); }
@@ -2486,6 +2521,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				const chosen = action === 'question' ? questionAnswer(item.questions, given) : undefined;
 				if (action === 'question' && !chosen) { this.notice(l10n.t('Choose an option or write an answer first, or press Skip.'), 'info'); return; }
 				await this.answerAgent(item, chosen);
+				return;
+			}
+			case 'compactChat': {
+				const { sessionID, busy } = this.transcript; if (!sessionID || busy || this.compacting || !this.live?.connection.compact) { return; }
+				this.compacting = true; this.render();
+				await this.live.connection.compact(sessionID).catch(error => { this.compacting = false; this.notice(l10n.t('The chat could not be summed up: {0}', error instanceof Error ? error.message : String(error)), 'warning'); });
 				return;
 			}
 			case 'chooseModel': return this.chooseModel();
@@ -2805,15 +2846,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,
 			models: this.offered(),
-			modelKey: this.activeModelKey
+			modelKey: this.activeModelKey,
+			context: this.fill
 		};
 		if (graph && this.canvasOpen) {
 			// The canvas shows the conversation of the side panel. Only the first page differs.
 			const conversation = parts.map(part => part.key === 'empty' ? { key: part.key, html: renderCanvasEmpty(items.length === 0 ? this.lastSession?.title : undefined, graph.nodes.length === 0) } : part);
 			const html = guided ?? '';
 			if (html !== this.lastCanvasHtml) { this.lastCanvasHtml = html; this.canvasVersion++; }
-			this.host.showStudioState?.(graph, {
-				type: 'studioState', scope: this.chat, version: this.canvasVersion, html, ...(guided ? {} : { parts: conversation, session: this.transcript.sessionID ?? '' }),
+			this.host.showStudioState?.(graph, this.shownOnCanvas = {
+				type: 'studioState', ...(message.context ? { context: message.context } : {}), scope: this.chat, version: this.canvasVersion, html, ...(guided ? {} : { parts: conversation, session: this.transcript.sessionID ?? '' }),
 				modelKey: message.modelKey, models: message.models, canSend: message.canSend, busy: message.busy,
 				chatting: !this.guide || this.guide.chatting, history: this.guide?.history ?? []
 			});

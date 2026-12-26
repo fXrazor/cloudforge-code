@@ -9356,6 +9356,7 @@ export function activate(context: ExtensionContext): void {
 		documentPassages: async (question, about, page) => await documents?.passages(question, about, page) ?? [],
 		documentPlace: path => documents?.place(path),
 		documentText: (passages, max) => documents?.written(passages, max),
+		documentTags: async () => await documents?.tags() ?? [],
 		documentMap: async () => await documents?.map() ?? '',
 		selectedNode: () => selectedNode,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),

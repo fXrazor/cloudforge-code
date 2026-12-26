@@ -2314,6 +2314,11 @@
 			],
 			"view/title": [
 				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "navigation@8"
+				},
+				{
 					"command": "cloudforge.deleteProject",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
 					"group": "project@9"
@@ -2815,6 +2820,16 @@
 				}
 			],
 			"view/item/context": [
+				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.localProject",
+					"group": "inline@9"
+				},
+				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.(localProject$|repository\\.available|architecture\\..*\\.readable$)/",
+					"group": "8_protect@1"
+				},
 				{
 					"command": "cloudforge.restoreDeletedArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.deletedArchitecture",

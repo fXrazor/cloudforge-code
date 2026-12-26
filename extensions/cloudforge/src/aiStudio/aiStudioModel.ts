@@ -10,7 +10,7 @@
 
 import * as path from 'node:path';
 import type { ToolInputPiece } from '../ai/toolInput.ts';
-import type { CanvasTag } from '../canvas/studioAi.ts';
+import type { CanvasTag, ChatFill } from '../canvas/studioAi.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Engine files
@@ -517,6 +517,9 @@ export type StudioEvent =
 	| { readonly type: 'busy'; readonly sessionID: string }
 	| { readonly type: 'idle'; readonly sessionID: string }
 	| { readonly type: 'failed'; readonly sessionID: string; readonly message: string }
+	/** The engine sums up the start of the chat to make room. */
+	| { readonly type: 'compacting' | 'compacted'; readonly sessionID: string }
+	| { readonly type: 'compactionFailed'; readonly sessionID: string; readonly message: string }
 	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
 	/** `askedBy` is the session of a Builder that writes a part of this chat's project. */
 	| { readonly type: 'tool'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
@@ -538,6 +541,13 @@ export interface AgentQuestion {
 }
 
 export type QuestionAnswer = Readonly<Record<string, string | readonly string[]>>;
+
+/** How full a chat is. At 100 percent the engine sums up its start, so that is what a person needs to see coming. */
+export function chatFill(usage: { readonly used: number; readonly limit: number; readonly full: number } | undefined, working = false): ChatFill | undefined {
+	if (!usage || !(usage.full > 0) || !(usage.used > 0)) { return undefined; }
+	const percent = Math.min(100, Math.max(1, Math.round(usage.used / usage.full * 100))); const count = (value: number) => value >= 1000 ? Math.round(value / 1000).toLocaleString('en') + 'k' : String(value);
+	return { percent, near: percent >= 80, text: `This chat takes about ${count(usage.used)} of the ${count(usage.limit)} tokens the model can read at once. At 100% its start is summed up to make room, and details can get lost.`, ...(working ? { working } : {}) };
+}
 
 export type StudioItem =
 	| { readonly kind: 'user'; readonly id: string; readonly text: string; /** The elements of the canvas it is about. */ readonly tags?: readonly CanvasTag[] }
@@ -642,6 +652,12 @@ export function applyEvent(transcript: Transcript, event: StudioEvent): Transcri
 			return { ...transcript, busy: false, items: settled(transcript.items) };
 		case 'failed':
 			return { ...transcript, busy: false, items: [...settled(transcript.items), { kind: 'notice', id: `notice-${transcript.items.length}`, text: event.message, tone: 'error', retry: true }] };
+		case 'compacting':
+			return transcript;
+		case 'compacted':
+			return { ...transcript, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: 'The chat so far was summed up to make room. The AI still gets the design and your documents, but may not know every detail from before.', tone: 'info' }] };
+		case 'compactionFailed':
+			return { ...transcript, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: `The chat could not be summed up: ${event.message}`, tone: 'warning' }] };
 		case 'text':
 		case 'reasoning':
 			return {

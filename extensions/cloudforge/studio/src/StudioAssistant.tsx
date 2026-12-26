@@ -4,8 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUp, AtSign, Brain, ChevronDown, History, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
-import type { CanvasTag, StudioRequest, StudioState } from '../../src/canvas/studioAi.ts';
+import { ArrowUp, AtSign, Brain, ChevronDown, FileText, History, MousePointer2, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
+import { MAX_CANVAS_TAGS, mentionAt, mentionsFor, type CanvasTag, type StudioRequest, type StudioState } from '../../src/canvas/studioAi.ts';
+import { ChatMeter } from './ChatMeter.tsx';
 import { PROMPT } from './CommandBar.tsx';
 import './studioAssistant.css';
 import './askAi.css';
@@ -29,6 +30,8 @@ interface Props {
 	offered: readonly ChatTag[];
 	onTag: (ids: readonly string[], on: boolean) => void;
 	onShowTag: (id: string) => void;
+	/** Everything on the canvas that "@" can add. */
+	elements: () => readonly ChatTag[];
 	ask?: ChatAsk;
 	/** Called once `ask` was taken over. */
 	onAsked: () => void;
@@ -58,7 +61,7 @@ function answersOn(form: Element | null): Record<string, string | string[]> | un
 }
 
 /** Studio AI on the canvas: a box where the bar was, or a panel at the side of the canvas. Both show the same conversation. */
-export function StudioAssistant({ scope, selected, state, post, close, start = '', onQuickAdd, tags, offered, onTag, onShowTag, ask, onAsked, offers }: Props) {
+export function StudioAssistant({ scope, selected, state, post, close, start = '', onQuickAdd, tags, offered, onTag, onShowTag, elements, ask, onAsked, offers }: Props) {
 	const [history, setHistory] = useState(false);
 	const [draft, setDraft] = useState(start);
 	const [side, setSide] = useState(savedPlace);
@@ -70,7 +73,19 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 	const input = useRef<HTMLTextAreaElement>(null);
 	const thread = useRef<HTMLDivElement>(null);
 	const historyButton = useRef<HTMLButtonElement>(null);
-	const send = (action: string, value = '') => post({ type: 'studioRequest', scope, action, value, version: state?.version ?? 0, ...(action === 'send' && tags.length ? { tags: tags.map(item => item.tag) } : {}) });
+	/** Documents added with "@". They go with one message, because their whole text does. */
+	const [added, setAdded] = useState<readonly CanvasTag[]>([]);
+	const [caret, setCaret] = useState(0); const [pick, setPick] = useState(0); const [dismissed, setDismissed] = useState(-1);
+	const mention = mentionAt(draft, caret); const looking = mention && mention.from !== dismissed ? mention : undefined; const isLooking = !!looking;
+	useEffect(() => { if (isLooking) { post({ type: 'studioRequest', scope, action: 'mentions', value: '', version: state?.version ?? 0 }); } }, [isLooking, scope]);
+	useEffect(() => { setPick(0); }, [looking?.words]);
+	const onCanvas = looking ? elements() : []; const full = tags.length + added.length >= MAX_CANVAS_TAGS;
+	const choices = !looking || full ? [] : mentionsFor([...state?.mentions ?? [], ...onCanvas.map(item => item.tag)].filter(tag => !added.some(item => item.ref === tag.ref) && !tags.some(item => item.tag.ref === tag.ref)), looking.words);
+	const choose = (tag: CanvasTag) => {
+		const element = onCanvas.find(item => item.tag === tag); if (element) { onTag([element.id], true); } else { setAdded(now => [...now, tag]); }
+		const from = looking!.from; setDraft(draft.slice(0, from) + draft.slice(caret)); setCaret(from); requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from, from); });
+	};
+	const send = (action: string, value = '') => { const all = [...tags.map(item => item.tag), ...added]; post({ type: 'studioRequest', scope, action, value, version: state?.version ?? 0, ...(action === 'send' && all.length ? { tags: all.slice(0, MAX_CANVAS_TAGS) } : {}) }); if (action === 'send') { setAdded([]); } };
 	useEffect(() => { post({ type: 'studioRequest', scope, action: 'open', value: selected, version: 0 }); }, [post, scope, selected]);
 	useEffect(() => () => post({ type: 'studioRequest', scope, action: 'close', value: '', version: 0 }), [post, scope]);
 	/** Follows the conversation, unless the person scrolled up to read. */
@@ -81,7 +96,7 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 	useEffect(() => { const box = input.current; if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }, []);
 	useLayoutEffect(() => { const box = input.current; if (box) { box.style.height = '0'; box.style.height = Math.min(160, box.scrollHeight) + 'px'; } }, [draft, side]);
 	// An empty box gives way to the canvas. A conversation, the side panel and unsent words stay.
-	const blank = !side && !history && !draft.trim() && !pending && !tags.length && !state?.busy && (!state || !!state.parts?.every(part => part.key === 'empty'));
+	const blank = !side && !history && !draft.trim() && !pending && !tags.length && !added.length && !state?.busy && (!state || !!state.parts?.every(part => part.key === 'empty'));
 	const shut = useRef(close); shut.current = close;
 	useEffect(() => {
 		if (!blank) { return undefined; }
@@ -146,20 +161,33 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 		</div>
 		{(!state || state.parts || state.canSend || state.busy) && <div className="sa-input">
 			{offers?.(draft, () => write(''))}
-			{(tags.length > 0 || offered.length > 0) && <div className="sa-tags" role="group" aria-label="What the message is about">
+			{(tags.length > 0 || added.length > 0 || offered.length > 0) && <div className="sa-tags" role="group" aria-label="What the message is about">
 				{tags.map(({ id, tag }) => <span key={id} className="sa-tag"><button type="button" title={'Show on the canvas · ' + tag.kind} onClick={() => onShowTag(id)}><AtSign size={12} aria-hidden="true"/><span className="sa-tag-name">{tag.name}</span></button>
 					<button type="button" aria-label={'Remove ' + tag.name + ' from the message'} title="Remove" onClick={() => { onTag([id], false); input.current?.focus(); }}><X size={12}/></button></span>)}
+				{added.map(tag => <span key={tag.ref} className="sa-tag" title={tag.kind}><span className="sa-tag-page"><FileText size={12} aria-hidden="true"/><span className="sa-tag-name">{tag.name}</span></span>
+					<button type="button" aria-label={'Remove ' + tag.name + ' from the message'} title="Remove" onClick={() => { setAdded(now => now.filter(item => item !== tag)); input.current?.focus(); }}><X size={12}/></button></span>)}
 				{offered.length > 0 && <button type="button" className="sa-tag-offer" title="Make the message about what is selected" onClick={() => { onTag(offered.map(item => item.id), true); input.current?.focus(); }}><Plus size={12} aria-hidden="true"/><span className="sa-tag-name">{offered.length === 1 ? offered[0].tag.name : `${offered.length} selected`}</span></button>}
 			</div>}
 			{pending && <small role="status">“{pending.length > 60 ? pending.slice(0, 59) + '…' : pending}” is sent as soon as the AI is ready.</small>}
 			{(waiting || tooLong) && <small role="status">{tooLong ? 'Too long to send to the AI.' : 'It is sent as soon as the AI is ready.'}</small>}
-			<textarea ref={input} rows={1} aria-label="Message Studio AI" placeholder={PROMPT} value={draft} maxLength={200_000} onChange={e => write(e.target.value)}
-				onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}/>
+			{looking && (choices.length > 0 || looking.words === '') && <div className="sa-mentions" role="listbox" id="sa-mentions" aria-label="Pages, notes and elements">
+				{choices.map((tag, index) => <button type="button" role="option" id={'sa-mention-' + index} aria-selected={index === pick} key={tag.ref} onPointerDown={e => e.preventDefault()} onPointerMove={() => setPick(index)} onClick={() => choose(tag)}>{onCanvas.some(item => item.tag === tag) ? <MousePointer2 size={14} aria-hidden="true"/> : <FileText size={14} aria-hidden="true"/>}<span>{tag.name}</span><small>{tag.kind}</small></button>)}
+				{!choices.length && <p>{full ? `A message takes ${MAX_CANVAS_TAGS} of these.` : 'Nothing to add yet. Pages you write in Documents show here.'}</p>}
+			</div>}
+			<textarea ref={input} rows={1} aria-autocomplete="list" aria-controls={choices.length ? 'sa-mentions' : undefined} aria-activedescendant={choices.length ? 'sa-mention-' + pick : undefined} onSelect={e => setCaret(e.currentTarget.selectionStart)} aria-label="Message Studio AI" placeholder={PROMPT} value={draft} maxLength={200_000} onChange={e => { setCaret(e.target.selectionStart); setDismissed(-1); write(e.target.value); }}
+				onKeyDown={e => {
+					if (choices.length && !e.nativeEvent.isComposing) {
+						if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setPick((pick + (e.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length); return; }
+						if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(choices[Math.min(pick, choices.length - 1)]); return; }
+					}
+					if (looking && e.key === 'Escape') { e.stopPropagation(); setDismissed(looking.from); return; }
+					if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}/>
 			<div className="sa-row">
 				<button aria-label="Quick add" title="Quick add one resource or shape" onClick={onQuickAdd}><Plus size={16}/></button>
 				{state && <button className="sa-model" title="Choose a model, or connect OpenRouter and others" disabled={state.busy} onClick={() => send('chooseModel')}>
 					<span>{state.models.find(m => m.value === state.modelKey)?.label ?? (state.models.length ? 'Choose a model' : 'Connect a model')}</span><ChevronDown size={13} aria-hidden="true"/>
 				</button>}
+				{state?.context && <ChatMeter fill={state.context} busy={state.busy} compact={() => send('compactChat')} fresh={() => send('new')}/>}
 				{state?.busy ? <button aria-label="Stop" title="Stop" onClick={() => send('stop')}><Square size={15}/></button> :
 					<button className="primary" aria-label="Send" title="Send (Enter)" disabled={!draft.trim() || tooLong} onClick={submit}><ArrowUp size={17}/></button>}
 			</div>

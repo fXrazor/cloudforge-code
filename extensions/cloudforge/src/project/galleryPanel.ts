@@ -14,7 +14,7 @@ import { studioAssets } from '../templates/studioAssets';
 import { buildGalleryHtml } from './galleryHtml';
 
 type GalleryMessage =
-	| { readonly type: 'ready' | 'newArchitecture' | 'openTemplates' | 'refresh' | 'deleteProject' }
+	| { readonly type: 'ready' | 'newArchitecture' | 'openTemplates' | 'refresh' | 'deleteProject' | 'protectProject' }
 	| { readonly type: 'restoreDeleted' | 'discardDeleted'; readonly deletedId: string }
 	| { readonly type: 'open' | 'delete' | 'details' | 'history'; readonly architectureId: string };
 
@@ -24,7 +24,7 @@ function parseMessage(value: unknown): GalleryMessage | undefined {
 	}
 	const message = value as { type?: unknown; architectureId?: unknown; deletedId?: unknown };
 	switch (message.type) {
-		case 'ready': case 'newArchitecture': case 'openTemplates': case 'refresh': case 'deleteProject':
+		case 'ready': case 'newArchitecture': case 'openTemplates': case 'refresh': case 'deleteProject': case 'protectProject':
 			return { type: message.type };
 		case 'open': case 'delete': case 'details': case 'history':
 			return typeof message.architectureId === 'string' ? { type: message.type, architectureId: message.architectureId } : undefined;
@@ -124,6 +124,9 @@ export class ProjectGalleryPanel implements Disposable {
 				break;
 			case 'deleteProject':
 				await this.controller.deleteProject();
+				break;
+			case 'protectProject':
+				await commands.executeCommand('cloudforge.saveProtectedPackage');
 				break;
 			case 'newArchitecture':
 				await this.controller.addArchitecture();

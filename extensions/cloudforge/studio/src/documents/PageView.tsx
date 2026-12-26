@@ -12,13 +12,16 @@ import { MAX_BODY } from '../../../src/documents/pageProtocol.ts';
 import { pageTypes, typeOf, workStatus } from '../../../src/documents/pageTypes.ts';
 import { linkedName } from '../../../src/documents/pageViews.ts';
 import { isNote, numberOf } from '../../../src/documents/zettelkasten.ts';
-import { Markdown, OpenElement } from '../Markdown.tsx';
 import type { PageElement } from '../pageLinks.ts';
 import type { PageHelp } from '../pageAsker.ts';
-import { askAbout, keepPicture, post, startSending, stopSending, useShown } from './host.ts';
+import { askAbout, keepPicture, peekAt, post, startSending, stopSending, useShown } from './host.ts';
 import { keepSource } from './keepSource.ts';
 import { Contents } from './Contents.tsx';
 import { LinkPreview } from './LinkPreview.tsx';
+import { createRoot } from 'react-dom/client';
+import { partOf } from '../../../src/documents/pageAround.ts';
+import { Markdown, OpenElement } from '../Markdown.tsx';
+import type { LinkLook } from '../pageEditor/pagePlugins.ts';
 import { atEnd, flash, headingsIn, lineIn, readingAt } from './places.ts';
 import { NoteStrip } from './Notes.tsx';
 import { PageProperties } from './Properties.tsx';
@@ -29,6 +32,13 @@ const isPicture = (target: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(target);
 const panes: readonly [PaneId, string, typeof Link2][] = [['links', 'links', Link2], ['outline', 'outline', ListTree], ['graph', 'graph', Waypoints]];
 
 export function PageView() { const { page, ready } = useShown(); return ready && page ? <Page key={page.path} page={page}/> : <p className="documents-wait" role="status">Opening the page…</p>; }
+
+/** Another page, or the part of it under a heading, inside this one. To read, not to change: a click on its name opens it. */
+function showPage(host: HTMLElement, path: string, heading: string, open: (link: string) => void): () => void {
+	const root = createRoot(host); let on = true;
+	peekAt(path, body => { if (on) { const text = toEditorLinks(partOf(body, heading)); root.render(text.trim() ? <OpenElement.Provider value={open}><Markdown text={text}/></OpenElement.Provider> : <p>This page has no text yet.</p>); } });
+	return () => { on = false; setTimeout(() => root.unmount()); };
+}
 
 function Page({ page }: { page: OpenPage }) {
 	const { pages, byPath, find, root, resources, sending, panes: shown, place: wanted } = useShown(); const { path, rev } = page; const [text, setText] = useState(() => toEditorLinks(page.body)); const base = useRef({ rev, source: page.body, sent: '' }); const waiting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined); const latest = useRef(text); const place = useRef<HTMLElement>(null);
@@ -42,17 +52,20 @@ function Page({ page }: { page: OpenPage }) {
 	const elements = useMemo((): PageElement[] => [
 		...pages.filter(item => item.path !== path).map(item => { const name = nameOf(item.path); return { ref: wikiRef(find(name, path)?.path === item.path ? name : item.path.replace(/\.[^.]+$/, '')), id: item.path, title: item.title, type: item.type ? typeOf(item.type).label : 'Markdown file', group: 'Pages' }; }),
 		...resources.map(item => ({ ref: item.address, id: item.address, title: item.label, type: item.type, group: 'Resources' }))], [pages, resources, path, find]);
-	const look = useMemo(() => (ref: string) => { const { kind, target } = editorRef(ref); if (kind === 'wiki') { return find(target.replace(/#.*$/, ''), path) ? undefined : { missing: true }; } if ((kind === 'picture' || kind === 'embed') && isPicture(target) && root && !/^[a-z][a-z0-9+.-]*:|^\//i.test(target)) { try { return { picture: new URL(target.split('/').map(part => encodeURIComponent(decodeURIComponent(part))).join('/'), root).href }; } catch { return undefined; } } return undefined; }, [find, path, root]);
+	const look = useMemo(() => (ref: string): ReturnType<LinkLook> => { const { kind, target } = editorRef(ref); if (kind === 'embed' && !isPicture(target)) { const [name, ...rest] = target.replace(/\|.*$/, '').split('#'); const there = find(name, path); const heading = rest.join('#'); return !there ? { missing: true } : there.path === path ? undefined : { embed: { key: [there.path, heading, there.updated].join('\n'), show: host => showPage(host, there.path, heading, link => opener.current(link, there.path)) } }; }
+		if (kind === 'wiki') { return find(target.replace(/#.*$/, ''), path) ? undefined : { missing: true }; } if ((kind === 'picture' || kind === 'embed') && isPicture(target) && root && !/^[a-z][a-z0-9+.-]*:|^\//i.test(target)) { try { return { picture: new URL(target.split('/').map(part => encodeURIComponent(decodeURIComponent(part))).join('/'), root).href }; } catch { return undefined; } } return undefined; }, [find, path, root]);
 	/** Scrolls there once the text is on the page, which takes a moment for a page that is still opening. */
 	const goTo = (find: (sheet: Element) => Element | undefined) => { let tries = 0; let timer: ReturnType<typeof setTimeout> | undefined; const attempt = () => { const sheet = place.current?.querySelector('.page-text, .page-read'); const target = sheet && find(sheet); if (target) { target.scrollIntoView({ behavior: tries ? 'auto' : 'smooth', block: target.matches('h1, h2, h3, h4, h5, h6') ? 'start' : 'center' }); flash(target); } else if (++tries < 60) { timer = setTimeout(attempt, 50); } }; attempt(); return () => clearTimeout(timer); };
 	const goToHeading = (name: string) => { const index = headingIndex(read.headings, name); if (index >= 0) { goToIndex(index); } };
 	/** What a link means, seen from the page it is on. */
 	const aim = (ref: string, from = path) => { const { kind, target } = editorRef(ref); const at = target.indexOf('#'); const name = at < 0 ? target : target.slice(0, at); const heading = at < 0 ? '' : target.slice(at + 1); const named = kind === 'wiki' || kind === 'embed' && !isPicture(target); const full = named || kind === 'resource' ? undefined : joinPath(folderOf(from), name); const page = named ? name.trim() ? find(name, from) : byPath.get(from) : kind === 'file' && full ? byPath.get(full) : undefined; return { kind, target, name, heading, named, page }; };
+	const opener = useRef((_ref: string, _from?: string) => { });
 	const open = (ref: string, from = path) => {
 		const { kind, target, name, heading, named, page: there } = aim(ref, from); const part = heading ? { heading } : {}; send();
 		if (kind === 'resource') { if (/^[a-z]\w*\.[\w-]/i.test(target)) { post({ type: 'resource', address: target }); } else { goToHeading(target); } }
 		else if (there?.path === path) { goToHeading(heading); } else if (there) { post({ type: 'open', path: there.path, ...part }); } else if (named) { if (name.trim()) { post({ type: 'open', name, ...part }); } } else { post({ type: 'file', link: target }); }
 	};
+	opener.current = open;
 	// The outline and the contents mark the heading that is being read. One near the end cannot come up to the top, so there the one that was asked for counts.
 	const chosen = useRef(-1); const goToIndex = (index: number) => { chosen.current = index; if (place.current && atEnd(place.current)) { tellReading(); } return goTo(sheet => headingsIn(sheet)[index]); };
 	const [at, setAt] = useState(-1); const reading = useRef(-2); const tellReading = () => { const now = !place.current ? -1 : atEnd(place.current) && chosen.current >= 0 ? chosen.current : readingAt(place.current); if (now !== reading.current) { reading.current = now; setAt(now); post({ type: 'at', heading: now }); } };
