@@ -10,6 +10,8 @@
 
 import * as path from 'node:path';
 import type { ToolInputPiece } from '../ai/toolInput.ts';
+import type { CanvasTag, ChatFill } from '../canvas/studioAi.ts';
+import type { FiledPaper, Paper } from './designPapers.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Engine files
@@ -516,6 +518,9 @@ export type StudioEvent =
 	| { readonly type: 'busy'; readonly sessionID: string }
 	| { readonly type: 'idle'; readonly sessionID: string }
 	| { readonly type: 'failed'; readonly sessionID: string; readonly message: string }
+	/** The engine sums up the start of the chat to make room. */
+	| { readonly type: 'compacting' | 'compacted'; readonly sessionID: string }
+	| { readonly type: 'compactionFailed'; readonly sessionID: string; readonly message: string }
 	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
 	/** `askedBy` is the session of a Builder that writes a part of this chat's project. */
 	| { readonly type: 'tool'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
@@ -538,13 +543,28 @@ export interface AgentQuestion {
 
 export type QuestionAnswer = Readonly<Record<string, string | readonly string[]>>;
 
+/** How full a chat is. At 100 percent the engine sums up its start, so that is what a person needs to see coming. */
+export function chatFill(usage: { readonly used: number; readonly limit: number; readonly full: number } | undefined, working = false): ChatFill | undefined {
+	if (!usage || !(usage.full > 0) || !(usage.used > 0)) { return undefined; }
+	const percent = Math.min(100, Math.max(1, Math.round(usage.used / usage.full * 100))); const count = (value: number) => value >= 1000 ? Math.round(value / 1000).toLocaleString('en') + 'k' : String(value);
+	return { percent, near: percent >= 80, text: `This chat takes about ${count(usage.used)} of the ${count(usage.limit)} tokens the model can read at once. At 100% its start is summed up to make room, and details can get lost.`, ...(working ? { working } : {}) };
+}
+
 export type StudioItem =
-	| { readonly kind: 'user'; readonly id: string; readonly text: string }
+	| { readonly kind: 'user'; readonly id: string; readonly text: string; /** The elements of the canvas it is about. */ readonly tags?: readonly CanvasTag[] }
 	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
 	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** How far it is, while it runs. */ readonly note?: string }
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
 	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
 	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' | 'undone' }
+	/** Pages the AI wrote for a design. `change` is the change they belong to: they go into the project together with it. */
+	| {
+		readonly kind: 'papers'; readonly id: string; readonly change?: string; readonly papers: readonly Paper[]; readonly replace: boolean; readonly filed?: readonly FiledPaper[];
+		/** Whether the canvas shows them, and what was put there. */ readonly drawn?: readonly string[];
+		/** `offered`: nobody asked for them, so they wait for a click. */ readonly state: 'waiting' | 'offered' | 'working' | 'there' | 'failed' | 'dropped' | 'undone';
+	}
+	/** Parts of the project's own documents that went along with a message. */
+	| { readonly kind: 'documents'; readonly id: string; readonly passages: readonly { readonly path: string; readonly title: string; readonly heading: string }[] }
 	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }
 	/** A design from the library that fits what was asked, there before the model has answered. */
 	| { readonly kind: 'ready'; readonly id: string; readonly template: string; readonly name: string; readonly resources: number }
@@ -639,6 +659,12 @@ export function applyEvent(transcript: Transcript, event: StudioEvent): Transcri
 			return { ...transcript, busy: false, items: settled(transcript.items) };
 		case 'failed':
 			return { ...transcript, busy: false, items: [...settled(transcript.items), { kind: 'notice', id: `notice-${transcript.items.length}`, text: event.message, tone: 'error', retry: true }] };
+		case 'compacting':
+			return transcript;
+		case 'compacted':
+			return { ...transcript, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: 'The chat so far was summed up to make room. The AI still gets the design and your documents, but may not know every detail from before.', tone: 'info' }] };
+		case 'compactionFailed':
+			return { ...transcript, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: `The chat could not be summed up: ${event.message}`, tone: 'warning' }] };
 		case 'text':
 		case 'reasoning':
 			return {

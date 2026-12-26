@@ -68,7 +68,7 @@ export type CanvasCommand =
 	/** Put a new shape in the middle of a line, which becomes two lines. */
 	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
 	/** Write, replace or (without `doc`) remove the page of one element, or retitle a drawing. */
-	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string }
+	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string; /** A project page becomes a note of this canvas again. */ unlink?: true }
 	/** Mind-map edits; the map lays itself out again afterwards. */
 	| { kind: 'mind'; edit: MindCommand }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
@@ -504,7 +504,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			});
 			// Copied pages and board cards link to the copies of what was copied with them.
 			const copies = new Map([...fragment.items.map(item => [item.id, idMap[item.id]] as const), ...fragment.resources.map((resource, index) => [resourceIdentity(resource), resourceIdentity(resources[index])] as const)]);
-			const docs = <T extends { doc?: ElementDoc }>(element: T): T => element.doc ? { ...element, doc: { ...element.doc, body: relinked(element.doc.body, copies) } } : element;
+			const docs = <T extends { doc?: ElementDoc }>(element: T): T => element.doc && !element.doc.file ? { ...element, doc: { ...element.doc, body: relinked(element.doc.body, copies) } } : element;
 			const items = structuredClone(fragment.items).map(docs).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean), ...(item.mind ? { mind: copiedMind(item.mind, idMap, !!command.keepNames) } : {}), ...(item.kanban ? { kanban: { ...item.kanban, cards: item.kanban.cards.map(card => card.about && copies.has(card.about) ? { ...card, about: copies.get(card.about)! } : card) } } : {}) }));
 			const groups = (fragment.groups ?? []).map(group => ({ ...group, id: idMap[group.id], members: group.members.map(id => idMap[id]).filter(Boolean) })).filter(group => group.id && group.members.length > 1);
 			const connections = fragment.connections.flatMap(link => {
@@ -668,7 +668,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const write = <T extends { id: string; doc?: ElementDoc }>(element: T): T => {
 				if (element.id !== command.id) { return element; }
 				if (command.title !== undefined) { return 'text' in element ? { ...element, text: command.title } : element; }
-				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc }; } else { delete next.doc; } return next;
+				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc, ...(element.doc?.file && !command.doc.file && !command.unlink ? { file: element.doc.file } : {}) }; } else { delete next.doc; } return next;
 			};
 			return byId.has(command.id) ? { ...architecture, resources: architecture.resources.map(write), items: architecture.items.map(write) } : architecture;
 		}

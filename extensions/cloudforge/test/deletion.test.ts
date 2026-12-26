@@ -86,3 +86,9 @@ test('deleting a whole architecture folder reaches the project list', () => {
 	assert.match(explorer, /_cloudforge\.deleteArchitectureFolder/);
 	assert.match(source, /_cloudforge\.deleteArchitectureFolder/);
 });
+
+test('the question counts the notes on the canvas and says that project pages stay', () => {
+	assert.match(architectureDeleteQuestion(preview, false).detail, /Its project pages stay in Documents\.$/);
+	assert.match(architectureDeleteQuestion(preview, false, 1).detail, /1 note is written on its canvas and goes with it\. Keep it to make it a project page first\./);
+	assert.match(architectureDeleteQuestion(preview, false, 3).detail, /3 notes are written on its canvas and go with it\. Keep them to make them project pages first\./);
+});

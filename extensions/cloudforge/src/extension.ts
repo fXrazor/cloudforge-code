@@ -17,6 +17,7 @@ import {
 	Diagnostic,
 	DiagnosticSeverity,
 	env,
+	Disposable,
 	EventEmitter,
 	FileType,
 	l10n,
@@ -115,6 +116,7 @@ import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './h
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateDocuments, type ProjectDocuments } from './documents';
+import { canvasNotes, fileOn, type CanvasNote } from './documents/canvasPages';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
@@ -802,6 +804,10 @@ export function activate(context: ExtensionContext): void {
 	let currentArchitectureName = l10n.t('Architecture');
 	let forgeHistory: ForgeHistory | undefined;
 	let documents: ProjectDocuments | undefined;
+	const layoutSaved = new EventEmitter<void>();
+	context.subscriptions.push(layoutSaved);
+	/** The notes of each saved canvas, for as long as it stays the same. */
+	const readNotes = new WeakMap<object, { readonly name: string; readonly notes: readonly CanvasNote[] }>();
 	let restoreCenter: { refresh(): void } | undefined;
 	// Restore Center (Stage 17): the service keeps architecture history; this records why things changed.
 	const historyConfig = () => workspace.getConfiguration('cloudforge.history');
@@ -3499,7 +3505,8 @@ export function activate(context: ExtensionContext): void {
 		onSelectVarFile: (architectureId, varFile) => onVarFileSelectedHook?.(architectureId, varFile),
 		onSetEngineChoice: (architectureId, choice) => { void setEngineChoice(architectureId, choice); },
 		onOpenCloudAccounts: async targetProvider => { await commands.executeCommand('cloudforge.openCloudAccounts', targetProvider); },
-		onKeepPage: async page => { await documents?.keep(page); },
+		onCanvasPages: async (key, architecture, message, post) => { await documents?.canvas(key, architecture, message, post); },
+		onLayoutSaved: () => layoutSaved.fire(),
 		async onExportArtifact(format, suggestedFileName, content, encoding) {
 			const folder = workspace.workspaceFolders?.[0]?.uri;
 			const defaultUri = folder ? Uri.joinPath(folder, suggestedFileName) : Uri.file(suggestedFileName);
@@ -8501,6 +8508,7 @@ export function activate(context: ExtensionContext): void {
 		pictures: canvasPictures,
 		architectureRenamed(architectureId, name, oldName) {
 			void canvasPictures.move(`name:${oldName}`, `name:${name}`);
+			void documents?.architectureRenamed(oldName, name);
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
 				return;
@@ -8521,10 +8529,21 @@ export function activate(context: ExtensionContext): void {
 			await changeRecorder.flushArchitecture(scope);
 			return saved.every(Boolean);
 		},
-		async architectureDeleted(scope, name, deletedId) {
+		canvasNotes: (architectureId, name) => canvasNotes(canvas.viewStateFor(architectureId, name), name).filter(note => !note.sticky).length,
+		async architectureDeleted(scope, name, deletedId, keepNotes) {
 			const project = projectControllerRef.current?.projectFolder();
 			const folder = project && isPathComponent(name) ? Uri.joinPath(project, 'architectures', name) : undefined;
 			await canvas.closeFor(scope);
+			const layout = keepNotes ? canvas.viewStateFor(scope.architectureId, name) : undefined;
+			if (layout && documents) {
+				// Its canvas remembers the pages, so a restored architecture shows them again.
+				const notes = canvasNotes(layout, name).filter(note => !note.sticky);
+				const kept = await documents.keepNotes(layout, notes);
+				await canvas.restoreLayout(scope, name, kept.layout);
+				if (kept.kept < notes.length) {
+					void window.showWarningMessage(l10n.t('{0} of {1} notes were kept as project pages. The others are still on the canvas of {2}, under Deleted architectures.', kept.kept, notes.length, name));
+				}
+			}
 			restorePanel.closeFor(scope.architectureId);
 			if (folder) {
 				const tabs = window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof TabInputText && isInFolder(tab.input.uri, folder) && !tab.isDirty);
@@ -8545,7 +8564,8 @@ export function activate(context: ExtensionContext): void {
 				await canvasPictures.move(`name:${name}`, deletedId);
 			}
 		},
-		async architectureRestored(deletedId, name) {
+		async architectureRestored(deletedId, name, before) {
+			if (before !== undefined && before !== name && !projectControllerRef.current?.current?.architectures.some(item => item.displayName === before)) { await documents?.architectureRenamed(before, name); }
 			await canvas.moveViewState([deletedId], `name:${name}`);
 			await canvasPictures.move(deletedId, `name:${name}`);
 		},
@@ -8929,6 +8949,42 @@ export function activate(context: ExtensionContext): void {
 			return true;
 		},
 		projectName: () => projectControllerRef.current?.current?.displayName,
+		architectures: () => ({
+			here: projectControllerRef.current?.current?.architectures.map(item => item.displayName) ?? [],
+			deleted: projectControllerRef.current?.deletedArchitectures.map(item => item.displayName) ?? [],
+			...(provider.getGraph() ? { open: currentArchitectureName } : {}),
+		}),
+		onDidChangeArchitectures: listener => {
+			const parts = [projectChanged.event(listener), provider.onDidChangeGraph(() => listener())];
+			return new Disposable(() => { for (const part of parts) { part.dispose(); } });
+		},
+		notes: () => (projectControllerRef.current?.current?.architectures ?? []).flatMap(item => {
+			const layout = canvas.viewStateFor(item.architectureId, item.displayName);
+			if (!layout) { return []; }
+			const known = readNotes.get(layout);
+			if (known?.name === item.displayName) { return known.notes; }
+			const notes = canvasNotes(layout, item.displayName);
+			readNotes.set(layout, { name: item.displayName, notes });
+			return notes;
+		}),
+		onDidChangeNotes: layoutSaved.event,
+		pageOn: ref => {
+			const graph = provider.getGraph();
+			return graph && fileOn(canvas.viewStateFor(graph.architectureId, currentArchitectureName), ref);
+		},
+		openArchitecture: async name => {
+			const found = projectControllerRef.current?.current?.architectures.find(item => item.displayName.toLowerCase() === name.toLowerCase());
+			return !!found && await projectControllerRef.current?.openArchitecture(found.architectureId) === true;
+		},
+		showNote: async (note, keep) => {
+			const found = projectControllerRef.current?.current?.architectures.find(item => item.displayName === note.architecture);
+			if (!found || !await projectControllerRef.current?.openArchitecture(found.architectureId)) { return false; }
+			const graph = provider.getGraph();
+			if (!graph) { return false; }
+			await commands.executeCommand('cloudforge.openCanvas');
+			canvas.showNote(graph, note.ref, keep);
+			return true;
+		},
 	});
 
 	// CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas) & Status Bar indicator
@@ -9297,6 +9353,13 @@ export function activate(context: ExtensionContext): void {
 		changes,
 		bindStudio: handler => { studioRequest = handler; },
 		bindCanvasAsk: handler => { canvasAsk = handler; },
+		documentPassages: async (question, about, page) => await documents?.passages(question, about, page) ?? [],
+		documentPlace: path => documents?.place(path),
+		documentText: (passages, max) => documents?.written(passages, max),
+		documentTags: async () => await documents?.tags() ?? [],
+		documentMap: async () => await documents?.map() ?? '',
+		addPapers: async (papers, architecture, replace) => await documents?.addPapers(papers, architecture, replace) ?? [],
+		withdrawPapers: async papers => await documents?.withdrawPapers(papers) ?? [],
 		selectedNode: () => selectedNode,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,

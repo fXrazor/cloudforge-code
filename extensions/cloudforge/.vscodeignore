@@ -8,3 +8,4 @@ tsconfig.json
 
 # Studio source and dependencies are bundled into media/studio/.
 studio/**
+search/pack.py

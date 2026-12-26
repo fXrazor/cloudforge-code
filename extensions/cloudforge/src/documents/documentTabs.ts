@@ -10,7 +10,9 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { commands, EventEmitter, l10n, Uri, ViewColumn, window, workspace, type CustomTextEditorProvider, type Disposable, type Event, type ExtensionContext, type TextDocument, type Webview, type WebviewPanel } from 'vscode';
+import { answerPage } from '../aiStudio/pageAnswer.ts';
 import { autoSave, today, writeText, type DocumentActions, type PagePlace } from './documentActions.ts';
+import { architecturesOf, architectureState, type ArchitectureNames, type CanvasNote } from './canvasPages.ts';
 import { graphSettings, type GraphKind } from './graphSettings.ts';
 import { headingIndex } from './pageAround.ts';
 import { slimPage, type PageSummary } from './pageLibrary.ts';
@@ -21,6 +23,11 @@ import { valueText } from './pageViews.ts';
 
 export interface DocumentsHost {
 	/** The resources of the open architecture, which pages can link to. */ resources(): readonly ResourceRef[]; readonly onDidChangeResources: (listener: () => void) => Disposable;
+	/** The architectures of the project, which pages can belong to. */ architectures(): ArchitectureNames; readonly onDidChangeArchitectures: (listener: () => void) => Disposable;
+	/** What is written on the canvases without being a file. */ notes(): readonly CanvasNote[]; readonly onDidChangeNotes: (listener: () => void) => Disposable;
+	/** The project page that a card or a resource of the open canvas shows. */ pageOn(ref: string): string | undefined;
+	/** Opens the canvas a note is on and shows it there, or makes a project page of it. */ showNote(note: Pick<CanvasNote, 'architecture' | 'ref'>, keep: boolean): Promise<boolean>;
+	/** Opens an architecture by its name. */ openArchitecture(name: string): Promise<boolean>;
 	/** Selects a resource on the canvas. */ reveal(address: string): Promise<boolean>; projectName(): string | undefined;
 }
 
@@ -66,14 +73,14 @@ export class DocumentTabs implements CustomTextEditorProvider {
 		if (!await Promise.all([workspace.fs.stat(script), workspace.fs.stat(style)]).then(() => true, () => false)) { webview.html = `<p>${l10n.t('The documents page is not built in this checkout. Run node extensions/cloudforge/esbuild.webview.mts and reload the window.')}</p>`; return; }
 		webview.html = buildDocumentsHtml({ nonce: randomBytes(16).toString('base64'), cspSource: webview.cspSource, baseUri: webview.asWebviewUri(this.root).toString(), scriptUri: webview.asWebviewUri(script).toString(), styleUri: webview.asWebviewUri(style).toString(), view, title });
 	}
-	private libraryMessage(part: (page: PageSummary) => PageSummary, root: string): ToPage { return { type: 'library', pages: this.index.pages.map(part), folder: this.index.folder, resources: this.host.resources(), root, project: this.host.projectName() ?? workspace.workspaceFolders?.[0]?.name ?? '' }; }
+	private libraryMessage(part: (page: PageSummary) => PageSummary, root: string): ToPage { return { type: 'library', pages: this.index.pages.map(part), folder: this.index.folder, resources: this.host.resources(), root, project: this.host.projectName() ?? workspace.workspaceFolders?.[0]?.name ?? '', architectures: this.host.architectures() }; }
 
 	/** Keeps a tab or a pane up to date while it can be seen, and at once when it comes back into view. */
 	follow(panel: { readonly webview: Webview; readonly visible: boolean }, onDidShow: Event<unknown>, part: (page: PageSummary) => PageSummary, root: string, more: () => void): { post(message: ToPage): void; start(): void; parts: Disposable[] } {
 		let ready = false; let behind = false; let sent = ''; const post = (message: ToPage) => { if (ready) { void panel.webview.postMessage(message); } };
 		// Most changes are somebody typing, which leaves the list of pages as it was.
 		const update = () => { if (!ready) { return; } if (!panel.visible) { behind = true; return; } behind = false; const library = this.libraryMessage(part, root); const next = JSON.stringify(library); if (next !== sent) { sent = next; post(library); } more(); };
-		return { post, start: () => { ready = true; sent = ''; update(); }, parts: [this.index.onDidChange(update), this.host.onDidChangeResources(update), onDidShow(() => { if (behind) { update(); } })] };
+		return { post, start: () => { ready = true; sent = ''; update(); }, parts: [this.index.onDidChange(update), this.host.onDidChangeResources(update), this.host.onDidChangeArchitectures(update), onDidShow(() => { if (behind) { update(); } })] };
 	}
 
 	/** What every tab and pane can ask for. */
@@ -82,7 +89,7 @@ export class DocumentTabs implements CustomTextEditorProvider {
 			case 'open': if (message.path !== undefined) { await this.actions.open(message.path, { beside: message.beside, ...(message.heading ? { place: { heading: message.heading } } : {}) }); } else if (message.name) { await this.actions.openName(message.name, from, message.beside, message.heading); } return;
 			case 'peek': { const text = this.index.text(message.path); if (text !== undefined) { const reply: ToPage = { type: 'peek', path: message.path, body: pageBody(text).slice(0, MAX_PEEK) }; void webview.postMessage(reply); } return; }
 			case 'file': await this.actions.openFile(message.link, from); return;
-			case 'resource': await this.reveal(message.address); return;
+			case 'resource': await this.reveal(message.address, from); return;
 			case 'create': if (message.quiet && message.title) { await this.actions.create(typeOf(message.pageType), message.title, message.properties); } else { await this.actions.createAndOpen(message.pageType, message.title, message.properties); } return;
 			case 'search': this.actions.search(message.query); return;
 			case 'continue': await this.actions.continueNote(message.path ?? from); return;
@@ -94,7 +101,13 @@ export class DocumentTabs implements CustomTextEditorProvider {
 		}
 	}
 	/** What a resource is called on the canvas. */ labelOf(address: string): string | undefined { return this.host.resources().find(item => item.address === address)?.label; }
-	async reveal(address: string): Promise<void> { if (!await this.host.reveal(address)) { void window.showInformationMessage(l10n.t('{0} is not in the architecture that is open.', address)); } }
+	async reveal(address: string, from = ''): Promise<void> {
+		// The same address can be in several architectures. A page says which one it means.
+		const page = this.index.page(from); const names = this.host.architectures(); const own = page ? architecturesOf(page) : []; const states = own.map(name => architectureState(name, names)); const other = states.includes('open') ? undefined : own[states.indexOf('here')];
+		if (!other && await this.host.reveal(address)) { return; }
+		if (other) { const open = l10n.t('Open {0}', other); if (await window.showInformationMessage(l10n.t('This page is about {0}, which is not open.', other), open) === open && await this.host.openArchitecture(other) && !await this.host.reveal(address)) { void window.showInformationMessage(l10n.t('{0} is not in {1} any more.', address, other)); } return; }
+		void window.showInformationMessage(states.includes('deleted') ? l10n.t('{0} was in {1}, which was deleted. The page stays in the project.', address, own[states.indexOf('deleted')]) : l10n.t('{0} is not in the architecture that is open.', address));
+	}
 	private async saveFile(name: string, html: string): Promise<void> {
 		const target = await window.showSaveDialog({ title: l10n.t('Save encrypted file'), saveLabel: l10n.t('Save'), defaultUri: Uri.file(join(homedir(), 'Documents', pageFileName(name.replace(/\.html$/, '')) + '.html')), filters: { [l10n.t('Encrypted document')]: ['html'] } }); if (!target) { return; }
 		try { await workspace.fs.writeFile(target, new TextEncoder().encode(html)); const show = l10n.t('Show in folder'); if (await window.showInformationMessage(l10n.t('Saved. Send the password separately from the file.'), show) === show) { await commands.executeCommand('revealFileInOS', target); } }
@@ -138,6 +151,9 @@ export class DocumentTabs implements CustomTextEditorProvider {
 				case 'property': if (message.path !== undefined && message.path !== path) { break; } if (!readOnly) { void change(text => message.key.toLowerCase() === 'status' ? withStatus(text, valueText(message.value), today()) : withProperty(text, message.key, message.value === '' ? undefined : message.value)); } return;
 				case 'save': void work.then(() => { clearTimeout(timer); return document.save(); }); return;
 				case 'text': void work.then(() => commands.executeCommand('vscode.openWith', document.uri, 'default', { viewColumn: panel.viewColumn, preview: false })); return;
+				case 'pageAsk': void work.then(() => answerPage(message.ask, path)).then(answer => tab.post({ type: 'pageAnswer', answer })); return;
+				case 'pageStop': void commands.executeCommand('cloudforge.aiStudio.stopPage', message.id); return;
+				case 'chat': void work.then(() => this.actions.chat(path, page().title, message.text, message.task)); return;
 				case 'ask': { const page = this.actions.index.pathOf(document.uri); if (page) { void this.actions.ask(page); } return; }
 				case 'reveal': void commands.executeCommand('revealInExplorer', document.uri); return;
 				case 'rename': void work.then(async () => { const known = this.index.page(path); if (known) { if (await this.actions.rename({ ...known, title: page().title }, message.title) === undefined) { tab.post({ type: 'page', page: page() }); } } else { await change(text => withProperty(text, 'title', message.title.trim())); } }); return;

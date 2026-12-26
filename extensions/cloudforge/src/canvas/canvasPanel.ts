@@ -84,9 +84,10 @@ import {
 	type WebviewToExtensionMessage
 } from './protocol';
 import type { FormSchema } from './schemaForm';
-import type { KeptPage } from '../documents/pageProtocol';
+import type { FromCanvasPages, ToCanvasPages } from '../documents/pageProtocol';
 import type { ValidationRun } from './validationRunner';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
+import { answerPage } from '../aiStudio/pageAnswer';
 
 const VIEW_STATE_KEY = 'cloudforge.canvasViewStates';
 const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and its name
@@ -273,8 +274,10 @@ export interface CanvasPanelHost {
 		content: string,
 		encoding: 'utf8' | 'base64'
 	): Promise<{ readonly ok: boolean; readonly message: string }>;
-	/** Writes a page of the canvas as a Markdown file among the project documents. */
-	onKeepPage?(page: KeptPage): Promise<void>;
+	/** Project pages on the canvas. `key` stands for the tab; without a message the tab is gone or starts again. */
+	onCanvasPages?(key: object, architecture: string, message?: FromCanvasPages, post?: (message: ToCanvasPages) => void): Promise<void>;
+	/** The saved canvas of an architecture changed. */
+	onLayoutSaved?(): void;
 	/** What the start screen shows when no architecture is open (project name and openable architectures). */
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
@@ -877,6 +880,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 			visibilityListener.dispose();
 			disposeListener.dispose();
 			if (this.graph) { this.host.onCanvasChecks?.(this.graph, []); }
+			this.studioShown = false;
+			void this.host.onCanvasPages?.(this, '');
 			if (!this.tab) {
 				// The start canvas: a sketch that was not saved goes with its tab.
 				void this.host.sketches?.close();
@@ -1082,6 +1087,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 		switch (message.type) {
 			case 'ready':
 				this.ready = true;
+				this.studioShown = false;
+				await this.host.onCanvasPages?.(this, '');
 				this.postCurrentState();
 				if (this.resourceCosts.length > 0) {
 					this.post({ type: 'resourceCosts', badges: this.resourceCosts });
@@ -2008,8 +2015,19 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
-			case 'keepPage':
-				await this.host.onKeepPage?.(message.page);
+			case 'pageAsk':
+				void answerPage(message.ask).then(answer => this.post({ type: 'pageAnswer', answer }));
+				return;
+			case 'pageStop':
+				void commands.executeCommand('cloudforge.aiStudio.stopPage', message.id);
+				return;
+			case 'canvasPages':
+				this.studioShown = true;
+				if (this.noteWanted) { this.post({ type: 'canvasNote', ...this.noteWanted }); this.noteWanted = undefined; }
+				await this.askPages(message);
+				return;
+			case 'canvasPageWrite': case 'canvasPageRename': case 'canvasPageOpen': case 'canvasPagePick': case 'keepPage':
+				await this.askPages(message);
 				return;
 			case 'exportArtifact': {
 				if (!this.host.onExportArtifact) {
@@ -2486,6 +2504,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.disposables.push(this.jsonWatcher);
 	}
 
+	/** Studio has drawn its architecture, so it can show something on it. */
+	private studioShown = false;
+	private noteWanted: { readonly ref: string; readonly keep: boolean } | undefined;
+	/** Shows a note of this canvas, or makes a project page of it, as soon as the canvas is there. */
+	showNote(ref: string, keep: boolean): void {
+		if (this.studioShown && this.panel) { this.post({ type: 'canvasNote', ref, keep }); } else { this.noteWanted = { ref, keep }; }
+	}
+	private askPages(message: FromCanvasPages): Promise<void> | undefined {
+		return this.host.onCanvasPages?.(this, this.graph?.architectureName ?? '', message, reply => this.post(reply));
+	}
+
 	private post(message: ExtensionToWebviewMessage): void {
 		void this.panel?.webview.postMessage(message);
 	}
@@ -2513,6 +2542,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 		}
 		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
+		this.host.onLayoutSaved?.();
 	}
 
 	private buildHtml(webview: Webview, studioAvailable: boolean): string {
@@ -2732,7 +2762,13 @@ export class CloudForgeCanvasTabs implements Disposable {
 			current[key] = merged;
 		}
 		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
+		this.host.onLayoutSaved?.();
 		return entry !== undefined;
+	}
+
+	/** Shows a note of an open canvas, or makes a project page of it. */
+	showNote(scope: ArchitectureScope, ref: string, keep: boolean): void {
+		this.tabs.get(this.key(scope))?.panel.showNote(ref, keep);
 	}
 
 	/** Closes the tab of an architecture that left the project. Its last layout is saved first. */
