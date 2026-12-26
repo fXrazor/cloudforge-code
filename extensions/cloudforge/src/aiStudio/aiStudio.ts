@@ -87,6 +87,7 @@ import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
+import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents } from './agentsView.ts';
@@ -218,6 +219,9 @@ export interface AiStudioHost {
 	documentTags?(): Promise<readonly CanvasTag[]>;
 	/** Which pages and canvas notes belong to which architecture. */
 	documentMap?(): Promise<string>;
+	/** Makes the pages the AI wrote for an architecture, and takes them back while nobody wrote on them. */
+	addPapers?(papers: readonly Paper[], architecture: string, replace: boolean): Promise<readonly FiledPaper[]>;
+	withdrawPapers?(papers: readonly FiledPaper[]): Promise<readonly string[]>;
 }
 
 // The parts of the bundled engine module (cloudforge-agent-studio.cjs) used here.
@@ -1106,6 +1110,107 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (turn === this.chatGeneration) { this.notice(said, drawn ? 'info' : 'warning'); }
 	}
 
+	/** Set while the message on its way comes back with pages. */
+	private papers: PapersWanted | undefined;
+
+	private wantsPapers(text: string, tags: readonly CanvasTag[]): PapersWanted | undefined {
+		// The page of one element belongs to that element.
+		if (this.drawing || !this.host.getGraph() || !this.host.addPapers || tags.some(tag => !isDocumentTag(tag)) && !asksForDesign(text)) { return undefined; }
+		const wanted = papersWanted(text);
+		// One resource has nothing to explain. `plain` also guesses a type for "a web shop", so only a name that is known counts.
+		const one = this.plain(text);
+		// A model on this computer needs minutes for a page, so there it takes a request.
+		return wanted === 'fits' && (one && namedTypes(text, this.cloud).includes(one) || this.agentId === 'teach' || this.modelFacts()?.localId || !workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('documentDesigns', true)) ? undefined : wanted;
+	}
+
+	/** Takes the pages out of a finished answer. They go into the project together with the change they describe. */
+	private takePapers(): void {
+		const wanted = this.papers;
+		this.papers = undefined;
+		const { items } = this.transcript;
+		const turn = items.slice(items.findLastIndex(item => item.kind === 'user') + 1);
+		const answer = turn.flatMap(item => item.kind === 'assistant' ? [item.text] : []).join('\n\n');
+		if (!answer.includes('<page')) { return; }
+		// An answer that stopped in the middle of a page no longer says that it is being written.
+		const cut = new Set(turn.filter(item => item.kind === 'assistant' && unfinishedPaper(item.text)));
+		if (cut.size) {
+			this.transcript = { ...this.transcript, items: items.map(item => cut.has(item) && item.kind === 'assistant' ? { ...item, text: item.text.slice(0, item.text.lastIndexOf('<page')).trimEnd() } : item) };
+			this.notice(l10n.t('The answer stopped in the middle of a page, so that page was left out.'), 'warning');
+		}
+		const papers = papersIn(answer);
+		if (!papers.length) { this.render(); return; }
+		const change = turn.flatMap(item => item.kind === 'tool' ? proposalIn(item.name, item.output) ?? [] : []).at(-1);
+		const id = `papers-${this.transcript.items.length}`;
+		// Pages that nobody asked for wait for a click.
+		const state = change ? 'waiting' : wanted === 'asked' ? 'working' : 'offered';
+		this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'papers', id, ...(change ? { change } : {}), papers, replace: wanted === 'asked', state }] };
+		this.render();
+		if (state === 'working') { void this.filePapers(id); }
+		const known = change && this.transcript.items.find(item => item.kind === 'change' && item.id === change);
+		if (known && known.kind === 'change') { this.papersFollow(known.id, known.state); }
+	}
+
+	private setPapers(id: string, next: Partial<StudioItem & { kind: 'papers' }>): void {
+		this.transcript = { ...this.transcript, items: this.transcript.items.map(item => item.kind === 'papers' && item.id === id ? { ...item, ...next } : item) };
+		this.render();
+	}
+
+	/** What became of a change is also what becomes of its pages. */
+	private papersFollow(change: string, state: (StudioItem & { kind: 'change' })['state']): void {
+		for (const item of this.transcript.items) {
+			if (item.kind !== 'papers' || item.change !== change) { continue; }
+			if (state === 'applied' && item.state === 'waiting') { void this.filePapers(item.id); }
+			if ((state === 'discarded' || state === 'outdated') && item.state === 'waiting') { this.setPapers(item.id, { state: 'dropped' }); }
+			if (state === 'undone' && item.state === 'there') { void this.withdrawPapers(item.id); }
+		}
+	}
+
+	/** Makes the pages, and shows them on the canvas with the diagram, as one step. */
+	private async filePapers(id: string): Promise<void> {
+		const item = this.transcript.items.find(item => item.kind === 'papers' && item.id === id);
+		const graph = this.host.getGraph();
+		if (item?.kind !== 'papers' || !graph || !this.host.addPapers) { return; }
+		const scope = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		this.setPapers(id, { state: 'working' });
+		const filed = await this.host.addPapers(item.papers, this.host.architectureName() ?? '', item.replace).catch(() => []);
+		if (filed.length < item.papers.length) {
+			this.setPapers(id, { state: 'failed' });
+			return;
+		}
+		const draw = async (diagram: string | undefined) => {
+			const edits = papersEdits(filed, diagram);
+			const answer = edits.length ? await this.host.agentCanvas?.(scope, { agent: 'CloudForge', request: { op: 'edit', show: !item.change, note: l10n.t('Documents of this design'), edits } }).catch(() => undefined) : undefined;
+			return answer?.applied === true && Array.isArray(answer.touched) ? answer.touched.map(String) : undefined;
+		};
+		const diagram = diagramOf(item.papers);
+		// The canvas cannot draw every Mermaid text. The page still shows it.
+		const drawn = await draw(diagram) ?? (diagram ? await draw(undefined) : undefined);
+		this.setPapers(id, { state: 'there', filed, drawn: drawn ?? [] });
+		this.decisions.push(`CloudForge added your pages to the project: ${filed.filter(paper => paper.state !== 'kept').map(paper => paper.path).join(', ') || 'none, they were there already'}. Write a page again only when the user asks for it.`);
+		const now = this.transcript.items.find(other => other.kind === 'change' && other.id === item.change);
+		// Undone while the pages were being made.
+		if (now?.kind === 'change' && now.state === 'undone') { await this.withdrawPapers(id); }
+	}
+
+	private async withdrawPapers(id: string): Promise<void> {
+		const item = this.transcript.items.find(item => item.kind === 'papers' && item.id === id);
+		const graph = this.host.getGraph();
+		if (item?.kind !== 'papers' || !item.filed || !graph) { return; }
+		this.setPapers(id, { state: 'working' });
+		const gone = new Set(await this.host.withdrawPapers?.(item.filed).catch(() => []) ?? []);
+		const made = item.filed.filter(paper => paper.state === 'new');
+		// The cards come first, in the order of the pages. A page that somebody wrote on stays, and so does its card.
+		const mine = (item.drawn ?? []).filter((_, at) => at >= made.length || gone.has(made[at].path));
+		const scope = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		const seen = mine.length ? await this.host.agentCanvas?.(scope, { agent: 'CloudForge', request: { op: 'look' } }).catch(() => undefined) : undefined;
+		const there = new Set(Array.isArray(seen?.elements) ? seen.elements.map((element: { on?: unknown }) => element.on) : []);
+		const on = mine.filter(ref => there.has(ref));
+		if (on.length) { await this.host.agentCanvas?.(scope, { agent: 'CloudForge', request: { op: 'edit', note: l10n.t('Take the documents of the design away'), edits: [{ do: 'delete', on }] } }).catch(() => undefined); }
+		const kept = made.filter(paper => !gone.has(paper.path));
+		this.setPapers(id, kept.length ? { state: 'there', drawn: (item.drawn ?? []).filter(ref => !on.includes(ref)) } : { state: 'undone' });
+		if (kept.length) { this.notice(l10n.t('Kept because they were changed since: {0}.', kept.map(paper => paper.title).join(', '))); }
+	}
+
 	/** A whole design from the library for a large request. The model then only adds what the request has more. */
 	private async planDesign(text: string, types: readonly (string | null | undefined)[]): ReturnType<DirectCanvas['plan']> {
 		const query = wholeDesignRequest(text, types);
@@ -1764,7 +1869,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (event.type === 'idle' || event.type === 'failed' || event.type === 'compacted') { void this.measure(); }
 		this.watchQuiet();
 		if (event.type === 'tool') { this.wrote(event.id); }
-		if (event.type === 'idle' || event.type === 'failed' || event.type === 'disconnected') { this.endDraft(); }
+		if (event.type === 'idle' || event.type === 'failed' || event.type === 'disconnected') { this.endDraft(); this.takePapers(); }
 		if (event.type === 'tool' && event.status === 'done') { this.noteLab(event.id); void this.showChange(event.id); }
 		this.scheduleRender();
 		if (event.type === 'idle') {
@@ -1976,6 +2081,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.transcript = { ...this.transcript, items: this.transcript.items.map(item => item.kind === 'change' && item.id === id ? { ...item, state } : item) };
 		if (this.draft?.data.proposalId === id) { this.setDraft(state === 'waiting' || state === 'working' ? { ...this.draft.data, state: state === 'working' ? 'applying' : 'ready' } : undefined); }
 		this.render();
+		this.papersFollow(id, state);
 	}
 
 	private async changeAction(action: string, id: string, file: unknown): Promise<void> {
@@ -2100,7 +2206,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const context = studying || this.study.examining ? this.study.context() : undefined;
 		const again = !!context && this.told?.context === context && this.told.sessionID === this.transcript.sessionID;
 		this.drawing = !!this.host.getGraph() && asksForDrawing(text);
-		const guidance = this.drawing ? DRAWING_GUIDANCE : examGuidance(text);
+		this.papers = studying || isExamQuestion(text) ? undefined : this.wantsPapers(text, tags);
+		const guidance = this.drawing ? DRAWING_GUIDANCE : this.papers ? papersGuidance(this.papers) : examGuidance(text);
 		try {
 			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text, tags }] };
 			this.watchQuiet();
@@ -2391,7 +2498,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.agentId = restored.agent;
 			this.queue = [];
 			this.paused = false;
-			this.transcript = {sessionID: session, items: restored.items.map(item => item.kind === 'user' ? { ...item, text: withoutAttached(item.text) } : item), busy: false};
+			this.transcript = {sessionID: session, items: restored.items.map(item => item.kind === 'user' ? { ...item, text: withoutAttached(item.text) } : item.kind === 'assistant' ? { ...item, text: withoutPapers(item.text, false) } : item), busy: false};
 			this.sessionModel = this.model;
 			this.rememberSession(session, sessionTitle(restored.items.find(item => item.kind === 'user')?.text ?? ''));
 			void this.measure();
@@ -2458,6 +2565,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				const item = this.transcript.items.find(item => item.kind === 'documents' && item.id === id?.slice(0, at));
 				const passage = item?.kind === 'documents' ? item.passages[Number(id?.slice(at + 1))] : undefined;
 				return passage ? commands.executeCommand('cloudforge.documents.goTo', passage.path, passage.heading ? { heading: passage.heading.split(' › ').at(-1) } : undefined) : undefined;
+			}
+			case 'papersOpen': {
+				const at = id?.lastIndexOf(':') ?? -1;
+				const item = this.transcript.items.find(item => item.kind === 'papers' && item.id === id?.slice(0, at));
+				const filed = item?.kind === 'papers' ? item.filed?.[Number(id?.slice(at + 1))] : undefined;
+				return filed ? commands.executeCommand('cloudforge.documents.goTo', filed.path) : undefined;
+			}
+			case 'papersAdd': {
+				const item = this.transcript.items.find(item => item.kind === 'papers' && item.id === id);
+				if (item?.kind === 'papers' && (item.state === 'offered' || item.state === 'failed')) { await this.filePapers(item.id); }
+				return;
 			}
 			case 'readyOpen': {
 				const item = this.transcript.items.find(item => item.kind === 'ready' && item.id === id);

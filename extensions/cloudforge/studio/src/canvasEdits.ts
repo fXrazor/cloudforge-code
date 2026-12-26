@@ -18,6 +18,7 @@ import { patternDrawing } from './designPatterns.ts';
 import { diagramDrawing } from './diagramTemplates.ts';
 import { designDrawing } from './designDrawings.ts';
 import type { DesignDrawing } from '../../src/canvas/drawingRequest.ts';
+import { canvasFile } from '../../src/documents/canvasPages.ts';
 import { docCard, docLimit, type DocKind } from './elementDocs.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition, fieldPath, type FieldTarget } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -372,7 +373,11 @@ const runs: Readonly<Record<string, Run>> = {
 		const id = on as string; const before = canvasElements(editor.architecture).find(item => item.id === id)?.doc; const body = (add && before?.body ? before.body.trimEnd() + '\n\n' : '') + (markdown as string); if (body.length > docLimit) { fail('The page would be too long.'); }
 		editor.canvas({ kind: 'doc', id, doc: { kind: kind as DocKind ?? before?.kind ?? 'note', body } }, 'The page could not be written.'); editor.say(`${add && before?.body ? 'Add to' : before?.body ? 'Replace' : 'Write'} the page of ${editor.name(id)}`); editor.touched.add(id);
 	},
-	add_card(editor, given) { const card = docCard(given.kind as DocKind, '', { x: 0, y: 0 }, given.title as string, given.markdown as string | undefined); editor.add({ kind: 'shape', shape: 'rectangle', card: true, doc: card.doc, text: card.text, width: card.width, height: card.height }, given); editor.say(`Add the documentation card “${plain(card.text)}”`); },
+	add_card(editor, given) {
+		const file = given.file as string | undefined; if (file !== undefined && !canvasFile(file)) { fail('“file” must be a Markdown file of the project, such as docs/runbooks/Restore.md.'); }
+		// The canvas asks for the text of the file as soon as the card is there.
+		const card = docCard(given.kind as DocKind, '', { x: 0, y: 0 }, given.title as string, file === undefined ? given.markdown as string | undefined : '', file); editor.add({ kind: 'shape', shape: 'rectangle', card: true, doc: card.doc, text: card.text, width: card.width, height: card.height }, given); editor.say(`Add the documentation card “${plain(card.text)}”`);
+	},
 	add_branch(editor, { on, items }) { const lines = outlineFromText(items as string, () => editor.id(), 100); editor.mind({ op: 'outline', to: on as string, lines }, `${editor.name(on as string)} is not part of a mind map.`); lines.forEach(line => editor.call(line.id, line.text)); editor.say(`Add ${lines.length === 1 ? `“${plain(lines[0].text)}”` : lines.length + ' nodes'} below ${editor.name(on as string)}`); },
 	mind_move(editor, { on, to }) { const id = on as string; const name = editor.name(id); if (to) { editor.mind({ op: 'reparent', ids: [id], to: to as string }, `${name} cannot hang from that.`); editor.say(`Move the branch ${name} below ${editor.name(to as string)}`); } else { const box = componentBounds(editor.architecture); editor.mind({ op: 'detach', id, position: { x: box.x, y: box.y + box.height + 80 } }, `${name} is not a branch.`); editor.say(`Break ${name} off as a map of its own`); } },
 	mind_layout(editor, { on, layout, line, thickness, shape, colourful, tidy, fold }) {

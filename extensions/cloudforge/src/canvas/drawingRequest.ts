@@ -26,8 +26,11 @@ export function designDrawingAsked(text: string): DesignDrawing | undefined {
 
 const ASKS = new RegExp(String.raw`${POLITE}(?:${VERB}|turn|convert|put|write|sketch|map)\b[^\n]*?\b(?:mind[ -]?map|kanban|task[ -]?board|flow[ -]?chart|(?:flow|process|decision|sequence|state|data[ -]?flow) diagram)`, 'i');
 
-/** True for "make a mind map of the risks" and "draw a flowchart of a deployment", not for "what is a Kanban board?". */
-export function asksForDrawing(text: string): boolean { return ASKS.test(text.trim()); }
+/** "Build a web shop with a flowchart": the drawing goes with something that is built. */
+const BESIDE = new RegExp(String.raw`${POLITE}(?:build|create|add|make|generate|design|do|get)\s+(?:(?!${KIND.replace('?<kind>', '?:')}|flow[ -]?chart|diagram)[^\n])+?(?:,|\b(?:with|and|plus|including))\s+(?:(?:also|then)\s+)*(?:(?:draw|add|make|create|include|give|show)\s+(?:me\s+)?)?(?:an?|the|its|some)\s+(?:[\w-]+\s+){0,3}?(?:mind[ -]?map|kanban|task[ -]?board|flow[ -]?chart|(?:\w+ )?diagram)`, 'i');
+
+/** True for "make a mind map of the risks" and "draw a flowchart of a deployment", not for "what is a Kanban board?" or for a design with a drawing beside it. */
+export function asksForDrawing(text: string): boolean { return ASKS.test(text.trim()) && !BESIDE.test(text.trim()); }
 
 /** Tells a model how to hand over a drawing. It works with every model, because it needs no tool. */
 export const DRAWING_GUIDANCE = '[The person asks for a drawing, not for cloud resources. Answer with one or two plain sentences and exactly one ```mermaid block, and CloudForge draws it on the canvas as shapes the person can edit. The block starts with mindmap, flowchart or kanban; use flowchart for a process, decision or sequence. In a kanban block a column is a line such as todo[To do] and each card an indented line below it such as c1[Create the network]. Base it on the open architecture when the message is about it. Do not build, propose or comment anything for this, and do not say that you cannot draw.]';

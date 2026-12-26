@@ -9358,6 +9358,8 @@ export function activate(context: ExtensionContext): void {
 		documentText: (passages, max) => documents?.written(passages, max),
 		documentTags: async () => await documents?.tags() ?? [],
 		documentMap: async () => await documents?.map() ?? '',
+		addPapers: async (papers, architecture, replace) => await documents?.addPapers(papers, architecture, replace) ?? [],
+		withdrawPapers: async papers => await documents?.withdrawPapers(papers) ?? [],
 		selectedNode: () => selectedNode,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,

@@ -28,6 +28,8 @@ export class CanvasLink implements Disposable {
 
 	// A card holds the path from the folder of the project, which is the same on every computer.
 	private get front() { const { homePath } = this.index; return homePath && homePath + '/'; }
+	/** The path of a page as a card on a canvas holds it. */
+	fileOf(path: string): string { return this.short(path); }
 	private short(path: string) { return path.startsWith(this.front) ? path.slice(this.front.length) : path; }
 
 	/** Pages and folders that moved, so that a canvas nobody had open finds its pages again. */

@@ -148,7 +148,7 @@ function dropReply(file: string, id: string, author: string): void {
 }
 
 /** Edits that only add to the drawing: they change no resource and nothing that is there already. */
-const ADDS_DRAWING = /^(?:add_(?:diagram|board|shape|note|text|lanes|branch|pattern)|draw_design|connect)$/;
+const ADDS_DRAWING = /^(?:add_(?:diagram|board|shape|note|text|card|lanes|branch|pattern)|draw_design|connect)$/;
 
 /** A new comment of an agent that only draws. */
 export function onlyDraws(comment: StoredComment): boolean {

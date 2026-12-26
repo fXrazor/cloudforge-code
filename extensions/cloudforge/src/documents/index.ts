@@ -4,15 +4,16 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { commands, env, l10n, Range, TabInputCustom, TabInputText, Uri, window, workspace, type ExtensionContext, type Tab } from 'vscode';
+import type { FiledPaper, Paper } from '../aiStudio/designPapers.ts';
 import { isDocumentTag, PAGE_TAG, type CanvasTag } from '../canvas/studioAi.ts';
 import { CanvasLink } from './canvasLink.ts';
-import { architecturesOf, documentMap, notePath, placeOf, readNotePath, requiredNotes, type CanvasNote } from './canvasPages.ts';
+import { architecturesOf, architectureValue, docKindOf, documentMap, notePath, placeOf, readNotePath, requiredNotes, type CanvasNote } from './canvasPages.ts';
 import { DocumentActions, PAGE_EDITOR, type PagePlace } from './documentActions.ts';
 import { DocumentIndex } from './documentIndex.ts';
 import { DocumentsView, nodeUri, type DocumentNode } from './documentsView.ts';
 import { DocumentTabs, type DocumentsHost } from './documentTabs.ts';
 import type { PageSummary } from './pageLibrary.ts';
-import { nameOf, newPageText } from './pageModel.ts';
+import { nameOf, newPageText, pageBody, withBody } from './pageModel.ts';
 import { typeOf } from './pageTypes.ts';
 import { Meaning } from './meaning.ts';
 import { PassageFinder, passagesText, type Passage } from './passages.ts';
@@ -33,6 +34,10 @@ export interface ProjectDocuments {
 	map(): Promise<string>;
 	/** Writes the deployment guide of a template as a runbook. One with this title that is already there stays as it is. Gives the path back. */
 	guide(title: string, service: string, body: string): Promise<{ readonly path: string; readonly written: boolean } | undefined>;
+	/** Makes the pages the AI wrote for an architecture. One with this title that is there already is only rewritten when `replace` is set. */
+	addPapers(papers: readonly Paper[], architecture: string, replace: boolean): Promise<readonly FiledPaper[]>;
+	/** Takes back pages that were made a moment ago. One that somebody wrote on since then stays. Gives back the paths that are gone. */
+	withdrawPapers(papers: readonly FiledPaper[]): Promise<readonly string[]>;
 	/** The pages of the project and the notes on its canvases, for "@" in the chat. */
 	tags(): Promise<readonly CanvasTag[]>;
 	open(path: string): Promise<void>;
@@ -115,6 +120,26 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 		keepNotes: (layout, notes) => link.keepNotes(layout, notes),
 		architectureRenamed: (before, after) => link.renamed(before, after),
 		open: path => actions.open(path),
+		addPapers: async (papers, architecture, replace) => {
+			await index.ready; const filed: FiledPaper[] = [];
+			for (const { type: id, title, body } of papers) {
+				const type = typeOf(id); const named = index.pages.filter(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase());
+				// The same title in another architecture is another page.
+				const known = named.find(page => { const names = architecturesOf(page); return !names.length || names.some(name => name.toLowerCase() === architecture.toLowerCase()); });
+				if (known) { const done = replace && await actions.change(known.path, text => withBody(text, body)); filed.push({ title, path: known.path, file: link.fileOf(known.path), kind: docKindOf(type.id), body, state: done ? 'changed' : 'kept' }); continue; }
+				const path = await actions.create(type, title, architecture ? { architecture: architectureValue(architecture) } : {}, body); if (!path) { break; }
+				filed.push({ title, path, file: link.fileOf(path), kind: docKindOf(type.id), body, state: 'new' });
+			}
+			await index.knows(filed.map(paper => paper.path)); return filed;
+		},
+		withdrawPapers: async papers => {
+			const gone: string[] = [];
+			for (const { path, body, state } of papers) {
+				const uri = index.uriOf(path); if (state !== 'new' || !uri) { continue; }
+				try { const document = await workspace.openTextDocument(uri); if (document.isDirty || pageBody(document.getText()) !== pageBody(body)) { continue; } await workspace.fs.delete(uri, { useTrash: true }); gone.push(path); } catch { /* Somebody moved it or took it away already. */ }
+			}
+			return gone;
+		},
 		guide: async (title, service, body) => {
 			await index.ready; const type = typeOf('runbook'); const known = index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase());
 			if (known) { return { path: known.path, written: false }; }

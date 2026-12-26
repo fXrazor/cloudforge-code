@@ -11,6 +11,7 @@
 import * as path from 'node:path';
 import type { ToolInputPiece } from '../ai/toolInput.ts';
 import type { CanvasTag, ChatFill } from '../canvas/studioAi.ts';
+import type { FiledPaper, Paper } from './designPapers.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Engine files
@@ -556,6 +557,12 @@ export type StudioItem =
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
 	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
 	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' | 'undone' }
+	/** Pages the AI wrote for a design. `change` is the change they belong to: they go into the project together with it. */
+	| {
+		readonly kind: 'papers'; readonly id: string; readonly change?: string; readonly papers: readonly Paper[]; readonly replace: boolean; readonly filed?: readonly FiledPaper[];
+		/** Whether the canvas shows them, and what was put there. */ readonly drawn?: readonly string[];
+		/** `offered`: nobody asked for them, so they wait for a click. */ readonly state: 'waiting' | 'offered' | 'working' | 'there' | 'failed' | 'dropped' | 'undone';
+	}
 	/** Parts of the project's own documents that went along with a message. */
 	| { readonly kind: 'documents'; readonly id: string; readonly passages: readonly { readonly path: string; readonly title: string; readonly heading: string }[] }
 	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }

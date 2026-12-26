@@ -24,6 +24,8 @@ Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `ac
 
 Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, the line menu in pages, more arrows, and the password in the project list: code 143 and cloudforge-agent 23, branch `claude/project-thread-sqguli`. See the two sections below.
 
+The AI adds a flow diagram and pages when it builds a design: branch `claude/project-thread-0m6l5d` in cloudforge-code and cloudforge-agent. It is built on the two pull requests above and holds their work. See the section below.
+
 ### Not in the installed app
 
 The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
@@ -53,6 +55,17 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## A diagram and documents with a design, 26 December 2026
+
+Claude, branch `claude/project-thread-0m6l5d`. Dale: when the AI builds an architecture, it should be able to draw diagrams and add fitting documents too.
+
+- **What the person sees.** Ask for a design, and the answer ends with a card "Documents and diagram". On Apply the pages go into the project's documents, with a card for each and the flow diagram on the canvas. Discard drops them. Undo takes them back, except a page somebody changed in the meantime. When the message names the documents ("with a runbook"), those are written; "without docs" switches it off for that message, the setting `cloudforge.aiStudio.documentDesigns` for all.
+- **How.** The model writes `<page type="…" title="…">` blocks at the end of its answer, after the build call. No extra tool and no extra turn, and it works with every model. `src/aiStudio/designPapers.ts` decides when, tells the model how, and reads the pages. `aiStudio.ts` holds them until the change is applied (`takePapers`, `papersFollow`, `filePapers`, `withdrawPapers`). `src/documents/index.ts` writes and withdraws the files. The canvas edit `add_card` takes `file`, the path of a page of the project.
+- **CloudForge Agents.** They have file tools, so they get skill text instead: "Pages that go with a design" in `cloudforge-documentation`, and the last step of the workflow `build-architecture`.
+- **Fixed on the way.** "Build a web shop with a flowchart" was taken for a drawing only, so nothing was built (`src/canvas/drawingRequest.ts`).
+- **Limits.** Design Step by Step does not write pages. Local models and the Teach agent write them only when asked.
+- **Tested** with unit tests and the Studio in Chromium. Not with Windows, the whole app or a real model.
 
 ## Search by meaning, `@` in the chat, the line menu, arrows and the password, 26 December 2026
 
