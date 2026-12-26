@@ -11,7 +11,7 @@
 // brings drawings, design connectors and groups along. Pure; no React.
 
 import type { Architecture, BoardItem, DesignConnection, Position, Resource } from './model.ts';
-import { parseDoc, type ElementDoc } from './elementDocs.ts';
+import { ownText, parseDoc, type ElementDoc } from './elementDocs.ts';
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
@@ -127,13 +127,13 @@ export function buildTemplateLayout(architecture: Architecture, addresses?: Read
 			entry.icon = resource.iconOverride.icon;
 		}
 		if (resource.doc) {
-			entry.doc = resource.doc;
+			entry.doc = ownText(resource).doc;
 		}
 		resources[address] = entry;
 	}
 
 	const items: TemplateLayoutItem[] = keptItems.map(item => {
-		const { positions, members, canvasLocked: _locked, ...rest } = item;
+		const { positions, members, canvasLocked: _locked, ...rest } = ownText(item);
 		const memberEndpoints = members.map(endpoint).filter((value): value is string => value !== undefined);
 		return {
 			...rest,

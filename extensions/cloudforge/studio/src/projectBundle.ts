@@ -15,6 +15,7 @@
  * so workspace `.tf` writes still go through the Rust-guarded Save preview.
  */
 
+import { ownText } from './elementDocs.ts';
 import type { Architecture, BoardItem, DesignConnection, Resource } from './model.ts';
 import { normaliseArchitectureConnections, type ArchitectureInput } from './connectionEndpoints.ts';
 import { exportableArchitecture } from './variables.ts';
@@ -361,7 +362,7 @@ export function applyBundleLayout(current: Architecture, bundled: Architecture):
 		const id = taken.has(item.id) ? crypto.randomUUID() : item.id;
 		ids[item.id] = id;
 		taken.add(id);
-		items.push({ ...item, id, members: [] });
+		items.push({ ...ownText(item), id, members: [] });
 	}
 	const remap = (id: string) => ids[id];
 	const resources = current.resources.map(resource => {
@@ -373,7 +374,7 @@ export function applyBundleLayout(current: Architecture, bundled: Architecture):
 			positions: { visual: { ...source.positions.visual }, technical: { ...source.positions.technical } },
 			...(source.containerSize ? { containerSize: { ...source.containerSize } } : {}),
 			...(source.iconSize ? { iconSize: source.iconSize } : {}),
-			...(source.doc ? { doc: source.doc } : {}),
+			...(source.doc ? { doc: ownText(source).doc } : {}),
 			...(source.containerStyle ? { containerStyle: source.containerStyle } : {}),
 			...(source.containerFill ? { containerFill: source.containerFill } : {}),
 			...(source.containerBorder ? { containerBorder: source.containerBorder } : {}),

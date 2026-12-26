@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { commands, env, l10n, Range, TabInputCustom, TabInputText, Uri, window, workspace, type ExtensionContext, type Tab } from 'vscode';
+import { CanvasLink } from './canvasLink.ts';
+import { architecturesOf, documentMap, notePath, placeOf, readNotePath, requiredNotes, type CanvasNote } from './canvasPages.ts';
 import { DocumentActions, PAGE_EDITOR, type PagePlace } from './documentActions.ts';
 import { DocumentIndex } from './documentIndex.ts';
 import { DocumentsView, nodeUri, type DocumentNode } from './documentsView.ts';
@@ -11,38 +13,50 @@ import { DocumentTabs, type DocumentsHost } from './documentTabs.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { nameOf, newPageText } from './pageModel.ts';
 import { typeOf } from './pageTypes.ts';
-import { PassageFinder, type Passage } from './passages.ts';
+import { PassageFinder, passagesText, type Passage } from './passages.ts';
 import { PagePanes, type LinkNode } from './pagePanes.ts';
-import { libraryViews, type KeptPage, type LibraryViewId } from './pageProtocol.ts';
+import { libraryViews, type FromCanvasPages, type LibraryViewId, type ToCanvasPages } from './pageProtocol.ts';
 
 /** What the rest of CloudForge can do with the project documents. */
 export interface ProjectDocuments {
-	/** Writes a page of the canvas as a file, and offers to open it. */
-	keep(page: KeptPage): Promise<void>;
+	/** What a canvas asks about the pages it shows. `key` stands for its tab; without a message the tab is gone or starts again. */
+	canvas(key: object, architecture: string, message?: FromCanvasPages, post?: (message: ToCanvasPages) => void): Promise<void>;
+	/** Makes project pages of notes on a canvas that goes away. Gives the canvas back with its cards linked to them. */
+	keepNotes(layout: Record<string, unknown>, notes: readonly CanvasNote[]): Promise<{ readonly layout: Record<string, unknown>; readonly kept: number }>;
+	/** Pages name their architecture, so they follow when it gets another name. */
+	architectureRenamed(before: string, after: string): Promise<void>;
+	/** The architectures a page belongs to, in words for the AI. */
+	place(path: string): string | undefined;
+	/** Which pages and notes belong to which architecture, for the AI. */
+	map(): Promise<string>;
 	/** Writes the deployment guide of a template as a runbook. One with this title that is already there stays as it is. Gives the path back. */
 	guide(title: string, service: string, body: string): Promise<{ readonly path: string; readonly written: boolean } | undefined>;
 	open(path: string): Promise<void>;
 	/** The parts of the pages that a question is about, best first. `about` are addresses of resources. */
 	passages(question: string, about: readonly string[], without?: string): Promise<readonly Passage[]>;
+	/** Passages as the model reads them, each with its place and its architecture. */
+	written(passages: readonly Passage[], max?: number): string | undefined;
 }
 
 /** Project documents: the list in the side panel, pages as tabs, and the tab with the work of the project. */
 export function activateDocuments(context: ExtensionContext, host: DocumentsHost): ProjectDocuments {
-	const index = new DocumentIndex(); const actions = new DocumentActions(index); const view = new DocumentsView(actions, context.workspaceState); const tabs = new DocumentTabs(context, actions, host); const panes = new PagePanes(context, actions, tabs);
+	const index = new DocumentIndex(); const actions = new DocumentActions(index); const view = new DocumentsView(actions, context.workspaceState, host); const tabs = new DocumentTabs(context, actions, host); const link = new CanvasLink(actions, context.workspaceState); const panes = new PagePanes(context, actions, tabs);
 	const tree = window.createTreeView('cloudforge.documents', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true, canSelectMany: false });
 	const pageOf = (target: unknown): PageSummary | undefined => { const node = target as DocumentNode | undefined; if (node?.kind === 'page') { return index.page(node.page.path) ?? node.page; } const uri = target instanceof Uri ? target : tree.selection[0]?.kind === 'page' ? undefined : activePage(); const path = uri && index.pathOf(uri); const [selected] = tree.selection; return path ? index.page(path) : selected?.kind === 'page' ? selected.page : undefined; };
 	const activePage = () => { const input = window.tabGroups.activeTabGroup.activeTab?.input as { uri?: Uri } | undefined; return input?.uri; };
 	const count = () => { tree.message = index.full ? l10n.t('This project has more than 3,000 Markdown files. The first 3,000 are listed.') : undefined; void commands.executeCommand('setContext', 'cloudforge.documents.any', index.pages.length > 0); }; void index.ready.then(count);
+	const showNote = async (note: Pick<CanvasNote, 'architecture' | 'ref'>, keep: boolean) => { if (!await host.showNote(note, keep)) { void window.showInformationMessage(l10n.t('The architecture {0} is not in this project any more.', note.architecture)); } };
 	const command = (name: string, run: (...args: never[]) => unknown) => commands.registerCommand('cloudforge.documents.' + name, run as (...args: unknown[]) => unknown);
 	const isView = (value: unknown): value is LibraryViewId => libraryViews.includes(value as LibraryViewId);
-	context.subscriptions.push(index, tree, index.onDidChange(count), window.registerCustomEditorProvider(PAGE_EDITOR, tabs, { webviewOptions: { retainContextWhenHidden: true, enableFindWidget: true }, supportsMultipleEditorsPerDocument: true }),
-		command('new', (target?: DocumentNode) => actions.createAndOpen(target?.kind === 'type' ? target.type : undefined, undefined, undefined, false, target?.kind === 'folder' ? target.path : undefined)), command('newWork', () => actions.createAndOpen('work')), command('daily', () => actions.daily()), command('search', () => { actions.search(); }),
+	context.subscriptions.push(index, tree, view, link, index.onDidChange(count), window.registerCustomEditorProvider(PAGE_EDITOR, tabs, { webviewOptions: { retainContextWhenHidden: true, enableFindWidget: true }, supportsMultipleEditorsPerDocument: true }),
+		command('new', (target?: DocumentNode) => actions.createAndOpen(target?.kind === 'type' ? target.type : undefined, undefined, undefined, false, target?.kind === 'folder' ? target.path : undefined, target?.kind === 'architecture' && target.name ? target.name : undefined)), command('newWork', () => actions.createAndOpen('work')), command('daily', () => actions.daily()), command('search', () => { actions.search(); }),
 		command('board', (target?: DocumentNode) => tabs.showLibrary('board', target?.kind === 'type' ? target.type : 'work')), command('notes', () => tabs.showLibrary('notes')), command('fleeting', () => actions.createAndOpen('fleeting')),
 		command('continueNote', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.continueNote(page.path); } }), command('keepNote', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.keepNote(page.path); } }),
 		command('newFolder', async (target?: DocumentNode) => { const path = await actions.newFolder(target?.kind === 'folder' ? target.path : undefined); if (path) { view.group('folder'); await Promise.resolve(tree.reveal({ kind: 'folder', path }, { select: true, focus: true })).catch(() => undefined); } }),
 		command('move', async (target?: unknown) => { const node = target as DocumentNode | undefined; const path = node?.kind === 'folder' ? node.path : pageOf(target)?.path; if (path) { await actions.move(path); } }),
 		command('graph', () => tabs.showLibrary('graph')), command('show', (wanted?: unknown) => tabs.showLibrary(isView(wanted) ? wanted : 'table')),
 		command('goTo', async (path: unknown, place?: PagePlace) => {
+			const note = typeof path === 'string' ? readNotePath(path) : undefined; if (note) { await showNote(note, false); return; }
 			const uri = typeof path === 'string' ? index.uriOf(path) : undefined; if (!uri || typeof path !== 'string') { return; } const { input } = window.tabGroups.activeTabGroup.activeTab ?? {};
 			// A page that is open as text goes to the line of the heading there.
 			if (place && 'index' in place && input instanceof TabInputText && input.uri.toString() === uri.toString()) { const line = index.headings(path)[place.index]?.line; if (line !== undefined) { await window.showTextDocument(uri, { selection: new Range(line, 0, line, 0) }); } return; }
@@ -50,7 +64,8 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 		}),
 		command('make', (name: unknown) => typeof name === 'string' ? actions.createAndOpen(undefined, name) : undefined), command('showResource', (address: unknown) => typeof address === 'string' ? tabs.reveal(address) : undefined), command('link', (node?: LinkNode) => panes.link(node)),
 		command('moveLinks', () => panes.move('links')), command('moveOutline', () => panes.move('outline')), command('moveGraph', () => panes.move('graph')), command('resetPanes', () => panes.reset()),
-		command('groupByFolder', () => { view.group('folder'); }), command('groupByType', () => { view.group('type'); }), command('groupByTag', () => { view.group('tag'); }),
+		command('groupByFolder', () => { view.group('folder'); }), command('groupByType', () => { view.group('type'); }), command('groupByTag', () => { view.group('tag'); }), command('groupByArchitecture', () => { view.group('architecture'); }),
+		command('showNote', (node?: DocumentNode) => node?.kind === 'note' ? showNote(node.note, false) : undefined), command('keepCanvasNote', (node?: DocumentNode) => node?.kind === 'note' ? showNote(node.note, true) : undefined),
 		command('open', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { preview: true }); } else if (target instanceof Uri) { await commands.executeCommand('vscode.openWith', target, PAGE_EDITOR); } }), command('openBeside', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { beside: true }); } }),
 		command('openText', async (target?: unknown) => { const page = pageOf(target); if (page) { await actions.open(page.path, { asText: true }); } }),
 		command('rename', async (target?: unknown) => { const node = target as DocumentNode | undefined; if (node?.kind === 'folder') { await actions.renameFolder(node.path); return; } const page = pageOf(target); if (!page) { return; } const title = await window.showInputBox({ title: l10n.t('Rename “{0}”', page.title), value: page.title, prompt: l10n.t('The file gets the same name, and links to the page follow.'), validateInput: value => !value.trim() ? l10n.t('Type a title.') : value.length > 200 ? l10n.t('Keep the title under 200 characters.') : undefined }); if (title) { await actions.rename(page, title); } }),
@@ -69,8 +84,23 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 	context.subscriptions.push(window.tabGroups.onDidChangeTabs(follow), index.onDidChange(follow), tree.onDidChangeVisibility(follow));
 	const finder = new PassageFinder();
 	return {
-		passages: async (question, about, without) => { await index.ready; return finder.find(index.pages.map(page => ({ path: page.path, title: page.title, text: index.text(page.path) ?? '', resources: page.resources, links: page.links })), question, { about, without }); },
-		keep: page => actions.keep(page),
+		passages: async (question, about, without) => {
+			await index.ready; const names = host.architectures(); const written = without === undefined ? undefined : index.page(without);
+			// A page that is written on may be about another architecture than the one on the canvas.
+			const own = written ? architecturesOf(written) : []; const near = own.find(name => name.toLowerCase() === names.open?.toLowerCase()) ?? own[0] ?? names.open; const notes = host.notes(); const required = requiredNotes(notes, about, names.open); const sent = new Set(required.map(item => item.path));
+			// Sticky notes of one canvas are short, and only say something together.
+			const sticky = names.here.flatMap(architecture => { const own = notes.filter(note => note.sticky && note.architecture === architecture); return own.length ? [{ path: notePath({ architecture, ref: own[0].ref }), title: l10n.t('Sticky notes of {0}', architecture), text: own.map(note => '- ' + note.body.replace(/\s*\n\s*/g, ' ')).join('\n'), architectures: [architecture] }] : []; });
+			const pages = [...index.pages.map(page => ({ path: page.path, title: page.title, text: index.text(page.path) ?? '', resources: page.resources, links: page.links, architectures: architecturesOf(page) })), ...notes.filter(note => !note.sticky).map(note => ({ path: notePath(note), title: note.title, text: note.body, resources: note.about ? [note.about] : [], architectures: [note.architecture] })), ...sticky];
+			// A tagged card that shows a project page: the page itself is what the question is about.
+			const shown = about.flatMap(ref => { const file = host.pageOn(ref); const page = file === undefined ? undefined : link.page(file); const text = page && index.text(page.path); return page && text !== undefined ? [{ path: page.path, title: page.title, heading: '', line: 1, text, score: Infinity, architectures: architecturesOf(page) }] : []; }); for (const item of shown) { sent.add(item.path); }
+			return [...shown, ...required, ...finder.find(pages.filter(page => !sent.has(page.path)), question, { about, without, ...(near === undefined ? {} : { open: near }) })];
+		},
+		written: (passages, max) => { const names = host.architectures(); return passagesText(passages, max, ({ architectures }) => placeOf(architectures ?? [], names)); },
+		place: path => { const page = index.page(path); return page && placeOf(architecturesOf(page), host.architectures()); },
+		map: async () => { await index.ready; return documentMap(index.pages.map(page => ({ path: page.path, title: page.title, type: page.type, architectures: architecturesOf(page) })), host.notes(), host.architectures()); },
+		canvas: async (key, architecture, message, post) => { if (message && post) { await link.hear(key, architecture, message, post); } else { link.close(key); } },
+		keepNotes: (layout, notes) => link.keepNotes(layout, notes),
+		architectureRenamed: (before, after) => link.renamed(before, after),
 		open: path => actions.open(path),
 		guide: async (title, service, body) => {
 			await index.ready; const type = typeOf('runbook'); const known = index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase());

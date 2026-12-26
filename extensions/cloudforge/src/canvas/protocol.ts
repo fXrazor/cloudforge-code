@@ -12,7 +12,8 @@ import { isAwsRegion, isCloudName, parseCloudImportRequest, type CloudImportRequ
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
 import { pageAskId, parsePageAsk, type PageAnswer, type PageAsk } from '../aiStudio/pageAi.ts';
-import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
+import { canvasFile } from '../documents/canvasPages.ts';
+import { fromCanvasPages, type FromCanvasPages, type ToCanvasPages } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
 import type { CloudDriftView, PlannedChange } from '../deploy/cloudDrift';
 import type { CloudPageKind } from '../deploy/cloudLinks';
@@ -971,7 +972,7 @@ export interface CanvasResourceAppearance {
 	readonly containerFill?: string;
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
-	readonly doc?: { readonly kind: string; readonly body: string };
+	readonly doc?: { readonly kind: string; readonly body: string; /** The project page it shows. */ readonly file?: string };
 	/** The display name, typed for the canvas only. */
 	readonly label?: string;
 }
@@ -1076,7 +1077,7 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const validDimension = (dimension: unknown): dimension is number => typeof dimension === 'number' && Number.isFinite(dimension) && dimension > 0 && dimension <= 1_000_000;
 		const containerSize = isRecord(size) && validDimension(size.width) && validDimension(size.height) ? { width: size.width, height: size.height } : undefined;
 		const page = raw.doc;
-		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body } : undefined;
+		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body, ...(canvasFile(page.file) ? { file: page.file } : {}) } : undefined;
 		documentation += doc?.body.length ?? 0;
 		const containerStyle = raw.containerStyle === 'icon' ? raw.containerStyle : undefined;
 		const colour = (hex: unknown) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined;
@@ -1385,6 +1386,8 @@ export type ExtensionToWebviewMessage =
 	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
 	| { readonly type: 'pageAnswer'; readonly answer: PageAnswer }
+	/** Project pages that this canvas shows. */
+	| ToCanvasPages
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1673,8 +1676,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
-	/** A page of the canvas that becomes a Markdown file among the project documents. */
-	| { readonly type: 'keepPage'; readonly page: KeptPage }
+	/** Pages of the canvas that are, or become, files among the project documents. */
+	| FromCanvasPages
 	/** The writing help inside a page. */
 	| { readonly type: 'pageAsk'; readonly ask: PageAsk }
 	| { readonly type: 'pageStop'; readonly id: string }
@@ -2742,10 +2745,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'pageAsk': { const ask = parsePageAsk(value.ask); return ask && { type: 'pageAsk', ask }; }
 		case 'pageStop': return pageAskId(value.id) ? { type: 'pageStop', id: value.id } : undefined;
-		case 'keepPage': {
-			const page = keptPage(value.page);
-			return page && { type: 'keepPage', page };
-		}
+		case 'canvasPages': case 'canvasPageWrite': case 'canvasPageRename': case 'canvasPageOpen': case 'canvasPagePick': case 'keepPage': return fromCanvasPages(value);
 		case 'exportArtifact': {
 			if (
 				value.format !== 'svg'

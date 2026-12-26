@@ -7,11 +7,11 @@
 // VS Code, so it can be undone there and shows in Git like any other edit.
 
 import { commands, env, l10n, Range, ThemeIcon, Uri, ViewColumn, window, workspace, WorkspaceEdit, type TextDocument } from 'vscode';
+import { architectureValue } from './canvasPages.ts';
 import type { DocumentIndex } from './documentIndex.ts';
 import { withMention, type PageLine } from './pageAround.ts';
-import { folderOf, joinPath, nameOf, newPageText, pageBody, pageFileName, plainLine, PageNames, propertyOf, readProperties, relinkPage, smallestChange, withBody, withHeading, withProperty, withStatus, withTask, listOf, movedPath, type Move, type PropertyValue } from './pageModel.ts';
+import { folderOf, joinPath, nameOf, newPageText, pageBody, pageFileName, plainLine, PageNames, propertyOf, readProperties, relinkPage, smallestChange, withHeading, withProperty, withStatus, withTask, listOf, movedPath, type Move, type PropertyValue } from './pageModel.ts';
 import type { PageSummary } from './pageLibrary.ts';
-import type { KeptPage } from './pageProtocol.ts';
 import { firstProperties, pageTypes, typeOf, type PageType } from './pageTypes.ts';
 import { linkedName, localDay, searchPages, sortPages, valueText } from './pageViews.ts';
 import { nextNumber, noteFrom, numberOf } from './zettelkasten.ts';
@@ -80,22 +80,12 @@ export class DocumentActions {
 		const text = page.type === 'work' ? l10n.t('Do the work item {0}. Read the page first, and keep its status and steps true while you work.', name) : l10n.t('Read the page {0}. ', name);
 		try { await commands.executeCommand('cloudforge.aiStudio.open', text, true); } catch { void window.showInformationMessage(l10n.t('AI Studio is not available in this window.')); }
 	}
-	/** Writes a page of the canvas as a file. A page of the same name is never overwritten without asking. */
-	async keep({ pageType, title, body, about }: KeptPage): Promise<void> {
-		await this.index.ready; const type = typeOf(pageType); const known = this.index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase()); let path: string | undefined;
-		if (known) {
-			const replace = l10n.t('Replace its text'); const both = l10n.t('Keep both'); const picked = await window.showInformationMessage(l10n.t('The project documents already have a page named “{0}”.', known.title), { modal: true, detail: l10n.t('Replacing keeps its properties and can be undone in its tab.') }, replace, both); if (!picked) { return; }
-			if (picked === replace) { if (await this.change(known.path, text => withBody(text, body))) { path = known.path; } else { return; } }
-		}
-		path ??= await this.create(type, title, about ? { about } : {}, body); if (!path) { return; }
-		const open = l10n.t('Open'); if (await window.showInformationMessage(l10n.t('Kept in {0}.', path), open) === open) { await this.open(path); }
-	}
 	private types(): PageType[] { const known = new Set(pageTypes.map(type => type.id)); return [...pageTypes, ...[...new Set(this.index.pages.map(page => page.type))].filter(id => id && !known.has(id)).sort().map(typeOf)]; }
 	async pickType(title: string): Promise<PageType | undefined> { return (await window.showQuickPick(this.types().map(type => ({ label: type.label, iconPath: new ThemeIcon(type.icon), type })), { title, placeHolder: l10n.t('What kind of page?') }))?.type; }
 	async askTitle(type: PageType): Promise<string | undefined> { return (await window.showInputBox({ title: l10n.t('New {0}', type.label.toLowerCase()), prompt: l10n.t('The title. It is also the name of the file.'), placeHolder: type.label, ignoreFocusOut: true, validateInput: value => value.trim().length > 200 ? l10n.t('Keep the title under 200 characters.') : undefined }))?.trim(); }
-	async createAndOpen(typeId?: string, title?: string, properties?: Readonly<Record<string, PropertyValue>>, beside = false, folder?: string): Promise<void> {
+	async createAndOpen(typeId?: string, title?: string, properties?: Readonly<Record<string, PropertyValue>>, beside = false, folder?: string, architecture?: string): Promise<void> {
 		const type = typeId === undefined ? await this.pickType(title ? l10n.t('Make “{0}”', title) : l10n.t('New page')) : typeOf(typeId); if (!type) { return; } if (type.id === 'daily' && !title) { await this.daily(); return; }
-		const name = title?.trim() || await this.askTitle(type); if (!name) { return; } const path = await this.create(type, name, properties, undefined, folder); if (path) { await this.open(path, { beside }); }
+		const name = title?.trim() || await this.askTitle(type); if (!name) { return; } const path = await this.create(type, name, architecture ? { ...properties, architecture: architectureValue(architecture) } : properties, undefined, folder); if (path) { await this.open(path, { beside }); }
 	}
 	async daily(): Promise<void> { const day = today(); const known = this.index.pages.find(page => page.type === 'daily' && nameOf(page.path) === day)?.path; const path = known ?? await this.create(typeOf('daily'), day); if (path) { await this.open(path); } }
 	/** Follows a link to a page by name. A page that is not there yet can be made on the spot. */

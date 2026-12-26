@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { useSyncExternalStore } from 'react';
 import { pageAsker } from '../pageAsker.ts';
+import type { ArchitectureNames } from '../../../src/documents/canvasPages.ts';
 import { graphDefaults, type GraphKind, type GraphSettings } from '../../../src/documents/graphSettings.ts';
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { PageNames } from '../../../src/documents/pageModel.ts';
@@ -18,9 +19,9 @@ export interface Shown {
 	readonly pages: readonly PageSummary[]; readonly byPath: ReadonlyMap<string, PageSummary>; readonly folder: string; readonly root: string; readonly project: string; readonly resources: readonly ResourceRef[]; readonly page?: OpenPage;
 	readonly wanted?: { readonly view: LibraryViewId; readonly pageType?: string }; readonly sending: boolean; readonly find: (name: string, from: string) => PageSummary | undefined; readonly ready: boolean;
 	/** Where the page has to scroll to. A new object each time, also for the same place. */ readonly place?: Exclude<Extract<ToPage, { type: 'do' }>, { action: 'send' }>; readonly panes: readonly PaneId[]; readonly look: PageLook;
-	/** The page the graph pane follows. */ readonly around?: string; readonly graphs: Readonly<Record<GraphKind, GraphSettings>>;
+	/** The page the graph pane follows. */ readonly around?: string; /** The architectures of the project, and the deleted ones. */ readonly architectures: ArchitectureNames; readonly graphs: Readonly<Record<GraphKind, GraphSettings>>;
 }
-let shown: Shown = { pages: [], byPath: new Map(), folder: 'docs', root: '', project: '', resources: [], sending: false, find: () => undefined, ready: false, panes: [], look: pageLook(undefined), graphs: graphDefaults };
+let shown: Shown = { pages: [], byPath: new Map(), folder: 'docs', root: '', project: '', resources: [], architectures: { here: [], deleted: [] }, sending: false, find: () => undefined, ready: false, panes: [], look: pageLook(undefined), graphs: graphDefaults };
 const listeners = new Set<() => void>(); const pictures = new Map<string, (link: string | undefined) => void>(); const peeks = new Map<string, (body: string) => void>();
 const set = (next: Partial<Shown>) => { shown = { ...shown, ...next }; for (const listener of listeners) { listener(); } };
 
@@ -29,7 +30,7 @@ window.addEventListener('message', (event: MessageEvent<ToPage>) => {
 	switch (message?.type) {
 		case 'pageAnswer': asker.hear(message.answer); return;
 		case 'library': { const byPath = new Map(message.pages.map(page => [page.path, page])); const names = new PageNames(message.pages.map(page => ({ path: page.path, title: page.title, aliases: page.properties.filter(item => item.key.toLowerCase() === 'aliases').flatMap(item => Array.isArray(item.value) ? item.value.map(String) : item.value ? [String(item.value)] : []) })));
-			set({ pages: message.pages, byPath, folder: message.folder, root: message.root, project: message.project, resources: message.resources, ready: true, find: (name, from) => { const path = names.find({ kind: 'page', target: name, wiki: true }, from); return path === undefined ? undefined : byPath.get(path); } }); return; }
+			set({ pages: message.pages, byPath, folder: message.folder, root: message.root, project: message.project, resources: message.resources, architectures: message.architectures, ready: true, find: (name, from) => { const path = names.find({ kind: 'page', target: name, wiki: true }, from); return path === undefined ? undefined : byPath.get(path); } }); return; }
 		case 'page': set({ page: message.page }); return;
 		case 'show': set({ wanted: { view: message.view, ...(message.pageType ? { pageType: message.pageType } : {}) } }); return;
 		case 'do': set(message.action === 'send' ? { sending: true } : { place: message }); return;

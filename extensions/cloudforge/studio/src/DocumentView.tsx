@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch } from 'react';
 import { BookOpen, Check, ClipboardCopy, Download, FilePenLine, FilePlus2, LockKeyhole, PanelRight, TriangleAlert, X } from 'lucide-react';
 import type { Action, Architecture, BoardItem, Resource } from './model.ts';
 import { PageEditor, pageTemplates } from './DocPanel.tsx';
@@ -11,6 +11,7 @@ import { Markdown, OpenElement } from './Markdown.tsx';
 import { PageBacklinks } from './PageBacklinks.tsx';
 import { usePageDraft } from './pageDraft.ts';
 import { pageBacklinks, pageElements, pageRef, type PageElement } from './pageLinks.ts';
+import { LinkedPages } from './projectPages.ts';
 import { documentSecrets, secretsText } from './pageSecrets.ts';
 
 /** Puts the caret in the page once the editor has loaded. */
@@ -22,7 +23,7 @@ function PageInPlace({ element, elements, dispatch, onOpenElement, onDone, onBes
 	return <div className="document-writing" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onDone(); } }} onPaste={event => event.stopPropagation()}>
 		<div className="document-writing-bar">
 			{drawing?.card && <input key={name} aria-label="Title" className="doc-title" defaultValue={name} placeholder="Untitled" maxLength={200} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.closest('.document-writing')?.querySelector<HTMLElement>('.page-text')?.focus(); } }} onBlur={event => { const next = event.target.value.trim(); if (next !== name) { dispatch({ type: 'canvas', command: { kind: 'doc', id: element.id, title: next } }); } }}/>}
-			<select aria-label="Type of page" value={kind} onChange={event => { const next = event.target.value as DocKind; write(!draft.trim() || draft === docKinds[kind].body ? docKinds[next].body : draft, next); }}>{docKindIds.map(id => <option key={id} value={id}>{docKinds[id].card}</option>)}</select>
+			{!element.doc?.file && <select aria-label="Type of page" value={kind} onChange={event => { const next = event.target.value as DocKind; write(!draft.trim() || draft === docKinds[kind].body ? docKinds[next].body : draft, next); }}>{docKindIds.map(id => <option key={id} value={id}>{docKinds[id].card}</option>)}</select>}
 			<span className="spacer"/>
 			<button type="button" aria-label="Write beside the canvas" title="Write beside the canvas instead" onClick={onBeside}><PanelRight size={14}/></button><button type="button" className="document-done" title="Done (Esc)" onClick={onDone}><Check size={14}/>Done</button>
 		</div>
@@ -31,7 +32,7 @@ function PageInPlace({ element, elements, dispatch, onOpenElement, onDone, onBes
 }
 
 /** The design as a document to read and to write: a table of contents from its frames and containers, and every page in order. */
-export function DocumentView({ architecture, dispatch, onClose, onShow, onEdit, onNewPage, onSend, onDownload }: { architecture: Architecture; dispatch: Dispatch<Action>; onClose: () => void; onShow: (id: string) => void;
+export function DocumentView({ architecture, dispatch, onClose, onShow, onEdit, onNewPage, onSend, onDownload, onLink }: { /** Follows a link to a project page or a file. */ onLink?: (ref: string) => void; architecture: Architecture; dispatch: Dispatch<Action>; onClose: () => void; onShow: (id: string) => void;
 	/** Opens the page beside the canvas; '' closes it. */
 	onEdit: (id: string) => void; onNewPage: (kind: DocKind) => string | undefined; onSend: () => void; onDownload: (markdown: string) => void }) {
 	const all = useMemo(() => documentSections(architecture), [architecture]); const [written, setWritten] = useState(false); const [copied, setCopied] = useState(false); const [writing, setWriting] = useState(''); const [plain, setPlain] = useState<'copy' | 'download'>();
@@ -40,9 +41,9 @@ export function DocumentView({ architecture, dispatch, onClose, onShow, onEdit, 
 	const go = useCallback((id: string) => document.getElementById('doc-section-' + id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }), []);
 	const write = (id: string) => { onEdit(''); setWriting(id); }; const fresh = useRef(''); useEffect(() => { if (fresh.current && writing === fresh.current) { fresh.current = ''; go(writing); } }, [writing, go]);
 	// A link in the document leads to its place in the document; one to a plain drawing leads to the canvas.
-	const follow = useCallback((ref: string) => { const element = elements.find(item => item.ref === ref); if (!element) { return; } if (document.getElementById('doc-section-' + element.id)) { go(element.id); } else { onShow(element.id); } }, [elements, go, onShow]);
+	const follow = useCallback((ref: string) => { const element = elements.find(item => item.ref === ref); if (!element) { onLink?.(ref); return; } if (document.getElementById('doc-section-' + element.id)) { go(element.id); } else { onShow(element.id); } }, [elements, go, onShow, onLink]); const states = useContext(LinkedPages);
 	const contents = (list: readonly DocSection[]) => <ul>{list.map(item => <li key={item.id}><button type="button" className={item.container ? 'is-section' : undefined} onClick={() => go(item.id)}>{item.title}{item.doc?.body.trim() && <i style={{ background: docKinds[item.doc.kind].colour }}/>}</button>{item.children.length > 0 && contents(item.children)}</li>)}</ul>;
-	const pages = (list: readonly DocSection[], level: number) => list.map(item => { const Tag = ('h' + Math.min(6, level + 2)) as 'h2'; const element = byId.get(item.id); const here = writing === item.id && element; const edit = () => item.drawn ? onEdit(item.id) : write(item.id); return <section key={item.id} id={'doc-section-' + item.id} data-level={level}>
+	const pages = (list: readonly DocSection[], level: number) => list.map(item => { const Tag = ('h' + Math.min(6, level + 2)) as 'h2'; const element = byId.get(item.id); const here = writing === item.id && element; const edit = () => item.drawn || item.doc?.file && ['gone', 'long'].includes(states.get(item.doc.file) ?? '') ? onEdit(item.id) : write(item.id); return <section key={item.id} id={'doc-section-' + item.id} data-level={level}>
 		<header><Tag><button type="button" title="Show on canvas" onClick={() => onShow(item.id)}>{item.title}</button></Tag><small>{item.type}</small>{!here && <button type="button" className="document-edit" aria-label={'Edit the page of ' + item.title} title={item.doc?.body.trim() ? 'Edit this page' : 'Write a page'} onClick={edit}><FilePenLine size={14}/></button>}</header>
 		{here ? <PageInPlace key={item.id} element={element} elements={elements} dispatch={dispatch} onOpenElement={follow} onDone={() => setWriting('')} onBeside={() => { setWriting(''); onEdit(item.id); }}/> : item.doc?.body.trim() && <div onDoubleClick={item.drawn ? undefined : event => { if (!(event.target as HTMLElement).closest('a')) { edit(); } }}><Markdown text={item.doc.body}/></div>}
 		{element && <PageBacklinks pages={backlinks.get(pageRef(element)) ?? []} onOpen={follow}/>}

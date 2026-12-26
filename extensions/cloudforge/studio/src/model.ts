@@ -20,6 +20,7 @@ import type { Swimlanes } from './swimlanes.ts';
 import type { Kanban } from './kanban.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
+import { withPageTexts, type PageText } from './projectPages.ts';
 import { rebaseHistory } from './historyRebase.ts';
 import { describeEdit } from './stepLabels.ts';
 import { applyConflictResolutions, type SourceFieldConflict } from './sourceConflicts.ts';
@@ -321,6 +322,8 @@ export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'repla
 	/** Session step list: go to the state after step `index` (0 = before any step), undoing or redoing as needed. */
 	| { type: 'jumpTo'; index: number }
 	/** A live refresh of the same architecture: keeps undo/redo, rebased onto the refreshed state. */
+	/** The text of project pages. It is part of the page and its own history, so no step of the canvas. */
+	| { type: 'pageText'; pages: readonly PageText[] }
 	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string>; preserveConflicts?: boolean };
 
 export function createHistory(architecture: ArchitectureInput): History {
@@ -675,6 +678,14 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 	}
 }
 
+/** An edit that only writes on a project page, as the new text of that page. */
+function pageWriting(architecture: Architecture, action: Action): readonly PageText[] | undefined {
+	if (action.type !== 'canvas' || action.command.kind !== 'doc') { return undefined; }
+	const { id, doc, title, unlink } = action.command; const element = architecture.resources.find(item => item.id === id) ?? architecture.items.find(item => item.id === id); const held = element?.doc;
+	if (!element || !held?.file || unlink || (title === undefined ? !doc : !('card' in element && element.card)) || doc?.file && doc.file !== held.file) { return undefined; }
+	return [{ file: held.file, body: title === undefined ? doc!.body : held.body, kind: held.kind, ...(title !== undefined ? { title } : 'card' in element && element.card ? { title: element.text } : {}) }];
+}
+
 export function historyReducer(history: History, action: Action): History {
 	if (action.type === 'replace') {
 		return createHistory(action.architecture);
@@ -691,6 +702,12 @@ export function historyReducer(history: History, action: Action): History {
 		);
 		return { ...rebased, steps: alignSteps(history.steps, rebased.past.length, rebased.future.length) };
 	}
+	if (action.type === 'pageText') {
+		const show = (architecture: Architecture) => withPageTexts(architecture, action.pages);
+		return { ...history, past: history.past.map(show), present: show(history.present), future: history.future.map(show) };
+	}
+	const pages = pageWriting(history.present, action);
+	if (pages) { return historyReducer(history, { type: 'pageText', pages }); }
 	if (action.type === 'jumpTo') {
 		const target = Math.max(0, Math.min(Math.trunc(action.index), history.past.length + history.future.length));
 		let moved = history;

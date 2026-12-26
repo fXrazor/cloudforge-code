@@ -6,6 +6,7 @@
 // Documentation on the canvas: every element can carry a page of Markdown, and a documentation card
 // is a drawing that shows its page. Frames and containers are the sections of the document view.
 
+import { canvasFile } from '../../src/documents/canvasPages.ts';
 import { pageTemplates } from '../../src/documents/pageTemplates.ts';
 import { cardsIn, isFinished, withPlainBoards, type Kanban } from './kanban.ts';
 import type { Architecture, BoardItem, Position, Resource } from './model.ts';
@@ -27,18 +28,20 @@ export const docKinds = {
 export type DocKind = keyof typeof docKinds;
 export const docKindIds = Object.keys(docKinds) as DocKind[];
 
-export interface ElementDoc { readonly kind: DocKind; readonly body: string }
+export interface ElementDoc { readonly kind: DocKind; readonly body: string; /** The page of the project it shows, from the project's folder. Without it the text is part of the canvas. */ readonly file?: string }
+/** The text alone, for a copy that goes to another project. */
+export const ownText = <T extends { doc?: ElementDoc }>(element: T): T => element.doc?.file ? { ...element, doc: { kind: element.doc.kind, body: element.doc.body } } : element;
 /** The longest page one element can carry; the host drops anything longer. */
 export const docLimit = 20_000;
 
 export function parseDoc(value: unknown): ElementDoc | undefined {
-	const raw = value as { kind?: unknown; body?: unknown } | null | undefined;
-	return raw && typeof raw === 'object' && typeof raw.kind === 'string' && Object.hasOwn(docKinds, raw.kind) && typeof raw.body === 'string' && raw.body.length <= docLimit ? { kind: raw.kind as DocKind, body: raw.body } : undefined;
+	const raw = value as { kind?: unknown; body?: unknown; file?: unknown } | null | undefined;
+	return raw && typeof raw === 'object' && typeof raw.kind === 'string' && Object.hasOwn(docKinds, raw.kind) && typeof raw.body === 'string' && raw.body.length <= docLimit ? { kind: raw.kind as DocKind, body: raw.body, ...(canvasFile(raw.file) ? { file: raw.file } : {}) } : undefined;
 }
 
-export function docCard(kind: DocKind, id: string, at: Position, title: string = docKinds[kind].card, body: string = docKinds[kind].body): BoardItem {
+export function docCard(kind: DocKind, id: string, at: Position, title: string = docKinds[kind].card, body: string = docKinds[kind].body, file?: string): BoardItem {
 	const { width, height } = docKinds[kind];
-	return { id, kind: 'shape', shape: 'rectangle', card: true, doc: { kind, body }, text: title, width, height, positions: { visual: { ...at }, technical: { ...at } }, members: [] };
+	return { id, kind: 'shape', shape: 'rectangle', card: true, doc: { kind, body, ...(file ? { file } : {}) }, text: title, width, height, positions: { visual: { ...at }, technical: { ...at } }, members: [] };
 }
 
 /** Markdown as plain lines, for places that only show text. */

@@ -142,7 +142,7 @@ import { DocPanel } from './DocPanel.tsx';
 import { pageAsker, type PageHelp } from './pageAsker.ts';
 import { DocumentView } from './DocumentView.tsx';
 import { isPackedDocument, type PackedDocument } from './securePackage.ts';
-import { findElement, pageBacklinks, pageElements, pageRef, type ProjectPage } from './pageLinks.ts';
+import { findElement, pageBacklinks, pageElements, pageRef, projectPage, type ProjectPage } from './pageLinks.ts';
 import { pageFrom } from './pageFrom.ts';
 import { resizeBounds } from './resizeGeometry.ts';
 import { PatternLibrary } from './PatternLibrary.tsx';
@@ -150,6 +150,9 @@ import { patternDrawing } from './designPatterns.ts';
 import { DiagramLibrary } from './DiagramLibrary.tsx';
 import { diagramDrawing } from './diagramTemplates.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
+import { linkedFiles, LinkedPages, PickProjectPage, ProjectPages, type PageState } from './projectPages.ts';
+import { editorRef } from '../../src/documents/pageModel.ts';
+import type { ToCanvasPages } from '../../src/documents/pageProtocol.ts';
 import { quickAddDefaultProvider } from './quickAdd.ts';
 import { loadIconLibrary } from './iconLibrary.ts';
 import { drawingFromDrawio, iconMatcher, isDrawio } from './drawio.ts';
@@ -191,6 +194,8 @@ const INSPECTOR_MIN_WIDTH = 440;
 
 export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
+	const projectPages = useMemo(() => new ProjectPages(), []); const [pageStates, setPageStates] = useState<ReadonlyMap<string, PageState>>(new Map());
+	const pageNews = useRef<(news: Extract<ToCanvasPages, { type: 'canvasPageKept' | 'canvasPagePicked' | 'canvasNote' }>) => void>(undefined);
 	const pageAsks = useMemo(() => pageAsker(ask => hostBridge.post({ type: 'pageAsk', ask }), id => hostBridge.post({ type: 'pageStop', id })), [hostBridge]);
 	useEffect(warmCodeEditor, []);
 	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
@@ -619,6 +624,14 @@ export function Studio() {
 	const autoSaveScopeKey = (snap: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureId'> | null | undefined) => snap ? `${snap.workspaceId}|${snap.architectureId}` : undefined;
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
+	// The host hears which project pages are on this canvas, and gets what is written on them here.
+	const pagePaths = useMemo(() => linkedFiles(history.present).join('\n'), [history.present]);
+	useEffect(() => { if (hostBridge.isHosted && assistantScope) { hostBridge.post({ type: 'canvasPages', paths: pagePaths ? pagePaths.split('\n').slice(0, 1000) : [] }); } }, [hostBridge, assistantScope, pagePaths]);
+	useEffect(() => {
+		if (!hostBridge.isHosted || !projectPages.differs(history.present)) { return; }
+		// It comes with the page editor, which is only loaded once somebody writes.
+		void import('./documents/keepSource.ts').then(({ keepSource }) => { const { send, show } = projectPages.written(architectureRef.current, keepSource); send.forEach(message => hostBridge.post(message)); if (show.length) { dispatch({ type: 'pageText', pages: show }); } });
+	}, [hostBridge, history.present, projectPages]);
 	/** The canvas a save-all preview was built from, so a no-op result can clear that canvas only. */
 	const saveAllCheckedRef = useRef<Architecture | null>(null);
 	const hostArchitectureIdRef = useRef<string | null>(null);
@@ -1329,6 +1342,15 @@ export function Studio() {
 					break;
 				case 'agentCanvas':
 					agentCall.current?.(incoming);
+					break;
+				case 'canvasPages': {
+					const pages = projectPages.hear(incoming.pages);
+					setPageStates(projectPages.states());
+					if (pages.length) { dispatch({ type: 'pageText', pages }); }
+					break;
+				}
+				case 'canvasPageKept': case 'canvasPagePicked': case 'canvasNote':
+					pageNews.current?.(incoming);
 					break;
 				case 'pageAnswer':
 					pageAsks.hear(incoming.answer);
@@ -3081,7 +3103,18 @@ export function Studio() {
 	};
 	const receiveDocument = (text: string) => { if (isPackedDocument(text)) { setReceived(text); } else { setMessage('That is not an encrypted CloudForge document.'); } };
 	const addPackedPages = (document: PackedDocument) => { void import('./packedPages.ts').then(({ packedCards }) => { if (!placeDrawing({ items: packedCards(document, () => crypto.randomUUID()) })) { return; } setReceived(''); setDocumentOpen(false); setMessage(`Added ${document.pages.length === 1 ? 'the page' : document.pages.length + ' pages'} of “${document.title}” as documentation cards.`); }); };
-	const openElement = (ref: string) => { const id = findElement(architecture, ref); if (!id) { setMessage('That element is no longer in this design.'); return; } setDocumentOpen(false); showOnCanvas(id); };
+	const pickProjectPage = useMemo(() => hostBridge.isHosted && assistantScope ? () => hostBridge.post({ type: 'canvasPagePick' }) : undefined, [hostBridge, assistantScope]);
+	const keepPage = (page: ProjectPage, element: string) => hostBridge.post({ type: 'keepPage', page, ...(hostSnapshot ? { element } : {}) });
+	pageNews.current = news => {
+		if (news.type === 'canvasPagePicked') { const { page } = news; const [text] = projectPages.hear([page]); if (text) { const placed = placeDrawing({ items: [docCard(text.kind, 'page', { x: 0, y: 0 }, page.state === 'here' ? page.title : '', text.body, text.to ?? text.file)] }); if (placed) { setSelectedIds(placed); } } return; }
+		if (news.type === 'canvasPageKept') { const element = canvasElements(architecture).find(item => item.id === news.element); if (element) { dispatch({ type: 'canvas', command: { kind: 'doc', id: element.id, doc: { kind: element.doc?.kind ?? 'note', body: element.doc?.body ?? news.body, file: news.path } } }); setMessage('This is a project page now. The canvas shows it, and Documents lists it.'); } return; }
+		const id = findElement(architecture, news.ref); const element = canvasElements(architecture).find(item => item.id === id); if (!element) { setMessage('That note is no longer on this canvas.'); return; }
+		setDocumentOpen(false); showOnCanvas(element.id); setDocId(element.id);
+		if (news.keep && element.doc && !element.doc.file) { const resource = 'provider' in element ? element : undefined; keepPage(projectPage(element.doc.kind, (resource ? resourceTitle(resource, architecture) : (element as BoardItem).text.trim().split('\n')[0]) || 'Untitled', element.doc.body, resource && resourceIdentity(resource)), element.id); }
+	};
+	/** A link on a project page to another page or a file. Everything else is on this canvas. */
+	const openPageLink = (ref: string, file?: string) => { const { kind, target } = editorRef(ref); if (kind === 'resource' || !hostBridge.isHosted) { return false; } hostBridge.post({ type: 'canvasPageOpen', ...(file ? { path: file } : {}), ...(kind === 'wiki' || kind === 'embed' ? { name: target } : { link: target }) }); return true; };
+	const openElement = (ref: string) => { if (openPageLink(ref, documented?.doc?.file)) { return; } const id = findElement(architecture, ref); if (!id) { setMessage('That element is no longer in this design.'); return; } setDocumentOpen(false); showOnCanvas(id); };
 	const documented = docId ? architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId) : undefined;
 	const discussed = commentId && hostBridge.isHosted ? architecture.resources.find(item => item.id === commentId) ?? architecture.items.find(item => item.id === commentId) : undefined;
 	// The panel does not hide the element it is about: the canvas slides aside when it would.
@@ -3237,7 +3270,7 @@ export function Studio() {
 	</ul>;
 	return (
 		<StudioTheme.Provider value={theme}><InputContext.Provider value={studioInputs}>
-		<AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><KanbanContext.Provider value={kanbanHost}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><LinkedPages.Provider value={pageStates}><PickProjectPage.Provider value={pickProjectPage}><KanbanContext.Provider value={kanbanHost}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
@@ -3325,8 +3358,8 @@ export function Studio() {
 								: canvasShown && !presenting && !documentOpen && <ChatBar onOpen={text => { setAssistantStart(text); setAssistantOpen(true); }} onQuickAdd={quickAdd} onImportCloud={canAddTerraform && !architecture.resources.length ? () => openCloudImport() : undefined}/>
 							: canvasShown && !presenting && !documentOpen && <CommandBar {...withoutAi} onQuickAdd={quickAdd}/>}
 						{canvasShown && !presenting && !documentOpen && !buildDraft && <AgentNews architecture={architecture} edits={agentEdits} onShow={showAgentChange} onHistory={hostBridge.isHosted ? () => { setInspectorOpen(true); setDetailTab('history'); } : undefined} onClose={() => setAgentEdits(edits => edits.filter(edit => edit.state === 'working'))}/>}
-						{documentOpen && canvasShown && <DocumentView architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
-						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} help={pageHelp(documented.id, linkable.find(item => item.id === documented.id)?.title ?? 'Untitled')} {...(hostBridge.isHosted ? { onKeep: (page: ProjectPage) => hostBridge.post({ type: 'keepPage', page }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
+						{documentOpen && canvasShown && <DocumentView onLink={openPageLink} architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
+						{documented && canvasShown && !presenting && <DocPanel key={documented.id} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} help={pageHelp(documented.id, linkable.find(item => item.id === documented.id)?.title ?? 'Untitled')} {...(hostBridge.isHosted ? { onKeep: keepPage, onOpenFile: (file: string) => hostBridge.post({ type: 'canvasPageOpen', path: file }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						<Suspense fallback={null}>{sending && <SendDocument architecture={shownDesign} only={sending.only} picture={presentationSvg} onFile={(name, text) => saveTextFile('html', name, text)} onClose={() => setSending(undefined)}/>}
 							{received && <OpenDocument text={received} onAdd={addPackedPages} onClose={() => setReceived('')}/>}</Suspense>
 						{discussed && !documented && canvasShown && !presenting && !documentOpen && <CommentPanel key={discussed.id} architecture={architecture} elementId={discussed.id} comments={canvasComments?.items ?? []} model={canvasComments?.model} asking={asking} answered={answered} elements={linkable} setup={editSetup} schemas={liveSchemas} onAsk={askModel}
@@ -3430,7 +3463,7 @@ export function Studio() {
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
 			<ControlTips/>
-		</div></MakeReal.Provider></KanbanContext.Provider></OpenDoc.Provider></OpenComments.Provider></AskAi.Provider>
+		</div></MakeReal.Provider></KanbanContext.Provider></PickProjectPage.Provider></LinkedPages.Provider></OpenDoc.Provider></OpenComments.Provider></AskAi.Provider>
 		</InputContext.Provider></StudioTheme.Provider>
 	);
 }

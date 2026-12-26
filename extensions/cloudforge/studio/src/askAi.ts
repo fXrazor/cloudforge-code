@@ -8,6 +8,7 @@
 import type { CanvasTag } from '../../src/canvas/studioAi.ts';
 import { agentRef } from './agentCanvas.ts';
 import { drawingName, elementName } from './canvasEdits.ts';
+import { docKinds } from './elementDocs.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
 import { resourceDefinition } from './fixture.ts';
 import type { Architecture } from './model.ts';
@@ -31,7 +32,7 @@ export function canvasTag(architecture: Architecture, id: string): CanvasTag {
 		return { ref: /^[\w.:-]{1,300}$/.test(id) ? id : 'line', name: `${line.label ? line.label + ': ' : ''}${name(from)} → ${name(to)}`.slice(0, 200), kind: `line from ${ref(from)} to ${ref(to)}`.slice(0, 700) };
 	}
 	const resource = architecture.resources.find(item => item.id === id); const item = architecture.items.find(entry => entry.id === id);
-	return { ref: agentRef(architecture, id), name: elementName(architecture, id).slice(0, 200), kind: resource ? resourceDefinition(resource).label.slice(0, 700) : item ? drawingName(item) : 'element' };
+	return { ref: agentRef(architecture, id), name: elementName(architecture, id).slice(0, 200), kind: resource ? resourceDefinition(resource).label.slice(0, 700) : item ? (item.doc?.file ? `${docKinds[item.doc.kind].label}, a card that shows the project page ${item.doc.file}` : drawingName(item)).slice(0, 700) : 'element' };
 }
 
 /** What can be asked about a selection with one click. `problems` are the errors CloudForge found in it. */

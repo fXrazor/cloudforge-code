@@ -11,8 +11,8 @@
 
 import { pageBodyStart, plainLine } from './pageModel.ts';
 
-export interface PassagePage { readonly path: string; readonly title: string; readonly text: string; readonly type?: string; /** Addresses the page is about. */ readonly resources?: readonly string[]; /** Paths it links to. */ readonly links?: readonly string[] }
-export interface Passage { readonly path: string; readonly title: string; readonly heading: string; /** In the file, from 1. */ readonly line: number; readonly text: string; readonly score: number }
+export interface PassagePage { readonly path: string; readonly title: string; readonly text: string; readonly type?: string; /** Addresses the page is about. */ readonly resources?: readonly string[]; /** Paths it links to. */ readonly links?: readonly string[]; /** The architectures it belongs to. */ readonly architectures?: readonly string[] }
+export interface Passage { readonly architectures?: readonly string[]; readonly path: string; readonly title: string; readonly heading: string; /** In the file, from 1. */ readonly line: number; readonly text: string; readonly score: number }
 
 const MAX_PART = 1400; const K1 = 1.2; const B = 0.75;
 /** Words that are in every question and tell nothing apart. */
@@ -47,7 +47,7 @@ export class PassageFinder {
 		const made = { text: page.text, title: page.title, parts }; this.held.set(page.path, made); return made;
 	}
 
-	find(pages: readonly PassagePage[], question: string, { about = [], limit = 4, each = 2, without }: { /** Addresses of resources the question is about. */ readonly about?: readonly string[]; readonly limit?: number; /** At most this many of one page. */ readonly each?: number; readonly without?: string } = {}): Passage[] {
+	find(pages: readonly PassagePage[], question: string, { about = [], limit = 4, each = 2, without, open }: { /** The architecture on the canvas: its pages come before those of another one. */ readonly open?: string; /** Addresses of resources the question is about. */ readonly about?: readonly string[]; readonly limit?: number; /** At most this many of one page. */ readonly each?: number; readonly without?: string } = {}): Passage[] {
 		const seen = new Set(pages.map(page => page.path)); for (const path of this.held.keys()) { if (!seen.has(path)) { this.held.delete(path); } }
 		const wanted = [...new Set([...wordsOf(question), ...about.flatMap(wordsOf)])]; if (!wanted.length) { return []; }
 		const used = pages.filter(page => page.path !== without); const all = used.flatMap(page => this.count(page).parts.map(item => ({ ...item, page }))); if (!all.length) { return []; }
@@ -57,19 +57,20 @@ export class PassageFinder {
 			let score = 0; let met = 0; for (const word of wanted) { const count = item.counts.get(word); if (count) { score += rare.get(word)! * count * (K1 + 1) / (count + K1 * (1 - B + B * item.length / usual)); met += rare.get(word)!; } }
 			const named = !!item.page.resources?.some(address => tagged.has(address));
 			// One shared word in a long question is chance, not an answer.
-			return { ...item, score: score * (named ? 1.6 : 1), fits: named && score > 0 || met >= whole * .34 };
+			const own = item.page.architectures ?? []; const near = open === undefined || !own.length ? 1 : own.some(name => name.toLowerCase() === open.toLowerCase()) ? 1.25 : .8;
+			return { ...item, score: score * (named ? 1.6 : 1) * near, fits: named && score > 0 || met >= whole * .34 };
 		}).filter(item => item.score > 0 && item.fits);
 		const top = Math.max(0, ...scored.map(item => item.score)); const strong = scored.filter(item => item.score >= top * .6); const linked = new Set(strong.flatMap(item => item.page.links ?? []));
 		const counted = new Map<string, number>(); const out: Passage[] = [];
 		for (const item of scored.map(item => ({ ...item, score: item.score * (linked.has(item.page.path) ? 1.15 : 1) })).sort((a, b) => b.score - a.score || a.part.path.localeCompare(b.part.path) || a.part.line - b.part.line)) {
 			if (item.score < top * .35 || out.length >= limit) { break; } const taken = counted.get(item.page.path) ?? 0; if (taken >= each) { continue; }
-			counted.set(item.page.path, taken + 1); out.push({ ...item.part, score: item.score });
+			counted.set(item.page.path, taken + 1); out.push({ ...item.part, score: item.score, ...(item.page.architectures?.length ? { architectures: item.page.architectures } : {}) });
 		}
 		return out;
 	}
 }
 
 /** The passages as the model reads them, each with the place it came from. */
-export function passagesText(passages: readonly Passage[], max = 5000): string | undefined {
-	let out = ''; for (const { path, heading, line, text } of passages) { const next = `[${path}:${line}${heading ? ' · ' + heading : ''}]\n${text.length > MAX_PART ? text.slice(0, MAX_PART) + ' …' : text}`; if (out.length + next.length > max && out) { break; } out += (out ? '\n\n' : '') + next; } return out || undefined;
+export function passagesText(passages: readonly Passage[], max = 5000, place?: (passage: Passage) => string): string | undefined {
+	let out = ''; for (const passage of passages) { const { path, heading, line, text, title } = passage; const at = path.startsWith('canvas:') ? 'canvas note ' + JSON.stringify(title) : `${path}:${line}`; const next = `[${at}${heading ? ' · ' + heading : ''}${place ? ' · ' + place(passage) : ''}]\n${text.length > MAX_PART ? text.slice(0, MAX_PART) + ' …' : text}`; if (out.length + next.length > max && out) { break; } out += (out ? '\n\n' : '') + next; } return out || undefined;
 }

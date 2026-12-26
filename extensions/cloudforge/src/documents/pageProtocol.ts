@@ -7,6 +7,7 @@
 // extension. The extension reads and writes the files; everything that comes from a page is checked here.
 
 import { pageAskId, parsePageAsk, type PageAnswer, type PageAsk } from '../aiStudio/pageAi.ts';
+import { canvasFile, type ArchitectureNames } from './canvasPages.ts';
 import type { PageProperty, PropertyValue } from './pageModel.ts';
 import type { PageSummary } from './pageLibrary.ts';
 import { graphKinds, graphSettings, type GraphKind, type GraphSettings } from './graphSettings.ts';
@@ -30,7 +31,7 @@ export interface OpenPage {
 	readonly created: number; readonly updated: number; readonly readOnly: boolean;
 }
 export type ToPage =
-	| { readonly type: 'library'; readonly pages: readonly PageSummary[]; readonly folder: string; readonly resources: readonly ResourceRef[]; /** The folder of the open page, which pictures are read from; ends with a slash. */ readonly root: string; readonly project: string }
+	| { readonly type: 'library'; readonly pages: readonly PageSummary[]; readonly folder: string; readonly resources: readonly ResourceRef[]; /** The folder of the open page, which pictures are read from; ends with a slash. */ readonly root: string; readonly project: string; readonly architectures: ArchitectureNames }
 	| { readonly type: 'page'; readonly page: OpenPage }
 	| { readonly type: 'show'; readonly view: LibraryViewId; readonly pageType?: string }
 	| { readonly type: 'picture'; readonly id: string; /** Relative to the page. */ readonly link?: string }
@@ -116,4 +117,31 @@ export function keptPage(value: unknown): KeptPage | undefined {
 	const page = value as Partial<Record<keyof KeptPage, unknown>> | null | undefined; if (!page || typeof page !== 'object') { return undefined; } const { pageType, title, body, about } = page;
 	if (typeof pageType !== 'string' || !/^[a-z]{1,30}$/.test(pageType) || typeof title !== 'string' || !title.trim() || title.length > 200 || typeof body !== 'string' || body.length > MAX_BODY) { return undefined; }
 	return { pageType, title: title.trim(), body, ...(typeof about === 'string' && /^[a-z][a-z0-9_]*\.[\w-]+$/i.test(about) && about.length <= 300 ? { about } : {}) };
+}
+
+/** A page file as a card on the canvas shows it. */
+export type CanvasPage = { readonly path: string; readonly state: 'gone' } | { readonly path: string; readonly state: 'here'; /** Where it is now, when it moved. */ readonly now?: string; readonly title: string; readonly kind: string; readonly body: string; readonly architectures: readonly string[] };
+export type ToCanvasPages =
+	| { readonly type: 'canvasPages'; readonly pages: readonly CanvasPage[] }
+	/** A quick note became this page. */ | { readonly type: 'canvasPageKept'; readonly element: string; readonly path: string; readonly body: string }
+	/** A page to put on the canvas. */ | { readonly type: 'canvasPagePicked'; readonly page: CanvasPage }
+	/** Shows something that is written on the canvas, or makes a project page of it. */ | { readonly type: 'canvasNote'; readonly ref: string; readonly keep: boolean };
+export type FromCanvasPages =
+	/** Every page this canvas shows. */ | { readonly type: 'canvasPages'; readonly paths: readonly string[] }
+	/** `base` is the text it was written over. */ | { readonly type: 'canvasPageWrite'; readonly path: string; readonly base: string; readonly body: string }
+	| { readonly type: 'canvasPageRename'; readonly path: string; readonly title: string }
+	/** Opens the page, or the one that it links to by name. */ | { readonly type: 'canvasPageOpen'; /** Missing for a link in the document view. */ readonly path?: string; readonly name?: string; /** A file it links to. */ readonly link?: string }
+	| { readonly type: 'canvasPagePick' }
+	| { readonly type: 'keepPage'; readonly page: KeptPage; /** What it is written on, which shows the page from then on. */ readonly element?: string };
+export function fromCanvasPages(value: unknown): FromCanvasPages | undefined {
+	const message = value as Record<string, unknown> | null | undefined; if (!message || typeof message !== 'object') { return undefined; } const { type, path } = message;
+	switch (type) {
+		case 'canvasPages': return Array.isArray(message.paths) && message.paths.length <= 1000 && message.paths.every(canvasFile) ? { type, paths: message.paths } : undefined;
+		case 'canvasPageWrite': return canvasFile(path) && text(message.base, MAX_BODY) && text(message.body, MAX_BODY) ? { type, path, base: message.base, body: message.body } : undefined;
+		case 'canvasPageRename': return canvasFile(path) && text(message.title, 200) && message.title.trim() ? { type, path, title: message.title.trim() } : undefined;
+		case 'canvasPageOpen': return path === undefined || canvasFile(path) ? { type, ...(path === undefined ? {} : { path }), ...(text(message.name, 300) && message.name.trim() ? { name: message.name } : {}), ...(text(message.link, 2000) && message.link.trim() ? { link: message.link } : {}) } : undefined;
+		case 'canvasPagePick': return { type };
+		case 'keepPage': { const page = keptPage(message.page); return page && { type, page, ...(text(message.element, 300) && message.element ? { element: message.element } : {}) }; }
+		default: return undefined;
+	}
 }
