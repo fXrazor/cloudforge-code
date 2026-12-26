@@ -47,7 +47,7 @@ export function askGroups(architecture: Architecture, ids: readonly string[], pr
 			{ id: 'missing', label: 'Add what it needs to work', icon: 'add', text: 'What does this connection still need to work, such as rules, roles or endpoints? Add what is missing.' }
 		] }];
 	}
-	const written = drawings.filter(item => item.text.trim()); const mind = one && drawings.length === 1 && !!drawings[0].mind;
+	const page = one && !resources.length && !!drawings[0]?.doc?.body.trim(); const written = drawings.filter(item => item.text.trim()); const mind = one && drawings.length === 1 && !!drawings[0].mind;
 	const understand: AskOption[] = [one
 		? { id: 'explain', label: 'Explain this', icon: 'explain', text: 'Explain this to me in plain words: what is it for here?' }
 		: { id: 'explain', label: 'Explain how these work together', icon: 'explain', text: 'Explain to me in plain words how these work together.' }];
@@ -55,6 +55,7 @@ export function askGroups(architecture: Architecture, ids: readonly string[], pr
 		if (one) { understand.push({ id: 'depends', label: 'What depends on this?', icon: 'links', text: 'What depends on this, and what breaks when it changes or goes away?' }); }
 		understand.push({ id: 'secure', label: 'Check security', icon: 'shield', text: `Check the security of ${one ? 'this' : 'these'}. Only tell me what is wrong, change nothing.` });
 	}
+	if (page) { understand.push({ id: 'current', label: 'Check it against the design', icon: 'shield', text: 'Does this page still match the design? Tell me what is out of date or missing, change nothing.' }); }
 	const change: AskOption[] = [];
 	if (problems.length) {
 		const shown = problems.slice(0, 5).map(problem => '- ' + problem.replace(/\s+/g, ' ').slice(0, 300)); const more = problems.length - shown.length;
@@ -64,10 +65,10 @@ export function askGroups(architecture: Architecture, ids: readonly string[], pr
 		change.push({ id: 'tune', label: 'Suggest better settings', icon: 'tune', text: `Which settings of ${one ? 'this' : 'these'} should be better, and why? Propose the changes.` },
 			{ id: 'missing', label: 'Add what is missing', icon: 'add', text: `What is missing around ${one ? 'this' : 'these'} for real use? Add it.` });
 	} else {
-		if (drawings.some(item => item.kind !== 'ink' && item.kind !== 'icon' && !item.kanban)) { change.push({ id: 'real', label: 'Make it real', icon: 'real', text: `Build what ${one ? 'this drawing shows' : 'these drawings show'} as real cloud resources. Ask me first when the cloud or something important is not clear.` }); }
+		if (drawings.some(item => item.kind !== 'ink' && item.kind !== 'icon' && !item.kanban && !item.card)) { change.push({ id: 'real', label: 'Make it real', icon: 'real', text: `Build what ${one ? 'this drawing shows' : 'these drawings show'} as real cloud resources. Ask me first when the cloud or something important is not clear.` }); }
 		if (mind) { change.push({ id: 'ideas', label: 'Add ideas to this branch', icon: 'ideas', text: 'Add four or five good ideas under this topic of the mind map.' }); }
 		else if (written.length) { change.push({ id: 'improve', label: 'Improve the text', icon: 'write', text: `Make the text of ${one ? 'this' : 'these'} clearer and shorter, and keep the meaning.` }, { id: 'steps', label: 'Break it into steps', icon: 'steps', text: `Break ${one ? 'this' : 'these'} into steps and draw them beside it.` }); }
 	}
-	if (one && !mind && (resources.length || written.length)) { change.push({ id: 'document', label: 'Write its page', icon: 'write', text: 'Write a short documentation page about this.' }); }
+	if (one && !mind && !page && (resources.length || written.length)) { change.push({ id: 'document', label: 'Write its page', icon: 'write', text: 'Write a short documentation page about this.' }); }
 	return [{ title: 'Understand', options: understand }, ...(change.length ? [{ title: 'Change', options: change }] : [])];
 }

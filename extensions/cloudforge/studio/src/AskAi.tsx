@@ -36,26 +36,27 @@ function placeBeside(ids: readonly string[], trigger: HTMLElement, panel: HTMLEl
 
 /** "Ask AI" for what is selected: a message box with the questions that fit it, and the way into the chat. */
 export function AskAiButton({ architecture, ids, className }: { architecture: Architecture; ids: readonly string[]; className?: string }) {
-	const host = useContext(AskAi); const trigger = useRef<HTMLButtonElement>(null); const panel = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null);
+	const host = useContext(AskAi); const trigger = useRef<HTMLButtonElement>(null); const [panel, setPanel] = useState<HTMLDivElement | null>(null); const box = useRef<HTMLTextAreaElement>(null);
 	const [open, setOpen] = useState(false); const [text, setText] = useState(''); const [place, setPlace] = useState<CSSProperties>({}); const key = ids.join('\n');
 	useEffect(() => { setOpen(false); setText(''); }, [key]);
 	useLayoutEffect(() => {
-		if (!open) { return undefined; }
-		const measure = () => { if (trigger.current && panel.current) { setPlace(placeBeside(key.split('\n'), trigger.current, panel.current)); } };
+		// The panel is there a moment after it was opened, so this waits for the panel itself.
+		if (!panel) { return undefined; }
+		const measure = () => { if (trigger.current) { setPlace(placeBeside(key.split('\n'), trigger.current, panel)); } };
 		measure();
 		// The canvas can still be moved with the wheel while the panel is open.
 		const view = trigger.current?.closest('.canvas')?.querySelector('.react-flow__viewport'); const moved = new MutationObserver(measure);
 		if (view) { moved.observe(view, { attributes: true, attributeFilter: ['style'] }); }
 		addEventListener('resize', measure);
 		return () => { moved.disconnect(); removeEventListener('resize', measure); };
-	}, [open, key]);
+	}, [panel, key]);
 	if (!host) { return null; }
 	const words = text.trim();
 	const ask = (message: string, send: boolean) => { setOpen(false); setText(''); host.ask(ids, message, send); };
 	const walk = (event: KeyboardEvent) => {
 		event.stopPropagation();
 		if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') { return; }
-		const rows = [...panel.current?.querySelectorAll<HTMLButtonElement>('.ask-ai-list button') ?? []]; const at = rows.indexOf(document.activeElement as HTMLButtonElement);
+		const rows = [...panel?.querySelectorAll<HTMLButtonElement>('.ask-ai-list button') ?? []]; const at = rows.indexOf(document.activeElement as HTMLButtonElement);
 		if (at < 0 && (event.key === 'ArrowUp' || text.includes('\n'))) { return; }
 		event.preventDefault();
 		const next = at + (event.key === 'ArrowDown' ? 1 : -1);
@@ -64,7 +65,7 @@ export function AskAiButton({ architecture, ids, className }: { architecture: Ar
 	return <Dialog.Root modal={false} open={open} onOpenChange={setOpen}>
 		<Dialog.Trigger ref={trigger} type="button" className={'ask-ai-trigger' + (className ? ' ' + className : '')} title="Ask AI about this, or let it change it"><Sparkles size={15} aria-hidden="true"/>Ask AI</Dialog.Trigger>
 		<Dialog.Portal container={trigger.current?.closest<HTMLElement>('.studio')}>
-			<Dialog.Content ref={panel} className="ask-ai nowheel" style={place} aria-describedby={undefined} onKeyDown={walk} onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus({ preventScroll: true }); }}>
+			<Dialog.Content ref={setPanel} className="ask-ai nowheel" style={place} aria-describedby={undefined} onKeyDown={walk} onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus({ preventScroll: true }); }}>
 				<Dialog.Title className="sr-only">Ask AI about the selection</Dialog.Title>
 				<div className="ask-ai-write"><Sparkles size={17} aria-hidden="true"/>
 					<textarea ref={box} rows={1} maxLength={8000} aria-label="Ask AI about the selection" placeholder="Ask something, or say what to change" value={text} onChange={event => setText(event.target.value)}

@@ -15,7 +15,7 @@ import type { CanvasPage, FromCanvasPages, KeptPage, ToCanvasPages } from './pag
 import { typeOf } from './pageTypes.ts';
 
 type Post = (message: ToCanvasPages) => void;
-interface Canvas { architecture: string; readonly post: Post; paths: readonly string[]; /** What it was last told of each page. */ readonly told: Map<string, string>; first: boolean }
+interface Canvas { architecture: string; readonly post: Post; paths: readonly string[]; /** What it was last told of each page. */ readonly told: Map<string, string>; /** The page it is writing now. */ writing?: string; first: boolean }
 const MOVES_KEY = 'cloudforge.documents.moves'; const MAX_MOVES = 500;
 
 export class CanvasLink implements Disposable {
@@ -46,7 +46,8 @@ export class CanvasLink implements Disposable {
 	}
 	private update(): void { for (const canvas of this.open.values()) { this.push(canvas); } }
 	private push(canvas: Canvas): void {
-		const pages = canvas.paths.map(path => this.tell(path)).filter(page => { const next = JSON.stringify(page); if (canvas.told.get(page.path) === next) { return false; } canvas.told.set(page.path, next); return true; }); if (pages.length) { canvas.post({ type: 'canvasPages', pages }); }
+		// While its own words are being saved it does not hear of that page: it would get older words back than it shows by then.
+		const pages = canvas.paths.filter(path => path !== canvas.writing).map(path => this.tell(path)).filter(page => { const next = JSON.stringify(page); if (canvas.told.get(page.path) === next) { return false; } canvas.told.set(page.path, next); return true; }); if (pages.length) { canvas.post({ type: 'canvasPages', pages }); }
 	}
 
 	close(key: object): void { this.open.delete(key); }
@@ -71,9 +72,10 @@ export class CanvasLink implements Disposable {
 	}
 	private async write(canvas: Canvas, path: string, base: string, body: string): Promise<void> {
 		const page = this.page(path); let done = false;
-		if (page) { await this.actions.change(page.path, text => { if (pageBody(text) !== base.trimEnd()) { return text; } done = true; return withBody(text, body); }); }
+		if (page) { canvas.writing = path; try { await this.actions.change(page.path, text => { if (pageBody(text) !== base.trimEnd()) { return text; } done = true; return withBody(text, body); }); } finally { canvas.writing = undefined; } }
 		// The page changed somewhere else in the meantime, or is gone: the canvas shows it as it is.
-		if (!done) { canvas.told.delete(path); this.push(canvas); } else if (page) { canvas.told.set(path, JSON.stringify({ ...this.tell(path), body: body.trimEnd() })); }
+		if (!done) { canvas.told.delete(path); } else if (page) { canvas.told.set(path, JSON.stringify({ ...this.tell(path), body: body.trimEnd() })); }
+		this.push(canvas);
 	}
 	private async belongs(page: PageSummary, architecture: string): Promise<void> { if (architecture) { await this.actions.change(page.path, text => withArchitecture(text, page, architecture)); } }
 
