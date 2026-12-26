@@ -111,7 +111,7 @@ import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
 import { parseBase, piecesText, recall } from './library.ts';
 import { chatContext } from './chatContext.ts';
-import { DraftReader, teamOf } from './buildDraft.ts';
+import { AgentDrafts, DraftReader, teamOf } from './buildDraft.ts';
 import { agentFileName, createAgent, ownAgents, ownAgentsFolder } from './ownAgents.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
 
@@ -145,6 +145,7 @@ const STUDY_ERRORS: Readonly<Record<string, string>> = {
 	INVALID_PARAMS: 'None of this can be saved yet. Each question needs its text and its options.'
 };
 const BUILD_TOOL = /cloudforge_build$/;
+const AGENT_DRAFT_MS = 90_000;
 const PROJECT_TOOL = 'cloudforge_project';
 /** The service grant lasts 24 hours; the engine is renewed before that, between two messages. */
 const GRANT_RENEW_MS = 22 * 60 * 60 * 1000;
@@ -1017,15 +1018,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			plan: (text, tool, chat) => this.planDirect(text, tool, chat),
 			land: id => this.land(id),
 			working: (agent, tool, doing) => {
-				const graph = this.host.getGraph();
-				if (graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) {
+				const graph = this.graphFor(tool);
+				if (graph) {
 					this.agentStudio.working({ workspaceId: graph.workspaceId, architectureId: graph.architectureId, name: this.host.architectureName() ?? graph.architectureId }, agent, doing);
 				}
 			},
-			draw: async (what, tool) => {
-				const graph = this.host.getGraph();
-				return graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId)) ? (await this.draw(what)).said : undefined;
-			},
+			writing: (agent, tool, call, text) => this.agentWriting(agent, tool, call, text),
+			draw: async (what, tool) => this.graphFor(tool) ? (await this.draw(what)).said : undefined,
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async (text, reads) => {
 				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, pieces: await recall(this.host, question) })));
@@ -1748,6 +1747,41 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (this.restartPending) { this.restartPending = false; void this.restart(); }
 			else if (this.refreshPending) { void this.refreshModels(); }
 			else if (this.queue.length && !this.paused) { void this.send(this.queue.shift()!); }
+		}
+	}
+
+	/** The open architecture, when an agent with this tool works on it. */
+	private graphFor(tool: string) {
+		const graph = this.host.getGraph();
+		return graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId)) ? graph : undefined;
+	}
+
+	private readonly agentDrafts = new AgentDrafts();
+	private agentScope: Pick<BuildDraft, 'workspaceId' | 'architectureId'> | undefined;
+	private agentDraftTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/** The same drawing for an agent in CloudForge Agents, whatever model it uses. A draft of the chat goes first. */
+	private agentWriting(agent: string, tool: string, call: string, text: string | undefined): void {
+		const graph = this.graphFor(tool);
+		if (text === undefined) {
+			if (!this.agentDrafts.end(call)) { return; }
+		} else {
+			if (!graph) { return; }
+			this.agentScope = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+			if (!this.agentDrafts.write(call, agent, text, () => new Set(graph.nodes.flatMap(node => nodeAddress(node) ?? [])), this.pieces)) { return; }
+		}
+		this.showAgentDraft();
+	}
+
+	private showAgentDraft(): void {
+		clearTimeout(this.agentDraftTimer);
+		if (!this.agentScope || this.draft) { return; }
+		const shown = this.agentDrafts.shown();
+		this.host.setBuildDraft?.(this.agentScope, shown ? { ...this.agentScope, ...shown, state: 'writing' } : null);
+		if (shown) {
+			// An engine that stopped in the middle of a call never says that it ended.
+			this.agentDraftTimer = setTimeout(() => { this.agentDrafts.clear(); this.showAgentDraft(); }, AGENT_DRAFT_MS);
+			this.agentDraftTimer.unref();
 		}
 	}
 

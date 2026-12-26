@@ -34,6 +34,7 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 - Use the Node version in `.nvmrc` and pnpm version in `package.json`. Install dependencies only when needed, with `corepack pnpm install --frozen-lockfile`. Never share `node_modules` across worktrees.
 - Use Context7 for current library, framework, SDK, API, and CLI documentation: resolve the library ID first, then query the specific concept. Source-only review of this fork can use the pinned implementation directly.
 - Follow the upstream validation guidance below. Run the smallest checks appropriate to the change; documentation work does not require rebuilding Code OSS. Distinguish newly verified results from results inherited from another handoff.
+- When you change what CloudForge's AI agents can do or how they edit the canvas, update their guides in the same change: see [When agents can do something new](docs/cloudforge/extending-our-agents.md#when-agents-can-do-something-new).
 - Update `HANDOFF.md` with the branch/worktree, source revision, files changed, checks, remaining gaps, and exact next action. Product releases also record the Rust commit, protocol version, extension inventory, and installer checksum.
 
 ## Build, upgrade, and installer staging (`E:\CFStage`)

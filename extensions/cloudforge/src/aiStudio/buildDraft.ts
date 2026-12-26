@@ -151,3 +151,30 @@ export class DraftReader {
 		return { title: calls.at(-1)?.title ?? '', nodes: connect([...blocks.values()], this.known) };
 	}
 }
+
+/** What agents in CloudForge Agents write at this moment. Several can write at once, each its own design. */
+export class AgentDrafts {
+	private readonly calls = new Map<string, { readonly agent: string; readonly reader: DraftReader; draft?: Draft }>();
+
+	/** The next piece of a build call. True when there is something new to draw. */
+	write(id: string, agent: string, text: string, known: () => ReadonlySet<string>, pieces: ReadonlyMap<string, string>): boolean {
+		let call = this.calls.get(id);
+		if (!call) { this.calls.set(id, call = { agent, reader: new DraftReader(known(), pieces) }); }
+		const found = call.reader.add(text);
+		call.draft = found ?? call.draft;
+		return !!found;
+	}
+
+	/** The call is over: what it wrote is on the canvas now, or was refused. */
+	end(id: string): boolean { return this.calls.delete(id); }
+
+	clear(): void { this.calls.clear(); }
+
+	/** Everything being written now, and who writes it. */
+	shown(): Draft & { readonly nodes: readonly (DraftNode & { readonly by: string })[]; readonly team: readonly string[] } | undefined {
+		const calls = [...this.calls.values()];
+		if (!calls.length) { return undefined; }
+		const nodes = new Map(calls.flatMap(({ agent, draft }) => (draft?.nodes ?? []).map(node => [node.address, { ...node, by: agent }] as const)));
+		return { title: calls.at(-1)!.draft?.title ?? '', nodes: [...nodes.values()], team: [...new Set(calls.map(call => call.agent))] };
+	}
+}

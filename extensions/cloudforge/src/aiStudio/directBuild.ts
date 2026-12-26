@@ -229,6 +229,8 @@ export interface DirectCanvas {
 	draw(what: DesignDrawing | { readonly mermaid: string }, tool: string): Promise<string | undefined>;
 	/** Shows on the canvas that an agent with this build tool began on something, or with no `doing` that it ended. */
 	working?(agent: string, tool: string, doing: string | undefined): void;
+	/** Draws the next piece of a build call while an agent writes it. With no `text` the call is over. */
+	writing?(agent: string, tool: string, call: string, text: string | undefined): void;
 }
 
 type DirectPlan = NonNullable<Awaited<ReturnType<DirectCanvas['plan']>>>;
@@ -264,6 +266,11 @@ export class DirectLane {
 		if (typeof tool !== 'string') { return {}; }
 		if ((step === 'begin' || step === 'end') && typeof agent === 'string' && agent) {
 			this.canvas.working?.(agent.slice(0, 80), tool, step === 'begin' ? asked.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined);
+			return {};
+		}
+		if (step === 'write') {
+			const { call, input } = body as Readonly<Record<string, unknown>>;
+			if (typeof agent === 'string' && typeof call === 'string') { this.canvas.writing?.(agent.slice(0, 80), tool, call, typeof input === 'string' ? input : undefined); }
 			return {};
 		}
 		if (step === 'land') {

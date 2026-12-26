@@ -187,13 +187,14 @@ test('the short way builds, lands the change once and closes without a model', a
 });
 
 test('a model that does not pass CloudForge gets the same help from the engine', async () => {
-	const landed: string[] = [], working: unknown[] = [];
+	const landed: string[] = [], working: unknown[] = [], writing: unknown[] = [];
 	const lane = new DirectLane({
 		plan: async text => text === 'build an azure vm' ? { input: { title: 'Add', hcl: 'x' }, said: 'It is there.', waits: 'Press Apply.' } : undefined,
 		land: async id => { landed.push(id); return true; },
 		lookup: async () => 'block:x',
 		draw: async () => 'Drawn.',
-		working: (...what) => { working.push(what); }
+		working: (...what) => { working.push(what); },
+		writing: (...what) => { writing.push(what); }
 	});
 	const output = `{"built": true, "proposalId": "${PROPOSAL}"}`;
 	const ask = (step: string, text: string, more = {}) => lane.ask({ step, text, tool: TOOL, ...more });
@@ -205,6 +206,8 @@ test('a model that does not pass CloudForge gets the same help from the engine',
 		{ landed: true }, { landed: false }, {}, {}, {}, {}
 	]);
 	assert.deepEqual([landed, working], [[PROPOSAL], [['Otter', TOOL, 'build a shop'], ['Otter', TOOL, undefined]]]);
+	for (const input of ['{"hcl":', undefined]) { await lane.ask({ step: 'write', tool: TOOL, agent: 'Otter', call: 'c1', input }); }
+	assert.deepEqual(writing, [['Otter', TOOL, 'c1', '{"hcl":'], ['Otter', TOOL, 'c1', undefined]]);
 
 	// The engine told the model already: nothing is built a second time.
 	const told: BridgeRequest = { model: 'm', stream: true, messages: [{ role: 'user', text: '[CloudForge] The next message is done already.' }, { role: 'user', text: 'build an azure vm' }], tools: [{ name: TOOL, description: '', inputSchema: {} }] };

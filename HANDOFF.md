@@ -16,6 +16,7 @@ Start here when you take over. Checked on GitHub on 25 December, 17:25; look at 
 | A wide model picker, changes from CloudForge Agents land by themselves | same branch | Done | Goes along with the branch. Dale decides about OpenCode's free models, see below |
 | Mind maps and Kanban boards made from a design, and drawings by an AI | same branch | Done | Goes along with the branch. Its small part in cloudforge-agent waits for the same OK as the others |
 | Agents on the canvas as on a shared board: a moving arrow for each, a list to follow one, new blocks one by one | same branch | Done | #137 is merged into this branch |
+| Large designs start from the library, and blocks are drawn while an agent writes them, with every provider | same branch | Done, tried in a development copy with free models | Its service and engine parts wait for the same OK. Not tried with a Claude or ChatGPT account. What agents can do and how to extend it: docs/cloudforge/agent-and-quiz-studio.md and extending-our-agents.md |
 | A display name for the canvas, next to the name in the cloud and the Terraform name | same branch | Done | Goes along with the branch |
 | Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
 | GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
