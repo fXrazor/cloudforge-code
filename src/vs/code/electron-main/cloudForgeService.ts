@@ -53,6 +53,7 @@ export function cloudForgeServiceEnvironment(source: NodeJS.ProcessEnv): Record<
 /** Methods the broker may send after `initialize`. */
 export type CloudForgeServiceMethod =
 	| 'openWorkspace' | 'chooseTerraformRoot' | 'selectArchitecture' | 'readArchitecture'
+	| 'previewProjectPackage' | 'saveProjectPackage' | 'chooseProjectPackage' | 'openProjectPackage'
 	| 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile'
 	| 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'installGit'
 	| 'previewArchitectureDelete' | 'listDeletedArchitectures' | 'restoreDeletedArchitecture' | 'discardDeletedArchitecture' | 'previewProjectDelete' | 'purgeProjectData'
@@ -240,6 +241,12 @@ function frameRequest(id: string, method: string, params: Record<string, unknown
 	return Buffer.concat([Buffer.from('Content-Length: ' + body.length + '\r\n\r\n'), body]);
 }
 
+/** Refinements of INVALID_STATE that keep their own code. */
+const refinedStateErrors: ReadonlySet<string> = new Set([
+	'RECOVERY_REQUIRED', 'RESTORE_BLOCKED', 'HISTORY_BUSY', 'STILL_DEPLOYED',
+	'WRONG_PASSWORD', 'PACKAGE_DAMAGED', 'SECRET_UNREADABLE', 'FILE_IN_USE', 'DISK_FULL',
+]);
+
 /** Maps a JSON-RPC error object to a fixed code. Service messages are never passed on. */
 export function safeServiceError(error: unknown): CloudForgeServiceError {
 	if (!isRecord(error)) {
@@ -251,7 +258,7 @@ export function safeServiceError(error: unknown): CloudForgeServiceError {
 		case -32002: return new CloudForgeServiceError('SERVICE_COMMIT_MISMATCH', 'SERVICE_COMMIT_MISMATCH');
 		// Restore Center refinements of INVALID_STATE / WORKSPACE_UNAVAILABLE keep their own code, so the
 		// desktop can say "interrupted restore" or "rolled back" instead of a generic failure.
-		case -32003: return kind === 'RECOVERY_REQUIRED' || kind === 'RESTORE_BLOCKED' || kind === 'HISTORY_BUSY' || kind === 'STILL_DEPLOYED' ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE');
+		case -32003: return kind !== undefined && refinedStateErrors.has(kind) ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE');
 		case -32004: return new CloudForgeServiceError('SCOPE_DENIED', 'SCOPE_DENIED');
 		case -32005: return new CloudForgeServiceError('STALE_SOURCE', 'STALE_SOURCE');
 		case -32006: return new CloudForgeServiceError('UNSUPPORTED_FORMAT', 'UNSUPPORTED_FORMAT');

@@ -1,5 +1,52 @@
 # CloudForge Code OSS handoff
 
+## Unfinished work, 25 December 2026
+
+Start here when you take over. Checked on GitHub on 25 December, 17:25; look at the state of each pull request again. Work that exists only on Dale's PC, with its folders, is in HANDOFF.md of cloudforge-backend, which is private.
+
+### Open now
+
+| What | Where | State | Next step |
+| --- | --- | --- | --- |
+| Canvas stays still when a design updates | code #137, `claude/project-thread-qxp1vx` | Done, waits for Dale | Merge. Conflicts with #135 in HANDOFF.md and DesignCanvas.tsx: keep both sides |
+| Diagrams grow when resized, boards can be renamed | code #135, `claude/project-thread-f4xxo7` | Done, waits for Dale | Merge |
+| Second bug pass on the service | cloudforge-backend, `claude/project-thread-oflxot` | Done, waits for Dale | Merge. No desktop change needed |
+| AI chat edits the canvas directly, a plain resource is built in about a second, agents have a name and colour | `claude/project-thread-dun4ng`, no pull request | In progress, 3 commits ahead and 4 behind main | Needs its backend and agent parts, which are not on GitHub yet. Then merge main into it |
+| Choosing a project and architecture in the Agents window and the AI chat | same branch, not committed | In progress on Dale's PC | Also needs a change in CloudForge Orca |
+| Documents: layout, contents, folders and Zettelkasten | code #139, `claude/project-thread-2ix1ig` | Done, waits for Dale. The agent part (#21) is merged | Merge |
+| GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
+
+Asked for and not started, after the dun4ng work: a better list of models, and mind maps or Kanban boards made from a design.
+
+### Not in the installed app
+
+The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Merged since and not in it: company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
+
+### Never tried
+
+Everything since 21 December was tested with unit tests, Chromium, Wine and stand-ins. Still open, most important first:
+
+1. The Windows app itself: open a project, edit, save, restore, delete and bring back.
+2. One real deployment, a drift check and an import from a real cloud account.
+3. AI chat and CloudForge Agents with a real model, with Claude and ChatGPT signed in, and with an OpenRouter key.
+4. Sharing a project with a real GitHub account, a real PDF in Quiz Studio, a real PowerPoint.
+
+Each area has a checklist in the project's files (folders named after the work, `TEST-CHECKLIST*.md`).
+
+### Waits for a decision by Dale
+
+- Live sharing between people. It needs a hosted service and accounts.
+- The next feature after the cloud import. Ideas on the list: a timer that cleans up labs, who changed a resource, agents that can read what the account already has.
+- The Orca repository's new name, `cloudforge-orca`. Only Dale can rename it.
+- The checks of cloudforge-agent wait for runners that we do not have, so they never run. They could move to GitHub's own runners.
+- Before an installer goes to other people: the Agents bundle holds Anthropic's Claude Agent SDK, which is not open source. Check its terms.
+
+### Known limits
+
+- Deploy takes local state only. An architecture imports from one linked subscription.
+- draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
+- Do not add prices for each resource to the canvas again. Dale had them removed.
+
 ## Documents: layout, contents, folders and Zettelkasten, 25 December 2026
 
 Claude, branch `claude/project-thread-2ix1ig`, paired with a skill text change on the cloudforge-agent branch of the same name (either can merge first). Dale asked for a better layout of the Markdown documents, a Zettelkasten, a table of contents from the headings, and directories. User guide: docs/cloudforge/user-guide/project-documents.md.
@@ -10,6 +57,18 @@ Claude, branch `claude/project-thread-2ix1ig`, paired with a skill text change o
 - `plainScalar` puts quotes around a value such as `1e2`, which YAML reads as a number.
 - Checked: type checks, all Extension and Studio tests, the pages in Chromium in light and dark, and the built extension in VS Code 1.151.1 on Linux (new folder, rename and drag of a folder with a page open, move, make permanent, continue). Not tested: deleting a folder, the Windows app. Not in an installer.
 - Next: Dale tries it, then merge.
+
+## Protected project packages, 25 December 2026
+
+Claude, branch `claude/project-thread-96r7ea`, paired with the cloudforge-backend branch of the same name. Merge the backend first; an older engine does not know these methods. User guide: docs/cloudforge/user-guide/protected-package.md.
+
+- File menu, the Projects view menu and the start page: Save Project as Protected Package, Open Protected Package. One `.cfpackage` file, encrypted with a password.
+- `extensions/cloudforge/src/sharing/projectPackage.ts` has the questions, `packageModel.ts` the pure rules. The Rust service does all encryption.
+- `cloudForgeServiceChannel.ts`: Electron main shows the save and open dialogs, so the extension never sends a path. The chosen package is remembered for the window, so a wrong password asks only for the password.
+- Double-click needs the file association in `build/win32/code.iss`, so a new installer. Windows then shows the open dialog on that file, which is one more click.
+- Share Project now also keeps `*.cfpackage` out of Git.
+- Checked: type checks, all extension tests, the broker tests (the 6 that need Windows paths fail here, as before). Not checked: the windows and questions in the app itself, real Windows, the installer.
+- Idea, not started: add the rules that keep `.tfvars` and state out of Git when a project is made, not only in Share Project.
 
 ## Import from large cloud accounts, 25 December 2026
 
