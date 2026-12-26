@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState, type CSSPropert
 import { createPortal } from 'react-dom';
 import { FileCode2, GripVertical, KeyRound, Link2, List, MoreHorizontal, Plus, StickyNote, Table2, Trash2, X } from 'lucide-react';
 import { canConnect } from './designConnections.ts';
+import { headerTextColor } from './shapes.ts';
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { InlineName } from './InlineName.tsx';
 import { BesidePanel, KanbanContext } from './KanbanBoard.tsx';
@@ -67,13 +68,31 @@ function ColumnPanel({ item, column, anchor, dispatch, onClose }: { item: BoardI
 	</BesidePanel>;
 }
 
+/** The colours a table header can have. */
+export function HeaderColours({ value, onPick }: { value: string; onPick: (colour: string) => void }) {
+	return <div className="kanban-colours" role="group" aria-label="Header colour">
+		{tableColours.map(colour => <button key={colour} type="button" className="strip-swatch" aria-label={'Header colour ' + colour} aria-pressed={value.toLowerCase() === colour} style={{ background: colour }} onClick={() => onPick(colour)}/>)}
+		<label className="strip-custom" title="Any other colour"><input aria-label="Custom header colour" type="color" value={value} onChange={event => onPick(event.target.value)}/></label>
+	</div>;
+}
+
+/** The settings of a table in the side panel. It has no "Switch type": a table stays a table. */
+export function TableAppearance({ item, dispatch }: { item: BoardItem; dispatch: Dispatch<Action> }) {
+	const table = item.table!; const edit = (patch: Extract<TableEdit, { op: 'table' }>['patch']) => dispatch({ type: 'canvas', command: { kind: 'table', id: item.id, edit: { op: 'table', patch } } });
+	return <div className="element-appearance-grid">
+		<label className="appearance-wide">Name<input aria-label="Table name" maxLength={tableLimits.name} spellCheck={false} value={item.text} onChange={event => dispatch({ type: 'updateItem', id: item.id, patch: { text: event.target.value } })}/></label>
+		<div className="appearance-wide table-look"><span>Header colour</span><HeaderColours value={table.colour ?? tableColours[0]} onPick={colour => edit({ colour })}/></div>
+		{!table.values && <label className="appearance-wide">Shows<select aria-label="What the table shows" value={table.show ?? 'all'} onChange={event => edit({ show: event.target.value === 'all' ? undefined : event.target.value as DbTable['show'] })}><option value="all">All columns</option><option value="keys">Only keys</option><option value="name">Only the name</option></select></label>}
+	</div>;
+}
+
 function TablePanel({ item, anchor, dispatch, onClose }: { item: BoardItem; anchor: () => Element | null | undefined; dispatch: Dispatch<Action>; onClose: () => void }) {
 	const host = useContext(TableContext); const table = item.table!; const [note, setNote] = useState(table.note ?? ''); const [picked, setPicked] = useState<readonly string[]>([]); const [unique, setUnique] = useState(false);
 	const edit = (change: TableEdit) => dispatch({ type: 'canvas', command: { kind: 'table', id: item.id, edit: change } }); const write = () => edit({ op: 'table', patch: { note } }); const nameOf = (id: string) => table.columns.find(column => column.id === id)?.name;
 	return <BesidePanel anchor={anchor} label={'Table ' + item.text} onClose={() => { write(); onClose(); }}>
 		<header><strong>{item.text}</strong><button type="button" aria-label="Close" title="Close (Esc)" onClick={() => { write(); onClose(); }}><X size={15}/></button></header>
 		<label>Note<textarea aria-label="Table note" rows={3} maxLength={tableLimits.note} placeholder="What is kept here" value={note} onChange={event => setNote(event.target.value)} onBlur={write}/></label>
-		<div className="kanban-colours" role="group" aria-label="Table colour">{tableColours.map(colour => <button key={colour} type="button" aria-label={'Table colour ' + colour} aria-pressed={(table.colour ?? tableColours[0]) === colour} style={{ background: colour }} onClick={() => edit({ op: 'table', patch: { colour } })}/>)}</div>
+		<HeaderColours value={table.colour ?? tableColours[0]} onPick={colour => edit({ op: 'table', patch: { colour } })}/>
 		{!table.values && <>
 			<div className="db-flags" role="group" aria-label="What the table shows">{([[undefined, 'All columns'], ['keys', 'Only keys'], ['name', 'Only the name']] as const).map(([show, label]) => <button key={label} type="button" aria-pressed={table.show === show} onClick={() => edit({ op: 'table', patch: { show } })}>{label}</button>)}</div>
 			<section className="db-indexes" aria-label="Indexes"><h4>Indexes</h4>
@@ -137,7 +156,7 @@ export function TableCard({ item, editable, selected, editToken, dispatch }: { i
 	const add = (text: string) => { const taken = new Set(table.columns.map(entry => entry.name.toLowerCase())); const columns = text.split('\n').flatMap(line => { const made = line.trim() ? table.values ? { id: crypto.randomUUID(), name: line.trim(), type: '' } : columnFromText(line, crypto.randomUUID()) : undefined; if (!made || taken.has(made.name.toLowerCase())) { return []; } taken.add(made.name.toLowerCase()); return [made]; }); if (columns.length) { edit({ op: 'add', columns }); } return columns.length > 0; };
 	const move = drag ? rows.findIndex(entry => entry.id === drag.id) : -1;
 
-	return <div ref={root} className={'db-table' + (table.values ? ' is-list' : '')} data-db-table={item.id} style={{ '--table': table.colour ?? tableColours[0] } as CSSProperties}>
+	return <div ref={root} className={'db-table' + (table.values ? ' is-list' : '')} data-db-table={item.id} style={{ '--table': table.colour ?? tableColours[0], '--table-ink': headerTextColor(table.colour ?? tableColours[0]) } as CSSProperties}>
 		<header className="db-head" title={table.note}>
 			{table.values ? <List size={15} aria-label="List of values"/> : <Table2 size={15} aria-hidden="true"/>}
 			<InlineName name={item.text} fallback="table" label="Table name" max={tableLimits.name} editable={editable} selected={selected} token={editToken} onRename={text => dispatch({ type: 'updateItem', id: item.id, patch: { text } })}/>

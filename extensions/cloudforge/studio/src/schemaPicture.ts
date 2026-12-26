@@ -11,6 +11,7 @@ import { connectionEnds } from './designConnections.ts';
 import { textWidth } from './drawingTextFit.ts';
 import type { Architecture } from './model.ts';
 import { keyColumns, tableColours, tableSpace } from './schema.ts';
+import { headerTextColor } from './shapes.ts';
 import { drawSchemaText } from './schemaDrawing.ts';
 
 const escape = (text: string) => text.replace(/[&<>"]/g, sign => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[sign]!);
@@ -31,7 +32,7 @@ export function schemaPicture(text: string, name: string): { svg: string; notes:
 			const middle = tableSpace.head + at * tableSpace.row + tableSpace.row / 2; const type = column.type ? column.type + (column.required || column.pk ? '' : '?') : ''; const typeWide = Math.min(textWidth(type, 12), width * 0.5); const mark = column.pk ? 'PK' : keys.get(item.id)?.has(column.id) ? 'FK' : '';
 			return `${at ? `<path d="M0 ${middle - tableSpace.row / 2}H${width}" stroke="currentColor" stroke-opacity=".12"/>` : ''}${mark ? `<text x="9" y="${middle}" font-size="9.5" font-weight="700" fill="${colour}" dominant-baseline="central">${mark}</text>` : ''}<text x="31" y="${middle}" font-size="13"${column.pk ? ' font-weight="650"' : ''} fill="currentColor" dominant-baseline="central">${fitted(column.name, 13, width - typeWide - 56)}</text>${type ? `<text x="${width - 12}" y="${middle}" font-size="12" text-anchor="end" fill="currentColor" fill-opacity=".62" dominant-baseline="central">${fitted(type, 12, width * 0.5)}</text>` : ''}`;
 		}).join('');
-		return `<g transform="translate(${x},${y})">${table.note ? `<title>${escape(table.note)}</title>` : ''}<rect width="${width}" height="${height}" rx="10" fill="var(--panel-solid, #fff)"/><path d="M0 ${tableSpace.head}V10a10 10 0 0 1 10-10H${width - 10}a10 10 0 0 1 10 10V${tableSpace.head}Z" fill="${colour}"/><text x="14" y="${tableSpace.head / 2}" font-size="14" font-weight="650" fill="#fff" dominant-baseline="central">${fitted(item.text, 14, width - 28)}</text>${rows}<rect width="${width}" height="${height}" rx="10" fill="none" stroke="${colour}" stroke-opacity=".5"/></g>`;
+		return `<g transform="translate(${x},${y})">${table.note ? `<title>${escape(table.note)}</title>` : ''}<rect width="${width}" height="${height}" rx="10" fill="var(--panel-solid, #fff)"/><path d="M0 ${tableSpace.head}V10a10 10 0 0 1 10-10H${width - 10}a10 10 0 0 1 10 10V${tableSpace.head}Z" fill="${colour}"/><text x="14" y="${tableSpace.head / 2}" font-size="14" font-weight="650" fill="${headerTextColor(colour)}" dominant-baseline="central">${fitted(item.text, 14, width - 28)}</text>${rows}<rect width="${width}" height="${height}" rx="10" fill="none" stroke="${colour}" stroke-opacity=".5"/></g>`;
 	}).join('');
 	const left = Math.min(...boxes.map(box => box.x)) - 8; const top = Math.min(...boxes.map(box => box.y)) - 8; const width = Math.max(...boxes.map(box => box.x + box.width)) + 8 - left; const height = Math.max(...boxes.map(box => box.y + box.height)) + 8 - top;
 	const names = architecture.items.filter(item => item.table).map(item => item.text).join(', ');

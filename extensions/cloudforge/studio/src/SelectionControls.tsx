@@ -17,7 +17,8 @@ import { elementTitle } from './canvasHit.ts';
 import { AppearanceStrip, ContainerColours, StripMenu } from './AppearanceStrip.tsx';
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, FlipHorizontal2, FlipVertical2, Scaling } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { TableContext } from './TableCard.tsx';
+import { HeaderColours, TableContext } from './TableCard.tsx';
+import { tableColours } from './schema.ts';
 import { FileCode2, MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack } from 'lucide-react';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
@@ -126,7 +127,9 @@ export function resizable(architecture: Architecture, ids: string[], mode: Desig
 /** For tables: how they look and lie, and the way to their SQL. */
 function TableTools({ tables, dispatch }: { tables: readonly Architecture['items'][number][]; dispatch: Dispatch<Action> }) {
  const { openText } = useContext(TableContext); const ids = tables.map(item => item.id);
+ const colour = tables[0].table!.colour ?? tableColours[0];
  return <>
+  <StripMenu label="Header colour" tip="Header colour" trigger={<span className="strip-dot" style={{ background: colour }}/>}><HeaderColours value={colour} onPick={fill => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch: { fill } } })}/></StripMenu>
   <button className="strip-button" aria-label="Show as SQL or DBML" data-tip="As text: DBML or SQL" onClick={() => openText(ids)}><FileCode2 size={16}/></button>
   {tables.length > 1 && <button className="strip-button" aria-label="Tidy the tables" data-tip="Lay the tables out by their relations" onClick={() => dispatch({ type: 'canvas', command: { kind: 'tidyTables', ids } })}><LayoutGrid size={16}/></button>}
  </>;

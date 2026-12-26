@@ -60,6 +60,17 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## Tables keep their shape, canvas under the panels, refresh turns, 27 December 2026
+
+Claude, branch `claude/project-thread-pvnjhu` of cloudforge-code, with new text for two canvas abilities in cloudforge-agent on a branch with the same name. Either can be merged first. Not in an installer.
+
+- **Tables.** A database table or a Kanban board can no longer be turned into another shape, note or text, by hand or by the AI: `convertItem` in `canvasOperations.ts` leaves them alone, also in a mixed selection. The side panel shows the settings of a table instead (`TableAppearance` in `TableCard.tsx`): name, header colour with a free choice, what it shows. The bar has the header colour too, for several tables at once. `style` with a `fill` sets the header. `headerTextColor` in `shapes.ts` makes the text dark on a light header.
+- **Canvas under the panels.** The canvas stopped at an edge beside each panel, so a blank strip showed around the side panels and the AI panel. It keeps its box, so fitting and stored positions are as before, but what is drawn and the grid go on under the panels, and the gaps can be clicked and dragged. The rules start at `.is-floating > .studio-body` in `styles.css`. Do not move or widen `.react-flow__pane` itself: it holds the drawings. Up to 200 elements all are drawn; above that only the visible ones, so a drawing that is wholly in a gap can be missing there.
+- **Refresh.** The refresh icon starts to turn at once and stops after whole turns of 0.8 s (`TURN` in `working.ts`). A quick refresh only showed the pulse of the click before. With reduced motion in Windows the icon faded in and out; refresh icons now turn there too, slowly.
+- **Limit.** A table that was turned into a shape before this change has lost its columns. Undo brings it back, otherwise delete the shape and draw the table again.
+
+Checked: type check, all Studio tests, Chromium in light and dark with both side panels and the AI panel. Not checked: Windows and the whole app.
+
 ## Database diagrams, feedback on clicks and the bar in pages, 26 December 2026
 
 Claude, branch `claude/project-thread-sqguli`, the same pull requests as the two sections below. Not in an installer.
@@ -76,7 +87,7 @@ Compared: dbdiagram, DrawSQL, ChartDB, drawDB, Azimutt, Mermaid. What we took is
 
 ### Feedback on clicks
 
-`working.ts`: a click pulses; a message to the desktop part carries a `work` number, and the button shows that it works from 120 ms until `workDone` comes back, at least 450 ms and at most 3 minutes. `Loading.tsx` is the one loading line. Everything is still with reduced motion.
+`working.ts`: a click pulses; a message to the desktop part carries a `work` number, and the button shows that it works from 120 ms until `workDone` comes back, at least 450 ms and at most 3 minutes. A refresh icon turns at once and for whole turns. `Loading.tsx` is the one loading line. Everything is still with reduced motion.
 
 ### The bar in pages
 

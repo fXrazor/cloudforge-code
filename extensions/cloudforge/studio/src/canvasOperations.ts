@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { cardFromNote, editKanban, withKanban, type KanbanEdit } from './kanban.ts';
-import { editTable, parseRelation, relate, relationHeads, tableItem, tableWidth, type Relation, type RelationEnd, type TableEdit } from './schema.ts';
+import { editTable, parseRelation, relate, relationHeads, tableColours, tableItem, tableWidth, type Relation, type RelationEnd, type TableEdit } from './schema.ts';
 import { mergeSchema, tidyTables } from './schemaDrawing.ts';
 import type { Schema } from './schemaText.ts';
 import type { ElementDoc } from './elementDocs.ts';
@@ -360,7 +360,13 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				|| patch.fill !== undefined && patch.fill !== 'transparent' && !/^#[0-9a-f]{6}$/i.test(patch.fill)) { return architecture; }
 			let changed = false;
 			const items = architecture.items.map(item => {
-				if (!editable.has(item.id) || Object.entries(patch).every(([key, value]) => item[key as keyof BoardItem] === value)) { return item; }
+				if (!editable.has(item.id)) { return item; }
+				if (item.table) {
+					// Of a table only the header takes a colour, and it always has one.
+					const colour = patch.fill; if (!colour || colour === 'transparent' || colour === (item.table.colour ?? tableColours[0])) { return item; }
+					changed = true; return { ...item, table: { ...item.table, colour } };
+				}
+				if (Object.entries(patch).every(([key, value]) => item[key as keyof BoardItem] === value)) { return item; }
 				changed = true;
 				const next = { ...item, ...patch };
 				if (Object.hasOwn(patch, 'fontSize') && patch.fontSize === undefined) { delete next.fontSize; }
@@ -596,11 +602,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const convertible = new Set(['note', 'shape', 'text']);
 			let changed = false;
 			const items = architecture.items.map(item => {
-				if (!editable.has(item.id) || !convertible.has(item.kind)) { return item; }
+				// Tables and boards are more than a shape: another shape would lose their columns, cards and relations.
+				if (!editable.has(item.id) || !convertible.has(item.kind) || item.table || item.kanban) { return item; }
 				const nextShape = command.targetKind === 'shape' ? (command.shape ?? item.shape ?? 'rectangle') : undefined;
 				if (item.kind === command.targetKind && item.shape === nextShape) { return item; }
 				changed = true;
-				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block; delete next.kanban; delete next.table;
+				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block;
 				if (nextShape) { next.shape = nextShape; } else { delete next.shape; }
 				if (command.targetKind === 'note' && (!next.fill || next.fill === 'transparent')) { next.fill = '#fff0b5'; }
 				if (command.targetKind === 'text' && next.fill === '#fff0b5') { next.fill = 'transparent'; }

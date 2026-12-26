@@ -9,6 +9,7 @@ import { endpointElementId } from './connectionEndpoints.ts';
 import { createHistory, historyReducer, type Action, type Architecture, type BoardItem, type History } from './model.ts';
 import { parseItem } from './drawingItems.ts';
 import { columnFromText, editTable, keyName, parseRelation, parseTable, relationHeads, singular, tableHeight, tableSpace, withPlainTables } from './schema.ts';
+import { headerTextColor } from './shapes.ts';
 import { drawSchema, schemaOf } from './schemaDrawing.ts';
 import { readSchema, schemaKind, schemaMarkdown, toDbml, toMermaid, toSql, writeSchema, type Schema } from './schemaText.ts';
 
@@ -172,6 +173,15 @@ test('edits, names and damaged data', () => {
 	assert.deepEqual(orders, { columns: [{ id: 'a', name: 'id', type: 'int', pk: true }, { id: 'c', name: 'n', type: '' }], indexes: [{ columns: ['a', 'c'], unique: true }] }); assert.equal(parseTable({}), undefined); assert.equal(parseRelation({ from: ['a'], to: [] }), undefined); assert.deepEqual(parseRelation({ from: ['a'], to: ['b'], onDelete: 'drop it' }), { from: ['a'], to: ['b'] });
 	assert.equal(editTable(orders, { op: 'column', id: 'a', patch: { name: 'id' } }), undefined); assert.equal(editTable(orders, { op: 'column', id: 'a', patch: { name: ' ' } }), undefined); assert.deepEqual(editTable(orders, { op: 'remove', id: 'c' }), { columns: [{ id: 'a', name: 'id', type: 'int', pk: true }] }); assert.deepEqual(relationHeads(orders, { from: ['a'], to: ['x'] }), { startHead: 'zero-one', endHead: 'only-one' });
 	assert.deepEqual(['customers', 'categories', 'addresses', 'status', 'boxes', 'bus', 'sales.people', 'houses', 'purchases'].map(singular), ['customer', 'category', 'address', 'status', 'box', 'bus', 'people', 'house', 'purchase']); const some = [{ id: '1', name: 'createdAt', type: '' }]; assert.equal(keyName('Customers', 'id', some), 'customerId'); assert.equal(keyName('customers', 'id', []), 'customer_id'); assert.equal(keyName('customers', 'customer_id', []), 'customer_id'); assert.equal(keyName('users', 'id', [{ id: '1', name: 'user_id', type: '' }]), 'user_id_2');
+});
+
+test('a table keeps its shape, and its header takes the fill colour, also of several at once', () => {
+	const kanban = { columns: [], cards: [] }; const start = drawn(shop).present; const [first, second] = start.items.filter(item => item.table); const note = parseItem({ ...first, id: 'note', kind: 'note', shape: undefined, table: undefined, text: 'Check' })!; const board = { ...first, id: 'board', table: undefined, kanban } as BoardItem;
+	const design = { ...start, items: [...start.items, note, board] }; const run = (command: Extract<Action, { type: 'canvas' }>['command']) => historyReducer(createHistory(design), { type: 'canvas', command }).present;
+	const turned = run({ kind: 'convertItem', ids: [first.id, 'note', 'board'], targetKind: 'shape', shape: 'diamond' }); const of = (from: Architecture, id: string) => from.items.find(item => item.id === id)!;
+	assert.deepEqual(of(turned, first.id), first); assert.deepEqual(of(turned, 'board'), board); assert.equal(of(turned, 'note').shape, 'diamond'); assert.deepEqual(run({ kind: 'convertItem', ids: [first.id], targetKind: 'note' }), design);
+	const styled = run({ kind: 'style', ids: [first.id, second.id], patch: { fill: '#ffd43b', bold: true } }); assert.deepEqual([first, second].map(item => of(styled, item.id)), [first, second].map(item => ({ ...item, table: { ...item.table, colour: '#ffd43b' } })));
+	assert.deepEqual(run({ kind: 'style', ids: [first.id], patch: { fill: 'transparent' } }), design, 'a header always has a colour'); assert.equal(headerTextColor('#ffd43b'), '#1d2233'); assert.equal(headerTextColor('#0f9d8a'), '#ffffff');
 });
 
 test('pictures and pages show tables too', () => {

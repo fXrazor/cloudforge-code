@@ -77,7 +77,7 @@ import { ArrowLeft, LoaderCircle, Scan, PanelsTopLeft, PanelRightClose, Code2, L
 import { ElementAppearance } from './ElementAppearance.tsx';
 
 function drawingKindLabel(item: BoardItem): string {
-	return { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
+	return item.table ? 'Table' : item.kanban ? 'Board' : { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
 }
 import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
@@ -3450,7 +3450,7 @@ export function Studio() {
 						<div className="board-item-inspector">
 							<h2>{drawingKindLabel(selectedItem)}</h2>
 							{selectedItem.canvasLocked ? <p className="muted">This element is locked. Unlock it from the canvas bar or with Ctrl+L to edit it.</p> : <ElementAppearance item={selectedItem} ids={[selectedItem.id]} dispatch={dispatch}/>}
-							<p className="muted">Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</p>
+							<p className="muted">{selectedItem.table ? 'Click a column on the canvas to change it. Drag the dot of a column to another table to relate them.' : <>Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</>}</p>
 							<button className="delete-button" disabled={selectedItem.canvasLocked} onClick={() => { dispatch({ type: 'deleteItem', id: selectedItem.id }); setSelectedId(''); }}><Trash2 size={13} aria-hidden="true"/>Delete {drawingKindLabel(selectedItem).toLowerCase()}</button>
 						</div>
 					) : <div className="empty-inspector"><h2>Select an element</h2><p>Choose a resource, note, text, shape or frame on the canvas.</p></div>}

@@ -11,6 +11,7 @@ import type { ArrowHeadId } from './arrowHeads.ts';
 import { elementEndpoint, endpointElementId, type DesignEndpoint } from './connectionEndpoints.ts';
 import type { ElementBox } from './connectionGeometry.ts';
 import { textWidth } from './drawingTextFit.ts';
+import { headerTextColor } from './shapes.ts';
 import type { Architecture, BoardItem, DesignConnection, Position } from './model.ts';
 
 export interface DbColumn {
@@ -242,7 +243,7 @@ export function withPlainTables(architecture: Architecture): Architecture {
 	return { ...architecture, items: architecture.items.flatMap(item => {
 		if (!item.table) { return [item]; } const { table, ...rest } = item; const colour = table.colour ?? tableColours[0]; const origin = item.positions.visual;
 		const part = (id: string, x: number, y: number, width: number, height: number, text: string, look: Partial<BoardItem>): BoardItem => { const at = { x: origin.x + x, y: origin.y + y }; return { id: item.id + '-' + id, kind: 'shape', shape: 'rectangle', text, width, height, positions: { visual: at, technical: at }, members: [], textAlign: 'left', verticalAlign: 'middle', fontSize: 13, textColor: '#1d2233', fill: '#ffffff', strokeColor: '#ffffff', strokeWidth: 0, ...look }; };
-		return [{ ...rest, text: '', shape: 'rectangle' as const, fill: '#ffffff', strokeColor: '#b8c0d0', strokeWidth: 1.5 }, part('name', 0, 0, item.width, tableSpace.head, item.text, { fill: colour, strokeColor: colour, textColor: '#ffffff', bold: true, fontSize: 14 }),
+		return [{ ...rest, text: '', shape: 'rectangle' as const, fill: '#ffffff', strokeColor: '#b8c0d0', strokeWidth: 1.5 }, part('name', 0, 0, item.width, tableSpace.head, item.text, { fill: colour, strokeColor: colour, textColor: headerTextColor(colour), bold: true, fontSize: 14 }),
 			...shownColumns(table, keys.get(item.id)).flatMap((column, at) => { const y = tableSpace.head + at * tableSpace.row; const mark = column.pk ? 'PK ' : keys.get(item.id)?.has(column.id) ? 'FK ' : ''; const half = Math.round(item.width * (column.type ? 0.6 : 0.98)); return [part(column.id, 1, y + 1, half, tableSpace.row - 2, mark + column.name, { bold: !!column.pk }), ...(column.type ? [part(column.id + '-type', half + 1, y + 1, item.width - half - 2, tableSpace.row - 2, column.type, { textAlign: 'right', fontSize: 11, textColor: '#5d6478' })] : [])]; })];
 	}) };
 }
