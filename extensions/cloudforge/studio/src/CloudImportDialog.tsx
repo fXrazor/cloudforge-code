@@ -283,7 +283,7 @@ export function CloudImportDialog({ open, start, turn, architectureName, awsRegi
 					{provider !== 'google' && <option value="type">Type</option>}
 					<option value="place">Region</option>
 				</select></label>
-				<button type="button" className="quiet-button" aria-label="Refresh the list" title="Refresh the list" disabled={!!list?.loading} onClick={() => onLoad(provider, region, true)}><RefreshCw size={14} /></button>
+				<button type="button" className="quiet-button" aria-label="Refresh the list" title="Refresh the list" aria-busy={!!list?.loading || undefined} disabled={!!list?.loading} onClick={() => onLoad(provider, region, true)}><RefreshCw size={14} /></button>
 			</div>
 			<div className="cloud-import-browse">
 			{inventory && !problem && facets.length > 0 && <aside aria-label="Filters">

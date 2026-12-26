@@ -136,6 +136,8 @@ const changes = {
 
 const canvasEdits: unknown[] = [];
 let canvasAnswer: Record<string, unknown> | undefined;
+let canvasThere: string[] = [];
+const filedPapers: { titles: string[]; architecture: string; replace: boolean }[] = [];
 
 // The service names the workspace anew at every start.
 let launches = 0;
@@ -147,7 +149,9 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true, ...(chosen ? { 'cloudforge.aiStudio.model': chosen } : {}) }), workspaceState, secrets: { get: async () => undefined } } as never, {
-		changes, agentCanvas: async (_: unknown, call: { request: { edits: unknown[] } }) => { canvasEdits.push(...call.request.edits); return canvasAnswer; }, setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		changes, agentCanvas: async (_: unknown, call: { request: { op: string; edits?: unknown[] } }) => { if (call.request.op === 'look') { return { elements: canvasThere.map(on => ({ on })) }; } canvasEdits.push(...call.request.edits ?? []); return canvasAnswer; },
+		addPapers: async (papers: readonly { title: string; body: string }[], architecture: string, replace: boolean) => { filedPapers.push({ titles: papers.map(paper => paper.title), architecture, replace }); return papers.map(({ title, body }) => ({ title, body, path: `docs/${title}.md`, file: `docs/${title}.md`, kind: 'note', state: 'new' as const })); },
+		withdrawPapers: async (papers: readonly { path: string }[]) => papers.map(paper => paper.path).filter(path => !path.includes('Edited')), setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -710,5 +714,88 @@ test('what the library has goes along by reference, and a design that fits is of
 	s.say({ type: 'action', action: 'readyOpen', id: /data-action="readyOpen" data-id="([^"]+)"/.exec(s.text())![1] });
 	await s.until('the library opens', () => opened === 'own.vm');
 	library = undefined;
+	s.studio.dispose();
+});
+
+const page = (title: string, body = 'It sells.\n\n```mermaid\nflowchart LR\n  A[Visitor] --> B[Shop]\n```') => `<page type="note" title="${title}">\n${body}\n</page>`;
+/** A turn in which the model builds something and closes with these words. */
+async function build(s: Awaited<ReturnType<typeof open>>, message: string, closing: string, output = `{"proposalId":"${proposal}"}`) {
+	const n = engine.prompts.length;
+	s.say({ type: 'send', text: message });
+	await s.until('it is sent', () => engine.prompts.length > n);
+	const { session } = engine.prompts.at(-1)!;
+	if (output) {
+		engine.emit!({ type: 'tool', sessionID: session, id: 't' + n, name: 'cloudforge_cloudforge_build', status: 'started' });
+		engine.emit!({ type: 'tool', sessionID: session, id: 't' + n, status: 'done', output });
+		await s.until('the change shows', () => s.text().includes('Adds one subnet.'));
+	}
+	engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: closing });
+	engine.emit!({ type: 'idle', sessionID: session });
+	await s.until('the turn is over', () => s.last.busy === false);
+}
+
+test('a design brings its pages and its diagram, which come and go with the change', async () => {
+	canvasEdits.length = 0; filedPapers.length = 0; applying = 'applied'; safe = false;
+	canvasAnswer = { applied: true, touched: ['card', 'visitor', 'shop'] }; canvasThere = ['card', 'visitor', 'azurerm_subnet.app'];
+	const s = await open();
+	await build(s, 'Build a private web shop', `Your shop is ready.\n\n${page('How the shop works')}`);
+	assert.match(engine.prompts[0].text, /close your answer with the papers/);
+	assert.doesNotMatch(s.text(), /&lt;page|It sells/);
+	assert.match(s.text(), /Documents and diagram/);
+	assert.match(s.text(), /Added when you apply the change/);
+	assert.equal(filedPapers.length, 0, 'nothing is written before the change is applied');
+	s.say({ type: 'action', action: 'changeApply', id: proposal });
+	await s.until('the pages are there', () => s.text().includes('In Documents and on the canvas'));
+	assert.deepEqual(filedPapers, [{ titles: ['How the shop works'], architecture: 'Shop', replace: false }]);
+	assert.deepEqual(canvasEdits, [
+		{ do: 'add_card', as: 'page 1', kind: 'note', title: 'How the shop works', file: 'docs/How the shop works.md' },
+		{ do: 'add_diagram', mermaid: 'flowchart LR\n  A[Visitor] --> B[Shop]' }
+	]);
+	s.say({ type: 'action', action: 'changeUndo', id: proposal });
+	await s.until('they are gone', () => s.text().split('Undone').length === 3);
+	assert.deepEqual(canvasEdits.at(-1), { do: 'delete', on: ['card', 'visitor'] }, 'only what is still there and came with it');
+	s.studio.dispose();
+	canvasAnswer = undefined; canvasThere = [];
+});
+
+test('a page somebody wrote on outlives the undo, and a discarded change takes its pages with it', async () => {
+	canvasEdits.length = 0; filedPapers.length = 0;
+	canvasAnswer = { applied: true, touched: ['one', 'two'] }; canvasThere = ['one', 'two'];
+	const s = await open();
+	await build(s, 'Build a private web shop', page('Edited', 'x') + page('Plain', 'y'));
+	s.say({ type: 'action', action: 'changeApply', id: proposal });
+	await s.until('the pages are there', () => s.text().includes('In Documents and on the canvas'));
+	s.say({ type: 'action', action: 'changeUndo', id: proposal });
+	await s.until('it says what stays', () => s.text().includes('Kept because they were changed since: Edited.'));
+	assert.deepEqual(canvasEdits.at(-1), { do: 'delete', on: ['two'] });
+	s.studio.dispose();
+	const other = await open();
+	filedPapers.length = 0;
+	await build(other, 'Build a private web shop', page('Plan'));
+	other.say({ type: 'action', action: 'changeDiscard', id: proposal });
+	await other.until('they are dropped', () => other.text().includes('Not added'));
+	assert.equal(filedPapers.length, 0);
+	other.studio.dispose();
+	canvasAnswer = undefined; canvasThere = [];
+});
+
+test('documents alone are made at once when asked for, and wait for a click when not', async () => {
+	filedPapers.length = 0;
+	const s = await open();
+	await build(s, 'Document this architecture', page('Shop'), '');
+	await s.until('they are there', () => s.text().includes('In Documents<'));
+	assert.equal(filedPapers[0].replace, true);
+	await build(s, 'what does it do?', page('Extra'), '');
+	assert.doesNotMatch(engine.prompts.at(-1)!.text, /<page/);
+	await s.until('it is offered', () => s.text().includes('Add to project'));
+	assert.equal(filedPapers.length, 1);
+	const id = /data-action="papersAdd" data-id="([^"]+)"/.exec(s.text())![1];
+	s.say({ type: 'action', action: 'papersAdd', id });
+	await s.until('it is added', () => filedPapers.length === 2 && !s.text().includes('Add to project'));
+	await build(s, 'Build an Azure Linux VM', 'It is there.', '');
+	assert.doesNotMatch(engine.prompts.at(-1)!.text, /<page/, 'one resource has nothing to explain');
+	await build(s, 'Build a private web shop without docs', 'Fine. <page type="note" title="Half', '');
+	assert.doesNotMatch(engine.prompts.at(-1)!.text, /<page/);
+	assert.match(s.text(), /stopped in the middle of a page/);
 	s.studio.dispose();
 });

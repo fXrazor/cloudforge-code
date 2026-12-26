@@ -20,6 +20,16 @@ cloudforge-agent `dev` now also has the OpenCode version of 25 December, which D
 
 Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `actions/checkout` goes from 4 to 7: read what changed.
 
+### Merged on 26 December, evening
+
+Dale asked to merge everything and to build a new installer.
+
+| What | Where |
+| --- | --- |
+| Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, database diagrams (ERD), feedback on clicks, the bar and the line menu in pages, more arrows, the password in the project list | code 143, cloudforge-agent 23 |
+| The AI adds a flow diagram and pages when it builds a design | code 144, cloudforge-agent 24 |
+| Run history on a page of its own, only for the open project | code 145, cloudforge-backend 64 |
+
 ### Not in the installed app
 
 The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
@@ -49,6 +59,79 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Database diagrams, feedback on clicks and the bar in pages, 26 December 2026
+
+Claude, branch `claude/project-thread-sqguli`, the same pull requests as the two sections below. Not in an installer.
+
+### Database diagrams (ERD)
+
+Compared: dbdiagram, DrawSQL, ChartDB, drawDB, Azimutt, Mermaid. What we took is the idea that the drawing and the text are one thing, dragging one column onto another to relate them, and reading several kinds of SQL. ChartDB and drawDB are AGPL: never copy their code. `@dbml/core` is Apache-2.0 but 37 MB, so the reader is our own; it was only used to check our text.
+
+- A table is a `BoardItem` with `table`, a relation is a connection with `relation {from, to, many, onDelete, onUpdate}`; the source is the side with the foreign key. The ends of the line come from the columns (`schema.ts`), so do not set them by hand. Height follows the columns, only the width can be dragged.
+- `schemaText.ts` reads and writes DBML, SQL (PostgreSQL, MySQL, SQL Server, SQLite) and Mermaid `erDiagram`. `schemaDrawing.ts` puts text on the canvas and merges it: a table that is alone on both sides counts as renamed. `TableCard.tsx`, `SchemaPanel.tsx` (the live text beside the canvas) and `RelationMenu.tsx` are what people see.
+- Ways in: the library tile Database (ERD), four templates, pasting or dropping SQL, DBML or `.mmd`, Export menu, and the AI with `write_schema`, `edit_table` and `tidy_tables` in `canvasAbilities.ts`.
+- In pages: `/erd` or Insert puts in a `dbml` block that is drawn (`schemaPicture.ts`), and Draw on the canvas makes it real tables. The document of an architecture has the diagram with a table of every column.
+- It describes a database. It does not connect to one, and it makes no migration scripts.
+
+### Feedback on clicks
+
+`working.ts`: a click pulses; a message to the desktop part carries a `work` number, and the button shows that it works from 120 ms until `workDone` comes back, at least 450 ms and at most 3 minutes. `Loading.tsx` is the one loading line. Everything is still with reduced motion.
+
+### The bar in pages
+
+Dale likes the bar and the line menu of Capacities; ours is built from scratch.
+
+- `PageDock.tsx`: a bar at the bottom of every page. At a caret it has the look of the text and Insert; with several blocks chosen it changes to Turn into, Colour, Tag, Move, Copy, Delete. It replaces the old bar at the top. Shift+click on the six dots chooses the blocks up to there.
+- `pageMenu.tsx`: the menus, with rows that open more beside them. `pageMoves.ts`: tags, and blocks as a page of their own.
+- Only in CloudForge: blocks move to a page of their own or a new work item (documents), or a card beside it (canvas), and leave a link. The text goes only after the new page is written, message `split` in `pageProtocol.ts`.
+
+Checked: type checks, 984 Studio tests and 846 of the extension, our SQL and DBML with real PostgreSQL 16, SQLite and `@dbml/core`, Chromium in light and dark. Not checked: Windows, the whole app, a real AI model, and `split` in a real VS Code.
+
+## A diagram and documents with a design, 26 December 2026
+
+Claude, branch `claude/project-thread-0m6l5d`. Dale: when the AI builds an architecture, it should be able to draw diagrams and add fitting documents too.
+
+- **What the person sees.** Ask for a design, and the answer ends with a card "Documents and diagram". On Apply the pages go into the project's documents, with a card for each and the flow diagram on the canvas. Discard drops them. Undo takes them back, except a page somebody changed in the meantime. When the message names the documents ("with a runbook"), those are written; "without docs" switches it off for that message, the setting `cloudforge.aiStudio.documentDesigns` for all.
+- **How.** The model writes `<page type="…" title="…">` blocks at the end of its answer, after the build call. No extra tool and no extra turn, and it works with every model. `src/aiStudio/designPapers.ts` decides when, tells the model how, and reads the pages. `aiStudio.ts` holds them until the change is applied (`takePapers`, `papersFollow`, `filePapers`, `withdrawPapers`). `src/documents/index.ts` writes and withdraws the files. The canvas edit `add_card` takes `file`, the path of a page of the project.
+- **CloudForge Agents.** They have file tools, so they get skill text instead: "Pages that go with a design" in `cloudforge-documentation`, and the last step of the workflow `build-architecture`.
+- **Fixed on the way.** "Build a web shop with a flowchart" was taken for a drawing only, so nothing was built (`src/canvas/drawingRequest.ts`).
+- **Limits.** Design Step by Step does not write pages. Local models and the Teach agent write them only when asked.
+- **Tested** with unit tests and the Studio in Chromium. Not with Windows, the whole app or a real model.
+
+## Search by meaning, `@` in the chat, the line menu, arrows and the password, 26 December 2026
+
+Claude, the same branches as the section below, and the same pull requests. An older engine or desktop part works with a newer one: what it lacks is left out. Ideas came from AFFiNE and Capacities; no code was taken from them.
+
+- Chat: `@` in either chat lists project pages, canvas notes and elements (`mentionAt`, `mentionsFor` in `src/canvas/studioAi.ts`). A page that is added goes along whole up to 12,000 characters, 40,000 for all of them. The rest of the documents still come in as passages.
+- How full the chat is: `ChatMeter.tsx`, from the engine's own count (`usage` in cloudforge-agent `packages/cloudforge/src/studio.ts`). Sum up now and Start a new chat are in its menu. After a summary the engine's context starts at the summary, so `conversation()` reads the whole chat for the person, and the desktop part sends the map and the pages again.
+- Search by meaning: `src/documents/meaning.ts` with the model in `search/` (4.1 MB, MIT, English only, `search/README.md` says how it was made). `passages.ts` joins it with the word search. On 24 made-up pages, questions with other words than the page: 8 of 20 found with words only, 16 of 20 together. Same words: 10 of 10 both ways. `media/` is build output and ignored by Git, so do not put such files there.
+- Pages: `pageLines.ts` has the rules for a line, which is a block or one item of a list. The + adds below (Alt adds above), the six dots open Turn into, colours, columns, move, duplicate and copy, and dragging to the right edge of a block puts the line beside it. The handle has to stay in the page during a drag, or the drag stops.
+- New in the Markdown, all readable elsewhere: columns `<!-- columns 2 1 -->`, `<!-- column -->`, `<!-- /columns -->`; formulas `$x$` and a `math` code block; diagrams in a `mermaid` code block; another page with `![[Page#Heading]]` alone on a line. mermaid and katex load only when a page needs them.
+- Arrows: `studio/src/arrowHeads.ts` has 28 line ends in three groups and 6 line styles, also in draw.io import and PowerPoint export. An older version shows an unknown end as a plain arrow. Lines from 9 to 12 px could be chosen but were dropped; that is fixed.
+- Password: Protect Project with a Password is a lock in the Projects list, in the right-click menus and on the project page. It saves the encrypted `.cfpackage` from the section on protected packages. The project folder on this computer stays open and unlocked. Locking the folder itself is not built.
+- Checked: type checks, 1,805 unit tests in the extension and 74 in the engine, Chromium in light and dark, `canvasLink.ts` in a real VS Code on Linux. Not checked: the whole CloudForge app, Windows, a real AI model, the lock buttons in the app.
+
+## Ask AI on the canvas, and project pages on the canvas, 26 December 2026
+
+Claude, branch `claude/project-thread-sqguli`, with a skill text on the cloudforge-agent branch of the same name. Either can be merged first. Not in an installer. Ideas came from AFFiNE, Capacities and Notion; no code was taken from them.
+
+- Ask AI is on the toolbar of every item. `studio/src/askAi.ts` decides which questions fit the selection, `AskAi.tsx` puts the box beside it. Continue in Chat tags the items; the tags are sent as context with each message.
+- In pages (`studio/src/pageEditor`): Ask AI on selected text with Replace, Insert Below and Try Again, text and background colours, toggles, several blocks at once.
+- Decided by Dale: a page is one file of the project, and a canvas card shows that file. The card holds a copy of the text in `doc.body` so that search and exports can read it, with the path in `doc.file`. The file wins. `src/documents/canvasLink.ts` is the host side, `studio/src/projectPages.ts` the Studio side.
+- A write names the text it started from. If the file says something else by then, the write is refused and the card shows the file. A card that never showed the current file, for example a pasted one, never writes. While a page is saved, its canvas hears nothing of it, or slow saves would bring older words back.
+- The property `architecture` holds one name or a list. Renaming an architecture renames it in the pages. Deleting one keeps the pages, marks the name as deleted, and offers to keep the notes that were only on its canvas.
+- What the AI gets: a short map of the documents (`documentMap`), sent when it changed, and the passages that fit the question (`passages.ts`). The search is on words and on meaning, on the computer itself, so no text goes to an embedding service (see the section above). Tagged items, linked pages and pages of the open architecture count more.
+- Checked: type checks, unit tests, Chromium in light and dark, and `canvasLink.ts` with `documentsView.ts` inside a real VS Code 1.151 on Linux. Not checked: the whole CloudForge app, Windows, a real AI model.
+
+## Run history in the Deployment Center, 26 December 2026
+
+Claude, branch `claude/project-thread-2wzws2` in this repository and cloudforge-backend. Merge the backend first; both are needed. Not in an installer, not tried in the Windows app.
+
+- The side panel shows active shared runs only, and one line with the last run and "Run history (N)". That opens the **Run history** page of the Deployment Studio (`studio/src/deployPlan/RunHistory.tsx`, rows and details from `src/deploy/runHistory.ts`): find, filter, details, delete.
+- The coordinator keeps the runs of every project on the PC. The broker (`cloudForgeServiceChannel.ts`) asks the window's own service for the open project's architectures (`identifyDeploymentArchitectures`) and lists and deletes only those. A page can never name architectures itself. Closing the app still lists every run, to cancel active ones.
+- The id is a hash of the folder's identity, so runs follow a moved or restored architecture, and a new project in the same place does not get the old runs.
+- Deleting removes the record only, never cloud resources, state or files. Runs that are active, interrupted or need reconciliation stay. A batch goes only when all its architectures are in the open project.
 
 ## Unsaved canvas edits survive changes in the files, 25 December 2026
 

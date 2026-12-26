@@ -3,6 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { cardFromNote, editKanban, withKanban, type KanbanEdit } from './kanban.ts';
+import { editTable, parseRelation, relate, relationHeads, tableItem, tableWidth, type Relation, type RelationEnd, type TableEdit } from './schema.ts';
+import { mergeSchema, tidyTables } from './schemaDrawing.ts';
+import type { Schema } from './schemaText.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import { relinked } from './pageLinks.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
@@ -65,10 +68,20 @@ export type CanvasCommand =
 	| { kind: 'kanbanTake'; id: string; notes: string[]; column: string }
 	/** A card dragged out of its board becomes a sticky note. */
 	| { kind: 'kanbanOut'; id: string; card: string; item: BoardItem }
+	/** One change to a database table. */
+	| { kind: 'table'; id: string; edit: TableEdit }
+	/** Join two tables, or (with `at`) a table and a new one that is made there. */
+	| { kind: 'relate'; id: string; from: RelationEnd; to: RelationEnd; at?: Position; /** A line that this one takes the place of. */ instead?: string }
+	/** Change what a relation is, or which columns it joins. */
+	| { kind: 'relation'; id: string; patch: { [Key in keyof Relation]?: Relation[Key] | undefined } }
+	/** Make the tables on the canvas say what a schema says. Tables keep their place; `only` are the ones that may go. */
+	| { kind: 'schema'; schema: Schema; only: readonly string[]; /** New ids start with this. */ seed: string; at: Position; /** The text cannot hold colours and notes, so the ones that are there stay. */ loose?: boolean }
+	/** Lay tables out by their relations. */
+	| { kind: 'tidyTables'; ids: readonly string[] }
 	/** Put a new shape in the middle of a line, which becomes two lines. */
 	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
 	/** Write, replace or (without `doc`) remove the page of one element, or retitle a drawing. */
-	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string }
+	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string; /** A project page becomes a note of this canvas again. */ unlink?: true }
 	/** Mind-map edits; the map lays itself out again afterwards. */
 	| { kind: 'mind'; edit: MindCommand }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
@@ -504,7 +517,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			});
 			// Copied pages and board cards link to the copies of what was copied with them.
 			const copies = new Map([...fragment.items.map(item => [item.id, idMap[item.id]] as const), ...fragment.resources.map((resource, index) => [resourceIdentity(resource), resourceIdentity(resources[index])] as const)]);
-			const docs = <T extends { doc?: ElementDoc }>(element: T): T => element.doc ? { ...element, doc: { ...element.doc, body: relinked(element.doc.body, copies) } } : element;
+			const docs = <T extends { doc?: ElementDoc }>(element: T): T => element.doc && !element.doc.file ? { ...element, doc: { ...element.doc, body: relinked(element.doc.body, copies) } } : element;
 			const items = structuredClone(fragment.items).map(docs).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean), ...(item.mind ? { mind: copiedMind(item.mind, idMap, !!command.keepNames) } : {}), ...(item.kanban ? { kanban: { ...item.kanban, cards: item.kanban.cards.map(card => card.about && copies.has(card.about) ? { ...card, about: copies.get(card.about)! } : card) } } : {}) }));
 			const groups = (fragment.groups ?? []).map(group => ({ ...group, id: idMap[group.id], members: group.members.map(id => idMap[id]).filter(Boolean) })).filter(group => group.id && group.members.length > 1);
 			const connections = fragment.connections.flatMap(link => {
@@ -587,7 +600,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				const nextShape = command.targetKind === 'shape' ? (command.shape ?? item.shape ?? 'rectangle') : undefined;
 				if (item.kind === command.targetKind && item.shape === nextShape) { return item; }
 				changed = true;
-				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block; delete next.kanban;
+				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block; delete next.kanban; delete next.table;
 				if (nextShape) { next.shape = nextShape; } else { delete next.shape; }
 				if (command.targetKind === 'note' && (!next.fill || next.fill === 'transparent')) { next.fill = '#fff0b5'; }
 				if (command.targetKind === 'text' && next.fill === '#fff0b5') { next.fill = 'transparent'; }
@@ -664,11 +677,33 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const next = { ...architecture, items: architecture.items.map(item => item === board ? withKanban(board, kanban) : item) };
 			return notes.length ? applyCanvasCommand(next, { kind: 'delete', ids: notes.map(note => note.id) }) : command.kind === 'kanbanOut' ? applyCanvasCommand(next, { kind: 'addItems', items: [command.item] }) : next;
 		}
+		case 'table': {
+			const item = architecture.items.find(entry => entry.id === command.id && entry.table && !entry.canvasLocked); const table = item?.table && editTable(item.table, command.edit); if (!item?.table || !table) { return architecture; }
+			// A table grows with its longest row, and keeps a width someone gave it.
+			const width = item.width <= tableWidth(item.text, item.table) + 1 ? tableWidth(item.text, table) : Math.max(item.width, tableWidth(item.text, table));
+			return { ...architecture, items: architecture.items.map(entry => entry === item ? { ...item, table, width } : entry) };
+		}
+		case 'relate': {
+			if (!command.at) { return relate(command.instead ? { ...architecture, connections: architecture.connections.filter(line => line.id !== command.instead) } : architecture, command.id, command.from, command.to) ?? architecture; }
+			if (byId.has(command.to.table)) { return architecture; } const taken = new Set(architecture.items.flatMap(item => item.table ? [item.text.toLowerCase()] : [])); let name = 'new_table'; for (let count = 2; taken.has(name); count++) { name = 'new_table_' + count; }
+			const made = applyCanvasCommand(architecture, { kind: 'addItems', items: [tableItem(name, { columns: [{ id: command.to.table + '-id', name: 'id', type: 'integer', pk: true, auto: true }] }, command.to.table, command.at)] }); return relate(made, command.id, command.from, command.to) ?? architecture;
+		}
+		case 'relation': {
+			const line = architecture.connections.find(entry => entry.id === command.id); const relation = line?.relation && parseRelation({ ...line.relation, ...command.patch }); if (!line?.relation || !relation || JSON.stringify(relation) === JSON.stringify(line.relation)) { return architecture; }
+			const from = architecture.items.find(item => item.id === endpointElementId(line.source))?.table; const same = relation.many === line.relation.many && relation.from.join() === line.relation.from.join();
+			return { ...architecture, connections: architecture.connections.map(entry => entry === line ? { ...line, relation, ...(same ? {} : relationHeads(from, relation)) } : entry) };
+		}
+		case 'schema': return mergeSchema(architecture, command.schema, command);
+		case 'tidyTables': {
+			const positions = tidyTables(architecture, command.ids); if (!Object.keys(positions).length) { return architecture; } const moved = applyCanvasCommand(architecture, { kind: 'move', mode: 'visual', positions, fit: false });
+			// Bends were made for the old places.
+			return { ...moved, connections: moved.connections.map(line => { if (!line.relation || !line.waypoint && !line.points || !connectionElementIds(line).every(id => positions[id])) { return line; } const { waypoint: _waypoint, points: _points, ...plain } = line; return plain; }) };
+		}
 		case 'doc': {
 			const write = <T extends { id: string; doc?: ElementDoc }>(element: T): T => {
 				if (element.id !== command.id) { return element; }
 				if (command.title !== undefined) { return 'text' in element ? { ...element, text: command.title } : element; }
-				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc }; } else { delete next.doc; } return next;
+				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc, ...(element.doc?.file && !command.doc.file && !command.unlink ? { file: element.doc.file } : {}) }; } else { delete next.doc; } return next;
 			};
 			return byId.has(command.id) ? { ...architecture, resources: architecture.resources.map(write), items: architecture.items.map(write) } : architecture;
 		}

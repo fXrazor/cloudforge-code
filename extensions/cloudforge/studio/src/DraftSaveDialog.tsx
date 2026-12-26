@@ -195,7 +195,7 @@ export function DraftSaveDialog({
 				<button
 					type="button"
 					className="primary-button"
-					disabled={busy || !preview || preview.fileName !== fileName || (review !== undefined && !review.readiness.canSave)}
+					aria-busy={busy || undefined} disabled={busy || !preview || preview.fileName !== fileName || (review !== undefined && !review.readiness.canSave)}
 					onClick={onApply}
 				>
 					<Save size={14} />

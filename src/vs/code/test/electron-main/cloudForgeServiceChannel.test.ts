@@ -1851,6 +1851,10 @@ suite('CloudForgeServiceChannel', () => {
 			['coordinatorPollRun', { runId: 'run-1', afterSeq: -1 }],
 			['coordinatorPollRun', { runId: 'run-1', afterSeq: 0, maxEvents: 513 }],
 			['coordinatorCancelRun', { runId: 'run-1', force: true }],
+			['coordinatorListRuns', { architectureIds: ['injected'] }],
+			['coordinatorDeleteRuns', {}],
+			['coordinatorDeleteRuns', { runIds: ['run-1'], architectureIds: ['injected'] }],
+			['coordinatorDeleteRuns', { runIds: ['bad\ncontrol'] }],
 			['registerDeploymentScope', { projectRootPath: 'C:\\x', architectureRootPath: 'C:\\x', expectedSourceRevision: revision }],
 			['revokeDeploymentScope', { scopeId: 'deployment-scope-1' }],
 		];
@@ -1909,6 +1913,12 @@ suite('CloudForgeServiceChannel', () => {
 				const entry = {
 					stopped: false,
 					service: new FakeService((method, params) => {
+						if (method === 'openProject') {
+							return { kind: 'project', workspaceId, architectures: [] };
+						}
+						if (method === 'identifyDeploymentArchitectures') {
+							return { workspaceId: params.workspaceId, architectures: [{ architectureId, deploymentArchitectureId: 'coord-arch-1' }] };
+						}
 						if (method === 'readArchitecture') {
 							return {
 								workspaceId: params.workspaceId,
@@ -2012,10 +2022,18 @@ suite('CloudForgeServiceChannel', () => {
 				},
 			]);
 
+			// A window without an open project has no runs to list; with one it asks for that project's runs only.
+			assert.deepStrictEqual(await broker.call<CloudForgeCallResult>('window:2', 'coordinatorListRuns', { limit: 50 }), { ok: true, value: { entries: [] } });
+			assert.strictEqual(coordinatorService.calls.some(c => c.method === 'listDeploymentRuns'), false);
+			assert.strictEqual((await broker.call<CloudForgeCallResult>('window:2', 'openProject', {})).ok, true);
+
 			// Window 2 shares the exact same coordinator instance and sees the same runs.
 			const listed = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorListRuns', { limit: 50 });
 			const got = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorGetRun', { runId: 'deployment-run-1', operationLimit: 25 });
 			const polled = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorPollRun', { runId: 'deployment-run-1', afterSeq: 0, maxEvents: 100 });
+			assert.deepStrictEqual(coordinatorService.calls.find(c => c.method === 'listDeploymentRuns')?.params, { limit: 50, architectureIds: ['coord-arch-1'] });
+			assert.strictEqual((await broker.call<CloudForgeCallResult>('window:2', 'coordinatorDeleteRuns', { runIds: ['deployment-run-3'] })).ok, true);
+			assert.deepStrictEqual(coordinatorService.calls.find(c => c.method === 'deleteDeploymentRuns')?.params, { runIds: ['deployment-run-3'], batchIds: [], architectureIds: ['coord-arch-1'] });
 			assert.deepStrictEqual([listed.ok, got.ok, polled.ok], [true, true, true]);
 			assert.strictEqual(coordinatorCreated, 1, 'Windows must share one app-scoped coordinator.');
 

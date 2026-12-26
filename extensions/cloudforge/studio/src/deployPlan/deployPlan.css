@@ -264,7 +264,7 @@ h2, h3 { margin: 0; }
 .dp-empty-orb { display: grid; place-items: center; width: 84px; height: 84px; margin-bottom: 6px; border-radius: 50%; border: 2px dashed color-mix(in srgb, var(--dp-accent) 60%, var(--dp-border)); color: var(--dp-accent); box-shadow: 0 0 0 8px color-mix(in srgb, var(--dp-accent) 7%, transparent); }
 .dp-empty-orb .dp-svg { width: 34px; height: 34px; stroke-width: 1.4; }
 
-/* Drawer: inspector or history, floating over the right edge of the graph */
+/* Drawer: inspector or review, floating over the right edge of the graph */
 .dp-drawer { position: absolute; z-index: 8; top: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; width: min(420px, calc(100% - 24px)); border-radius: 14px; border: 1px solid var(--dp-border); background: var(--dp-card); box-shadow: var(--dp-shadow); }
 .dp-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--dp-border); }
 .dp-drawer-head h2 { font-size: 13px; font-weight: 650; }
@@ -285,16 +285,7 @@ h2, h3 { margin: 0; }
 .dp-guide { margin: 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 6px; color: var(--dp-muted); font-size: 12px; }
 .dp-guide b { color: var(--dp-fg); }
 .dp-alert { margin: 12px 0 0; padding: 9px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--dp-delete) 55%, var(--dp-border)); background: color-mix(in srgb, var(--dp-delete) 9%, var(--dp-card)); }
-.dp-history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.dp-history-item { display: flex; gap: 10px; width: 100%; padding: 8px; border-radius: 10px; border: 1px solid transparent; background: none; text-align: left; cursor: pointer; }
-.dp-history-item:hover:not(:disabled) { background: var(--dp-card-2); }
-.dp-history-item.is-active { border-color: var(--dp-accent); background: color-mix(in srgb, var(--dp-accent) 10%, var(--dp-card)); }
-.dp-history-item:disabled { opacity: .55; cursor: default; }
-.dp-history-item span:last-child { display: flex; flex-direction: column; min-width: 0; }
-.dp-history-item b { font-size: 12px; font-weight: 600; }
-.dp-history-item small { font-size: 12px; }
 .dp-history-dot { flex: 0 0 9px; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: currentColor; }
-.dp-back { margin-bottom: 10px; }
 
 /* Console dock (bottom, collapsed to one bar by default) */
 .dp-console { flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--dp-border); background: var(--dp-card); }
@@ -463,3 +454,40 @@ h2, h3 { margin: 0; }
 /* Old and new values */
 .dp-values > div + div { margin-top: 14px; }
 .dp-values .chg-later { margin-top: 0; }
+
+/* Run history: the list of past runs, and one run beside it */
+.dp-runs { container: dp-runs / inline-size; flex: 1; display: flex; min-height: 0; }
+.dp-runs-list { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.dp-runs-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--dp-border); }
+.dp-runs-tools input, .dp-runs-tools select { height: 30px; max-width: 220px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--dp-border); background: var(--dp-card); }
+.dp-runs-tools option { background: var(--dp-card); }
+.dp-runs-find { flex: 0 1 220px; min-width: 120px; }
+.dp-runs-delete { margin-left: auto; }
+.dp-runs-scroll { flex: 1; overflow: auto; }
+.dp-runs-table { width: 100%; border-collapse: collapse; }
+.dp-runs-table th { position: sticky; top: 0; z-index: 1; padding: 8px 12px; background: var(--dp-bg); box-shadow: inset 0 -1px var(--dp-border); color: var(--dp-muted); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
+.dp-runs-table td { padding: 8px 12px; border-bottom: 1px solid var(--dp-border); }
+.dp-runs-table tbody tr { cursor: pointer; }
+.dp-runs-table tbody tr:hover { background: var(--dp-card-2); }
+.dp-runs-table tbody tr.is-selected { background: color-mix(in srgb, var(--dp-accent) 14%, var(--dp-card)); }
+.dp-runs-table .dp-runs-check { width: 44px; padding-left: 16px; padding-right: 0; cursor: default; }
+.dp-runs-check input { display: block; width: 15px; height: 15px; margin: 0; accent-color: var(--dp-accent); }
+.dp-runs-open { display: flex; align-items: center; gap: 9px; padding: 0; border: 0; background: none; font-weight: 600; text-align: left; cursor: pointer; }
+.dp-runs-open .dp-history-dot { margin-top: 0; }
+.dp-runs-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-runs-when { white-space: nowrap; }
+.dp-runs-none { padding: 16px; }
+.dp-runs-detail { flex: 0 0 min(400px, 45%); display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--dp-border); background: var(--dp-card); }
+.dp-runs-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dp-runs-ops { margin: 0; padding: 0; list-style: none; }
+.dp-runs-ops li { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--dp-border); font-size: 12px; }
+.dp-runs-ops code { overflow-wrap: anywhere; }
+/* Beside the details, or in a narrow tab, the columns that the details repeat step aside. */
+@container dp-runs (max-width: 1000px) { .has-detail .dp-runs-table :is(th, td):nth-child(n + 4):not(:nth-child(5)) { display: none; } }
+@container dp-runs (max-width: 700px) {
+	.dp-runs-table :is(th, td):nth-child(4), .dp-runs-table :is(th, td):nth-child(6) { display: none; }
+}
+@media (max-width: 700px) {
+	.dp-runs.has-detail .dp-runs-list { display: none; }
+	.dp-runs.has-detail .dp-runs-detail { flex: 1; border-left: 0; }
+}

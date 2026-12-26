@@ -8,7 +8,7 @@
 
 export const markColours = ['yellow', 'red', 'orange', 'green', 'blue', 'purple', 'grey'] as const;
 export type MarkColour = typeof markColours[number];
-export interface Marks { readonly link?: string; readonly bold?: true; readonly italic?: true; readonly underline?: true; readonly strike?: true; readonly highlight?: MarkColour; readonly code?: true }
+export interface Marks { readonly link?: string; readonly bold?: true; readonly italic?: true; readonly underline?: true; readonly strike?: true; /** The colour of the letters. */ readonly colour?: MarkColour; readonly highlight?: MarkColour; readonly code?: true; /** The text is a formula, in TeX. */ readonly math?: true }
 /** A run of text that looks the same throughout. A line break is a "\n" in the text. */
 export interface Run { readonly text: string; readonly marks: Marks }
 
@@ -25,6 +25,8 @@ export type Block =
 	| { readonly type: 'rule' }
 	| { readonly type: 'quote'; readonly blocks: readonly Block[] }
 	| { readonly type: 'callout'; readonly kind: CalloutKind; readonly blocks: readonly Block[] }
+	/** A line that opens and closes what is below it. */ | { readonly type: 'toggle'; readonly open: boolean; readonly runs: readonly Run[]; readonly blocks: readonly Block[] }
+	/** Two to four columns beside each other. The widths are shares, such as 2 and 1. */ | { readonly type: 'columns'; readonly widths?: readonly number[]; readonly columns: readonly (readonly Block[])[] }
 	| { readonly type: 'table'; readonly align: readonly Align[]; /** The first row is the header. */ readonly rows: readonly (readonly Cell[])[]; /** The heading of the column the table is grouped by when it shows as a board. */ readonly board?: string }
 	| { readonly type: 'list'; readonly ordered: boolean; readonly start: number; readonly items: readonly ListEntry[] };
 
@@ -67,8 +69,15 @@ export function readText(text: string, marks: Marks = {}): Run[] {
 			if (end > 0) { flush(); const code = rest.slice(ticks.length, end); out.push({ text: ticks.length > 1 ? code.replace(/^ (.*) $/s, '$1') : code, marks: { ...marks, code: true } }); at += end + ticks.length; continue; }
 			plain += ticks; at += ticks.length; continue;
 		}
+		if (char === '$') {
+			// "$5 and $10", "$HOME/$USER" and "${name}" are money and variables, not formulas.
+			const math = text[at - 1] === '$' ? null : /^\$(?![\s${])((?:\\.|[^$\\\n]){0,400}?(?:\\.|[^$\\\s]))\$(?![\p{L}\p{N}{$(])/u.exec(rest);
+			if (math && !/`|^\d[\d.,]*\s*[km]?\s+\p{L}/iu.test(math[1])) { flush(); out.push({ text: math[1], marks: { ...marks, math: true } }); at += math[0].length; continue; }
+		}
 		if (char === '<') {
 			const line = /^<br\s*\/?>/i.exec(rest); if (line) { plain += '\n'; at += line[0].length; continue; }
+			const colour = new RegExp(`^<span class="(${markColours.join('|')})">`).exec(rest);
+			if (colour) { const end = rest.indexOf('</span>', colour[0].length); if (end > colour[0].length) { inner(rest.slice(colour[0].length, end), { colour: colour[1] as MarkColour }); at += end + 7; continue; } }
 			const tag = /^<(b|strong|i|em|u|s|del|mark)(?: class="([a-z]+)")?>/i.exec(rest);
 			if (tag) {
 				const name = tag[1].toLowerCase(); const end = rest.toLowerCase().indexOf('</' + name + '>', tag[0].length);
@@ -104,11 +113,11 @@ export function readText(text: string, marks: Marks = {}): Run[] {
 	flush(); return joined(out);
 }
 
-const keys = ['link', 'bold', 'italic', 'underline', 'strike', 'highlight', 'code'] as const;
+const keys = ['link', 'bold', 'italic', 'underline', 'strike', 'colour', 'highlight', 'code', 'math'] as const;
 const same = (a: Marks, b: Marks) => keys.every(key => a[key] === b[key]);
 export function joined(runs: readonly Run[]): Run[] {
 	const out: Run[] = [];
-	for (const run of runs) { if (!run.text) { continue; } const last = out.at(-1); if (last && same(last.marks, run.marks)) { out[out.length - 1] = { text: last.text + run.text, marks: last.marks }; } else { out.push(run); } }
+	for (const run of runs) { if (!run.text) { continue; } const last = out.at(-1); if (last && !run.marks.math && same(last.marks, run.marks)) { out[out.length - 1] = { text: last.text + run.text, marks: last.marks }; } else { out.push(run); } }
 	return out;
 }
 export const plainText = (runs: readonly Run[]) => runs.map(run => run.text).join('');
@@ -117,9 +126,9 @@ export const plainText = (runs: readonly Run[]) => runs.map(run => run.text).joi
 
 /** A mark does not start or end on a space, so spaces at its edges lose it. */
 function trimmed(runs: readonly Run[]): Run[] {
-	const chars = joined(runs).flatMap(run => [...run.text].map(text => ({ text, marks: { ...run.marks } as Record<string, unknown> })));
+	const chars = joined(runs).flatMap(run => (run.marks.math ? [run.text] : [...run.text]).map(text => ({ text, marks: { ...run.marks } as Record<string, unknown> })));
 	for (const key of keys) {
-		if (key === 'code') { continue; }
+		if (key === 'code' || key === 'math') { continue; }
 		for (let from = 0; from < chars.length;) {
 			const value = chars[from].marks[key]; if (!value) { from++; continue; }
 			let to = from; while (to < chars.length && chars[to].marks[key] === value) { to++; }
@@ -131,23 +140,24 @@ function trimmed(runs: readonly Run[]): Run[] {
 	return joined(chars as Run[]);
 }
 
-const escaped = (text: string) => text.replace(/[\\`*]/g, '\\$&').replace(/~~/g, '\\~\\~').replace(/==/g, '\\=\\=').replace(/(^|[^\p{L}\p{N}])(_+)/gu, (_, before: string, marks: string) => before + marks.replace(/_/g, '\\_')).replace(/\[(?=[^\]]*\]\()/g, '\\[').replace(/<(?=\/?(?:br|b|strong|i|em|u|s|del|mark)\b)/gi, '\\<');
+const escaped = (text: string) => text.replace(/[\\`*]/g, '\\$&').replace(/~~/g, '\\~\\~').replace(/==/g, '\\=\\=').replace(/(^|[^\p{L}\p{N}])(_+)/gu, (_, before: string, marks: string) => before + marks.replace(/_/g, '\\_')).replace(/\[(?=[^\]]*\]\()/g, '\\[').replace(/<(?=\/?(?:br|b|strong|i|em|u|s|del|mark)\b|\/span>|span class=")/gi, '\\<');
 
-function written(runs: readonly Run[], html: boolean): string {
+function written(runs: readonly Run[], html: boolean, dollars = false): string {
 	const open: (typeof keys[number])[] = []; const values: unknown[] = []; let out = ''; const ends: string[] = [];
 	const close = (depth: number) => { while (open.length > depth) { open.pop(); values.pop(); out += ends.pop(); } };
 	for (const { text, marks } of runs) {
-		const wanted = keys.filter(key => key !== 'code' && marks[key]); let depth = 0;
+		const wanted = keys.filter(key => key !== 'code' && key !== 'math' && marks[key]); let depth = 0;
 		while (depth < open.length && open[depth] === wanted[depth] && values[depth] === marks[wanted[depth]]) { depth++; }
 		close(depth);
 		for (const key of wanted.slice(depth)) {
 			const [start, end] = key === 'link' ? ['[', `](${marks.link})`] : key === 'bold' ? html ? ['<b>', '</b>'] : ['**', '**'] : key === 'italic' ? html ? ['<i>', '</i>'] : ['*', '*'] : key === 'underline' ? ['<u>', '</u>'] : key === 'strike' ? html ? ['<s>', '</s>'] : ['~~', '~~']
-				: marks.highlight === 'yellow' && !html ? ['==', '=='] : [`<mark class="${marks.highlight}">`, '</mark>'];
+				: key === 'colour' ? [`<span class="${marks.colour}">`, '</span>'] : marks.highlight === 'yellow' && !html ? ['==', '=='] : [`<mark class="${marks.highlight}">`, '</mark>'];
 			out += start; ends.push(end); open.push(key); values.push(marks[key]);
 		}
-		if (marks.code) { const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(match => match[0].length)); const ticks = '`'.repeat(longest + 1); out += longest || /^ .* $/s.test(text) ? ticks + (longest ? ' ' + text + ' ' : text) + ticks : ticks + text + ticks; }
+		if (marks.math) { out += '$' + text + '$'; }
+		else if (marks.code) { const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map(match => match[0].length)); const ticks = '`'.repeat(longest + 1); out += longest || /^ .* $/s.test(text) ? ticks + (longest ? ' ' + text + ' ' : text) + ticks : ticks + text + ticks; }
 		else if (marks.link && text === marks.link && !html) { out += text; }
-		else { out += marks.link ? escaped(text).replace(/\]/g, '\\]') : escaped(text); }
+		else { const plain = dollars ? escaped(text).replace(/\$/g, '\\$') : escaped(text); out += marks.link ? plain.replace(/\]/g, '\\]') : plain; }
 	}
 	close(0);
 	// A web address on its own needs no brackets.
@@ -155,17 +165,19 @@ function written(runs: readonly Run[], html: boolean): string {
 }
 
 export function writeText(runs: readonly Run[]): string {
-	const clean = trimmed(runs); const text = written(clean, false); const back = readText(text);
-	// Some neighbours cannot be told apart with asterisks alone; tags always can.
-	return back.length === clean.length && back.every((run, index) => run.text === clean[index].text && same(run.marks, clean[index].marks)) ? text : written(clean, true);
+	const clean = trimmed(runs); const kept = (text: string) => { const back = readText(text); return back.length === clean.length && back.every((run, index) => run.text === clean[index].text && same(run.marks, clean[index].marks)); };
+	// Some neighbours cannot be told apart with asterisks alone; tags always can. Two dollar signs in plain text could read as a formula.
+	const dollars = clean.some(run => !run.marks.math && !run.marks.code && run.text.includes('$')); const ways = [() => written(clean, false), ...(dollars ? [() => written(clean, false, true)] : []), () => written(clean, true), ...(dollars ? [() => written(clean, true, true)] : [])];
+	let last = ''; for (const way of ways) { last = way(); if (kept(last)) { return last; } } return last;
 }
 
 // --- Reading pages --------------------------------------------------------------------------------------------
 
 const itemLine = /^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(?:\[([ xX])\](?:\s+|$))?(.*))?$/;
 const isItem = (line: string) => /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(line) && !isRule(line);
+export const MAX_COLUMNS = 4;
 const isRule = (line: string) => /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
-const isBlock = (line: string) => /^(?:#{1,6}\s|\s*(?:```|~~~)|>|<!-- table )/.test(line) || isRule(line) || isItem(line);
+const isBlock = (line: string) => /^(?:#{1,6}\s|\s*(?:```|~~~)|>|<!-- (?:table |columns[ \d.]*-->|column -->|\/columns -->)|\$\$|<details(?: open)?>|<\/details>)/.test(line) || isRule(line) || isItem(line);
 const isDivision = (line: string | undefined) => !!line && line.includes('-') && /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
 const width = (space: string) => space.replace(/\t/g, '    ').length;
 
@@ -191,9 +203,30 @@ export function readPage(text: string, depth = 0, each?: (blocks: readonly Block
 		// Code below a list item is indented along with it; it reads as a block of its own.
 		const fence = /^(\s*)(`{3,}|~{3,})\s*([^`]*)$/.exec(line);
 		if (fence) { const code: string[] = []; const inside = new RegExp(`^\\s{0,${fence[1].length}}`); at++; while (at < lines.length && !(lines[at].trimStart().startsWith(fence[2]) && !lines[at].trimStart().slice(fence[2].length).trim())) { code.push(lines[at++].replace(inside, '')); } at++; out.push({ type: 'code', language: fence[3].trim().split(/\s/)[0].toLowerCase().slice(0, 30), text: code.join('\n') }); continue; }
+		// A formula on lines of its own, the way most Markdown writes it.
+		if (/^\s*\$\$/.test(line)) {
+			const one = /^\s*\$\$(.+?)\$\$\s*$/.exec(line); if (one) { out.push({ type: 'code', language: 'math', text: one[1].trim() }); at++; continue; }
+			const end = lines.findIndex((next, index) => index > at && /\$\$\s*$/.test(next)); if (end > 0) { out.push({ type: 'code', language: 'math', text: [line.replace(/^\s*\$\$/, ''), ...lines.slice(at + 1, end), lines[end].replace(/\$\$\s*$/, '')].join('\n').replace(/^\s*\n|\n\s*$/g, '').trim() }); at = end + 1; continue; }
+		}
+		const columns = depth < 6 && /^<!-- columns([ \d.]*) ?-->\s*$/.exec(line);
+		if (columns) {
+			// Like a toggle: without its own end it is not a set of columns, and what follows stays as it is.
+			let end = at + 1; let deep = 1; let code = ''; const starts: number[] = [];
+			for (; end < lines.length; end++) { const mark = /^\s*(`{3,}|~{3,})/.exec(lines[end])?.[1]; if (mark && (!code || mark.startsWith(code))) { code = code ? '' : mark; } if (code) { continue; } if (/^<!-- columns[ \d.]*-->\s*$/.test(lines[end])) { deep++; } else if (/^<!-- \/columns -->\s*$/.test(lines[end]) && !--deep) { break; } else if (deep === 1 && /^<!-- column -->\s*$/.test(lines[end])) { starts.push(end); } }
+			if (end < lines.length && starts.length > 1 && starts.length <= MAX_COLUMNS && !lines.slice(at + 1, starts[0]).some(before => before.trim())) {
+				const widths = columns[1].trim().split(/\s+/).map(Number); out.push({ type: 'columns', ...(widths.length === starts.length && widths.every(width => width > 0) ? { widths } : {}), columns: starts.map((start, index) => readPage(lines.slice(start + 1, starts[index + 1] ?? end).join('\n'), depth + 1)) }); at = end + 1; continue;
+			}
+		}
 		const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 		if (heading) { out.push({ type: 'heading', level: heading[1].length, runs: readText(heading[2]) }); at++; continue; }
 		if (isRule(line)) { out.push({ type: 'rule' }); at++; continue; }
+		const toggle = depth < 6 && /^<details( open)?>\s*(<summary>.*)?$/.exec(line);
+		if (toggle) {
+			// Everything up to its own end belongs to it. A toggle that never ends is text, so nothing below it disappears.
+			let end = at + 1; let deep = 1; let code = ''; for (; end < lines.length; end++) { const mark = /^\s*(`{3,}|~{3,})/.exec(lines[end])?.[1]; if (mark && (!code || mark.startsWith(code))) { code = code ? '' : mark; } if (code) { continue; } if (/^<details(?: open)?>/.test(lines[end])) { deep++; } else if (/^<\/details>\s*$/.test(lines[end]) && !--deep) { break; } }
+			const first = toggle[2] ? at : at + 1; const summary = /^(?:<details(?: open)?>)?\s*<summary>(.*?)<\/summary>\s*$/.exec(lines[first] ?? '');
+			if (end < lines.length && summary && first < end) { out.push({ type: 'toggle', open: !!toggle[1], runs: readText(summary[1]), blocks: readPage(lines.slice(first + 1, end).join('\n'), depth + 1) }); at = end + 1; continue; }
+		}
 		if (line[0] === '>' && depth < 6) {
 			const quote: string[] = []; while (at < lines.length && lines[at][0] === '>') { quote.push(lines[at++].replace(/^>\s?/, '')); }
 			const kind = /^\s*\[!([a-z]+)\]\s*$/i.exec(quote[0])?.[1].toLowerCase();
@@ -254,6 +287,9 @@ function writeBlock(block: Block): string {
 		case 'rule': return '---';
 		case 'code': { const fence = '`'.repeat(Math.max(3, ...[...block.text.matchAll(/^`+/gm)].map(match => match[0].length + 1))); return fence + block.language + '\n' + block.text + '\n' + fence; }
 		case 'quote': case 'callout': return [...(block.type === 'callout' ? [`[!${block.kind.toUpperCase()}]`] : []), ...writePage(block.blocks).split('\n')].map(line => line ? '> ' + line : '>').join('\n');
+		case 'toggle': { const inside = writePage(block.blocks); return `<details${block.open ? ' open' : ''}>\n<summary>${single(block.runs).replace(/<(?=\/summary>)/g, '\\<')}</summary>\n${inside ? '\n' + inside + '\n' : ''}\n</details>`; }
+		// A viewer that does not know columns shows them below each other.
+		case 'columns': return [`<!-- columns${block.widths ? ' ' + block.widths.join(' ') : ''} -->`, ...block.columns.flatMap(column => { const text = writePage(column); return ['<!-- column -->', ...(text ? [text] : [])]; }), '<!-- /columns -->'].join('\n\n');
 		case 'list': return writeList(block, '');
 		case 'table': {
 			const cell = (runs: readonly Run[]) => writeText(runs).trim().replace(/\n/g, '<br>').replace(/\|/g, '\\|') || ' '; const row = (cells: readonly string[]) => '| ' + cells.join(' | ') + ' |';

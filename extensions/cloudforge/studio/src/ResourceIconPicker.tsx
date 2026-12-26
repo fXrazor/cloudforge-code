@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Loading } from './Loading.tsx';
 import { useEffect, useMemo, useState, type Dispatch } from 'react';
 import { Search } from 'lucide-react';
 import { ContextPopover } from './ContextPopover.tsx';
@@ -56,7 +57,7 @@ function IconCatalogue({ resource, dispatch }: { resource: Resource; dispatch: D
 		<label className="lab-search"><Search size={14}/><input autoFocus aria-label="Search icons" placeholder="Search service or icon" value={query} onChange={event => { setQuery(event.target.value); setLimit(72); }}/></label>
 		{sourcePicker}
 		<div className="graphic-icon-grid" aria-label="Provider icons">{icons.slice(0, limit).map(entry => <button key={entry.icon} aria-label={'Use ' + entry.label + ' icon'} title={entry.label} aria-pressed={resourceGraphic(resource).icon === entry.icon} onClick={() => dispatch({ type: 'update', id: resource.id, patch: { iconOverride: { icon: entry.icon, label: entry.label, provider } } })}><img src={'./assets/' + entry.icon} alt="" loading="lazy"/></button>)}</div>
-		{error ? <p role="alert">{error}</p> : !entries ? <p role="status">Loading icons…</p> : !icons.length ? <p role="status">No matching icons. Try another provider or search.</p> : <p className="field-help">{icons.length} bundled icons · Graphic only</p>}
+		{error ? <p role="alert">{error}</p> : !entries ? <Loading>Loading icons…</Loading> : !icons.length ? <p role="status">No matching icons. Try another provider or search.</p> : <p className="field-help">{icons.length} bundled icons · Graphic only</p>}
 		{icons.length > limit && <button onClick={() => setLimit(value => value + 72)}>Show more icons</button>}
 		{restore}
 	</div>;

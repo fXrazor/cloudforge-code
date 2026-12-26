@@ -108,3 +108,25 @@
 .sa-thread .muted { color:var(--muted); } .sa-thread .small { font-size:12px; }
 @keyframes sa-spin { to { rotate:360deg; } }
 @media (prefers-reduced-motion:reduce) { .sa-thread .spin { animation:none; } }
+
+/* "@" and what it offers. */
+.sa-input { position:relative; }
+.sa-mentions { position:absolute; right:-1px; bottom:calc(100% + 6px); left:-1px; z-index:5; max-height:280px; padding:5px; overflow:auto; border:1px solid var(--border); border-radius:10px; background:var(--panel-solid); box-shadow:0 10px 38px #09092438; }
+.studio-assistant .sa-mentions button { display:flex; align-items:center; gap:8px; width:100%; min-height:32px; padding:4px 8px; border:0; border-radius:6px; background:none; text-align:left; }
+.studio-assistant .sa-mentions button[aria-selected=true] { background:var(--selection); }
+.sa-mentions svg { flex:none; color:var(--muted); }
+.sa-mentions span { flex:none; overflow:hidden; max-width:60%; text-overflow:ellipsis; white-space:nowrap; }
+.sa-mentions small { flex:1; min-width:0; overflow:hidden; color:var(--muted); font-size:11px; text-align:right; text-overflow:ellipsis; white-space:nowrap; }
+.sa-mentions p { margin:0; padding:6px 8px; color:var(--muted); }
+.sa-tag-page { display:inline-flex; align-items:center; gap:4px; min-width:0; padding-left:6px; font-size:12px; }
+/* How full the chat is. */
+.studio-assistant .sa-meter { display:inline-flex; align-items:center; gap:5px; padding:0 6px; background:none; color:var(--muted); font-size:12px; }
+.sa-meter circle { fill:none; stroke:var(--border); stroke-width:2.4; }
+.sa-meter circle + circle { stroke:var(--accent); }
+.studio-assistant .sa-meter.is-near { color:var(--warning, #b45309); }
+.sa-meter.is-near circle + circle { stroke:currentColor; }
+.sa-meter-menu { z-index:130; box-sizing:border-box; width:270px; padding:6px; border:1px solid var(--border); border-radius:10px; background:var(--panel-solid); box-shadow:0 10px 38px #09092438; color:var(--text); font:13px/1.45 Inter, system-ui, sans-serif; }
+.sa-meter-menu p { margin:0; padding:4px 8px 8px; color:var(--muted); font-size:12px; }
+.sa-meter-menu [role=menuitem] { padding:6px 8px; border-radius:6px; outline:none; cursor:pointer; }
+.sa-meter-menu [role=menuitem][data-highlighted] { background:var(--selection); }
+.sa-meter-menu [role=menuitem][data-disabled] { opacity:.5; cursor:default; }

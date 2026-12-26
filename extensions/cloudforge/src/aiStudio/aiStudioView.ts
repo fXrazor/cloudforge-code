@@ -7,8 +7,11 @@
 // Every piece of text is escaped here; the webview only inserts this HTML.
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
+import { drawingIn } from '../canvas/drawingRequest.ts';
+import { withoutPapers } from './designPapers.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
 import { AGENT_COLOURS } from './agentsModel.ts';
+import { MAX_CANVAS_TAGS, mentionAt, mentionsFor } from '../canvas/studioAi.ts';
 import { TABS_CSS } from './agentsView.ts';
 import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
@@ -58,12 +61,13 @@ function actionText(action: string): string {
 export function renderStudioItem(item: StudioItem): string {
 	switch (item.kind) {
 		case 'user':
-			return `<div class="msg user"><div class="bubble">${escapeHtml(item.text).replace(/\n/g, '<br>')}</div></div>`;
+			return `<div class="msg user"><div class="bubble">${item.tags?.length ? `<div class="about">${item.tags.map(tag => `<span title="${escapeHtml(tag.kind)}">${escapeHtml(tag.name)}</span>`).join('')}</div>` : ''}${escapeHtml(item.text).replace(/\n/g, '<br>')}</div></div>`;
 		case 'assistant': {
 			const reasoning = item.reasoning.trim()
 				? `<details class="reasoning"><summary>Thinking</summary><div>${escapeHtml(item.reasoning.trim()).replace(/\n/g, '<br>')}</div></details>`
 				: '';
-			const body = item.text.trim() ? renderMarkdown(item.text) : reasoning ? '' : '<p class="muted">Thinking…</p>';
+			const text = withoutPapers(item.text);
+			const body = text.trim() ? renderMarkdown(text) : reasoning ? '' : '<p class="muted">Thinking…</p>';
 			return `<div class="msg assistant">${reasoning}${body}</div>`;
 		}
 		case 'tool': {
@@ -97,6 +101,22 @@ export function renderStudioItem(item: StudioItem): string {
 							: '<p role="status"><span class="pill bad">Out of date</span> <span class="muted small">Your architecture changed after the agent wrote this. Ask the agent to do it again.</span></p>';
 			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong>${agent ? `<span class="agent-name colour-${colour ?? 0}" title="The agent that made this change">${escapeHtml(agent)}</span>` : ''}</header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
 		}
+		case 'papers': {
+			const id = escapeHtml(item.id);
+			const list = item.papers.map((paper, index) => {
+				const filed = item.filed?.[index];
+				const note = filed?.state === 'kept' ? ' <span class="muted small">already there, left as it is</span>' : filed?.state === 'changed' ? ' <span class="muted small">rewritten</span>' : '';
+				return `<li>${filed && item.state === 'there' ? `<button class="link" data-action="papersOpen" data-id="${id}:${index}" title="${escapeHtml(filed.path)}">${escapeHtml(paper.title)}</button>${note}` : escapeHtml(paper.title)}</li>`;
+			}).join('');
+			const end = item.state === 'waiting' ? '<p class="muted small">Added when you apply the change.</p>'
+				: item.state === 'offered' || item.state === 'failed' ? `<div class="actions">${item.state === 'failed' ? '<span class="pill bad">Not added</span>' : ''}<button data-action="papersAdd" data-id="${id}">${item.state === 'failed' ? 'Try again' : 'Add to project'}</button></div>`
+					: item.state === 'working' ? '<p class="muted" role="status"><span class="spin" aria-hidden="true"></span> Adding…</p>'
+						: item.state === 'there' ? `<p role="status"><span class="pill ok">${item.drawn?.length ? 'In Documents and on the canvas' : 'In Documents'}</span></p>`
+							: `<p role="status"><span class="pill">${item.state === 'undone' ? 'Undone' : 'Not added'}</span></p>`;
+			return `<section class="card papers" aria-label="Documents for the design"><header><strong>${item.papers.some(paper => drawingIn(paper.body)) ? 'Documents and diagram' : 'Documents'}</strong></header><ul class="resources">${list}</ul>${end}</section>`;
+		}
+		case 'documents':
+			return `<div class="pages"><span class="muted small">From your project documents</span><ul>${item.passages.map((passage, index) => `<li><button class="link" data-action="openDocument" data-id="${escapeHtml(item.id)}:${index}" title="${escapeHtml(passage.path)}">${escapeHtml(passage.title)}${passage.heading && passage.heading !== passage.title ? ' · ' + escapeHtml(passage.heading) : ''}</button></li>`).join('')}</ul></div>`;
 		case 'pages':
 			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
 		case 'ready':
@@ -247,6 +267,8 @@ select { min-width: 0; background: var(--vscode-dropdown-background); color: var
 #chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #thread { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 .msg.user { display: flex; justify-content: flex-end; }
+.about { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.about span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--vscode-widget-border, var(--vscode-input-border, transparent)); border-radius: 6px; font-size: 11px; }
 .bubble { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 6px 10px; max-width: 90%; }
 .msg.assistant { line-height: 1.5; }
 .msg.assistant p { margin: 0 0 6px; }
@@ -307,6 +329,25 @@ button:disabled { opacity: 0.5; cursor: default; }
 .start .chips, .start .chip { width: 100%; }
 .composer { padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
 .box { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 12px; background: var(--vscode-input-background); }
+.box { position: relative; }
+.mentions { position: absolute; right: -1px; bottom: calc(100% + 6px); left: -1px; z-index: 5; max-height: 280px; padding: 4px; overflow: auto; border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 8px; background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px var(--vscode-widget-shadow); }
+.mentions button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; }
+.mentions button[aria-selected=true] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.mentions small { flex: 1; min-width: 0; overflow: hidden; opacity: .7; text-align: right; text-overflow: ellipsis; }
+.added { display: flex; flex-wrap: wrap; gap: 4px; }
+.added span { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 1px 2px 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--violet) 18%, transparent); font-size: 12px; }
+.added button { padding: 0 5px; border: 0; background: none; color: inherit; }
+.meter { position: relative; flex: none; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.meter summary { display: flex; align-items: center; gap: 5px; padding: 4px 6px; border-radius: 6px; list-style: none; cursor: pointer; }
+.meter summary:hover { background: var(--vscode-toolbar-hoverBackground); }
+.meter svg { width: 14px; height: 14px; }
+.meter circle { fill: none; stroke: color-mix(in srgb, currentColor 30%, transparent); stroke-width: 2.4; }
+.meter circle + circle { stroke: var(--violet); }
+.meter.near { color: var(--vscode-editorWarning-foreground); }
+.meter.near circle + circle { stroke: currentColor; }
+.meter > div { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 6; width: 250px; padding: 10px; border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 8px; background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px var(--vscode-widget-shadow); color: var(--vscode-foreground); }
+.meter p { margin: 0 0 8px; }
+.meter div button { margin-right: 6px; }
 .box:focus-within { border-color: var(--violet); }
 textarea { width: 100%; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
 #input { min-height: 44px; max-height: 40vh; padding: 2px 4px; border: 0; field-sizing: content; resize: none; outline: none; background: transparent; }
@@ -373,11 +414,14 @@ ${STUDY_HTML}
 <div class="composer">
 	<div id="header"></div>
 	<div class="box">
-		<textarea id="input" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
+		<div id="mentions" class="mentions" role="listbox" aria-label="Pages, notes and resources" hidden></div>
+		<div id="added" class="added" role="group" aria-label="Added to the message" hidden></div>
+		<textarea id="input" aria-autocomplete="list" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
 		<div class="row">
 			<select id="agent" class="pick" aria-label="Agent" title="Agent"></select>
 			<button id="model" class="pick" data-action="chooseModel" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<span class="grow"></span>
+			<details id="meter" class="meter" hidden><summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="meterRing" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg><span id="meterText"></span></summary><div><p id="meterAbout"></p><button data-action="compactChat">Sum up now</button><button data-action="new">Start a new chat</button></div></details>
 			<button id="stop" class="icon-btn" data-action="stop" title="Stop" aria-label="Stop" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5h7v7h-7z"/></svg></button>
 			<button id="send" class="icon-btn primary" data-action="send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
 		</div>
@@ -460,11 +504,52 @@ ${PLACES_SCRIPT}	const draw = pane(() => thread);
 
 ${STUDY_SCRIPT}
 	thread.addEventListener('scroll', () => { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 24; });
+	// "@" adds a page, a note or a resource to the message.
+	const mentions = document.getElementById('mentions'), addedRow = document.getElementById('added'), meter = document.getElementById('meter');
+	const mentionAt = ${mentionAt.toString()};
+	const mentionsFor = ${mentionsFor.toString()};
+	let known = [], added = [], choices = [], pick = 0, dismissed = -1, asked = false;
+	function drawAdded() {
+		addedRow.hidden = !added.length; addedRow.textContent = '';
+		for (const tag of added) {
+			const chip = document.createElement('span'); chip.title = tag.kind; chip.append(tag.name);
+			const off = document.createElement('button'); off.type = 'button'; off.textContent = '×'; off.setAttribute('aria-label', 'Remove ' + tag.name); off.addEventListener('click', () => { added = added.filter(item => item !== tag); drawAdded(); input.focus(); });
+			chip.append(off); addedRow.append(chip);
+		}
+	}
+	function look() {
+		const found = guiding || document.activeElement !== input ? undefined : mentionAt(input.value, input.selectionStart); const looking = found && found.from !== dismissed ? found : undefined;
+		if (!looking) { asked = false; mentions.hidden = true; choices = []; input.removeAttribute('aria-activedescendant'); return; }
+		if (!asked) { asked = true; vscode.postMessage({ type: 'mentions' }); }
+		const before = choices[pick]; choices = added.length < ${MAX_CANVAS_TAGS} ? mentionsFor(known.filter(tag => !added.some(item => item.ref === tag.ref)), looking.words) : []; pick = Math.max(0, choices.indexOf(before));
+		mentions.textContent = ''; mentions.hidden = !choices.length;
+		choices.forEach((tag, index) => {
+			const row = document.createElement('button'); row.type = 'button'; row.id = 'mention-' + index; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(index === pick));
+			const kind = document.createElement('small'); kind.textContent = tag.kind; row.append(tag.name, kind); row.addEventListener('mousedown', e => { e.preventDefault(); choose(tag); }); mentions.append(row);
+		});
+		if (choices.length) { input.setAttribute('aria-activedescendant', 'mention-' + pick); mentions.children[pick].scrollIntoView({ block: 'nearest' }); }
+	}
+	function choose(tag) {
+		const at = mentionAt(input.value, input.selectionStart); if (!at) { return; }
+		const end = input.selectionStart; input.value = input.value.slice(0, at.from) + input.value.slice(end); input.setSelectionRange(at.from, at.from); added = [...added, tag]; remember({ draft: input.value, chat }); drawAdded(); look();
+	}
+	input.addEventListener('keydown', e => {
+		if (mentions.hidden || e.isComposing) { return; }
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { pick = (pick + (e.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length; look(); }
+		else if (e.key === 'Enter' || e.key === 'Tab') { choose(choices[pick]); }
+		else if (e.key === 'Escape') { dismissed = mentionAt(input.value, input.selectionStart).from; look(); }
+		else { return; }
+		e.preventDefault(); e.stopImmediatePropagation();
+	});
+	input.addEventListener('input', () => { dismissed = -1; look(); });
+	input.addEventListener('click', look); input.addEventListener('blur', look); input.addEventListener('keyup', e => { if (/^(Arrow(Left|Right)|Home|End)$/.test(e.key)) { look(); } });
+	document.addEventListener('click', e => { if (meter.open && !meter.contains(e.target)) { meter.open = false; } });
 	function submit() {
 		if (!canSend || (guiding && busy)) { return; }
 		const text = input.value.trim();
 		if (!text) { return; }
-		vscode.postMessage({ ...targetState, type: 'send', text });
+		vscode.postMessage({ ...targetState, type: 'send', text, tags: added });
+		added = []; drawAdded();
 		input.value = '';
 		remember({ draft: '', chat });
 		stick = true;
@@ -485,6 +570,7 @@ ${STUDY_SCRIPT}
 		e.preventDefault();
 		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
 		if (action === 'send') { submit(); return; }
+		if (meter.contains(target)) { meter.open = false; }
 		if (action === 'new' || action === 'history') { showTab('chat'); }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
 		if (action === 'studySubmit') { clearTimeout(typing); act(action, undefined, picked()); return; }
@@ -504,7 +590,14 @@ ${STUDY_SCRIPT}
 		if (m.type === 'tutor') { openTutor(); return; }
 		if (m.type === 'focus') { showTab('chat'); input.focus(); return; }
 		if (m.type === 'prefill') { if (!input.value.trim()) { input.value = m.text || ''; remember({ draft: input.value, chat }); } input.focus(); return; }
+		if (m.type === 'mentions') { known = m.items; look(); return; }
 		if (m.type !== 'render') { return; }
+		meter.hidden = !m.context;
+		if (m.context) {
+			meter.classList.toggle('near', m.context.near); document.getElementById('meterRing').setAttribute('stroke-dasharray', m.context.percent + ' 100');
+			document.getElementById('meterText').textContent = m.context.working ? 'Summing up…' : m.context.percent + '%'; document.getElementById('meterAbout').textContent = m.context.text; meter.querySelector('summary').title = m.context.text;
+			for (const button of meter.querySelectorAll('button')) { button.disabled = !!m.busy || !!m.context.working; }
+		}
 		if (m.study) { drawStudy(m.study); }
 		busy = !!m.busy;
 		guiding = m.guiding;

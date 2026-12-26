@@ -24,7 +24,7 @@ export const priorities = ['Urgent', 'High', 'Medium', 'Low'] as const;
 const define = (key: string, label: string, kind: PropertyKind, choices?: readonly string[]): PropertyDefinition => ({ key, label, kind, ...(choices ? { choices } : {}) });
 export const propertyDefinitions: readonly PropertyDefinition[] = [
 	define('status', 'Status', 'choice', workStatuses), define('priority', 'Priority', 'choice', priorities), define('owner', 'Owner', 'text'), define('start', 'Start', 'date'), define('due', 'Due', 'date'), define('finished', 'Finished', 'date'),
-	define('cycle', 'Cycle', 'text'), define('estimate', 'Estimate', 'number'), define('part of', 'Part of', 'page'), define('blocked by', 'Blocked by', 'pages'), define('about', 'About', 'resource'), define('tags', 'Tags', 'list'), define('aliases', 'Other names', 'list'),
+	define('cycle', 'Cycle', 'text'), define('estimate', 'Estimate', 'number'), define('part of', 'Part of', 'page'), define('blocked by', 'Blocked by', 'pages'), define('about', 'About', 'resource'), define('architecture', 'Architecture', 'list'), define('tags', 'Tags', 'list'), define('aliases', 'Other names', 'list'),
 	define('date', 'Date', 'date'), define('people', 'People', 'list'), define('service', 'Service', 'text'), define('last tested', 'Last tested', 'date'), define('severity', 'Severity', 'choice', ['Critical', 'High', 'Medium', 'Low']), define('started', 'Started', 'date'), define('resolved', 'Resolved', 'date'),
 	define('domain', 'Domain', 'text'), define('last reviewed', 'Last reviewed', 'date'), define('next review', 'Next review', 'date'), define('completed', 'Completed', 'check'), define('source', 'Source', 'text'),
 	define('id', 'Number', 'text'), define('follows', 'Continues', 'page'), define('from', 'Written from', 'pages'), define('author', 'Author', 'text'),
@@ -33,11 +33,11 @@ export const propertyDefinitions: readonly PropertyDefinition[] = [
 const statusOf: Readonly<Record<string, readonly string[]>> = { decision: ['Proposed', 'Accepted', 'Rejected', 'Superseded'], incident: ['Open', 'Watching', 'Resolved'], runbook: ['Draft', 'Ready', 'Out of date'] };
 
 export const pageTypes: readonly PageType[] = [
-	{ id: 'work', label: 'Work item', plural: 'Work', icon: 'project', colour: '#6741e8', folder: 'work', properties: ['status', 'priority', 'owner', 'start', 'due', 'part of', 'blocked by', 'about', 'cycle'], body: '## What is needed\n\n## Done when\n- [ ] \n' },
+	{ id: 'work', label: 'Work item', plural: 'Work', icon: 'project', colour: '#6741e8', folder: 'work', properties: ['status', 'priority', 'owner', 'start', 'due', 'part of', 'blocked by', 'about', 'architecture', 'cycle'], body: '## What is needed\n\n## Done when\n- [ ] \n' },
 	{ id: 'note', label: 'Note', plural: 'Notes', icon: 'note', colour: '#6d7c90', folder: '', properties: ['tags'], body: '' },
-	{ id: 'runbook', label: 'Runbook', plural: 'Runbooks', icon: 'checklist', colour: '#0b7a75', folder: 'runbooks', properties: ['service', 'owner', 'last tested', 'about', 'tags'], body: pageTemplates.runbook },
+	{ id: 'runbook', label: 'Runbook', plural: 'Runbooks', icon: 'checklist', colour: '#0b7a75', folder: 'runbooks', properties: ['service', 'owner', 'last tested', 'about', 'architecture', 'tags'], body: pageTemplates.runbook },
 	{ id: 'decision', label: 'Decision', plural: 'Decisions', icon: 'law', colour: '#c2255c', folder: 'decisions', properties: ['status', 'date', 'people', 'tags'], body: pageTemplates.adr.replace(/^.*\n\n/, '') },
-	{ id: 'incident', label: 'Incident', plural: 'Incidents', icon: 'flame', colour: '#c92a2a', folder: 'incidents', properties: ['status', 'severity', 'started', 'resolved', 'owner', 'about'], body: '## What happened\n\n## Timeline\n| Time | What |\n| --- | --- |\n|  |  |\n\n## Cause\n\n## What we change\n- [ ] ' },
+	{ id: 'incident', label: 'Incident', plural: 'Incidents', icon: 'flame', colour: '#c92a2a', folder: 'incidents', properties: ['status', 'severity', 'started', 'resolved', 'owner', 'about', 'architecture'], body: '## What happened\n\n## Timeline\n| Time | What |\n| --- | --- |\n|  |  |\n\n## Cause\n\n## What we change\n- [ ] ' },
 	{ id: 'meeting', label: 'Meeting', plural: 'Meetings', icon: 'comment-discussion', colour: '#1769c2', folder: 'meetings', properties: ['date', 'people', 'tags'], body: '## Agenda\n- \n\n## Notes\n\n## Actions\n- [ ] ' },
 	{ id: 'daily', label: 'Daily note', plural: 'Daily notes', icon: 'calendar', colour: '#b3541e', folder: 'daily', properties: ['date'], body: '## Today\n- [ ] \n\n## Notes\n' },
 	{ id: 'concept', label: 'Concept', plural: 'Concepts', icon: 'mortar-board', colour: '#2b8a3e', folder: 'concepts', properties: ['domain', 'last reviewed', 'next review', 'completed', 'source', 'tags'], body: '## In one sentence\n\n## How it works\n\n## When to use it\n\n## Easy to get wrong\n' },
@@ -46,8 +46,8 @@ export const pageTypes: readonly PageType[] = [
 	{ id: 'literature', label: 'Literature note', plural: 'Literature notes', icon: 'book', colour: '#5c7c0f', folder: 'notes/literature', properties: ['author', 'source', 'tags'], body: '## What it says\n\n## What I make of it\n' },
 	{ id: 'index', label: 'Index note', plural: 'Index notes', icon: 'list-tree', colour: '#a07800', folder: 'notes/index', properties: ['tags'], body: '## Start here\n- ' },
 	{ id: 'api', label: 'API', plural: 'APIs', icon: 'symbol-interface', colour: '#1769c2', folder: 'apis', properties: ['service', 'owner', 'tags'], body: pageTemplates.api },
-	{ id: 'slo', label: 'SLO', plural: 'SLOs', icon: 'pulse', colour: '#2b8a3e', folder: 'slos', properties: ['service', 'owner', 'about', 'tags'], body: pageTemplates.slo },
-	{ id: 'policy', label: 'Policy', plural: 'Policies', icon: 'shield', colour: '#b3541e', folder: 'policies', properties: ['owner', 'about', 'tags'], body: pageTemplates.policy },
+	{ id: 'slo', label: 'SLO', plural: 'SLOs', icon: 'pulse', colour: '#2b8a3e', folder: 'slos', properties: ['service', 'owner', 'about', 'architecture', 'tags'], body: pageTemplates.slo },
+	{ id: 'policy', label: 'Policy', plural: 'Policies', icon: 'shield', colour: '#b3541e', folder: 'policies', properties: ['owner', 'about', 'architecture', 'tags'], body: pageTemplates.policy },
 ];
 
 const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);

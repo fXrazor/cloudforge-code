@@ -18,6 +18,7 @@ import type { CloudDriftView, PlannedChange } from '../../src/deploy/cloudDrift.
 import type { CloudPageKind } from '../../src/deploy/cloudLinks.ts';
 import type { ResourceDraft } from './resourceDraft.ts';
 import type { HostFormSchema } from './liveSchema.ts';
+import { beginWork, endWork } from './working.ts';
 
 export interface HostNodeSummary {
 	readonly id: string;
@@ -932,6 +933,8 @@ export interface HostDeployStateSummary {
 	readonly blockers: readonly HostDeployStateBlocker[];
 }
 
+/** See working.ts. The bridge keeps it for itself. */
+export interface HostWorkDone { readonly type: 'workDone'; readonly work: number }
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
@@ -977,6 +980,8 @@ export type HostInboundMessage =
 	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[]; readonly players: readonly HostCanvasAgentPlayer[] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| { readonly type: 'agentCanvas'; readonly requestId: string; readonly agent: string; readonly request: Readonly<Record<string, unknown>> }
+	| import('../../src/documents/pageProtocol.ts').ToCanvasPages
+	| { readonly type: 'pageAnswer'; readonly answer: import('../../src/aiStudio/pageAi.ts').PageAnswer }
 	| { readonly type: 'canvasAnswer'; readonly requestId: number; readonly id?: string; readonly problem?: string }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
@@ -1154,8 +1159,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'keepPage'; readonly page: { readonly pageType: string; readonly title: string; readonly body: string; readonly about?: string } }
-	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
+	| import('../../src/documents/pageProtocol.ts').FromCanvasPages
+	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bundle' | 'schema'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
@@ -1168,6 +1173,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask' | 'applied' | 'dismiss' | 'stop'; readonly id: string }
 	| { readonly type: 'agentCanvasAnswer'; readonly requestId: string; readonly answer: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasAsk'; readonly requestId: number; readonly target: string; readonly text: string; readonly prompt?: string; readonly id?: string }
+	| { readonly type: 'pageAsk'; readonly ask: import('../../src/aiStudio/pageAi.ts').PageAsk } | { readonly type: 'pageStop'; readonly id: string }
 	| { readonly type: 'canvasModel' }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
@@ -1214,7 +1220,8 @@ export function createHostBridge(): StudioHostBridge {
 	return {
 		isHosted: api !== null,
 		post(message) {
-			api?.postMessage(message);
+			// With a number when somebody clicked for it. The host sends the number back when it is done, see working.ts.
+			const work = api ? beginWork() : undefined; api?.postMessage(work === undefined ? message : { ...message, work });
 		},
 		subscribe(listener) {
 			if (!api || typeof window === 'undefined') {
@@ -1222,6 +1229,7 @@ export function createHostBridge(): StudioHostBridge {
 			}
 			const handle = (event: MessageEvent) => {
 				const data = event.data;
+				if (data?.type === 'workDone') { endWork(data.work); return; }
 				if (data && typeof data === 'object' && typeof (data as { type?: unknown }).type === 'string') {
 					listener(data as HostInboundMessage);
 				}

@@ -6,7 +6,11 @@
 // Documentation on the canvas: every element can carry a page of Markdown, and a documentation card
 // is a drawing that shows its page. Frames and containers are the sections of the document view.
 
+import { canvasFile } from '../../src/documents/canvasPages.ts';
 import { pageTemplates } from '../../src/documents/pageTemplates.ts';
+import { schemaOf } from './schemaDrawing.ts';
+import { schemaMarkdown } from './schemaText.ts';
+import { withPlainTables } from './schema.ts';
 import { cardsIn, isFinished, withPlainBoards, type Kanban } from './kanban.ts';
 import type { Architecture, BoardItem, Position, Resource } from './model.ts';
 import { componentBoxes } from './components.ts';
@@ -27,18 +31,20 @@ export const docKinds = {
 export type DocKind = keyof typeof docKinds;
 export const docKindIds = Object.keys(docKinds) as DocKind[];
 
-export interface ElementDoc { readonly kind: DocKind; readonly body: string }
+export interface ElementDoc { readonly kind: DocKind; readonly body: string; /** The page of the project it shows, from the project's folder. Without it the text is part of the canvas. */ readonly file?: string }
+/** The text alone, for a copy that goes to another project. */
+export const ownText = <T extends { doc?: ElementDoc }>(element: T): T => element.doc?.file ? { ...element, doc: { kind: element.doc.kind, body: element.doc.body } } : element;
 /** The longest page one element can carry; the host drops anything longer. */
 export const docLimit = 20_000;
 
 export function parseDoc(value: unknown): ElementDoc | undefined {
-	const raw = value as { kind?: unknown; body?: unknown } | null | undefined;
-	return raw && typeof raw === 'object' && typeof raw.kind === 'string' && Object.hasOwn(docKinds, raw.kind) && typeof raw.body === 'string' && raw.body.length <= docLimit ? { kind: raw.kind as DocKind, body: raw.body } : undefined;
+	const raw = value as { kind?: unknown; body?: unknown; file?: unknown } | null | undefined;
+	return raw && typeof raw === 'object' && typeof raw.kind === 'string' && Object.hasOwn(docKinds, raw.kind) && typeof raw.body === 'string' && raw.body.length <= docLimit ? { kind: raw.kind as DocKind, body: raw.body, ...(canvasFile(raw.file) ? { file: raw.file } : {}) } : undefined;
 }
 
-export function docCard(kind: DocKind, id: string, at: Position, title: string = docKinds[kind].card, body: string = docKinds[kind].body): BoardItem {
+export function docCard(kind: DocKind, id: string, at: Position, title: string = docKinds[kind].card, body: string = docKinds[kind].body, file?: string): BoardItem {
 	const { width, height } = docKinds[kind];
-	return { id, kind: 'shape', shape: 'rectangle', card: true, doc: { kind, body }, text: title, width, height, positions: { visual: { ...at }, technical: { ...at } }, members: [] };
+	return { id, kind: 'shape', shape: 'rectangle', card: true, doc: { kind, body, ...(file ? { file } : {}) }, text: title, width, height, positions: { visual: { ...at }, technical: { ...at } }, members: [] };
 }
 
 /** Markdown as plain lines, for places that only show text. */
@@ -55,7 +61,7 @@ export const boardMarkdown = (board: Kanban) => board.columns.map(column => { co
 
 /** Cards and boards as plain shapes with their text written out, for exports that know nothing of them. */
 export function withCardText(whole: Architecture): Architecture {
-	const architecture = withPlainBoards(whole);
+	const architecture = withPlainTables(withPlainBoards(whole));
 	if (!architecture.items.some(item => item.card)) { return architecture; }
 	return { ...architecture, items: architecture.items.map(item => {
 		if (!item.card || !item.doc) { return item; }
@@ -88,10 +94,12 @@ export function documentSections(architecture: Architecture): DocSection[] {
 	for (const resource of architecture.resources) { const parent = visualParentId(resource); const near = around(resource.id);
 		// A frame drawn between a resource and the container it is in is a section of its own.
 		place(parent && known.has(parent) ? near && !known.has(near) && area(near) < area(parent) ? near : parent : near, resource); }
+	// One database is one section, wherever its tables stand.
+	const tables = architecture.items.filter(item => item.table);
 	for (const item of architecture.items) {
 		if (item.kind === 'ink' || item.mind?.parent) { continue; }
 		// Loose shapes and labels are part of the picture; they join the document once they have something to say.
-		if (item.kind === 'frame' || item.doc || item.mind || item.kanban || (item.kind === 'note' && item.text.trim())) { place(around(item.id), item); }
+		if (item.kind === 'frame' || item.doc || item.mind || item.kanban || item === tables[0] || (item.kind === 'note' && item.text.trim())) { place(around(item.id), item); }
 	}
 	const seen = new Set<string>();
 	const section = (element: Resource | BoardItem): DocSection[] => {
@@ -99,6 +107,8 @@ export function documentSections(architecture: Architecture): DocSection[] {
 		seen.add(element.id); const inside = list(element.id);
 		if ('provider' in element) { return [{ id: element.id, title: resourceTitle(element, architecture), type: resourceDefinition(element).label, ...(element.doc ? { doc: element.doc } : {}), container: isResourceContainer(element), children: inside }]; }
 		const first = element.text.trim().split('\n')[0];
+		if (element.table && element === tables[0]) { return [{ id: element.id, title: 'Database', type: 'Database diagram', doc: { kind: 'note', body: [...tables.map(table => table.doc?.body && `### ${table.text}\n${table.doc.body}`), schemaMarkdown(schemaOf(architecture))].filter(Boolean).join('\n\n') }, drawn: true, container: false, children: [] }]; }
+		if (element.table) { return []; }
 		if (element.kanban) { return [{ id: element.id, title: first || 'Kanban board', type: 'Kanban board', doc: { kind: 'note', body: [element.doc?.body, boardMarkdown(element.kanban)].filter(Boolean).join('\n\n') }, drawn: true, container: false, children: [] }]; }
 		if (element.mind) { return [{ id: element.id, title: first || 'Mind map', type: 'Mind map', doc: { kind: 'note', body: [element.doc?.body, outline(mind, element.id, 0)].filter(Boolean).join('\n\n') }, drawn: true, container: false, children: [] }]; }
 		if (element.kind === 'note' && !element.doc) { return [{ id: element.id, title: first, type: 'Sticky note', doc: { kind: 'note', body: element.text.trim().slice(first.length).trim() }, drawn: true, container: false, children: [] }]; }

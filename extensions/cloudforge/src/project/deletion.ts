@@ -103,7 +103,7 @@ const resources = (count: number): string => plural(count, 'resource', 'resource
 const REMOTE_STATE = 'Its Terraform state is kept somewhere else, so CloudForge cannot tell whether anything is still deployed.';
 
 /** The one question before an architecture is deleted, from the Explorer, the project list or the dashboard. */
-export function architectureDeleteQuestion(preview: ArchitectureDeletePreview, canvasUnsaved: boolean): DeleteQuestion {
+export function architectureDeleteQuestion(preview: ArchitectureDeletePreview, canvasUnsaved: boolean, notes = 0): DeleteQuestion {
 	const name = preview.displayName;
 	if (preview.removes === 'link') {
 		return {
@@ -125,6 +125,7 @@ export function architectureDeleteQuestion(preview: ArchitectureDeletePreview, c
 		lines.push('The canvas has changes that are not saved to the Terraform files. They will be lost. Cancel and save first to keep them.');
 	}
 	lines.push(`Its ${files(preview.fileCount)} move to Deleted architectures, with its canvas and history, and its tabs close. You can restore it from there.`);
+	lines.push(notes ? `${plural(notes, 'note is', 'notes are')} written on its canvas and ${notes === 1 ? 'goes' : 'go'} with it. Keep ${notes === 1 ? 'it' : 'them'} to make ${notes === 1 ? 'it a project page' : 'them project pages'} first. Its project pages stay in Documents.` : 'Its project pages stay in Documents.');
 	return { message: `Delete ${name}?`, detail: lines.join('\n\n'), typeName: total > 0 };
 }
 

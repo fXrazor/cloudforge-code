@@ -6,6 +6,8 @@
 // One documentation page out of what is selected: sticky notes give their words, a mind map its outline,
 // and everything else a link, so the page and the drawing stay together.
 
+import { schemaOf } from './schemaDrawing.ts';
+import { schemaMarkdown } from './schemaText.ts';
 import { componentBoxes } from './components.ts';
 import { boardMarkdown, docLimit } from './elementDocs.ts';
 import { MindIndex } from './mindMap.ts';
@@ -32,10 +34,11 @@ export function pageFrom(architecture: Architecture, ids: readonly string[]): Pa
 	const topics = items.filter(item => item.mind && !(item.mind.parent && chosen.has(item.mind.parent)));
 	if (topics.length) { parts.push(topics.flatMap(item => outline(item, 0)).join('\n')); }
 	for (const board of items) { if (board.kanban) { parts.push(`## ${line(board.text) || 'Board'}\n${boardMarkdown(board.kanban)}`); } }
-	const told = new Set([...notes, ...topics, ...items.filter(item => item.kanban || item.mind), ...(frame ? [frame] : [])].map(item => item.id));
+	const tables = items.filter(item => item.table); if (tables.length) { parts.push(schemaMarkdown(schemaOf(architecture, tables.map(item => item.id)))); }
+	const told = new Set([...notes, ...topics, ...items.filter(item => item.kanban || item.mind || item.table), ...(frame ? [frame] : [])].map(item => item.id));
 	const linked = pageElements(architecture).filter(element => chosen.has(element.id) && !told.has(element.id)).sort(near);
 	if (linked.length) { parts.push((parts.length ? '## About\n' : '') + linked.map(element => `- [${inLink(element.title)}](#${element.ref}), ${element.type.toLowerCase()}`).join('\n')); }
 	if (!parts.length) { return undefined; }
-	const title = frame ? line(frame.text) : linked.length === 1 && !notes.length ? 'About ' + linked[0].title : notes.length ? 'Notes' : topics.length ? line(topics[0].text) || 'Mind map' : 'About this part';
+	const title = frame ? line(frame.text) : linked.length === 1 && !notes.length ? 'About ' + linked[0].title : notes.length ? 'Notes' : topics.length ? line(topics[0].text) || 'Mind map' : tables.length ? tables.length === 1 ? 'Table ' + line(tables[0].text) : 'Database' : 'About this part';
 	const body = parts.join('\n\n'); return { title: title.slice(0, 200), body: body.length <= docLimit ? body : body.slice(0, docLimit - 2).replace(/\n[^\n]*$/, '\n…') };
 }

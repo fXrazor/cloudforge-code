@@ -6,7 +6,7 @@
 // Finding a place on the page that is shown: a heading, or a line that is only known by what it says.
 
 /** The same headings as the outline has: one inside a quote or a callout is part of that block. */
-export const headingsIn = (sheet: Element): HTMLElement[] => [...sheet.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')].filter(heading => !heading.closest('blockquote, .callout, li'));
+export const headingsIn = (sheet: Element): HTMLElement[] => [...sheet.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')].filter(heading => !heading.closest('blockquote, .callout, .page-toggle, li'));
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 /** The smallest block with this line in it, or else with the part of it that matters. */
 export function lineIn(sheet: Element, text: string, words: string): HTMLElement | undefined {

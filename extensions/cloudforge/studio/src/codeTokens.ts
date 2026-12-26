@@ -5,7 +5,7 @@
 
 // Colours for code on a page. It is a reading aid, not a parser: comments, strings, numbers and the common words.
 
-export const codeLanguages = { '': 'Plain text', hcl: 'Terraform (HCL)', json: 'JSON', yaml: 'YAML', bash: 'Bash', powershell: 'PowerShell', python: 'Python', typescript: 'TypeScript', javascript: 'JavaScript', go: 'Go', csharp: 'C#', sql: 'SQL', kusto: 'KQL', dockerfile: 'Dockerfile', bicep: 'Bicep', xml: 'XML', markdown: 'Markdown', mermaid: 'Mermaid' } as const;
+export const codeLanguages = { '': 'Plain text', hcl: 'Terraform (HCL)', json: 'JSON', yaml: 'YAML', bash: 'Bash', powershell: 'PowerShell', python: 'Python', typescript: 'TypeScript', javascript: 'JavaScript', go: 'Go', csharp: 'C#', sql: 'SQL', kusto: 'KQL', dockerfile: 'Dockerfile', bicep: 'Bicep', xml: 'XML', markdown: 'Markdown', mermaid: 'Mermaid', math: 'Formula (TeX)' } as const;
 const also: Record<string, string> = { terraform: 'hcl', tf: 'hcl', yml: 'yaml', sh: 'bash', shell: 'bash', ps1: 'powershell', pwsh: 'powershell', py: 'python', ts: 'typescript', js: 'javascript', cs: 'csharp', kql: 'kusto', docker: 'dockerfile', md: 'markdown', html: 'xml' };
 const words: Record<string, string> = {
 	hcl: 'resource data variable output module provider terraform locals moved import check for in if true false null dynamic each count depends_on lifecycle', json: 'true false null', yaml: 'true false null yes no', bash: 'if then else elif fi for in do done while case esac function return export local set echo cd exit',

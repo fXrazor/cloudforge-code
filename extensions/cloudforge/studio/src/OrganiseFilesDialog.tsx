@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Loading } from './Loading.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileCode2, FolderTree, ShieldCheck, TriangleAlert, Wand2, X } from 'lucide-react';
 import type { HostDraftSaveError, HostSaveAllPreview } from './webviewBridge.ts';
@@ -91,7 +92,7 @@ export function OrganiseFilesDialog({ open, blocks, initialFile, dirty, checking
 				{dirty && (
 					<div className="draft-save-alert" role="status">
 						<TriangleAlert size={15} />
-						<div><strong>{checking ? 'Checking the files' : 'Save first'}</strong><span>{checking ? 'CloudForge is checking whether these files already match the canvas.' : 'The canvas has unsaved changes. Save or undo them so the files match the canvas, then organise.'}</span></div>
+						<div><strong>{checking ? <Loading>Checking the files…</Loading> : 'Save first'}</strong><span>{checking ? 'CloudForge is checking whether these files already match the canvas.' : 'The canvas has unsaved changes. Save or undo them so the files match the canvas, then organise.'}</span></div>
 					</div>
 				)}
 				{error && (
@@ -154,8 +155,8 @@ export function OrganiseFilesDialog({ open, blocks, initialFile, dirty, checking
 			<footer className="draft-save-footer">
 				<button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
 				{preview
-					? <button type="button" className="primary-button" disabled={busy || dirty} onClick={onApply}><FolderTree size={14} /><span>{busy ? 'Moving…' : `Move ${preview.moved?.length ?? moves.length} block${(preview.moved?.length ?? moves.length) === 1 ? '' : 's'}`}</span></button>
-					: <button type="button" className="primary-button" disabled={busy || dirty || !moves.length} onClick={() => onPreview(moves)}><span>{busy ? 'Previewing…' : 'Preview'}</span></button>}
+					? <button type="button" className="primary-button" aria-busy={busy || undefined} disabled={busy || dirty} onClick={onApply}><FolderTree size={14} /><span>{busy ? 'Moving…' : `Move ${preview.moved?.length ?? moves.length} block${(preview.moved?.length ?? moves.length) === 1 ? '' : 's'}`}</span></button>
+					: <button type="button" className="primary-button" aria-busy={busy || undefined} disabled={busy || dirty || !moves.length} onClick={() => onPreview(moves)}><span>{busy ? 'Previewing…' : 'Preview'}</span></button>}
 			</footer>
 		</dialog>
 	);

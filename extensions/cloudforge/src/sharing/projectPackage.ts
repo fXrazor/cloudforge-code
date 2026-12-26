@@ -108,6 +108,7 @@ async function savePackage(host: PackageHost): Promise<void> {
 	}
 	const notes = [
 		...(password.made ? [l10n.t('Password: {0}', password.text)] : []),
+		l10n.t('The project on this computer stays open and unlocked. The password protects the saved file.'),
 		l10n.t('CloudForge does not keep the password. Without it, nobody can open the file.'),
 		l10n.t('Send the password another way than the file, for example by phone.'),
 		...(parts.has('state') ? [l10n.t('From now on, let only one person deploy. Two copies of the state do not know about each other.')] : []),

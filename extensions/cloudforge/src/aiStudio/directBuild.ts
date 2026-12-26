@@ -94,7 +94,7 @@ export function wholeDesignRequest(text: string, types: readonly (string | null 
 
 /** What the model hears after CloudForge put a design down for a large request, so that it adds the rest and does not start again. */
 export function designNote(about: string): string {
-	return `CloudForge built this from its checked library for the message: ${about} Compare it with the message. If something the message asks for is missing, or there are fewer of it, build only that with one cloudforge_build call that refers to what is there, and look nothing up. Leave out nothing you could not add: say so. If all is there, build nothing. Then say in two to four short sentences what is there and what the user still fills in.`;
+	return `CloudForge built this from its checked library for the message: ${about} Compare it with the message. If something the message asks for is missing, or there are fewer of it, build only that with one cloudforge_build call that refers to what is there, and look nothing up. Leave out nothing you could not add: say so. If all is there, build nothing. Then say in two to four short sentences what is there and what the user still fills in. Pages that the message asks for in the page form come after that.`;
 }
 
 export interface DirectBuild {

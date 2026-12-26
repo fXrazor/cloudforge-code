@@ -10,7 +10,10 @@ import { abilityGraph, canvasAbilities, elementKinds, findAbilities } from './ca
 import { canvasQuestion, commentTarget } from './canvasAsk.ts';
 import { drawingPins } from './canvasComments.ts';
 import { applyEdits, colourValue, missingAbilities, providerOfType, typesIn, type EditSetup } from './canvasEdits.ts';
+import { papersEdits } from '../../src/aiStudio/designPapers.ts';
 import type { CanvasCommand } from './canvasOperations.ts';
+import { componentBoxes } from './components.ts';
+import { linkedFiles } from './projectPages.ts';
 import { ensureTypes } from './cloudlab-core/catalog/index.ts';
 import { sampleArchitecture } from './fixture.ts';
 import { mindMapItems, mindTemplates } from './mindMap.ts';
@@ -34,14 +37,14 @@ const resource = (architecture: Architecture, name: string) => architecture.reso
 test('every ability has code, and every edit of the canvas is an ability or is left out on purpose', () => {
 	assert.deepEqual(missingAbilities(), []); assert.equal(new Set(canvasAbilities.map(item => item.id)).size, canvasAbilities.length);
 	const commands: Record<CanvasCommand['kind'], string> = {
-		move: 'move', style: 'style', tag: 'tag', lock: 'lock', delete: 'delete', group: 'group', ungroup: 'group', arrange: 'layer', duplicate: 'duplicate', resize: 'match_size', rotate: 'rotate', frameSelection: 'add_frame', fitFrame: 'fit_frame', convertItem: 'change_shape', spawnConnected: 'add_shape', slide: 'slide', containerStyle: 'box_or_icon', lanes: 'edit_lane', kanban: 'edit_board', insertOnLine: 'insert_on_line', doc: 'write_page', mind: 'mind_layout', addItems: 'add_note',
+		move: 'move', style: 'style', tag: 'tag', lock: 'lock', delete: 'delete', group: 'group', ungroup: 'group', arrange: 'layer', duplicate: 'duplicate', resize: 'match_size', rotate: 'rotate', frameSelection: 'add_frame', fitFrame: 'fit_frame', convertItem: 'change_shape', spawnConnected: 'add_shape', slide: 'slide', containerStyle: 'box_or_icon', lanes: 'edit_lane', kanban: 'edit_board', insertOnLine: 'insert_on_line', table: 'edit_table', relate: 'edit_table', relation: 'edit_table', schema: 'write_schema', tidyTables: 'tidy_tables', doc: 'write_page', mind: 'mind_layout', addItems: 'add_note',
 		cutInk: '-the eraser follows a hand', kanbanTake: '-notes dropped on a board by hand', kanbanOut: '-a card dragged off a board by hand'
 	};
 	const actions: Record<Action['type'], string> = {
 		placeResource: 'put_in', resizeContainer: 'resize', canvas: 'move', resizeResource: 'resize', bindResourceRef: 'refer', updateConnection: 'line', reverseConnection: 'line', deleteConnection: 'disconnect', connectEndpoints: 'connect', connect: 'connect', update: 'set', move: 'move', add: 'add_resource', delete: 'delete', addItem: 'add_shape', addConnectedItem: 'connect', updateItem: 'rename', moveItem: 'move', resizeItem: 'resize', deleteItem: 'delete', renameArchitecture: 'rename', insert: 'duplicate',
 		useInheritance: '-a choice made in the form', settleContainer: '-a person decides, in Problems', bindVariable: '-variables are not part of the drawing', setListEntries: '-lists are edited in the form', styleDependency: '-lines that Terraform makes', makeReal: 'make_real', setViews: '-which part of the design a person looks at', moveConnection: '-lines with no element at either end have no name', reconnectConnection: '-disconnect, then connect',
 		applyResourceCode: '-edits of the code itself', mergeArchitecture: '-project files', applyContent: '-how these edits are applied', importVariables: '-variables', addVariables: '-variables', saveVariable: '-variables', deleteVariable: '-variables', saveOutput: '-outputs', deleteOutput: '-outputs', setDefaultRegion: '-project settings', resolveSourceConflicts: '-a choice between the file and the canvas',
-		undo: '-a person decides', redo: '-a person decides', replace: '-opening a design', jumpTo: '-a person decides', rebase: '-live refresh'
+		undo: '-a person decides', redo: '-a person decides', replace: '-opening a design', jumpTo: '-a person decides', rebase: '-live refresh', pageText: '-the text of a project page as its file has it'
 	};
 	const known = new Set(canvasAbilities.map(item => item.id)); for (const [edit, id] of Object.entries({ ...commands, ...actions })) { assert.ok(id.startsWith('-') || known.has(id), edit); }
 });
@@ -50,10 +53,21 @@ test('the example of every ability works', async () => {
 	await ensureTypes(['azurerm_linux_virtual_machine', 'azurerm_network_interface', 'azurerm_storage_account', 'azurerm_virtual_network', 'azurerm_resource_group', 'azurerm_subnet']).catch(() => undefined);
 	const targets: Record<string, string> = { connect: nic, tag: 'n1', style: 's1', change_shape: 's1', rotate: 's1', mind_layout: '', rename: nic, move: nic, put_in: 's1', resize: 's1', make_real: 'b1' };
 	for (const item of canvasAbilities) {
-		const start = item.id === 'edit_board' ? applyEdits(design(), [canvasAbilities.find(other => other.id === 'add_board')!.example], setup(vm)).architecture : design(); const before = item.id === 'refer' || !/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? start : applyEdits(start, [{ do: 'connect', from: nic, to: vm }], setup()).architecture;
+		const start = item.id === 'edit_board' ? applyEdits(design(), [canvasAbilities.find(other => other.id === 'add_board')!.example], setup(vm)).architecture : /^(?:edit_table|tidy_tables)$/.test(item.id) ? applyEdits(design(), [canvasAbilities.find(other => other.id === 'write_schema')!.example, { do: 'move', on: 'orders', down: 900 }], setup(vm)).architecture : design(); const before = item.id === 'refer' || !/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? start : applyEdits(start, [{ do: 'connect', from: nic, to: vm }], setup()).architecture;
 		const target = targets[item.id] ?? (/^(?:line|disconnect|insert_on_line)$/.test(item.id) ? nic : vm);
 		const result = applyEdits(before, [item.example], setup(target)); assert.deepEqual(result.problems, [], item.id); assert.notEqual(result.architecture, before, item.id); assert.ok(result.lines.length, item.id); assert.equal(result.lines.some(line => line.terraform), !!item.terraform && item.id !== 'put_in', item.id + ' says whether Terraform changes');
 	}
+});
+
+test('database tables: drawn from DBML or SQL, changed one column at a time, and told to the model', () => {
+	const run = (architecture: Architecture, ...edits: unknown[]) => { const result = applyEdits(architecture, edits, setup()); assert.deepEqual(result.problems, []); return result; }; const table = (architecture: Architecture, name: string) => architecture.items.find(item => item.text === name)!; const names = (architecture: Architecture, name: string) => table(architecture, name).table!.columns.map(entry => entry.name).join();
+	const first = run(design(), { do: 'write_schema', schema: 'CREATE TABLE customers (id serial PRIMARY KEY, email text NOT NULL); CREATE TABLE orders (id serial PRIMARY KEY, customer_id int NOT NULL REFERENCES customers(id));' }); assert.match(first.lines[0].text, /Draw 2 tables: customers and orders/); assert.equal(first.architecture.connections.filter(line => line.relation).length, 1);
+	// A new table may point at one that is only on the canvas, and a table that is named again is changed where it stands.
+	const next = run(first.architecture, { do: 'write_schema', schema: 'Table orders {\n id int [pk]\n customer_id int [not null, ref: > customers.id]\n total numeric\n}\nTable lines {\n id int [pk]\n order_id int [ref: > orders.id]\n}' }); assert.match(next.lines[0].text, /Draw 1 table: lines and change 1 table/); assert.equal(table(next.architecture, 'orders').id, table(first.architecture, 'orders').id); assert.deepEqual(table(next.architecture, 'orders').positions, table(first.architecture, 'orders').positions); assert.ok(table(next.architecture, 'customers')); assert.equal(next.architecture.connections.filter(line => line.relation).length, 2);
+	const edited = run(next.architecture, { do: 'edit_table', on: 'lines', change: 'add column', column: 'product', type: 'text', rules: 'not null' }, { do: 'edit_table', on: 'orders', change: 'change column', column: 'total', to: 'amount', type: 'numeric(10,2)' }, { do: 'edit_table', on: 'lines', change: 'add column', column: 'customer_id', points_at: 'customers.id', on_delete: 'cascade' }, { do: 'edit_table', on: 'orders', change: 'change column', column: 'customer_id', points_at: 'nothing' }, { do: 'edit_table', on: 'customers', change: 'change table', note: 'People who buy', colour: 'green' }).architecture;
+	assert.equal(names(edited, 'lines'), 'id,order_id,product,customer_id'); assert.equal(names(edited, 'orders'), 'id,customer_id,amount'); assert.deepEqual(edited.connections.flatMap(line => line.relation?.onDelete ?? []), ['cascade']); assert.equal(edited.connections.filter(line => line.relation).length, 2);
+	const wrong = applyEdits(edited, [{ do: 'edit_table', on: 'orders', change: 'delete column', column: 'nope' }, { do: 'edit_table', on: 'orders', change: 'change column', column: 'customer_id', points_at: 'shops.id' }, { do: 'write_schema', schema: 'hello' }, { do: 'write_schema', schema: 'Table a {\n id int [ref: > missing.id]\n}' }], setup()).problems; assert.match(wrong[0], /There is no column “nope”\. The columns are id, customer_id and amount/); assert.match(wrong[1], /There is no “shops\.id”/); assert.match(wrong[2], /No tables could be read/); assert.match(wrong[3], /missing/);
+	const question = canvasQuestion(edited, { target: table(edited, 'orders').id, text: 'Which index is missing?' }); assert.match(question, /as DBML:\nTable customers/); assert.match(question, /amount numeric\(10,2\)/); assert.match(question, /edit_table: /); assert.doesNotMatch(canvasQuestion(edited, { target: vm, text: 'Make it bigger' }), /as DBML/);
 });
 
 test('what a comment asks for: a new name, a line to a named element, and a reference', () => {
@@ -103,4 +117,15 @@ test('the question to the model names the elements and settings, and never sends
 	for (const secret of ['hunter2', 'private-host', 'labadmin', '10.20.0.0', 'admin_password', 'Restart weekly']) { assert.ok(!question.includes(secret), secret); }
 	const large = design(); for (let at = 0; at < 900; at++) { large.items.push(drawing('big-' + at, 'shape', 'A drawing with quite a long name, number ' + at + ' ' + 'x'.repeat(200), at)); } const long = canvasQuestion(large, { target: nic, text: 'rename this' }); assert.ok(long.length <= 58_000); assert.match(long, /Comment: rename this/); assert.match(long, /Edits you can use/);
 	assert.equal(commentTarget(start, 's1'), 'canvas:s1'); assert.equal(commentTarget(start, nic), 'azurerm_network_interface.nic-application'); assert.equal(drawingPins({ items: [{ id: 'c1', target: 'canvas:s1', text: 'x', severity: 'info', author: 'user', createdAt: '', replies: 0, edits: [{}] }] }).get('s1')?.count, 1);
+});
+
+test('a card can show a page of the project, and pages with their diagram go beside the design without covering it', () => {
+	const filed = ['How the shop works', 'Restore the database'].map((title, at) => ({ title, body: 'x', path: `docs/${title}.md`, file: `docs/${title}.md`, kind: at ? 'runbook' : 'note', state: 'new' as const }));
+	const before = design(); const result = applyEdits(before, papersEdits(filed, 'flowchart LR\n  A[Visitor] -->|HTTPS| B[Gateway]\n  B --> C[Web app]\n  C -->|private link| D[(Database)]'), setup());
+	assert.deepEqual(result.problems, []); assert.deepEqual(linkedFiles(result.architecture), filed.map(page => page.file)); assert.ok(result.lines.every(line => !line.terraform));
+	const cards = result.architecture.items.filter(item => item.doc?.file); assert.deepEqual(cards.map(card => [card.text, card.doc!.body]), filed.map(page => [page.title, '']));
+	assert.deepEqual([...result.touched].slice(0, 2), cards.map(card => card.id), 'the cards come first, in the order of the pages');
+	const boxes = componentBoxes(result.architecture); const mine = boxes.filter(box => result.touched.includes(box.id)); const apart = (one: typeof boxes[number], other: typeof boxes[number]) => one.x >= other.x + other.width || other.x >= one.x + one.width || one.y >= other.y + other.height || other.y >= one.y + one.height;
+	assert.ok(mine.length >= 6); for (const box of mine) { for (const other of boxes) { assert.ok(other.id === box.id || apart(box, other), `${box.id} covers ${other.id}`); } }
+	assert.equal(applyEdits(before, [{ do: 'add_card', kind: 'note', title: 'x', file: '../secret.md' }], setup()).problems.length, 1);
 });

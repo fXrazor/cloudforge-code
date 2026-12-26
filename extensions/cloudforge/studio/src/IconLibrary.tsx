@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Loading } from './Loading.tsx';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Search } from 'lucide-react';
 import { iconLibraryReady, libraryIconPath, loadIconLibrary, searchIcons, type IconLibraryIndex, type LibraryIcon } from './iconLibrary.ts';
@@ -65,7 +66,7 @@ export function IconLibraryBrowser({ selected, onPick, draggable, autoFocus, ini
 				onDragStart={draggable ? event => event.dataTransfer.setData('application/x-cloudforge-icon', JSON.stringify({ slug: icon.slug, title: icon.title })) : undefined}
 				onClick={() => onPick(icon)}><img src={'./assets/' + path} alt="" loading="lazy" draggable={false}/></button>;
 		})}</div>
-		{error ? <p role="alert">{error}</p> : !library ? <p role="status">Loading icons…</p> : !icons.length
+		{error ? <p role="alert">{error}</p> : !library ? <Loading>Loading icons…</Loading> : !icons.length
 			? <p role="status">No icons match. <button type="button" onClick={() => { setQuery(''); setCategory(''); setCollection(''); reset(); search.current?.focus(); }}>Clear filters</button></p>
 			: <p className="field-help">{icons.length.toLocaleString()} {icons.length === 1 ? 'icon' : 'icons'} · theSVG library · trademarks belong to their owners</p>}
 		{icons.length > limit && <button type="button" onClick={() => setLimit(value => value + PAGE)}>Show more icons</button>}

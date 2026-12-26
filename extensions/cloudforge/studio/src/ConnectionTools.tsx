@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
 import { ArrowRightLeft, CopyPlus, MoreHorizontal, RotateCcw, Shapes, Trash2, Type, X } from 'lucide-react';
-import type { Action, DesignConnection } from './model.ts';
+import { MAX_LINE_WIDTH, type Action, type DesignConnection } from './model.ts';
 import { shapeDefinition, type ShapeId } from './shapes.ts';
 import { rememberLineWidth } from './lineLook.ts';
-import { arrowHeads, lineHead, type ArrowHeadId } from './arrowHeads.ts';
+import { arrowHead, arrowHeadGroups, coversLine, lineHead, type ArrowHeadId } from './arrowHeads.ts';
 
 /** Miro-style single edit bar for a line: type, colour, style, weight, arrows, label, then less common options behind menus. */
-export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, onClose, children }: { /** Put a shape in the middle of the line. */ onInsert?: (shape: ShapeId) => void; connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
+export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, onClose, ask, relation, children }: { /** What the line says about two tables. */ relation?: ReactNode; /** "Ask AI" about the line. */ ask?: ReactNode; /** Put a shape in the middle of the line. */ onInsert?: (shape: ShapeId) => void; connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
 	const update = (patch: Partial<DesignConnection>) => dispatch({ type: 'updateConnection', id: connection.id, patch });
 	const service = !!connection.origin;
 	return <section className="connection-tools line-bar nodrag nopan" role="toolbar" aria-label="Edit design connection" aria-description={service ? 'Source graph connection · ' + connection.origin!.edgeKind + ' · appearance only' : 'Design connection · visual link, no Terraform dependency'}
 		onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+		{ask}{relation}
 		<LineStyleControls prefix="Connection" value={connection} onChange={update}/>
 		<span className="line-bar-divider" aria-hidden="true"/>
 		{(['start', 'end'] as const).map(end => <HeadMenu key={end} end={end} connection={connection} onChange={update}/>)}
@@ -23,11 +24,11 @@ export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, o
 		</div></details>
 		<span className="line-bar-divider" aria-hidden="true"/>
 		{connection.routing !== 'curve' && !service && <button type="button" className="line-bar-icon" aria-label="Line jumps" aria-pressed={!!connection.jumps} data-tip="Hop over crossing lines" onClick={() => update({ jumps: !connection.jumps })}><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M2 12H6A4 4 0 0 1 14 12H18M10 3V6M10 11V17"/></svg></button>}
-		{!service && onInsert && <LineMenu label="Insert a shape" trigger={<Shapes size={15} aria-hidden="true"/>}><div className="line-bar-panel line-insert-panel">{insertable.map(id => { const shape = shapeDefinition(id); return <button key={id} type="button" aria-label={'Insert ' + shape.label.toLowerCase()} title={shape.label} onClick={() => onInsert(id)}><svg viewBox="-6 -6 112 112" width="22" height="22" aria-hidden="true"><path d={shape.path} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke"/></svg></button>; })}</div></LineMenu>}
-		{!service && <button type="button" className="line-bar-icon" aria-label="Reverse connection direction" data-tip="Reverse direction" onClick={() => dispatch({ type: 'reverseConnection', id: connection.id })}><ArrowRightLeft size={15}/></button>}
+		{!service && !relation && onInsert && <LineMenu label="Insert a shape" trigger={<Shapes size={15} aria-hidden="true"/>}><div className="line-bar-panel line-insert-panel">{insertable.map(id => { const shape = shapeDefinition(id); return <button key={id} type="button" aria-label={'Insert ' + shape.label.toLowerCase()} title={shape.label} onClick={() => onInsert(id)}><svg viewBox="-6 -6 112 112" width="22" height="22" aria-hidden="true"><path d={shape.path} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke"/></svg></button>; })}</div></LineMenu>}
+		{!service && !relation && <button type="button" className="line-bar-icon" aria-label="Reverse connection direction" data-tip="Reverse direction" onClick={() => dispatch({ type: 'reverseConnection', id: connection.id })}><ArrowRightLeft size={15}/></button>}
 		{(connection.waypoint || connection.points) && <button type="button" className="line-bar-icon" aria-label="Reset connection bend" data-tip="Reset bend" onClick={() => update({ waypoint: undefined, points: undefined })}><RotateCcw size={15}/></button>}
-		{children && <details className="line-bar-menu connection-endpoint-fields"><summary aria-label="Endpoints" data-tip="Endpoints and ports"><MoreHorizontal size={16}/></summary><div className="line-bar-panel">{children}</div></details>}
-		{!service && <button type="button" className="line-bar-icon" aria-label="Duplicate line" data-tip="Duplicate (Ctrl+D)" onClick={onDuplicate}><CopyPlus size={15}/></button>}
+		{children && !relation && <details className="line-bar-menu connection-endpoint-fields"><summary aria-label="Endpoints" data-tip="Endpoints and ports"><MoreHorizontal size={16}/></summary><div className="line-bar-panel">{children}</div></details>}
+		{!service && !relation && <button type="button" className="line-bar-icon" aria-label="Duplicate line" data-tip="Duplicate (Ctrl+D)" onClick={onDuplicate}><CopyPlus size={15}/></button>}
 		{!service && <button type="button" className="line-bar-icon line-bar-danger" aria-label="Delete design connection" data-tip="Delete (Del)" onClick={() => { dispatch({ type: 'deleteConnection', id: connection.id }); onClose(); }}><Trash2 size={15}/></button>}
 		<button type="button" className="line-bar-icon" aria-label="Close connection tools" data-tip="Close (Esc)" onClick={onClose}><X size={15}/></button>
 	</section>;
@@ -42,6 +43,7 @@ const paths: { value: NonNullable<DesignConnection['routing']>; label: string; d
 ];
 const patterns: { value: NonNullable<DesignConnection['pattern']>; label: string; dash?: string }[] = [
 	{ value: 'solid', label: 'Solid' }, { value: 'dashed', label: 'Dashed', dash: '5 3.5' }, { value: 'dotted', label: 'Dotted', dash: '0.1 3.2' },
+	{ value: 'long-dash', label: 'Long dashes', dash: '8.5 3.5' }, { value: 'dash-dot', label: 'Dash and dot', dash: '7 3.2 0.1 3.2' }, { value: 'dash-dot-dot', label: 'Dash and two dots', dash: '6 3 0.1 3 0.1 3' },
 ];
 
 const swatches = ['#1d2233', '#6b7285', '#1f6feb', '#0f9d8a', '#2e7d32', '#e3a008', '#e8590c', '#d6336c', '#7565bd', '#ffffff'];
@@ -61,7 +63,7 @@ export function LineStyleControls({ prefix, value, fallbackColour, defaultPatter
 	return <>
 		<LineMenu className="line-type-menu" label="Line type" trigger={<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d={paths.find(path => path.value === routing)!.d} fill="none" stroke="currentColor" strokeWidth={Math.min(4, Math.max(1.4, width))} strokeDasharray={patterns.find(item => item.value === pattern)!.dash} strokeLinecap="round" strokeLinejoin="round"/></svg>}>
 			<div className="line-bar-panel line-type-panel">
-				<label className="line-type-width"><input type="range" aria-label={prefix + ' weight'} min={1} max={12} step={0.5} value={sliding ?? width} onChange={event => setSliding(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}/><span>{sliding ?? width} px</span></label>
+				<label className="line-type-width"><input type="range" aria-label={prefix + ' weight'} min={1} max={MAX_LINE_WIDTH} step={0.5} value={sliding ?? width} onChange={event => setSliding(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit}/><span>{sliding ?? width} px</span></label>
 				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' path'}>{paths.map(path => <button key={path.value} type="button" role="radio" aria-checked={routing === path.value} aria-label={path.label} title={path.label} onClick={() => onChange({ routing: path.value })}>
 					<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={path.d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></button>)}</div>
 				<div className="line-type-row" role="radiogroup" aria-label={prefix + ' stroke style'}>{patterns.map(item => <button key={item.value} type="button" role="radio" aria-checked={pattern === item.value} aria-label={item.label} title={item.label} onClick={() => onChange({ pattern: item.value })}>
@@ -77,7 +79,7 @@ export function LineStyleControls({ prefix, value, fallbackColour, defaultPatter
 }
 
 function HeadGlyph({ head, flip }: { head?: ReturnType<typeof lineHead>; flip: boolean }) {
-	return <svg viewBox="0 0 24 14" width="24" height="14" aria-hidden="true" style={flip ? { scale: '-1 1' } : undefined}><path d={head ? `M2 7H${head.filled || head.hollow ? 14 : 22}` : 'M2 7H22'} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+	return <svg viewBox="0 0 24 14" width="24" height="14" aria-hidden="true" style={flip ? { scale: '-1 1' } : undefined}><path d={head ? `M2 7H${coversLine(head) || head.hollow ? 14 : 22}` : 'M2 7H22'} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
 		{head && <path d={head.d} transform="translate(12.5 2)" fill={head.filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"/>}</svg>;
 }
 
@@ -87,12 +89,12 @@ function HeadMenu({ end, connection, onChange }: { end: 'start' | 'end'; connect
 	const pick = (id?: ArrowHeadId) => { const chosen = id === 'triangle' ? undefined : id; onChange(flip ? { startArrow: !!id, startHead: chosen } : { endArrow: !!id, endHead: chosen }); };
 	return <LineMenu label={name} trigger={<HeadGlyph head={head} flip={flip}/>}><div className="line-bar-panel line-head-panel" role="radiogroup" aria-label={name}>
 		<button type="button" role="radio" aria-checked={!head} aria-label="Plain" title="Plain" onClick={() => pick()}><HeadGlyph flip={flip}/></button>
-		{arrowHeads.map(item => <button key={item.id} type="button" role="radio" aria-checked={head?.id === item.id} aria-label={item.label} title={item.label} onClick={() => pick(item.id)}><HeadGlyph head={item} flip={flip}/></button>)}
+		{arrowHeadGroups.map(group => <Fragment key={group.label}><h6>{group.label}</h6>{group.ids.map(id => { const item = arrowHead(id); return <button key={id} type="button" role="radio" aria-checked={head?.id === id} aria-label={item.label} title={item.label} onClick={() => pick(id)}><HeadGlyph head={item} flip={flip}/></button>; })}</Fragment>)}
 	</div></LineMenu>;
 }
 
 /** A menu on the line bar that closes on a click outside or Escape. */
-function LineMenu({ label, tip = label, trigger, className = '', children }: { label: string; tip?: string; trigger: ReactNode; className?: string; children: ReactNode }) {
+export function LineMenu({ label, tip = label, trigger, className = '', children }: { label: string; tip?: string; trigger: ReactNode; className?: string; children: ReactNode }) {
 	const root = useRef<HTMLDetailsElement>(null);
 	useEffect(() => {
 		const close = (event: PointerEvent) => { if (root.current?.open && !root.current.contains(event.target as Node)) { root.current.open = false; } };

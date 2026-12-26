@@ -96,7 +96,7 @@ export function StudioRestoreDialog({ bridge, revisionId, onClose }: { bridge: S
 		</div>
 		<footer className="draft-save-footer">
 			<button type="button" className="quiet-button" disabled={busy} onClick={onClose}>Cancel</button>
-			<button type="button" className="primary-button" disabled={!plan || plan.blocked || busy} onClick={() => {
+			<button type="button" className="primary-button" aria-busy={applying || undefined} disabled={!plan || plan.blocked || busy} onClick={() => {
 				if (!plan) { return; }
 				setApplying(true);
 				bridge.post({ type: 'applyStudioRestore', requestId: requestId.current, planToken: plan.planToken });

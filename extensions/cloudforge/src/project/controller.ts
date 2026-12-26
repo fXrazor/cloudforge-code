@@ -117,9 +117,11 @@ export interface GraphHost {
 	/** Saves open text files and records the last steps. False when a file could not be saved. */
 	beforeArchitectureDelete?(scope: ArchitectureScopeRef): Promise<boolean>;
 	/** Closes every tab of an architecture that left the project, and sets its canvas aside under `deletedId`. */
-	architectureDeleted?(scope: ArchitectureScopeRef, name: string, deletedId: string | undefined): Promise<void>;
+	architectureDeleted?(scope: ArchitectureScopeRef, name: string, deletedId: string | undefined, /** Makes project pages of the notes on its canvas. */ keepNotes?: boolean): Promise<void>;
+	/** How many notes are part of the canvas, and go when it goes. */
+	canvasNotes?(architectureId: string, name: string): number;
 	/** Gives a restored architecture its canvas back. */
-	architectureRestored?(deletedId: string, name: string): Promise<void>;
+	architectureRestored?(deletedId: string, name: string, before?: string): Promise<void>;
 	/** Forgets what this window kept. `name` is set when no other architecture uses it. */
 	architectureDiscarded?(deletedId: string, name: string | undefined): Promise<void>;
 	/** Puts back the tabs and side bars the project was left with. True when that opened an architecture. */
@@ -462,9 +464,12 @@ export class ProjectController implements Disposable {
 			showProjectError(checked.ok ? 'SERVICE_ERROR' : checked.code);
 			return;
 		}
-		const question = architectureDeleteQuestion(preview, this.graph.hasUnsavedCanvas?.(scope) ?? false);
+		const notes = preview.removes === 'files' ? this.graph.canvasNotes?.(architectureId, name) ?? 0 : 0;
+		const question = architectureDeleteQuestion(preview, this.graph.hasUnsavedCanvas?.(scope) ?? false, notes);
+		const keep = l10n.t('Keep Notes and Delete');
 		const remove = preview.removes === 'link' ? l10n.t('Remove from Project') : l10n.t('Delete');
-		if (await this.confirmDelete(question, name, [remove]) !== remove) {
+		const choice = await this.confirmDelete(question, name, notes ? [keep, remove] : [remove]);
+		if (choice !== remove && choice !== keep) {
 			return;
 		}
 		// Unsaved text goes with the files, and the last steps go into the history that comes back.
@@ -485,7 +490,7 @@ export class ProjectController implements Disposable {
 			return;
 		}
 		const deletedId = (result.value as { deletedId?: unknown } | undefined)?.deletedId;
-		await this.graph.architectureDeleted?.(scope, name, typeof deletedId === 'string' ? deletedId : undefined);
+		await this.graph.architectureDeleted?.(scope, name, typeof deletedId === 'string' ? deletedId : undefined, choice === keep);
 		this.accept(result.value);
 		this.handled.delete(architectureId);
 		if (typeof deletedId !== 'string') {
@@ -553,7 +558,7 @@ export class ProjectController implements Disposable {
 			await this.refresh();
 			return;
 		}
-		await this.graph.architectureRestored?.(item.deletedId, name);
+		await this.graph.architectureRestored?.(item.deletedId, name, item.displayName);
 		const restoredId = (result.value as { restoredArchitectureId?: unknown } | undefined)?.restoredArchitectureId;
 		if (this.accept(result.value) && typeof restoredId === 'string') {
 			await this.openArchitectureCanvas(restoredId);

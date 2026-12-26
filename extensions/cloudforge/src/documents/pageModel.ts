@@ -221,18 +221,20 @@ export const propertyOf = (page: Pick<PageText, 'properties'>, key: string) => p
 
 export function readPageText(text: string): PageText {
 	const properties = readProperties(text); const start = pageBodyStart(text); const body = text.slice(start); const first = text.slice(0, start).split('\n').length - 1;
-	const tasks: PageTask[] = []; const headings: PageHeading[] = []; const tags = new Set(listOf(properties.find(item => item.key.toLowerCase() === 'tags')?.value).map(tag => tag.replace(/^#/, ''))); let fence = ''; let words = 0;
+	const tasks: PageTask[] = []; const headings: PageHeading[] = []; const tags = new Set(listOf(properties.find(item => item.key.toLowerCase() === 'tags')?.value).map(tag => tag.replace(/^#/, ''))); let fence = ''; let words = 0; let toggle = 0; let ends = body.match(/^<\/details>\s*$/gm)?.length ?? 0;
 	body.split('\n').forEach((raw, index) => {
 		const line = raw.replace(/\r$/, ''); const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
 		if (fence) { if (mark?.startsWith(fence)) { fence = ''; } return; } if (mark) { fence = mark; return; }
 		words += line.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 		const task = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.+)$/.exec(line); if (task) { tasks.push({ line: first + index, text: plainLine(task[2]), done: task[1] !== ' ' }); }
-		const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line); if (heading) { headings.push({ level: heading[1].length, text: plainLine(heading[2]), line: first + index }); return; }
+		// A heading inside a toggle belongs to the toggle, as one in a quote belongs to the quote.
+		if (/^<details(?: open)?>/.test(line) && ends > toggle) { toggle++; return; } if (/^<\/details>\s*$/.test(line)) { ends--; toggle = Math.max(0, toggle - 1); return; }
+		const heading = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line); if (heading && !toggle) { headings.push({ level: heading[1].length, text: plainLine(heading[2]), line: first + index }); return; }
 		for (const [, tag] of line.replace(/`[^`]*`|\]\([^)]*\)|https?:\S+/g, ' ').matchAll(/(?:^|\s)#(\p{L}[\p{L}\p{N}_/-]{0,59})/gu)) { tags.add(tag); }
 	});
 	return { properties, tags: [...tags], links: pageLinks(body), tasks, headings, words };
 }
-export const plainLine = (text: string) => text.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, name: string, label?: string) => label ?? name).replace(/!?\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|~~|==|`)/g, '').replace(/\\([!-/:-@[-`{-~])/g, '$1').trim();
+export const plainLine = (text: string) => text.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, name: string, label?: string) => label ?? name).replace(/!?\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1').replace(/<\/?(?:mark|span|u|br)(?: class="[a-z]*")?\s*\/?>/g, '').replace(/(\*\*|__|~~|==|`)/g, '').replace(/\\([!-/:-@[-`{-~])/g, '$1').trim();
 
 /** The text with one to-do ticked or cleared. Nothing changes when the line is no longer that to-do. */
 export function withTask(text: string, task: PageTask, done: boolean): string {

@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Loading } from './Loading.tsx';
 import { Breakable } from './Breakable.tsx';
 import { useEffect, useRef } from 'react';
 import { FileCode2, FilePlus2, Save, ShieldCheck, TriangleAlert, X } from 'lucide-react';
@@ -151,7 +152,7 @@ export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, p
 						</div>
 					</div>
 				)}
-				{!preview && !error && <p className="save-all-pending">{busy ? 'Merging the changed files…' : 'No preview yet.'}</p>}
+				{!preview && !error && (busy ? <Loading className="save-all-pending">Merging the changed files…</Loading> : <p className="save-all-pending">No preview yet.</p>)}
 				{preview && (
 					<>
 						<div className="draft-save-metrics">
@@ -192,7 +193,7 @@ export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, p
 			<footer className="draft-save-footer">
 				<button type="button" className="quiet-button" disabled={busy} onClick={onRefreshPreview}>Preview again</button>
 				<button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
-				<button type="button" className="primary-button" disabled={busy || !preview || changed.length === 0 || (review !== undefined && !review.readiness.canSave)} onClick={onApply}>
+				<button type="button" className="primary-button" aria-busy={busy || undefined} disabled={busy || !preview || changed.length === 0 || (review !== undefined && !review.readiness.canSave)} onClick={onApply}>
 					<Save size={14} />
 					<span>{busy ? 'Saving…' : `Save ${changed.length} file${changed.length === 1 ? '' : 's'}`}</span>
 				</button>

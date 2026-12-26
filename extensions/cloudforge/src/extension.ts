@@ -17,6 +17,7 @@ import {
 	Diagnostic,
 	DiagnosticSeverity,
 	env,
+	Disposable,
 	EventEmitter,
 	FileType,
 	l10n,
@@ -115,6 +116,7 @@ import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './h
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateDocuments, type ProjectDocuments } from './documents';
+import { canvasNotes, fileOn, type CanvasNote } from './documents/canvasPages';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
@@ -200,7 +202,7 @@ import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStudioInputInventory, stripSignedInFromVerification, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress, type StudioInputInventory, type TargetVerification } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
-import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { cancelledRun, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { parseCloudDrift, type CloudDriftView } from './deploy/cloudDrift';
 import { deployedText, environmentOfVarFile, isEnvironmentUndecided, type EnvironmentStates } from './deploy/environmentState';
 import { varFileChoices } from './deploy/varFileChoice';
@@ -242,6 +244,7 @@ import type { FinOpsService } from './finops/view';
 import { limitDiagnostics, parseCloudLimits, type CloudLimits } from './deploy/planChecks';
 import { openableRules } from './deploy/companyRules';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
+import { batchDetail, localRunDetail, runRows, sharedRunDetail, type parseRunKeys, type RunDetail } from './deploy/runHistory';
 import { scanWithTrivy } from './templates/trivyRunner';
 
 interface WorkspaceArchitecture {
@@ -802,6 +805,10 @@ export function activate(context: ExtensionContext): void {
 	let currentArchitectureName = l10n.t('Architecture');
 	let forgeHistory: ForgeHistory | undefined;
 	let documents: ProjectDocuments | undefined;
+	const layoutSaved = new EventEmitter<void>();
+	context.subscriptions.push(layoutSaved);
+	/** The notes of each saved canvas, for as long as it stays the same. */
+	const readNotes = new WeakMap<object, { readonly name: string; readonly notes: readonly CanvasNote[] }>();
 	let restoreCenter: { refresh(): void } | undefined;
 	// Restore Center (Stage 17): the service keeps architecture history; this records why things changed.
 	const historyConfig = () => workspace.getConfiguration('cloudforge.history');
@@ -3499,7 +3506,8 @@ export function activate(context: ExtensionContext): void {
 		onSelectVarFile: (architectureId, varFile) => onVarFileSelectedHook?.(architectureId, varFile),
 		onSetEngineChoice: (architectureId, choice) => { void setEngineChoice(architectureId, choice); },
 		onOpenCloudAccounts: async targetProvider => { await commands.executeCommand('cloudforge.openCloudAccounts', targetProvider); },
-		onKeepPage: async page => { await documents?.keep(page); },
+		onCanvasPages: async (key, architecture, message, post) => { await documents?.canvas(key, architecture, message, post); },
+		onLayoutSaved: () => layoutSaved.fire(),
 		async onExportArtifact(format, suggestedFileName, content, encoding) {
 			const folder = workspace.workspaceFolders?.[0]?.uri;
 			const defaultUri = folder ? Uri.joinPath(folder, suggestedFileName) : Uri.file(suggestedFileName);
@@ -3507,6 +3515,8 @@ export function activate(context: ExtensionContext): void {
 				? { 'CloudForge Project Bundle': ['zip'] }
 				: format === 'svg'
 				? { 'SVG Diagram': ['svg'] }
+				: format === 'schema'
+				? { [l10n.t('Database Schema')]: [suggestedFileName.split('.').pop() ?? 'sql'] }
 				: format === 'pptx'
 				? { [l10n.t('PowerPoint Presentation')]: ['pptx'] }
 				: format === 'html'
@@ -4231,6 +4241,8 @@ export function activate(context: ExtensionContext): void {
 	let coordinatorBatchCursorGap = false;
 	let coordinatorLoadingMoreOps = false;
 	let coordinatorUnavailableMessage: string | undefined;
+	/** Set once the Deployment Center asked for the list, so a project change reloads it. */
+	let coordinatorListWanted = false;
 	const coordinatorArchIdByLocalId = new Map<string, string>();
 	let coordinatorPollTimer: ReturnType<typeof setTimeout> | undefined;
 	let coordinatorPollGeneration = 0;
@@ -4332,6 +4344,7 @@ export function activate(context: ExtensionContext): void {
 		coordinatorViewRefresh = setTimeout(() => {
 			coordinatorViewRefresh = undefined;
 			deploymentCenter.update(deployCenterState());
+			deployPlanPanel.update(planGraphPage());
 		}, 80);
 	}
 
@@ -4475,8 +4488,74 @@ export function activate(context: ExtensionContext): void {
 		return out;
 	}
 
+	function clearSharedRunSelection(): void {
+		coordinatorSelectedRun = undefined;
+		coordinatorOperations = [];
+		coordinatorNextOpCursor = undefined;
+		coordinatorEvents = [];
+		coordinatorSelectedBatch = undefined;
+		coordinatorBatchEvents = [];
+	}
+
+	/** What one row of the run history opens to. */
+	async function readRunDetail(key: string): Promise<RunDetail | undefined> {
+		const [kind, id] = key.split(':');
+		if (kind === 'run') {
+			const run = deployRuns.find(item => item.id === id);
+			return run && localRunDetail(run);
+		}
+		const res = await callService<unknown>('coordinatorGetRun', kind === 'batch' ? { batchId: id } : { runId: id, operationLimit: 500 });
+		if (!res.ok) { return undefined; }
+		if (kind === 'batch') {
+			const batch = parseCoordinatorBatchEnvelope(res.value);
+			return batch && batchDetail(batch.batch);
+		}
+		const run = parseCoordinatorGetRun(res.value);
+		return run && sharedRunDetail(run);
+	}
+
+	/** Deletes records of past runs after one confirmation. The cloud and the Terraform state are not touched. */
+	async function deleteRuns(keys: NonNullable<ReturnType<typeof parseRunKeys>>): Promise<void> {
+		const count = keys.runs.length + keys.shared.length + keys.batches.length;
+		const confirm = l10n.t('Delete');
+		const picked = await window.showWarningMessage(
+			count === 1 ? l10n.t('Delete this run from the history?') : l10n.t('Delete {0} runs from the history?', count),
+			{ modal: true, detail: l10n.t('This deletes the record only. Nothing changes in the cloud or in the Terraform state. The record cannot be brought back.') },
+			confirm,
+		);
+		if (picked !== confirm) { return; }
+		let deleted = 0;
+		const local = new Set(keys.runs);
+		const kept = deployRuns.filter(run => !local.has(run.id) || run.state === 'running');
+		if (kept.length < deployRuns.length) {
+			deleted += deployRuns.length - kept.length;
+			deployRuns = kept;
+			await context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
+			if (deployViewingHistory && local.has(deployViewingHistory)) { deployViewingHistory = undefined; }
+		}
+		// The service takes 200 ids at a time.
+		const shared = [...keys.shared.map(id => ({ runId: id })), ...keys.batches.map(id => ({ batchId: id }))];
+		for (let at = 0; at < shared.length; at += 200) {
+			const part = shared.slice(at, at + 200);
+			const res = await callService<unknown>('coordinatorDeleteRuns', { runIds: part.flatMap(item => 'runId' in item ? [item.runId] : []), batchIds: part.flatMap(item => 'batchId' in item ? [item.batchId] : []) });
+			if (!res.ok) {
+				void window.showErrorMessage(coordinatorErrorMessage(res.error.code));
+				break;
+			}
+			if (isRecord(res.value) && Array.isArray(res.value.runIds) && Array.isArray(res.value.batchIds)) {
+				deleted += res.value.runIds.length + res.value.batchIds.length;
+			}
+		}
+		if (shared.length) { await refreshCoordinatorRuns(); }
+		refreshDeployCenter();
+		if (deleted < count) {
+			void window.showInformationMessage(l10n.t('{0} of {1} runs were deleted. CloudForge keeps runs that are still going, whose outcome it does not know, or that another project shares.', deleted, count));
+		}
+	}
+
 	async function refreshCoordinatorRuns(): Promise<void> {
-		const res = await callService<unknown>('coordinatorListRuns', { limit: 50 });
+		coordinatorListWanted = true;
+		const res = await callService<unknown>('coordinatorListRuns', { limit: 200 });
 		if (!res.ok) {
 			if (res.error.code === 'SERVICE_UNAVAILABLE') {
 				coordinatorUnavailableMessage = l10n.t('Shared deployment coordinator is unavailable.');
@@ -4495,6 +4574,16 @@ export function activate(context: ExtensionContext): void {
 		coordinatorUnavailableMessage = undefined;
 		coordinatorRuns = parsed.entries.filter((entry): entry is CoordinatorRunSummary => entry.type === 'run');
 		coordinatorBatches = parsed.entries.filter((entry): entry is CoordinatorBatchSummary => entry.type === 'batch');
+		if (!parsed.nextCursor) {
+			// A finished run whose architecture was deleted is no longer in the list, so its details close too.
+			const runId = coordinatorSelectedRun?.runId;
+			if (coordinatorSelectedRun && isCoordinatorRunTerminal(coordinatorSelectedRun.status) && !coordinatorRuns.some(run => run.runId === runId) && !coordinatorBatches.some(batch => batch.children.some(child => child.runId === runId))) {
+				clearSharedRunSelection();
+			}
+			if (coordinatorSelectedBatch && isCoordinatorBatchTerminal(coordinatorSelectedBatch.status) && !coordinatorBatches.some(batch => batch.batchId === coordinatorSelectedBatch?.batchId)) {
+				clearSharedRunSelection();
+			}
+		}
 		refreshCoordinatorView();
 	}
 
@@ -5150,18 +5239,9 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	function planGraphPage(): PlanGraphPage {
-		const history = deployRuns.filter(run => !provider.getGraph() || run.architectureId === provider.getGraph()!.architectureId).map(run => ({
-			id: run.id,
-			title: describeRunState(run.state, run.kind),
-			state: run.state,
-			startedAt: run.startedAt,
-			durationMs: run.durationMs,
-			counts: run.state === 'cancelled' ? `${run.operations?.length ?? 0} planned changes, none applied` : `${run.add} added, ${run.change} changed, ${run.remove} destroyed${run.errors ? `, ${run.errors} errors` : ''} (${formatDuration(run.durationMs)})`,
-			detailed: !!run.operations,
-		}));
 		const past = deployViewingHistory ? deployRuns.find(run => run.id === deployViewingHistory) : undefined;
 		if (past) {
-			return historyPage(past, history);
+			return historyPage(past);
 		}
 		const reviewed = deployReviewed ?? (deployPhase === 'running' || deployPhase === 'finished' || deployCancelled ? deployRunPlan : undefined);
 		const graph = provider.getGraph();
@@ -5191,7 +5271,6 @@ export function activate(context: ExtensionContext): void {
 			timings: Object.fromEntries(resourceTimings(deployEvents, deployProgress?.resources)),
 			log: { entries: logEntries(deployEvents), raw: rawEventLines(deployEvents), diagnostics: diagnosticViews(diagnostics), gap: deployCursorGap },
 			...(applyStartedAt ? { applyStartedAt } : {}),
-			history,
 			canExport: deployPhase === 'running' || deployPhase === 'finished',
 			...(() => {
 				// Only an estimate of the same saved files is shown; otherwise none (never a stale price).
@@ -5207,7 +5286,7 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	/** Rebuilds a stored run from its operations and events, laid over the current architecture graph. */
-	function historyPage(run: RunRecord, history: PlanGraphPage['history']): PlanGraphPage {
+	function historyPage(run: RunRecord): PlanGraphPage {
 		const events = run.events ?? [];
 		const resources = progressFromEvents(events);
 		const terminal = run.state === 'cancelled' ? undefined : (run.state === 'lost' ? 'interrupted' : run.state);
@@ -5242,7 +5321,6 @@ export function activate(context: ExtensionContext): void {
 			timings: Object.fromEntries(resourceTimings(events)),
 			log: { entries: logEntries(events), raw: rawEventLines(events), diagnostics: diagnosticViews(run.diagnostics ?? []), gap: false },
 			applyStartedAt: run.startedAt,
-			history,
 			viewingHistory: run.id,
 			canExport: !!run.operations,
 			...(graph && graph.architectureId === run.architectureId ? placementFields() : {}),
@@ -6132,6 +6210,13 @@ export function activate(context: ExtensionContext): void {
 		if (action === 'chooseEngine') { void commands.executeCommand('cloudforge.deploy.chooseEngine'); return; }
 		if (action === 'companyRules') { void commands.executeCommand('cloudforge.deploy.companyRules'); return; }
 		if (action === 'graph') { void deployPlanPanel.show(); return; }
+		if (action === 'history') { void refreshCoordinatorRuns(); void deployPlanPanel.show('history'); return; }
+		if (action === 'closeSharedRun') {
+			stopCoordinatorPolling();
+			clearSharedRunSelection();
+			refreshCoordinatorView();
+			return;
+		}
 		if (action === 'log') { deployOutput.show(true); return; }
 		if (action === 'export') { void exportRun(); return; }
 		if (action === 'discard') {
@@ -6166,10 +6251,12 @@ export function activate(context: ExtensionContext): void {
 		}
 	}
 	const deploymentCenter = createDeploymentCenterView(deployCenterState, onDeployAction, () => { void loadDeployAccounts(); void refreshCoordinatorRuns(); }, onDeployAck);
-	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, () => deployViewingHistory ? undefined : (deployReviewed ?? deployRunPlan)?.plan.planned, {
+	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, () => deployViewingHistory ? undefined : (deployReviewed ?? deployRunPlan)?.plan.planned, () => runRows(deployRuns, coordinatorRuns, coordinatorBatches), {
 		onAction: action => onDeployAction(action),
 		onContext: value => { deployShowConnected = value; void context.workspaceState.update('cloudforge.deploy.showConnected', value); refreshDeployCenter(); },
 		onHistory: id => { deployViewingHistory = id; refreshDeployCenter(); },
+		onRunDetail: readRunDetail,
+		onDeleteRuns: keys => void deleteRuns(keys),
 		onLayout: (groupBy, collapsed) => { deployGroupBy = groupBy; deployCollapsed = new Set(collapsed); refreshDeployCenter(); },
 		// Same command as Reveal Resource in Canvas: selects the resource on the design canvas.
 		onReveal: nodeId => void commands.executeCommand('cloudforge.revealNodeInCanvas', nodeId),
@@ -6181,6 +6268,7 @@ export function activate(context: ExtensionContext): void {
 		deployPlanPanel,
 		{ dispose: () => { stopCoordinatorPolling(); if (coordinatorViewRefresh) { clearTimeout(coordinatorViewRefresh); coordinatorViewRefresh = undefined; } } },
 		commands.registerCommand('cloudforge.deploy.openPlanGraph', () => deployPlanPanel.show()),
+		commands.registerCommand('cloudforge.deploy.openRunHistory', () => { void refreshCoordinatorRuns(); return deployPlanPanel.show('history'); }),
 		provider.onDidChangeGraph(() => {
 			// A plan belongs to the architecture and source revision it was made for.
 			const graph = provider.getGraph();
@@ -8501,6 +8589,7 @@ export function activate(context: ExtensionContext): void {
 		pictures: canvasPictures,
 		architectureRenamed(architectureId, name, oldName) {
 			void canvasPictures.move(`name:${oldName}`, `name:${name}`);
+			void documents?.architectureRenamed(oldName, name);
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
 				return;
@@ -8521,10 +8610,21 @@ export function activate(context: ExtensionContext): void {
 			await changeRecorder.flushArchitecture(scope);
 			return saved.every(Boolean);
 		},
-		async architectureDeleted(scope, name, deletedId) {
+		canvasNotes: (architectureId, name) => canvasNotes(canvas.viewStateFor(architectureId, name), name).filter(note => !note.sticky).length,
+		async architectureDeleted(scope, name, deletedId, keepNotes) {
 			const project = projectControllerRef.current?.projectFolder();
 			const folder = project && isPathComponent(name) ? Uri.joinPath(project, 'architectures', name) : undefined;
 			await canvas.closeFor(scope);
+			const layout = keepNotes ? canvas.viewStateFor(scope.architectureId, name) : undefined;
+			if (layout && documents) {
+				// Its canvas remembers the pages, so a restored architecture shows them again.
+				const notes = canvasNotes(layout, name).filter(note => !note.sticky);
+				const kept = await documents.keepNotes(layout, notes);
+				await canvas.restoreLayout(scope, name, kept.layout);
+				if (kept.kept < notes.length) {
+					void window.showWarningMessage(l10n.t('{0} of {1} notes were kept as project pages. The others are still on the canvas of {2}, under Deleted architectures.', kept.kept, notes.length, name));
+				}
+			}
 			restorePanel.closeFor(scope.architectureId);
 			if (folder) {
 				const tabs = window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof TabInputText && isInFolder(tab.input.uri, folder) && !tab.isDirty);
@@ -8545,7 +8645,8 @@ export function activate(context: ExtensionContext): void {
 				await canvasPictures.move(`name:${name}`, deletedId);
 			}
 		},
-		async architectureRestored(deletedId, name) {
+		async architectureRestored(deletedId, name, before) {
+			if (before !== undefined && before !== name && !projectControllerRef.current?.current?.architectures.some(item => item.displayName === before)) { await documents?.architectureRenamed(before, name); }
 			await canvas.moveViewState([deletedId], `name:${name}`);
 			await canvasPictures.move(deletedId, `name:${name}`);
 		},
@@ -8596,6 +8697,7 @@ export function activate(context: ExtensionContext): void {
 			invalidateDeployReview(true);
 			void loadDeployAccounts();
 		}
+		if (coordinatorListWanted) { void refreshCoordinatorRuns(); }
 		projectChanged.fire();
 		terraformProviders.refresh();
 		refreshCoordinatorView();
@@ -8929,6 +9031,42 @@ export function activate(context: ExtensionContext): void {
 			return true;
 		},
 		projectName: () => projectControllerRef.current?.current?.displayName,
+		architectures: () => ({
+			here: projectControllerRef.current?.current?.architectures.map(item => item.displayName) ?? [],
+			deleted: projectControllerRef.current?.deletedArchitectures.map(item => item.displayName) ?? [],
+			...(provider.getGraph() ? { open: currentArchitectureName } : {}),
+		}),
+		onDidChangeArchitectures: listener => {
+			const parts = [projectChanged.event(listener), provider.onDidChangeGraph(() => listener())];
+			return new Disposable(() => { for (const part of parts) { part.dispose(); } });
+		},
+		notes: () => (projectControllerRef.current?.current?.architectures ?? []).flatMap(item => {
+			const layout = canvas.viewStateFor(item.architectureId, item.displayName);
+			if (!layout) { return []; }
+			const known = readNotes.get(layout);
+			if (known?.name === item.displayName) { return known.notes; }
+			const notes = canvasNotes(layout, item.displayName);
+			readNotes.set(layout, { name: item.displayName, notes });
+			return notes;
+		}),
+		onDidChangeNotes: layoutSaved.event,
+		pageOn: ref => {
+			const graph = provider.getGraph();
+			return graph && fileOn(canvas.viewStateFor(graph.architectureId, currentArchitectureName), ref);
+		},
+		openArchitecture: async name => {
+			const found = projectControllerRef.current?.current?.architectures.find(item => item.displayName.toLowerCase() === name.toLowerCase());
+			return !!found && await projectControllerRef.current?.openArchitecture(found.architectureId) === true;
+		},
+		showNote: async (note, keep) => {
+			const found = projectControllerRef.current?.current?.architectures.find(item => item.displayName === note.architecture);
+			if (!found || !await projectControllerRef.current?.openArchitecture(found.architectureId)) { return false; }
+			const graph = provider.getGraph();
+			if (!graph) { return false; }
+			await commands.executeCommand('cloudforge.openCanvas');
+			canvas.showNote(graph, note.ref, keep);
+			return true;
+		},
 	});
 
 	// CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas) & Status Bar indicator
@@ -9297,6 +9435,13 @@ export function activate(context: ExtensionContext): void {
 		changes,
 		bindStudio: handler => { studioRequest = handler; },
 		bindCanvasAsk: handler => { canvasAsk = handler; },
+		documentPassages: async (question, about, page) => await documents?.passages(question, about, page) ?? [],
+		documentPlace: path => documents?.place(path),
+		documentText: (passages, max) => documents?.written(passages, max),
+		documentTags: async () => await documents?.tags() ?? [],
+		documentMap: async () => await documents?.map() ?? '',
+		addPapers: async (papers, architecture, replace) => await documents?.addPapers(papers, architecture, replace) ?? [],
+		withdrawPapers: async papers => await documents?.withdrawPapers(papers) ?? [],
 		selectedNode: () => selectedNode,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,

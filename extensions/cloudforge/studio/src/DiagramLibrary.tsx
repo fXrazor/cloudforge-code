@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { memo, useMemo, useState, type DragEvent } from 'react';
-import { Columns3, LayoutGrid, Search, Workflow, X } from 'lucide-react';
+import { Columns3, Database, LayoutGrid, Search, Workflow, X } from 'lucide-react';
 import { ComponentThumbnail } from './ComponentLibrary.tsx';
 import { diagramDrawing, diagramGroups, diagramTemplates, findDiagrams } from './diagramTemplates.ts';
 import { MindMapIcon } from './MindMapMenu.tsx';
@@ -15,7 +15,7 @@ const Picture = memo(function Picture({ id }: { id: string }) {
 });
 const placing = (id: string, onAdd: (ready: string) => void) => ({ draggable: true, onDragStart: (event: DragEvent) => event.dataTransfer.setData('application/x-cloudforge-ready', 'diagram:' + id), onClick: () => onAdd('diagram:' + id) });
 
-const everyday = [{ id: 'mind-map', name: 'Mind map', Icon: MindMapIcon }, { id: 'flowchart', name: 'Flowchart', Icon: Workflow }, { id: 'kanban', name: 'Kanban', Icon: Columns3 }] as const;
+const everyday = [{ id: 'mind-map', name: 'Mind map', Icon: MindMapIcon }, { id: 'flowchart', name: 'Flowchart', Icon: Workflow }, { id: 'kanban', name: 'Kanban', Icon: Columns3 }, { id: 'erd', name: 'Database (ERD)', Icon: Database }] as const;
 
 /** Tiles for the Design section of the library: the diagrams people reach for most, and the way to all of them. */
 export function DiagramTiles({ onAdd, onAll }: { onAdd: (ready: string) => void; onAll: () => void }) {

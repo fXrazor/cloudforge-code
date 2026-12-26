@@ -8,6 +8,47 @@ export function conversationKey(scope: { readonly workspaceId: string; readonly 
 	return scope ? JSON.stringify([scope.workspaceId, scope.architectureId]) : 'scratch';
 }
 
+/** Something a message is about: an element of the canvas, a page of the project or a note on a canvas. */
+export interface CanvasTag {
+	/** A resource by its Terraform address, a drawing or a line by its id, a page as `page:` and its path, a note as `canvas:`, its architecture and its id. */
+	readonly ref: string;
+	readonly name: string;
+	readonly kind: string;
+}
+export const MAX_CANVAS_TAGS = 20;
+export const PAGE_TAG = 'page:';
+const isDocument = (ref: string) => /^(?:page|canvas):[^\r\n]{1,500}$/.test(ref);
+/** Whether a tag is a document. Its text goes along with the message. */
+export const isDocumentTag = ({ ref }: Pick<CanvasTag, 'ref'>) => isDocument(ref);
+
+/** What "@" in a message box looks for: the words after the last "@" before the caret. */
+export function mentionAt(text: string, caret: number): { readonly from: number; readonly words: string } | undefined {
+	const found = /(?:^|[\s(])@([^\n@]{0,60})$/.exec(text.slice(0, caret));
+	// Two spaces, or a space right after the sign: the person writes on and is not looking for anything.
+	return found && !/^\s|\s\s/.test(found[1]) ? { from: caret - found[1].length - 1, words: found[1] } : undefined;
+}
+/** The ones a person may mean, best first. */
+export function mentionsFor(all: readonly CanvasTag[], words: string, max = 8): CanvasTag[] {
+	const wanted = words.toLowerCase().split(/\s+/).filter(Boolean); const first = wanted[0] ?? '';
+	const rank = (tag: CanvasTag) => { const name = tag.name.toLowerCase(); return name.startsWith(first) ? 0 : name.split(/[\s_./-]+/).some(part => part.startsWith(first)) ? 1 : name.includes(first) ? 2 : 3; };
+	return all.filter(tag => { const text = `${tag.name} ${tag.kind} ${tag.ref}`.toLowerCase(); return wanted.every(word => text.includes(word)); }).map((tag, at) => ({ tag, at, rank: rank(tag) })).sort((a, b) => a.rank - b.rank || a.at - b.at).slice(0, max).map(item => item.tag);
+}
+
+/** The tags of a message from the canvas, or nothing when one of them is not a tag. */
+export function parseCanvasTags(value: unknown): CanvasTag[] | undefined {
+	if (!Array.isArray(value) || value.length > MAX_CANVAS_TAGS) { return undefined; }
+	const tags: CanvasTag[] = [];
+	for (const item of value) {
+		const { ref, name, kind } = (item ?? {}) as { ref?: unknown; name?: unknown; kind?: unknown };
+		if (typeof ref !== 'string' || !isDocument(ref) && !/^[\w.:"\[\]/-]{1,300}$/.test(ref) || typeof name !== 'string' || name.length > 200 || typeof kind !== 'string' || kind.length > 700) { return undefined; }
+		tags.push({ ref, name, kind });
+	}
+	return tags;
+}
+
+/** Leaves out what is not a tag, where a list may be longer than a message takes. */
+export const parseCanvasTagList = (tags: readonly CanvasTag[]): CanvasTag[] => tags.flatMap(tag => parseCanvasTags([tag]) ?? []);
+
 export interface StudioRequest {
 	type: 'studioRequest';
 	scope: string;
@@ -18,7 +59,11 @@ export interface StudioRequest {
 	answer?: string;
 	/** What the person filled in on a question card. */
 	fields?: Readonly<Record<string, string | readonly string[]>>;
+	/** The elements a message is about. */
+	tags?: readonly CanvasTag[];
 }
+/** How much of what the model can read at once the conversation takes. */
+export interface ChatFill { /** 100 is where the start of the chat is summed up. */ readonly percent: number; /** Nearly there. */ readonly near: boolean; readonly text: string; /** The start is being summed up now. */ readonly working?: boolean }
 export interface StudioState {
 	type: 'studioState';
 	scope: string;
@@ -28,6 +73,10 @@ export interface StudioState {
 	html: string;
 	/** The conversation, one part per message. Without it `html` is the whole page of a guided design. */
 	parts?: readonly { readonly key: string; readonly html: string }[];
+	/** The documents "@" can add. Only there when the canvas asked for them. */
+	mentions?: readonly CanvasTag[];
+	/** How full the conversation is. */
+	context?: ChatFill;
 	/** The conversation's own state, which stays the same when a file is saved. */
 	session?: string;
 	busy: boolean;

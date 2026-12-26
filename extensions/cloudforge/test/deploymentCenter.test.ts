@@ -715,7 +715,7 @@ test('Shared Runs renders cross-window list, duplicate-apply block, revision dri
 		},
 	}, 'n0nce', 'vscode-resource:');
 
-	assert.match(reviewHtml, /Shared Runs \(App-Wide\)/);
+	assert.match(reviewHtml, /Shared runs/);
 	assert.match(reviewHtml, /data-action="startSharedRun" disabled/, 'duplicate apply must disable Start shared run');
 	assert.match(reviewHtml, /Open active run \(awaitingApproval\)/);
 	assert.match(reviewHtml, /network-&lt;other&gt;/, 'escapes cross-window run displayName');
@@ -824,6 +824,18 @@ test('Shared Runs renders cross-window list, duplicate-apply block, revision dri
 	assert.match(interruptedHtml, /Reconciliation required \(interrupted\)/);
 	assert.match(interruptedHtml, /Cancellation does not roll back already-applied resources/);
 	assert.match(interruptedHtml, /data-action="startSharedRun">Start shared run/, 'terminal run no longer blocks starting a new run');
+	assert.match(interruptedHtml, /data-action="closeSharedRun">Close/);
+	assert.doesNotMatch(interruptedHtml, /shared-run-item"/, 'a finished run is in the run history, not in the panel');
+});
+
+test('the panel keeps past runs out and leads to the run history', async () => {
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const shared = { type: 'run', runId: 'deployment-run-2', architectureId: 'a', displayName: 'NEXT Project', status: 'succeeded', createdAt: '2026-12-21T10:00:00Z', updatedAt: '2026-12-21T10:01:00Z' } as const;
+	const html = buildDeploymentCenterHtml({ phase: 'idle', now: Date.parse('2026-12-26T10:00:00Z'), history: [], checks: [], coordinator: { runs: [shared], operations: [], events: [] } } as unknown as DeploymentCenterState, 'n0nce', 'vscode-resource:');
+	assert.doesNotMatch(html, /NEXT Project/);
+	assert.match(html, /data-action="history"[^>]*>Run history \(1\)/);
+	assert.match(html, /<details data-keep="shared"><summary>Shared runs<\/summary>/, 'closed while nothing is going on');
+	assert.equal(parseDeploymentCenterMessage({ type: 'history' }), 'history');
 });
 
 // ---- Stage 13 Shared Batches ---------------------------------------------------------------

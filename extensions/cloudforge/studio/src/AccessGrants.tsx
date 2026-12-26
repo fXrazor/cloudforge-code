@@ -114,7 +114,7 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 				{kubelet && <p className="faint">Uses the cluster's kubelet identity (kubelet_identity[0].object_id), which nodes use to pull images and reach storage.</p>}
 				{role?.level === 'admin' && <p role="alert">Broad access. Prefer a narrower role where one fits.</p>}
 				{problem && <p role="status">{problem}</p>}
-				{role && principal && !problem && <button type="button" disabled={busy} onClick={grant}>Grant {role.title.toLowerCase()}{target && target.id !== resource.id ? ' on ' + resourceTitle(target, architecture) : ''}{!isPrincipal ? ' to ' + principal.name : ''}</button>}
+				{role && principal && !problem && <button type="button" aria-busy={busy || undefined} disabled={busy} onClick={grant}>Grant {role.title.toLowerCase()}{target && target.id !== resource.id ? ' on ' + resourceTitle(target, architecture) : ''}{!isPrincipal ? ' to ' + principal.name : ''}</button>}
 				{status && <p role="status">{status}</p>}
 			</div>
 		</details>

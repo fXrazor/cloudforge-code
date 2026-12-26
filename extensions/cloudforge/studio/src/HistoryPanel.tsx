@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { Loading } from './Loading.tsx';
 import { useState } from 'react';
 import { History, RotateCcw } from 'lucide-react';
 import { historyGraph, liveForHistoryFile, type HistoryGraphNode } from './historyGraph.ts';
@@ -117,7 +118,7 @@ export function HistoryPanel({ state, live, onRefresh, onUndo, onOpenFile, onOpe
 					<li>Undo only changes files in this project. It never runs Terraform and does not change what is deployed.</li>
 				</ol>}
 			</details>
-			{!state && <p className="history-panel-note">Loading history…</p>}
+			{!state && <Loading className="history-panel-note">Loading history…</Loading>}
 			{state && !state.ok && <p className="history-panel-note is-error">{state.message ?? 'History is unavailable.'}</p>}
 			{state?.ok && nodes.length === 0 && (
 				<p className="history-panel-note">{state.scope?.kind === 'file' ? `No saved steps for ${state.scope.title} yet.` : 'No saved steps yet. A canvas save or a template add shows up here.'}</p>

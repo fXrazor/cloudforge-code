@@ -6,7 +6,8 @@ import { lineCrossings, withJumps } from './lineJumps.ts';
 import { newShapeColours, shapeSize } from './shapes.ts';
 import { storedShapeLook } from './shapeLook.ts';
 import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
+import { Position as Side, useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
+import { relationSides } from './schema.ts';
 import type { Action, Architecture, DesignConnection, DesignEndpoint, DesignMode, Position } from './model.ts';
 import { connectionElementIds, elementEndpoint, endpointPorts, type EndpointPort, endpointElementId, needsConnectionOverlay, pointEndpoint, projectPerimeterAnchor } from './connectionEndpoints.ts';
 import { canConnectEndpoints, connectableElements, connectionAnchor } from './designConnections.ts';
@@ -14,6 +15,8 @@ import { bendHandles, bendPatch, connectionBends, connectionDash, connectionPath
 import { isFloating } from './designEdgePresentation.ts';
 import { headFit, headScale, lineHead, trimPath } from './arrowHeads.ts';
 import { ConnectionTools } from './ConnectionTools.tsx';
+import { RelationMenu } from './RelationMenu.tsx';
+import { AskAiButton } from './AskAi.tsx';
 
 type Projector = { screenToFlowPosition: (point: Position) => Position };
 type Preview = { side: 'source' | 'target'; endpoint: DesignEndpoint; valid: boolean; label: string };
@@ -55,7 +58,12 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		const a = box(endpointElementId(link.source)!); const b = box(endpointElementId(link.target)!);
 		return a && b ? floatingAnchors(a, b) : undefined;
 	}
-	const sidesOf = (link: DesignConnection, usePreview = true) => { const f = floating(link, usePreview); return f ? { source: f.sourcePosition, target: f.targetPosition } : undefined; };
+	/** While a table is moved, its lines already leave from the side they will have when it is let go. */
+	const tableSides = (link: DesignConnection) => {
+		if (!link.relation || link.id === selectedId && preview) { return undefined; } const [a, b] = connectionElementIds(link).map(id => { const node = nodes.find(item => item.id === id); return node?.measured?.width && node.measured.height ? { ...node.internals.positionAbsolute, width: node.measured.width, height: node.measured.height } : undefined; });
+		const from = a ?? b; const to = b ?? a; return from && to ? relationSides(from, to) : undefined;
+	};
+	const sidesOf = (link: DesignConnection, usePreview = true) => { const facing = tableSides(link); if (facing) { const at = (side: 'input' | 'output') => side === 'input' ? Side.Left : Side.Right; return { source: at(facing.source), target: at(facing.target) }; } const f = floating(link, usePreview); return f ? { source: f.sourcePosition, target: f.targetPosition } : undefined; };
 	function anchor(link: DesignConnection, side: 'source' | 'target', usePreview = true): Position | undefined {
 		const float = floating(link, usePreview);
 		if (float) { return side === 'source' ? { x: float.sourceX, y: float.sourceY } : { x: float.targetX, y: float.targetY }; }
@@ -70,6 +78,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		if (handle && !drawing?.rotation && !endpoint.anchor) {
 			return { x: node.internals.positionAbsolute.x + handle.x + handle.width / 2, y: node.internals.positionAbsolute.y + handle.y + handle.height / 2 };
 		}
+		const facing = tableSides(link)?.[side]; if (facing && drawing && endpoint.anchor) { const { x, y } = node.internals.positionAbsolute; return { x: facing === 'input' ? x : x + (node.measured?.width ?? drawing.width), y: y + endpoint.anchor.y * drawing.height }; }
 		const element = drawing ?? architecture.resources.find(item => item.id === endpoint.elementId);
 		return element ? { x: point.x + node.internals.positionAbsolute.x - element.positions[mode].x, y: point.y + node.internals.positionAbsolute.y - element.positions[mode].y } : point;
 	}
@@ -188,12 +197,12 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		})}
 		{preview && selected && <span className="connection-drop-feedback" role="status" style={{ transform: `translate(${anchor(selected, preview.side)?.x ?? 0}px,${anchor(selected, preview.side)?.y ?? 0}px) scale(${1 / zoom})` }} data-valid={preview.valid}>{preview.label}</span>}
 		{selected && source && target && !sliding && <div ref={toolbar} className="selection-anchor connection-overlay-tools" style={{ transform: `translate(${world.x}px,${world.y}px) scale(${1 / zoom})`, width: toolWidth, '--selection-max-width': toolWidth + 'px' } as React.CSSProperties}>
-			<ConnectionTools connection={selected} dispatch={dispatch} onInsert={shape => {
+			<ConnectionTools relation={selected.relation && <RelationMenu architecture={architecture} connection={selected} dispatch={dispatch}/>} ask={architecture.connections.some(line => line.id === selected.id) && <AskAiButton architecture={architecture} ids={[selected.id]}/>} connection={selected} dispatch={dispatch} onInsert={shape => {
 				const id = crypto.randomUUID(); const size = shapeSize(shape);
 				dispatch({ type: 'canvas', command: { kind: 'insertOnLine', connectionId: selected.id, newConnectionId: crypto.randomUUID(), item: { id, kind: 'shape', shape, text: '', ...newShapeColours(shape, storedShapeLook()), ...size, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, members: [] } } });
 				onClose();
 			}} onDuplicate={onDuplicate} onClose={onClose}>
-				{!selected.id.includes('->') && <div className="endpoint-field-list">
+				{!selected.id.includes('->') && !selected.relation && <div className="endpoint-field-list">
 					{(['source', 'target'] as const).map(side => <EndpointField key={side} architecture={architecture} connection={selected} side={side} point={side === 'source' ? source : target} onChange={endpoint => update(side, endpoint)}/>)}
 				</div>}
 			</ConnectionTools>

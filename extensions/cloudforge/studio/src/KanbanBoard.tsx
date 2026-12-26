@@ -26,7 +26,7 @@ const shortDate = (due: string) => new Date(due + 'T12:00:00').toLocaleDateStrin
 const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
 
 /** A small panel beside something on the board. It sits above the canvas and keeps its size when zoomed. */
-function BesidePanel({ anchor, label, onClose, children }: { anchor: () => Element | null | undefined; label: string; onClose: () => void; children: ReactNode }) {
+export function BesidePanel({ anchor, label, onClose, children }: { anchor: () => Element | null | undefined; label: string; onClose: () => void; children: ReactNode }) {
 	const root = useRef<HTMLDivElement>(null); const close = useRef(onClose); close.current = onClose; const beside = useRef(anchor); beside.current = anchor;
 	useLayoutEffect(() => {
 		const panel = root.current; const from = beside.current()?.getBoundingClientRect(); if (!panel || !from) { return; }

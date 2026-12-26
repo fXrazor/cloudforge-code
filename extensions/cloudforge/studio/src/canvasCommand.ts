@@ -13,6 +13,8 @@ import { cardGrid, designPatterns, patternDrawing } from './designPatterns.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
 import { diagramFromMermaid, drawFlowchart, isMermaid, type Flowchart } from './mermaid.ts';
 import { quickAddMatches } from './quickAdd.ts';
+import { drawSchema, schemaSize } from './schemaDrawing.ts';
+import { readSchema, schemaKind } from './schemaText.ts';
 import { designDrawing } from './designDrawings.ts';
 import { designDrawingAsked } from '../../src/canvas/drawingRequest.ts';
 
@@ -37,6 +39,8 @@ export function commandChoices(text: string, catalogues: Catalogues, provider: P
 	const query = text.trim(); if (!query) { return []; }
 	const asked = design?.resources.length ? designDrawingAsked(query) : undefined;
 	if (asked) { return [{ id: 'design', title: `${asked[0].toUpperCase()}${asked.slice(1)} of this design`, detail: plural(design!.resources.length, 'resource'), icon: asked === 'mind map' ? 'mind' : 'diagram', draw: () => designDrawing(asked, design!, makeId) }]; }
+	const schema = schemaKind(query) ? readSchema(query)?.schema : undefined;
+	if (schema) { return [{ id: 'schema', title: `Draw ${schema.tables.length === 1 ? 'this table' : `these ${schema.tables.length} tables`}`, detail: 'Database diagram · ' + schemaSize(schema.tables.length, schema.relations.length), icon: 'diagram', draw: () => drawSchema(schema, { x: 0, y: 0 }, makeId) }]; }
 	if (isMermaid(query)) { return [{ id: 'mermaid', title: 'Draw this Mermaid diagram', detail: 'Mermaid', icon: 'code', draw: () => diagramFromMermaid(query, { x: 0, y: 0 }, makeId) }]; }
 	const real = canAddTerraform ? readPastedTerraform(text) : undefined;
 	const code = readTerraform(query) ?? readCloudFormation(query);

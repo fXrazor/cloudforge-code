@@ -822,7 +822,7 @@ function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus
 		{node.module && onInspectModule && <div className="tg-why-module" aria-label="Module inspection">
 			<div className="tg-why-pattern-head">
 				<strong>Module drill-down</strong>
-				<button type="button" className="tg-link" disabled={!!activeModuleState?.loading} onClick={() => onInspectModule(activeModulePath)}>
+				<button type="button" className="tg-link" aria-busy={!!activeModuleState?.loading || undefined} disabled={!!activeModuleState?.loading} onClick={() => onInspectModule(activeModulePath)}>
 					{activeModuleState?.loading ? 'Inspecting…' : activeInspection ? 'Refresh' : 'Inspect module'}
 				</button>
 			</div>
