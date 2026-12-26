@@ -6,8 +6,9 @@
 // The Markdown that documentation pages are stored as. One reader and one writer serve the page editor, the
 // cards on the canvas and the document view, so a page always looks the same and nothing is lost in between.
 
-export const markColours = ['yellow', 'red', 'orange', 'green', 'blue', 'purple', 'grey'] as const;
-export type MarkColour = typeof markColours[number];
+import { markColours, type MarkColour } from './pageColours.ts';
+
+export { markColours, type MarkColour };
 export interface Marks { readonly link?: string; readonly bold?: true; readonly italic?: true; readonly underline?: true; readonly strike?: true; /** The colour of the letters. */ readonly colour?: MarkColour; readonly highlight?: MarkColour; readonly code?: true; /** The text is a formula, in TeX. */ readonly math?: true }
 /** A run of text that looks the same throughout. A line break is a "\n" in the text. */
 export interface Run { readonly text: string; readonly marks: Marks }
@@ -26,6 +27,7 @@ export type Block =
 	| { readonly type: 'quote'; readonly blocks: readonly Block[] }
 	| { readonly type: 'callout'; readonly kind: CalloutKind; readonly blocks: readonly Block[] }
 	/** A line that opens and closes what is below it. */ | { readonly type: 'toggle'; readonly open: boolean; readonly runs: readonly Run[]; readonly blocks: readonly Block[] }
+	/** Blocks that belong together. */ | { readonly type: 'group'; readonly blocks: readonly Block[] }
 	/** Two to four columns beside each other. The widths are shares, such as 2 and 1. */ | { readonly type: 'columns'; readonly widths?: readonly number[]; readonly columns: readonly (readonly Block[])[] }
 	| { readonly type: 'table'; readonly align: readonly Align[]; /** The first row is the header. */ readonly rows: readonly (readonly Cell[])[]; /** The heading of the column the table is grouped by when it shows as a board. */ readonly board?: string }
 	| { readonly type: 'list'; readonly ordered: boolean; readonly start: number; readonly items: readonly ListEntry[] };
@@ -176,8 +178,9 @@ export function writeText(runs: readonly Run[]): string {
 const itemLine = /^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(?:\[([ xX])\](?:\s+|$))?(.*))?$/;
 const isItem = (line: string) => /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/.test(line) && !isRule(line);
 export const MAX_COLUMNS = 4;
+const isGroup = (line: string) => /^<!-- group -->\s*$/.test(line);
 const isRule = (line: string) => /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
-const isBlock = (line: string) => /^(?:#{1,6}\s|\s*(?:```|~~~)|>|<!-- (?:table |columns[ \d.]*-->|column -->|\/columns -->)|\$\$|<details(?: open)?>|<\/details>)/.test(line) || isRule(line) || isItem(line);
+const isBlock = (line: string) => /^(?:#{1,6}\s|\s*(?:```|~~~)|>|<!-- (?:table |\/?group -->|columns[ \d.]*-->|column -->|\/columns -->)|\$\$|<details(?: open)?>|<\/details>)/.test(line) || isRule(line) || isItem(line);
 const isDivision = (line: string | undefined) => !!line && line.includes('-') && /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
 const width = (space: string) => space.replace(/\t/g, '    ').length;
 
@@ -207,6 +210,12 @@ export function readPage(text: string, depth = 0, each?: (blocks: readonly Block
 		if (/^\s*\$\$/.test(line)) {
 			const one = /^\s*\$\$(.+?)\$\$\s*$/.exec(line); if (one) { out.push({ type: 'code', language: 'math', text: one[1].trim() }); at++; continue; }
 			const end = lines.findIndex((next, index) => index > at && /\$\$\s*$/.test(next)); if (end > 0) { out.push({ type: 'code', language: 'math', text: [line.replace(/^\s*\$\$/, ''), ...lines.slice(at + 1, end), lines[end].replace(/\$\$\s*$/, '')].join('\n').replace(/^\s*\n|\n\s*$/g, '').trim() }); at = end + 1; continue; }
+		}
+		if (depth < 6 && isGroup(line)) {
+			// A group that never ends is not a group.
+			let end = at + 1; let deep = 1; let code = '';
+			for (; end < lines.length; end++) { const mark = /^\s*(`{3,}|~{3,})/.exec(lines[end])?.[1]; if (mark && (!code || mark.startsWith(code))) { code = code ? '' : mark; } if (code) { continue; } if (isGroup(lines[end])) { deep++; } else if (/^<!-- \/group -->\s*$/.test(lines[end]) && !--deep) { break; } }
+			if (end < lines.length) { out.push({ type: 'group', blocks: readPage(lines.slice(at + 1, end).join('\n'), depth + 1) }); at = end + 1; continue; }
 		}
 		const columns = depth < 6 && /^<!-- columns([ \d.]*) ?-->\s*$/.exec(line);
 		if (columns) {
@@ -288,6 +297,7 @@ function writeBlock(block: Block): string {
 		case 'code': { const fence = '`'.repeat(Math.max(3, ...[...block.text.matchAll(/^`+/gm)].map(match => match[0].length + 1))); return fence + block.language + '\n' + block.text + '\n' + fence; }
 		case 'quote': case 'callout': return [...(block.type === 'callout' ? [`[!${block.kind.toUpperCase()}]`] : []), ...writePage(block.blocks).split('\n')].map(line => line ? '> ' + line : '>').join('\n');
 		case 'toggle': { const inside = writePage(block.blocks); return `<details${block.open ? ' open' : ''}>\n<summary>${single(block.runs).replace(/<(?=\/summary>)/g, '\\<')}</summary>\n${inside ? '\n' + inside + '\n' : ''}\n</details>`; }
+		case 'group': { const inside = writePage(block.blocks); return '<!-- group -->\n\n' + (inside ? inside + '\n\n' : '') + '<!-- /group -->'; }
 		// A viewer that does not know columns shows them below each other.
 		case 'columns': return [`<!-- columns${block.widths ? ' ' + block.widths.join(' ') : ''} -->`, ...block.columns.flatMap(column => { const text = writePage(column); return ['<!-- column -->', ...(text ? [text] : [])]; }), '<!-- /columns -->'].join('\n\n');
 		case 'list': return writeList(block, '');

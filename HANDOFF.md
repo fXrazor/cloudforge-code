@@ -60,6 +60,19 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## The page editor works like Capacities, 27 December 2026
+
+Claude, branch `claude/project-thread-wb40cx`, with a small pull request in cloudforge-agent. Not in an installer. Dale sent screenshots of Capacities and asked for the same behaviour, better, in place of what we had. Our own code; nothing was taken from Capacities.
+
+- **Select text**: `PageStrip.tsx`, a bar above the text with bold, italic, strikethrough, underline, further out and in, link, code, formula, colours, insert below, link to a page or resource, and AI. It waits until the mouse is let go; Esc sends it away.
+- **Colours**: `ColourPanel.tsx`, with search, the last one used (Ctrl+Shift+H) and 18 colours each for letters and background. `pageColours.ts` is the only table of colours. After a change there, paste what `colourRules` writes into `styles.css`; a test compares them. The seven old names still work. An older CloudForge shows the eleven new names as plain tags in the text.
+- **Choose a block** with the six dots or Ctrl+/: the block menu opens, and `PageDock.tsx` appears at the bottom of the tab or panel. `blockChoice.ts` holds what is chosen (a plugin), so it stays chosen through colours, moves and another kind. With a block chosen: arrows go to the next one, Shift+arrows take more, Ctrl+Shift+arrows move, Ctrl+D, Ctrl+G, Backspace, Enter back to the text, Esc lets go.
+- **Group** is new: `<!-- group -->` … `<!-- /group -->` in the Markdown. Ctrl+Shift+G lets go of it.
+- **Removed**: the bar that was always at the bottom, the old strip over text and the round colour buttons. Moving blocks to a page or a card of their own is now under Turn into.
+- **Italic was saved but could not be seen**: `font-synthesis: none` on `:root`, and our fonts have no slanted letters. `.markdown` now has `font-synthesis: style`. The same holds for any other text in the Studio.
+- The encrypted page (`secureViewer.ts`) had no rules for coloured letters; it has them now.
+- Checked: type check, 991 Studio tests, the editor in Chromium in light and dark, as a tab and in the panel beside the canvas. Not checked: Windows, the whole app, a real AI model.
+
 ## Database diagrams, feedback on clicks and the bar in pages, 26 December 2026
 
 Claude, branch `claude/project-thread-sqguli`, the same pull requests as the two sections below. Not in an installer.
@@ -82,7 +95,7 @@ Compared: dbdiagram, DrawSQL, ChartDB, drawDB, Azimutt, Mermaid. What we took is
 
 Dale likes the bar and the line menu of Capacities; ours is built from scratch.
 
-- `PageDock.tsx`: a bar at the bottom of every page. At a caret it has the look of the text and Insert; with several blocks chosen it changes to Turn into, Colour, Tag, Move, Copy, Delete. It replaces the old bar at the top. Shift+click on the six dots chooses the blocks up to there.
+- Replaced on 27 December, see the section above. `PageDock.tsx`: a bar at the bottom of every page. At a caret it has the look of the text and Insert; with several blocks chosen it changes to Turn into, Colour, Tag, Move, Copy, Delete. It replaces the old bar at the top. Shift+click on the six dots chooses the blocks up to there.
 - `pageMenu.tsx`: the menus, with rows that open more beside them. `pageMoves.ts`: tags, and blocks as a page of their own.
 - Only in CloudForge: blocks move to a page of their own or a new work item (documents), or a card beside it (canvas), and leave a link. The text goes only after the new page is written, message `split` in `pageProtocol.ts`.
 
