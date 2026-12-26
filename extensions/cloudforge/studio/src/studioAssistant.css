@@ -20,9 +20,11 @@
 .studio-assistant .sa-head svg { flex:none; }
 .studio-assistant aside { position:absolute; z-index:2; inset:48px 8px auto; max-height:calc(100% - 60px); overflow:auto; padding:12px; background:var(--panel-solid); border:1px solid var(--border); border-radius:12px; box-shadow:0 10px 38px #09092438; }
 .studio-assistant aside>button { display:block; text-align:left; width:100%; white-space:normal; overflow-wrap:anywhere; margin:6px 0; }
-.studio-assistant button,.studio-assistant select { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:5px 8px; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:8px; cursor:pointer; font:inherit; }
+.studio-assistant button { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:5px 8px; background:var(--input); color:var(--text); border:1px solid var(--border); border-radius:8px; cursor:pointer; font:inherit; }
 .studio-assistant .sa-row>button { flex:none; white-space:nowrap; }
-.studio .studio-assistant .sa-row>select { appearance:none; display:block; flex:0 1 190px; width:auto; min-width:55px; padding-right:24px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%); background-size:5px 5px; background-position:right 13px center,right 8px center; background-repeat:no-repeat; }
+.studio-assistant .sa-row>.sa-model { flex:0 1 auto; min-width:0; color:var(--muted); font-size:12px; }
+.sa-model span { overflow:hidden; text-overflow:ellipsis; }
+.sa-model svg { flex:none; }
 .studio-assistant button:hover,.studio-assistant summary:hover { background:var(--hover); }
 .studio-assistant button.primary { color:var(--on-accent,#fff); background: var(--accent-solid); }
 .studio-assistant button:disabled { opacity:.55; cursor:default; }
@@ -47,6 +49,8 @@
 .sa-input:focus-within { border-color:var(--accent); }
 .sa-input>small { display:block; padding:0 6px 2px; color:var(--muted); }
 .sa-input textarea { display:block; box-sizing:border-box; width:100%; min-height:32px; max-height:160px; padding:6px; border:0; outline:none; resize:none; background:transparent; color:inherit; font:inherit; }
+/* The box around it shows the focus. */
+.studio-assistant .sa-input textarea:focus-visible { outline:none; }
 .studio-assistant .sa-input button { min-height:28px; border-color:transparent; }
 .sa-offers { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:0 4px 4px; }
 .sa-offers small { color:var(--muted); }
@@ -65,6 +69,7 @@
 .agent-news>div { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
 .agent-news>div>svg { color:var(--agent,var(--accent)); }
 .agent-news span { color:var(--muted); }
+.agent-news>div>strong { padding:1px 7px; border-radius:7px; background:var(--agent); color:#fff; }
 .agent-news button { display:inline-flex; align-items:center; gap:4px; min-height:0; padding:1px 7px; border:1px solid var(--border); border-radius:7px; background:var(--input); color:var(--text); font-size:12px; cursor:pointer; }
 .agent-news-end { display:inline-flex; gap:4px; margin-left:auto; padding-left:6px; }
 .agent-code-note { margin:0 12px 8px; font-size:12px; }
@@ -96,7 +101,7 @@
 .sa-thread .actions button,.sa-thread .chips button { margin:0; }
 .sa-thread .link { min-height:0; padding:0; border:0; background:none; color:var(--accent-ink,var(--accent)); text-decoration:underline; }
 .sa-thread a { color:var(--accent-ink,var(--accent)); }
-.sa-thread .pill { padding:1px 7px; border-radius:8px; background:var(--input); font-size:11px; }
+.sa-thread .pill { align-self:center; padding:1px 7px; border-radius:8px; background:var(--input); font-size:11px; }
 .sa-thread .pill.ok { background:#2b8a3e; color:#fff; } .sa-thread .pill.bad { background:#c0392b; color:#fff; }
 .sa-thread .notice { margin:6px 0; padding:6px 9px; border-radius:8px; background:var(--input); }
 .sa-thread .notice.error { border:1px solid #c0392b; } .sa-thread .notice.warning { border:1px solid #b7791f; }

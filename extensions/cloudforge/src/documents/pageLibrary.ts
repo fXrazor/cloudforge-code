@@ -39,6 +39,6 @@ export function pageLibrary(files: readonly ReadFile[], folder: string): { pages
 }
 
 /** Only what other pages need to know about a page. Nothing in it changes while somebody only types, so nothing has to be sent then. */
-export const slimPage = (page: PageSummary): PageSummary => ({ ...page, properties: page.properties.filter(item => ['status', 'due', 'aliases', 'part of', 'blocked by'].includes(item.key.toLowerCase())), tasks: [], missing: [], resources: [], words: 0, created: 0, updated: 0, excerpt: '' });
+export const slimPage = (page: PageSummary): PageSummary => ({ ...page, properties: page.properties.filter(item => ['status', 'due', 'aliases', 'part of', 'blocked by', 'id', 'follows'].includes(item.key.toLowerCase())), tasks: [], missing: [], resources: [], words: 0, created: 0, updated: 0, excerpt: '' });
 /** What the graph draws and searches. */
 export const graphPage = (page: PageSummary): PageSummary => ({ ...page, tasks: [], words: 0, created: 0, updated: 0, excerpt: '' });

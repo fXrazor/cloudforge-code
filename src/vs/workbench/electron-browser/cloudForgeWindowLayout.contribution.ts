@@ -12,6 +12,7 @@ import type { ServicesAccessor } from '../../platform/instantiation/common/insta
 import { mainWindow } from '../../base/browser/window.js';
 import { ViewContainerLocation } from '../common/views.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../common/contributions.js';
+import { EditorGroupLayout, IEditorGroupsService } from '../services/editor/common/editorGroupsService.js';
 import { isHorizontal, IWorkbenchLayoutService, Parts } from '../services/layout/browser/layoutService.js';
 import { IPaneCompositePartService } from '../services/panecomposite/browser/panecomposite.js';
 
@@ -93,6 +94,15 @@ CommandsRegistry.registerCommand('_cloudforge.applyWindowLayout', async (accesso
 		layoutService.setSize(part, usesHeight(layoutService, part)
 			? { width: current.width, height: Math.min(state.size, Math.round(height / 2)) }
 			: { width: Math.min(state.size, Math.round(width / 4)), height: current.height });
+	}
+});
+
+// `vscode.getEditorLayout` and `vscode.setEditorLayout` use the window in front. That can be the CloudForge Agents
+// window, and the columns of the project must not go there.
+CommandsRegistry.registerCommand('_cloudforge.readEditorGrid', (accessor: ServicesAccessor): EditorGroupLayout => accessor.get(IEditorGroupsService).mainPart.getLayout());
+CommandsRegistry.registerCommand('_cloudforge.applyEditorGrid', (accessor: ServicesAccessor, layout: EditorGroupLayout): void => {
+	if (Array.isArray(layout?.groups)) {
+		accessor.get(IEditorGroupsService).mainPart.applyLayout(layout);
 	}
 });
 

@@ -13,7 +13,7 @@ import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, canConnectEndpoints, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
+import { applyCanvasCommand, canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ResizeAnchor, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { boxAt, elementsAt, nextBeneath } from './canvasHit.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, marqueeSkips, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
@@ -52,11 +52,12 @@ import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { AgentMarks } from './AgentMarks.tsx';
+import { LiveAgentPlayers } from './AgentPlayers.tsx';
 import { CloudChangeMarks } from './CloudChanges.tsx';
 import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
 import { MindMapMenu } from './MindMapMenu.tsx';
-import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, type MindCommand, type MindDrop, type MindPlace, type MindTemplate } from './mindMap.ts';
+import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, settleMindMaps, type MindCommand, type MindDrop, type MindPlace, type MindTemplate } from './mindMap.ts';
 import { DrawingPins, OpenDoc } from './DocCard.tsx';
 import { lineCrossings } from './lineJumps.ts';
 import { ShapeMenu } from './ShapeMenu.tsx';
@@ -69,13 +70,14 @@ import {
 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
-import { glideAt, planGlide } from './glide.ts';
+import { glideAt, planGlide, shownUnderNewIds } from './glide.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
 import { CanvasNodeCache, designCanvasNodes, keepMeasured } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
 import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews, drawingPins } from './canvasComments.ts';
-import type { HostCanvasAgentMark, HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
+import type { HostCanvasAgentMark, HostCanvasAgentPlayer, HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2, BookOpen, TriangleAlert } from 'lucide-react';
 import { resourceTitle } from './resourceNaming.ts';
@@ -166,7 +168,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	buildDraft, onBuildDraft, canvasComments, agentMarks, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	buildDraft, onBuildDraft, canvasComments, agentMarks, agentPlayers, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture: saved, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -207,6 +209,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	buildDraft?: import('../../src/canvas/studioAi.ts').BuildDraft;
 	onBuildDraft?: (action: 'changeApply' | 'changeDiscard') => void;
 	agentMarks?: readonly HostCanvasAgentMark[];
+	agentPlayers?: readonly HostCanvasAgentPlayer[];
 	cloudDrift?: CloudDriftView;
 	onOpenCloudChanges?: () => void;
 	onCanvasComment?: (commentId: string) => void;
@@ -223,6 +226,12 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const drawn = action.type === 'connect' || action.type === 'connectEndpoints' ? { ...action, style: { width: storedLineWidth(), ...('style' in action ? action.style : {}) } } : action;
 		return dispatchCanvasAction(mode, editArchitecture, drawn);
 	}, [mode, editArchitecture]);
+	/** While a corner of the selection is dragged, the canvas shows the design as it would be when let go. */
+	const [resizePreview, setResizePreview] = useState<{ scale: number; anchor: ResizeAnchor }>(); const resizing = useRef(false); if (resizePreview) { resizing.current = true; }
+	const architecture = useMemo(() => {
+		if (!resizePreview) { return saved; }
+		return settleMindMaps(saved, applyCanvasCommand(saved, { kind: 'resize', ids: selectedIds, mode, ...resizePreview }));
+	}, [saved, resizePreview, selectedIds, mode]);
 	const [nodes, setNodes] = useNodesState<CanvasNode>([]);
 	const openDoc = useContext(OpenDoc);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
@@ -418,22 +427,26 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// diagram is not re-measured and re-laid out after every edit.
 	const pushedNodes = useRef(new Map<string, CanvasNode>());
 	const shownNodes = useRef(nodes); shownNodes.current = nodes;
+	const addresses = useMemo(() => new Map(architecture.resources.map(resource => [resource.id, resourceIdentity(resource)])), [architecture.resources]);
+	const shownAddresses = useRef<ReadonlyMap<string, string>>(addresses);
 	useEffect(() => {
-		const pushed = pushedNodes.current; const shown = shownNodes.current;
-		const glide = shown[0]?.data.mode === displayNodes[0]?.data.mode && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches ? planGlide(shown, displayNodes) : undefined;
+		const pushed = pushedNodes.current; const shown = shownUnderNewIds(shownNodes.current, shownAddresses.current, addresses); shownAddresses.current = addresses;
+		const glide = !resizing.current && shown[0]?.data.mode === displayNodes[0]?.data.mode && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches ? planGlide(shown, displayNodes) : undefined;
 		const put = (elapsed: number) => (node: CanvasNode) => { const position = glide && !node.dragging && glideAt(glide, node.id, elapsed); return position ? { ...node, position } : node; };
 		setNodes(current => {
 			const live = new Map(current.map(node => [node.id, node]));
 			return displayNodes.map(node => pushed.get(node.id) === node ? live.get(node.id) ?? node : keepMeasured(node, live.get(node.id))).map(put(0));
 		});
 		pushedNodes.current = new Map(displayNodes.map(node => [node.id, node]));
+		// The size it was let go at is already on the canvas, so that change does not glide either.
+		if (!resizePreview) { resizing.current = false; }
 		if (!glide) { return; }
 		let frame = 0; let from: number | undefined;
 		const step = (now: number) => { from ??= now; const elapsed = now - from; setNodes(current => current.map(put(elapsed))); if (elapsed < glide.ms) { frame = requestAnimationFrame(step); } else { frame = 0; } };
 		frame = requestAnimationFrame(step);
 		// The next change starts from where things belong, not from halfway.
 		return () => { if (frame) { cancelAnimationFrame(frame); setNodes(current => current.map(put(glide.ms))); } };
-	}, [displayNodes, setNodes]);
+	}, [displayNodes, setNodes, addresses]);
 	// Only the drop-target container gets a new object; every other node keeps its identity, so React Flow
 	// does not rebuild 1,000 internal nodes on each drag step.
 	const flowNodes = useMemo(() => {
@@ -1193,12 +1206,12 @@ export const DesignCanvas = memo(function DesignCanvas({
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
 				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
 			>
-				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
+				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks} players={mode === 'visual' ? agentPlayers : undefined}/>}{!!agentPlayers?.length && mode === 'visual' && !presenting && !buildDraft?.team && <LiveAgentPlayers architecture={architecture} players={agentPlayers}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
 				{buildDraft && onBuildDraft && mode === 'visual' && !presenting && <BuildDraftView draft={buildDraft} architecture={architecture} onAction={onBuildDraft}/>}
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && <MindBranches items={architecture.items} drag={mindDrag} onPick={hand || pen || presenting ? undefined : (id, add) => { setSelectedConnectionId(''); onSelectionChange(add ? [...new Set([...selectedIds, id])] : [id]); bounds.current?.focus({ preventScroll: true }); }}/>}
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} onDuplicate={() => run('duplicate')} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
-				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
+				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onPreview={setResizePreview} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
 				{copyHandles && !mindDrag && <ConnectedCopyHandles id={selectedIds[0]} only={mindSides(architecture.items, selectedIds[0])} onSpawn={direction => {
 					const source = architecture.items.find(item => item.id === selectedIds[0]);
 					if (source) { spawnConnected(source, direction); }

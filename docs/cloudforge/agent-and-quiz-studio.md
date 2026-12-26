@@ -39,7 +39,8 @@ Written before the first change to the panel. A change that touches a row marked
 | CloudForge Agents window: server, architectures, live switch | `src/aiStudio/agents*.ts`, opened by `openAgents` in `aiStudio.ts` |
 | Building in one call | service `src/live/build.rs` (`cloudforge_build`) |
 | The library in memory, with references | service `src/knowledge/recall.rs` (`cloudforge_recall`, `recallLibrary`), `src/aiStudio/library.ts` |
-| The design drawn while the model writes it | `src/ai/toolInput.ts`, `src/aiStudio/buildDraft.ts`, `studio/src/BuildDraftView.tsx` |
+| The design drawn while the model writes it | `src/ai/toolInput.ts`, `src/aiStudio/buildDraft.ts`, `studio/src/BuildDraftView.tsx`; for CloudForge Agents also `follow` in the engine plugin's `door.ts` (step `write`) and `AgentDrafts` |
+| What CloudForge does before a model gets the message | the engine plugin's `door.ts`, `src/aiStudio/directBuild.ts` (steps `begin`, `plan`, `write`, `land`, `end`), service `src/knowledge/recall.rs` |
 | Live edits of several agents | service `src/live/` |
 | Agent marks on the canvas | `src/canvas/protocol.ts` (`CanvasAgents`), `studio/src/AgentMarks.tsx` |
 | CloudForge Superpower | cloudforge-agent `packages/cloudforge-context/src/superpower.ts`, `packages/cloudforge-plugin/skills/` |
@@ -84,12 +85,22 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 28. **An agent file cannot give itself rights.** It can switch tools off, never on, and its model is not used.
 29. **Asking for a design with nothing open** offers a new architecture (or project), and the request waits in its message box. It is not sent by itself, because the person has not agreed yet that a model reads that architecture.
 30. **CloudForge Orca is the name of our fork.** In the app it stays "CloudForge Agents". How to extend both forks: [extending-our-agents.md](extending-our-agents.md).
+31. **Ideas from tldraw and Vercel's v0, not their code.** tldraw's SDK is not open source and needs a licence in a product, so nothing of it is copied or added. What they do and where CloudForge does it:
+
+| Idea | In CloudForge |
+| --- | --- |
+| An agent acts through a fixed list of checked actions (tldraw) | `cloudforge_build`, `cloudforge_live_edit` and the canvas abilities behind `cloudforge_live_canvas` |
+| Each action shows while the model still writes (tldraw) | The draft over the canvas, for every provider |
+| The agent sees what the person looks at (tldraw) | The open architecture and the blocks a message names go along with it (`chatContext.ts`, `door.ts`) |
+| Facts are looked up before the model writes (v0) | One checked block of each resource type the message names (`examplesText`), whole designs for large requests |
+| A small model corrects known mistakes (v0) | Rules in the service without a model: provider setup, known old forms, every argument checked against the provider's schema. No model was trained |
+| A quick model for small edits (v0) | Not needed so far: another VM size takes about 2 seconds with the ordinary model |
 
 ## From a message to a changed file
 
 1. `aiStudio.ts` picks the agent (Architect unless the person chose another), checks the model and starts the engine with a grant for the open architecture.
 2. The engine asks the model through the bridge (`modelBridge.ts`), which uses the models connected in AI Providers (`src/ai/providerRuntime.ts`).
-3. The first message carries the brief and the library entries that fit. The Architect sends a design with `cloudforge_build`, and the canvas draws each block when its text is complete. Smaller tools stay for looking something up. When the service refuses it, the answer says what is wrong: the file and line, the setting, or the revision to use.
+3. The first message carries the brief and the library entries that fit. The Architect sends a design with `cloudforge_build`, and the canvas draws each block when its text is complete, in the chat and in CloudForge Agents, whichever provider the model comes from. A request that names a large known design (hub and spoke, landing zone) starts from that design in the library, and the model only adds what is missing. Smaller tools stay for looking something up. When the service refuses it, the answer says what is wrong: the file and line, the setting, or the revision to use.
 4. The chat shows the change with Apply, Compare and Discard. Apply uses the same checks and restore point as Learning Studio, and the agent hears with the next message what became of it.
 
 ## Trust boundaries
@@ -175,6 +186,33 @@ A whole project: a web shop on Azure with 25 resources in five parts, the same s
 | Five Builders at the same time | 20.6 s | 26.5 s |
 
 A real provider can be slower when several requests run at once, or refuse some of them. That was not measured.
+
+## Building speed with real models, 25 December 2026
+
+Measured in the app on Windows, from sending the message to the resources on the canvas, in an architecture with one resource group. One run each, with OpenCode's free models, whose speed varies.
+
+| Message | Model | Before | After |
+| --- | --- | --- | --- |
+| "Build an Azure Linux VM" | Big Pickle | 40 s, then Apply | about 5 s |
+| A private web shop (web app, SQL, key vault, private endpoints) | DeepSeek V4.1 Flash | 132 s, then Apply | 53 s |
+| The same web shop | Big Pickle | not measured | about 2 minutes |
+| A container app that reads storage without keys, with logging and an alert | DeepSeek V4.1 Flash | not measured | 42 s |
+| Hub and spoke with Azure Firewall, VPN gateway, bastion and three spokes | a free model | not measured | 53 resources after 6 s, all 69 after 34 s |
+| Private SQL database and a container app that reads its password as a secret | a free model | not measured | first block drawn after about 26 s, done after about 42 s |
+| "Change the VM size to Standard_D4s_v5" | a free model | not measured | 2 s |
+
+What made the difference, in this order:
+
+1. CloudForge hears the message before the model does, with every provider (`door.ts` in the engine's plugin, `POST …/direct` in `modelBridge.ts`). A request the library covers is built without the model, which only says so.
+2. For everything else the model gets the design and one checked block of each resource type the message names (`examplesText`). Before, it made about 30 calls to read those.
+3. A model that has these facts is asked for little thinking (`low`), unless the user chose a level. Big Pickle has no levels, so it stays slow on large designs.
+4. The service rewrites the link of a private DNS zone to the current provider's form when the checks refuse the old one. It also takes a whole design that was sent with `finish`.
+5. A large request starts from a whole design of the library (`recall.rs`, `then` in the answer of step `plan`).
+6. A refusal names the block and the argument, not only a line in a file the model does not have. `secret_name` is no longer taken for a secret: that refusal cost over a minute and pushed the model to a plain variable.
+
+Most of the waiting that is left is the model thinking before it writes. The draft shows blocks only once it writes.
+
+Claude Code and Codex as command-line agents are programs of their own and do not have this door. Models through a Claude or ChatGPT account use it, but were not timed.
 
 ## Checks
 

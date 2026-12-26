@@ -41,7 +41,7 @@ export interface LayoutGroup {
 	readonly active?: number;
 }
 
-/** The editor grid as `vscode.setEditorLayout` takes it; sizes are fractions, so any screen can use them. */
+/** The editor grid as the workbench takes it; sizes are fractions, so any screen can use them. */
 export interface LayoutGridNode {
 	readonly size?: number;
 	readonly groups?: readonly LayoutGridNode[];

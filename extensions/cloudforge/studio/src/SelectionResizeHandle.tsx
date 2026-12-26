@@ -8,7 +8,7 @@ import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
 import { LayoutGrid } from 'lucide-react';
 import { detectSpacingLayout, dragScale, selectionUnitBoxes, type Bounds, type SelectionUnitBox, type SpacingHandle } from './selectionGeometry.ts';
 import { resizeAnchors, type ConnectedCopyDirection, type ResizeAnchor } from './canvasOperations.ts';
-import { projectResize, type ResizeBox } from './resizeGeometry.ts';
+import { resizeBounds, type ResizeBox } from './resizeGeometry.ts';
 import type { Architecture, DesignMode, Position } from './model.ts';
 
 const oppositeCorner: Record<ResizeAnchor, ResizeAnchor> = { 'top-left': 'bottom-right', 'top-right': 'bottom-left', 'bottom-left': 'top-right', 'bottom-right': 'top-left' };
@@ -36,12 +36,14 @@ function previewSpacingBoxes(units: readonly SelectionUnitBox[], bands: readonly
  * - Miro-style interactive gap handles between adjacent units to equalize/adjust spacing live (1 undo step)
  */
 export function SelectionResizeHandle({
-	architecture, ids, mode, boxes: targets, onScale, onApplySpacing, onTidy
+	architecture, ids, mode, boxes: targets, onPreview, onScale, onApplySpacing, onTidy
 }: {
 	architecture: Architecture;
 	ids: string[];
 	mode: DesignMode;
 	boxes: ResizeBox[];
+	/** The size a corner is being dragged to, for the canvas to show; undefined once it is over. */
+	onPreview: (resize: { scale: number; anchor: ResizeAnchor } | undefined) => void;
 	onScale: (scale: number, anchor: ResizeAnchor) => void;
 	onApplySpacing: (axis: 'x' | 'y', gap: number) => void;
 	onTidy: () => void;
@@ -60,7 +62,7 @@ export function SelectionResizeHandle({
 	const spacing = useMemo(() => detectSpacingLayout(units), [units]);
 
 	const [scale, setScale] = useState<number>();
-	const drag = useRef<{ x: number; y: number; bounds: Bounds; boxes: ResizeBox[]; corner: ResizeAnchor; zoom: number }>(undefined);
+	const drag = useRef<{ x: number; y: number; bounds: Bounds; corner: ResizeAnchor; zoom: number }>(undefined);
 
 	const [activeGap, setActiveGap] = useState<{ axis: 'x' | 'y'; gap: number; handle: SpacingHandle; bands: SelectionUnitBox[][] }>();
 	const gapDrag = useRef<{ startClient: number; startGap: number; handle: SpacingHandle; bands: SelectionUnitBox[][]; zoom: number; moved: boolean }>(undefined);
@@ -75,21 +77,23 @@ export function SelectionResizeHandle({
 	})() : undefined;
 
 	if (!resizeBoundsBox && !unitBoundsBox) { return null; }
-	const shown = resizeBoundsBox && scale !== undefined && drag.current ? projectResize(drag.current.boxes, scale, oppositeCorner[drag.current.corner])?.bounds ?? resizeBoundsBox : resizeBoundsBox;
+	const shown = resizeBoundsBox && scale !== undefined ? resizeBounds(targets) : resizeBoundsBox;
 	const size = 12 / zoom;
 
 	const down = (event: ReactPointerEvent<HTMLDivElement>, corner: ResizeAnchor) => {
 		if (event.button !== 0 || drag.current || !resizeBoundsBox) { return; }
 		event.preventDefault(); event.stopPropagation();
 		event.currentTarget.setPointerCapture(event.pointerId);
-		drag.current = { x: event.clientX, y: event.clientY, bounds: resizeBoundsBox, boxes, corner, zoom }; setScale(1);
+		drag.current = { x: event.clientX, y: event.clientY, bounds: resizeBoundsBox, corner, zoom }; setScale(1);
 	};
 	const move = (event: ReactPointerEvent<HTMLDivElement>) => {
 		const start = drag.current; if (!start) { return; }
-		setScale(Math.round(dragScale(start.bounds, (event.clientX - start.x) / start.zoom, (event.clientY - start.y) / start.zoom, start.corner) * 100) / 100);
+		const next = Math.round(dragScale(start.bounds, (event.clientX - start.x) / start.zoom, (event.clientY - start.y) / start.zoom, start.corner) * 100) / 100;
+		if (next !== scale) { setScale(next); onPreview(next === 1 ? undefined : { scale: next, anchor: oppositeCorner[start.corner] }); }
 	};
+	const end = () => { if (drag.current) { drag.current = undefined; setScale(undefined); onPreview(undefined); } };
 	const up = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const start = drag.current; drag.current = undefined; setScale(undefined);
+		const start = drag.current; end();
 		if (!start) { return; }
 		const next = dragScale(start.bounds, (event.clientX - start.x) / start.zoom, (event.clientY - start.y) / start.zoom, start.corner);
 		if (Math.abs(next - 1) >= 0.01) { onScale(Math.round(next * 100) / 100, oppositeCorner[start.corner]); }
@@ -129,9 +133,9 @@ export function SelectionResizeHandle({
 
 	return <ViewportPortal>
 		{shown && shown.width > 0 && shown.height > 0 && <div className="selection-resize nodrag nopan" aria-hidden="true" style={{ translate: `${shown.x}px ${shown.y}px`, width: shown.width, height: shown.height, borderWidth: 1 / zoom }} data-active={scale !== undefined || undefined}>
-			{scale !== undefined && <span className="selection-resize-label" style={{ fontSize: 11 / zoom, padding: `${2 / zoom}px ${6 / zoom}px`, top: -22 / zoom, borderRadius: 4 / zoom }}>{Math.round(scale * 100)}%</span>}
+			{scale !== undefined && <span className="selection-resize-label" style={{ fontSize: 11 / zoom, padding: `${2 / zoom}px ${6 / zoom}px`, bottom: -26 / zoom, borderRadius: 4 / zoom }}>{Math.round(scale * 100)}%</span>}
 			{resizeAnchors.map(corner => <div key={corner} className="selection-resize-handle" data-corner={corner} title={'Drag ' + corner + ' corner to resize the selection'} style={{ width: size, height: size, [corner.endsWith('right') ? 'right' : 'left']: -size / 2, [corner.startsWith('bottom') ? 'bottom' : 'top']: -size / 2, borderWidth: 2 / zoom }}
-				onPointerDown={event => down(event, corner)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = undefined; setScale(undefined); }} onLostPointerCapture={() => { drag.current = undefined; setScale(undefined); }}/>) }
+				onPointerDown={event => down(event, corner)} onPointerMove={move} onPointerUp={up} onPointerCancel={end} onLostPointerCapture={end}/>) }
 		</div>}
 		{unitBoundsBox && scale === undefined && !activeGap && <button type="button" className="selection-tidy-button nodrag nopan" aria-label="Tidy up selection" title="Tidy up spacing and alignment"
 			style={{ translate: `${unitBoundsBox.x + unitBoundsBox.width + 8 / zoom}px ${unitBoundsBox.y}px`, width: tidySize, height: tidySize, borderRadius: 6 / zoom, borderWidth: 1.5 / zoom }}

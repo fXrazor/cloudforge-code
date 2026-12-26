@@ -25,6 +25,7 @@ import {
 } from 'vscode';
 import { modelFacts } from '../ai/model.ts';
 import { listenToToolInput } from '../ai/toolInput.ts';
+import { DirectLane, type DirectCanvas } from './directBuild.ts';
 import {
 	BridgeStream,
 	bearerMatches,
@@ -37,7 +38,8 @@ import {
 	parseBridgeRequest,
 	type BridgeMessage,
 	type BridgeModel,
-	type BridgePart
+	type BridgePart,
+	type BridgeRequest
 } from './aiStudioModel.ts';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -134,13 +136,13 @@ async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string,
 		const facts = chat.vendor === 'cloudforge' ? modelFacts.get(chat.id) : undefined;
 		models.push({
 			key, name: chat.vendor === 'cloudforge' ? chat.name : `${chat.name} (${chat.vendor})`, maxInputTokens: chat.maxInputTokens, maxOutputTokens: facts?.maxOutputTokens ?? 16384,
-			...(facts ? { ...(facts.local ? { localId: chat.id } : {}), local: facts.local, tools: facts.toolCalling, ...(facts.sizeBytes ? { sizeBytes: facts.sizeBytes } : {}) } : {})
+			...(facts ? { ...(facts.local ? { localId: chat.id } : {}), local: facts.local, tools: facts.toolCalling, ...(facts.sizeBytes ? { sizeBytes: facts.sizeBytes } : {}), source: facts.source, modelId: facts.modelId, ...(facts.price ? { price: facts.price } : {}) } : { source: chat.vendor })
 		});
 	}
 	return { models, chats };
 }
 
-export async function startModelBridge(): Promise<ModelBridge> {
+export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean }): Promise<ModelBridge> {
 	const key = randomBytes(32).toString('base64url');
 	let cached: Promise<{ models: BridgeModel[]; chats: Map<string, LanguageModelChat> }> | undefined;
 	const lookup = () => (cached ??= listModels().catch(error => {
@@ -149,6 +151,7 @@ export async function startModelBridge(): Promise<ModelBridge> {
 	}));
 	const changes = lm.onDidChangeChatModels(() => { cached = undefined; });
 	let nextId = 1;
+	const direct = canvas && new DirectLane(canvas);
 
 	const server: Server = createServer((req, res) => {
 		void (async () => {
@@ -163,11 +166,17 @@ export async function startModelBridge(): Promise<ModelBridge> {
 				res.end(JSON.stringify({ object: 'list', data: models.map(m => ({ id: m.key, object: 'model', owned_by: 'cloudforge' })) }));
 				return;
 			}
+			if (req.method === 'POST' && url.endsWith('/direct') && direct) {
+				const answer = JSON.stringify(await direct.ask(await readBody(req)).catch(() => ({})));
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end(answer);
+				return;
+			}
 			if (req.method !== 'POST' || !url.endsWith('/chat/completions')) {
 				fail(res, 404, 'Not found.');
 				return;
 			}
-			let request;
+			let request: BridgeRequest | string;
 			try {
 				request = parseBridgeRequest(await readBody(req));
 			} catch (error) {
@@ -184,12 +193,34 @@ export async function startModelBridge(): Promise<ModelBridge> {
 				fail(res, 404, `Model ${request.model} is not connected in CloudForge.`);
 				return;
 			}
-			const local = models.find(model => model.key === request.model)?.local;
-			const tools = local ? localTools(request.tools, url.includes(`${BRIDGE_CHAT_PATH}/`)) : request.tools;
-			const cts = new CancellationTokenSource();
-			res.on('close', () => cts.cancel());
+			const fromChat = url.includes(`${BRIDGE_CHAT_PATH}/`);
 			const id = `chatcmpl-cf${nextId++}`;
 			const stream = request.stream ? new BridgeStream(id, request.model) : undefined;
+			const finish = (parts: readonly BridgePart[]) => {
+				const usage = bridgeUsage(asked, parts);
+				if (stream) {
+					if (!res.headersSent) { res.writeHead(200, SSE); }
+					res.end(stream.end(usage));
+				} else {
+					res.writeHead(200, { 'content-type': 'application/json' });
+					res.end(JSON.stringify(bridgeCompletion(id, asked.model, parts, usage)));
+				}
+			};
+			// Whatever goes wrong on the short way, the model can still answer.
+			const taken = await direct?.take(request, fromChat).catch(() => undefined);
+			const asked = taken?.request ?? request;
+			if (taken?.parts) {
+				if (stream) {
+					res.writeHead(200, SSE);
+					for (const part of taken.parts) { res.write(stream.part(part)); }
+				}
+				finish(taken.parts);
+				return;
+			}
+			const local = models.find(model => model.key === asked.model)?.local;
+			const tools = local ? localTools(asked.tools, !fromChat && !!canvas?.live()) : asked.tools;
+			const cts = new CancellationTokenSource();
+			res.on('close', () => cts.cancel());
 			const parts: BridgePart[] = [];
 			// A model on this computer can be silent for minutes, before its first word or while it writes a long tool
 			// call. The engine must not take that for a lost connection.
@@ -206,7 +237,7 @@ export async function startModelBridge(): Promise<ModelBridge> {
 			}) : undefined;
 			try {
 				const response = await chat.sendRequest(
-					toChatMessages(request.messages, chat.vendor === 'cloudforge'),
+					toChatMessages(asked.messages, chat.vendor === 'cloudforge'),
 					{ tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), justification: 'CloudForge AI Studio runs your request with this model.', ...(writing ? { modelOptions: writing.modelOptions } : {}) },
 					cts.token
 				);
@@ -233,14 +264,13 @@ export async function startModelBridge(): Promise<ModelBridge> {
 				if (!parts.some(part => part.kind !== 'thinking') && !cts.token.isCancellationRequested) {
 					throw new Error('The model returned an empty answer. Try again, or choose another model.');
 				}
-				const usage = bridgeUsage(request, parts);
-				if (stream) {
-					if (!res.headersSent) { res.writeHead(200, SSE); }
-					res.end(stream.end(usage));
-				} else {
-					res.writeHead(200, { 'content-type': 'application/json' });
-					res.end(JSON.stringify(bridgeCompletion(id, request.model, parts, usage)));
+				const drawn = await direct?.answered(request, parts, fromChat).catch(() => undefined);
+				if (drawn) {
+					const said: BridgePart = { kind: 'text', text: `\n\n${drawn}` };
+					parts.push(said);
+					if (stream) { res.write(stream.part(said)); }
 				}
+				finish(parts);
 			} catch (error) {
 				const failure = bridgeFailure(error);
 				if (stream && res.headersSent) { res.end(stream.error(failure)); } else { fail(res, failure.status, failure.message); }

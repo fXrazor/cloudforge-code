@@ -16,6 +16,7 @@ import {
 	ThemeIcon,
 	TreeItem,
 	TreeItemCollapsibleState,
+	Uri,
 	ViewColumn,
 	window,
 	workspace,
@@ -32,7 +33,8 @@ import { registerCloudForgeChatParticipant } from './chatParticipant';
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
 import { ProposalDiffProvider } from './proposalDiff';
 import { aiConnections } from '../aiStudio/aiConnections.ts';
-import type { ChangeReview } from '../aiStudio/aiStudioModel.ts';
+import { agentOf } from '../aiStudio/agentsModel.ts';
+import { AGENTS_GRANT_LABEL, GRANT_LABEL, type ChangeReview } from '../aiStudio/aiStudioModel.ts';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
 import type { AiProviderView } from '../ai/model';
 import {
@@ -47,12 +49,15 @@ import {
 	parseSkillsList,
 	parseTopologyBlueprint,
 	parseTopologyBlueprintList,
+	removedBlocks,
+	touchedBlocks,
 	type LearningMode,
 	type LearningRecord,
 	type LearningStudioTab,
 	type McpGrantSummary,
 	type PinnedSkill,
 	type ProposalDraft,
+	type ProposalFile,
 	type SkillCategory,
 	type StudyGuideGraphNode,
 	type TopologyBlueprintSummary
@@ -64,7 +69,7 @@ export interface LearningGraph {
 	readonly workspaceId: string;
 	readonly architectureId: string;
 	readonly sourceRevision: string;
-	readonly nodes?: readonly StudyGuideGraphNode[];
+	readonly nodes?: readonly (StudyGuideGraphNode & { readonly sourceFile?: string | null })[];
 	readonly edges?: readonly unknown[];
 }
 
@@ -74,6 +79,10 @@ export interface LearningHost {
 	readonly onDidChangeGraph: Event<unknown>;
 	architectureName(): string | undefined;
 	reloadActiveArchitecture(): Promise<void>;
+	/** Changes on the canvas or in an editor that no file has yet. */
+	hasUnsavedWork(): boolean;
+	/** Goes back to a revision of the Restore Center. */
+	restoreTo(ref: { readonly workspaceId: string; readonly architectureId: string }, revisionId: string): Promise<boolean>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -448,7 +457,25 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		void window.showInformationMessage(statusMessage);
 	}
 
+	/** Where each applied proposal can go back to, for as long as this window is open. */
+	const undoTo = new Map<string, { readonly checkpoint: string; readonly sourceRevision: string | undefined }>();
+
 	/** `asked` is true when the person already pressed Apply on a card that names the change and its files. */
+	let landing: ((agent: string, addresses: readonly string[]) => void) | undefined;
+
+	/** The files of the architecture as they are now. A file that is not there yet is left out. Undefined when they cannot be read. */
+	async function currentFiles(graph: LearningGraph, names: readonly string[]): Promise<ProposalFile[] | undefined> {
+		const result = await commands.executeCommand<unknown>('_cloudforge.sourceFileUris', graph.workspaceId, graph.architectureId, graph.sourceRevision, names);
+		if (!isRecord(result) || result.ok !== true || !isRecord(result.value)) { return undefined; }
+		const uris = result.value;
+		const files = await Promise.all(names.map(async fileName => {
+			const uri = uris[fileName];
+			const bytes = typeof uri === 'string' && uri.startsWith('file:') ? await workspace.fs.readFile(Uri.parse(uri)).then(bytes => bytes, () => undefined) : undefined;
+			return bytes && { fileName, contents: new TextDecoder().decode(bytes) };
+		}));
+		return files.filter(file => !!file);
+	}
+
 	async function applyProposalGuarded(proposalId: string, asked = false): Promise<'applied' | 'outdated' | 'failed'> {
 		const graph = host.getGraph();
 		const proposal = store.record?.proposals.find(p => p.proposalId === proposalId);
@@ -509,16 +536,19 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			renderPanel();
 			return accepted.error.code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
+		const agent = agentOf(proposal.origin);
+		const before = agent && landing ? await currentFiles(graph, proposal.files.map(file => file.fileName)).catch(() => undefined) : undefined;
+		if (agent && before) { landing?.(agent, touchedBlocks(before, proposal.files)); }
 		// Restore Center: a checkpoint first, then the AI change as one attributable revision.
 		const historyRef = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
-		await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
+		const checkpoint = await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
 		noteHistoryIntent(historyRef, {
 			origin: 'ai',
 			operation: 'ai',
 			authoring: 'generated',
 			label: l10n.t('AI proposal: {0}', proposal.title),
 			description: proposal.summary.slice(0, 600),
-			agent: { source: (proposal.origin || 'agent').slice(0, 80), task: proposal.title.slice(0, 160), outcome: 'applied' },
+			agent: { source: (agent ?? proposal.origin).slice(0, 80), task: proposal.title.slice(0, 160), outcome: 'applied' },
 		});
 		const applied = await host.callService<unknown>('applyFocusedSaveBatch', {
 			workspaceId: graph.workspaceId,
@@ -527,6 +557,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			previewToken: preview.value.previewToken
 		});
 		if (!applied.ok) {
+			if (agent) { landing?.(agent, []); }
 			void window.showErrorMessage(l10n.t('Applying proposal changes failed ({0}).', applied.error.code));
 			await store.refresh();
 			renderPanel();
@@ -534,6 +565,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		}
 		statusMessage = l10n.t('Applied "{0}" ({1} file(s)).', proposal.title, proposal.files.length);
 		await host.reloadActiveArchitecture();
+		if (checkpoint) { undoTo.set(proposalId, { checkpoint, sourceRevision: host.getGraph()?.sourceRevision }); }
 		await store.refresh();
 		renderPanel();
 		return 'applied';
@@ -928,6 +960,15 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		commands.registerCommand('cloudforge.configureAiProviders', () => {
 			openLearningStudio('models');
 		}),
+		commands.registerCommand('_cloudforge.aiProviders', () => aiManager.getProviderViews()),
+		commands.registerCommand('_cloudforge.otherOpenRouterModels', () => aiManager.otherOpenRouterModels()),
+		commands.registerCommand('_cloudforge.addOpenRouterModel', (id: string) => aiManager.addOpenRouterModel(id)),
+		commands.registerCommand('_cloudforge.connectAiProvider', async (providerId: string) => {
+			const provider = (await aiManager.getProviderViews()).find(view => view.id === providerId);
+			const result = await (provider?.id === 'openrouter' && provider.connected ? aiManager.chooseOpenRouterModels() : aiManager.connectProvider(providerId));
+			if (result) { void window.showInformationMessage(result); }
+			await refreshAiViewsAndRender();
+		}),
 		commands.registerCommand('cloudforge.scanLocalModels', async () => {
 			const counts = await aiManager.scanLocalRuntimes();
 			statusMessage = l10n.t('Scanned local runtimes: {0} Ollama model(s), {1} LM Studio model(s).', counts.ollama, counts.lmstudio);
@@ -1021,13 +1062,41 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 	return {
 		read: async id => {
 			const proposal = await find(id);
-			return proposal && { title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName) };
+			return proposal && { title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName), agent: agentOf(proposal.origin) };
 		},
 		show: async (id, file) => {
 			const proposal = await find(id);
 			if (proposal) { await diffProvider.openFileDiff(proposal, file); }
 		},
 		apply: async id => await find(id) ? applyProposalGuarded(id, true) : 'failed',
-		discard: rejectProposal
+		safe: async id => {
+			const proposal = await find(id);
+			return !!proposal && !proposal.findings.length && !host.hasUnsavedWork() && !removedBlocks(host.getGraph()?.nodes ?? [], proposal.files).length;
+		},
+		undo: async id => {
+			const graph = host.getGraph();
+			const back = undoTo.get(id);
+			if (!graph || !back || back.sourceRevision !== graph.sourceRevision) {
+				await commands.executeCommand('cloudforge.restoreCenter.open', graph?.architectureId, back?.checkpoint, !!back);
+				return false;
+			}
+			return host.restoreTo({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, back.checkpoint);
+		},
+		discard: rejectProposal,
+		waiting: async () => {
+			const graph = host.getGraph();
+			if (!graph) { return undefined; }
+			const { workspaceId, architectureId } = graph;
+			const read = await host.callService<unknown>('getLearningRecord', { workspaceId, architectureId });
+			const record = read.ok ? parseLearningRecord(read.value) : undefined;
+			if (!record || host.getGraph()?.architectureId !== architectureId) { return undefined; }
+			const pending = record.proposals.filter(proposal => proposal.status === 'pending');
+			// The list on screen is drawn again only when something came in.
+			if (pending.some(proposal => !store.record?.proposals.some(known => known.proposalId === proposal.proposalId))) { await store.refresh(); }
+			// An agent that a person connected themself has the same kind of name, and was promised only to propose.
+			const connected = store.grants.some(grant => grant.active && !grant.revoked && ![GRANT_LABEL, AGENTS_GRANT_LABEL].includes(grant.clientLabel));
+			return { architectureId, changes: pending.flatMap(proposal => { const agent = agentOf(proposal.origin); return agent ? [{ id: proposal.proposalId, title: proposal.title, agent, ours: !connected && agent.startsWith('CloudForge ') }] : []; }) };
+		},
+		bindLanding: handler => { landing = handler; }
 	};
 }

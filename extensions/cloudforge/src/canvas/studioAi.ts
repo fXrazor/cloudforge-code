@@ -3,6 +3,11 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+/** The conversation belongs to the architecture, not to one saved revision of it. The canvas and the chat both use this key. */
+export function conversationKey(scope: { readonly workspaceId: string; readonly architectureId: string } | undefined): string {
+	return scope ? JSON.stringify([scope.workspaceId, scope.architectureId]) : 'scratch';
+}
+
 export interface StudioRequest {
 	type: 'studioRequest';
 	scope: string;
@@ -36,7 +41,10 @@ export interface BuildDraft {
 	readonly workspaceId: string;
 	readonly architectureId: string;
 	readonly title: string;
-	readonly nodes: readonly { readonly address: string; readonly dependsOn: readonly string[] }[];
+	/** `by` is the helper that writes the block, when several build together. */
+	readonly nodes: readonly { readonly address: string; readonly dependsOn: readonly string[]; readonly by?: string }[];
+	/** The helpers that build together now. */
+	readonly team?: readonly string[];
 	/** `ready` once it is checked and stored: then it can be applied. */
 	readonly state: 'writing' | 'checking' | 'ready' | 'applying';
 	readonly proposalId?: string;

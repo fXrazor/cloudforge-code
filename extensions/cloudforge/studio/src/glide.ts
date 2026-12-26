@@ -19,6 +19,23 @@ function absolute<T extends GlideNode>(nodes: readonly T[]) {
 	return (id: string | undefined) => { let x = 0; let y = 0; const seen = new Set<string>(); for (let node = id === undefined ? undefined : byId.get(id); node && !seen.has(node.id); node = node.parentId === undefined ? undefined : byId.get(node.parentId)) { seen.add(node.id); x += node.position.x; y += node.position.y; } return { x, y }; };
 }
 
+/**
+ * The shown elements under the ids they have now. The service numbers resources by their place in the list, so one that
+ * is added or removed gives the ones after it the id of a neighbour. By id alone each would slide in from that neighbour.
+ */
+export function shownUnderNewIds<T extends GlideNode>(shown: readonly T[], before: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>): readonly T[] {
+	const known = new Set(before.values()); const idOf = new Map<string, string>();
+	for (const [id, address] of now) { if (!idOf.has(address)) { idOf.set(address, id); } }
+	const follow = (id: string) => {
+		const address = before.get(id); if (address === undefined) { return id; }
+		const here = now.get(id); if (here === address) { return id; }
+		// Not a neighbour that took the id over, but the same resource with a new name.
+		return idOf.get(address) ?? (here !== undefined && !known.has(here) ? id : `gone:${address}`);
+	};
+	if (shown.every(node => follow(node.id) === node.id && (node.parentId === undefined || follow(node.parentId) === node.parentId))) { return shown; }
+	return shown.map(node => ({ ...node, id: follow(node.id), ...(node.parentId === undefined ? {} : { parentId: follow(node.parentId) }) }));
+}
+
 /** What has to slide, and for how long; `undefined` when everything can simply be put in place. */
 export function planGlide(shown: readonly GlideNode[], next: readonly GlideNode[]): Glide | undefined {
 	const old = new Map(shown.map(node => [node.id, node])); const was = absolute(shown); const willBe = absolute(next); const start = new Map<string, { x: number; y: number }>(); const end = new Map<string, { x: number; y: number }>(); let far = 0;

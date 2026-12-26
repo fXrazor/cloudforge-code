@@ -61,6 +61,12 @@ export interface ModelFacts {
 	readonly toolCalling: boolean;
 	readonly maxOutputTokens: number;
 	readonly sizeBytes?: number;
+	/** The provider's name, such as OpenRouter or Ollama. */
+	readonly source: string;
+	/** The provider's own id of the model. */
+	readonly modelId: string;
+	/** What it costs, where the provider says so. */
+	readonly price?: string;
 }
 
 /** Facts by `provider/model`, the id VS Code knows the model by. Filled each time the models are listed. */

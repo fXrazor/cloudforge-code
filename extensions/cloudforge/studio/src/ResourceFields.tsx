@@ -27,7 +27,7 @@ import { ResourceOutputs } from './ResourceOutputs.tsx';
 import { ResourceLinks } from './ResourceLinks.tsx';
 import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, hasRefBinding, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
-import { earlierCanvasName, hasNameArgument, namePatch, renameResource, resourceTitle } from './resourceNaming.ts';
+import { cloudName, hasNameArgument, namePatch, resourceTitle } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
 import { addressHint, addressRanges, AZURE_SUBNET_DELEGATIONS, blockHints, buildDelegationBlock, formatUtilizationLabel, inlineSubnetsToConvert, ipv4Range, ipv6Range, networkAddressPlan, nextFreeRange, planMultiAzSubnets, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
 import { inlineAwsSgRulesToConvert, inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, type InlineAwsSgRuleConversion, type InlineNsgRuleConversion, type InlineRouteConversion } from './providerFormRules.ts';
@@ -480,19 +480,16 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	}
 	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
-	const fixedName = hasSource && !hasNameArgument(resource) && resourceTitle(resource, architecture) === terraformIdentifier(resource) ? terraformIdentifier(resource) : undefined;
-	const earlierName = earlierCanvasName(resource, architecture);
-	const earlierRename = earlierName ? renameResource(resource, earlierName, architecture, !!hasSource) : undefined;
+	const fixedName = hasSource && !hasNameArgument(resource) && cloudName(resource, architecture?.variables) === terraformIdentifier(resource) ? terraformIdentifier(resource) : undefined;
 	// Only what the form does not show as a field of its own.
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path) && !paths.has(item.path) && item.path !== 'name' && item.path !== regionField);
 	return (
 		<div className="resource-fields">
 			<div className="resource-primary-name">
 				{fixedName ? <label>Name<input readOnly value={fixedName} title="This resource has no name in the cloud, so CloudForge shows its Terraform name. That name is fixed once the resource is saved." /></label>
-				: hasNameArgument(resource) || resourceTitle(resource, architecture) === terraformIdentifier(resource) ? <SchemaField name="Name" value={hasNameArgument(resource) && resource.settings.name || resource.name} definition={{name:'name',type:'string',description:hasSource ? 'Most clouds rebuild a resource when its name changes.' : 'The name in your cloud account.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/> : null}
-				{earlierName && <div className="earlier-canvas-name" role="note"><p>This was called “{earlierName}” on the canvas only. The canvas shows the resource name now.</p>
-					{!('problem' in earlierRename!) && <button type="button" className="quiet-button" title={hasSource ? 'Clouds usually rebuild a resource when its name changes' : undefined} onClick={() => dispatch({ type: 'update', id: resource.id, patch: { ...earlierRename!.patch, label: undefined } })}>Use as the name</button>}
-					<button type="button" className="quiet-button" onClick={() => dispatch({ type: 'update', id: resource.id, patch: { label: undefined } })}>Forget it</button></div>}
+				: hasNameArgument(resource) || cloudName(resource, architecture?.variables) === terraformIdentifier(resource) ? <SchemaField name="Name" value={hasNameArgument(resource) && resource.settings.name || resource.name} definition={{name:'name',type:'string',description:hasSource ? 'Most clouds rebuild a resource when its name changes.' : 'The name in your cloud account.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/> : null}
+				<label className="display-name">Display name<input value={resource.label ?? ''} placeholder={cloudName(resource, architecture?.variables)} maxLength={200} aria-describedby={resource.id + '-display-help'} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value || undefined } })} />
+					<small id={resource.id + '-display-help'}>Shown on the canvas only. You can change it at any time, it never changes the resource.</small></label>
 			</div>
 			{(() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));

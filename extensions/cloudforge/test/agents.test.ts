@@ -8,8 +8,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { Agents, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { agentConfig, agentsLayout, loopbackUrl, canvasMarks, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
+import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -43,6 +43,15 @@ test('agents: CloudForge Agent keeps the engine rules and uses connected models 
 	assert.equal(config.providers.cloudforge.env, undefined);
 });
 
+test('agents: opening the window puts an agent in front, and starts a chat only when there is none', () => {
+	const terminal = { id: 't', type: 'terminal', isActive: true };
+	assert.deepEqual([
+		agentInFront('id:a', [terminal])?.params,
+		agentInFront('id:a', [terminal, { id: 'c', type: 'agent-session' }, { id: 'x', type: 'terminal', launchAgent: 'claude' }])?.params,
+		agentInFront('id:a', [{ id: 'x', type: 'terminal', launchAgent: 'claude', isActive: true }])
+	], [{ agent: 'opencode2', target: { kind: 'existing', worktree: 'id:a' }, surface: 'chat', presentation: 'focused' }, { worktree: 'id:a', tabId: 'c' }, undefined]);
+});
+
 test('agents: two architectures with one name have their own tools', () => {
 	assert.equal(mcpServerName('Hub & Spoke', 'arch_01HXAB'), 'cloudforge-hub-spoke-hxab');
 	assert.notEqual(mcpServerName('Hub', 'arch_0001'), mcpServerName('Hub', 'arch_0002'));
@@ -70,12 +79,12 @@ test('agents: while they run the window shows nothing but their interface, excep
 	assert.ok(renderAgents({ ...view, state: 'off' }).includes('Start agents on A&lt;i&gt;'));
 });
 
-interface Bench { readonly agents: Agents; readonly root: string; readonly service: [string, Record<string, unknown>][]; open: { workspaceId: string; architectureId: string; name: string }; sent(): [string, Record<string, unknown>][]; confirm: boolean }
+interface Bench { readonly agents: Agents; readonly root: string; readonly service: [string, Record<string, unknown>][]; open: AgentsArchitecture; sent(): [string, Record<string, unknown>][]; confirm: boolean }
 
 function bench(environment: NodeJS.ProcessEnv = {}, root = mkdtempSync(path.join(tmpdir(), 'cf-agents-'))): Bench {
 	const service: Bench['service'] = [];
 	const layout = { dir: '', node: process.execPath, server: path.join(import.meta.dirname, 'fixtures', 'fakeAgentsServer.cjs'), web: '' };
-	const self: Bench = { root, service, confirm: true, open: { workspaceId: 'ws', architectureId: 'arch_0001', name: 'Hub' }, agents: undefined!, sent: () => readFileSync(path.join(root, 'agents', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
+	const self: Bench = { root, service, confirm: true, open: { workspaceId: 'ws', architectureId: 'arch_0001', name: 'Hub', project: 'Shop' }, agents: undefined!, sent: () => readFileSync(path.join(root, 'agents', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
 	let grants = 0;
 	const host: AgentsHost = {
 		dataRoot: root, environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...environment },
@@ -96,20 +105,58 @@ test('agents: the canvas marks what an agent holds, and for a moment what it cha
 		agents: [{ id: '1', name: 'Planner', claims: [{ address: 'azurerm_subnet.app' }] }, { id: '2', name: 'Builder', claims: [] }],
 		events: [{ sequence: 1, at, agent: 'Builder', kind: 'edited', addresses: ['azurerm_subnet.app', 'azurerm_subnet.db'] }, { sequence: 2, at, agent: 'Builder', kind: 'refused', addresses: ['azurerm_subnet.x'] }]
 	})!;
-	assert.deepEqual(canvasMarks(known, Date.parse(at) + 5000).map(m => [m.address, m.agent, m.state, m.colour]), [['azurerm_subnet.app', 'Planner', 'working', 0], ['azurerm_subnet.db', 'Builder', 'changed', 1]]);
-	assert.deepEqual(canvasMarks(known, Date.parse(at) + 60_000).map(m => m.address), ['azurerm_subnet.app']);
+	const given = new Map<string, number>();
+	const [first, second] = [agentColour('Planner', given), agentColour('Builder', given)];
+	assert.notEqual(first, second);
+	assert.deepEqual(canvasMarks(known, Date.parse(at) + 5000, given).map(m => [m.address, m.agent, m.state, m.colour]), [['azurerm_subnet.app', 'Planner', 'working', first], ['azurerm_subnet.db', 'Builder', 'changed', second]]);
+	assert.deepEqual(canvasMarks(known, Date.parse(at) + 60_000, given).map(m => m.address), ['azurerm_subnet.app']);
+});
+
+test('agents: on the canvas an agent stands where it was last, and one that only passed by goes again', () => {
+	const at = '2026-12-23T12:00:00Z', then = Date.parse(at), until = (minutes: number) => then + (10 + minutes) * 60_000;
+	const room = parseLiveRoom({
+		sequence: 3,
+		agents: [
+			{ name: 'Editor', doing: 'Subnets', claims: [{ address: 'a.claimed', until: until(-1) }] },
+			{ name: 'Claimer', claims: [{ address: 'b.claimed', until: until(1) }] },
+			{ name: 'Reader', claims: [] }
+		],
+		events: ['Editor', 'Claimer', 'Visitor'].map((agent, index) => ({ sequence: index + 1, at, agent, kind: 'edited', addresses: [agent + '.edited'] }))
+	})!;
+	const players = (after: number) => canvasPlayers(room, then + after, new Map()).map(player => [player.agent, player.at]);
+	const here = [['Editor', ['Editor.edited']], ['Claimer', ['b.claimed']], ['Reader', []]];
+	assert.deepEqual([players(5000), players(60_000)], [[...here, ['Visitor', ['Visitor.edited']]], here]);
+});
+
+test('agents: every agent has its own colour, and a proposal says who made it', () => {
+	const given = new Map<string, number>();
+	const names = Array.from({ length: AGENT_COLOURS.length }, (_, index) => `Claude ${index}`);
+	assert.equal(new Set(names.map(name => agentColour(name, given))).size, AGENT_COLOURS.length);
+	assert.equal(agentColour('Claude 3', given), given.get('Claude 3'));
+	assert.ok(agentColour('One more', given) < AGENT_COLOURS.length);
+	assert.deepEqual(['mcp:Claude Otter', 'blueprint', ''].map(agentOf), ['Claude Otter', undefined, undefined]);
+	// The Studio is another bundle with its own list.
+	const css = readFileSync(new URL('../studio/src/styles.css', import.meta.url), 'utf8');
+	assert.deepEqual([...css.matchAll(/\.agent-news > div\)\.colour-\d+ \{ --agent: (?<colour>#\w+)/g)].map(match => match.groups!.colour), [...AGENT_COLOURS]);
 });
 
 test('agents: start, share, live editing and stop leave nothing behind', async () => {
 	const b = bench();
 	try {
-		await b.agents.show();
+		// The person opens another architecture while CloudForge Agents starts.
+		const hub = b.open;
+		b.open = { ...hub, architectureId: 'arch_0000', name: 'Old' };
+		const shown = b.agents.show();
+		b.open = hub;
+		await shown;
+		assert.deepEqual(b.sent().filter(([method]) => method === 'repo.add').map(([, p]) => p.displayName), ['Hub']);
 		assert.equal(b.agents.view.message, '');
 		assert.equal(b.agents.view.state, 'ready');
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=first');
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=again');
 		assert.ok(b.sent().some(([method, p]) => method === 'settings.mutateAgentLaunch' && p.choice === 'ask'), 'agents ask before they act');
 		assert.ok(b.sent().some(([method, p]) => method === 'worktree.activate' && p.worktree === 'id:tree'));
+		assert.deepEqual([await b.agents.chosenFolder('tree'), await b.agents.chosenFolder('other')], [undefined, 'C:\\other']);
 
 		b.confirm = false;
 		await b.agents.setLive(true);
@@ -121,9 +168,12 @@ test('agents: start, share, live editing and stop leave nothing behind', async (
 		assert.deepEqual(b.service[0], ['setMcpGrantLive', { grantId: 'grant1', live: true }]);
 
 		// Another architecture never inherits the switch.
-		b.open = { workspaceId: 'ws', architectureId: 'arch_0002', name: 'Spoke' };
+		b.open = { workspaceId: 'ws', architectureId: 'arch_0002', name: 'Spoke', project: 'Shop' };
 		assert.equal(b.agents.view.elsewhere, 'Hub');
-		await b.agents.show();
+		// Asked twice at once, for example by a click and by the canvas.
+		await Promise.all([b.agents.show(), b.agents.show()]);
+		assert.equal(b.sent().filter(([method]) => method === 'mcpServers.add').length, 2);
+		assert.deepEqual(b.sent().filter(([method]) => method.startsWith('projectGroup.') && method !== 'projectGroup.list').map(([method, p]) => [method, p.name ?? p.groupId]), [['projectGroup.create', 'Shop'], ...Array(3).fill(['projectGroup.moveProject', 'group:Shop'])]);
 		assert.equal(b.agents.view.live, false);
 		assert.equal(b.agents.view.elsewhere, undefined);
 
@@ -253,4 +303,10 @@ test('agents: a coordinated run works on the built-in server', async () => {
 	await run.close();
 	assert.equal(run.id, 'run_abcd');
 	assert.deepEqual(tasks.map(t => t.status), ['completed', 'completed', 'completed']);
+});
+
+test('agents: one that began on a message is on the canvas before it changed anything', () => {
+	const now = Date.parse('2026-12-23T12:01:00Z');
+	assert.deepEqual(canvasPlayers(withWorking(room(1), new Map([['Otter', 'build a shop'], ['<b>Codex</b>', 'fix it']])), now, new Map()).map(({ agent, doing, at }) => [agent, doing, at]),
+		[['<b>Codex</b>', 'fix it', ['azurerm_subnet.app']], ['Otter', 'build a shop', []]]);
 });

@@ -7,6 +7,7 @@
 
 import { escapeHtml } from '../agent/agentModel.ts';
 import type { AgentsView } from './agentsModel.ts';
+import { PLACES_CSS, PLACES_SCRIPT } from './placesView.ts';
 
 const button = (action: string, label: string, kind: string) => `<button class="${kind}" data-action="${action}">${escapeHtml(label)}</button>`;
 
@@ -25,7 +26,7 @@ export function renderAgents(view: AgentsView): string {
 			return `<div class="empty">${view.state === 'failed' ? `<h2>CloudForge Agents stopped</h2>${problem(view.message)}` : '<h2>CloudForge Agents</h2>'}
 <p>Run several agents side by side on the architecture you have open: CloudForge Agent with your connected models, and Claude Code, Codex or another agent installed on this computer.</p>
 <ul class="plain"><li>They work in the architecture's folder and ask before they run a command or change a file.</li><li>They read the architecture through CloudForge. Changes come as proposals, until you turn on live editing at the top right of this window.</li><li>With live editing on, two agents never change the same block at once, and each live change can be undone in Restore Center.</li><li>They keep working when you close this window. They end when you stop them or close CloudForge.</li></ul>
-<div class="chips">${view.architecture ? button('agentsStart', view.state === 'failed' ? 'Start again' : `Start agents on ${view.architecture}`, 'primary') : '<p class="muted">Open an architecture first, so the agents have something to work on.</p>'}</div></div>`;
+<div class="chips">${view.architecture ? button('agentsStart', view.state === 'failed' ? 'Start again' : `Start agents on ${view.architecture}`, 'primary') : button('agentsChoose', 'Choose an architecture', 'primary')}</div></div>`;
 	}
 }
 
@@ -42,11 +43,13 @@ const AGENTS_CSS = `
 #agents > div { flex: none; }
 #agents .empty { padding: 16px 14px; overflow-y: auto; }
 #agents .plain { margin: 0 0 14px; padding-left: 18px; color: var(--vscode-descriptionForeground); line-height: 1.5; }
-#agents iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+#frame iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
 #agents .said { display: flex; align-items: center; gap: 10px; margin: 6px 10px; }
 #agents .said span { flex: 1; }
-#agents { position: relative; }
-#agents > #cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--vscode-editor-background); color: var(--vscode-descriptionForeground); }
+#agents > #place { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+#place .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#agents > #frame { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+#cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--vscode-editor-background); color: var(--vscode-descriptionForeground); }
 `;
 
 /** The workbench colors that the agents' interface takes over, so its window has the theme of the workbench. */
@@ -84,14 +87,15 @@ button:focus-visible, summary:focus-visible { outline: 1px solid var(--vscode-fo
 .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--violet); border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; vertical-align: -1px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
-${AGENTS_CSS}</style>
+${AGENTS_CSS}${PLACES_CSS}</style>
 </head>
 <body>
-<main id="agents"><div id="head"></div><div id="cover" role="status" hidden><span class="spin"></span> Opening CloudForge Agents…</div></main>
+<main id="agents"><div id="place"></div><div id="head"></div><div id="frame"><div id="cover" role="status" hidden><span class="spin"></span> Opening CloudForge Agents…</div></div></main>
 <script nonce="${nonce}">
 (function () {
 	const vscode = acquireVsCodeApi();
-	const pane = document.getElementById('agents');
+	const pane = document.getElementById('frame');
+	const place = document.getElementById('place');
 	const head = document.getElementById('head');
 	const cover = document.getElementById('cover');
 	const names = ${JSON.stringify(THEME_COLORS)};
@@ -131,7 +135,7 @@ ${AGENTS_CSS}</style>
 		pane.appendChild(node);
 		frame = { node, origin: url.origin, generation: m.generation };
 	}
-	const themes = new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', ...theme() }, frame.origin); } });
+${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', ...theme() }, frame.origin); } });
 	themes.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 	themes.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 	document.body.addEventListener('click', e => {
@@ -142,14 +146,16 @@ ${AGENTS_CSS}</style>
 		const m = event.data;
 		if (!m) { return; }
 		if (frame && event.source === frame.node.contentWindow) {
-			// The page in the frame can say that it is connected and ask to open a web link. CloudForge checks the link.
+			// The page in the frame can say that it is connected, which project was chosen, and ask to open a web link. CloudForge checks both.
 			if (event.origin !== frame.origin) { return; }
 			if (m.type === 'cloudforge-agents-ready') { uncover(); vscode.postMessage({ type: 'agentsReady' }); }
+			if (m.type === 'cloudforge-agents-place' && typeof m.worktree === 'string') { vscode.postMessage({ type: 'agentsPlace', text: m.worktree }); }
 			if (m.type === 'cloudforge-agents-open' && typeof m.url === 'string') { vscode.postMessage({ type: 'agentsOpen', text: m.url }); }
 			return;
 		}
 		if (m.type === 'agentsFrame') { openFrame(m); return; }
 		if (m.type !== 'agents') { return; }
+		if (m.place !== studio.place) { place.innerHTML = m.place; }
 		if (m.html !== studio.html) {
 			const held = head.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
 			head.innerHTML = m.html;

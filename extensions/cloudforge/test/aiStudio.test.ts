@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import {
+	asksForChange,
 	asksForDesign,
 	BRIDGE_KEY_ENV,
 	BridgeStream,
@@ -30,13 +31,13 @@ import {
 	type Transcript,
 	bridgeFailure,
 	bridgeUsage,
-	conversationKey,
 	localTools,
 	modelAdvice,
 	preferredModel,
 	recoveryDelay,
 	threadDelta
 } from '../src/aiStudio/aiStudioModel.ts';
+import { conversationKey } from '../src/canvas/studioAi.ts';
 import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
 
 test('engine layout matches what the cloudforge-agent bundle step writes', () => {
@@ -200,11 +201,11 @@ test('a question is answered by a click, by own words or not at all, and never o
 });
 
 test('a model on this computer is offered what the chat needs, and a coding agent keeps everything', () => {
-	const names = (tools: string[], chat: boolean) => localTools(tools.map(name => ({ name })), chat).map(tool => tool.name);
+	const names = (tools: string[], live: boolean) => localTools(tools.map(name => ({ name })), live).map(tool => tool.name);
 	const architect = ['question', 'read', 'shell', 'subagent', 'cloudforge_brief', 'cloudforge_path', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs', 'cloudforge_cloudforge_get_guide', 'cloudforge_cloudforge_live_edit'];
-	assert.deepEqual(names(architect, true), ['question', 'read', 'cloudforge_brief', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs']);
-	assert.ok(names(architect, false).includes('cloudforge_cloudforge_live_edit'), 'the Agents tab edits live');
-	assert.deepEqual(names([...architect, 'edit'], true), [...architect, 'edit']);
+	assert.deepEqual(names(architect, false), ['question', 'read', 'cloudforge_brief', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs']);
+	assert.ok(names(architect, true).includes('cloudforge_cloudforge_live_edit'), 'the Agents tab edits live');
+	assert.deepEqual(names([...architect, 'edit'], false), [...architect, 'edit']);
 });
 
 test('tool labels read as plain English, MCP prefixes included', () => {
@@ -235,6 +236,11 @@ test('panel HTML escapes model and tool text', () => {
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
 	const page = buildStudioHtml('NONCE', 'vscode-resource:');
 	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
+});
+
+test('only a request to change something counts as one', () => {
+	for (const text of ['add a subnet', 'Please connect the VM to the database', 'yes, do it', 'Yes.', 'can you remove the public IP?', 'ok now make it private']) { assert.ok(asksForChange(text), text); }
+	for (const text of ['what is a subnet?', 'why add a firewall?', 'how do I connect a VM?', 'explain this', 'yes but why?', 'is it safe to remove the gateway?']) { assert.ok(!asksForChange(text), text); }
 });
 
 test('quick actions show only with an architecture and name real agents', () => {
@@ -299,7 +305,7 @@ test('a turn that ends badly stops its spinners and can be tried again', () => {
 		const after = applyEvent(start, event);
 		assert.equal(after.busy, false);
 		assert.equal((after.items[0] as { status: string }).status, 'failed');
-		assert.match(renderStudioItem(after.items[1]), /data-action="retry"/);
+		assert.match(renderStudioItem(after.items[1]), /data-action="retry"[^]*data-action="chooseModel"/);
 	}
 	assert.doesNotMatch(renderStudioItem(applyEvent({ ...start, busy: false }, { type: 'disconnected', message: 'x' }).items[1]), /retry/, 'nothing was being answered');
 });

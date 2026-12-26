@@ -13,6 +13,8 @@ import { cardGrid, designPatterns, patternDrawing } from './designPatterns.ts';
 import { docCard, docKinds, type DocKind } from './elementDocs.ts';
 import { diagramFromMermaid, drawFlowchart, isMermaid, type Flowchart } from './mermaid.ts';
 import { quickAddMatches } from './quickAdd.ts';
+import { designDrawing } from './designDrawings.ts';
+import { designDrawingAsked } from '../../src/canvas/drawingRequest.ts';
 
 export interface CommandChoice {
 	readonly id: string; readonly title: string; readonly detail: string; readonly icon: 'pattern' | 'card' | 'mind' | 'code' | 'diagram' | 'real';
@@ -31,8 +33,10 @@ const plural = (count: number, one: string) => count + ' ' + one + (count === 1 
 const named = (name: string) => { const text = name.replace(/\b(?:aks|eks|gke|ecs|ecr|acr|ec2|rds|s3|sqs|sns|iam|vpc|vnet|nsg|vm|sql|dns|cdn|waf|api|nat|vpn|kv|lb|alb|nlb|efs|emr|kms)\b/gi, word => word.toLowerCase() === 'vnet' ? 'VNet' : word.toUpperCase()); return text[0].toUpperCase() + text.slice(1); };
 
 /** Everything the text can become, most likely first. */
-export function commandChoices(text: string, catalogues: Catalogues, provider: Provider | undefined, makeId: () => string, /** Where Terraform can go: the files of the open architecture, or a sketch that keeps it for its project. */ canAddTerraform: boolean | 'sketch' = false): CommandChoice[] {
+export function commandChoices(text: string, catalogues: Catalogues, provider: Provider | undefined, makeId: () => string, /** Where Terraform can go: the files of the open architecture, or a sketch that keeps it for its project. */ canAddTerraform: boolean | 'sketch' = false, design?: Architecture): CommandChoice[] {
 	const query = text.trim(); if (!query) { return []; }
+	const asked = design?.resources.length ? designDrawingAsked(query) : undefined;
+	if (asked) { return [{ id: 'design', title: `${asked[0].toUpperCase()}${asked.slice(1)} of this design`, detail: plural(design!.resources.length, 'resource'), icon: asked === 'mind map' ? 'mind' : 'diagram', draw: () => designDrawing(asked, design!, makeId) }]; }
 	if (isMermaid(query)) { return [{ id: 'mermaid', title: 'Draw this Mermaid diagram', detail: 'Mermaid', icon: 'code', draw: () => diagramFromMermaid(query, { x: 0, y: 0 }, makeId) }]; }
 	const real = canAddTerraform ? readPastedTerraform(text) : undefined;
 	const code = readTerraform(query) ?? readCloudFormation(query);

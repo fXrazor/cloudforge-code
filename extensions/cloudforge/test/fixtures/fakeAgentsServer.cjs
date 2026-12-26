@@ -13,11 +13,14 @@ const endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\cf-agents-${proces
 if (process.env.FAKE_AGENTS_FAIL) { console.error('The port is taken.'); process.exit(3); }
 writeFileSync(path.join(dir, 'environment.json'), JSON.stringify(process.env));
 const servers = new Map();
+const groups = [];
 let next = 1;
 const answers = {
 	'status.get': () => ({}),
 	'repo.add': p => ({ repo: { id: 'repo:' + p.path } }),
-	'worktree.list': () => ({ worktrees: [{ id: 'tree', repoId: 'repo:' + path.join(dir, '..', 'hub') }] }),
+	'projectGroup.list': () => ({ groups }),
+	'projectGroup.create': p => { groups.push({ id: 'group:' + p.name, name: p.name }); return { group: groups.at(-1) }; },
+	'worktree.list': () => ({ worktrees: [{ id: 'tree', repoId: 'repo:' + path.join(dir, '..', 'hub') }, { id: 'other', repoId: 'repo:other', path: 'C:\\other' }] }),
 	'mcpServers.list': () => ({ servers: [...servers].map(([id, name]) => ({ id, name })) }),
 	'mcpServers.add': p => {
 		if ([...servers.values()].includes(p.config.name)) { throw new Error('This host already has a server named ' + p.config.name); }

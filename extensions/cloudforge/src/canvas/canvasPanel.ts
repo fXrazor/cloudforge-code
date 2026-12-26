@@ -1038,12 +1038,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
-	private agents: CanvasAgents = { marks: [], renamed: [] };
+	private agents: CanvasAgents = { marks: [], players: [], renamed: [] };
 
 	/** The blocks agents hold or just changed. Renames stay known, so the next refresh keeps every position. */
 	setCanvasAgents(data: CanvasAgents): void {
 		this.agents = data;
-		if (this.ready) { this.post({ type: 'canvasAgents', marks: data.marks }); }
+		if (this.ready) { this.post({ type: 'canvasAgents', marks: data.marks, players: data.players }); }
 	}
 
 	private readonly agentCalls = new Map<string, (answer: Readonly<Record<string, unknown>> | undefined) => void>();
@@ -1094,7 +1094,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.canvasComments !== undefined) {
 					this.post({ type: 'canvasComments', data: this.canvasComments });
 				}
-				if (this.agents.marks.length) { this.post({ type: 'canvasAgents', marks: this.agents.marks }); }
+				if (this.agents.players.length) { this.post({ type: 'canvasAgents', marks: this.agents.marks, players: this.agents.players }); }
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
 				}
@@ -2141,9 +2141,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 			case 'studioRequest':
-				if (this.graph && message.scope === JSON.stringify([this.graph.workspaceId, this.graph.architectureId, this.graph.sourceRevision])) {
-					this.host.onStudioRequest?.(message);
-				}
+				this.host.onStudioRequest?.(message);
 				return;
 			case 'canvasComment':
 				await this.host.onCanvasComment?.(message.action, message.id);

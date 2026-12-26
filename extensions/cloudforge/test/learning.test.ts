@@ -20,7 +20,9 @@ import {
 	parseSkillsList,
 	parseTopologyBlueprint,
 	parseTopologyBlueprintList,
-	renderAiConnections
+	renderAiConnections,
+	removedBlocks,
+	touchedBlocks
 } from '../src/learning/model.ts';
 
 test('parses baked-in skills list and rejects malformed entries', () => {
@@ -496,4 +498,19 @@ test('the agent settings show each sign-in, what is wrong with it, and why the A
 	assert.match(agents, /Fast &lt;one&gt;/);
 	assert.match(agents, /cost-adviser, &lt;x&gt;\./);
 	assert.match(ready, /The model of the chat/);
+});
+
+test('a change that drops a block of a changed file is noticed', () => {
+	const nodes = [
+		{ resourceType: 'azurerm_subnet', name: 'app', sourceFile: 'main.tf' }, { resourceType: 'azurerm_subnet', name: 'db', sourceFile: 'main.tf' },
+		{ resourceType: 'azurerm_key_vault', name: 'kv', sourceFile: 'vault.tf' }, { resourceType: null, name: 'net', sourceFile: 'main.tf' }
+	];
+	assert.deepEqual(removedBlocks(nodes, [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {}\n# resource "azurerm_subnet" "db" {}\n' }]), ['azurerm_subnet.db']);
+	assert.deepEqual(removedBlocks(nodes, [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {}' }, { fileName: 'db.tf', contents: 'resource "azurerm_subnet" "db" {}' }]), []);
+});
+
+test('a proposal marks only the blocks it adds or changes', () => {
+	const before = [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {\n  name = "a"\n}\nresource "azurerm_subnet" "db" {\n  name = "b"\n}\n' }];
+	const after = [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {\n  name = "a"\n}\nresource "azurerm_subnet" "db" {\n  name = "c"\n}\nvariable "size" {}\n' }, { fileName: 'kv.tf', contents: 'resource "azurerm_key_vault" "kv" {}\n' }];
+	assert.deepEqual(touchedBlocks(before, after), ['azurerm_subnet.db', 'var.size', 'azurerm_key_vault.kv']);
 });

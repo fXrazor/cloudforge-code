@@ -8,7 +8,7 @@
 
 import * as path from 'node:path';
 import { BRIDGE_PROVIDER_ID, bridgeProviderConfig, type BridgeModel } from './aiStudioModel.ts';
-import type { AgentCanvasCall, CanvasAgentMark } from '../canvas/protocol.ts';
+import type { AgentCanvasCall, CanvasAgentMark, CanvasAgentPlayer } from '../canvas/protocol.ts';
 
 export interface AgentsLayout {
 	readonly dir: string;
@@ -147,12 +147,15 @@ export function agentConfig(input: {
 		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
 		default_agent: 'architect',
 		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
-		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, agentDirs: [input.ownAgents] } }],
+		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, agentDirs: [input.ownAgents], door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
 		...(input.models.length ? { providers } : {})
 	};
 }
 
 export interface RpcCall { readonly method: string; readonly params: Record<string, unknown> }
+
+/** CloudForge Agent, by the name Orca has for its engine. */
+const AGENT = 'opencode2';
 
 /** What CloudForge Agent needs each time the server starts: its command, and folders apart from any other OpenCode. */
 export function agentCalls(link: string, configFile: string, dataRoot: string): RpcCall[] {
@@ -167,22 +170,36 @@ export function agentCalls(link: string, configFile: string, dataRoot: string): 
 		OPENCODE_DISABLE_MODELS_FETCH: '1',
 		OPENCODE_DISABLE_FREE_MODELS: '1',
 		OPENCODE_DISABLE_CLAUDE_CODE: '1',
+		// A person's own skills for other tools: a hundred of them make each message several times as long, and a small model slow.
+		OPENCODE_DISABLE_AGENTS_SKILLS: '1',
 		OPENCODE_DISABLE_PROJECT_CONFIG: '1'
 	};
 	const mutate = (params: Record<string, unknown>): RpcCall => ({ method: 'settings.mutateAgentLaunch', params });
 	return [
-		mutate({ type: 'command', agent: 'opencode2', value: `"${link}" --standalone` }),
-		...Object.entries(environment).map(([name, value]) => mutate({ type: 'environment-set', agent: 'opencode2', name, value }))
+		mutate({ type: 'command', agent: AGENT, value: `"${link}" --standalone` }),
+		...Object.entries(environment).map(([name, value]) => mutate({ type: 'environment-set', agent: AGENT, name, value }))
 	];
 }
 
-/** Applied once. Afterwards these are the user's own choices in CloudForge Agents's settings. */
-export const FIRST_START_CALLS: readonly RpcCall[] = [
-	// Orca starts agents with full access. Here they ask before they run a command or change a file.
-	{ method: 'settings.mutateAgentLaunch', params: { type: 'permission', choice: 'ask' } },
-	{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: 'opencode2' } },
-	{ method: 'settings.update', params: { botsEnabled: false } }
-];
+/** Each list is applied once. Afterwards these are the user's own choices in CloudForge Agents's settings. */
+export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
+	'first-start': [
+		// Orca starts agents with full access. Here they ask before they run a command or change a file.
+		{ method: 'settings.mutateAgentLaunch', params: { type: 'permission', choice: 'ask' } },
+		{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: AGENT } },
+		{ method: 'settings.update', params: { botsEnabled: false } }
+	],
+	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
+};
+
+/** Puts an agent in front: the newest one of the workspace, or a new chat with CloudForge Agent. */
+export function agentInFront(worktree: string, tabs: readonly { readonly id: string; readonly type?: string; readonly launchAgent?: string; readonly isActive?: boolean }[]): RpcCall | undefined {
+	const agents = tabs.filter(tab => tab.type === 'agent-session' || tab.launchAgent);
+	if (agents.some(tab => tab.isActive)) { return undefined; }
+	const agent = agents.findLast(tab => tab.type === 'agent-session') ?? agents.at(-1);
+	return agent ? { method: 'session.tabs.activate', params: { worktree, tabId: agent.id } }
+		: { method: 'agent.launch', params: { agent: AGENT, target: { kind: 'existing', worktree }, surface: 'chat', presentation: 'focused' } };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Architectures as projects
@@ -232,6 +249,8 @@ export interface LiveAgent {
 	readonly doing: string;
 	/** Blocks it holds, so no other agent changes them. */
 	readonly claims: readonly string[];
+	/** When it claimed them. */
+	readonly claimedAt: number;
 	readonly recent: readonly string[];
 }
 export interface LiveEvent {
@@ -245,24 +264,68 @@ export interface LiveEvent {
 }
 export interface LiveRoom { readonly sequence: number; readonly agents: readonly LiveAgent[]; readonly events: readonly LiveEvent[] }
 
+/** The service lets go of a claim after this long. */
+const CLAIM_MS = 10 * 60_000;
 /** How long a block stays marked after an agent changed it. */
-const CHANGED_MS = 15_000;
-const COLOURS = 6;
+export const CHANGED_MS = 15_000;
+/** White text is readable on each of them. The Studio has the same list in styles.css. */
+export const AGENT_COLOURS = ['#6d4bd8', '#0f766e', '#a8480b', '#be185d', '#1d4ed8', '#4d7c0f', '#b91c1c', '#0369a1', '#a21caf', '#15803d', '#854d0e', '#475569'] as const;
+
+/** An agent's colour follows from its random name and stays the same everywhere. Only a colour another agent has already moves on to the next. */
+export function agentColour(name: string, given: Map<string, number>): number {
+	const known = given.get(name);
+	if (known !== undefined) { return known; }
+	const start = [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 0) % AGENT_COLOURS.length;
+	const taken = new Set(given.values());
+	const colour = AGENT_COLOURS.map((_, step) => (start + step) % AGENT_COLOURS.length).find(colour => !taken.has(colour)) ?? start;
+	given.set(name, colour);
+	return colour;
+}
+
+/** The name of the agent that made a proposal, from its origin. Undefined for what CloudForge or a person made. */
+export function agentOf(origin: string): string | undefined {
+	return /^mcp:(?<name>.+)$/.exec(origin)?.groups?.name;
+}
 
 /** The marks for the canvas: what each agent holds, then what was changed a moment ago. One mark per block. */
-export function canvasMarks(room: LiveRoom, now: number): CanvasAgentMark[] {
-	const colour = new Map(room.agents.map((agent, index) => [agent.name, index % COLOURS]));
+export function canvasMarks(room: LiveRoom, now: number, given: Map<string, number>): CanvasAgentMark[] {
 	const marks = new Map<string, CanvasAgentMark>();
 	for (const agent of room.agents) {
-		for (const address of agent.claims) { marks.set(address, { address, agent: agent.name, colour: colour.get(agent.name)!, state: 'working' }); }
+		for (const address of agent.claims) { marks.set(address, { address, agent: agent.name, colour: agentColour(agent.name, given), state: 'working' }); }
 	}
 	for (const event of room.events.toReversed()) {
 		if (event.kind !== 'edited' || !(now - Date.parse(event.at) < CHANGED_MS)) { continue; }
 		for (const address of event.addresses) {
-			if (!marks.has(address)) { marks.set(address, { address, agent: event.agent, colour: colour.get(event.agent) ?? 0, state: 'changed' }); }
+			if (!marks.has(address)) { marks.set(address, { address, agent: event.agent, colour: agentColour(event.agent, given), state: 'changed' }); }
 		}
 	}
 	return [...marks.values()];
+}
+
+/** Who is on this architecture, and those who changed something a moment ago without staying. */
+export function canvasPlayers(room: LiveRoom, now: number, given: Map<string, number>): CanvasAgentPlayer[] {
+	const edits = new Map<string, LiveEvent>();
+	for (const event of room.events) {
+		if (event.kind === 'edited' && !(Date.parse(event.at) < Date.parse(edits.get(event.agent)?.at ?? ''))) { edits.set(event.agent, event); }
+	}
+	const here = new Map(room.agents.map(agent => [agent.name, agent]));
+	const passing = [...edits.values()].filter(edit => !here.has(edit.agent) && now - Date.parse(edit.at) < CHANGED_MS).map(edit => edit.agent);
+	return [...here.keys(), ...passing].map(name => {
+		const agent = here.get(name), edit = edits.get(name);
+		const claimed = !!agent?.claims.length && !(agent.claimedAt <= Date.parse(edit?.at ?? ''));
+		return { agent: name, colour: agentColour(name, given), doing: agent?.doing ?? '', at: claimed ? agent.claims : edit?.addresses ?? agent?.recent ?? [] };
+	});
+}
+
+/** The room with the agents that began on something, also when nobody works in the files directly. */
+export function withWorking(room: LiveRoom, working: ReadonlyMap<string, string>): LiveRoom {
+	const names = new Set(room.agents.map(agent => agent.name));
+	return {
+		...room, agents: [
+			...room.agents.map(agent => ({ ...agent, doing: working.get(agent.name) ?? agent.doing })),
+			...[...working].filter(([name]) => !names.has(name)).map(([name, doing]) => ({ id: name, name, doing, claims: [], claimedAt: NaN, recent: [] }))
+		]
+	};
 }
 
 export const EMPTY_ROOM: LiveRoom = { sequence: 0, agents: [], events: [] };
@@ -281,6 +344,7 @@ export function parseLiveRoom(value: unknown): LiveRoom | undefined {
 			name: text(a.name, 80),
 			doing: text(a.doing, 200),
 			claims: Array.isArray(a.claims) ? texts(a.claims.map(c => isRecord(c) ? c.address : undefined)) : [],
+			claimedAt: Array.isArray(a.claims) && isRecord(a.claims[0]) ? Number(a.claims[0].until) - CLAIM_MS : NaN,
 			recent: texts(a.recent)
 		})),
 		events: value.events.filter(isRecord).flatMap(e => typeof e.sequence === 'number' && EVENT_KINDS.has(String(e.kind)) ? [{

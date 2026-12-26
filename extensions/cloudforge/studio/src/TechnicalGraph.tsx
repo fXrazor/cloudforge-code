@@ -34,13 +34,12 @@ import { actionWords, cardAction, cardLines, changesByCard, lineText, matchesFil
 import { ChangesPanel, type GraphChanges } from './changes/ChangesPanel.tsx';
 import { usePanelWidth } from './changes/panelWidth.tsx';
 import { nodeRelationshipEvidenceList, sanitizeEvidenceExpression, summarizeEdgeProvenance } from './graphProvenance.ts';
-import { renameResource } from './resourceNaming.ts';
 
 type TracedDependencyPath = NonNullable<ReturnType<typeof shortestSnapshotPath>>;
 
 /** What the next deployment does to a card, shown in place of its inputs. */
 type CardChange = { readonly action: ChangeAction; readonly lines: readonly CardLine[]; readonly more: number };
-type CardData = { /* why the name cannot be changed here */ renameProblem?: string; /** Only while the graph shows changes: `null` when nothing happens to this card. */ change?: CardChange | null; outside?: boolean; treeToggle?: { collapsed: boolean; count: number }; onToggleTree?: (id: string) => void; node: GraphNode; lens: GraphPresentation['lens']; /* state 'soft' = hover context */ overlay?: NodeOverlay; badge?: { kind: 'plan' | 'order' | 'impact'; text: string; tone: string; title: string }; match: boolean; compact: boolean; expanded: boolean; state: 'normal' | 'focus' | 'trace' | 'dim' | 'soft'; pinned: boolean; tracedPorts: ReadonlySet<string>; onRename: (id: string, label: string) => void; onEdit: (id: string) => void; onToggleRows: (id: string) => void; onUnpin: (id: string) => void };
+type CardData = { /** Only while the graph shows changes: `null` when nothing happens to this card. */ change?: CardChange | null; outside?: boolean; treeToggle?: { collapsed: boolean; count: number }; onToggleTree?: (id: string) => void; node: GraphNode; lens: GraphPresentation['lens']; /* state 'soft' = hover context */ overlay?: NodeOverlay; badge?: { kind: 'plan' | 'order' | 'impact'; text: string; tone: string; title: string }; match: boolean; compact: boolean; expanded: boolean; state: 'normal' | 'focus' | 'trace' | 'dim' | 'soft'; pinned: boolean; tracedPorts: ReadonlySet<string>; onRename: (id: string, label: string) => void; onEdit: (id: string) => void; onToggleRows: (id: string) => void; onUnpin: (id: string) => void };
 type LaneData = { lane: GraphLane };
 type GhostData = { input: GraphInput; state: 'normal' | 'trace' | 'dim'; onSelectConsumer: (id: string) => void };
 type GhostNode = Node<GhostData, 'ghost'>;
@@ -93,7 +92,7 @@ const GraphCard = memo(function GraphCard({ data, selected }: NodeProps<CardNode
 				{editing
 					? <input className="tg-rename nodrag nopan" aria-label={'Rename ' + node.label} autoFocus value={draft} onChange={event => setDraft(event.target.value)}
 						onBlur={commit} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { commit(); } if (event.key === 'Escape') { setDraft(node.label); setEditing(false); } }} />
-					: <strong title={node.address + (data.renameProblem ? ' · ' + data.renameProblem : ' · double-click to rename')} onDoubleClick={event => { event.stopPropagation(); if (!data.renameProblem) { setEditing(true); } }}>{node.label}</strong>}
+					: <strong title={node.address + ' · double-click to change the display name'} onDoubleClick={event => { event.stopPropagation(); setEditing(true); }}>{node.label}</strong>}
 				<span>{node.typeLabel}</span>
 			</div>
 			<div className="tg-card-actions nodrag">
@@ -371,11 +370,8 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const pathNodes = useMemo(() => tracedPath ? new Set(tracedPath.path.nodeIds) : undefined, [tracedPath]);
 	const pathEdges = useMemo(() => tracedPath ? new Set(tracedPath.path.hops.map(hop => hop.edgeId)) : undefined, [tracedPath]);
 
-	const rename = useCallback((id: string, name: string) => {
-		const resource = architecture.resources.find(item => item.id === id); const renamed = resource && renameResource(resource, name, architecture, !!hasSource?.[id]);
-		if (renamed && 'patch' in renamed) { dispatchGraphEdit(onEdit, { type: 'update', id, patch: renamed.patch }); }
-	}, [onEdit, architecture, hasSource]);
-	const renameProblems = useMemo(() => new Map(architecture.resources.flatMap(resource => { const renamed = renameResource(resource, 'name', architecture, !!hasSource?.[resource.id]); return 'problem' in renamed ? [[resource.id, renamed.problem] as const] : []; })), [architecture, hasSource]);
+	// Renaming here changes the display name, so it can never make a cloud rebuild the resource.
+	const rename = useCallback((id: string, name: string) => { dispatchGraphEdit(onEdit, { type: 'update', id, patch: { label: name.trim().slice(0, 200) || undefined } }); }, [onEdit]);
 	const toggleRows = useCallback((id: string) => onPresentation({ type: 'toggleExpanded', id }), [onPresentation]);
 	const unpin = useCallback((id: string) => onPresentation({ type: 'unpin', id }), [onPresentation]);
 
@@ -393,7 +389,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 				: node.id === selectedNode.id ? 'focus' : trace?.upstream.has(node.id) || trace?.downstream.has(node.id) ? 'trace' : 'dim';
 			return { id: node.id, type: 'card', position: layout.positions[node.id], selected: node.id === selectedId, draggable: true, connectable: false, deletable: false,
 				ariaLabel: node.label + ', ' + node.typeLabel + ', ' + layerLabels[node.layer],
-				data: { change: !report ? undefined : changesOf.get(node.id)?.some(item => listedKeys.has(item.key)) ? cardChanges.get(node.id) : null, treeToggle: presentation.layout === 'tree' && treeDescendants[node.id] ? { collapsed: collapsedSet.has(node.id), count: treeDescendants[node.id] } : undefined, onToggleTree: toggleTree, renameProblem: renameProblems.get(node.id), node, lens: presentation.lens, overlay: overlays.byNode[node.id], badge: badgeFor(node), outside: !!spotlight && !spotlight.has(node.id), match: (!query.trim() || matchesQuery(node, query)) && (presentation.lens !== 'security' || !!node.exposure || node.layer === 'security' || node.layer === 'identity' || visibleEdges.some(edge => edge.source === node.id || edge.target === node.id)), compact, expanded: expanded.has(node.id), state, pinned: !!presentation.pins[node.id], tracedPorts, onRename: rename, onEdit: onOpenDetails, onToggleRows: toggleRows, onUnpin: unpin } };
+				data: { change: !report ? undefined : changesOf.get(node.id)?.some(item => listedKeys.has(item.key)) ? cardChanges.get(node.id) : null, treeToggle: presentation.layout === 'tree' && treeDescendants[node.id] ? { collapsed: collapsedSet.has(node.id), count: treeDescendants[node.id] } : undefined, onToggleTree: toggleTree, node, lens: presentation.lens, overlay: overlays.byNode[node.id], badge: badgeFor(node), outside: !!spotlight && !spotlight.has(node.id), match: (!query.trim() || matchesQuery(node, query)) && (presentation.lens !== 'security' || !!node.exposure || node.layer === 'security' || node.layer === 'identity' || visibleEdges.some(edge => edge.source === node.id || edge.target === node.id)), compact, expanded: expanded.has(node.id), state, pinned: !!presentation.pins[node.id], tracedPorts, onRename: rename, onEdit: onOpenDetails, onToggleRows: toggleRows, onUnpin: unpin } };
 		});
 		const ghosts: GhostNode[] = Object.entries(inputLayout.positions).map(([id, position]) => {
 			const input = snapshot.inputs.find(item => item.id === id)!;
@@ -403,7 +399,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		});
 		const inputLanes: LaneNode[] = inputLayout.lane ? [{ id: inputLayout.lane.id, type: 'lane', position: { x: inputLayout.lane.x, y: inputLayout.lane.y }, data: { lane: inputLayout.lane }, draggable: false, selectable: false, focusable: false, connectable: false, deletable: false, zIndex: -2 }] : [];
 		return [...lanes, ...inputLanes, ...cards, ...ghosts];
-	}, [report, changesOf, listedKeys, cardChanges, treeDescendants, collapsedSet, toggleTree, presentation.layout, presentation.lens, inputLayout, onSelect, layout, snapshot, selectedNode, selectedId, trace, pathNodes, pathTargetId, compact, expanded, presentation.pins, tracedPorts, rename, renameProblems, onOpenDetails, toggleRows, unpin, overlays, badgeFor, query, hoverNode, hoverEdge, visibleEdges, spotlight]);
+	}, [report, changesOf, listedKeys, cardChanges, treeDescendants, collapsedSet, toggleTree, presentation.layout, presentation.lens, inputLayout, onSelect, layout, snapshot, selectedNode, selectedId, trace, pathNodes, pathTargetId, compact, expanded, presentation.pins, tracedPorts, rename, onOpenDetails, toggleRows, unpin, overlays, badgeFor, query, hoverNode, hoverEdge, visibleEdges, spotlight]);
 	// Local copy only so React Flow can show a drag in progress. It is rebuilt from layout + pins.
 	const [nodes, setNodes] = useState<GraphFlowNode[]>(computedNodes);
 	// Keep React Flow's measurements when presentation changes (hover, selection, overlays), otherwise

@@ -178,6 +178,10 @@ export interface BridgeModel {
 	/** False for a model that cannot use tools: it can answer, but it cannot read or change the architecture. */
 	readonly tools?: boolean;
 	readonly sizeBytes?: number;
+	readonly source?: string;
+	/** The provider's own id, which starts with the maker on OpenRouter. */
+	readonly modelId?: string;
+	readonly price?: string;
 }
 
 /** OpenCode model keys: letters, digits, dot, dash and underscore. */
@@ -214,9 +218,14 @@ export function allowedModels<M extends { readonly providerID: string }>(models:
 	return models.filter(m => m.providerID === BRIDGE_PROVIDER_ID || usable.has(m.providerID));
 }
 
+/** The subscription a model comes from. */
+export function sourceLabel(providerID: string): string | undefined {
+	return PROVIDER_LABEL[providerID];
+}
+
 /** Picker label: subscription models say where they come from. */
 export function modelLabel(model: { readonly providerID: string; readonly name: string }): string {
-	const source = PROVIDER_LABEL[model.providerID];
+	const source = sourceLabel(model.providerID);
 	return source ? `${source} · ${model.name}` : model.name;
 }
 
@@ -299,12 +308,12 @@ const LIVE_TOOL = /cloudforge_live_\w+$/;
 /**
  * The tools a model on this computer is offered. It reads every description before its first word, which takes minutes
  * without a fast graphics card, and the more it has to choose from the more often it chooses wrong. An agent that edits
- * files itself keeps everything, because it works with those tools. In the chat a change goes out as a proposal, so
- * live edits stay with the CloudForge Agents window.
+ * files itself keeps everything, because it works with those tools. Live edits are of use only in the CloudForge Agents
+ * window, while the person has them on.
  */
-export function localTools<T extends { readonly name: string }>(tools: readonly T[], chat: boolean): readonly T[] {
+export function localTools<T extends { readonly name: string }>(tools: readonly T[], live: boolean): readonly T[] {
 	if (tools.some(tool => /^(edit|write|patch)$/.test(tool.name))) { return tools; }
-	return tools.filter(tool => !HEAVY_TOOL.test(tool.name) && !(chat && LIVE_TOOL.test(tool.name)));
+	return tools.filter(tool => !HEAVY_TOOL.test(tool.name) && (live || !LIVE_TOOL.test(tool.name)));
 }
 
 export type BridgeMessage =
@@ -535,7 +544,7 @@ export type StudioItem =
 	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** How far it is, while it runs. */ readonly note?: string }
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
 	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
-	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' }
+	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' | 'undone' }
 	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }
 	/** A design from the library that fits what was asked, there before the model has answered. */
 	| { readonly kind: 'ready'; readonly id: string; readonly template: string; readonly name: string; readonly resources: number }
@@ -546,6 +555,18 @@ export interface ProposedChange {
 	readonly title: string;
 	readonly summary: string;
 	readonly files: readonly string[];
+	/** The agent that made it, with the colour it has on the canvas. */
+	readonly agent?: string;
+	readonly colour?: number;
+}
+
+/** A change an agent handed in that nobody applied or discarded yet. */
+export interface WaitingChange {
+	readonly id: string;
+	readonly title: string;
+	readonly agent: string;
+	/** Made by CloudForge's own agent, which changes a design only when asked to. */
+	readonly ours: boolean;
 }
 
 /** Reviews a proposed change from the conversation it was made in. */
@@ -555,8 +576,20 @@ export interface ChangeReview {
 	show(id: string, file: string): Promise<void>;
 	/** `outdated` when the architecture changed after the agent wrote it. */
 	apply(id: string): Promise<'applied' | 'outdated' | 'failed'>;
+	/** Safe without asking first: nothing is removed, nothing was flagged, and no unsaved work is in the way. */
+	safe(id: string): Promise<boolean>;
+	/** Puts the architecture back as it was before `apply`. With later changes on top, the Restore Center shows what would go. */
+	undo(id: string): Promise<boolean>;
 	discard(id: string): Promise<boolean>;
+	/** The changes of agents that wait in the open architecture, read again from the service. */
+	waiting?(): Promise<{ readonly architectureId: string; readonly changes: readonly WaitingChange[] } | undefined>;
+	/** Told just before an agent's change goes onto the canvas, and with no addresses when that failed. */
+	bindLanding?(handler: (agent: string, addresses: readonly string[]) => void): void;
 }
+
+/** The names of the access that CloudForge gives its own agents. */
+export const GRANT_LABEL = 'cloudforge-ai-studio';
+export const AGENTS_GRANT_LABEL = 'CloudForge Agents';
 
 /** The proposal a CloudForge tool just stored, from what the tool answered. */
 export function proposalIn(toolName: string, output: string | undefined): string | undefined {
@@ -742,6 +775,14 @@ export function toolSubject(input: unknown): string | undefined {
 	return undefined;
 }
 
+const ASKING = String.raw`^\W*(?:(?:hi|hello|hey|please|ok|okay|now|yes|and|then|also)\b[\s,.!]*)*(?:(?:can|could|would|will) you\s+(?:please\s+)?|i(?:'d like| want| need) (?:you )?to\s+|let'?s\s+)?`;
+const CHANGE = new RegExp(ASKING + String.raw`(?:add|apply|attach|build|change|connect|convert|create|delete|design|disable|do (?:it|that|this)|draw|enable|encrypt|fix|generate|go ahead|harden|implement|improve|increase|insert|link|lock down|lower|make|move|open|peer|protect|put|reduce|refactor|remove|rename|replace|resize|restrict|scale|secure|separate|set|split|swap|switch|tag|turn|update|upgrade|use)\b`, 'i');
+
+/** True for "add a subnet" and "yes, do it", not for "what is a subnet?". Only then may a change go straight onto the canvas. */
+export function asksForChange(text: string): boolean {
+	return CHANGE.test(text.trim()) || /^\W*(?:yes|yep|sure|please do)\W*$/i.test(text);
+}
+
 /** True for "build me a web shop" and "can you create a hub and spoke network?", not for "how do I build a VPN?". */
 export function asksForDesign(text: string): boolean {
 	return /^\W*(?:(?:hi|hello|hey|please|ok|okay|now)\b[\s,.!]*)*(?:(?:can|could|would|will) you\s+(?:please\s+)?|i(?:'d like| want| need) (?:you )?to\s+|let'?s\s+)?(?:build|create|design|make|draw|generate|set up)\b(?! (?:me |us )?(?:a |an |some )?(?:quiz|question|summary|list|table|document|plan for me to learn))/i.test(text.trim());
@@ -763,11 +804,6 @@ export const RECOVERY_WINDOW_MS = 5 * 60 * 1000;
 /** How long to wait before starting the engine again after its nth crash in a row, or undefined to stop trying. */
 export function recoveryDelay(crashes: number): number | undefined {
 	return RECOVERY_DELAYS_MS[crashes - 1];
-}
-
-/** The conversation belongs to the architecture, not to one saved revision of it. */
-export function conversationKey(scope: { readonly workspaceId: string; readonly architectureId: string } | undefined): string {
-	return scope ? JSON.stringify([scope.workspaceId, scope.architectureId]) : 'scratch';
 }
 
 export interface ThreadPart { readonly key: string; readonly html: string }

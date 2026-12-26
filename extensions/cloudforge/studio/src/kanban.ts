@@ -91,12 +91,11 @@ export function editKanban(kanban: Kanban, edit: KanbanEdit): Kanban | undefined
 	}
 }
 
-const hasMeta = (card: KanbanCard) => !!(card.owner || card.due || card.about || card.tags?.length);
 /** About how tall a card is: the canvas measures for itself, exports and the height of the board use this. */
 export function cardHeight(card: KanbanCard, width: number): number {
 	const across = Math.max(6, Math.floor((width - kanbanSpace.card * 2) / 6.8));
 	const lines = card.title.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / across)), 0);
-	const meta = !hasMeta(card) ? 0 : [card.tags?.length, card.about, card.owner || card.due].filter(Boolean).length;
+	const meta = [card.tags?.length, card.about, card.owner || card.due || card.note].filter(Boolean).length;
 	return kanbanSpace.card * 2 + lines * kanbanSpace.line + meta * kanbanSpace.meta;
 }
 export const kanbanWidth = (columns: number) => kanbanSpace.gap + columns * (kanbanSpace.width + kanbanSpace.gap);
@@ -106,15 +105,17 @@ export function kanbanHeight(kanban: Kanban, width: number): number {
 	const { header, column, gap, add } = kanbanSpace; const across = columnWidth(kanban, width);
 	return header + column + add + gap * 2 + Math.max(90, ...kanban.columns.map(entry => cardsIn(kanban, entry.id).reduce((sum, card) => sum + cardHeight(card, across - gap * 2) + 8, 0)));
 }
+/** A board stops growing here and its columns scroll, so a board with many cards still fits on a screen. Someone can drag it taller. */
+const tallest = 1000;
 /** The drawing after its board changed: it grows with its cards and columns, and never shrinks on its own. */
 export function withKanban(item: BoardItem, kanban: Kanban): BoardItem {
 	const more = kanban.columns.length - (item.kanban?.columns.length ?? kanban.columns.length);
 	const width = more ? Math.max(kanbanWidth(1), item.width + more * (item.width - kanbanSpace.gap) / (kanban.columns.length - more)) : item.width;
-	return { ...item, kanban, width, height: Math.max(item.height, kanbanHeight(kanban, width)) };
+	return { ...item, kanban, width, height: Math.max(item.height, Math.min(tallest, kanbanHeight(kanban, width))) };
 }
 export function kanbanItem(title: string, kanban: Kanban, id: string, at: { x: number; y: number }): BoardItem {
 	const width = kanbanWidth(kanban.columns.length);
-	return { id, kind: 'shape', shape: 'rectangle', text: title, kanban, width, height: Math.max(360, kanbanHeight(kanban, width)), positions: { visual: { ...at }, technical: { ...at } }, members: [] };
+	return { id, kind: 'shape', shape: 'rectangle', text: title, kanban, width, height: Math.max(360, Math.min(tallest, kanbanHeight(kanban, width))), positions: { visual: { ...at }, technical: { ...at } }, members: [] };
 }
 
 /** What is on a board, written out for the AI. */
@@ -149,16 +150,17 @@ export function withPlainBoards(architecture: Architecture): Architecture {
 	if (!architecture.items.some(item => item.kanban)) { return architecture; }
 	return { ...architecture, items: architecture.items.flatMap(item => {
 		if (!item.kanban) { return [item]; }
-		const { kanban, ...plain } = item; const { header, column: head, gap } = kanbanSpace; const across = columnWidth(kanban, item.width); const origin = item.positions.visual;
+		// A picture cannot scroll, so there the board is as tall as its cards.
+		const { kanban, ...rest } = item; const plain = { ...rest, height: Math.max(item.height, kanbanHeight(kanban, item.width)) }; const { header, column: head, gap } = kanbanSpace; const across = columnWidth(kanban, item.width); const origin = item.positions.visual;
 		const part = (id: string, x: number, y: number, width: number, height: number, words: string, look: Partial<BoardItem>): BoardItem => { const at = { x: origin.x + x, y: origin.y + y }; return { id: item.id + '-' + id, kind: 'shape', shape: 'rounded', text: words, width, height, positions: { visual: at, technical: at }, members: [], textAlign: 'left', verticalAlign: 'middle', fontSize: 13, textColor: '#1d2233', strokeColor: '#d9dce6', strokeWidth: 1, ...look }; };
 		return [
 			{ ...plain, shape: 'rounded' as const, fill: item.fill ?? '#ffffff', strokeColor: item.strokeColor ?? '#b8c6dc', fontSize: 16, bold: true, textAlign: 'left' as const, verticalAlign: 'top' as const, textColor: '#1d2233' },
 			...kanban.columns.flatMap((column, at) => {
 				const x = gap + at * (across + gap); const cards = cardsIn(kanban, column.id); let y = header + head;
-				return [part(column.id, x, header, across, item.height - header - gap, `${column.title} (${cards.length}${column.limit ? ' of ' + column.limit : ''})`, { fill: '#f3f4f8', strokeColor: '#f3f4f8', bold: true, verticalAlign: 'top' }), part(column.id + '-colour', x, header, across, 4, '', { shape: 'rectangle', fill: column.colour, strokeColor: column.colour }),
-					...cards.flatMap(card => {
+				return [part(column.id, x, header, across, plain.height - header - gap, `${column.title} (${cards.length}${column.limit ? ' of ' + column.limit : ''})`, { fill: '#f3f4f8', strokeColor: '#f3f4f8', bold: true, verticalAlign: 'top' }), part(column.id + '-colour', x, header, across, 4, '', { shape: 'rectangle', fill: column.colour, strokeColor: column.colour }),
+					...cards.map(card => {
 						const words = [card.title, card.about?.split('.').pop(), [card.owner, card.due].filter(Boolean).join(' · '), card.tags?.map(tag => tag.label).join(', ')].filter(Boolean).join('\n'); const height = cardHeight(card, across - gap * 2); const top = y; y += height + 8;
-						return top + height > item.height - gap ? [] : [part(card.id, x + gap, top, across - gap * 2, height, words, { fill: '#ffffff', fontSize: 12 })];
+						return part(card.id, x + gap, top, across - gap * 2, height, words, { fill: '#ffffff', fontSize: 12 });
 					})];
 			}),
 		];

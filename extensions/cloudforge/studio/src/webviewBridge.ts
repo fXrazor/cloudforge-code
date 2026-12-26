@@ -875,6 +875,15 @@ export interface HostCanvasAgentMark {
 	readonly state: 'working' | 'changed';
 }
 
+/** An agent on this architecture, like a player on a shared board. */
+export interface HostCanvasAgentPlayer {
+	readonly agent: string;
+	readonly colour: number;
+	readonly doing: string;
+	/** The blocks it works on now. */
+	readonly at: readonly string[];
+}
+
 export interface HostCanvasComments {
 	readonly items: readonly HostCanvasComment[];
 	/** The model that answers comments, when one is chosen. */
@@ -965,7 +974,7 @@ export type HostInboundMessage =
 	| { readonly type: 'buildDraft'; readonly data: import('../../src/canvas/studioAi.ts').BuildDraft | null }
 	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
-	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[] }
+	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[]; readonly players: readonly HostCanvasAgentPlayer[] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| { readonly type: 'agentCanvas'; readonly requestId: string; readonly agent: string; readonly request: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasAnswer'; readonly requestId: number; readonly id?: string; readonly problem?: string }

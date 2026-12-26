@@ -91,13 +91,14 @@ import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
 import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
+import { conversationKey } from '../../src/canvas/studioAi.ts';
 import { StudioAssistant } from './StudioAssistant.tsx';
 import { GuidedPreview, type Preview } from './GuidedPreview.tsx';
 import { CloudChanges, CloudDecision, CloudDeletion } from './CloudChanges.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { deployChanges } from './deployChanges.ts';
 import type { GraphChanges } from './changes/ChangesPanel.tsx';
-import { createHostBridge, type HostDeployStateSummary, type HostDeployTargetSummary, type HostDeploymentView, type HostCostBadges, type HostCanvasAgentMark, type HostCanvasComments, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
+import { createHostBridge, type HostDeployStateSummary, type HostDeployTargetSummary, type HostDeploymentView, type HostCostBadges, type HostCanvasAgentMark, type HostCanvasAgentPlayer, type HostCanvasComments, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import { schemaKey, type LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues, type FileVariable, type FileVariableSource } from './resourceValues.ts';
@@ -106,12 +107,12 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
 import { SourceConflictDialog } from './SourceConflictDialog.tsx';
-import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
+import { acknowledgeSaved, openConflicts, refreshConflicts, withUndecided, type SourceFieldConflict } from './sourceConflicts.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
 import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, pauseAutoSave, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
@@ -123,7 +124,7 @@ import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName }
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { ComponentLibrary } from './ComponentLibrary.tsx';
 import { clearSpot, componentBounds, componentBoxes, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
-import { fitArchitecture } from './fitCanvas.ts';
+import { fitArchitecture, showPart } from './fitCanvas.ts';
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
@@ -250,7 +251,7 @@ export function Studio() {
 		document.querySelector<HTMLElement>('main.canvas')?.focus();
 	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
-	const assistantScope = hostSnapshot ? JSON.stringify([hostSnapshot.workspaceId, hostSnapshot.architectureId]) : '';
+	const assistantScope = hostSnapshot ? conversationKey(hostSnapshot) : '';
 	useEffect(() => { setAssistant(undefined); }, [assistantScope]);
 	const [studioRestore, setStudioRestore] = useState<{ revisionId: string; scopeKey?: string }>();
 	const closeStudioRestore = useCallback(() => setStudioRestore(undefined), []);
@@ -303,9 +304,9 @@ export function Studio() {
 	const liveFileValues = useRef<ReturnType<typeof parseResourceValues>>(undefined);
 	const nativeProjectionBase = useRef<Architecture | null>(null);
 	liveProjectionRef.current = liveProjection;
-	const [pendingConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
+	const [foundConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
 	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
-	pendingConflictsRef.current = pendingConflicts;
+	const lastSaved = useRef<Architecture>(undefined);
 	const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
 	const [liveSchemas, setLiveSchemas] = useState<LiveSchemaMap>({});
 	const liveSchemasRef = useRef<LiveSchemaMap>(liveSchemas);
@@ -319,6 +320,10 @@ export function Studio() {
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [guided, setGuided] = useState<Preview | null>(null);
 	const [agentMarks, setAgentMarks] = useState<readonly HostCanvasAgentMark[]>([]);
+	const [knownPlayers, setAgentPlayers] = useState<readonly HostCanvasAgentPlayer[]>([]);
+	/** What an agent drew. Only the canvas knows, so it counts until the agent goes on to a block (`since`). */
+	const [agentDrew, setAgentDrew] = useState<Readonly<Record<string, { readonly at: readonly string[]; readonly since: string }>>>({});
+	const agentPlayers = useMemo(() => knownPlayers.map(player => { const drew = agentDrew[player.agent]; return drew?.since === player.at.join() ? { ...player, at: drew.at } : player; }), [knownPlayers, agentDrew]);
 	const [agentEdits, setAgentEdits] = useState<readonly AgentEdit[]>([]);
 	const agentCall = useRef<(call: AgentCanvasCall & { readonly requestId: string }, waited?: number) => void>(undefined);
 	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null); const canvasCommentsRef = useRef(canvasComments); canvasCommentsRef.current = canvasComments;
@@ -615,9 +620,21 @@ export function Studio() {
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	// The latest view-state send that has not gone out yet (see the view-state effect).
 	const pendingViewStateRef = useRef<(() => void) | null>(null);
+	const sendViewStateRef = useRef<(() => void) | undefined>(undefined);
+	const viewMovedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	const pendingConflicts = useMemo(() => openConflicts(foundConflicts, architecture), [foundConflicts, architecture]);
+	pendingConflictsRef.current = pendingConflicts;
+	/** Looks for conflicts between a refresh and the canvas, and returns the base to rebase the canvas with. */
+	const noteConflicts = (base: Architecture, incoming: Architecture, sourceRevision?: string, rekey?: ReadonlyMap<string, string>): Architecture => {
+		const next = refreshConflicts(pendingConflictsRef.current, architectureRef.current, base, incoming, sourceRevision, rekey);
+		pendingConflictsRef.current = next.conflicts;
+		setPendingConflicts(next.conflicts);
+		if (!next.conflicts.length) { setConflictDialogOpen(false); }
+		return next.base;
+	};
 	// The saved view that is open. Only the canvas, the document and pictures follow it: checks, files and deployment always use the whole design.
 	const [viewId, setViewId] = useState('');
 	const activeView = architecture.views?.find(view => view.id === viewId);
@@ -679,6 +696,7 @@ export function Studio() {
 		const present = new Set(history.present.resources.map(resourceIdentity));
 		const keep: PendingTemplateLayout[] = [];
 		let next = history.present;
+		const added = new Set<string>();
 		const notes: string[] = [];
 		for (const pending of queue) {
 			if (pending.architectureId !== architectureId) {
@@ -695,6 +713,7 @@ export function Studio() {
 			}
 			const result = applyTemplateLayout(next, pending.layout, { remaps: pending.remaps, placement: pending.placement });
 			next = result.architecture;
+			for (const address of wanted) { added.add(address); }
 			notes.push('Placed ' + pending.templateName + ': ' + result.placed + ' resource' + (result.placed === 1 ? '' : 's') + (result.missing.length ? ', ' + result.missing.length + ' left where the graph put them' : '') + '.');
 		}
 		pendingTemplateLayouts.current = keep;
@@ -702,7 +721,11 @@ export function Studio() {
 			flushViewStateNowRef.current = true;
 			dispatch({ type: 'applyContent', architecture: next });
 			setMessage(notes.join(' '));
-			fitArchitecture(flow, next);
+			// A new architecture is shown whole. In one that was there already, the view only moves to show what was added.
+			const drawnBefore = new Set(history.present.items.map(item => item.id));
+			const ids = new Set([...next.resources.filter(resource => added.has(resourceIdentity(resource))).map(resource => resource.id), ...next.items.filter(item => !drawnBefore.has(item.id)).map(item => item.id)]);
+			if (next.resources.every(resource => ids.has(resource.id)) && !drawnBefore.size) { fitArchitecture(flow, next); }
+			else { showPart(flow, next, ids); }
 		}
 		if (keep.length) {
 			const timer = setTimeout(() => setPendingLayoutTick(tick => tick + 1), TEMPLATE_LAYOUT_WAIT_MS + 50);
@@ -717,7 +740,7 @@ export function Studio() {
 		if (added.architectureId !== hostGraphRef.current?.architectureId || Date.now() - added.since > TEMPLATE_LAYOUT_WAIT_MS) { pendingAdded.current = null; return; }
 		const ids = history.present.resources.filter(resource => added.addresses.has(resourceIdentity(resource))).map(resource => resource.id); if (!ids.length) { return; }
 		pendingAdded.current = null; setSelectedIds(ids);
-		requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ nodes: ids.map(id => ({ id })), padding: 0.3, maxZoom: 1, duration: 300 }); }));
+		showPart(flow, history.present, new Set(ids));
 	}, [history.present, pendingLayoutTick, flow]);
 	// Provider definitions are metadata. Loading them never enters semantic project history.
 	const providerMetadataRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
@@ -749,9 +772,10 @@ export function Studio() {
 		[hostBridge.isHosted, architecture, hostSnapshot, validationRun, engineReport]
 	);
 	const findings = useMemo(
-		() => [...hostFindings, ...architectureDiagnostics(architecture, liveSchemas)],
+		// Until the values in the files are read, every field looks empty.
+		() => [...hostFindings, ...(hostSnapshot && !sourceValues ? [] : architectureDiagnostics(architecture, liveSchemas))],
 		// The checks read provider rules that load after the project opens, so run them again when those arrive.
-		[hostFindings, architecture, liveSchemas, providerMetadataRevision]
+		[hostFindings, architecture, liveSchemas, providerMetadataRevision, hostSnapshot, sourceValues]
 	);
 	const installedEngines = useMemo(
 		() => detectedEngines.filter(item => item.status === 'available').map(item => item.engine),
@@ -810,15 +834,16 @@ export function Studio() {
 					// are then rebased onto the refresh instead of being folded into the new baseline.
 					const saved = savedFilesRef.current;
 					savedFilesRef.current = null;
+					lastSaved.current = saved?.state;
 					// The service numbers nodes by position, so match resources to the new snapshot by Terraform
 					// address and rename Studio ids before anything is compared by id.
 					const idMap = sameArch ? snapshotIdMap(incoming.graph.nodes, [architectureRef.current, saved?.state, hostBaselineRef.current], incoming.renamed) : new Map<string, string>();
 					const rekey = createRekeyer(idMap);
 					const priorBaseline = sameArch && hostBaselineRef.current
-						? (saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current)
+						? withUndecided(saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current, pendingConflictsRef.current)
 						: null;
 					const previousBaseline = rekey(priorBaseline);
-					const projected = projectGraphSnapshotToArchitecture(incoming.graph, {
+					let projected = projectGraphSnapshotToArchitecture(incoming.graph, {
 						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
 						preferSnapshotName: sameArch && !!hostGraphRef.current && hostGraphRef.current.architectureName !== incoming.graph.architectureName,
 						viewState: incoming.viewState,
@@ -830,8 +855,13 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
-					const rebaseBase = sameArch ? nativeProjectionBase.current ?? priorBaseline : null;
+					let rebaseBase = sameArch ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
 					nativeProjectionBase.current = null;
+					if (rebaseBase) {
+						const placed = placeOnCanvas(projected.architecture, rebaseBase, architectureRef.current, projected.unplaced, rekey);
+						projected = { ...projected, architecture: placed.architecture };
+						rebaseBase = placed.base;
+					}
 					liveFileValues.current = undefined;
 					const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
 					liveProjectionRef.current = resetLive;
@@ -849,7 +879,8 @@ export function Studio() {
 					} else if (incoming.viewState?.theme === 'workbench') {
 						setTheme(detectInitialTheme(true));
 					}
-					if (typeof incoming.viewState?.inspectorOpen === 'boolean') {
+					// The host's copy of the view is a moment old: a refresh must not open a closed panel or bring an old view back.
+					if (!sameArch && typeof incoming.viewState?.inspectorOpen === 'boolean') {
 						setInspectorOpen(incoming.viewState.inspectorOpen);
 					}
 					const storedGraph = parseGraphPresentation(incoming.viewState?.graph);
@@ -861,22 +892,11 @@ export function Studio() {
 					if (graphIdMap.size) {
 						presentGraph({ type: 'rekey', map: graphIdMap });
 					}
-					if (incoming.viewState?.viewports) {
+					if (!sameArch && incoming.viewState?.viewports) {
 						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
 					if (sameArch && rebaseBase) {
-						const nextConflicts = reconcilePendingConflicts(
-							pendingConflictsRef.current,
-							architectureRef.current,
-							rebaseBase,
-							projected.architecture,
-							incoming.graph.sourceRevision,
-						);
-						pendingConflictsRef.current = nextConflicts;
-						setPendingConflicts(nextConflicts);
-						if (!nextConflicts.length) {
-							setConflictDialogOpen(false);
-						}
+						rebaseBase = noteConflicts(rebaseBase, projected.architecture, incoming.graph.sourceRevision, idMap);
 					} else if (!sameArch) {
 						pendingConflictsRef.current = [];
 						setPendingConflicts([]);
@@ -1113,19 +1133,8 @@ export function Studio() {
 					setSourceValues(parsed.resources);
 					setSourceMeta({ variables: parsed.variables, outputs: parsed.outputs, variableFiles: parsed.variableFiles });
 					if (hydrated !== base) {
-						const nextConflicts = reconcilePendingConflicts(
-							pendingConflictsRef.current,
-							architectureRef.current,
-							base,
-							hydrated,
-							graph.sourceRevision,
-						);
-						pendingConflictsRef.current = nextConflicts;
-						setPendingConflicts(nextConflicts);
-						if (!nextConflicts.length) {
-							setConflictDialogOpen(false);
-						}
-						dispatch({ type: 'rebase', architecture: hydrated, base, preserveConflicts: true });
+						const rebaseBase = noteConflicts(acknowledgeSaved(base, lastSaved.current, hydrated), hydrated, graph.sourceRevision);
+						dispatch({ type: 'rebase', architecture: hydrated, base: rebaseBase, preserveConflicts: true });
 						setHostBaseline(hydrated);
 						hostBaselineRef.current = hydrated;
 					}
@@ -1149,9 +1158,8 @@ export function Studio() {
 					liveProjectionRef.current = nextLive;
 					setLiveProjection(nextLive);
 					if (projection.status === 'saved' && nativeProjectionBase.current && hostBaselineRef.current) {
-						dispatch({ type: 'rebase', architecture: hostBaselineRef.current, base: nativeProjectionBase.current, preserveConflicts: true });
-						nativeProjectionBase.current = null;
-						liveFileValues.current = undefined;
+						// The refresh that follows takes the canvas from these unsaved edits to the files in one step. Going back
+						// to the last files first made a new block disappear and come back, often in another place.
 						const saved = sourceValuesRef.current;
 						setSourceMeta({ variables: saved?.variables, outputs: saved?.outputs, variableFiles: saved?.variableFiles });
 					}
@@ -1162,9 +1170,16 @@ export function Studio() {
 					// The disk baseline stays what the files last said. The unsaved editor
 					// overlay is rebased onto the canvas only, so a later save still sees
 					// those edits and does not treat the buffer as already written.
-					const priorBaseline = nativeProjectionBase.current ?? hostBaselineRef.current;
-					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, priorBaseline]);
+					const fileBaseline = nativeProjectionBase.current ?? hostBaselineRef.current;
+					const priorBaseline = fileBaseline && withUndecided(fileBaseline, pendingConflictsRef.current);
+					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, priorBaseline, hostBaselineRef.current]);
 					const rekey = createRekeyer(idMap);
+					if (idMap.size && hostBaselineRef.current) {
+						// What the files say gets the same new ids as the canvas, or the next refresh would mix up two numberings.
+						const renamed = rekey(hostBaselineRef.current);
+						hostBaselineRef.current = renamed;
+						setHostBaseline(renamed);
+					}
 					const previousBaseline = rekey(priorBaseline);
 					const projected = projectGraphSnapshotToArchitecture(liveGraph, {
 						previousArchitecture: refreshPrevious(previousBaseline, rekey(architectureRef.current)),
@@ -1188,25 +1203,18 @@ export function Studio() {
 						setScaffoldInventory(parseScaffoldInventory((projection.resourceValues as { scaffold?: unknown } | null)?.scaffold));
 						setSourceMeta({ variables: parsedValues.variables, outputs: parsedValues.outputs, variableFiles: parsedValues.variableFiles });
 					}
+					if (priorBaseline) { noteConflicts(priorBaseline, nextBaseline, liveGraph.sourceRevision, idMap); }
+					let rebaseBase = priorBaseline;
 					if (priorBaseline) {
-						const nextConflicts = reconcilePendingConflicts(
-							pendingConflictsRef.current,
-							architectureRef.current,
-							priorBaseline,
-							nextBaseline,
-							liveGraph.sourceRevision,
-						);
-						pendingConflictsRef.current = nextConflicts;
-						setPendingConflicts(nextConflicts);
-						if (!nextConflicts.length) {
-							setConflictDialogOpen(false);
-						}
+						const placed = placeOnCanvas(nextBaseline, priorBaseline, architectureRef.current, projected.unplaced, rekey);
+						nextBaseline = placed.architecture;
+						rebaseBase = placed.base;
 					}
 					nativeProjectionBase.current = nextBaseline;
 					dispatch({
 						type: 'rebase',
 						architecture: nextBaseline,
-						...(priorBaseline ? { base: priorBaseline } : {}),
+						...(rebaseBase ? { base: rebaseBase } : {}),
 						...(idMap.size ? { rekey: idMap } : {}),
 						preserveConflicts: true,
 					});
@@ -1308,6 +1316,7 @@ export function Studio() {
 					break;
 				case 'canvasAgents':
 					setAgentMarks(incoming.marks);
+					setAgentPlayers(incoming.players);
 					// The marks come before the files they are about: this is the design before the change.
 					{ const before = hostBaselineRef.current ?? architectureRef.current; setAgentEdits(edits => followEdits(edits, incoming.marks, before)); }
 					break;
@@ -1806,6 +1815,7 @@ export function Studio() {
 				}),
 			});
 		};
+		sendViewStateRef.current = send;
 		// The send is kept so a window that hides, reloads or closes can flush it at once (see the effect below).
 		pendingViewStateRef.current = send;
 		if (flushViewStateNowRef.current) {
@@ -1816,6 +1826,16 @@ export function Studio() {
 		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
 	}, [hostBridge, hostSnapshot, architecture, mode, theme, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation]);
+
+	// Panning and zooming change nothing else, so they are saved on their own.
+	const canvasViewMoved = useCallback(() => {
+		pictureViewMoved();
+		const send = sendViewStateRef.current;
+		if (!send) { return; }
+		pendingViewStateRef.current = () => sendViewStateRef.current?.();
+		clearTimeout(viewMovedTimer.current);
+		viewMovedTimer.current = setTimeout(() => pendingViewStateRef.current?.(), 350);
+	}, [pictureViewMoved]);
 
 	// Send a pending debounced view state at once when the webview hides, reloads or closes, so the last move is kept.
 	useEffect(() => {
@@ -2253,7 +2273,7 @@ export function Studio() {
 			if (!next.length) { setConflictDialogOpen(false); }
 			return next;
 		});
-		setMessage('Kept Studio draft value. Save to write it to Terraform.');
+		setMessage('Kept your version. Save to write it to Terraform.');
 	}, []);
 
 	const useSourceConflict = useCallback((conflict: SourceFieldConflict) => {
@@ -2264,7 +2284,7 @@ export function Studio() {
 			if (!next.length) { setConflictDialogOpen(false); }
 			return next;
 		});
-		setMessage(`Updated ${conflict.resourceLabel} (${conflict.fieldPath}) from Terraform source. Undo reverts this change.`);
+		setMessage(conflict.scope === 'deleted' ? `Deleted ${conflict.resourceLabel}, as in the files. Undo brings it back.` : `Updated ${conflict.resourceLabel} (${conflict.fieldPath}) from Terraform source. Undo reverts this change.`);
 	}, []);
 
 	const keepAllStudioConflicts = useCallback(() => {
@@ -2284,7 +2304,7 @@ export function Studio() {
 		pendingConflictsRef.current = [];
 		setPendingConflicts([]);
 		setConflictDialogOpen(false);
-		setMessage(`Applied ${current.length} Terraform source value${current.length === 1 ? '' : 's'}. Undo reverts this change.`);
+		setMessage(`Took over ${current.length} change${current.length === 1 ? '' : 's'} from the files. Undo reverts this.`);
 	}, []);
 
 	/** Topbar Save: one changed file opens the single-file save, several open save-all. */
@@ -2961,7 +2981,7 @@ export function Studio() {
 			return placeDrawing({ items: [{ id: 'shape', kind: 'icon', icon, text: '', width, height, positions: { visual: at, technical: at }, members: [] }] }, position) ? undefined : 'Switch to Architecture to add a drawing.';
 		}
 		const drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => crypto.randomUUID()) : undefined;
-		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph) and mindmaps can be drawn.'; }
+		if (!drawing) { return 'Only Mermaid flowcharts (starting with flowchart or graph), mindmaps and kanban boards can be drawn.'; }
 		return placeDrawing(drawing, position) ? undefined : 'Switch to Architecture to add a drawing.';
 	};
 	/** Pasted Terraform joins the saved .tf files; the host shows what changes and asks first. */
@@ -3073,6 +3093,9 @@ export function Studio() {
 		}
 		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds);
 		if (result.architecture) { dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}. Ctrl+Z takes it back.`); }
+		if (result.touched?.length) { const design = result.architecture ?? architectureRef.current; const at = result.touched.map(id => agentRef(design, id)); setAgentDrew(drew => ({ ...drew, [call.agent]: { at, since: knownPlayers.find(player => player.agent === call.agent)?.at.join() ?? '' } })); }
+		// The person asked for this drawing, so they want to see it.
+		if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); fitArchitecture(flow, { ...result.architecture, resources: [], items: result.architecture.items.filter(item => shown.has(item.id)) }); }
 		answer(result.answer);
 	};
 	// The changes of a large design need the whole width, so the side panels step aside and come back afterwards.
@@ -3103,7 +3126,7 @@ export function Studio() {
 	const canvasShown = mode === 'visual' && !centreShown && !(startContext && !drawing);
 	const quickAdd = () => { const canvas = document.querySelector<HTMLElement>('main.canvas'); canvas?.focus(); canvas?.querySelector<HTMLButtonElement>('.canvas-tools [aria-label="Quick add"]')?.click(); };
 	/** What the bar and the chat can put on the canvas without AI. */
-	const withoutAi = { provider: quickAddDefaultProvider(architecture.resources.map(item => item.provider)), onDraw: (part: Parameters<typeof placeDrawing>[0]) => { placeDrawing(part); }, sketch: canSketchTerraform, onAddTerraform: canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined };
+	const withoutAi = { design: architecture, provider: quickAddDefaultProvider(architecture.resources.map(item => item.provider)), onDraw: (part: Parameters<typeof placeDrawing>[0]) => { placeDrawing(part); }, sketch: canSketchTerraform, onAddTerraform: canAddTerraform ? addTerraform : canSketchTerraform ? addSketchTerraform : undefined };
 	/** Opens the code of what an agent changed: a block, a variable or an output. */
 	// The files are here: what an agent holds may have changed with them. Unsaved work of the person is not in the baseline.
 	useEffect(() => { setAgentEdits(edits => followEdits(edits, agentMarks, hostBaseline ?? architectureRef.current)); }, [agentMarks, hostBaseline]);
@@ -3241,7 +3264,7 @@ export function Studio() {
 				<div className="design-area">
 					<div className="canvas-shell">
 						{!libraryOpen && !centreShown && !presenting && !documentOpen && <div className="canvas-tools library-opener"><button type="button" aria-label="Open the left panel" title="Open the left panel" aria-controls="resource-library" aria-expanded={false} onClick={() => { setPatternsOpen(false); setLibraryOpen(true); }}><PanelLeft size={18} aria-hidden="true"/></button></div>}
-						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && !changesShown && (
+						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && !changesShown && !agentPlayers.length && !buildDraft && (
 							<aside className="organise-advice" role="status" aria-label="Organise Terraform files">
 								<p><strong>{organiseAdvice.fileName} has {organiseAdvice.count} blocks.</strong> Terraform style guides suggest splitting a file this size by purpose, such as network.tf and compute.tf. You choose what moves; comments are kept and nothing changes in your infrastructure.</p>
 								<div><button type="button" className="primary-button" onClick={() => openOrganise()}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
@@ -3261,8 +3284,8 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined}
 							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
-							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
-							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={pictureViewMoved}
+							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={canvasViewMoved}
 							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {

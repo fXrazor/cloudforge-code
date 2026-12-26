@@ -16,6 +16,8 @@ import { clearSpot, componentBounds, componentBoxes, placeComponent } from './co
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { patternDrawing } from './designPatterns.ts';
 import { diagramDrawing } from './diagramTemplates.ts';
+import { designDrawing } from './designDrawings.ts';
+import type { DesignDrawing } from '../../src/canvas/drawingRequest.ts';
 import { docCard, docLimit, type DocKind } from './elementDocs.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition, fieldPath, type FieldTarget } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -184,7 +186,7 @@ const runs: Readonly<Record<string, Run>> = {
 		if (resource) {
 			if (resource.canvasLocked) { fail(`${before} is locked.`); }
 			const renamed = renameResource(resource, name, editor.architecture); if ('problem' in renamed) { return fail(`${before} was not renamed. ${renamed.problem}`); }
-			editor.edit({ type: 'update', id, patch: renamed.patch }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
+			editor.edit({ type: 'update', id, patch: { ...renamed.patch, ...(resource.label ? { label: name } : {}) } }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
 		} else {
 			const item = editor.item(id); if (item.canvasLocked) { fail(`${before} is locked.`); }
 			if (item.card) { editor.canvas({ kind: 'doc', id, title: name }, 'The title is the same.'); } else { editor.edit({ type: 'updateItem', id, patch: { text: name } }, `${before} already says that.`); }
@@ -232,6 +234,7 @@ const runs: Readonly<Record<string, Run>> = {
 	},
 	resize(editor, { on, width, height }) {
 		const id = on as string; const box = editor.box(id); const position = { x: box.x, y: box.y }; const wide = Math.round(width as number); const high = Math.round(height as number ?? (box.height * wide / box.width)); const resource = editor.architecture.resources.find(item => item.id === id);
+		if (editor.architecture.items.find(item => item.id === id)?.mind) { fail(`${editor.name(id)} is a mind map node, which is as big as its text. Change the text size instead.`); }
 		if (!resource) { if (wide < 24 || high < 16 || wide > 10_000 || high > 10_000) { fail('That size is outside what the canvas allows.'); } editor.edit({ type: 'resizeItem', id, mode: 'visual', position, width: wide, height: high }, `${editor.name(id)} already has that size, or is locked.`); }
 		else if (isResourceContainer(resource)) { editor.edit({ type: 'resizeContainer', id, position, width: wide, height: high }, `${editor.name(id)} cannot have that size. A container is at least 280 by 180, and may be locked.`); }
 		else { editor.edit({ type: 'resizeResource', id, position, iconSize: wide }, `${editor.name(id)} cannot have that size. An icon is 24 to 160 wide.`); }
@@ -317,7 +320,11 @@ const runs: Readonly<Record<string, Run>> = {
 			case 'delete column': { const gone = columnCalled(column); run({ op: 'removeColumn', id: gone.id }); editor.say(`Delete the column “${plain(gone.title)}”${cardsIn(kanban, gone.id).length ? '; its cards go to the column beside it' : ''}`); break; }
 		}
 	},
-	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart or a mindmap.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
+	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart, a mindmap or a kanban.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
+	draw_design(editor, { what, near }) {
+		const drawing = designDrawing(what as DesignDrawing, editor.architecture, () => editor.id()) ?? fail('The design has no resources yet.'); const count = editor.architecture.resources.length; editor.place(drawing, near as string | undefined);
+		editor.say(`Draw a ${what} of the design with ${count} ${count === 1 ? 'resource' : 'resources'}${drawing.left ? `; the last ${drawing.left} did not fit` : ''}`);
+	},
 	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? diagramDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
 	add_block(editor, given) { const id = given.block as BlockId; const { id: _id, positions: _positions, members: _members, ...item } = blockItem(id, '', { x: 0, y: 0 }, given.name as string | undefined); editor.add(item, given); editor.say(`Add a ${blocks[id].label.toLowerCase()} block “${plain(item.text)}”`); },
 	make_real(editor, { on, cloud }) {

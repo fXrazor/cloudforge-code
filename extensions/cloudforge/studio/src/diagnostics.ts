@@ -11,7 +11,7 @@ import { resourceDefinition } from './fixture.ts';
 import { editableFields, fieldIssue, resourceFormIssues } from './formDefinition.ts';
 import { bindingKey, fieldTargetPath, hasRefBinding } from './fieldBindings.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
-import { containerConflicts, inheritedReferences, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
+import { containerConflicts, inheritedReferences, referencedResource, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
@@ -190,6 +190,9 @@ function ruleValuesList(value: string | undefined): string[] {
 function linkedResourceId(architecture: Architecture, resource: Resource, field: string): string | undefined {
 	const direct = resource.resourceRefs?.[bindingKey({ kind: 'setting', name: field })]?.refs[0]?.resourceId;
 	if (direct) { return direct; }
+	// Files often keep the reference as written, such as azurerm_subnet.app.id.
+	const written = resource.terraformExtras?.attrs[field];
+	if (written !== undefined) { return referencedResource(architecture, written)?.source.id; }
 	return inheritedReferences(architecture, resource).find(ref => ref.path.join('.') === field)?.source.id;
 }
 

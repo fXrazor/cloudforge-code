@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { agentCalls, agentConfig, canvasMarks, EMPTY_ROOM, FIRST_START_CALLS, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -21,16 +21,22 @@ const BUSY_POLL_MS = 400;
 /** A server that ran this long and then stopped is started again, once in this time. */
 const STARTS_AGAIN_MS = 60_000;
 const KEPT_RENAMES = 100;
+/** An agent says again that it works before each step. One that was stopped says nothing. */
+const WORKING_MS = 180_000;
 /** A shared architecture is good for a day. It is shared again well before that. */
 const SHARE_AGAIN_MS = 12 * 60 * 60 * 1000;
 /** How often a running CloudForge Agents looks whether an architecture needs that. */
 const LOOK_AGAIN_MS = 60 * 60 * 1000;
 const SHARED_MINUTES = 24 * 60;
+/** The page of CloudForge Agents answers well within this. */
+const ECHO_MS = 3000;
 
 export interface AgentsArchitecture {
 	readonly workspaceId: string;
 	readonly architectureId: string;
 	readonly name: string;
+	/** The project it is in. */
+	readonly project?: string;
 }
 
 export interface AgentsHost {
@@ -63,6 +69,8 @@ interface Shared { readonly name: string; readonly serverId: string; readonly gr
 export class Agents {
 	private state: AgentsState = 'off';
 	private message = '';
+	private focusing: Promise<void> = Promise.resolve();
+	private showing: Promise<void> = Promise.resolve();
 	private searched: readonly string[] = [];
 	private server: AgentsServer | undefined;
 	private starting: Promise<AgentsServer | undefined> | undefined;
@@ -70,10 +78,15 @@ export class Agents {
 	/** The architecture whose agents are on screen. */
 	private shown: AgentsArchitecture | undefined;
 	private worktree: string | undefined;
+	/** What CloudForge just brought to the front, and when. The page reports that back once, and it is not a choice of the person. */
+	private readonly brought = new Map<string, number>();
 	private live: AgentsArchitecture | undefined;
 	private known: LiveRoom = EMPTY_ROOM;
 	private renamed: CanvasAgents['renamed'] = [];
 	private drawn = '';
+	/** What agents changed without live editing: a proposal that went onto the canvas. */
+	private landed: (LiveEvent & { readonly architectureId: string })[] = [];
+	private readonly colours = new Map<string, number>();
 	/** Agents take turns on the canvas, in the order they asked. */
 	private canvasTurn: Promise<void> = Promise.resolve();
 	private readonly canvasTaken = new Set<number>();
@@ -132,9 +145,10 @@ export class Agents {
 			if (server.owned) {
 				await this.takeAwayAll(server);
 				await this.offerEngine(server);
-				if (!existsSync(this.file('first-start'))) {
-					await callAll(server, FIRST_START_CALLS);
-					await writeFile(this.file('first-start'), '', 'utf8');
+				for (const [done, calls] of Object.entries(FIRST_START_CALLS)) {
+					if (existsSync(this.file(done))) { continue; }
+					await callAll(server, calls);
+					await writeFile(this.file(done), '', 'utf8');
 				}
 			}
 			const renewing = setInterval(() => { void this.renewAll().catch(() => undefined); }, LOOK_AGAIN_MS);
@@ -222,13 +236,27 @@ export class Agents {
 		const scopes = await this.read<AgentScope>('scopes.json');
 		await this.replace('scopes.json', { ...scopes, [ready.folder]: { engineFile: ready.engineFile, commentsFile: ready.commentsFile, cache: path.join(this.host.dataRoot, 'context', 'graph-cache.json') } });
 		const { repo } = await server.call<{ repo: { id: string } }>('repo.add', { path: ready.folder, kind: 'folder', displayName: architecture.name });
+		// Only how the list looks, so the agents work without it too.
+		if (architecture.project) { await this.putUnder(server, repo.id, architecture.project).catch(() => undefined); }
 		return repo.id;
 	}
 
-	/** Brings the open architecture to the front and lets its agents read it. */
-	async show(): Promise<void> {
-		const architecture = this.host.architecture();
+	/** The list shows an architecture under its project. */
+	private async putUnder(server: AgentsServer, repoId: string, project: string): Promise<void> {
+		const { groups } = await server.call<{ groups: { id: string; name: string }[] }>('projectGroup.list', {});
+		const group = groups.find(g => g.name === project) ?? (await server.call<{ group: { id: string } }>('projectGroup.create', { name: project })).group;
+		await server.call('projectGroup.moveProject', { repo: `id:${repoId}`, groupId: group.id });
+	}
+
+	/** Brings the open architecture to the front and lets its agents read it. One after the other, so the last one opened stays. */
+	show(): Promise<void> {
+		return this.showing = this.showing.catch(() => undefined).then(() => this.showOpen());
+	}
+
+	private async showOpen(): Promise<void> {
 		const server = await this.start();
+		// Asked after the start: that takes seconds, and by then another architecture can be open.
+		const architecture = this.host.architecture();
 		if (!server || !architecture) { return; }
 		try {
 			const repoId = await this.project(server, architecture);
@@ -241,16 +269,41 @@ export class Agents {
 			await this.focus();
 			if (this.live && this.live.architectureId !== architecture.architectureId) { await this.setLive(false); }
 			this.shown = architecture;
-			this.message = '';
 		} catch (error) {
 			this.message = error instanceof Error ? error.message : String(error);
 		}
 		this.host.changed();
 	}
 
-	/** A page that has just connected starts empty, so it asks for this once. */
-	async focus(): Promise<void> {
-		if (this.server && this.worktree) { await this.server.call('worktree.activate', { worktree: `id:${this.worktree}`, navigation: 'all' }); }
+	/** The folder of a project that the person chose in the interface. Nothing when CloudForge itself brought it to the front. */
+	async chosenFolder(worktree: string): Promise<string | undefined> {
+		const at = this.brought.get(worktree);
+		this.brought.delete(worktree);
+		if (!this.server || worktree === this.worktree || at !== undefined && Date.now() - at < ECHO_MS) { return undefined; }
+		const { worktrees } = await this.server.call<{ worktrees: { id: string; path?: string }[] }>('worktree.list', {});
+		return worktrees.find(w => w.id === worktree)?.path;
+	}
+
+	/** A page that has just connected starts empty, so it asks for this again. One after the other: two at a time would open two chats. */
+	focus(): Promise<void> {
+		return this.focusing = this.focusing.catch(() => undefined).then(() => this.toFront());
+	}
+
+	/** The person finds an agent to talk to, not an empty terminal. Says why when that does not work; the rest does. */
+	private async toFront(): Promise<void> {
+		if (!this.server || !this.worktree) { return; }
+		const worktree = `id:${this.worktree}`;
+		this.brought.set(this.worktree, Date.now());
+		await this.server.call('worktree.activate', { worktree, navigation: 'all' });
+		this.message = '';
+		if (!this.host.engine()) { return; }
+		try {
+			const { tabs } = await this.server.call<{ tabs: Parameters<typeof agentInFront>[1] }>('session.tabs.list', { worktree });
+			const agent = agentInFront(worktree, tabs);
+			if (agent) { await this.server.call(agent.method, agent.params); }
+		} catch (error) {
+			this.message = error instanceof Error ? error.message : String(error);
+		}
 	}
 
 	private async shareWith(server: AgentsServer, architecture: AgentsArchitecture, repoId: string): Promise<Shared> {
@@ -370,8 +423,39 @@ export class Agents {
 		}).catch(() => undefined);
 	}
 
+	colourOf(agent: string): number { return agentColour(agent, this.colours); }
+
+	/** An agent's proposal goes onto the canvas now. Called before the files change, so the canvas knows what was there. No addresses: it did not work out. */
+	landing(architecture: AgentsArchitecture, agent: string, addresses: readonly string[]): void {
+		this.landed = addresses.length
+			? [...this.landed, { sequence: 0, at: new Date().toISOString(), agent, kind: 'edited', text: '', addresses, renamed: [], architectureId: architecture.architectureId }]
+			: this.landed.filter(event => event.agent !== agent);
+		this.draw(architecture);
+		// The marks go by themselves, also when nothing else draws.
+		setTimeout(() => this.draw(architecture), CHANGED_MS + 100).unref();
+	}
+
+	/** Agents that began on a message, each with its end in case nobody says so. */
+	private readonly busy = new Map<string, { readonly architectureId: string; readonly doing: string; readonly until: number }>();
+
+	/** An agent began on a message, or ended with no `doing`. */
+	working(architecture: AgentsArchitecture, agent: string, doing: string | undefined): void {
+		if (doing) {
+			this.busy.set(agent, { architectureId: architecture.architectureId, doing, until: Date.now() + WORKING_MS });
+			setTimeout(() => this.draw(architecture), WORKING_MS + 100).unref();
+		} else {
+			this.busy.delete(agent);
+		}
+		this.draw(architecture);
+	}
+
 	private draw(architecture: AgentsArchitecture): void {
-		const agents = { marks: canvasMarks(this.known, Date.now()), renamed: this.renamed };
+		const now = Date.now();
+		const working = new Map([...this.busy].filter(([, work]) => work.architectureId === architecture.architectureId && now < work.until).map(([agent, work]) => [agent, work.doing]));
+		this.landed = this.landed.filter(event => now - Date.parse(event.at) < CHANGED_MS);
+		const events = [...this.known.events, ...this.landed.filter(event => event.architectureId === architecture.architectureId)];
+		const room = withWorking({ ...this.known, events }, working);
+		const agents = { marks: canvasMarks(room, now, this.colours), players: canvasPlayers(room, now, this.colours), renamed: this.renamed };
 		const drawn = JSON.stringify(agents);
 		if (drawn === this.drawn) { return; }
 		this.drawn = drawn;

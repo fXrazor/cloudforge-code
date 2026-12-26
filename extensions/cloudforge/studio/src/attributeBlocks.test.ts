@@ -240,4 +240,7 @@ test('NSG checks: separate rule resources, port/address exclusivity, public admi
 	assert.ok(findings.some(item => item.resourceId === 'assoc-fw' && item.severity === 'error' && /AzureFirewallSubnet/.test(item.message)));
 	// Orphan NSG with rules warns that it is unassociated.
 	assert.ok(findings.some(item => item.resourceId === 'nsg-orphan' && item.severity === 'warning' && /not associated/i.test(item.message)));
+	// An association read from the files keeps its references as written.
+	const written = base('assoc-3', 'azurerm_subnet_network_security_group_association', { terraformExtras: { attrs: { network_security_group_id: { $expr: NSG + '.nsg-orphan.id' } }, blocks: [] } });
+	assert.ok(!securityRuleFindings({ name: 'a', resources: [orphanNsg, written], items: [], connections: [] }).some(item => /not associated/i.test(item.message)));
 });

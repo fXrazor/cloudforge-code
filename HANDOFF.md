@@ -1,26 +1,28 @@
 # CloudForge Code OSS handoff
 
-## Unfinished work, 25 December 2026
+## Unfinished work, 26 December 2026
 
-Start here when you take over. Checked on GitHub on 25 December, 17:25; look at the state of each pull request again. Work that exists only on Dale's PC, with its folders, is in HANDOFF.md of cloudforge-backend, which is private.
+Start here when you take over. Look at the state of each pull request again.
 
-### Open now
+### Merged on 26 December, all four repositories
 
-| What | Where | State | Next step |
-| --- | --- | --- | --- |
-| Canvas stays still when a design updates | code #137, `claude/project-thread-qxp1vx` | Done, waits for Dale | Merge. Conflicts with #135 in HANDOFF.md and DesignCanvas.tsx: keep both sides |
-| Diagrams grow when resized, boards can be renamed | code #135, `claude/project-thread-f4xxo7` | Done, waits for Dale | Merge |
-| Second bug pass on the service | cloudforge-backend, `claude/project-thread-oflxot` | Done, waits for Dale | Merge. No desktop change needed |
-| AI chat edits the canvas directly, a plain resource is built in about a second, agents have a name and colour | `claude/project-thread-dun4ng`, no pull request | In progress, 3 commits ahead and 4 behind main | Needs its backend and agent parts, which are not on GitHub yet. Then merge main into it |
-| Choosing a project and architecture in the Agents window and the AI chat | same branch, not committed | In progress on Dale's PC | Also needs a change in CloudForge Orca |
-| Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
-| GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
+Dale asked to merge everything. Nothing of the list below waits on a PC any more.
 
-Asked for and not started, after the dun4ng work: a better list of models, and mind maps or Kanban boards made from a design.
+| What | Where |
+| --- | --- |
+| AI edits the canvas directly, large designs start from the library, blocks are drawn while an agent writes them, names and colours for agents, model picker, mind maps and boards from a design, display name | code `claude/project-thread-dun4ng` with #137, cloudforge-backend, cloudforge-agent #22 and cloudforge-orca #6 from branches with the same name |
+| Canvas edits survive changes in the files, a refresh with a long undo list is fast | code #141 |
+| Diagrams grow when resized, boards are renamed where they stand | code #135 |
+| Contents, folders and a Zettelkasten for documents | code #139, cloudforge-agent #21 |
+| Protected project packages | code #140, cloudforge-backend #62 |
+
+cloudforge-agent `dev` now also has the OpenCode version of 25 December, which Dale took over from the original. Our tests and `bun run smoke` pass with it on Windows.
+
+Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `actions/checkout` goes from 4 to 7: read what changed.
 
 ### Not in the installed app
 
-The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Merged since and not in it: company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
+The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
 
 ### Never tried
 
@@ -28,13 +30,14 @@ Everything since 21 December was tested with unit tests, Chromium, Wine and stan
 
 1. The Windows app itself: open a project, edit, save, restore, delete and bring back.
 2. One real deployment, a drift check and an import from a real cloud account.
-3. AI chat and CloudForge Agents with a real model, with Claude and ChatGPT signed in, and with an OpenRouter key.
+3. AI chat and CloudForge Agents with Claude and ChatGPT signed in, and with an OpenRouter key. OpenCode's free models were tried in a development copy.
 4. Sharing a project with a real GitHub account, a real PDF in Quiz Studio, a real PowerPoint.
 
 Each area has a checklist in the project's files (folders named after the work, `TEST-CHECKLIST*.md`).
 
 ### Waits for a decision by Dale
 
+- OpenCode's free models in CloudForge. They are off on purpose (`OPENCODE_DISABLE_FREE_MODELS`, `provider.use opencode` denied), because prompts with the design go to OpenCode's own service. They worked in a test copy with both rules lifted.
 - Live sharing between people. It needs a hosted service and accounts.
 - The next feature after the cloud import. Ideas on the list: a timer that cleans up labs, who changed a resource, agents that can read what the account already has.
 - The Orca repository's new name, `cloudforge-orca`. Only Dale can rename it.
@@ -47,6 +50,21 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## Unsaved canvas edits survive changes in the files, 25 December 2026
+
+Claude, branch `claude/project-thread-5v0zrg`, on top of `claude/project-thread-dun4ng`. Only this repository. Not in an installer. It is step 1 of the design "Live canvas sync for CloudForge", which takes ideas from tldraw's documentation and none of its code.
+
+- A resource, variable or output that was edited on the canvas and then deleted in the files stays, and Studio asks: "Keep it" or "Delete it". Before, the edit was gone and undo was empty. Keeping it writes the block again with the next save. Only what a save writes counts as an edit, so something that was just moved still goes.
+- While the question is open, `withUndecided` (`studio/src/sourceConflicts.ts`) puts the old block back into the base of each refresh. A block that is cut in one file and pasted into another therefore gets the canvas edit back, merged field by field. Use `refreshConflicts` for a new kind of refresh; it returns the conflicts and the base.
+- Variables, outputs, lines and drawings merge field by field, as resources did (`historyRebase.ts`). A field that both sides changed is a question for variables and outputs. For lines and drawings the canvas wins.
+- `openConflicts`: undo of the edit takes the question away, redo brings it back.
+- `acknowledgeSaved`: typing on while a save lands is not a conflict with your own save.
+- Fixed on the way: a new name for a resource that was not saved yet gave a false conflict on every refresh, because the graph arrives with the Terraform name first.
+- The other way round, something deleted on the canvas and changed in the files comes back without a question, as before.
+- A refresh with a long undo list is fast (own commit). Undo steps stay whole states, but they share their entries: `snapshotRebaser` works out once what the refresh changed, and `remember` merges or renames each entry once for all steps. With 100 steps, in a cloud container: 1,000 resources from about 450 ms to 45 ms, 2,000 from about 870 ms to 110 ms. So never write into an entry of an architecture that is in the history; make a copy. What undo does is unchanged: 30,000 random histories gave the same result with the old and the new code.
+- Decided by Dale on 25 December: Ctrl+Z keeps taking back the latest edit, also when an agent made it. No separate undo for agents. The next step of the design is sending differences only; it is not started.
+- Checked: type check, all Studio unit tests, and the three ways out in Chromium with made-up messages. Not tested: the Windows app.
+
 ## Protected project packages, 25 December 2026
 
 Claude, branch `claude/project-thread-96r7ea`, paired with the cloudforge-backend branch of the same name. Merge the backend first; an older engine does not know these methods. User guide: docs/cloudforge/user-guide/protected-package.md.
@@ -58,6 +76,126 @@ Claude, branch `claude/project-thread-96r7ea`, paired with the cloudforge-backen
 - Share Project now also keeps `*.cfpackage` out of Git.
 - Checked: type checks, all extension tests, the broker tests (the 6 that need Windows paths fail here, as before). Not checked: the windows and questions in the app itself, real Windows, the installer.
 - Idea, not started: add the rules that keep `.tfvars` and state out of Git when a project is made, not only in Share Project.
+
+## A display name again, 25 December 2026
+
+Dale asked for the separate names back, because people who only want another word on the canvas would rename, and so replace, the real resource. This changes "One name per resource" of 24 December.
+
+- The form has "Name" (in the cloud) and below it "Display name" (`resource.label`, canvas only). The Terraform name stays in the details of the form.
+- `resourceTitle` shows the display name if there is one, otherwise the name in the cloud (`cloudName`). Pointing at a block shows the name in the cloud. An address sent by the service still does not count as a display name.
+- Double-click in the technical graph changes the display name only. Before it changed the real name.
+- When an AI renames a resource it still changes the name in the cloud, with the warning, and a display name follows.
+
+## Agents on the canvas, as on a shared board, 25 December 2026
+
+Dale asked for "multiplayer boards" as in Miro: a fleet of agents that edits one architecture at the same time, and that you can see doing it.
+
+- Every agent has an arrow on the canvas with its name and colour (`AgentPlayers.tsx`). It goes past each block of a change and waits at the last. The list on the right names everyone who works on the architecture; a click follows that agent until you move the canvas yourself.
+- The host sends `players` next to `marks` in the `canvasAgents` message (`canvasPlayers` in agentsModel.ts). An agent stands at what it changed last, or at what it claimed since. One that only looked around goes again. What an agent drew is known by the canvas only, so App.tsx keeps that (`agentDrew`).
+- In a team build of the AI chat (`cloudforge_project`) every Builder has an arrow, and its blocks have its colour. `teamOf` in buildDraft.ts reads from the plan who writes which address.
+- While agents work, new blocks fade in one after another (`LiveAgentPlayers`), containers first. This does not wait for the news of who changed them, because the design can arrive first. With reduced motion in Windows nothing moves.
+- A block has no name tag while the arrow of its agent is on the canvas, and the hint about organising main.tf waits until the agents are done, because it covered the news.
+- Tried in a development copy: three agents on a free model built a network, storage and monitoring on one architecture at the same time, then added more in one edit each, without errors. The team build was tried with a scripted model, because the AI chat has no free model.
+- #137 is merged into this branch, so blocks that were there already stay where they are: none moved in a development copy when a second agent added four blocks.
+- With #137 the top bar said "Modified" after every change from outside, though nobody had edited. `placeOnCanvas` hands `rebaseHistory` a copy of the base, which it compared by identity, so the canvas kept its own order of blocks. It compares the contents now.
+- Live editing still ends when CloudForge closes. Editing together with a person on another computer does not exist.
+
+## Mind maps and Kanban boards from a design, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a small change in cloudforge-agent. Dale: like in Miro, the AI can be asked for a mind map or a Kanban board based on the design.
+
+- "Make a mind map of this design" and "make a Kanban board from this design" need no model. `designDrawingAsked` (`src/canvas/drawingRequest.ts`) recognises the question in the AI chat, the canvas box and CloudForge Agents, and `designDrawing` (`studio/src/designDrawings.ts`) draws it: the map by provider category and container, the board with a card for every resource. Agents have the same as the canvas edit `draw_design`.
+- For any other drawing, such as the risks or a flowchart, the model answers with Mermaid text and CloudForge puts it on the canvas as editable elements. `studio/src/mermaid.ts` reads `mindmap` and `kanban` too.
+- An agent without live editing can only leave its drawing as edits in a canvas comment, where it waited for Apply. A new comment whose edits only add to the drawing (`onlyDraws` in canvasComments.ts) now goes onto the canvas at once. It follows `applyDirectly`, and it does not happen while an agent that a person connected themself has access. Edits that change a resource or something that was there already still wait for Apply.
+- The view moves to a new drawing, and Undo takes it back.
+- A board stops growing at 1000 high and its columns scroll. A picture or an export still shows every card.
+- Known limits: a mind map holds 300 nodes. Sequence diagrams are drawn as flowcharts. The agent still writes "Press Apply" when its drawing has landed. The ability list in cloudforge-agent (`canvas-abilities.json`) must go along, or agents do not know `draw_design`.
+- Checked in a development copy of the Windows app, on a design with 55 blocks: the mind map, the board and Undo in the AI chat, the mind map and a flowchart in CloudForge Agents, and a board that the free model Big Pickle made there. All extension and Studio tests pass. Not tested: Claude and ChatGPT, and the last small change to the height of a board whose cards have notes, which only the tests cover.
+
+## A wide model picker, and changes from CloudForge Agents land by themselves, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Dale: the list of models at the top of the window is too small for so many models, and the free models may be used for testing.
+
+- `src/aiStudio/modelPicker.ts` draws the picker: search, sources with counts (all, free, on this computer, each provider), and models by maker with context size and price. `pickModel` in aiStudio.ts opens it for the chat, the canvas box, the helper model and comments on the canvas. Only an offered value is accepted.
+- An extension cannot open an editor as a dialog, so `_cloudforge.moveToDialog` (`cloudForgeAiStudio.contribution.ts`) moves the page into the workbench's modal editor part.
+- The picker shows all models of a connected OpenRouter account. Choosing one that the model lists leave out adds it to `cloudforge.ai.openRouter.models` and waits until the engine has it (`addModel`).
+- Claude, ChatGPT and other models that the engine calls itself do not pass our model bridge, so nothing noticed what they made in the Agents window: a change waited until somebody pressed Refresh. `agentChanges.ts` now looks every 2 seconds while CloudForge Agents runs. A safe change by CloudForge's own agent goes onto the canvas with Undo, following `applyDirectly`. Everything else gives a message with Put on Canvas and Show Change. That includes every change while an agent that a person connected themself has access, because such an agent was promised only to propose.
+- `STUDIO_ACTION` in `src/canvas/protocol.ts` missed `chooseModel` and `changeUndo`, so the model button and Undo did nothing in the chat on the canvas. A new button there needs its action in that list.
+- Warnings in the AI chat had grey text on amber. They now take the text colour that belongs to the background.
+- Known limit: the agent still writes "waiting for your Apply" when its change has landed, because the service answers it before the change lands.
+- Checked in a development copy of the Windows app: choosing from the chat and from the canvas box, Escape, a free model that built a key vault (on the canvas 25 seconds after asking), and Undo. The picker page alone was checked in Edge with OpenRouter's public list of 398 models, dark and light. All extension tests pass. Not tested: a connected OpenRouter account, so adding a model there is untried, the pickers for the helper model and for comments in the app, and changes made with Claude or ChatGPT.
+
+## Choose a project and architecture in one list, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a change in CloudForge Orca. Dale: opening the agents app must be a case of choosing a project and an architecture and building there, with the canvas always linked.
+
+- `src/project/places.ts` finds the projects (the open one and up to 20 opened before) and `src/aiStudio/placesView.ts` draws the one list for the Agents window and the AI chat. A page can only choose what its list offers.
+- Another project opens in its own window, or comes to the front when it is open already. `openPlace` leaves the choice in `globalState` for that window (`cloudforge.nextPlace`, 5 minutes); `arrive` there opens the architecture and then the agents or the chat.
+- The Agents window follows the open architecture (`followAgents`), and the canvas follows a click in its left list. That click needs CloudForge Orca with `cloudforge-agents-place`; with an older build only the list works. What CloudForge itself brought to the front comes back once as an echo (`brought` in agents.ts) and is not a choice.
+- Every Agents page shares one server, so bringing something to the front moves the pages of other CloudForge windows too. Such a window says so, and gets its own architecture back when it has the focus.
+- The columns of a project go to its main window (`_cloudforge.applyEditorGrid`, `_cloudforge.readEditorGrid`). `vscode.setEditorLayout` uses the window in front, so the Agents window got the columns, and a project could be saved with empty ones.
+- Known limits: clicking an architecture of another project in the left list does not open that project. Live editing is allowed for each architecture, so it is off after a switch. Architectures shared before stand outside a project in the left list until they are opened again.
+- Checked in a development copy of the Windows app with two projects: both lists, the left list, another project closed and open, a restart. All extension tests pass. Not tested: "Open another project…", "New architecture…" and "New project…" from the list, a window without a project.
+
+## Every agent has its own name and colour, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a change in the service (`fXrazor/cloudforge-backend`, `service/src/live/mod.rs`, same branch name). Dale: agents that edit need a random name and colour, and it must say which agent made an edit.
+
+- The service gives each agent process a random part for its name ("Claude Otter", "CloudForge Pelican"). It is on live edits, on proposals (`origin` is `mcp:<name>`), in the history and in the answer of `cloudforge_build`. With an older service the desktop shows the name of the shared access instead.
+- `AGENT_COLOURS` in `agentsModel.ts` has twelve colours; `agentColour` starts from the name and skips colours in use. `studio/src/styles.css` has the same list and a test compares them.
+- A proposal that goes onto the canvas is marked too, also without live editing: `applyProposalGuarded` compares the files before and after (`touchedBlocks`) and tells `Agents.landing` just before the files change.
+- Chats of one CloudForge Agent process share a name, because they share one connection to the service.
+
+## Plain build requests without a model, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Dale: "build a VM" in CloudForge Agents took minutes, also with small models.
+
+- `src/aiStudio/directBuild.ts`: a message that asks for one resource and nothing else ("build an azure vm", "add a key vault") is answered in the model bridge, without a model. It takes the resource and what it needs from the library, uses the resource group and subnet that are there, and makes the `cloudforge_build` call itself. Anything it is not sure about goes to the model: extra wishes, a second network, a name that would be there twice.
+- `DirectLane` puts a stored change on the canvas when the person asked for it, under the same rules as the chat (`cloudforge.aiStudio.applyDirectly`, no findings, nothing removed, no unsaved work).
+- Other build requests in the Agents window get what the library has for the resources they name. What is added to a message stays in later requests, or a model on this computer reads the whole conversation again.
+- `OPENCODE_DISABLE_AGENTS_SKILLS` keeps the person's own skills for other tools out of the instructions. An agent chat that was open before keeps its long instructions; a new chat has the short ones.
+- ChatGPT and Claude subscriptions do not go through the bridge. They get the shorter instructions, not the direct build.
+
+## The canvas stays put when the design updates, 25 December 2026
+
+Claude, branch `claude/project-thread-qxp1vx`, only this repository. Dale: the canvas refreshes or moves when the design is updated.
+
+- The service numbers resources by address, so one added resource renumbers the ones after it. `shownUnderNewIds` in `studio/src/glide.ts` matches what is shown to the new ids by address; before, every element slid in from a neighbour's place. Never compare two versions of the canvas by id alone.
+- `placeOnCanvas` in `serviceAdapter.ts`: places are not in the files, so on a refresh the canvas decides them, for both sides of the rebase. New resources are laid out beside what is on the canvas now, not beside the last save.
+- `liveProjection`: going from unsaved text to saved files is one step now (the refresh that follows), and the file baseline gets the same new ids as the canvas.
+- The view: `showPart` in `fitCanvas.ts` moves it only as far as needed to show what was added (templates, pasted Terraform). An AI draft leaves the view alone when something is drawn already; the bar has a Show button. On an empty canvas it follows, animated.
+- Panning and zooming are saved on their own, and a refresh of the same architecture no longer applies the host's older copy of the view or of the side panel.
+- Known: a container that grew for unsaved text that is then thrown away keeps its larger size.
+- Checked: type check, all Studio tests (new: `canvasStaysPut.test.ts`), and each case in Chromium with simulated host messages, before and after. `scripts/hosted-refresh-verify.mjs` stops at the selection caption, on main too. Not tested: the Windows app.
+
+## Diagrams grow when they are resized, 25 December 2026
+
+Claude, branch `claude/project-thread-f4xxo7`. Studio only. Dale: a tree diagram kept its size and only shifted when its corner was dragged, unlike Miro.
+
+- Cause: a mind-map node is always as big as its text. The resize command set the box, then `settleMindMaps` sized it to the unchanged text again. `scaleMindNodes` in `studio/src/mindMap.ts` now scales the text, and `mind.scale` (saved on every node) scales padding, corners and the room around it. New nodes take the scale of their parent.
+- Resizing several elements also scales the text of shapes, line labels, bends and loose line ends. Notes that size their own text, frame titles, and the borders and lines of ordinary shapes stay as they are.
+- `DesignCanvas` shows the real result while a corner is dragged (`resizePreview`), from the same command as when it is let go. Nothing is written until then, and it is one undo step.
+- Same width or height leaves mind-map nodes alone; it used to shift them.
+- Checked: type check, all Studio unit tests, dragging in Chromium. Not tested: the Windows app.
+
+## Boards are renamed where they stand, 25 December 2026
+
+Claude, same branch and pull request as above. Dale: a Kanban board could only be called "Kanban board". Renaming was a double-click that nothing mentioned.
+
+- `studio/src/InlineName.tsx` is the one field for names on a board: click the name of a selected board, double-click it, or use the pencil. Column names use it too. Lane titles in swimlanes also open with a click.
+- The selection bar shows the name of a board or of swimlanes instead of what it is.
+- Edit from the keyboard or the menu now renames a Kanban board (`editToken`); before, it did nothing.
+
+## Documents: layout, contents, folders and Zettelkasten, 25 December 2026
+
+Claude, branch `claude/project-thread-2ix1ig`, paired with a skill text change on the cloudforge-agent branch of the same name (either can merge first). Dale asked for a better layout of the Markdown documents, a Zettelkasten, a table of contents from the headings, and directories. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- `studio/src/documents/Contents.tsx` makes the contents from the headings of the open page. Nothing is written to the file.
+- `src/documents/zettelkasten.ts` holds the rules: Luhmann numbers (1, 1a, 1a1), the note tree and the box. A note's parent is its `follows` property, else its number. The number is the property `id`, given in `documentActions.create`. `studio/src/documents/Notes.tsx` draws it.
+- Folders: `documentIndex.ts` lists real folders, empty ones too. Rename, drag and move all go through `relocate` in `documentActions.ts`, which rewrites links with `relinkPage` in `pageModel.ts`. A page name used twice gets a link with its folder.
+- `plainScalar` puts quotes around a value such as `1e2`, which YAML reads as a number.
+- Checked: type checks, all Extension and Studio tests, the pages in Chromium in light and dark, and the built extension in VS Code 1.151.1 on Linux (new folder, rename and drag of a folder with a page open, move, make permanent, continue). Not tested: deleting a folder, the Windows app. Not in an installer.
+- Next: Dale tries it, then merge.
 
 ## Import from large cloud accounts, 25 December 2026
 
@@ -151,6 +289,8 @@ Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-bac
 - Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
 
 ## One name per resource, 24 December 2026
+
+Changed on 25 December: a display name exists again, see above.
 
 Claude, branch `claude/project-thread-8kjjr9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (code 124, backend 54, agent 18), not in an installer.
 

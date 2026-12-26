@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, CalendarDays, Columns3, MoreHorizontal, NotebookText, Plus, Trash2, TriangleAlert, UserRound, X } from 'lucide-react';
+import { InlineName } from './InlineName.tsx';
 import { cardsIn, isLate, kanbanColours, kanbanLimits, nextColumn, noteFromCard, tagLabels, type Kanban, type KanbanCard, type KanbanColumn, type KanbanEdit } from './kanban.ts';
 import type { Action, BoardItem } from './model.ts';
 import { resolveTag, type NoteTag } from './noteTags.ts';
@@ -96,9 +97,9 @@ function CardFace({ kanban, card }: { kanban: Kanban; card: KanbanCard }) {
 type Dragging = { id: string; x: number; y: number; column?: string; at: number; out: boolean };
 
 /** The board itself: drag cards between columns, click one to fill it in, drag the title bar to move the whole board. */
-export function KanbanBoard({ item, editable, dispatch }: { item: BoardItem; editable: boolean; dispatch: Dispatch<Action> }) {
+export function KanbanBoard({ item, editable, selected, editToken, dispatch }: { item: BoardItem; editable: boolean; selected: boolean; /** Goes up when the board is to be renamed. */ editToken?: number; dispatch: Dispatch<Action> }) {
 	const kanban = item.kanban!; const host = useContext(KanbanContext); const root = useRef<HTMLDivElement>(null);
-	const [adding, setAdding] = useState<string>(); const [openCard, setOpenCard] = useState<string>(); const [openColumn, setOpenColumn] = useState<string>(); const [naming, setNaming] = useState(false); const [drag, setDrag] = useState<Dragging>();
+	const [adding, setAdding] = useState<string>(); const [openCard, setOpenCard] = useState<string>(); const [openColumn, setOpenColumn] = useState<string>(); const [drag, setDrag] = useState<Dragging>();
 	const press = useRef<{ id: string; x: number; y: number; scale: number; moved: boolean }>(undefined); const cancelled = useRef(false);
 	const edit = (change: KanbanEdit) => dispatch({ type: 'canvas', command: { kind: 'kanban', id: item.id, edit: change } });
 	const card = kanban.cards.find(entry => entry.id === openCard); const column = kanban.columns.find(entry => entry.id === openColumn);
@@ -135,21 +136,19 @@ export function KanbanBoard({ item, editable, dispatch }: { item: BoardItem; edi
 		event.preventDefault(); event.stopPropagation(); const place = cardsIn(kanban, entry.column).indexOf(entry); const columnAt = kanban.columns.findIndex(other => other.id === entry.column); const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
 		if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { if (place + step >= 0) { edit({ op: 'move', id: entry.id, column: entry.column, at: place + step }); } } else if (kanban.columns[columnAt + step]) { edit({ op: 'move', id: entry.id, column: kanban.columns[columnAt + step].id }); }
 	};
-	const finishName = (value: string) => { setNaming(false); if (!cancelled.current && value.trim() && value.trim() !== item.text) { dispatch({ type: 'updateItem', id: item.id, patch: { text: value.trim().slice(0, kanbanLimits.name) } }); } cancelled.current = false; };
 	const find = (key: 'card' | 'column', id: string) => () => root.current?.querySelector(`[data-${key}="${CSS.escape(id)}"]`);
 
 	return <div ref={root} className="kanban" style={{ background: item.fill, borderColor: item.strokeColor }}>
 		<header className="kanban-head">
 			<Columns3 size={16} aria-hidden="true"/>
-			{naming ? <input className="nodrag nopan" aria-label="Board name" autoFocus defaultValue={item.text} maxLength={kanbanLimits.name} onFocus={event => event.target.select()} onBlur={event => finishName(event.target.value)} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.currentTarget.blur(); } else if (event.key === 'Escape') { cancelled.current = true; event.currentTarget.blur(); } }}/>
-				: <strong onDoubleClick={event => { event.stopPropagation(); if (editable) { setNaming(true); } }}>{item.text || 'Kanban board'}</strong>}
+			<InlineName name={item.text} fallback="Kanban board" label="Board name" max={kanbanLimits.name} editable={editable} selected={selected} token={editToken} pencil onRename={text => dispatch({ type: 'updateItem', id: item.id, patch: { text } })}/>
 			{editable && <span className="kanban-tools nodrag nopan" onDoubleClick={stop}>
 				{problems.length > 0 && <button type="button" title="Adds a card for each resource with something to fix, linked to it" onClick={event => { event.stopPropagation(); edit({ op: 'addMany', cards: problems.map(problem => ({ id: crypto.randomUUID(), column: kanban.columns[0].id, title: `Fix ${problem.title}: ${problem.message}`.slice(0, kanbanLimits.title), about: problem.ref, tags: [host.tag('Issue')] })) }); }}><TriangleAlert size={13} aria-hidden="true"/>Add {problems.length} {problems.length === 1 ? 'issue' : 'issues'}</button>}
 				{kanban.columns.length < kanbanLimits.columns && <button type="button" onClick={event => { event.stopPropagation(); const next = nextColumn(kanban, 'New column', crypto.randomUUID()); edit({ op: 'addColumn', column: next }); }}><Plus size={13} aria-hidden="true"/>Column</button>}
 			</span>}
 		</header>
 		<div className="kanban-columns">{kanban.columns.map(entry => { const cards = cardsIn(kanban, entry.id); const over = !!entry.limit && cards.length > entry.limit; const rest = cards.filter(other => other.id !== drag?.id); const line = drag?.column === entry.id ? drag.at : -1; return <section key={entry.id} className="kanban-column" data-column={entry.id} data-drop={line >= 0 || undefined} aria-label={entry.title} style={{ '--column': entry.colour } as CSSProperties}>
-			<div className="kanban-column-head"><i aria-hidden="true"/><strong title={entry.title}>{entry.title || 'Untitled'}</strong><span className={'kanban-count' + (over ? ' is-over' : '')} title={entry.limit ? `${cards.length} of at most ${entry.limit}` : undefined}>{cards.length}{entry.limit ? '/' + entry.limit : ''}</span>
+			<div className="kanban-column-head"><i aria-hidden="true"/><InlineName name={entry.title} fallback="Untitled" label={'Name of column ' + entry.title} max={kanbanLimits.name} editable={editable} selected={selected} onRename={title => edit({ op: 'column', id: entry.id, patch: { title } })}/><span className={'kanban-count' + (over ? ' is-over' : '')} title={entry.limit ? `${cards.length} of at most ${entry.limit}` : undefined}>{cards.length}{entry.limit ? '/' + entry.limit : ''}</span>
 				{editable && <button type="button" className="nodrag nopan" aria-label={'Column options for ' + entry.title} title="Column options" onDoubleClick={stop} onClick={event => { event.stopPropagation(); setOpenColumn(entry.id); }}><MoreHorizontal size={15}/></button>}</div>
 			<div className="kanban-cards nowheel">{cards.map(other => { const at = rest.indexOf(other); return <article key={other.id} className="kanban-card nodrag nopan" data-card={other.id} data-before={line >= 0 && at === line || undefined} data-after={line >= rest.length && at === rest.length - 1 && at >= 0 || undefined} data-dragging={drag?.id === other.id || undefined} tabIndex={0} role="button" aria-label={other.title}
 				style={drag?.id === other.id ? { translate: `${drag.x}px ${drag.y}px` } : undefined}

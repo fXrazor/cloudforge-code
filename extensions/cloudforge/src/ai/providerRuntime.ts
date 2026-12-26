@@ -99,6 +99,7 @@ interface ResolvedModelTarget {
 	readonly maxOutputTokens: number;
 	readonly toolCalling: boolean;
 	readonly sizeBytes?: number;
+	readonly price?: string;
 }
 
 /** Both answer a request the same way, so one that started before the model list was read again can go on. */
@@ -309,6 +310,20 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		return picked.length ? l10n.t('{0} OpenRouter models are in the model lists.', picked.length) : l10n.t('The suggested OpenRouter models are in the model lists.');
 	}
 
+	/** The models of a connected OpenRouter account that the model lists leave out. */
+	async otherOpenRouterModels(): Promise<{ readonly id: string; readonly name: string; readonly context: number; readonly price: string }[]> {
+		const provider = this.mergedProviders().find(p => p.id === OPENROUTER);
+		if (!provider?.enabled || !(await this.hasAuthForProvider(provider)).connected) { return []; }
+		const offered = new Set(this.offeredOpenRouter().map(model => model.id));
+		return this.openRouter.models.filter(model => !offered.has(model.id)).map(model => ({ id: model.id, name: model.name, context: model.maxInputTokens, price: priceText(model) }));
+	}
+
+	/** Puts one more model in the model lists, beside the ones that are there. */
+	async addOpenRouterModel(id: string): Promise<void> {
+		if (!this.openRouter.models.some(model => model.id === id)) { return; }
+		await workspace.getConfiguration('cloudforge.ai.openRouter').update('models', [...this.offeredOpenRouter().map(model => model.id), id], ConfigurationTarget.Global);
+	}
+
 	private notifyChanged(): void {
 		this.changeEmitter.fire();
 		this.stateChangeEmitter.fire();
@@ -357,7 +372,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		}
 		if (provider.authKind === 'githubOAuth') {
 			try {
-				const session = await authentication.getSession('github', ['read:user'], { silent: true });
+				// A sign-in helper that does not answer must not hold up the list of all the other providers.
+				const session = await Promise.race([authentication.getSession('github', ['read:user'], { silent: true }), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1000))]);
 				return session
 					? { connected: true, detail: l10n.t('Signed in as {0} (GitHub OAuth)', session.account.label) }
 					: { connected: false, detail: l10n.t('Not signed in — click Sign in with GitHub') };
@@ -671,7 +687,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 					authKind: provider.authKind,
 					maxInputTokens: m.maxInputTokens,
 					maxOutputTokens: m.maxOutputTokens,
-					toolCalling: routed || m.toolCalling
+					toolCalling: routed || m.toolCalling,
+					...(routed ? { price: priceText(m) } : {})
 				}, routed ? priceText(m) : provider.name);
 			}
 		}
@@ -703,7 +720,10 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		this.resolvedTargets = targets;
 		modelFacts.clear();
 		for (const target of targets.values()) {
-			modelFacts.set(target.fullId, { local: isLoopbackEndpoint(target.baseUrl), toolCalling: target.toolCalling, maxOutputTokens: target.maxOutputTokens, sizeBytes: target.sizeBytes });
+			modelFacts.set(target.fullId, {
+				local: isLoopbackEndpoint(target.baseUrl), toolCalling: target.toolCalling, maxOutputTokens: target.maxOutputTokens, sizeBytes: target.sizeBytes,
+				source: providerMap.get(target.providerId)?.name ?? target.providerId, modelId: target.modelId, ...(target.price ? { price: target.price } : {})
+			});
 		}
 		return infos;
 	}

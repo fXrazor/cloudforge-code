@@ -18,10 +18,22 @@ People who use CloudForge see "CloudForge Agents", never the name Orca. Licence 
 | Add know-how | A folder with a `SKILL.md` in `packages/cloudforge-plugin/skills/`. A `workflows.json` beside it adds steps to CloudForge Superpower. | Yes |
 | Add a tool that reads the project | `packages/cloudforge-context` | Yes |
 | Add a tool that changes the project | The Rust service, `service/src/live/`. It has to end in a change a person applies. | Service |
+| Change what CloudForge does before the model gets a message, or what is drawn while it writes | cloudforge-agent `packages/cloudforge-plugin/door.ts`, `src/aiStudio/directBuild.ts` and `buildDraft.ts` in `extensions/cloudforge` | Yes |
 | Change how a whole project is built | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs` | Both |
 | Add a provider of models | `src/ai/providerRuntime.ts` and `src/ai/model.ts` in `extensions/cloudforge` | No |
 | Change which OpenRouter models are offered | `src/ai/openRouter.ts`. A person chooses their own with "Choose models". | No |
 | Change the look of the agents window | CloudForge Orca `src/renderer/src/lib/edition/` and `cloudforge-edition.css` | Agents bundle |
+
+## When agents can do something new
+
+An agent only uses what it is told about, and the next agent session only knows what is written down. A change to what agents can do, or to how CloudForge treats their work, is finished when these say so too, in the same change:
+
+1. The description of the tool in the service (`service/src/mcp_server.rs`), and its guide (`render_guide_markdown`) when the way of working changes. Every model reads these. A new canvas ability belongs in the abilities map, so that `cloudforge_live_canvas` with op "how" finds it.
+2. The skill it belongs to in cloudforge-agent `packages/cloudforge-plugin/skills/`: `cloudforge-mcp-workflow` for building, `cloudforge-live-editing` for work on one canvas, `cloudforge-visual-layout` for how it should look.
+3. [agent-and-quiz-studio.md](agent-and-quiz-studio.md): where it is, why, and what it measured.
+4. The top of `HANDOFF.md`: state, branch and what was not tried.
+
+Try it with a small free model as well. What a large model guesses right, a small one has to be told.
 
 ## Rules that keep merging easy
 

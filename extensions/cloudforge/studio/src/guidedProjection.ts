@@ -31,7 +31,7 @@ export function proposedArchitecture(nodes: readonly ProposedNode[], current?: A
 	return projectGraphSnapshotToArchitecture({
 		workspaceId: 'preview', architectureId: 'preview', architectureName: 'preview', sourceRevision: '0'.repeat(64), status: 'complete', diagnostics: [],
 		nodes: nodes.map(({ address }) => { const { kind, type, name } = parts(address); return { id: address, kind, resourceType: kind === 'module' ? null : type, name, label: address, hasSource: true, sourceFile: 'main.tf' }; }),
-		edges: nodes.flatMap(node => [...new Set(node.dependsOn)].filter(other => known.has(other) && other !== node.address).map(other => ({ fromId: node.address, toId: other, kind: 'reference' })))
+		edges: nodes.flatMap(node => [...new Set(node.dependsOn)].filter(other => known.has(other) && other !== node.address).map(other => ({ fromId: other, toId: node.address, kind: 'reference' })))
 	}, current ? { previousArchitecture: { ...current, items: [], connections: [], groups: [] } } : {}).architecture;
 }
 

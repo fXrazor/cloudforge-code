@@ -63,16 +63,27 @@ export interface CanvasComments {
 /** What the agents in Agent Studio are doing to this architecture now. Drawn over the canvas, never part of it. */
 export interface CanvasAgents {
 	readonly marks: readonly CanvasAgentMark[];
+	readonly players: readonly CanvasAgentPlayer[];
 	/** Terraform addresses agents renamed, so a block keeps its place under its new name. */
 	readonly renamed: readonly (readonly [string, string])[];
 }
 export interface CanvasAgentMark {
 	readonly address: string;
 	readonly agent: string;
-	/** 0 to 5: every agent has its own colour. */
+	/** An index in `AGENT_COLOURS`: every agent has its own colour. */
 	readonly colour: number;
 	/** `working`: it holds the block, so no other agent changes it. `changed`: it changed the block just now. */
 	readonly state: 'working' | 'changed';
+}
+
+/** An agent on this architecture, like a player on a shared board. */
+export interface CanvasAgentPlayer {
+	readonly agent: string;
+	readonly colour: number;
+	/** What it says it is doing. */
+	readonly doing: string;
+	/** The addresses it works on now: what it changed last, or what it claimed after that. */
+	readonly at: readonly string[];
 }
 
 /** What an agent asks of the open drawing. The Studio checks and carries it out. */
@@ -959,7 +970,7 @@ export interface CanvasResourceAppearance {
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
-	/** A name typed for the canvas only, from before the canvas showed the resource name. */
+	/** The display name, typed for the canvas only. */
 	readonly label?: string;
 }
 
@@ -1367,7 +1378,7 @@ export type ExtensionToWebviewMessage =
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'buildDraft'; readonly data: import('./studioAi.ts').BuildDraft | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
-	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks'] }
+	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks']; readonly players: CanvasAgents['players'] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
@@ -2949,7 +2960,7 @@ function isValidVarFileName(value: unknown): value is string {
 }
 
 /** What the chat on the canvas can ask for. Its page is drawn by the extension, which checks every id again. */
-const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|comment[A-Z][a-z]+|configureModels|restart|openSide)$/;
+const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide)$/;
 
 function isAnswerFields(value: unknown): value is Readonly<Record<string, string | readonly string[]>> {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }

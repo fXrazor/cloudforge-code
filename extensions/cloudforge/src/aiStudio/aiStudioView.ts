@@ -8,7 +8,9 @@
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
+import { AGENT_COLOURS } from './agentsModel.ts';
 import { TABS_CSS } from './agentsView.ts';
+import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
 
@@ -21,6 +23,7 @@ export type EngineStatus =
 
 export interface StudioHeader {
 	readonly sharing?: 'graph' | 'comments';
+	readonly places?: Places;
 	readonly engine: EngineStatus;
 	readonly architecture?: { readonly name: string; readonly blocks: number; readonly problems: number };
 	readonly agents: readonly { readonly id: string; readonly name: string; readonly description?: string }[];
@@ -84,22 +87,22 @@ export function renderStudioItem(item: StudioItem): string {
 			return renderQuestion(item);
 		case 'change': {
 			const id = escapeHtml(item.id);
-			const { title, summary, files } = item.change;
+			const { title, summary, files, agent, colour } = item.change;
 			const list = files.map(file => `<li><button class="link" data-action="changeShow" data-id="${id}" data-answer="${escapeHtml(file)}" title="Compare ${escapeHtml(file)} with your version">${escapeHtml(file)}</button></li>`).join('');
 			const end = item.state === 'waiting'
 				? `<div class="actions"><button class="primary" data-action="changeApply" data-id="${id}">Apply to architecture</button><button data-action="changeShow" data-id="${id}">Compare</button><button data-action="changeDiscard" data-id="${id}">Discard</button></div>`
 				: item.state === 'working' ? '<p class="muted" role="status"><span class="spin" aria-hidden="true"></span> Applying…</p>'
-					: item.state === 'applied' ? '<p role="status"><span class="pill ok">Applied</span> <span class="muted small">You can undo it in <a href="#" data-action="restoreCenter">Restore Center</a>.</span></p>'
-						: item.state === 'discarded' ? '<p role="status"><span class="pill bad">Discarded</span></p>'
+					: item.state === 'applied' ? `<div class="actions" role="status"><span class="pill ok">On the canvas</span><button data-action="changeUndo" data-id="${id}">Undo</button><button data-action="changeShow" data-id="${id}">Compare</button></div>`
+						: item.state === 'undone' ? '<p role="status"><span class="pill">Undone</span></p>' : item.state === 'discarded' ? '<p role="status"><span class="pill bad">Discarded</span></p>'
 							: '<p role="status"><span class="pill bad">Out of date</span> <span class="muted small">Your architecture changed after the agent wrote this. Ask the agent to do it again.</span></p>';
-			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong></header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
+			return `<section class="card change" aria-label="Proposed change"><header><strong>${escapeHtml(title)}</strong>${agent ? `<span class="agent-name colour-${colour ?? 0}" title="The agent that made this change">${escapeHtml(agent)}</span>` : ''}</header>${summary ? `<p>${escapeHtml(summary)}</p>` : ''}<ul class="resources">${list}</ul>${end}</section>`;
 		}
 		case 'pages':
 			return `<div class="pages"><span class="muted small">Official pages</span><ul>${item.pages.map(page => `<li><a href="${escapeHtml(page.url)}" title="${escapeHtml(page.url)}">${escapeHtml(page.title)}</a></li>`).join('')}</ul></div>`;
 		case 'ready':
 			return `<section class="card" aria-label="Ready-made design"><header><strong>${escapeHtml(item.name)}</strong></header><p class="muted small">Already in your library, ${item.resources} ${item.resources === 1 ? 'resource' : 'resources'}. Use it now, or wait for the AI's own design.</p><div class="actions"><button data-action="readyOpen" data-id="${escapeHtml(item.id)}">Open design</button></div></section>`;
 		case 'notice':
-			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button>' : ''}</div>`;
+			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button> <button class="small-btn" data-action="chooseModel">Change model</button>' : ''}</div>`;
 	}
 }
 
@@ -138,9 +141,10 @@ export function renderExamSteps(steps: readonly { readonly id: string; readonly 
 }
 
 export function renderStudioHeader(header: StudioHeader): string {
+	const name = header.places ? renderPlaces(header.places) : header.architecture ? `<strong>${escapeHtml(header.architecture.name)}</strong>` : '';
 	const arch = header.architecture
-		? `<div class="context"><strong>${escapeHtml(header.architecture.name)}</strong><span>${header.architecture.blocks} block${header.architecture.blocks === 1 ? '' : 's'}</span>${header.architecture.problems ? `<span class="warn">${header.architecture.problems} problems</span>` : ''}</div>`
-		: '<div class="context muted">No architecture open. The agent can still answer general questions.</div>';
+		? `<div class="context">${name}<span>${header.architecture.blocks} block${header.architecture.blocks === 1 ? '' : 's'}</span>${header.architecture.problems ? `<span class="warn">${header.architecture.problems} problems</span>` : ''}</div>`
+		: `<div class="context muted">${name}<span>No architecture open. The agent can still answer general questions.</span></div>`;
 	return arch + (header.sharing
 		? `<div class="context" role="status">Sharing ${header.sharing === 'comments' ? 'graph and comments' : 'graph only'}</div><button data-action="revokeContext">Stop sharing architecture</button>`
 		: '');
@@ -174,13 +178,13 @@ export const QUICK_ACTIONS = [
 
 export function renderStudioEmpty(hasArchitecture: boolean, labs: readonly { readonly id: string; readonly name: string }[] = [], last?: string): string {
 	const resume = last ? `<div class="chips"><button class="chip" data-action="continue">Continue: ${escapeHtml(last)}</button></div>` : '';
-	const quiz = `<div class="chips">${labs.map(lab => `<button class="chip quick" data-action="quizLab" data-id="${escapeHtml(lab.id)}">Quiz me on ${escapeHtml(lab.name)}</button>`).join('')}<button class="chip quick" data-action="quizNew">Take a quiz</button></div>`;
+	const quiz = labs.length ? `<div class="chips">${labs.map(lab => `<button class="chip" data-action="quizLab" data-id="${escapeHtml(lab.id)}">Quiz me on ${escapeHtml(lab.name)}</button>`).join('')}</div>` : '';
 	const quick = hasArchitecture
-		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip quick" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div><p class="muted small">Or ask "What if I remove …?" to see what depends on a block.</p>`
+		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div>`
 		: '';
 	const suggestions = hasArchitecture ? [] : ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
-	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="configureModels">Agent settings</a> · <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a> · <a href="#" data-action="contextTools">Agent Host context</a></p>`;
-	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${resume}${quick}${quiz}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${more}</div>`;
+	const more = `<p class="muted small"><a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a> · <a href="#" data-action="contextTools">Agent Host context</a></p>`;
+	return `<div class="empty start"><h2>What shall we work on today?</h2><p>${hasArchitecture ? 'Ask a question, or say what to change and watch it appear on the canvas. Nothing is deployed from here.' : 'Ask anything about cloud design. Open an architecture to build in it.'}</p>${resume}${quick}${quiz}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${more}</div>`;
 }
 
 const START_ICONS = {
@@ -195,7 +199,7 @@ export function renderCanvasEmpty(last: string | undefined, blank: boolean): str
 	const ideas: readonly (readonly [keyof typeof START_ICONS, string])[] = blank
 		? [['build', 'Build a simple web app with a database on Azure'], ['build', 'Build a hub and spoke network on Azure'], ['ask', 'Which cloud services do I need for a small web shop?']]
 		: [['ask', 'Explain this architecture to me'], ['check', 'What is wrong or missing here?'], ['ask', 'What would break if I remove the selected block?'], ['edit', 'Add a private subnet with a virtual machine']];
-	return `<div class="empty"><h2>How can I help?</h2><p class="muted">Ask anything. The design only changes when you ask for a change and press Apply.</p><div class="starts">${last ? `<button data-action="continue">${START_ICONS.ask}Continue: ${escapeHtml(last)}</button>` : ''}${ideas.map(([icon, idea]) => `<button data-action="suggest" data-text="${escapeHtml(idea)}">${START_ICONS[icon]}${escapeHtml(idea)}</button>`).join('')}</div><p class="muted small"><a href="#" data-action="guide">Design step by step</a> · <a href="#" data-action="openSide">Open in AI Studio</a></p></div>`;
+	return `<div class="empty"><h2>What shall we work on today?</h2><p class="muted">Ask anything. The design only changes when you ask for a change, and you can undo it.</p><div class="starts">${last ? `<button data-action="continue">${START_ICONS.ask}Continue: ${escapeHtml(last)}</button>` : ''}${ideas.map(([icon, idea]) => `<button data-action="suggest" data-text="${escapeHtml(idea)}">${START_ICONS[icon]}${escapeHtml(idea)}</button>`).join('')}</div><p class="muted small"><a href="#" data-action="guide">Design step by step</a> · <a href="#" data-action="openSide">Open in AI Studio</a></p></div>`;
 }
 
 export interface StudioComment {
@@ -235,10 +239,9 @@ export function buildStudioHtml(nonce: string, cspSource: string): string {
 :root { --violet: #8B5CF6; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-sideBar-background); display: flex; flex-direction: column; height: 100vh; }
-.top { padding: 8px 10px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); display: flex; flex-direction: column; gap: 6px; }
-.row { display: flex; gap: 6px; align-items: center; }
-select { flex: 1; min-width: 0; background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); padding: 2px 4px; border-radius: 3px; }
-.context { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.row { display: flex; gap: 4px; align-items: center; }
+select { min-width: 0; background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); padding: 2px 4px; border-radius: 3px; }
+.context { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .context strong { color: var(--vscode-foreground); }
 .context .warn { color: var(--vscode-editorWarning-foreground); }
 #chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -278,31 +281,46 @@ pre code { background: none; padding: 0; }
 .question input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .resources { list-style: none; margin: 4px 0; padding: 0; font-size: 11px; }
 .pill { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.agent-name { margin-left: auto; padding: 1px 7px; border-radius: 8px; background: #6d4bd8; color: #fff; font-size: 11px; white-space: nowrap; }
+${AGENT_COLOURS.map((colour, index) => `.agent-name.colour-${index} { background: ${colour}; }`).join('\n')}
 .pill.ok { background: var(--vscode-testing-iconPassed, #3fb950); color: #fff; }
 .pill.bad { background: var(--vscode-errorForeground); color: #fff; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
-button { font: inherit; cursor: pointer; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-background); color: var(--vscode-button-foreground); padding: 3px 10px; }
-button:hover:not(:disabled):not(.chip):not([aria-pressed]) { background: var(--vscode-button-hoverBackground); }
+button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--vscode-button-border, transparent); background: color-mix(in srgb, var(--vscode-button-background) 28%, transparent); color: var(--vscode-foreground); padding: 4px 10px; }
+button:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { background: color-mix(in srgb, var(--vscode-button-background) 45%, transparent); }
 button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 button:disabled { opacity: 0.5; cursor: default; }
-.notice { font-size: 12px; padding: 6px 8px; border-radius: 4px; background: var(--vscode-inputValidation-infoBackground, transparent); }
-.notice.warning { background: var(--vscode-inputValidation-warningBackground, transparent); }
-.notice.error { background: var(--vscode-inputValidation-errorBackground, transparent); }
+.notice { font-size: 12px; padding: 6px 8px; border-radius: 4px; background: var(--vscode-inputValidation-infoBackground, transparent); color: var(--vscode-inputValidation-infoForeground, inherit); }
+.notice.warning { background: var(--vscode-inputValidation-warningBackground, transparent); color: var(--vscode-inputValidation-warningForeground, inherit); }
+.notice.error { background: var(--vscode-inputValidation-errorBackground, transparent); color: var(--vscode-inputValidation-errorForeground, inherit); }
 .muted { color: var(--vscode-descriptionForeground); }
 .empty { padding: 16px 4px; }
 .empty h2 { font-size: 14px; margin: 0 0 6px; }
 .empty p { color: var(--vscode-descriptionForeground); margin: 0 0 12px; line-height: 1.5; }
+.empty.start { margin: auto 0; display: flex; flex-direction: column; gap: 6px; }
+.empty.start h2 { font-size: 17px; }
 .pages ul { margin: 4px 0 0; padding-left: 18px; }
 .chips { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .small { font-size: 11px; margin-top: 10px !important; }
-.chip.quick { border-color: var(--violet); }
-.chip { background: transparent; color: var(--vscode-foreground); border: 1px solid var(--violet); text-align: left; }
-.composer { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
-.composer .row { justify-content: space-between; }
-.hint { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.chip { background: transparent; color: var(--vscode-foreground); border: 1px solid color-mix(in srgb, var(--vscode-foreground) 18%, transparent); border-radius: 8px; padding: 6px 10px; text-align: left; }
+.chip:hover:not(:disabled) { border-color: var(--violet); background: var(--vscode-list-hoverBackground); }
+.start .chips, .start .chip { width: 100%; }
+.composer { padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+.box { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 12px; background: var(--vscode-input-background); }
+.box:focus-within { border-color: var(--violet); }
+textarea { width: 100%; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
+#input { min-height: 44px; max-height: 40vh; padding: 2px 4px; border: 0; field-sizing: content; resize: none; outline: none; background: transparent; }
+.pick { min-width: 0; max-width: 60%; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-descriptionForeground); font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.pick:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
+select.pick { appearance: none; flex: 0 1 auto; }
+select.pick option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
+#modelName { overflow: hidden; text-overflow: ellipsis; }
+.pick svg { width: 10px; height: 10px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
 a { color: var(--vscode-textLink-foreground); }
-.icon-btn { padding: 3px 6px; }
+.tabs .icon-btn, .box .icon-btn { width: 28px; height: 28px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
+.tabs .icon-btn:hover:not(:disabled), .box .icon-btn:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
+.icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.box .icon-btn.primary, .box .icon-btn.primary:hover:not(:disabled) { border-radius: 50%; background: var(--violet); color: #fff; }
 details.comments { border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; padding: 6px 8px; background: var(--vscode-editor-background); }
 details.comments summary { cursor: pointer; font-weight: 600; }
 details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -321,7 +339,6 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .small-btn { padding: 0 6px; font-size: 11px; }
 .reply { font-size: 12px; padding-left: 8px; color: var(--vscode-descriptionForeground); }
 
-.top .row + .row, #header + .row { flex-wrap:wrap; }
 [hidden] { display:none !important; }
 .guide { padding: 12px 3px; overflow-wrap:anywhere; }
 .guide .reply { white-space:pre-wrap; }
@@ -336,36 +353,34 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
-${TABS_CSS}${CODE_CSS}${STUDY_CSS}</style>
+${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}</style>
 </head>
 <body>
 <div class="tabs" role="tablist" aria-label="AI Studio">
 	<button role="tab" id="tab-chat" data-tab="chat" aria-controls="chat">Chat</button>
 	<button role="tab" id="tab-study" data-tab="study" aria-controls="study">Quiz</button>
-	<span class="grow"></span><button data-action="agentsWindow" title="Several agents side by side, in a window of their own">CloudForge Agents</button><button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
+	<span class="grow"></span>
+	<button id="new" class="icon-btn" data-action="new" title="New chat" aria-label="New chat"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+	<button id="history" class="icon-btn" data-action="history" title="Chat history" aria-label="Chat history"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1L2.5 5.5M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg></button>
+	<button class="icon-btn" data-action="agentsWindow" title="CloudForge Agents: several agents side by side, in a window of their own" aria-label="Open CloudForge Agents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"/></svg></button>
+	<button class="icon-btn" data-action="more" title="More" aria-label="More"><svg viewBox="0 0 16 16" aria-hidden="true"><path stroke-width="2.4" d="M3.5 8h.01M8 8h.01M12.5 8h.01"/></svg></button>
+	<button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
 </div>
 <div class="panes">
 ${STUDY_HTML}
 <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
-<div class="top">
-	<div class="row">
-		<select id="agent" aria-label="Agent"></select>
-		<select id="model" aria-label="Model"></select>
-		<button id="new" data-action="new" title="New chat">New</button>
-		<button id="tab" class="icon-btn" data-action="openInEditor" title="Open AI Studio in an editor tab" aria-label="Open AI Studio in an editor tab">⧉</button>
-		<button class="icon-btn" data-action="detach" title="AI Studio and the canvas together in a new window" aria-label="Open AI Studio and the canvas in a new window">⇱</button>
-	</div>
-	<div id="header"></div><div class="row"><button id="guide" data-action="guide">Design with AI</button><button id="quiz" data-action="quizNew" title="Study, practise or take an exam">Quiz</button><button id="history" data-action="history">History</button><button id="branch" data-action="branch">Fork</button><button id="rewind" data-action="rewind">Rewind</button><button id="stop" data-action="stop" hidden>Stop</button></div>
-</div>
 <main id="thread" aria-live="polite"></main>
 <div class="composer">
-	<textarea id="input" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
-	<div class="row">
-		<span class="hint">Enter to send, Shift+Enter for a new line</span>
-		<span>
-			<button data-action="configureModels" title="Connect AI models">Models…</button>
-			<button id="send" class="primary" data-action="send">Send</button>
-		</span>
+	<div id="header"></div>
+	<div class="box">
+		<textarea id="input" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
+		<div class="row">
+			<select id="agent" class="pick" aria-label="Agent" title="Agent"></select>
+			<button id="model" class="pick" data-action="chooseModel" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+			<span class="grow"></span>
+			<button id="stop" class="icon-btn" data-action="stop" title="Stop" aria-label="Stop" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5h7v7h-7z"/></svg></button>
+			<button id="send" class="icon-btn primary" data-action="send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
+		</div>
 	</div>
 </div>
 </div>
@@ -379,6 +394,7 @@ ${STUDY_HTML}
 	const send = document.getElementById('send');
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
+	let shownHeader;
 	let busy = false, guiding = false, chat, targetState = {}, canSend = false;
 	/** Replaces only the parts that changed, so selected text, open details, what was typed and scrolling survive. */
 	function pane(place) {
@@ -404,7 +420,7 @@ ${STUDY_HTML}
 			});
 		};
 	}
-	const draw = pane(() => thread);
+${PLACES_SCRIPT}	const draw = pane(() => thread);
 	function countSeconds() {
 		for (const node of thread.querySelectorAll('[data-since]')) {
 			const s = Math.max(0, Math.round((Date.now() - Number(node.dataset.since)) / 1000));
@@ -462,7 +478,6 @@ ${STUDY_SCRIPT}
 	input.addEventListener('input', () => remember({ draft: input.value, chat }));
 	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
 	agent.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'agent', id: agent.value }));
-	model.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'model', key: model.value }));
 	document.body.addEventListener('click', e => {
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
 		if (!target) { return; }
@@ -470,6 +485,7 @@ ${STUDY_SCRIPT}
 		e.preventDefault();
 		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
 		if (action === 'send') { submit(); return; }
+		if (action === 'new' || action === 'history') { showTab('chat'); }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
 		if (action === 'studySubmit') { clearTimeout(typing); act(action, undefined, picked()); return; }
 		if (action === 'studyAsk') { openTutor(); }
@@ -499,19 +515,16 @@ ${STUDY_SCRIPT}
 		canSend = m.canSend;
 		input.disabled = guiding && (!canSend || busy);
 		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask a question or describe a change';
-		send.textContent = busy && !guiding ? 'Queue' : 'Send';
+		send.title = busy && !guiding ? 'Send after this answer (Enter)' : 'Send (Enter)';
 		document.getElementById('stop').hidden = !busy;
-		document.getElementById('guide').hidden = guiding || busy;
 		document.getElementById('history').hidden = guiding || busy;
-		document.getElementById('quiz').hidden = busy;
-		document.getElementById('branch').hidden = document.getElementById('rewind').hidden = guiding || busy || !m.session;
 		document.getElementById('new').hidden = guiding;
 		agent.hidden = guiding;
 		model.disabled = busy;
 		agent.disabled = busy;
-		send.className = busy ? '' : 'primary';
 		send.disabled = !canSend || (guiding && busy);
-		header.innerHTML = m.headerHtml;
+		// Only when it changed: the list in it may be open.
+		if (m.headerHtml !== shownHeader) { header.innerHTML = shownHeader = m.headerHtml; }
 		const previous = document.activeElement;
 		const restoreFocus = thread.contains(previous) || (previous === input && input.disabled);
 		const follow = stick;
@@ -521,14 +534,13 @@ ${STUDY_SCRIPT}
 			const next = thread.querySelector('h2');
 			if (next) { next.tabIndex = -1; next.focus({preventScroll:true}); }
 		}
-		document.getElementById('tab').style.display = m.detached ? 'none' : '';
 		const comments = thread.querySelector('details.comments');
 		if (comments) {
 			if (commentsOpen !== undefined && !comments.querySelector('.focused')) { comments.open = commentsOpen; }
 			comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
 		}
 		fill(agent, m.agents, m.agentId, 'No agents');
-		fill(model, guiding && !m.modelKey ? [{ value: '', label: 'Choose a provider' }, ...m.models] : m.models, m.modelKey, 'No model connected');
+		document.getElementById('modelName').textContent = (m.models.find(item => item.value === m.modelKey) || { label: m.models.length ? 'Choose a model' : 'Connect a model' }).label;
 		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow) { thread.scrollTop = thread.scrollHeight; }
 	});
 	showTab(tab);

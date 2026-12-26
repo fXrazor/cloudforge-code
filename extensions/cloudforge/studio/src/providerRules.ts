@@ -9,7 +9,7 @@
  */
 import type { Resource, ResourceBlock } from './model.ts';
 import { providerRuleData } from './providerRules.data.ts';
-import { bindingKey } from './fieldBindings.ts';
+import { bindingKey, type FieldTarget } from './fieldBindings.ts';
 import { extraFieldValue } from './additionalTerraform.ts';
 import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { applyQuickStart } from './quickStartDefaults.ts';
@@ -69,28 +69,25 @@ export function mergeOneOf(into: Record<string, OneOfRule[]>, type: string, rule
 	return true;
 }
 
-/** Scopes a rule applies in: the resource root, or each instance of the block that holds all its members. */
-function scopes(resource: Resource, rule: OneOfRule): { prefix: string[]; values: Record<string, string>; blocks: ResourceBlock[]; root: boolean }[] {
+/** Scopes a rule applies in: the resource root (no `blockId`), or each instance of the block that holds all its members. */
+function scopes(resource: Resource, rule: OneOfRule): { prefix: string[]; values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string }[] {
 	const paths = rule.members.map(member => member.split('.'));
 	const prefix: string[] = [];
 	for (let index = 0; paths.every(path => path.length > index + 1) && paths.every(path => path[index] === paths[0][index]); index++) { prefix.push(paths[0][index]); }
-	let level: { values: Record<string, string>; blocks: ResourceBlock[]; root: boolean }[] = [{ values: resource.settings, blocks: resource.blocks, root: true }];
-	for (const type of prefix) { level = level.flatMap(scope => scope.blocks.filter(block => block.type === type).map(block => ({ values: block.values, blocks: block.blocks, root: false }))); }
+	let level: { values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string }[] = [{ values: resource.settings, blocks: resource.blocks }];
+	for (const type of prefix) { level = level.flatMap(scope => scope.blocks.filter(block => block.type === type).map(block => ({ values: block.values, blocks: block.blocks, blockId: block.id }))); }
 	return level.map(scope => ({ ...scope, prefix }));
 }
 
-function present(resource: Resource, scope: { values: Record<string, string>; blocks: ResourceBlock[]; root: boolean }, relative: string[]): boolean {
+function present(resource: Resource, scope: { values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string }, relative: string[]): boolean {
 	const [head, ...rest] = relative;
-	if (rest.length) { return scope.blocks.some(block => block.type === head && present(resource, { values: block.values, blocks: block.blocks, root: false }, rest)); }
+	if (rest.length) { return scope.blocks.some(block => block.type === head && present(resource, { values: block.values, blocks: block.blocks, blockId: block.id }, rest)); }
 	if ((scope.values[head] ?? '').trim() !== '' && scope.values[head] !== '[]') { return true; }
 	if (scope.blocks.some(block => block.type === head)) { return true; }
-	if (scope.root) {
-		if (extraFieldValue(resource, { kind: 'setting', name: head }) !== undefined) { return true; }
-		const key = bindingKey({ kind: 'setting', name: head });
-		if (resource.fieldBindings?.[key] || resource.resourceRefs?.[key]) { return true; }
-		if (resource.terraformExtras?.blocks?.some(block => block.type === head)) { return true; }
-	}
-	return false;
+	const target: FieldTarget = scope.blockId ? { kind: 'block', blockId: scope.blockId, name: head } : { kind: 'setting', name: head };
+	const key = bindingKey(target);
+	if (extraFieldValue(resource, target) !== undefined || resource.fieldBindings?.[key] || resource.resourceRefs?.[key]) { return true; }
+	return !scope.blockId && !!resource.terraformExtras?.blocks?.some(block => block.type === head);
 }
 
 /** Places where a pick-one rule has no member set: the values and blocks to fill there, and the members relative to it. */

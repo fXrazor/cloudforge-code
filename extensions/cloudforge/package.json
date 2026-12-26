@@ -414,6 +414,11 @@
 					"default": true,
 					"description": "%config.aiStudio.subscriptions%"
 				},
+				"cloudforge.aiStudio.applyDirectly": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.applyDirectly%"
+				},
 				"cloudforge.aiStudio.titleBar": {
 					"type": "boolean",
 					"default": true,
@@ -1490,6 +1495,41 @@
 				"icon": "$(table)"
 			},
 			{
+				"command": "cloudforge.documents.notes",
+				"title": "%command.documents.notes%",
+				"category": "%displayName%",
+				"icon": "$(lightbulb)"
+			},
+			{
+				"command": "cloudforge.documents.fleeting",
+				"title": "%command.documents.fleeting%",
+				"category": "%displayName%",
+				"icon": "$(zap)"
+			},
+			{
+				"command": "cloudforge.documents.continueNote",
+				"title": "%command.documents.continueNote%",
+				"category": "%displayName%",
+				"icon": "$(type-hierarchy-sub)"
+			},
+			{
+				"command": "cloudforge.documents.keepNote",
+				"title": "%command.documents.keepNote%",
+				"category": "%displayName%",
+				"icon": "$(lightbulb)"
+			},
+			{
+				"command": "cloudforge.documents.newFolder",
+				"title": "%command.documents.newFolder%",
+				"category": "%displayName%",
+				"icon": "$(new-folder)"
+			},
+			{
+				"command": "cloudforge.documents.move",
+				"title": "%command.documents.move%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.documents.groupByFolder",
 				"title": "%command.documents.groupByFolder%",
 				"category": "%displayName%",
@@ -2158,6 +2198,30 @@
 					"when": "workspaceFolderCount != 0"
 				},
 				{
+					"command": "cloudforge.documents.notes",
+					"when": "workspaceFolderCount != 0"
+				},
+				{
+					"command": "cloudforge.documents.fleeting",
+					"when": "workspaceFolderCount != 0"
+				},
+				{
+					"command": "cloudforge.documents.continueNote",
+					"when": "activeCustomEditorId == cloudforge.page"
+				},
+				{
+					"command": "cloudforge.documents.keepNote",
+					"when": "activeCustomEditorId == cloudforge.page"
+				},
+				{
+					"command": "cloudforge.documents.newFolder",
+					"when": "workspaceFolderCount != 0"
+				},
+				{
+					"command": "cloudforge.documents.move",
+					"when": "activeCustomEditorId == cloudforge.page"
+				},
+				{
 					"command": "cloudforge.documents.templates",
 					"when": "workspaceFolderCount != 0"
 				},
@@ -2630,6 +2694,21 @@
 					"group": "1_new@2"
 				},
 				{
+					"command": "cloudforge.documents.fleeting",
+					"when": "view == cloudforge.documents",
+					"group": "1_new@3"
+				},
+				{
+					"command": "cloudforge.documents.newFolder",
+					"when": "view == cloudforge.documents",
+					"group": "1_new@4"
+				},
+				{
+					"command": "cloudforge.documents.notes",
+					"when": "view == cloudforge.documents",
+					"group": "2_open@0"
+				},
+				{
 					"command": "cloudforge.documents.show",
 					"when": "view == cloudforge.documents",
 					"group": "2_open@1"
@@ -2923,7 +3002,7 @@
 				},
 				{
 					"command": "cloudforge.documents.send",
-					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.page/",
 					"group": "3_share@2"
 				},
 				{
@@ -2933,12 +3012,12 @@
 				},
 				{
 					"command": "cloudforge.documents.rename",
-					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.page/",
 					"group": "5_change@1"
 				},
 				{
 					"command": "cloudforge.documents.delete",
-					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.page/",
 					"group": "5_change@2"
 				},
 				{
@@ -2957,13 +3036,58 @@
 					"group": "1_open@2"
 				},
 				{
+					"command": "cloudforge.documents.new",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.folder/",
+					"group": "inline@1"
+				},
+				{
+					"command": "cloudforge.documents.new",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.folder/",
+					"group": "1_open@2"
+				},
+				{
+					"command": "cloudforge.documents.newFolder",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.folder/",
+					"group": "1_open@3"
+				},
+				{
+					"command": "cloudforge.documents.move",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.folder.own",
+					"group": "5_change@1"
+				},
+				{
+					"command": "cloudforge.documents.rename",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.folder.own",
+					"group": "5_change@2"
+				},
+				{
+					"command": "cloudforge.documents.delete",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.folder.own",
+					"group": "5_change@3"
+				},
+				{
+					"command": "cloudforge.documents.continueNote",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.page\\.(permanent|literature)$/",
+					"group": "2_ai@0"
+				},
+				{
+					"command": "cloudforge.documents.keepNote",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page.fleeting",
+					"group": "2_ai@0"
+				},
+				{
+					"command": "cloudforge.documents.move",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.page/",
+					"group": "5_change@0"
+				},
+				{
 					"command": "cloudforge.documents.reveal",
-					"when": "view == cloudforge.documents && viewItem == cloudforge.document.folder",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.folder/",
 					"group": "1_open@1"
 				},
 				{
 					"command": "cloudforge.documents.ask",
-					"when": "view == cloudforge.documents && viewItem == cloudforge.document.page",
+					"when": "view == cloudforge.documents && viewItem =~ /^cloudforge\\.document\\.page/",
 					"group": "2_ai@1"
 				},
 				{
@@ -3102,6 +3226,16 @@
 					"command": "cloudforge.restoreCenter.open",
 					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel' && cloudforge.agentsRunning",
 					"group": "2_agents@1"
+				},
+				{
+					"command": "workbench.action.zoomIn",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel'",
+					"group": "3_size@1"
+				},
+				{
+					"command": "workbench.action.zoomOut",
+					"when": "activeWebviewPanelId == 'cloudforge.agentsPanel'",
+					"group": "3_size@2"
 				}
 			]
 		},
@@ -3201,6 +3335,7 @@
 		"workspaceContains:*.tf",
 		"workspaceContains:*.tf.json",
 		"onWebviewPanel:cloudforge.restoreCenter",
+		"onWebviewPanel:cloudforge.agentsPanel",
 		"onStartupFinished",
 		"onUri"
 	]
