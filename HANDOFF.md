@@ -20,6 +20,10 @@ cloudforge-agent `dev` now also has the OpenCode version of 25 December, which D
 
 Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `actions/checkout` goes from 4 to 7: read what changed.
 
+### Open since 26 December, afternoon
+
+Ask AI on the canvas and in pages, and pages of the project on the canvas: code and cloudforge-agent, branch `claude/project-thread-sqguli`. See the section below.
+
 ### Not in the installed app
 
 The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
@@ -49,6 +53,18 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Ask AI on the canvas, and project pages on the canvas, 26 December 2026
+
+Claude, branch `claude/project-thread-sqguli`, with a skill text on the cloudforge-agent branch of the same name. Either can be merged first. Not in an installer. Ideas came from AFFiNE, Capacities and Notion; no code was taken from them.
+
+- Ask AI is on the toolbar of every item. `studio/src/askAi.ts` decides which questions fit the selection, `AskAi.tsx` puts the box beside it. Continue in Chat tags the items; the tags are sent as context with each message.
+- In pages (`studio/src/pageEditor`): Ask AI on selected text with Replace, Insert Below and Try Again, text and background colours, toggles, several blocks at once.
+- Decided by Dale: a page is one file of the project, and a canvas card shows that file. The card holds a copy of the text in `doc.body` so that search and exports can read it, with the path in `doc.file`. The file wins. `src/documents/canvasLink.ts` is the host side, `studio/src/projectPages.ts` the Studio side.
+- A write names the text it started from. If the file says something else by then, the write is refused and the card shows the file. A card that never showed the current file, for example a pasted one, never writes. While a page is saved, its canvas hears nothing of it, or slow saves would bring older words back.
+- The property `architecture` holds one name or a list. Renaming an architecture renames it in the pages. Deleting one keeps the pages, marks the name as deleted, and offers to keep the notes that were only on its canvas.
+- What the AI gets: a short map of the documents (`documentMap`), sent when it changed, and the passages that fit the question (`passages.ts`). The search is on words (BM25) in memory, so no text goes to an embedding service. Tagged items, linked pages and pages of the open architecture count more.
+- Checked: type checks, unit tests, Chromium in light and dark, and `canvasLink.ts` with `documentsView.ts` inside a real VS Code 1.151 on Linux. Not checked: the whole CloudForge app, Windows, a real AI model.
 
 ## Unsaved canvas edits survive changes in the files, 25 December 2026
 
