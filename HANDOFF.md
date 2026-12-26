@@ -20,6 +20,10 @@ cloudforge-agent `dev` now also has the OpenCode version of 25 December, which D
 
 Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `actions/checkout` goes from 4 to 7: read what changed.
 
+### Open since 26 December, afternoon
+
+Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, the line menu in pages, more arrows, and the password in the project list: code 143 and cloudforge-agent 23, branch `claude/project-thread-sqguli`. See the two sections below.
+
 ### Not in the installed app
 
 The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
@@ -49,6 +53,31 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Search by meaning, `@` in the chat, the line menu, arrows and the password, 26 December 2026
+
+Claude, the same branches as the section below, and the same pull requests. An older engine or desktop part works with a newer one: what it lacks is left out. Ideas came from AFFiNE and Capacities; no code was taken from them.
+
+- Chat: `@` in either chat lists project pages, canvas notes and elements (`mentionAt`, `mentionsFor` in `src/canvas/studioAi.ts`). A page that is added goes along whole up to 12,000 characters, 40,000 for all of them. The rest of the documents still come in as passages.
+- How full the chat is: `ChatMeter.tsx`, from the engine's own count (`usage` in cloudforge-agent `packages/cloudforge/src/studio.ts`). Sum up now and Start a new chat are in its menu. After a summary the engine's context starts at the summary, so `conversation()` reads the whole chat for the person, and the desktop part sends the map and the pages again.
+- Search by meaning: `src/documents/meaning.ts` with the model in `search/` (4.1 MB, MIT, English only, `search/README.md` says how it was made). `passages.ts` joins it with the word search. On 24 made-up pages, questions with other words than the page: 8 of 20 found with words only, 16 of 20 together. Same words: 10 of 10 both ways. `media/` is build output and ignored by Git, so do not put such files there.
+- Pages: `pageLines.ts` has the rules for a line, which is a block or one item of a list. The + adds below (Alt adds above), the six dots open Turn into, colours, columns, move, duplicate and copy, and dragging to the right edge of a block puts the line beside it. The handle has to stay in the page during a drag, or the drag stops.
+- New in the Markdown, all readable elsewhere: columns `<!-- columns 2 1 -->`, `<!-- column -->`, `<!-- /columns -->`; formulas `$x$` and a `math` code block; diagrams in a `mermaid` code block; another page with `![[Page#Heading]]` alone on a line. mermaid and katex load only when a page needs them.
+- Arrows: `studio/src/arrowHeads.ts` has 28 line ends in three groups and 6 line styles, also in draw.io import and PowerPoint export. An older version shows an unknown end as a plain arrow. Lines from 9 to 12 px could be chosen but were dropped; that is fixed.
+- Password: Protect Project with a Password is a lock in the Projects list, in the right-click menus and on the project page. It saves the encrypted `.cfpackage` from the section on protected packages. The project folder on this computer stays open and unlocked. Locking the folder itself is not built.
+- Checked: type checks, 1,805 unit tests in the extension and 74 in the engine, Chromium in light and dark, `canvasLink.ts` in a real VS Code on Linux. Not checked: the whole CloudForge app, Windows, a real AI model, the lock buttons in the app.
+
+## Ask AI on the canvas, and project pages on the canvas, 26 December 2026
+
+Claude, branch `claude/project-thread-sqguli`, with a skill text on the cloudforge-agent branch of the same name. Either can be merged first. Not in an installer. Ideas came from AFFiNE, Capacities and Notion; no code was taken from them.
+
+- Ask AI is on the toolbar of every item. `studio/src/askAi.ts` decides which questions fit the selection, `AskAi.tsx` puts the box beside it. Continue in Chat tags the items; the tags are sent as context with each message.
+- In pages (`studio/src/pageEditor`): Ask AI on selected text with Replace, Insert Below and Try Again, text and background colours, toggles, several blocks at once.
+- Decided by Dale: a page is one file of the project, and a canvas card shows that file. The card holds a copy of the text in `doc.body` so that search and exports can read it, with the path in `doc.file`. The file wins. `src/documents/canvasLink.ts` is the host side, `studio/src/projectPages.ts` the Studio side.
+- A write names the text it started from. If the file says something else by then, the write is refused and the card shows the file. A card that never showed the current file, for example a pasted one, never writes. While a page is saved, its canvas hears nothing of it, or slow saves would bring older words back.
+- The property `architecture` holds one name or a list. Renaming an architecture renames it in the pages. Deleting one keeps the pages, marks the name as deleted, and offers to keep the notes that were only on its canvas.
+- What the AI gets: a short map of the documents (`documentMap`), sent when it changed, and the passages that fit the question (`passages.ts`). The search is on words and on meaning, on the computer itself, so no text goes to an embedding service (see the section above). Tagged items, linked pages and pages of the open architecture count more.
+- Checked: type checks, unit tests, Chromium in light and dark, and `canvasLink.ts` with `documentsView.ts` inside a real VS Code 1.151 on Linux. Not checked: the whole CloudForge app, Windows, a real AI model.
 
 ## Unsaved canvas edits survive changes in the files, 25 December 2026
 

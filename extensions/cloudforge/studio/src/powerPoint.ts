@@ -9,7 +9,7 @@
 
 import { officeFont } from './fonts.ts';
 import { mindBorder, mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
-import { lineHead, type ArrowHeadId } from './arrowHeads.ts';
+import { lineHead, type ArrowHeadId, type LinePattern } from './arrowHeads.ts';
 import { sceneOrder } from './canvasOperations.ts';
 import { connectionPath } from './connectionGeometry.ts';
 import { connectionEnds } from './designConnections.ts';
@@ -130,8 +130,10 @@ function colourXml(value: string | undefined, fallback: string, opacity = 1): st
 	return `<a:solidFill><a:srgbClr val="${hex.toUpperCase()}">${alpha < 1 ? `<a:alpha val="${Math.round(Math.max(0, alpha) * 100000)}"/>` : ''}</a:srgbClr></a:solidFill>`;
 }
 
+const DASHES: Record<LinePattern, string> = { solid: 'solid', dashed: 'dash', dotted: 'sysDot', 'long-dash': 'lgDash', 'dash-dot': 'dashDot', 'dash-dot-dot': 'lgDashDotDot' };
 const HEADS: Record<ArrowHeadId, string> = {
 	'triangle': 'triangle', 'open': 'arrow', 'triangle-hollow': 'triangle', 'circle': 'oval', 'circle-hollow': 'oval', 'diamond': 'diamond', 'diamond-hollow': 'diamond', 'bar': 'none', 'many': 'none',
+	'stealth': 'stealth', 'stealth-hollow': 'stealth', 'needle': 'triangle', 'double': 'triangle', 'open-double': 'arrow', 'half-top': 'arrow', 'half-bottom': 'arrow', 'tail': 'none', 'stop': 'triangle', 'square': 'diamond', 'square-hollow': 'diamond', 'target': 'oval', 'socket': 'none', 'cross': 'none', 'slash': 'none', 'only-one': 'none', 'zero-one': 'none', 'one-many': 'none', 'zero-many': 'none',
 };
 
 interface TextStyle { size: number; colour: string; bold?: boolean; italic?: boolean; underline?: boolean; font?: BoardItem['fontFamily']; align?: 'left' | 'center' | 'right'; anchor?: 'top' | 'middle' | 'bottom'; opacity?: number; insets?: readonly [number, number, number, number]; wrap?: boolean }
@@ -155,9 +157,9 @@ class SlideWriter {
 		return `<a:xfrm${rotation ? ` rot="${Math.round(((rotation % 360) + 360) % 360 * 60000)}"` : ''}${extra}><a:off x="${Math.round((box.x - this.left) * this.scale)}" y="${Math.round((box.y - this.top) * this.scale)}"/><a:ext cx="${this.size(box.width)}" cy="${this.size(box.height)}"/></a:xfrm>`;
 	}
 	private named(name: string, description = '') { return `<p:cNvPr id="${++this.id}" name="${xml(name.slice(0, 120) || 'Element')}"${description ? ` descr="${xml(description)}"` : ''}/>`; }
-	private line(colour: string, width: number, style: BoardItem['strokeStyle'] = 'solid', ends = '', round = true) {
+	private line(colour: string, width: number, style: LinePattern = 'solid', ends = '', round = true) {
 		if (!colour) { return '<a:ln><a:noFill/></a:ln>'; }
-		return `<a:ln w="${Math.max(1, Math.min(20116800, this.size(width)))}"${round ? ' cap="rnd"' : ''}>${colour}<a:prstDash val="${style === 'dashed' ? 'dash' : style === 'dotted' ? 'sysDot' : 'solid'}"/><a:round/>${ends}</a:ln>`;
+		return `<a:ln w="${Math.max(1, Math.min(20116800, this.size(width)))}"${round ? ' cap="rnd"' : ''}>${colour}<a:prstDash val="${DASHES[style]}"/><a:round/>${ends}</a:ln>`;
 	}
 	/** The outline of a path given in a 0-`units` square, stretched to its element. */
 	private geometry(segments: readonly Segment[], width: number, height: number, factor: (point: Point) => Point, open: boolean) {

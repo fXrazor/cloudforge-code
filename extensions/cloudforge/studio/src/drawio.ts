@@ -110,7 +110,8 @@ const shapes: Readonly<Record<string, ShapeId>> = {
 };
 const heads: Readonly<Record<string, readonly [ArrowHeadId, ArrowHeadId]>> = {
 	classic: ['triangle', 'triangle-hollow'], classicThin: ['triangle', 'triangle-hollow'], block: ['triangle', 'triangle-hollow'], blockThin: ['triangle', 'triangle-hollow'], async: ['triangle', 'triangle-hollow'], open: ['open', 'open'], openThin: ['open', 'open'], openAsync: ['open', 'open'],
-	oval: ['circle', 'circle-hollow'], circle: ['circle-hollow', 'circle-hollow'], diamond: ['diamond', 'diamond-hollow'], diamondThin: ['diamond', 'diamond-hollow'], dash: ['bar', 'bar'], ERone: ['bar', 'bar'], ERmandOne: ['bar', 'bar'], ERmany: ['many', 'many'], ERoneToMany: ['many', 'many'], ERzeroToMany: ['many', 'many'], ERzeroToOne: ['bar', 'bar']
+	oval: ['circle', 'circle-hollow'], circle: ['circle-hollow', 'circle-hollow'], diamond: ['diamond', 'diamond-hollow'], diamondThin: ['diamond', 'diamond-hollow'], dash: ['bar', 'bar'], cross: ['cross', 'cross'], box: ['square', 'square-hollow'], halfCircle: ['socket', 'socket'], doubleBlock: ['double', 'double'],
+	ERone: ['bar', 'bar'], ERmandOne: ['only-one', 'only-one'], ERmany: ['many', 'many'], ERoneToMany: ['one-many', 'one-many'], ERzeroToMany: ['zero-many', 'zero-many'], ERzeroToOne: ['zero-one', 'zero-one']
 };
 
 interface Cell { id: string; label: string; style: Style; parent: string; vertex: boolean; edge: boolean; source?: string; target?: string; hidden: boolean; geometry?: Element }
@@ -254,7 +255,7 @@ function drawPage(cells: readonly Cell[], makeId: () => string, findIcon: Return
 		const stroke = colour(style.strokeColor); if (stroke === 'transparent') { continue; }
 		const line: DesignConnection = { id: makeId(), source: from, target: to, routing: style.curved === '1' || style.edgeStyle === 'entityRelationEdgeStyle' ? 'curve' : style.edgeStyle && style.edgeStyle !== 'none' ? 'elbow' : 'straight', stroke: stroke ?? '#000000', width: Math.min(12, Math.max(1, number(style.strokeWidth, 1))) };
 		if (bends.length === 1) { line.waypoint = bends[0]; } else if (bends.length) { line.points = bends; }
-		if (style.dashed === '1') { line.pattern = /^1 /.test(style.dashPattern ?? '') ? 'dotted' : 'dashed'; }
+		if (style.dashed === '1') { const dashes = (style.dashPattern ?? '').trim().split(/\s+/); line.pattern = dashes.length >= 6 ? 'dash-dot-dot' : dashes.length >= 4 ? 'dash-dot' : dashes[0] === '1' ? 'dotted' : Number(dashes[0]) >= 8 ? 'long-dash' : 'dashed'; }
 		const start = heads[style.startArrow ?? 'none']; const finish = heads[style.endArrow ?? 'classic']; line.startArrow = !!start; line.endArrow = !!finish;
 		if (start) { line.startHead = start[style.startFill === '0' ? 1 : 0]; } if (finish) { line.endHead = finish[style.endFill === '0' ? 1 : 0]; }
 		const label = [cell.label, ...cells.filter(child => child.parent === cell.id && child.vertex).map(child => child.label)].filter(Boolean).join('\n'); if (label) { line.label = label.slice(0, 500); line.labelFontSize = Math.min(48, Math.max(8, number(style.fontSize, 11))); }

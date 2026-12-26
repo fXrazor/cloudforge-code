@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { getBezierPath, getSmoothStepPath, getStraightPath, Position } from '@xyflow/react';
+import { lineDash } from './arrowHeads.ts';
 import type { DesignConnection } from './model.ts';
 
 const portPosition = (port: string) => port === 'top' ? Position.Top : port === 'bottom' ? Position.Bottom : port === 'input' ? Position.Left : Position.Right;
@@ -213,6 +214,5 @@ export function connectionPathBounds(connection: DesignConnection, sourceX: numb
 }
 
 export function connectionDash(connection: DesignConnection) {
-	const width = connection.width ?? 1.5;
-	return connection.pattern === 'dashed' ? `${width * 4} ${width * 3}` : connection.pattern === 'dotted' ? `${width} ${width * 3}` : undefined;
+	return lineDash(connection.pattern, connection.width ?? 1.5);
 }

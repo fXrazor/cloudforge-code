@@ -1,0 +1,32 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.selection-anchor .selection-controls .ask-ai-trigger, .connection-tools.line-bar button.ask-ai-trigger { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 30px; min-height: 0; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--accent-ink, var(--accent)); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.selection-anchor .selection-controls .ask-ai-trigger:hover, .selection-anchor .selection-controls .ask-ai-trigger[data-state="open"], .connection-tools.line-bar button.ask-ai-trigger:hover, .connection-tools.line-bar button.ask-ai-trigger[data-state="open"] { background: var(--selection); }
+.ask-ai { position: fixed; z-index: 120; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; color: var(--text); font: 13px/1.5 Inter, system-ui, sans-serif; outline: none; animation: cf-pop .14s cubic-bezier(.2, .8, .3, 1); }
+.ask-ai-write, .ask-ai-list { border: 1px solid var(--border); border-radius: 12px; background: var(--panel-solid); box-shadow: 0 10px 38px #09092438; }
+.ask-ai-write { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; }
+.ask-ai-write:focus-within { border-color: var(--accent); }
+.ask-ai-write > svg { flex: none; color: var(--accent-ink, var(--accent)); }
+.ask-ai-write textarea { flex: 1; min-width: 0; min-height: 0; max-height: 120px; padding: 5px 0; border: 0; outline: none; resize: none; field-sizing: content; background: transparent; color: inherit; font: inherit; }
+.ask-ai-write textarea:focus-visible { outline: none; }
+.ask-ai-write button { display: grid; flex: none; place-items: center; width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: var(--accent-solid); color: var(--on-accent, #fff); cursor: pointer; }
+.ask-ai-write button:disabled { background: var(--input); color: var(--muted); cursor: default; }
+.ask-ai-list { min-height: 0; max-width: 300px; padding: 6px; overflow: auto; }
+.ask-ai-list h3 { margin: 0; padding: 6px 8px 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.ask-ai-list button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ask-ai-list button > svg { flex: none; color: var(--accent-ink, var(--accent)); }
+.ask-ai-list button:hover, .ask-ai-list button:focus-visible { outline: none; background: var(--selection); }
+/* What the chat is about. */
+.sa-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 4px 4px; }
+.sa-tags .sa-tag { display: inline-flex; align-items: center; max-width: 100%; border-radius: 7px; background: var(--selection); }
+.studio-assistant .sa-tags button { min-height: 24px; padding: 2px 6px; border-color: transparent; background: none; font-size: 12px; }
+.studio-assistant .sa-tags .sa-tag > button:first-child { min-width: 0; padding-right: 2px; }
+.studio-assistant .sa-tags .sa-tag-name { overflow: hidden; max-width: 200px; text-overflow: ellipsis; white-space: nowrap; }
+.studio-assistant .sa-tags .sa-tag-offer { border: 1px dashed var(--border); color: var(--muted); }
+.sa-tags svg { flex: none; }
+.sa-thread .about { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.sa-thread .about span { overflow: hidden; max-width: 100%; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .ask-ai { animation: none; } }

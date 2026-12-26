@@ -409,6 +409,11 @@
 					"default": true,
 					"description": "%config.aiStudio.statusBar%"
 				},
+				"cloudforge.aiStudio.useDocuments": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.useDocuments%"
+				},
 				"cloudforge.aiStudio.subscriptions": {
 					"type": "boolean",
 					"default": true,
@@ -1548,6 +1553,24 @@
 				"icon": "$(tag)"
 			},
 			{
+				"command": "cloudforge.documents.groupByArchitecture",
+				"title": "%command.documents.groupByArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(type-hierarchy)"
+			},
+			{
+				"command": "cloudforge.documents.showNote",
+				"title": "%command.documents.showNote%",
+				"category": "%displayName%",
+				"icon": "$(target)"
+			},
+			{
+				"command": "cloudforge.documents.keepCanvasNote",
+				"title": "%command.documents.keepCanvasNote%",
+				"category": "%displayName%",
+				"icon": "$(new-file)"
+			},
+			{
 				"command": "cloudforge.documents.open",
 				"title": "%command.documents.open%",
 				"category": "%displayName%",
@@ -2138,6 +2161,18 @@
 					"when": "false"
 				},
 				{
+					"command": "cloudforge.documents.groupByArchitecture",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.documents.showNote",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.documents.keepCanvasNote",
+					"when": "false"
+				},
+				{
 					"command": "cloudforge.documents.open",
 					"when": "false"
 				},
@@ -2278,6 +2313,11 @@
 				}
 			],
 			"view/title": [
+				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
+					"group": "navigation@8"
+				},
 				{
 					"command": "cloudforge.deleteProject",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
@@ -2739,6 +2779,11 @@
 					"group": "3_group@3"
 				},
 				{
+					"command": "cloudforge.documents.groupByArchitecture",
+					"when": "view == cloudforge.documents && cloudforge.documents.group != architecture",
+					"group": "3_group@0"
+				},
+				{
 					"command": "cloudforge.documents.graph",
 					"when": "view == cloudforge.page.graph",
 					"group": "navigation@1"
@@ -2775,6 +2820,16 @@
 				}
 			],
 			"view/item/context": [
+				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.localProject",
+					"group": "inline@9"
+				},
+				{
+					"command": "cloudforge.saveProtectedPackage",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.(localProject$|repository\\.available|architecture\\..*\\.readable$)/",
+					"group": "8_protect@1"
+				},
 				{
 					"command": "cloudforge.restoreDeletedArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.deletedArchitecture",
@@ -2984,6 +3039,26 @@
 					"command": "cloudforge.shareArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.architecture.local.readable",
 					"group": "2_share@1"
+				},
+				{
+					"command": "cloudforge.documents.keepCanvasNote",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.note",
+					"group": "inline@1"
+				},
+				{
+					"command": "cloudforge.documents.showNote",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.note",
+					"group": "1_open@1"
+				},
+				{
+					"command": "cloudforge.documents.keepCanvasNote",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.note",
+					"group": "1_open@2"
+				},
+				{
+					"command": "cloudforge.documents.new",
+					"when": "view == cloudforge.documents && viewItem == cloudforge.document.architecture",
+					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.documents.openBeside",

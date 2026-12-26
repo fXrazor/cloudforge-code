@@ -2,13 +2,14 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useContext, useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, FileSymlink } from 'lucide-react';
 import { BlockTiles, matchingBlocks } from './BlockTools.tsx';
 import { loadCatalogue, paletteEntries } from './catalogue.ts';
 import { docIcons } from './DocCard.tsx';
 import { docKindIds, docKinds } from './elementDocs.ts';
 import { libraryIconPath, loadIconLibrary, searchIcons, type LibraryIcon } from './iconLibrary.ts';
+import { PickProjectPage } from './projectPages.ts';
 import type { CatalogueEntry, Provider } from './model.ts';
 
 const clouds: readonly { id: Provider; label: string }[] = [{ id: 'azure', label: 'Azure' }, { id: 'aws', label: 'AWS' }, { id: 'gcp', label: 'Google Cloud' }];
@@ -20,8 +21,8 @@ function Pack({ title, open, onToggle, children }: { title: string; open: boolea
 
 /** Documentation cards, for the top of the drawer. */
 export function DocPack({ needle, onReady }: { needle: string; onReady: (id: string) => void }) {
-	const [open, setOpen] = useState(true); const kinds = docKindIds.filter(id => ('documentation document ' + docKinds[id].card).toLowerCase().includes(needle)); if (!kinds.length) { return null; }
-	return <Pack title="Documentation" open={open || !!needle} onToggle={() => setOpen(value => !value)}><div className="doc-grid">{kinds.map(id => { const Icon = docIcons[id]; return <button key={id} type="button" aria-label={'Add ' + docKinds[id].card} title={docKinds[id].card + ' · click to add, or drag'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-ready', 'card:' + id)} onClick={() => onReady('card:' + id)} style={{ '--doc': docKinds[id].colour } as React.CSSProperties}><Icon size={16}/>{docKinds[id].label}</button>; })}</div></Pack>;
+	const onProjectPage = useContext(PickProjectPage); const [open, setOpen] = useState(true); const page = !!onProjectPage && 'project page document existing'.includes(needle); const kinds = docKindIds.filter(id => ('documentation document ' + docKinds[id].card).toLowerCase().includes(needle)); if (!kinds.length && !page) { return null; }
+	return <Pack title="Documentation" open={open || !!needle} onToggle={() => setOpen(value => !value)}><div className="doc-grid">{kinds.map(id => { const Icon = docIcons[id]; return <button key={id} type="button" aria-label={'Add ' + docKinds[id].card} title={docKinds[id].card + ' · click to add, or drag'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-ready', 'card:' + id)} onClick={() => onReady('card:' + id)} style={{ '--doc': docKinds[id].colour } as React.CSSProperties}><Icon size={16}/>{docKinds[id].label}</button>; })}{page && <button type="button" aria-label="Show a project page" title="Put a page of the project documents on the canvas" onClick={onProjectPage}><FileSymlink size={16}/>Project page…</button>}</div></Pack>;
 }
 
 /** Cloud-neutral blocks, for a design whose cloud is not chosen yet. */

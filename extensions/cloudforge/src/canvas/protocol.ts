@@ -11,12 +11,15 @@ import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
 import { isAwsRegion, isCloudName, parseCloudImportRequest, type CloudImportRequest, type CloudImportAnswer, type CloudInventory, type CloudName } from './cloudInventory.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
-import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
+import { pageAskId, parsePageAsk, type PageAnswer, type PageAsk } from '../aiStudio/pageAi.ts';
+import { canvasFile } from '../documents/canvasPages.ts';
+import { fromCanvasPages, type FromCanvasPages, type ToCanvasPages } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
 import type { CloudDriftView, PlannedChange } from '../deploy/cloudDrift';
 import type { CloudPageKind } from '../deploy/cloudLinks';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
+import { parseCanvasTags } from './studioAi.ts';
 
 /** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
 export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
@@ -969,7 +972,7 @@ export interface CanvasResourceAppearance {
 	readonly containerFill?: string;
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
-	readonly doc?: { readonly kind: string; readonly body: string };
+	readonly doc?: { readonly kind: string; readonly body: string; /** The project page it shows. */ readonly file?: string };
 	/** The display name, typed for the canvas only. */
 	readonly label?: string;
 }
@@ -1074,7 +1077,7 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const validDimension = (dimension: unknown): dimension is number => typeof dimension === 'number' && Number.isFinite(dimension) && dimension > 0 && dimension <= 1_000_000;
 		const containerSize = isRecord(size) && validDimension(size.width) && validDimension(size.height) ? { width: size.width, height: size.height } : undefined;
 		const page = raw.doc;
-		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body } : undefined;
+		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body, ...(canvasFile(page.file) ? { file: page.file } : {}) } : undefined;
 		documentation += doc?.body.length ?? 0;
 		const containerStyle = raw.containerStyle === 'icon' ? raw.containerStyle : undefined;
 		const colour = (hex: unknown) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined;
@@ -1382,6 +1385,9 @@ export type ExtensionToWebviewMessage =
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
+	| { readonly type: 'pageAnswer'; readonly answer: PageAnswer }
+	/** Project pages that this canvas shows. */
+	| ToCanvasPages
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1670,8 +1676,11 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
-	/** A page of the canvas that becomes a Markdown file among the project documents. */
-	| { readonly type: 'keepPage'; readonly page: KeptPage }
+	/** Pages of the canvas that are, or become, files among the project documents. */
+	| FromCanvasPages
+	/** The writing help inside a page. */
+	| { readonly type: 'pageAsk'; readonly ask: PageAsk }
+	| { readonly type: 'pageStop'; readonly id: string }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. `file` saves to its file, or asks for one. */
@@ -2734,10 +2743,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return value.engine ? { type: 'requestEngineInitOffline', engine: value.engine } : { type: 'requestEngineInitOffline' };
 		}
-		case 'keepPage': {
-			const page = keptPage(value.page);
-			return page && { type: 'keepPage', page };
-		}
+		case 'pageAsk': { const ask = parsePageAsk(value.ask); return ask && { type: 'pageAsk', ask }; }
+		case 'pageStop': return pageAskId(value.id) ? { type: 'pageStop', id: value.id } : undefined;
+		case 'canvasPages': case 'canvasPageWrite': case 'canvasPageRename': case 'canvasPageOpen': case 'canvasPagePick': case 'keepPage': return fromCanvasPages(value);
 		case 'exportArtifact': {
 			if (
 				value.format !== 'svg'
@@ -2905,10 +2913,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'studioRequest': {
 			const { scope, action, value: payload, version, answer, fields } = value;
+			const tags = value.tags === undefined ? [] : parseCanvasTags(value.tags);
+			if (!tags) { return undefined; }
 			if (typeof scope !== 'string' || scope.length > 2048 || typeof action !== 'string' || !STUDIO_ACTION.test(action)
 				|| answer !== undefined && (typeof answer !== 'string' || answer.length > 8000) || fields !== undefined && !isAnswerFields(fields)
 				|| typeof payload !== 'string' || payload.length > 8000 || typeof version !== 'number' || !Number.isSafeInteger(version)) { return undefined; }
-			return { type: 'studioRequest', scope, action, value: payload, version, ...(answer === undefined ? {} : { answer }), ...(fields === undefined ? {} : { fields }) };
+			return { type: 'studioRequest', scope, action, value: payload, version, ...(answer === undefined ? {} : { answer }), ...(fields === undefined ? {} : { fields }), ...(tags.length ? { tags } : {}) };
 		}
 		case 'canvasComment':
 			return canvasCommentActions.includes(value.action as CanvasCommentAction) && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
@@ -2960,7 +2970,7 @@ function isValidVarFileName(value: unknown): value is string {
 }
 
 /** What the chat on the canvas can ask for. Its page is drawn by the extension, which checks every id again. */
-const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide)$/;
+const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|openDocument|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide|mentions|compactChat)$/;
 
 function isAnswerFields(value: unknown): value is Readonly<Record<string, string | readonly string[]>> {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }

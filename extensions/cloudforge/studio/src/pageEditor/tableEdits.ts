@@ -76,3 +76,6 @@ export function newBoard(): PageNode {
 	const rows = [['Task', 'Status', 'Owner'], ['First task', 'To do', ''], ['Second task', 'In progress', ''], ['Third task', 'Done', '']];
 	return pageSchema.nodes.table.create({ board: 'Status' }, rows.map((row, y) => pageSchema.nodes.table_row.create(null, row.map(value => cellNode(!y, {}, text(value))))));
 }
+
+/** The table for a spreadsheet. A cell that would start a calculation there is kept as text. */
+export const tableCsv = (table: PageNode) => tableGrid(table).map(row => row.map(cell => { const value = cell.textBetween(0, cell.content.size, ' ', ' ').replace(/^(?=[=+@\t]|-(?![\d.]+$))/, "'"); return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value; }).join(',')).join('\r\n');

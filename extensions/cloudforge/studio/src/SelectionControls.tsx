@@ -6,6 +6,7 @@ import { MakeRealMenu } from './BlockTools.tsx';
 import { blocks } from './blocks.ts';
 import { ArrowDownToLine, ArrowUpToLine, BookmarkPlus, BoxSelect, BringToFront, ChevronRight, ClipboardPaste, Copy, CopyPlus, Focus, Frame, Group, Layers, LayoutGrid, Lock, LockKeyhole, LockOpen, Maximize2, Network, Paintbrush, SendToBack, Sparkles, Trash2, Ungroup, X, type LucideIcon, SquareDashed, SquareX, Presentation, Component as ComponentIcon, BookOpenText } from 'lucide-react';
 import { OpenComments, OpenDoc } from './DocCard.tsx';
+import { AskAiButton } from './AskAi.tsx';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, useContext, type Dispatch, type ReactNode } from 'react';
 import type { MindPlace } from './mindMap.ts';
@@ -144,6 +145,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
   {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
+   {mode === 'visual' && <AskAiButton architecture={architecture} ids={ids}/>}
    {!locked && resource && <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>}
    {!locked && mode === 'visual' && <MakeRealMenu architecture={architecture} ids={ids} container={container}/>}
    {!locked && allDrawings && drawings.every(item => item.mind) && mode === 'visual' && <MindTools items={architecture.items} ids={ids} dispatch={dispatch} onAdd={onMindAdd}/>}
@@ -166,7 +168,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
    {selected.length > 1 && mode === 'visual' && selected.some(item => 'kind' in item && item.kind === 'note') && <button className="strip-button" aria-label="Make a page from this" data-tip="Make one page from these" onClick={() => run('makePage')}><NotebookPen size={16}/></button>}
    {(selected.length > 1 || resource) && mode === 'visual' && <button className="strip-button" aria-label="Save as component" data-tip="Save as a reusable component" onClick={() => run('saveAsComponent')}><ComponentIcon size={16}/></button>}
    {selected.length === 1 && mode === 'visual' && !(first?.kind === 'ink') && <button className="strip-button" aria-label="Documentation" data-tip={selected[0].doc ? 'Open its page' : 'Write documentation'} aria-pressed={!!selected[0].doc} onClick={() => openDoc(selected[0].id)}><BookOpenText size={16}/></button>}
-   {selected.length === 1 && mode === 'visual' && openComments && <button className="strip-button" aria-label="Comment or ask AI" data-tip="Comment, or ask the AI to change it" onClick={() => openComments(selected[0].id)}><MessageSquarePlus size={16}/></button>}
+   {selected.length === 1 && mode === 'visual' && openComments && <button className="strip-button" aria-label="Comment" data-tip="Leave a comment here" onClick={() => openComments(selected[0].id)}><MessageSquarePlus size={16}/></button>}
    {!locked && mode === 'visual' && <DropdownMenu.Root modal={false}><DropdownMenu.Trigger className="strip-button" aria-label="Arrange" data-tip="Bring to front or send to back"><Layers size={16}/></DropdownMenu.Trigger><DropdownMenu.Portal container={container}>
     <DropdownMenu.Content className="canvas-context-menu" aria-label="Arrange" sideOffset={8} collisionPadding={12}>{selectionActions(architecture, ids, false).filter(action => layerActions.includes(action.id)).map(action => { const Icon = action.icon; return <DropdownMenu.Item key={action.id} className="canvas-context-item" disabled={!action.enabled} onSelect={() => run(action.id)}><Icon size={15} aria-hidden="true"/><span className="menu-label">{action.label}</span><Shortcut keys={action.shortcut}/></DropdownMenu.Item>; })}</DropdownMenu.Content>
    </DropdownMenu.Portal></DropdownMenu.Root>}

@@ -12,8 +12,8 @@ import { pageAround, type PageAround } from './pageAround.ts';
 import { pageLibrary, readFile, type PageSummary, type ReadFile } from './pageLibrary.ts';
 import type { PageHeading, PageNames } from './pageModel.ts';
 
-const PAGES = '**/*.{md,markdown}'; const LEFT_OUT = '**/{node_modules,.git,.terraform,.terragrunt-cache,.venv,venv,vendor,dist,out,build,target}/**';
-const skipped = /(?:^|\/)(?:node_modules|\.git|\.terraform|\.terragrunt-cache|\.venv|venv|vendor|dist|out|build|target)\//; const MAX_FILES = 3000; const MAX_BYTES = 1_000_000; const MAX_FOLDERS = 500; const MAX_DEPTH = 8;
+const PAGES = '**/*.{md,markdown}'; const LEFT_OUT = '**/{node_modules,.git,.cloudforge-deleted,.terraform,.terragrunt-cache,.venv,venv,vendor,dist,out,build,target}/**';
+const skipped = /(?:^|\/)(?:node_modules|\.git|\.cloudforge-deleted|\.terraform|\.terragrunt-cache|\.venv|venv|vendor|dist|out|build|target)\//; const MAX_FILES = 3000; const MAX_BYTES = 1_000_000; const MAX_FOLDERS = 500; const MAX_DEPTH = 8;
 
 /** The folder for documents, inside the project. */
 export function documentsFolder(): string {

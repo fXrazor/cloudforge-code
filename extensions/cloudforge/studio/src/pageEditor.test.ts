@@ -7,7 +7,8 @@ import test from 'node:test';
 import { codeTokens } from './codeTokens.ts';
 import { pageDocument, pageMarkdown, pageSchema } from './pageEditor/pageSchema.ts';
 import { EditorState, TextSelection } from 'prosemirror-state';
-import { copiedText, insertBlocks, moveBlock, pastedText, turnBlock, type BlockKind } from './pageEditor/pagePlugins.ts';
+import { colourBlocks, copiedText, deleteBlocks, duplicateBlocks, insertBlocks, moveBlock, pastedText, selectedBlocks, shiftBlocks, turnBlock, turnBlocks, type BlockKind } from './pageEditor/pagePlugins.ts';
+import { askedNow, askedPart, markAsked, pageAround, pagePart, withAnswer, wordChanges } from './pageEditor/pageHelp.ts';
 import { compareCells, editTable, newBoard, type TableEdit } from './pageEditor/tableEdits.ts';
 
 const again = (text: string) => { const doc = pageDocument(text); doc.check(); return pageMarkdown(doc); };
@@ -61,4 +62,34 @@ test('Blocks move and are added below text, or in place of an empty line', () =>
 test('Rows from a spreadsheet paste as a table, and a page copies as Markdown', () => {
 	assert.equal(pastedText('a\tb\n1\t2').content.firstChild!.type.name, 'table'); assert.equal(pastedText('just text').openStart, 1);
 	const doc = pageDocument('# A\n\n- b'); assert.equal(copiedText(doc.slice(0, doc.content.size)), '# A\n\n- b');
+});
+
+const TOGGLE = '<details open>\n<summary>abc</summary>\n\n</details>';
+test('A toggle keeps its title and what is below it, both ways', () => {
+	const full = '<details>\n<summary>Why</summary>\n\nbecause\n\n- one\n\n</details>'; assert.equal(again(full), full); assert.equal(again(TOGGLE), TOGGLE);
+	const state = EditorState.create({ doc: pageDocument('abc') }); assert.equal(pageMarkdown(state.apply(turnBlock(state, 0, 'toggle')!).doc), TOGGLE);
+	const back = EditorState.create({ doc: pageDocument(full) }); assert.equal(pageMarkdown(back.apply(turnBlock(back, 0, 'text')!).doc), 'Why\n\nbecause\n\n- one'); assert.equal(pageMarkdown(back.apply(turnBlock(back, 0, 'quote')!).doc), '> Why\n>\n> because\n>\n> - one');
+});
+
+const whole = (text: string, first: number, last: number) => { const doc = pageDocument(text); let from = 0; for (let at = 0; at < first; at++) { from += doc.child(at).nodeSize; } let to = from; for (let at = first; at <= last; at++) { to += doc.child(at).nodeSize; } return EditorState.create({ doc, plugins: [askedPart], selection: TextSelection.create(doc, from + 1, to - 1) }); };
+test('Several blocks change, move, copy, colour and go together', () => {
+	const state = whole('a\n\nb\n\nc', 0, 1); const { first, last } = selectedBlocks(state); assert.deepEqual([first, last], [0, 1]); const after = (tr: Parameters<typeof state.apply>[0] | undefined) => pageMarkdown(state.apply(tr!).doc);
+	assert.equal(after(turnBlocks(state, first, last, 'tasks')), '- [ ] a\n- [ ] b\n\nc'); assert.equal(after(turnBlocks(state, first, last, 'h2')), '## a\n\n## b\n\nc'); assert.equal(after(turnBlocks(state, first, last, 'tip')), '> [!TIP]\n> a\n>\n> b\n\nc'); assert.equal(after(turnBlocks(state, first, last, 'toggle')), '<details open>\n<summary>a</summary>\n\nb\n\n</details>\n\nc'); assert.equal(after(turnBlocks(state, first, last, 'code')), '```\na\nb\n```\n\nc');
+	const moved = state.apply(shiftBlocks(state, first, last, 1)!); assert.equal(pageMarkdown(moved.doc), 'c\n\na\n\nb'); assert.deepEqual(selectedBlocks(moved), { first: 1, last: 2 }); assert.equal(pageMarkdown(moved.apply(shiftBlocks(moved, 1, 2, -1)!).doc), 'a\n\nb\n\nc'); assert.equal(shiftBlocks(state, 0, 1, -1), undefined);
+	assert.equal(after(duplicateBlocks(state, 0, 1)), 'a\n\nb\n\na\n\nb\n\nc'); assert.equal(after(deleteBlocks(state, 0, 1)), 'c'); assert.equal(after(deleteBlocks(state, 0, 2)), '');
+	assert.equal(after(colourBlocks(state, 0, 1, pageSchema.marks.colour, 'blue')), '<span class="blue">a</span>\n\n<span class="blue">b</span>\n\nc');
+});
+
+test('An answer goes where it was asked for, and never over text that changed since', () => {
+	const doc = pageDocument('one **two** three\n\nfour'); let state = EditorState.create({ doc, plugins: [askedPart], selection: TextSelection.create(doc, 5, 8) }); const part = pagePart(state); assert.deepEqual([part.markdown, part.inline, part.kind], ['**two**', true, 'text']);
+	assert.equal(pageMarkdown(state.apply(withAnswer(state, part, '*2*', 'replace')).doc), 'one *2* three\n\nfour'); assert.equal(pageMarkdown(state.apply(withAnswer(state, part, 'below', 'below')).doc), 'one **two** three\n\nbelow\n\nfour'); assert.equal(pageMarkdown(state.apply(withAnswer(state, part, '- a\n- b', 'replace')).doc), 'one  three\n\n- a\n- b\n\nfour');
+	state = state.apply(markAsked(state, part)); state = state.apply(state.tr.insertText('zero ', 1)); assert.equal(askedNow(state, part)?.from, 10); assert.equal(pageMarkdown(state.apply(withAnswer(state, askedNow(state, part)!, '2', 'replace')).doc), 'zero one 2 three\n\nfour');
+	state = state.apply(state.tr.insertText('X', 11)); assert.equal(askedNow(state, part), undefined);
+	const both = whole('a\n\nb\n\nc', 0, 1); assert.equal(pagePart(both).markdown, 'a\n\nb'); assert.equal(pageMarkdown(both.apply(withAnswer(both, pagePart(both), '| x |\n| --- |\n| 1 |', 'replace')).doc), '| x |\n| --- |\n| 1 |\n\nc');
+	const empty = EditorState.create({ doc: pageDocument('') }); assert.equal(pagePart(empty).kind, 'nothing'); assert.equal(pageMarkdown(empty.apply(withAnswer(empty, pagePart(empty), '# New', 'below')).doc), '# New');
+	const code = whole('```hcl\na = 1\n```\n\nend', 0, 0); assert.equal(pagePart(code).kind, 'code'); assert.ok(pageAround(EditorState.create({ doc: pageDocument('word '.repeat(9000)) }), { from: 0, to: 5, inline: true, markdown: '', kind: 'text' }).length <= 16_000);
+});
+
+test('Changes are shown word by word, and not for a text that is all new', () => {
+	assert.deepEqual(wordChanges('the old bucket', 'the new bucket'), [{ kind: 'same', text: 'the ' }, { kind: 'gone', text: 'old' }, { kind: 'new', text: 'new' }, { kind: 'same', text: ' bucket' }]); assert.equal(wordChanges('one two three', 'four five six'), undefined);
 });
