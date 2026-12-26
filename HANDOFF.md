@@ -1,44 +1,28 @@
 # CloudForge Code OSS handoff
 
-## Unsaved canvas edits survive changes in the files, 25 December 2026
+## Unfinished work, 26 December 2026
 
-Claude, branch `claude/project-thread-5v0zrg`, on top of `claude/project-thread-dun4ng`. Only this repository. Not in an installer. It is step 1 of the design "Live canvas sync for CloudForge", which takes ideas from tldraw's documentation and none of its code.
+Start here when you take over. Look at the state of each pull request again.
 
-- A resource, variable or output that was edited on the canvas and then deleted in the files stays, and Studio asks: "Keep it" or "Delete it". Before, the edit was gone and undo was empty. Keeping it writes the block again with the next save. Only what a save writes counts as an edit, so something that was just moved still goes.
-- While the question is open, `withUndecided` (`studio/src/sourceConflicts.ts`) puts the old block back into the base of each refresh. A block that is cut in one file and pasted into another therefore gets the canvas edit back, merged field by field. Use `refreshConflicts` for a new kind of refresh; it returns the conflicts and the base.
-- Variables, outputs, lines and drawings merge field by field, as resources did (`historyRebase.ts`). A field that both sides changed is a question for variables and outputs. For lines and drawings the canvas wins.
-- `openConflicts`: undo of the edit takes the question away, redo brings it back.
-- `acknowledgeSaved`: typing on while a save lands is not a conflict with your own save.
-- Fixed on the way: a new name for a resource that was not saved yet gave a false conflict on every refresh, because the graph arrives with the Terraform name first.
-- The other way round, something deleted on the canvas and changed in the files comes back without a question, as before.
-- A refresh with a long undo list is fast (own commit). Undo steps stay whole states, but they share their entries: `snapshotRebaser` works out once what the refresh changed, and `remember` merges or renames each entry once for all steps. With 100 steps, in a cloud container: 1,000 resources from about 450 ms to 45 ms, 2,000 from about 870 ms to 110 ms. So never write into an entry of an architecture that is in the history; make a copy. What undo does is unchanged: 30,000 random histories gave the same result with the old and the new code.
-- Decided by Dale on 25 December: Ctrl+Z keeps taking back the latest edit, also when an agent made it. No separate undo for agents. The next step of the design is sending differences only; it is not started.
-- Checked: type check, all Studio unit tests, and the three ways out in Chromium with made-up messages. Not tested: the Windows app.
+### Merged on 26 December, all four repositories
 
-## Unfinished work, 25 December 2026
+Dale asked to merge everything. Nothing of the list below waits on a PC any more.
 
-Start here when you take over. Checked on GitHub on 25 December, 17:25; look at the state of each pull request again. Work that exists only on Dale's PC, with its folders, is in HANDOFF.md of cloudforge-backend, which is private.
+| What | Where |
+| --- | --- |
+| AI edits the canvas directly, large designs start from the library, blocks are drawn while an agent writes them, names and colours for agents, model picker, mind maps and boards from a design, display name | code `claude/project-thread-dun4ng` with #137, cloudforge-backend, cloudforge-agent #22 and cloudforge-orca #6 from branches with the same name |
+| Canvas edits survive changes in the files, a refresh with a long undo list is fast | code #141 |
+| Diagrams grow when resized, boards are renamed where they stand | code #135 |
+| Contents, folders and a Zettelkasten for documents | code #139, cloudforge-agent #21 |
+| Protected project packages | code #140, cloudforge-backend #62 |
 
-### Open now
+cloudforge-agent `dev` now also has the OpenCode version of 25 December, which Dale took over from the original. Our tests and `bun run smoke` pass with it on Windows.
 
-| What | Where | State | Next step |
-| --- | --- | --- | --- |
-| Canvas stays still when a design updates | code #137, `claude/project-thread-qxp1vx` | Done, waits for Dale | Merge. Conflicts with #135 in HANDOFF.md and DesignCanvas.tsx: keep both sides |
-| Diagrams grow when resized, boards can be renamed | code #135, `claude/project-thread-f4xxo7` | Done, waits for Dale | Merge |
-| Second bug pass on the service | cloudforge-backend #61 | Merged | None |
-| AI chat edits the canvas directly, a plain resource is built in about a second, agents have a name and colour | `claude/project-thread-dun4ng`, no pull request | Done, main is merged into it | Its backend and agent parts are on Dale's PC only, on branches with the same name. They wait for Dale's OK to push |
-| Choosing a project and architecture in the Agents window and the AI chat | same branch | Done | Its CloudForge Orca part waits for the same OK |
-| A wide model picker, changes from CloudForge Agents land by themselves | same branch | Done | Goes along with the branch. Dale decides about OpenCode's free models, see below |
-| Mind maps and Kanban boards made from a design, and drawings by an AI | same branch | Done | Goes along with the branch. Its small part in cloudforge-agent waits for the same OK as the others |
-| Agents on the canvas as on a shared board: a moving arrow for each, a list to follow one, new blocks one by one | same branch | Done | #137 is merged into this branch |
-| Large designs start from the library, and blocks are drawn while an agent writes them, with every provider | same branch | Done, tried in a development copy with free models | Its service and engine parts wait for the same OK. Not tried with a Claude or ChatGPT account. What agents can do and how to extend it: docs/cloudforge/agent-and-quiz-studio.md and extending-our-agents.md |
-| A display name for the canvas, next to the name in the cloud and the Terraform name | same branch | Done | Goes along with the branch |
-| Document layout with Zettelkasten notes | its own thread, started 17:12 | Just started | Nothing to review yet |
-| GitHub Actions updates | cloudforge-templates #2, #3, #4 (Dependabot) | Open | Not reviewed. `actions/checkout` goes from 4 to 7: read what changed |
+Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `actions/checkout` goes from 4 to 7: read what changed.
 
 ### Not in the installed app
 
-The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Merged since and not in it: company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
+The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
 
 ### Never tried
 
@@ -46,7 +30,7 @@ Everything since 21 December was tested with unit tests, Chromium, Wine and stan
 
 1. The Windows app itself: open a project, edit, save, restore, delete and bring back.
 2. One real deployment, a drift check and an import from a real cloud account.
-3. AI chat and CloudForge Agents with a real model, with Claude and ChatGPT signed in, and with an OpenRouter key.
+3. AI chat and CloudForge Agents with Claude and ChatGPT signed in, and with an OpenRouter key. OpenCode's free models were tried in a development copy.
 4. Sharing a project with a real GitHub account, a real PDF in Quiz Studio, a real PowerPoint.
 
 Each area has a checklist in the project's files (folders named after the work, `TEST-CHECKLIST*.md`).
@@ -65,6 +49,21 @@ Each area has a checklist in the project's files (folders named after the work, 
 - Deploy takes local state only. An architecture imports from one linked subscription.
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## Unsaved canvas edits survive changes in the files, 25 December 2026
+
+Claude, branch `claude/project-thread-5v0zrg`, on top of `claude/project-thread-dun4ng`. Only this repository. Not in an installer. It is step 1 of the design "Live canvas sync for CloudForge", which takes ideas from tldraw's documentation and none of its code.
+
+- A resource, variable or output that was edited on the canvas and then deleted in the files stays, and Studio asks: "Keep it" or "Delete it". Before, the edit was gone and undo was empty. Keeping it writes the block again with the next save. Only what a save writes counts as an edit, so something that was just moved still goes.
+- While the question is open, `withUndecided` (`studio/src/sourceConflicts.ts`) puts the old block back into the base of each refresh. A block that is cut in one file and pasted into another therefore gets the canvas edit back, merged field by field. Use `refreshConflicts` for a new kind of refresh; it returns the conflicts and the base.
+- Variables, outputs, lines and drawings merge field by field, as resources did (`historyRebase.ts`). A field that both sides changed is a question for variables and outputs. For lines and drawings the canvas wins.
+- `openConflicts`: undo of the edit takes the question away, redo brings it back.
+- `acknowledgeSaved`: typing on while a save lands is not a conflict with your own save.
+- Fixed on the way: a new name for a resource that was not saved yet gave a false conflict on every refresh, because the graph arrives with the Terraform name first.
+- The other way round, something deleted on the canvas and changed in the files comes back without a question, as before.
+- A refresh with a long undo list is fast (own commit). Undo steps stay whole states, but they share their entries: `snapshotRebaser` works out once what the refresh changed, and `remember` merges or renames each entry once for all steps. With 100 steps, in a cloud container: 1,000 resources from about 450 ms to 45 ms, 2,000 from about 870 ms to 110 ms. So never write into an entry of an architecture that is in the history; make a copy. What undo does is unchanged: 30,000 random histories gave the same result with the old and the new code.
+- Decided by Dale on 25 December: Ctrl+Z keeps taking back the latest edit, also when an agent made it. No separate undo for agents. The next step of the design is sending differences only; it is not started.
+- Checked: type check, all Studio unit tests, and the three ways out in Chromium with made-up messages. Not tested: the Windows app.
 
 ## Protected project packages, 25 December 2026
 
