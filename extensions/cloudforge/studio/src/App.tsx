@@ -92,7 +92,10 @@ import { templateAttribute, templateName, type PolicyTemplate } from './policyTe
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
 import { conversationKey } from '../../src/canvas/studioAi.ts';
-import { StudioAssistant } from './StudioAssistant.tsx';
+import { StudioAssistant, type ChatAsk } from './StudioAssistant.tsx';
+import { AskAi, type AskAiHost } from './AskAi.tsx';
+import { askable, canvasTag } from './askAi.ts';
+import { MAX_CANVAS_TAGS } from '../../src/canvas/studioAi.ts';
 import { GuidedPreview, type Preview } from './GuidedPreview.tsx';
 import { CloudChanges, CloudDecision, CloudDeletion } from './CloudChanges.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
@@ -244,15 +247,17 @@ export function Studio() {
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
 	const [assistantStart, setAssistantStart] = useState('');
+	/** The elements the chat is about, and what was asked about them on the canvas. */
+	const [chatIds, setChatIds] = useState<readonly string[]>([]); const [chatAsk, setChatAsk] = useState<ChatAsk>();
 	const [buildDraft, setBuildDraft] = useState<import('../../src/canvas/studioAi.ts').BuildDraft | null>(null);
 	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [sending, setSending] = useState<{ only?: string }>(); const [received, setReceived] = useState(''); const [patternsOpen, setPatternsOpen] = useState(false); const [diagramsPicked, setDiagramsPicked] = useState(false); const [presenting, setPresenting] = useState(false);
 	const closeAssistant = () => {
-		setAssistantOpen(false); setAssistantStart('');
+		setAssistantOpen(false); setAssistantStart(''); setChatIds([]); setChatAsk(undefined);
 		document.querySelector<HTMLElement>('main.canvas')?.focus();
 	};
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
 	const assistantScope = hostSnapshot ? conversationKey(hostSnapshot) : '';
-	useEffect(() => { setAssistant(undefined); }, [assistantScope]);
+	useEffect(() => { setAssistant(undefined); setChatIds([]); setChatAsk(undefined); }, [assistantScope]);
 	const [studioRestore, setStudioRestore] = useState<{ revisionId: string; scopeKey?: string }>();
 	const closeStudioRestore = useCallback(() => setStudioRestore(undefined), []);
 	const [sessionPins, setSessionPins] = useState<readonly SessionPin[]>([]);
@@ -3040,6 +3045,11 @@ export function Studio() {
 	const openPatterns = useCallback(() => { setShapesOpen(false); setComponentsOpen(false); setLibraryOpen(true); setDiagramsPicked(false); setPatternsOpen(true); }, []);
 	const openDiagrams = useCallback(() => { openPatterns(); setDiagramsPicked(true); }, [openPatterns]);
 	const showOnCanvas = (id: string) => { setSelectedIds([id]); void flow?.fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.2, duration: 240 }); };
+	/** A tag of the chat: a line has no box of its own, so its two ends are shown. */
+	const showInChat = (id: string) => {
+		const line = architecture.connections.find(item => item.id === id); if (!line) { showOnCanvas(id); return; }
+		const ends = [line.source, line.target].flatMap(end => endpointElementId(end) ?? []); void flow?.fitView({ nodes: ends.map(end => ({ id: end })), padding: 0.4, maxZoom: 1.2, duration: 240 });
+	};
 	const linkable = useMemo(() => docId || commentId ? pageElements(architecture) : [], [architecture, docId, commentId]);
 	const hasBoard = architecture.items.some(item => item.kanban);
 	const kanbanHost = useMemo((): KanbanHost => {
@@ -3080,6 +3090,18 @@ export function Studio() {
 		const requestId = ++askCount.current; const { again, ...sent } = ask; setAnswered(undefined);
 		setAsking({ requestId, target: ask.target, text: ask.text || answered?.text || '', again: !!again, question: !!ask.prompt }); hostBridge.post({ type: 'canvasAsk', requestId, ...sent });
 	};
+	/** A new question is about its own elements only. Continuing in the chat adds them to what is tagged there. */
+	const tagInChat = (ids: readonly string[], alone: boolean) => {
+		const all = [...new Set([...alone ? [] : chatIds, ...ids])];
+		if (all.length > MAX_CANVAS_TAGS) { setMessage(`The AI chat takes ${MAX_CANVAS_TAGS} elements at a time. The first ${MAX_CANVAS_TAGS} are tagged.`); }
+		setChatIds(all.slice(0, MAX_CANVAS_TAGS));
+	};
+	const askAi: AskAiHost | undefined = hostBridge.isHosted && hostSnapshot ? {
+		ask: (ids, text, send) => { tagInChat(askable(architecture, ids), send); setChatAsk({ text, send }); setAssistantOpen(true); },
+		problems: ids => findings.filter(item => item.severity === 'error' && item.resourceId && ids.includes(item.resourceId)).map(item => item.message)
+	} : undefined;
+	const chatTags = assistantOpen ? askable(architecture, chatIds).map(id => ({ id, tag: canvasTag(architecture, id) })) : [];
+	const chatOffered = assistantOpen && mode === 'visual' ? askable(architecture, selectedIds).filter(id => !chatIds.includes(id)).slice(0, MAX_CANVAS_TAGS).map(id => ({ id, tag: canvasTag(architecture, id) })) : [];
 	const applyModelEdits = (result: EditResult, id: string) => {
 		dispatchLiveCanvasEdit({ type: 'applyContent', architecture: result.architecture, label: 'AI: ' + (result.lines.length === 1 ? result.lines[0].text.slice(0, 80) : result.lines.length + ' changes') });
 		setSelectedIds([...result.touched]); hostBridge.post({ type: 'canvasComment', action: 'applied', id }); setMessage(result.lines.length + (result.lines.length === 1 ? ' change' : ' changes') + ' applied. Ctrl+Z takes it back.');
@@ -3209,7 +3231,7 @@ export function Studio() {
 	</ul>;
 	return (
 		<StudioTheme.Provider value={theme}><InputContext.Provider value={studioInputs}>
-		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><KanbanContext.Provider value={kanbanHost}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><KanbanContext.Provider value={kanbanHost}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
@@ -3292,7 +3314,7 @@ export function Studio() {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}</Suspense>
 						{hostBridge.isHosted && assistantScope
-							? assistantOpen ? !presenting && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}
+							? assistantOpen ? !presenting && <StudioAssistant key={assistantScope} tags={chatTags} offered={chatOffered} onTag={(ids, on) => on ? tagInChat(ids, false) : setChatIds(now => now.filter(id => !ids.includes(id)))} onShowTag={showInChat} ask={chatAsk} onAsked={() => setChatAsk(undefined)} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}
 								onQuickAdd={quickAdd} offers={canvasShown && !documentOpen ? (text, done) => <DrawOffers {...withoutAi} text={text} onDone={done}/> : undefined}/>
 								: canvasShown && !presenting && !documentOpen && <ChatBar onOpen={text => { setAssistantStart(text); setAssistantOpen(true); }} onQuickAdd={quickAdd} onImportCloud={canAddTerraform && !architecture.resources.length ? () => openCloudImport() : undefined}/>
 							: canvasShown && !presenting && !documentOpen && <CommandBar {...withoutAi} onQuickAdd={quickAdd}/>}
@@ -3402,7 +3424,7 @@ export function Studio() {
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
 			<ControlTips/>
-		</div></MakeReal.Provider></KanbanContext.Provider></OpenDoc.Provider></OpenComments.Provider>
+		</div></MakeReal.Provider></KanbanContext.Provider></OpenDoc.Provider></OpenComments.Provider></AskAi.Provider>
 		</InputContext.Provider></StudioTheme.Provider>
 	);
 }

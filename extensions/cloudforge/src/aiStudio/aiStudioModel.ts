@@ -10,6 +10,7 @@
 
 import * as path from 'node:path';
 import type { ToolInputPiece } from '../ai/toolInput.ts';
+import type { CanvasTag } from '../canvas/studioAi.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Engine files
@@ -539,7 +540,7 @@ export interface AgentQuestion {
 export type QuestionAnswer = Readonly<Record<string, string | readonly string[]>>;
 
 export type StudioItem =
-	| { readonly kind: 'user'; readonly id: string; readonly text: string }
+	| { readonly kind: 'user'; readonly id: string; readonly text: string; /** The elements of the canvas it is about. */ readonly tags?: readonly CanvasTag[] }
 	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
 	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** How far it is, while it runs. */ readonly note?: string }
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }

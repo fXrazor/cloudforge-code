@@ -58,7 +58,7 @@ function actionText(action: string): string {
 export function renderStudioItem(item: StudioItem): string {
 	switch (item.kind) {
 		case 'user':
-			return `<div class="msg user"><div class="bubble">${escapeHtml(item.text).replace(/\n/g, '<br>')}</div></div>`;
+			return `<div class="msg user"><div class="bubble">${item.tags?.length ? `<div class="about">${item.tags.map(tag => `<span title="${escapeHtml(tag.kind)}">${escapeHtml(tag.name)}</span>`).join('')}</div>` : ''}${escapeHtml(item.text).replace(/\n/g, '<br>')}</div></div>`;
 		case 'assistant': {
 			const reasoning = item.reasoning.trim()
 				? `<details class="reasoning"><summary>Thinking</summary><div>${escapeHtml(item.reasoning.trim()).replace(/\n/g, '<br>')}</div></details>`
@@ -247,6 +247,8 @@ select { min-width: 0; background: var(--vscode-dropdown-background); color: var
 #chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #thread { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 .msg.user { display: flex; justify-content: flex-end; }
+.about { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.about span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--vscode-widget-border, var(--vscode-input-border, transparent)); border-radius: 6px; font-size: 11px; }
 .bubble { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 6px 10px; max-width: 90%; }
 .msg.assistant { line-height: 1.5; }
 .msg.assistant p { margin: 0 0 6px; }

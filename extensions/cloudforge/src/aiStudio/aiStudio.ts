@@ -96,7 +96,7 @@ import { asksForDrawing, designDrawingAsked, DRAWING_GUIDANCE, drawingIn, type D
 import { canvasCommentActions, type AgentCanvasCall, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
-import { conversationKey, type BuildDraft, type StudioRequest, type StudioState } from '../canvas/studioAi.ts';
+import { conversationKey, type BuildDraft, type CanvasTag, type StudioRequest, type StudioState } from '../canvas/studioAi.ts';
 import { aiConnections, type AiConnectionAction } from './aiConnections.ts';
 import { claudeLocation, codexModelId, nativeModels, requestNative, type NativeModel } from './nativeModels.ts';
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
@@ -110,7 +110,7 @@ import { learningText } from '../learning/templateLearning.ts';
 import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
 import { parseBase, piecesText, recall } from './library.ts';
-import { chatContext } from './chatContext.ts';
+import { chatContext, taggedElements } from './chatContext.ts';
 import { AgentDrafts, DraftReader, teamOf } from './buildDraft.ts';
 import { agentFileName, createAgent, ownAgents, ownAgentsFolder } from './ownAgents.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
@@ -296,7 +296,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private generation = 0;
 	private chatGeneration = 0;
 	private dead = false;
-	private queue: string[] = [];
+	private queue: { readonly text: string; readonly tags: readonly CanvasTag[] }[] = [];
 	private paused = false;
 	private refreshPending = false;
 	private warmTimer?: NodeJS.Timeout;
@@ -1060,15 +1060,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	/** "Make a mind map of this design" needs no model: CloudForge knows the design. */
-	private async drawDesign(text: string, what: DesignDrawing): Promise<void> {
+	private async drawDesign(text: string, what: DesignDrawing, tags: readonly CanvasTag[]): Promise<void> {
 		const turn = this.chatGeneration;
 		const { drawn, said } = await this.draw(what);
 		if (turn !== this.chatGeneration) { return; }
 		const at = this.transcript.items.length;
-		this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'user', id: `user-${at}`, text }, { kind: 'assistant', id: `drawn-${at}`, text: said, reasoning: '' }] };
+		this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'user', id: `user-${at}`, text, tags }, { kind: 'assistant', id: `drawn-${at}`, text: said, reasoning: '' }] };
 		if (drawn) { this.decisions.push(`The user asked for a ${what} of the design. CloudForge drew it on the canvas already.`); }
 		this.render();
-		if (this.queue.length && !this.paused && !this.transcript.busy) { await this.send(this.queue.shift()!); }
+		if (this.queue.length && !this.paused && !this.transcript.busy) { await this.sendNext(); }
 	}
 
 	/** Set while the message on its way asks for a drawing. */
@@ -1746,7 +1746,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			void this.drawAnswer();
 			if (this.restartPending) { this.restartPending = false; void this.restart(); }
 			else if (this.refreshPending) { void this.refreshModels(); }
-			else if (this.queue.length && !this.paused) { void this.send(this.queue.shift()!); }
+			else if (this.queue.length && !this.paused) { void this.sendNext(); }
 		}
 	}
 
@@ -1994,8 +1994,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (Date.now() - waiting.at < WAITING_LASTS_MS) { await this.reveal(waiting.text, true); }
 	}
 
-	async send(text: string): Promise<void> {
-		if (this.guide) { await this.guide.send(text); if (this.refreshPending) { await this.refreshModels(); } return; }
+	private async sendNext(): Promise<void> {
+		const next = this.queue.shift();
+		if (next) { await this.send(next.text, next.tags); }
+	}
+
+	/** `tags` are the elements of the canvas the message is about. */
+	async send(text: string, tags: readonly CanvasTag[] = []): Promise<void> {
+		// A guided design has no place for tags, but it looks up the addresses that a question names.
+		if (this.guide) { await this.guide.send(tags.length ? `${text}\n(${l10n.t('About')}: ${tags.map(tag => tag.ref.includes('.') ? tag.ref : tag.name).join(', ')})` : text); if (this.refreshPending) { await this.refreshModels(); } return; }
 		if (this.transcript.busy) {
 			// Writing in the message box is the natural way to answer, so it does not have to be the card's own field.
 			const asked = this.transcript.items.findLast(item => item.kind === 'question' && item.state === 'waiting');
@@ -2003,7 +2010,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await this.answerAgent(asked, questionAnswer(asked.questions, { [`${asked.questions[0].key}-own`]: text }));
 				return;
 			}
-			if (this.queue.length < 20) { this.queue.push(text); }
+			if (this.queue.length < 20) { this.queue.push({ text, tags }); }
 			this.render();
 			return;
 		}
@@ -2014,7 +2021,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		if (!this.host.getGraph() && await this.makeRoom(text)) { return; }
 		const design = this.host.getGraph() && designDrawingAsked(text);
-		if (design) { await this.drawDesign(text, design); return; }
+		if (design) { await this.drawDesign(text, design, tags); return; }
 		if (!this.selectedModel()) { await this.ensure(); }
 		if (!this.selectedModel()) {
 			if (this.engine.state === 'ready') { this.notice(l10n.t('Connect a model in CloudForge AI Providers first.'), 'warning'); }
@@ -2057,7 +2064,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.drawing = !!this.host.getGraph() && asksForDrawing(text);
 		const guidance = this.drawing ? DRAWING_GUIDANCE : examGuidance(text);
 		try {
-			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text }] };
+			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text, tags }] };
 			this.watchQuiet();
 			this.render();
 			let sessionID = this.transcript.sessionID;
@@ -2074,7 +2081,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.told = context ? { sessionID, context } : undefined;
 			const [found, about, pieces] = await Promise.all([
 				this.officialPages(text, studying && !again ? this.study.lookup : undefined),
-				studying ? undefined : chatContext(this.host, this.host.selectedNode?.() ?? '', text),
+				studying ? undefined : chatContext(this.host, tags.length ? '' : this.host.selectedNode?.() ?? '', [text, ...tags.map(tag => tag.ref)].join(' ')),
 				studying || !this.host.getGraph() || isExamQuestion(text) || this.drawing ? undefined : this.fromLibrary(text)
 			]);
 			if (!current() || live !== this.live || !this.transcript.busy) { return; }
@@ -2086,7 +2093,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			const known = this.grounded?.sessionID === sessionID ? this.grounded : undefined;
 			const news = about && [about.overview === known?.overview ? undefined : about.overview, about.blocks === known?.blocks ? undefined : about.blocks];
 			if (about) { this.grounded = { sessionID, ...about }; }
-			await live.connection.prompt(sessionID, attach(text, [decided, ...news ?? [], pieces, this.selection(), again ? '[The question on my screen is the same as before, and so is what you may tell me about it.]' : context, guidance, found?.text]));
+			await live.connection.prompt(sessionID, attach(text, [decided, ...news ?? [], pieces, taggedElements(tags, this.host.getGraph()) ?? this.selection(), again ? '[The question on my screen is the same as before, and so is what you may tell me about it.]' : context, guidance, found?.text]));
 		} catch (error) {
 			if (!current() || live !== this.live) { return; }
 			this.paused = true;
@@ -2140,7 +2147,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		if (!this.canvasOpen || this.guide && m.version !== this.canvasVersion) { this.render(); return; }
 		const target = { scope: this.guide ? this.currentScope : this.chat, modelKey: this.activeModelKey, session: this.transcript.sessionID };
-		if (m.action === 'model' || m.action === 'send' || m.action === 'stop') {
+		if (m.action === 'send' && m.tags?.length) {
+			if (m.value.trim()) { await this.send(m.value.trim(), m.tags); }
+		} else if (m.action === 'model' || m.action === 'send' || m.action === 'stop') {
 			await this.onMessage({ ...target, type: m.action, key: m.value, text: m.value });
 		} else if (m.action === 'openSide') {
 			await this.reveal();
@@ -2371,7 +2380,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				this.render();
 				return;
 			case 'resumeQueue':
-				if (!this.transcript.busy && this.queue.length) { this.paused = false; await this.send(this.queue.shift()!); }
+				if (!this.transcript.busy && this.queue.length) { this.paused = false; await this.sendNext(); }
 				return;
 			case 'examStep': {
 				const step = EXAM_STEPS.find(step => step.id === id);
@@ -2438,7 +2447,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			case 'retry': {
 				const last = this.transcript.items.findLast(item => item.kind === 'user');
-				if (last?.kind === 'user' && !this.transcript.busy) { this.paused = false; await this.send(last.text); }
+				if (last?.kind === 'user' && !this.transcript.busy) { this.paused = false; await this.send(last.text, last.tags); }
 				return;
 			}
 			case 'copyProblem':
@@ -2689,7 +2698,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const architecture = graph ? { name: this.host.architectureName() ?? graph.architectureId, blocks: graph.nodes.length, problems: graph.diagnostics.length } : undefined;
 		const state = renderEngineState(this.engine, this.models.length > 0);
 		const comments = architecture && !state ? renderComments(this.comments.filter(c => !c.resolved), this.focusedComment) : '';
-		const queue = this.queue.map((text,i) => '<div class="note">' + escapeHtml(text) + ' <button data-action="up" data-id="' + i + '">Move up</button> <button data-action="remove" data-id="' + i + '">Remove</button></div>').join('');
+		const queue = this.queue.map(({ text }, i) => '<div class="note">' + escapeHtml(text) + ' <button data-action="up" data-id="' + i + '">Move up</button> <button data-action="remove" data-id="' + i + '">Remove</button></div>').join('');
 		this.guide?.selectResource(this.canvasSelection);
 		const items = this.transcript.items;
 		const parts: ThreadPart[] = [];

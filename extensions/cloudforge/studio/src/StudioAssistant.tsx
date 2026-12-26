@@ -4,10 +4,16 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUp, Brain, ChevronDown, History, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
-import type { StudioRequest, StudioState } from '../../src/canvas/studioAi.ts';
+import { ArrowUp, AtSign, Brain, ChevronDown, History, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
+import type { CanvasTag, StudioRequest, StudioState } from '../../src/canvas/studioAi.ts';
 import { PROMPT } from './CommandBar.tsx';
 import './studioAssistant.css';
+import './askAi.css';
+
+/** An element the chat is about. */
+export interface ChatTag { readonly id: string; readonly tag: CanvasTag }
+/** Something asked elsewhere on the canvas. Without `send` it waits in the message box. */
+export interface ChatAsk { readonly text: string; readonly send: boolean }
 
 interface Props {
 	scope: string;
@@ -18,6 +24,14 @@ interface Props {
 	/** Words typed elsewhere, ready to send. */
 	start?: string;
 	onQuickAdd: () => void;
+	/** What the next message is about, and what is selected but not tagged yet. */
+	tags: readonly ChatTag[];
+	offered: readonly ChatTag[];
+	onTag: (ids: readonly string[], on: boolean) => void;
+	onShowTag: (id: string) => void;
+	ask?: ChatAsk;
+	/** Called once `ask` was taken over. */
+	onAsked: () => void;
 	/** What the text can become without AI, shown under it. Nothing is drawn before a click. */
 	offers?: (text: string, done: () => void) => ReactNode;
 }
@@ -44,17 +58,19 @@ function answersOn(form: Element | null): Record<string, string | string[]> | un
 }
 
 /** Studio AI on the canvas: a box where the bar was, or a panel at the side of the canvas. Both show the same conversation. */
-export function StudioAssistant({ scope, selected, state, post, close, start = '', onQuickAdd, offers }: Props) {
+export function StudioAssistant({ scope, selected, state, post, close, start = '', onQuickAdd, tags, offered, onTag, onShowTag, ask, onAsked, offers }: Props) {
 	const [history, setHistory] = useState(false);
 	const [draft, setDraft] = useState(start);
 	const [side, setSide] = useState(savedPlace);
 	/** Written before the AI had started: it goes as soon as it can. */
 	const [waiting, setWaiting] = useState(false);
+	/** Asked elsewhere on the canvas, apart from what is being written here. */
+	const [pending, setPending] = useState('');
 	const root = useRef<HTMLDivElement>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const thread = useRef<HTMLDivElement>(null);
 	const historyButton = useRef<HTMLButtonElement>(null);
-	const send = (action: string, value = '') => post({ type: 'studioRequest', scope, action, value, version: state?.version ?? 0 });
+	const send = (action: string, value = '') => post({ type: 'studioRequest', scope, action, value, version: state?.version ?? 0, ...(action === 'send' && tags.length ? { tags: tags.map(item => item.tag) } : {}) });
 	useEffect(() => { post({ type: 'studioRequest', scope, action: 'open', value: selected, version: 0 }); }, [post, scope, selected]);
 	useEffect(() => () => post({ type: 'studioRequest', scope, action: 'close', value: '', version: 0 }), [post, scope]);
 	/** Follows the conversation, unless the person scrolled up to read. */
@@ -65,7 +81,7 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 	useEffect(() => { const box = input.current; if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }, []);
 	useLayoutEffect(() => { const box = input.current; if (box) { box.style.height = '0'; box.style.height = Math.min(160, box.scrollHeight) + 'px'; } }, [draft, side]);
 	// An empty box gives way to the canvas. A conversation, the side panel and unsent words stay.
-	const blank = !side && !history && !draft.trim() && !state?.busy && (!state || !!state.parts?.every(part => part.key === 'empty'));
+	const blank = !side && !history && !draft.trim() && !pending && !tags.length && !state?.busy && (!state || !!state.parts?.every(part => part.key === 'empty'));
 	const shut = useRef(close); shut.current = close;
 	useEffect(() => {
 		if (!blank) { return undefined; }
@@ -82,6 +98,15 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 		setDraft(''); setWaiting(false);
 	};
 	useEffect(() => { if (waiting && state?.canSend) { submit(); } }, [waiting, state?.canSend]);
+	useEffect(() => {
+		if (!ask) { return; }
+		if (ask.send) { setPending(ask.text); } else if (ask.text) { setDraft(now => now.trim() ? now.trimEnd() + '\n' + ask.text : ask.text); setWaiting(false); }
+		input.current?.focus(); onAsked();
+	}, [ask]);
+	useEffect(() => {
+		if (!pending || !state?.canSend || state.busy && !state.parts) { return; }
+		atEnd.current = true; send('send', pending); setPending('');
+	}, [pending, state?.canSend, state?.busy]);
 	const write = (text: string) => { setDraft(text); setWaiting(false); };
 	const press = (e: MouseEvent) => {
 		const button = (e.target as Element).closest<HTMLElement>('[data-action]');
@@ -121,6 +146,12 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 		</div>
 		{(!state || state.parts || state.canSend || state.busy) && <div className="sa-input">
 			{offers?.(draft, () => write(''))}
+			{(tags.length > 0 || offered.length > 0) && <div className="sa-tags" role="group" aria-label="What the message is about">
+				{tags.map(({ id, tag }) => <span key={id} className="sa-tag"><button type="button" title={'Show on the canvas · ' + tag.kind} onClick={() => onShowTag(id)}><AtSign size={12} aria-hidden="true"/><span className="sa-tag-name">{tag.name}</span></button>
+					<button type="button" aria-label={'Remove ' + tag.name + ' from the message'} title="Remove" onClick={() => { onTag([id], false); input.current?.focus(); }}><X size={12}/></button></span>)}
+				{offered.length > 0 && <button type="button" className="sa-tag-offer" title="Make the message about what is selected" onClick={() => { onTag(offered.map(item => item.id), true); input.current?.focus(); }}><Plus size={12} aria-hidden="true"/><span className="sa-tag-name">{offered.length === 1 ? offered[0].tag.name : `${offered.length} selected`}</span></button>}
+			</div>}
+			{pending && <small role="status">“{pending.length > 60 ? pending.slice(0, 59) + '…' : pending}” is sent as soon as the AI is ready.</small>}
 			{(waiting || tooLong) && <small role="status">{tooLong ? 'Too long to send to the AI.' : 'It is sent as soon as the AI is ready.'}</small>}
 			<textarea ref={input} rows={1} aria-label="Message Studio AI" placeholder={PROMPT} value={draft} maxLength={200_000} onChange={e => write(e.target.value)}
 				onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}/>

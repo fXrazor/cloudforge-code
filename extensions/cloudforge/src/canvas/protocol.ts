@@ -17,6 +17,7 @@ import type { CloudDriftView, PlannedChange } from '../deploy/cloudDrift';
 import type { CloudPageKind } from '../deploy/cloudLinks';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
+import { parseCanvasTags } from './studioAi.ts';
 
 /** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
 export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
@@ -2905,10 +2906,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'studioRequest': {
 			const { scope, action, value: payload, version, answer, fields } = value;
+			const tags = value.tags === undefined ? [] : parseCanvasTags(value.tags);
+			if (!tags) { return undefined; }
 			if (typeof scope !== 'string' || scope.length > 2048 || typeof action !== 'string' || !STUDIO_ACTION.test(action)
 				|| answer !== undefined && (typeof answer !== 'string' || answer.length > 8000) || fields !== undefined && !isAnswerFields(fields)
 				|| typeof payload !== 'string' || payload.length > 8000 || typeof version !== 'number' || !Number.isSafeInteger(version)) { return undefined; }
-			return { type: 'studioRequest', scope, action, value: payload, version, ...(answer === undefined ? {} : { answer }), ...(fields === undefined ? {} : { fields }) };
+			return { type: 'studioRequest', scope, action, value: payload, version, ...(answer === undefined ? {} : { answer }), ...(fields === undefined ? {} : { fields }), ...(tags.length ? { tags } : {}) };
 		}
 		case 'canvasComment':
 			return canvasCommentActions.includes(value.action as CanvasCommentAction) && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)

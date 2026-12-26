@@ -6,11 +6,12 @@ import { rememberLineWidth } from './lineLook.ts';
 import { arrowHeads, lineHead, type ArrowHeadId } from './arrowHeads.ts';
 
 /** Miro-style single edit bar for a line: type, colour, style, weight, arrows, label, then less common options behind menus. */
-export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, onClose, children }: { /** Put a shape in the middle of the line. */ onInsert?: (shape: ShapeId) => void; connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
+export function ConnectionTools({ connection, dispatch, onDuplicate, onInsert, onClose, ask, children }: { /** "Ask AI" about the line. */ ask?: ReactNode; /** Put a shape in the middle of the line. */ onInsert?: (shape: ShapeId) => void; connection: DesignConnection; dispatch: Dispatch<Action>; onDuplicate: () => void; onClose: () => void; children?: ReactNode }) {
 	const update = (patch: Partial<DesignConnection>) => dispatch({ type: 'updateConnection', id: connection.id, patch });
 	const service = !!connection.origin;
 	return <section className="connection-tools line-bar nodrag nopan" role="toolbar" aria-label="Edit design connection" aria-description={service ? 'Source graph connection · ' + connection.origin!.edgeKind + ' · appearance only' : 'Design connection · visual link, no Terraform dependency'}
 		onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+		{ask}
 		<LineStyleControls prefix="Connection" value={connection} onChange={update}/>
 		<span className="line-bar-divider" aria-hidden="true"/>
 		{(['start', 'end'] as const).map(end => <HeadMenu key={end} end={end} connection={connection} onChange={update}/>)}

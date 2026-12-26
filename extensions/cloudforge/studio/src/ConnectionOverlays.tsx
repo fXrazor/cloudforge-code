@@ -14,6 +14,7 @@ import { bendHandles, bendPatch, connectionBends, connectionDash, connectionPath
 import { isFloating } from './designEdgePresentation.ts';
 import { headFit, headScale, lineHead, trimPath } from './arrowHeads.ts';
 import { ConnectionTools } from './ConnectionTools.tsx';
+import { AskAiButton } from './AskAi.tsx';
 
 type Projector = { screenToFlowPosition: (point: Position) => Position };
 type Preview = { side: 'source' | 'target'; endpoint: DesignEndpoint; valid: boolean; label: string };
@@ -188,7 +189,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		})}
 		{preview && selected && <span className="connection-drop-feedback" role="status" style={{ transform: `translate(${anchor(selected, preview.side)?.x ?? 0}px,${anchor(selected, preview.side)?.y ?? 0}px) scale(${1 / zoom})` }} data-valid={preview.valid}>{preview.label}</span>}
 		{selected && source && target && !sliding && <div ref={toolbar} className="selection-anchor connection-overlay-tools" style={{ transform: `translate(${world.x}px,${world.y}px) scale(${1 / zoom})`, width: toolWidth, '--selection-max-width': toolWidth + 'px' } as React.CSSProperties}>
-			<ConnectionTools connection={selected} dispatch={dispatch} onInsert={shape => {
+			<ConnectionTools ask={architecture.connections.some(line => line.id === selected.id) && <AskAiButton architecture={architecture} ids={[selected.id]}/>} connection={selected} dispatch={dispatch} onInsert={shape => {
 				const id = crypto.randomUUID(); const size = shapeSize(shape);
 				dispatch({ type: 'canvas', command: { kind: 'insertOnLine', connectionId: selected.id, newConnectionId: crypto.randomUUID(), item: { id, kind: 'shape', shape, text: '', ...newShapeColours(shape, storedShapeLook()), ...size, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, members: [] } } });
 				onClose();

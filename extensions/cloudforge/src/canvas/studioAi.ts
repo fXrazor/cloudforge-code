@@ -8,6 +8,27 @@ export function conversationKey(scope: { readonly workspaceId: string; readonly 
 	return scope ? JSON.stringify([scope.workspaceId, scope.architectureId]) : 'scratch';
 }
 
+/** An element of the canvas that a message is about. */
+export interface CanvasTag {
+	/** A resource by its Terraform address, a drawing or a line by its id. */
+	readonly ref: string;
+	readonly name: string;
+	readonly kind: string;
+}
+export const MAX_CANVAS_TAGS = 20;
+
+/** The tags of a message from the canvas, or nothing when one of them is not a tag. */
+export function parseCanvasTags(value: unknown): CanvasTag[] | undefined {
+	if (!Array.isArray(value) || value.length > MAX_CANVAS_TAGS) { return undefined; }
+	const tags: CanvasTag[] = [];
+	for (const item of value) {
+		const { ref, name, kind } = (item ?? {}) as { ref?: unknown; name?: unknown; kind?: unknown };
+		if (typeof ref !== 'string' || !/^[\w.:"\[\]/-]{1,300}$/.test(ref) || typeof name !== 'string' || name.length > 200 || typeof kind !== 'string' || kind.length > 700) { return undefined; }
+		tags.push({ ref, name, kind });
+	}
+	return tags;
+}
+
 export interface StudioRequest {
 	type: 'studioRequest';
 	scope: string;
@@ -18,6 +39,8 @@ export interface StudioRequest {
 	answer?: string;
 	/** What the person filled in on a question card. */
 	fields?: Readonly<Record<string, string | readonly string[]>>;
+	/** The elements a message is about. */
+	tags?: readonly CanvasTag[];
 }
 export interface StudioState {
 	type: 'studioState';
