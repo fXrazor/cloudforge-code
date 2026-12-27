@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { around, busiest, findItems, firstChoice, fromGraphView, graphChoice, openPoints, reaches, readProjectGraph, shortName, shownGraph, taskFor, wayBetween } from '../src/projectGraph/projectGraphModel.ts';
+import { around, busiest, findItems, firstChoice, fromGraphView, graphChoice, openPoints, reaches, readProjectGraph, sectionOf, shortName, shownGraph, taskFor, wayBetween } from '../src/projectGraph/projectGraphModel.ts';
 
 const block = (architecture: number, address: string, more = {}) => ({ id: `${architecture}/${address}`, kind: 'block', title: address, address, path: 'main.tf', line: 3, architecture, ...more });
 const sent = {
@@ -89,4 +89,11 @@ test('each architecture has its own area, with the pages that are only about it'
 	const graph = readProjectGraph(said)!; const all = shownGraph(graph, firstChoice);
 	assert.deepEqual([all.areas, all.nodes.map(node => node.area)], [['Shop', 'Bank'], [0, 1, 0, undefined]]); assert.equal(all.parts, undefined, 'no block is in a part');
 	const one = shownGraph(graph, { ...firstChoice, architecture: 'architecture-0' }); assert.deepEqual([one.areas, one.nodes.map(node => node.area)], [undefined, one.nodes.map(() => undefined)]);
+});
+
+test('a section says what is in it, what it hangs on and what is open there', () => {
+	const shop = sectionOf(graph, { architecture: 0 })!; assert.deepEqual([shop.name, shop.items, shop.links, shop.out, shop.written], ['Web shop', [0, 1, 2, 3, 7], 5, 0, [5]]); assert.deepEqual(shop.parts, [{ section: { architecture: 0, group: 0 }, name: 'virtual_network.hub', count: 2 }]); assert.deepEqual(shop.points.map(point => point.kind), ['comment', 'waiting']);
+	const part = sectionOf(graph, { architecture: 0, group: 0 })!; assert.deepEqual([part.items, part.links, part.out, part.busy.map(({ at }) => at), part.points.map(point => point.kind)], [[1, 2], 1, 2, [1, 2], ['comment']]);
+	const tied = sectionOf({ ...graph, edges: [...graph.edges, [4, 1], [4, 3]] }, { architecture: 1 })!; assert.deepEqual([tied.out, tied.beside], [2, [{ section: { architecture: 0 }, name: 'Web shop', links: 2 }]]);
+	assert.equal(sectionOf(graph, { architecture: 9 }), undefined); assert.equal(sectionOf(graph, { architecture: 0, group: 4 }), undefined);
 });

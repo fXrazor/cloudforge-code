@@ -9,11 +9,14 @@ import type { GraphLayout } from './graphLayout.ts';
 export interface Point { readonly x: number; readonly y: number; readonly z: number }
 /** The point that is looked at, how large things are there, and from which side. */
 export interface Camera extends Point { readonly zoom: number; /** Around the upright line, in radians. */ readonly turn: number; /** From above or below. */ readonly tilt: number }
-/** How far the eye is from the point it looks at when the zoom is 1. */ const EYE = 1000; /** Nearer than this to the eye is behind it. */ const NEAR = 25;
+/** How far the eye is from the point it looks at when the zoom is 1. */ export const EYE = 1000; /** Nearer than this to the eye is behind it. */ export const NEAR = 25;
+/** Closer than this the point that is looked at goes along, so that one flies on through the graph. */ const HERE = 110; /** Flying never gets slower than from this far away. */ const PACE = 260;
 export const straight = { turn: 0, tilt: 0 }; export const askew = { turn: -.6, tilt: .38 }; export const steepest = 1.45;
 
 /** Dots shrink more slowly than the picture, so that what matters is still seen from far away, and grow more slowly too. */
 export const scaleOf = (zoom: number) => Math.min(4, zoom ** (zoom > 1 ? .55 : .65));
+/** In depth a dot really is as large as it is near, which is what shows the depth. Only far away it stays a little larger. */
+export const deepScale = (zoom: number) => zoom > 4 ? 4 * (zoom / 4) ** .6 : zoom > 1 ? zoom : zoom ** .6;
 
 /** From one graph to another: where the dots were before. */
 export interface Morph { readonly x: Float32Array; readonly y: Float32Array; readonly z: Float32Array; readonly part: number }
@@ -24,22 +27,39 @@ export function between(from: Camera, to: Camera, part: number): Camera { const 
 
 /** What the camera sees: a place on the screen for each dot. */
 export class View {
-	x = new Float32Array(0); y = new Float32Array(0); /** The zoom where the dot is. 0 when it is behind the eye. */ zoom = new Float32Array(0); depth = new Float32Array(0); nearest = 0; farthest = 0;
-	camera: Camera = { x: 0, y: 0, z: 0, zoom: 1, ...straight }; wide = 0; high = 0; private cosTurn = 1; private sinTurn = 0; private cosTilt = 1; private sinTilt = 0;
+	x = new Float32Array(0); y = new Float32Array(0); /** The zoom where the dot is. 0 when it is behind the eye, and then `x` and `y` are how far beside the eye it is. */ zoom = new Float32Array(0); depth = new Float32Array(0); nearest = 0; farthest = 0; /** How far away the last dot is that is in the window. */ ahead = 0;
+	camera: Camera = { x: 0, y: 0, z: 0, zoom: 1, ...straight }; wide = 0; high = 0; /** 0 is the flat graph, 1 the one in depth, and between them one becomes the other. */ real = 0; private cosTurn = 1; private sinTurn = 0; private cosTilt = 1; private sinTilt = 0;
 
 	look(camera: Camera, wide: number, high: number): this { this.camera = camera; this.wide = wide; this.high = high; this.cosTurn = Math.cos(camera.turn); this.sinTurn = Math.sin(camera.turn); this.cosTilt = Math.cos(camera.tilt); this.sinTilt = Math.sin(camera.tilt); return this; }
-	/** How clearly something is seen that is this far away. What lies behind the point that is looked at fades, and so does what is right in front of the eye. */
-	clear(depth: number): number { const middle = EYE / this.camera.zoom; if (depth < middle * .45) { return Math.max(.12, depth / (middle * .45)); } return depth <= middle ? 1 : 1 - .68 * Math.min(1, (depth - middle) / Math.max(1, this.farthest - middle)) ** .8; }
+	/** How large a dot is on the screen, as a share of its size. */
+	scale(zoom: number): number { return this.real === 0 ? scaleOf(zoom) : scaleOf(zoom) * (1 - this.real) + deepScale(zoom) * this.real; }
+	/** How clearly something is seen that is this far away. What lies behind the point that is looked at fades, and so does what flies past right beside the eye. */
+	clear(depth: number): number { const middle = Math.max(EYE / this.camera.zoom, 420); if (depth < HERE) { return Math.max(0, (depth - NEAR) / (HERE - NEAR)); } return depth <= middle ? 1 : 1 - .68 * Math.min(1, (depth - middle) / Math.max(1, this.farthest - middle)) ** .8; }
 	/** Puts all dots on the screen. */
 	project(layout: Pick<GraphLayout, 'x' | 'y' | 'z'>, morph?: Morph): void {
 		const count = layout.x.length; if (this.x.length !== count) { this.x = new Float32Array(count); this.y = new Float32Array(count); this.zoom = new Float32Array(count); this.depth = new Float32Array(count); }
-		const { cosTurn, sinTurn, cosTilt, sinTilt, camera, x, y, zoom, depth } = this; const far = EYE / camera.zoom; const midX = this.wide / 2; const midY = this.high / 2; let nearest = Infinity; let farthest = 0;
+		const { cosTurn, sinTurn, cosTilt, sinTilt, camera, x, y, zoom, depth } = this; const far = EYE / camera.zoom; const midX = this.wide / 2; const midY = this.high / 2; let nearest = Infinity; let farthest = 0; let ahead = 0; const { wide, high } = this;
 		for (let at = 0; at < count; at++) {
 			let dx = layout.x[at]; let dy = layout.y[at]; let dz = layout.z[at]; if (morph) { dx = morph.x[at] + (dx - morph.x[at]) * morph.part; dy = morph.y[at] + (dy - morph.y[at]) * morph.part; dz = morph.z[at] + (dz - morph.z[at]) * morph.part; } dx -= camera.x; dy -= camera.y; dz -= camera.z;
-			const back = cosTurn * dz - sinTurn * dx; const away = far + sinTilt * dy + cosTilt * back; depth[at] = away; if (away < NEAR) { zoom[at] = 0; x[at] = y[at] = -1e6; continue; }
-			const here = EYE / away; zoom[at] = here; x[at] = midX + (cosTurn * dx + sinTurn * dz) * here; y[at] = midY + (cosTilt * dy - sinTilt * back) * here; if (away < nearest) { nearest = away; } if (away > farthest) { farthest = away; }
+			const back = cosTurn * dz - sinTurn * dx; const away = far + sinTilt * dy + cosTilt * back; depth[at] = away; if (away < NEAR) { zoom[at] = 0; x[at] = cosTurn * dx + sinTurn * dz; y[at] = cosTilt * dy - sinTilt * back; continue; }
+			const here = EYE / away; zoom[at] = here; x[at] = midX + (cosTurn * dx + sinTurn * dz) * here; y[at] = midY + (cosTilt * dy - sinTilt * back) * here; if (away < nearest) { nearest = away; } if (away > farthest) { farthest = away; } if (away > ahead && x[at] > 0 && y[at] > 0 && x[at] < wide && y[at] < high) { ahead = away; }
 		}
-		this.nearest = nearest; this.farthest = farthest;
+		this.nearest = nearest; this.farthest = farthest; this.ahead = ahead;
+	}
+	/** How far beside, below and in front of the eye a dot is. */
+	beside(at: number): [number, number, number] { const { [at]: zoom } = this.zoom; return zoom ? [(this.x[at] - this.wide / 2) / zoom, (this.y[at] - this.high / 2) / zoom, this.depth[at]] : [this.x[at], this.y[at], this.depth[at]]; }
+	/** Where a line goes over the screen. What is behind the eye is cut off, so that a line stays while one flies past its end. */
+	line(a: number, b: number): [number, number, number, number] | undefined {
+		if (this.zoom[a] && this.zoom[b]) { return [this.x[a], this.y[a], this.x[b], this.y[b]]; } if (!this.zoom[a] && !this.zoom[b]) { return undefined; }
+		const one = this.beside(a); const other = this.beside(b); const part = (one[2] - NEAR) / (one[2] - other[2]); const cut = EYE / NEAR; const end = [this.wide / 2 + (one[0] + (other[0] - one[0]) * part) * cut, this.high / 2 + (one[1] + (other[1] - one[1]) * part) * cut] as const;
+		return this.zoom[a] ? [this.x[a], this.y[a], ...end] : [...end, this.x[b], this.y[b]];
+	}
+	/** Where the eye itself is. */
+	get eye(): Point { const back = this.along(0, 0, -EYE / this.camera.zoom); return { x: this.camera.x + back.x, y: this.camera.y + back.y, z: this.camera.z + back.z }; }
+	/** The camera after flying towards a place on the screen, or away from it. The steps get smaller near what is looked at, but one never gets stuck there, and never flies out of the graph at the other side. */
+	flown(by: number, x: number, y: number, least: number): Camera {
+		const { camera } = this; const far = EYE / camera.zoom; const pace = Math.max(far, PACE); let step = by > 0 ? pace * (1 - Math.exp(-by)) : -pace * (Math.exp(-by) - 1); step = Math.min(step, Math.max(0, this.ahead - HERE * 1.4) * .5); const most = EYE / least; if (far - step > most) { step = far - most; }
+		const next = Math.max(HERE, far - step); const to = this.along((x - this.wide / 2) / EYE * step, (y - this.high / 2) / EYE * step, step + next - far); return { ...camera, x: camera.x + to.x, y: camera.y + to.y, z: camera.z + to.z, zoom: EYE / next };
 	}
 	/** One point on the screen, or nothing when it is behind the eye. */
 	point(point: Point): { x: number; y: number; zoom: number; depth: number } | undefined {

@@ -6,30 +6,32 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Minus, Pause, Play, Plus, Scan, SlidersHorizontal, Type } from 'lucide-react';
 import type { GraphSettings } from '../../../src/documents/graphSettings.ts';
 import type { GraphNode, PageGraph as Graph } from '../../../src/documents/pageViews.ts';
-import { askew, between, ease, scaleOf, shortest, steepest, straight, View, wholeGraph, type Camera, type Morph, type Point } from './graphCamera.ts';
+import { askew, between, EYE, ease, shortest, steepest, straight, View, wholeGraph, type Camera, type Morph, type Point } from './graphCamera.ts';
 import { GraphLayout, type Forces } from './graphLayout.ts';
+import { drawMap, mapAt } from './graphMap.ts';
 import { ALL_NAMES, GraphPainter, tone, type Look, type Scene } from './graphPainter.ts';
 
 export type { Look } from './graphPainter.ts';
-type Looks = Pick<GraphSettings, 'arrows' | 'names' | 'text' | 'dots' | 'lines' | 'deep' | 'turning'>;
+type Looks = Pick<GraphSettings, 'arrows' | 'names' | 'text' | 'dots' | 'lines' | 'deep' | 'turning' | 'flow'>;
 interface Props {
 	readonly graph: Graph; /** The item that is chosen. It has a ring, and its links stand out. */ readonly around?: string; /** Brings an item to the middle. A new object each time, also for the same one. */ readonly centre?: { readonly id: string };
 	/** The items from one to another, by id. */ readonly way?: readonly string[];
 	readonly look: (node: GraphNode) => Look; readonly forces: Forces; readonly settings: Looks; readonly onLooks: (next: Partial<Looks>) => void;
 	readonly dark: boolean; readonly label: string; readonly showing: boolean; readonly onSettings: () => void; readonly onOpen: (node: GraphNode, beside: boolean) => void;
-	/** Shift and a click, which asks for the way from the chosen item to this one. */ readonly onWay?: (node: GraphNode) => void; /** Escape, or a click on nothing. */ readonly onNothing?: () => void; /** More about an item, for the card beside it. */ readonly about?: (node: GraphNode) => ReactNode;
+	/** Shift and a click, which asks for the way from the chosen item to this one. */ readonly onWay?: (node: GraphNode) => void; /** Escape, or a click on nothing. */ readonly onNothing?: () => void; /** One section of the graph, by the ids of its items: the picture goes there and the rest is faint. */ readonly within?: { readonly ids: readonly string[]; readonly area?: number }; /** A click on the name of an area, or on the map. */ readonly onArea?: (area: number) => void; /** More about an item, for the card beside it. */ readonly about?: (node: GraphNode) => ReactNode;
 }
 
-const LEAST = .02; const FAR = .02; const CLOSE = 14; /** How close a double click goes. */ const NEARBY = 3; /** What a frame may spend on moving the dots. */ const FRAME_MS = 9; /** What the first picture may wait for. */ const START_MS = 140; const FLY_MS = 320; const MORPH_MS = 750; const SETTLED_MS = 160; /** Radians in a second. */ const TURNING = .16;
+const LEAST = .02; /** How far one flies in a second with a key held, as a share of the way to what is looked at. */ const FLYING = 1.1; const LIGHT_MS = 30; const SHINE_MS = 170; const HINT_MS = 7000; const DEEP_FLY_MS = 750; const MAP = { wide: 150, high: 108 }; const FAR = .02; const CLOSE = 14; /** How close a double click goes. */ const NEARBY = 3; /** What a frame may spend on moving the dots. */ const FRAME_MS = 9; /** What the first picture may wait for. */ const START_MS = 140; const FLY_MS = 320; const MORPH_MS = 750; const SETTLED_MS = 160; /** Radians in a second. */ const TURNING = .16;
 const isCalm = () => matchMedia('(prefers-reduced-motion: reduce)').matches; const limited = (zoom: number) => Math.min(CLOSE, Math.max(FAR, zoom));
 const titles = [{ names: 0, said: 'off' }, { names: 1, said: 'the main ones' }, { names: ALL_NAMES, said: 'all' }] as const;
 interface Flight { readonly from: Camera; readonly to: Camera; readonly start: number; readonly time: number }
 
 /** Items as dots and links as lines, flat or in depth. Drag to move or turn, scroll to zoom, click to choose. */
-export function PageGraph({ graph, around, centre, way, look, forces, settings, onLooks, dark, label, showing, onSettings, onOpen, onWay, onNothing, about }: Props) {
-	const canvas = useRef<HTMLCanvasElement>(null); const list = useRef<HTMLUListElement>(null); const card = useRef<HTMLDivElement>(null); const layout = useRef<GraphLayout>(undefined); const painter = useRef<GraphPainter>(undefined); painter.current ??= new GraphPainter(); const view = useRef<View>(undefined); view.current ??= new View();
+export function PageGraph({ graph, around, centre, way, look, forces, settings, onLooks, dark, label, showing, onSettings, onOpen, onWay, onNothing, within, onArea, about }: Props) {
+	const canvas = useRef<HTMLCanvasElement>(null); const flow = useRef<HTMLCanvasElement>(null); const map = useRef<HTMLCanvasElement>(null); const list = useRef<HTMLUListElement>(null); const card = useRef<HTMLDivElement>(null); const layout = useRef<GraphLayout>(undefined); const painter = useRef<GraphPainter>(undefined); painter.current ??= new GraphPainter(); const view = useRef<View>(undefined); view.current ??= new View();
 	/** Until somebody moves the picture, it keeps everything in view. */ const moved = useRef(false); const camera = useRef<Camera>({ x: 0, y: 0, z: 0, zoom: 1, ...(settings.deep ? askew : straight) }); const flight = useRef<Flight>(undefined); const morph = useRef<Omit<Morph, 'part'> & { readonly start: number }>(undefined);
-	const heat = useRef(0); const held = useRef(false); /** When the camera was moved by hand last. */ const touched = useRef(-Infinity); const calm = useRef<ReturnType<typeof setTimeout>>(undefined); const draw = useRef<() => void>(() => undefined); const [over, setOver] = useState(-1); const [only, setOnly] = useState<string>(); const { arrows, names, text, dots, lines, deep } = settings; const turning = deep && settings.turning;
+	/** What the wheel still has to give, so that it is one movement and not many steps. */ const glide = useRef({ by: 0, x: 0, y: 0 }); /** Keys that are held down to fly. */ const keys = useRef(new Set<string>()); const speed = useRef({ x: 0, y: 0, z: 0 }); const shine = useRef(0); const [overArea, setOverArea] = useState(-1); const [hint, setHint] = useState(false);
+	const heat = useRef(0); const held = useRef(false); /** When the camera was moved by hand last. */ const touched = useRef(-Infinity); const calm = useRef<ReturnType<typeof setTimeout>>(undefined); const draw = useRef<() => void>(() => undefined); const [over, setOver] = useState(-1); const [only, setOnly] = useState<string>(); const { arrows, names, text, dots, lines, deep, flow: flowing } = settings; const turning = deep && settings.turning; const point = (index: number) => { if (index !== over) { shine.current = performance.now(); setOver(index); } };
 	const near = useMemo(() => { const out = graph.nodes.map(() => new Set<number>()); for (const [a, b] of graph.edges) { out[a].add(b); out[b].add(a); } return out; }, [graph]); const looks = useMemo(() => graph.nodes.map(look), [graph, look]);
 	const legend = useMemo(() => { const counts = new Map<string, { look: Look; count: number }>(); for (const item of looks) { const held = counts.get(item.label); if (held) { held.count++; } else { counts.set(item.label, { look: item, count: 1 }); } } return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 12); }, [looks]);
 	// A colour that is not in the picture any more would leave all of it faint.
@@ -42,8 +44,14 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 	};
 	const fit = () => { const to = whole(); if (to) { camera.current = to; moved.current = false; } };
 	/** A short move, so that the eye can follow it. */
-	const fly = (to: Camera, byHand = true, time = FLY_MS) => { if (isCalm()) { camera.current = to; flight.current = undefined; } else { const from = { ...camera.current, turn: to.turn + shortest(camera.current.turn - to.turn) }; flight.current = { from, to, start: performance.now(), time }; } moved.current = byHand; draw.current(); };
+	const fly = (to: Camera, byHand = true, time = deep ? DEEP_FLY_MS : FLY_MS) => { glide.current.by = 0; if (isCalm()) { camera.current = to; flight.current = undefined; } else { const from = { ...camera.current, turn: to.turn + shortest(camera.current.turn - to.turn) }; flight.current = { from, to, start: performance.now(), time }; } moved.current = byHand; draw.current(); };
 	const aim = () => flight.current?.to ?? camera.current; const zoomBy = (by: number) => { const now = aim(); fly({ ...now, zoom: limited(now.zoom * by) }); }; const placeOf = (at: number): Point => { const { x, y, z } = layout.current!; return { x: x[at], y: y[at], z: z[at] }; };
+	/** All of some dots in view, near enough to read them. */
+	const flyTo = (all: readonly number[], closest: number) => {
+		const at = layout.current; const element = canvas.current; if (!at || !element?.clientWidth || !all.length) { return; } const now = aim(); const { clientWidth: wide, clientHeight: high } = element; const middle = (values: Float32Array) => { let least = Infinity; let most = -Infinity; for (const place of all) { least = Math.min(least, values[place]); most = Math.max(most, values[place]); } return (least + most) / 2; };
+		const to = { ...now, x: middle(at.x), y: middle(at.y), z: middle(at.z), zoom: 1 }; if (deep) { const size = all.reduce((most, place) => Math.max(most, Math.hypot(at.x[place] - to.x, at.y[place] - to.y, at.z[place] - to.z) + at.size[place]), 1); fly({ ...to, zoom: Math.min(closest * 1.5, EYE / (size * Math.sqrt(1 + (EYE / Math.max(60, Math.min(wide, high) / 2 - 40)) ** 2))) }); return; }
+		const seen = new View().look(to, wide, high); const points = all.flatMap(place => seen.point(placeOf(place)) ?? []); const far = (key: 'x' | 'y', half: number) => points.reduce((most, point) => Math.max(most, Math.abs(point[key] - half)), 1); fly({ ...to, zoom: Math.min(closest, Math.max(FAR, Math.min((wide / 2 - 75) / far('x', wide / 2), (high / 2 - 75) / far('y', high / 2)))) });
+	};
 	const showAll = () => { const to = whole(deep ? askew : straight); if (to) { fly(to, false); } };
 
 	useEffect(() => {
@@ -60,21 +68,40 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 	const first = useRef(true); useEffect(() => { if (first.current) { first.current = false; return; } heat.current = 1; draw.current(); }, [forces]);
 
 	useEffect(() => {
-		const element = canvas.current!; const context = element.getContext('2d')!; let frame = 0; let alive = true; let last = 0; const seen = view.current!;
-		const scene = (moving: boolean): Scene => { const at = layout.current!; return { graph, layout: at, looks, near, over, chosen: around === undefined ? -1 : at.placeOf(around), ...(way ? { way: way.map(id => at.placeOf(id)).filter(place => place >= 0) } : {}), ...(shownOnly === undefined ? {} : { only: shownOnly }), arrows, names, text, dots, lines, dark, moving }; };
+		const element = canvas.current!; const context = element.getContext('2d')!; let frame = 0; let idle = 0; let lastLight = 0; let watched = document.hasFocus(); let alive = true; const inside = within ? new Set(placesOf(within.ids)) : undefined; let last = 0; const seen = view.current!;
+		const scene = (moving: boolean): Scene => { const at = layout.current!; return { graph, layout: at, looks, near, over, chosen: around === undefined ? -1 : at.placeOf(around), ...(way ? { way: way.map(id => at.placeOf(id)).filter(place => place >= 0) } : {}), ...(shownOnly === undefined ? {} : { only: shownOnly }), ...(inside ? { within: inside } : {}), shine: Math.min(1, (performance.now() - shine.current) / SHINE_MS), arrows, names, text, dots, lines, dark, moving }; };
 		const paint = (now: number) => {
 			frame = 0; const at = layout.current; if (!alive || !at || at.graph !== graph) { return; } const ratio = devicePixelRatio || 1; const wide = element.clientWidth; const high = element.clientHeight; if (!wide || !high) { return; }
 			if (element.width !== Math.round(wide * ratio) || element.height !== Math.round(high * ratio)) { element.width = Math.round(wide * ratio); element.height = Math.round(high * ratio); }
 			if (heat.current > LEAST) { const start = performance.now(); do { at.step(heat.current, forces); heat.current *= .97; } while (heat.current > LEAST && performance.now() - start < FRAME_MS / 2); if (!moved.current && !flight.current) { fit(); } }
 			if (flight.current) { const { from, to, start, time } = flight.current; const part = Math.min(1, Math.max(0, now - start) / time); camera.current = between(from, to, ease(part)); if (part === 1) { flight.current = undefined; } }
-			// It stands still while somebody points at something or drags it.
-			else if (turning && over < 0 && !held.current) { camera.current = { ...camera.current, turn: camera.current.turn + Math.min(100, now - (last || now)) / 1000 * TURNING }; } last = now;
+			
+			const passed = Math.min(60, last && now > last ? now - last : 16) / 1000; last = now;
+			if (!flight.current && turning && over < 0 && !held.current) { camera.current = { ...camera.current, turn: camera.current.turn + passed * TURNING }; }
+			const { current: gliding } = glide; if (gliding.by && !flight.current) {
+				const take = Math.abs(gliding.by) < .004 || isCalm() ? gliding.by : gliding.by * (1 - Math.exp(-passed / .085)); gliding.by -= take; const from = seen.look(camera.current, wide, high); touched.current = now;
+				camera.current = deep ? from.flown(take, gliding.x, gliding.y, FAR) : from.zoomed(limited(from.camera.zoom * Math.exp(take)), from.under(gliding.x, gliding.y));
+			}
+			// Keys that are held fly. It starts and stops softly.
+			const { current: pressed } = keys; const { current: moving } = speed; const pressing = (one: string, other: string) => (pressed.has(one) ? 1 : 0) - (pressed.has(other) ? 1 : 0); const fast = pressed.has('shift') ? 2.5 : 1; const soft = 1 - Math.exp(-passed / .11);
+			for (const [axis, wanted] of [['x', pressing('d', 'a')], ['y', pressing('q', 'e')], ['z', pressing('w', 's')]] as const) { moving[axis] += (wanted * fast - moving[axis]) * soft; if (!wanted && Math.abs(moving[axis]) < .01) { moving[axis] = 0; } }
+			const flies = !!(moving.x || moving.y || moving.z) && !flight.current; if (flies) {
+				moved.current = true; touched.current = now; const from = seen.look(camera.current, wide, high); const next = deep ? from.flown(moving.z * passed * FLYING, wide / 2, high / 2, FAR) : from.zoomed(limited(from.camera.zoom * Math.exp(moving.z * passed * FLYING)), camera.current);
+				const pace = (deep ? Math.max(260, EYE / next.zoom) : 700 / next.zoom) * passed * .8; const step = from.along(moving.x * pace, moving.y * pace); camera.current = { ...next, x: next.x + step.x, y: next.y + step.y, z: next.z + step.z };
+			}
 			let from: Morph | undefined; if (morph.current) { const part = Math.min(1, Math.max(0, now - morph.current.start) / MORPH_MS); if (part === 1) { morph.current = undefined; } else { from = { ...morph.current, part: ease(part) }; } }
-			seen.look(camera.current, wide, high).project(at, from); const style = getComputedStyle(element); const colour = (name: string, other: string) => style.getPropertyValue(name).trim() || other;
-			const goesOn = heat.current > LEAST || !!flight.current || !!morph.current || turning && over < 0; const byHand = performance.now() - touched.current < SETTLED_MS;
-			painter.current!.paint(context, scene(goesOn || byHand), seen, ratio, { text: colour('--text', dark ? '#eee' : '#222'), muted: colour('--muted', '#888'), back: colour('--canvas', dark ? '#1a1b26' : '#fff'), chosen: dark ? '#ff3d71' : '#e0134f' });
+			seen.real = from ? deep ? from.part : 1 - from.part : deep ? 1 : 0; seen.look(camera.current, wide, high).project(at, from); const style = getComputedStyle(element); const colour = (name: string, other: string) => style.getPropertyValue(name).trim() || other;
+			const goesOn = heat.current > LEAST || !!flight.current || !!morph.current || turning && over < 0 && watched || !!glide.current.by || flies || now - shine.current < SHINE_MS; const byHand = performance.now() - touched.current < SETTLED_MS;
+			const colours = { text: colour('--text', dark ? '#eee' : '#222'), muted: colour('--muted', '#888'), back: colour('--canvas', dark ? '#1a1b26' : '#fff'), chosen: dark ? '#ff3d71' : '#e0134f' }; const shown = scene(goesOn || byHand); painter.current!.paint(context, shown, seen, ratio, colours);
+			const above = flow.current; const light = above?.getContext('2d'); if (above && light) {
+				if (above.width !== element.width || above.height !== element.height) { above.width = element.width; above.height = element.height; }
+				// The lights go on while nothing else moves. Without somebody at this window they rest.
+				const lit = flowing && !isCalm() && !morph.current && (deep || over >= 0 || around !== undefined || !!way?.length); const run = (now: number) => { idle = 0; if (!alive || !watched) { return; } if (now - lastLight >= LIGHT_MS) { lastLight = now; painter.current!.lights(light, shown, seen, ratio, colours, now); } idle = requestAnimationFrame(run); };
+				cancelAnimationFrame(idle); idle = 0; if (lit) { lastLight = now; painter.current!.lights(light, shown, seen, ratio, colours, now); if (!goesOn) { idle = requestAnimationFrame(run); } } else { light.clearRect(0, 0, above.width, above.height); }
+			}
+			const small = map.current; const ground = small?.getContext('2d'); if (small && ground) { const { wide, high } = MAP; if (small.width !== Math.round(wide * ratio) || small.height !== Math.round(high * ratio)) { small.width = Math.round(wide * ratio); small.height = Math.round(high * ratio); } drawMap(ground, painter.current!.areas, seen, wide, high, ratio, { text: colours.text, mark: colour('--accent', '#8b5cf6'), chosen: overArea >= 0 ? overArea : within?.area ?? -1 }); }
 			if (card.current && over >= 0 && seen.zoom[over]) {
-				const box = card.current; const radius = at.size[over] * dots * scaleOf(seen.zoom[over]) + 14; let least = seen.x[over] - radius; let most = seen.x[over] + radius; const own = [least, most];
+				const box = card.current; const radius = at.size[over] * dots * seen.scale(seen.zoom[over]) + 14; let least = seen.x[over] - radius; let most = seen.x[over] + radius; const own = [least, most];
 				// Beside everything it is linked to, where there is room for that.
 				for (const other of near[over]) { if (seen.zoom[other] && Math.abs(seen.y[other] - seen.y[over]) < box.offsetHeight) { least = Math.min(least, seen.x[other] - 50); most = Math.max(most, seen.x[other] + 50); } }
 				const left = most + box.offsetWidth < wide - 90 ? most : least - box.offsetWidth > 8 ? least - box.offsetWidth : own[1] + box.offsetWidth < wide - 8 ? own[1] : own[0] - box.offsetWidth; box.style.translate = `${Math.max(8, Math.min(wide - box.offsetWidth - 8, left))}px ${Math.max(8, Math.min(high - box.offsetHeight - 8, seen.y[over] - box.offsetHeight / 2))}px`;
@@ -85,26 +112,29 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 		draw.current = () => { if (!frame && alive) { frame = requestAnimationFrame(paint); } }; draw.current();
 		const watch = new ResizeObserver(() => { if (!moved.current && !flight.current) { fit(); } draw.current(); }); watch.observe(element);
 		const wheel = (event: WheelEvent) => {
-			event.preventDefault(); flight.current = undefined; const box = element.getBoundingClientRect(); const now = seen.look(camera.current, box.width, box.height); const next = limited(now.camera.zoom * Math.exp(-event.deltaY * (event.ctrlKey ? .008 : .0015)));
-			// In depth the camera goes towards the dot under the pointer, however far away that is.
-			camera.current = now.zoomed(next, deep && over >= 0 && next > now.camera.zoom ? placeOf(over) : now.under(event.clientX - box.left, event.clientY - box.top)); moved.current = true; touched.current = performance.now(); draw.current();
+			event.preventDefault(); flight.current = undefined; const box = element.getBoundingClientRect(); const by = -event.deltaY * (event.deltaMode === 1 ? 33 : 1) * (event.ctrlKey ? .008 : .0015); const { current: gliding } = glide;
+			// In depth one flies towards the pointer, past what is on the way. Nothing is pointed at while everything moves.
+			gliding.by = Math.max(-2.5, Math.min(2.5, (Math.sign(by) === Math.sign(gliding.by) ? gliding.by : 0) + by)); gliding.x = event.clientX - box.left; gliding.y = event.clientY - box.top; if (deep) { setOver(-1); } setHint(false); moved.current = true; touched.current = performance.now(); draw.current();
 		};
-		element.addEventListener('wheel', wheel, { passive: false }); return () => { alive = false; clearTimeout(calm.current); cancelAnimationFrame(frame); watch.disconnect(); element.removeEventListener('wheel', wheel); };
-	}, [graph, over, dark, around, way, near, looks, shownOnly, forces, arrows, names, text, dots, lines, deep, turning]);
+		element.addEventListener('wheel', wheel, { passive: false }); const attend = () => { watched = document.hasFocus(); if (watched) { draw.current(); } else { keys.current.clear(); } }; window.addEventListener('focus', attend); window.addEventListener('blur', attend);
+		return () => { window.removeEventListener('focus', attend); window.removeEventListener('blur', attend); cancelAnimationFrame(idle); alive = false; clearTimeout(calm.current); cancelAnimationFrame(frame); watch.disconnect(); element.removeEventListener('wheel', wheel); };
+	}, [graph, over, dark, around, way, near, looks, shownOnly, forces, arrows, names, text, dots, lines, deep, turning, flowing, within, overArea]);
 	useEffect(() => { const at = centre ? layout.current?.placeOf(centre.id) ?? -1 : -1; if (at >= 0) { const now = aim(); fly({ ...now, ...placeOf(at), zoom: Math.max(1, now.zoom) }); } }, [centre]);
-	// All of a way has to be in view.
-	useEffect(() => {
-		const at = layout.current; const all = way?.map(id => at?.placeOf(id) ?? -1).filter(place => place >= 0); const element = canvas.current; if (!at || !element?.clientWidth || !all?.length) { return; } const now = aim(); const { clientWidth: wide, clientHeight: high } = element; const middle = (values: Float32Array) => { const own = all.map(place => values[place]); return (Math.min(...own) + Math.max(...own)) / 2; };
-		const to = { ...now, x: middle(at.x), y: middle(at.y), z: middle(at.z), zoom: 1 }; const seen = new View().look(to, wide, high); const points = all.flatMap(place => seen.point(placeOf(place)) ?? []); const far = (key: 'x' | 'y', half: number) => Math.max(1, ...points.map(point => Math.abs(point[key] - half))); fly({ ...to, zoom: Math.min(1.3, Math.max(FAR, Math.min((wide / 2 - 75) / far('x', wide / 2), (high / 2 - 75) / far('y', high / 2)))) });
-	}, [way]);
+	const placesOf = (ids: readonly string[]) => ids.map(id => layout.current?.placeOf(id) ?? -1).filter(place => place >= 0);
+	// All of a way has to be in view, and all of a section.
+	useEffect(() => { if (way?.length) { flyTo(placesOf(way), 1.3); } }, [way]);
+	const wasWithin = useRef(false); useEffect(() => { shine.current = performance.now(); if (within) { flyTo(placesOf(within.ids), 1.6); } else if (wasWithin.current) { showAll(); } wasWithin.current = !!within; }, [within]);
+	useEffect(() => { if (!deep) { setHint(false); return; } setHint(true); const timer = setTimeout(() => setHint(false), HINT_MS); return () => clearTimeout(timer); }, [deep]);
 
 	/** The dot under the pointer. Of several, the one in front. */
+	const inside = useMemo(() => within ? new Set(within.ids.map(id => graph.nodes.findIndex(node => node.id === id))) : undefined, [within, graph]);
+	const areaAt = (event: { clientX: number; clientY: number }, round = false) => { if (!onArea) { return -1; } const box = canvas.current!.getBoundingClientRect(); return painter.current!.areaAt(event.clientX - box.left, event.clientY - box.top, round); };
 	const find = (event: { clientX: number; clientY: number }) => {
 		const box = canvas.current!.getBoundingClientRect(); const at = layout.current; const seen = view.current!; const px = event.clientX - box.left; const py = event.clientY - box.top; let index = -1; let close = 6; let front = Infinity; if (!at || seen.x.length !== at.x.length || at.graph !== graph) { return -1; }
-		for (let dot = 0; dot < at.x.length; dot++) { if (!seen.zoom[dot]) { continue; } const away = Math.max(0, Math.hypot(seen.x[dot] - px, seen.y[dot] - py) - at.size[dot] * dots * scaleOf(seen.zoom[dot])); if (away < close || away === close && seen.depth[dot] < front) { close = away; front = seen.depth[dot]; index = dot; } } return index;
+		for (let dot = 0; dot < at.x.length; dot++) { if (!seen.zoom[dot] || inside && !inside.has(dot)) { continue; } const away = Math.max(0, Math.hypot(seen.x[dot] - px, seen.y[dot] - py) - at.size[dot] * dots * seen.scale(seen.zoom[dot])); if (away < close || away === close && seen.depth[dot] < front) { close = away; front = seen.depth[dot]; index = dot; } } return index;
 	};
 	const down = (event: React.PointerEvent<HTMLCanvasElement>) => {
-		if (event.button > 2) { return; } const element = event.currentTarget; element.setPointerCapture(event.pointerId); flight.current = undefined; held.current = true; const at = layout.current!; const index = event.button ? -1 : find(event); const start = { ...camera.current }; const from = { x: event.clientX, y: event.clientY }; const seen = view.current!; const depth = index >= 0 ? seen.depth[index] : 0; let dragged = false; const slides = !deep || event.button > 0 || event.shiftKey;
+		if (event.button > 2) { return; } const element = event.currentTarget; element.setPointerCapture(event.pointerId); flight.current = undefined; glide.current.by = 0; setHint(false); held.current = true; const at = layout.current!; const index = event.button ? -1 : find(event); const start = { ...camera.current }; const from = { x: event.clientX, y: event.clientY }; const seen = view.current!; const depth = index >= 0 ? seen.depth[index] : 0; let dragged = false; const slides = !deep || event.button > 0 || event.shiftKey;
 		const move = (next: PointerEvent) => {
 			const dx = next.clientX - from.x; const dy = next.clientY - from.y; dragged ||= Math.hypot(dx, dy) > 4; if (!dragged) { return; } moved.current = true; touched.current = performance.now();
 			if (index >= 0) { const box = element.getBoundingClientRect(); const to = seen.under(next.clientX - box.left, next.clientY - box.top, depth); at.x[index] = to.x; at.y[index] = to.y; at.z[index] = deep ? to.z : 0; at.held = index; at.version++; heat.current = Math.max(heat.current, .3); }
@@ -112,22 +142,25 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 		};
 		const up = (next: PointerEvent) => {
 			element.removeEventListener('pointermove', move); element.removeEventListener('pointerup', up); element.removeEventListener('pointercancel', up); at.held = -1; held.current = false; draw.current(); if (dragged || next.type !== 'pointerup' || next.button) { return; } const node = graph.nodes[index];
-			if (!node) { setOnly(undefined); onNothing?.(); } else if (next.shiftKey && onWay) { onWay(node); } else { onOpen(node, next.ctrlKey || next.metaKey); }
+			const area = node ? -1 : areaAt(next); if (area >= 0) { onArea!(area); } else if (!node) { setOnly(undefined); onNothing?.(); } else if (next.shiftKey && onWay) { onWay(node); } else { onOpen(node, next.ctrlKey || next.metaKey); }
 		};
 		element.addEventListener('pointermove', move); element.addEventListener('pointerup', up); element.addEventListener('pointercancel', up);
 	};
-	const goTo = (event: { clientX: number; clientY: number }) => { const index = find(event); if (index >= 0) { const now = aim(); fly({ ...now, ...placeOf(index), zoom: Math.max(NEARBY, now.zoom) }); } };
+	const goTo = (event: { clientX: number; clientY: number }) => { const index = find(event); if (index >= 0) { const now = aim(); fly({ ...now, ...placeOf(index), zoom: Math.max(NEARBY, now.zoom) }); } else { const area = areaAt(event, true); if (area >= 0) { onArea!(area); } } };
 	const nextTitles = titles[(titles.findIndex(item => item.names === (names <= 0 ? 0 : names >= ALL_NAMES ? ALL_NAMES : 1)) + 1) % titles.length]; const titlesNow = names <= 0 ? 'off' : names >= ALL_NAMES ? 'all' : 'the main ones';
 	const key = (event: React.KeyboardEvent) => {
+		const letter = event.key.toLowerCase(); if (!event.ctrlKey && !event.metaKey && !event.altKey && (letter === 'shift' || 'wasdqe'.includes(letter) && letter.length === 1)) { keys.current.add(letter); if (letter !== 'shift') { flight.current = undefined; setOver(-1); setHint(false); event.preventDefault(); draw.current(); } return; }
 		const now = aim(); const go = (dx: number, dy: number) => { if (deep && !event.shiftKey) { fly({ ...now, turn: now.turn + dx * .2, tilt: Math.max(-steepest, Math.min(steepest, now.tilt - dy * .2)) }); return; } const step = new View().look(now, 1, 1).along(dx * 60 / now.zoom, dy * 60 / now.zoom); fly({ ...now, x: now.x + step.x, y: now.y + step.y, z: now.z + step.z }); };
 		switch (event.key) { case 'ArrowLeft': go(-1, 0); break; case 'ArrowRight': go(1, 0); break; case 'ArrowUp': go(0, -1); break; case 'ArrowDown': go(0, 1); break; case '+': case '=': zoomBy(1.3); break; case '-': zoomBy(1 / 1.3); break; case '0': showAll(); break; case 't': onLooks({ names: nextTitles.names }); break; case '2': onLooks({ deep: false }); break; case '3': onLooks({ deep: true }); break; case 'Escape': setOnly(undefined); onNothing?.(); break; default: return; } event.preventDefault();
 	};
-	const hovered = graph.nodes[over]; const hint = deep ? 'Arrow keys turn it, with Shift they move it' : 'Arrow keys move it';
-	return <div className="page-graph"><canvas ref={canvas} role="img" tabIndex={0} aria-label={`${label}: ${graph.nodes.length} items and ${graph.edges.length} links. ${hint}, plus and minus zoom, 0 shows everything, T changes the titles, 2 and 3 change the view.`} style={{ cursor: over >= 0 ? 'pointer' : 'grab' }} onPointerDown={down} onKeyDown={key} onContextMenu={event => event.preventDefault()} onDoubleClick={goTo} onPointerMove={event => { if (!event.buttons) { const index = find(event); if (index !== over) { setOver(index); } } }} onPointerLeave={event => { if (!event.buttons) { setOver(-1); } }}/>
+	const hovered = graph.nodes[over]; const about3d = deep ? 'Arrow keys turn it, with Shift they move it' : 'Arrow keys move it';
+	return <div className="page-graph"><canvas ref={canvas} role="img" tabIndex={0} aria-label={`${label}: ${graph.nodes.length} items and ${graph.edges.length} links. ${about3d}, W, A, S, D, Q and E fly, plus and minus zoom, 0 shows everything, T changes the titles, 2 and 3 change the view.`} style={{ cursor: over >= 0 || overArea >= 0 ? 'pointer' : 'grab' }} onPointerDown={down} onKeyDown={key} onKeyUp={event => keys.current.delete(event.key.toLowerCase())} onBlur={() => keys.current.clear()} onContextMenu={event => event.preventDefault()} onDoubleClick={goTo} onPointerMove={event => { if (!event.buttons) { const index = find(event); point(index); setOverArea(index < 0 ? areaAt(event) : -1); } }} onPointerLeave={event => { if (!event.buttons) { setOver(-1); setOverArea(-1); } }}/><canvas ref={flow} className="graph-lights" aria-hidden="true"/>
 		<div className="graph-views" role="group" aria-label="View"><button type="button" aria-pressed={!deep} title="Flat (2)" onClick={() => onLooks({ deep: false })}>2D</button><button type="button" aria-pressed={deep} title="In depth, to turn around (3)" onClick={() => onLooks({ deep: true })}>3D</button></div>
 		<div className="graph-tools"><button type="button" aria-label="Graph settings" title="Graph settings" aria-expanded={showing} onClick={onSettings}><SlidersHorizontal size={15}/></button><button type="button" aria-label="Zoom in" title="Zoom in (+). Double-click an item to go close to it." onClick={() => zoomBy(1.5)}><Plus size={15}/></button><button type="button" aria-label="Zoom out" title="Zoom out (-)" onClick={() => zoomBy(1 / 1.5)}><Minus size={15}/></button><button type="button" aria-label="Fit" title="Show everything (0)" onClick={showAll}><Scan size={15}/></button>
 			<button type="button" className={names <= 0 ? 'is-off' : names >= ALL_NAMES ? 'is-on' : undefined} aria-label={`Titles: ${titlesNow}`} title={`Titles: ${titlesNow}. Click for ${nextTitles.said} (T).`} onClick={() => onLooks({ names: nextTitles.names })}><Type size={15}/></button>
 			{deep && <button type="button" className={settings.turning ? 'is-on' : undefined} aria-pressed={settings.turning} aria-label="Turn slowly" title={settings.turning ? 'Stop turning' : 'Turn slowly'} onClick={() => onLooks({ turning: !settings.turning })}>{settings.turning ? <Pause size={15}/> : <Play size={15}/>}</button>}</div>
-		<ul ref={list} className="graph-legend" aria-label="Colours">{legend.map(({ look: item, count }) => <li key={item.label}><button type="button" aria-pressed={shownOnly === item.label} title={shownOnly === item.label ? 'Show all colours again' : `Only ${item.label}: ${count}`} onClick={() => setOnly(shownOnly === item.label ? undefined : item.label)}><i style={{ color: tone(item.colour, dark) }} className={item.ring ? 'is-ring' : item.square ? 'is-square' : undefined}/>{item.label}</button></li>)}</ul>
-		{hovered && <div ref={card} className="graph-card" role="status"><small style={{ color: tone(looks[over]?.colour ?? '', dark) }}>{looks[over]?.label}</small><b>{hovered.title}</b><span>{hovered.links === 1 ? '1 link' : hovered.links + ' links'}</span>{about?.(hovered)}</div>}</div>;
+		<ul ref={list} className="graph-legend" aria-label="Colours">{legend.map(({ look: item, count }) => <li key={item.label}><button type="button" aria-pressed={shownOnly === item.label} title={shownOnly === item.label ? 'Show all colours again' : `Only ${item.label}: ${count}`} onClick={() => setOnly(shownOnly === item.label ? undefined : item.label)}><i style={{ color: tone(item.colour, dark) }} className={item.square ? 'is-square' : undefined}/>{item.label}</button></li>)}</ul>
+		{deep && onArea && (graph.areas?.length ?? 0) > 1 && <canvas ref={map} className="graph-map" role="img" aria-label="Map of the architectures, from above" title={overArea >= 0 ? `Go into ${graph.areas![overArea]}` : 'Where you are, seen from above. Click an architecture to go into it.'} style={{ width: MAP.wide, height: MAP.high, cursor: overArea >= 0 ? 'pointer' : 'default' }} onPointerMove={event => { const box = event.currentTarget.getBoundingClientRect(); setOverArea(mapAt(painter.current!.areas, MAP.wide, MAP.high, event.clientX - box.left, event.clientY - box.top)); }} onPointerLeave={() => setOverArea(-1)} onClick={() => { if (overArea >= 0) { onArea(overArea); } }}/>}
+		{hint && <p className="graph-hint" role="status">Scroll to fly to where you point. Drag to turn. W, A, S, D move you.</p>}
+		{hovered && <div ref={card} className="graph-card" role="status"><small style={{ color: tone(looks[over]?.colour ?? '', dark) }}>{looks[over]?.label}</small><b>{hovered.title}</b>{about?.(hovered) ?? <span>{hovered.links === 1 ? '1 link' : hovered.links + ' links'}</span>}</div>}</div>;
 }

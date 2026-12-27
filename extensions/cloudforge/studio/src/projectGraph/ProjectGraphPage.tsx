@@ -3,12 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Bot, ChevronDown, FileCode2, Maximize2, RefreshCw, RotateCcw, Route, Search, SquareArrowOutUpRight, X } from 'lucide-react';
+import { Bot, ChevronDown, ChevronLeft, FileCode2, Maximize2, RefreshCw, RotateCcw, Route, Search, SquareArrowOutUpRight, X } from 'lucide-react';
 import '../styles.css';
 import '../controls.css';
 import '../documents/documents.css';
 import './projectGraph.css';
-import { around, busiest, choiceRanges, colourings, findItems, firstChoice, isForAgents, openPoints, pointTitles, shortName, shownGraph, sizings, wayBetween, type Colouring, type GraphChoice, type GraphItem, type OpenPoint, type ProjectGraph, type Sizing } from '../../../src/projectGraph/projectGraphModel.ts';
+import { around, busiest, choiceRanges, colourings, findItems, firstChoice, isForAgents, openPoints, pointTitles, sectionOf, shortName, shownGraph, sizings, wayBetween, type Colouring, type GraphChoice, type GraphItem, type OpenPoint, type ProjectGraph, type Section, type SectionSummary, type Sizing } from '../../../src/projectGraph/projectGraphModel.ts';
 import { ControlTips } from '../ControlTips.tsx';
 import { GraphCheck, GraphSegments, GraphSlide, GraphTitles, inPercent } from '../documents/graphControls.tsx';
 import { PageGraph, type Look } from '../documents/PageGraph.tsx';
@@ -31,6 +31,7 @@ const Wait = ({ children }: { children: ReactNode }) => <div className="graph-wa
 type Tab = 'item' | 'open' | 'work';
 function Explorer({ graph, dark }: { graph: ProjectGraph; dark: boolean }) {
 	const { choice, open } = useShown(); const [query, setQuery] = useState(''); const [chosenId, setChosenId] = useState<string>(); const [tab, setTab] = useState<Tab>('item'); const [folded, setFolded] = useState(false); const [showing, setShowing] = useState(false); const [centre, setCentre] = useState<{ id: string }>();
+	/** The architecture or part of one that somebody is in, by names that stay the same in a new graph. */ const [sectionKey, setSectionKey] = useState<{ readonly id: string; readonly part?: string }>();
 	/** The item a way starts from, while the person chooses where it ends, and the way that was found. */ const [wayFrom, setWayFrom] = useState<string>(); const [way, setWay] = useState<{ readonly items: readonly string[]; readonly none?: string }>();
 	// A new graph has other places. What was chosen stays chosen as long as it exists.
 	const chosen = useMemo(() => { const at = chosenId === undefined ? -1 : graph.items.findIndex(item => item.id === chosenId); return at < 0 ? undefined : at; }, [graph, chosenId]);
@@ -41,6 +42,12 @@ function Explorer({ graph, dark }: { graph: ProjectGraph; dark: boolean }) {
 	// Without a limit the dots do not depend on what is chosen, and a large graph is not made again at each click.
 	const whole = useMemo(() => { const picture = shownGraph(graph, { ...settings, near: 0 }); return { picture, ids: new Set(picture.nodes.map(node => node.id)) }; }, [graph, settings]);
 	const shown = useMemo(() => wayShown ? wayShown.every(at => whole.ids.has(String(at))) ? whole.picture : shownGraph(graph, { ...settings, near: 0 }, chosen, wayShown) : chosen === undefined || !settings.near && whole.ids.has(String(chosen)) ? whole.picture : shownGraph(graph, settings, chosen), [graph, settings, chosen, wayShown, whole]); const looks = useMemo(() => itemLooks(graph, { ...settings, colours }), [graph, settings, colours]); const looked = useMemo(() => (node: { id: string }) => looks(Number(node.id)), [looks]);
+	const section = useMemo((): Section | undefined => { const architecture = sectionKey ? graph.architectures.findIndex(item => item.architectureId === sectionKey.id) : -1; if (architecture < 0) { return undefined; } if (sectionKey!.part === undefined) { return { architecture }; } const group = graph.architectures[architecture].groups.indexOf(sectionKey!.part); return group < 0 ? { architecture } : { architecture, group }; }, [graph, sectionKey]);
+	const summary = useMemo(() => section && sectionOf(graph, section), [graph, section]); const within = useMemo(() => summary && section ? { ids: summary.items.map(String), area: shown.areas?.indexOf(graph.architectures[section.architecture].name) } : undefined, [summary]);
+	/** Goes into a section, or out of it again. */
+	const enter = (next: Section | undefined) => { setWay(undefined); setWayFrom(undefined); setChosenId(undefined); setQuery(''); setTab('item'); if (choice.near) { choose({ near: 0 }); } if (!next) { setSectionKey(undefined); return; } const own = graph.architectures[next.architecture]; if (known && known !== own.architectureId) { choose({ architecture: '' }); } setSectionKey({ id: own.architectureId, ...(next.group === undefined ? {} : { part: own.groups[next.group] }) }); setFolded(false); };
+	/** From a part to its architecture, and from there to everything. */
+	const leave = () => enter(section?.group !== undefined ? { architecture: section.architecture } : undefined);
 	const asked = useDeferredValue(query); const found = useMemo(() => findItems(graph, asked), [graph, asked]); const gaps = useMemo(() => openPoints(graph, known), [graph, known]); const count = gaps.reduce((sum, { points }) => sum + points.length, 0);
 	const goTo = (from: string, at: number) => {
 		const start = graph.items.findIndex(item => item.id === from); setWayFrom(undefined); setQuery(''); if (start < 0 || start === at) { return; } const found = wayBetween(graph, start, at); setTab('item'); setFolded(false);
@@ -49,37 +56,65 @@ function Explorer({ graph, dark }: { graph: ProjectGraph; dark: boolean }) {
 	const pick = (at: number, tabToo = true) => { if (wayFrom !== undefined) { goTo(wayFrom, at); return; } setWay(undefined); setChosenId(graph.items[at].id); setQuery(''); if (tabToo) { setTab('item'); setFolded(false); } };
 	/** From a list, where the person cannot see where the item is in the picture. */
 	const find = (at: number, tabToo = true) => { pick(at, tabToo); if (wayFrom === undefined) { setCentre(choice.near ? undefined : { id: String(at) }); } };
-	const about = (node: { id: string }) => { const item = graph.items[Number(node.id)]; const place = item?.architecture === undefined ? item?.path : graph.architectures[item.architecture].name; return <>{place && <span>{place}</span>}{item?.changed && <span>{item.changed.who}: {item.changed.what}</span>}</>; };
-	const nothing = () => { if (wayFrom !== undefined) { setWayFrom(undefined); } else if (way) { setWay(undefined); } else { setChosenId(undefined); if (choice.near) { choose({ near: 0 }); } } };
+	const about = (node: { id: string }) => <Brief graph={graph} at={Number(node.id)}/>;
+	const nothing = () => { if (wayFrom !== undefined) { setWayFrom(undefined); } else if (way) { setWay(undefined); } else if (chosenId !== undefined) { setChosenId(undefined); if (choice.near) { choose({ near: 0 }); } } else if (section) { leave(); } };
 	useEffect(() => { if (chosenId !== undefined && chosen === undefined) { setChosenId(undefined); } }, [chosenId, chosen]);
 	return <>
 		<header className="graph-bar">
 			<label className="graph-search"><Search size={14}/><input type="search" value={query} placeholder="Search the project" aria-label="Find in the project" maxLength={200} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && found.length) { find(found[0]); } if (event.key === 'Escape') { setQuery(''); } }}/></label>
 			<button type="button" className="tab-tool" aria-label="Read again" title="Read again" onClick={() => post({ type: 'refresh' })}><RefreshCw size={15}/></button><button type="button" className="tab-tool is-wide" aria-label="Open in a tab" title="Open in a tab" onClick={() => post({ type: 'wide' })}><Maximize2 size={15}/></button>
-			<select aria-label="Architecture" value={known} onChange={event => choose({ architecture: event.target.value })}><option value="">Whole project</option>{graph.architectures.map(item => <option key={item.architectureId} value={item.architectureId}>{item.name}{item.unavailable ? ' (not available)' : item.architectureId === open ? ' (open)' : ''}</option>)}</select>
+			<select aria-label="Architecture" value={known} onChange={event => { setSectionKey(undefined); choose({ architecture: event.target.value }); }}><option value="">Whole project</option>{graph.architectures.map(item => <option key={item.architectureId} value={item.architectureId}>{item.name}{item.unavailable ? ' (not available)' : item.architectureId === open ? ' (open)' : ''}</option>)}</select>
 			<select aria-label="Colours by" title="Colours by" value={choice.colours} onChange={event => choose({ colours: event.target.value as Colouring })}>{colourings.map(id => <option key={id} value={id}>{colourNames[id]}</option>)}</select>
 		</header>
 		{query.trim() && <ul className="graph-found" aria-label="Found">{found.length ? found.slice(0, FOUND).map(at => <li key={at}><Row graph={graph} at={at} look={looks(at)} onPick={find}/></li>) : <li className="graph-none">Nothing in this project has all of these words.</li>}{found.length > FOUND && <li className="graph-none">And {found.length - FOUND} more. Add a word to narrow it down.</li>}</ul>}
-		<div className="graph-stage graph-view"><PageGraph graph={shown} around={chosen === undefined ? undefined : String(chosen)} centre={centre} way={wayIds} look={looked} forces={forces} settings={choice} onLooks={choose} about={about} dark={dark} label="The project" showing={showing} onSettings={() => setShowing(!showing)} onOpen={(node, beside) => { const at = Number(node.id); if (beside) { post({ type: 'show', id: graph.items[at].id }); } else { pick(at); } }} onWay={node => { if (chosenId === undefined) { pick(Number(node.id)); } else { goTo(chosenId, Number(node.id)); } }} onNothing={nothing}/>
+		<div className="graph-stage graph-view"><PageGraph graph={shown} around={chosen === undefined ? undefined : String(chosen)} centre={centre} way={wayIds} within={within} onArea={area => { const architecture = graph.architectures.findIndex(item => item.name === shown.areas?.[area]); if (architecture >= 0) { enter({ architecture }); } }} look={looked} forces={forces} settings={choice} onLooks={choose} about={about} dark={dark} label="The project" showing={showing} onSettings={() => setShowing(!showing)} onOpen={(node, beside) => { const at = Number(node.id); if (beside) { post({ type: 'show', id: graph.items[at].id }); } else { pick(at); } }} onWay={node => { if (chosenId === undefined) { pick(Number(node.id)); } else { goTo(chosenId, Number(node.id)); } }} onNothing={nothing}/>
 			{wayFrom !== undefined && <p className="graph-ask" role="status">Click where the way has to end, or search for it.<button type="button" onClick={() => setWayFrom(undefined)}>Stop</button></p>}
 			{!shown.nodes.length && <p className="graph-empty" role="status">Nothing to show with these settings.</p>}{showing && <Settings choice={choice} onClose={() => setShowing(false)}/>}</div>
 		{graph.leftOut > 0 && <p className="graph-note">This project is very large. {graph.leftOut} items are left out of the picture. Agents still find them.</p>}
 		<section className={'graph-details' + (folded ? ' is-folded' : '')}>
 			<nav role="tablist" aria-label="Details">{([['item', 'Details'], ['open', `To improve${count ? ` (${count})` : ''}`], ['work', 'Work']] as const).map(([id, label]) => <button type="button" role="tab" key={id} aria-selected={tab === id && !folded} onClick={() => { setFolded(tab === id && !folded); setTab(id); }}>{label}</button>)}<button type="button" className="tab-tool" aria-label={folded ? 'Show the details' : 'Hide the details'} title={folded ? 'Show the details' : 'Hide the details'} aria-expanded={!folded} onClick={() => setFolded(!folded)}><ChevronDown size={15}/></button></nav>
-			{!folded && <div role="tabpanel">{tab === 'item' ? way ? <Way graph={graph} way={wayShown} none={way.none} looks={looks} onPick={find} onClose={() => setWay(undefined)}/> : chosen === undefined ? <Overview graph={graph} architecture={known} looks={looks} onPick={find}/> : <Details graph={graph} at={chosen} looks={looks} choice={choice} onPick={find} onWay={() => setWayFrom(graph.items[chosen].id)} onClose={() => { setChosenId(undefined); choose({ near: 0 }); }}/> : tab === 'open' ? <Gaps graph={graph} gaps={gaps} onPick={at => find(at, false)} several={!known && graph.architectures.length > 1}/> : <Work graph={graph} architecture={known}/>}</div>}
+			{!folded && <div role="tabpanel">{tab === 'item' ? way ? <Way graph={graph} way={wayShown} none={way.none} looks={looks} onPick={find} onClose={() => setWay(undefined)}/> : chosen === undefined ? summary && section ? <InSection graph={graph} section={section} summary={summary} looks={looks} onPick={find} onEnter={enter} onLeave={leave} onPoints={() => setTab('open')}/> : <Overview graph={graph} architecture={known} looks={looks} onPick={find} onEnter={enter}/> : <Details graph={graph} at={chosen} looks={looks} choice={choice} onPick={find} onWay={() => setWayFrom(graph.items[chosen].id)} onClose={() => { setChosenId(undefined); choose({ near: 0 }); }}/> : tab === 'open' ? <Gaps graph={graph} gaps={gaps} onPick={at => find(at, false)} several={!known && graph.architectures.length > 1}/> : <Work graph={graph} architecture={known}/>}</div>}
 		</section>
 	</>;
 }
 
 function Row({ graph, at, look, note, onPick }: { graph: ProjectGraph; at: number; look: Look; /** In place of where it is. */ note?: string; onPick: (at: number) => void }) {
 	const item = graph.items[at]; const place = item.architecture === undefined ? item.path : graph.architectures[item.architecture].name;
-	return <button type="button" className="graph-row" title={`${item.address ?? item.title}\n${item.path}`} onClick={() => onPick(at)}><i style={{ color: look.colour }} className={look.ring ? 'is-ring' : undefined}/><span>{shortName(item)}</span><small>{note ?? place}</small></button>;
+	return <button type="button" className="graph-row" title={`${item.address ?? item.title}\n${item.path}`} onClick={() => onPick(at)}><i style={{ color: look.colour }} className={look.square ? 'is-square' : undefined}/><span>{shortName(item)}</span><small>{note ?? place}</small></button>;
+}
+
+/** What to know about an item at a glance, for the card beside it. */
+function Brief({ graph, at }: { graph: ProjectGraph; at: number }) {
+	const item = graph.items[at]; const tied = useMemo(() => item && around(graph, at), [graph, at]); if (!item || !tied) { return null; } const place = item.architecture === undefined ? item.path : graph.architectures[item.architecture].name; const written = isWrittenKind(item.kind); const open = graph.architectures.flatMap(own => own.points.filter(point => point.about.includes(at) && point.kind !== 'turnedDown'));
+	const count = (number: number, text: string) => number > 0 && <span key={text}>{text} <b>{number}</b></span>; const counts = written ? [count(tied.uses.length, 'Names'), count(tied.pages.length, 'Links to')] : [count(tied.uses.length, 'Refers to'), count(tied.usedBy.length, 'Used by'), count(tied.writtenIn.length, 'Written about in')];
+	return <><span>{item.address && item.address !== shortName(item) ? `${item.address} in ${place}` : place}</span><p>{counts}</p>{open.slice(0, 2).map(point => <em key={point.kind + point.text}>{point.text}</em>)}{item.changed && <span>{item.changed.who}: {item.changed.what}</span>}</>;
+}
+const isWrittenKind = (kind: GraphItem['kind']) => kind === 'page' || kind === 'section' || kind === 'note';
+
+/** Sections to go into, each with how large it is. */
+function Sections({ label, all, onEnter }: { label: string; all: readonly { readonly section: Section; readonly name: string; readonly count: number }[]; onEnter: (section: Section) => void }) {
+	const most = Math.max(1, ...all.map(({ count }) => count)); return all.length > 0 && <><h3>{label}</h3><ul>{all.slice(0, 14).map(({ section, name, count }) => <li key={`${section.architecture}/${section.group}`}><button type="button" className="graph-row graph-section" title={`Go into ${name}`} onClick={() => onEnter(section)}><span>{name}</span><b className="graph-share"><i style={{ width: `${count / most * 100}%` }}/></b><small>{count.toLocaleString('en-GB')}</small></button></li>)}</ul></>;
+}
+const inSections = (graph: ProjectGraph) => { const counts = graph.architectures.map(() => 0); for (const { architecture } of graph.items) { if (architecture !== undefined) { counts[architecture]++; } } return counts.map((count, architecture) => ({ section: { architecture }, name: graph.architectures[architecture].name, count })).filter(({ count }) => count).sort((a, b) => b.count - a.count); };
+
+/** One architecture or part, taken apart: what is in it, what it hangs on, and what is open. */
+function InSection({ graph, section, summary, looks, onPick, onEnter, onLeave, onPoints }: { graph: ProjectGraph; section: Section; summary: SectionSummary; looks: (at: number) => Look; onPick: (at: number) => void; onEnter: (section: Section) => void; onLeave: () => void; onPoints: () => void }) {
+	const kinds = useMemo(() => { const out = new Map<string, { look: Look; count: number }>(); for (const at of summary.items) { const look = looks(at); const held = out.get(look.label); if (held) { held.count++; } else { out.set(look.label, { look, count: 1 }); } } return [...out.values()].sort((a, b) => b.count - a.count); }, [summary, looks]); const up = section.group === undefined ? 'the whole project' : graph.architectures[section.architecture].name;
+	return <article><header><button type="button" className="tab-tool" aria-label={`Back to ${up}`} title={`Back to ${up}`} onClick={onLeave}><ChevronLeft size={16}/></button><div><h2>{summary.name}</h2><p>{section.group === undefined ? 'Architecture' : `Part of ${up}`}: {summary.items.length.toLocaleString('en-GB')} items, {summary.links.toLocaleString('en-GB')} links inside, {summary.out.toLocaleString('en-GB')} to elsewhere</p></div></header>
+		<div className="graph-bar-kinds" role="img" aria-label={kinds.map(({ look, count }) => `${look.label}: ${count}`).join(', ')}>{kinds.map(({ look, count }) => <i key={look.label} title={`${look.label}: ${count}`} style={{ flexGrow: count, background: look.colour }}/>)}</div>
+		<ul className="graph-kinds">{kinds.map(({ look, count }) => <li key={look.label}><i style={{ background: look.colour }} className={look.square ? 'is-square' : undefined}/>{look.label}<small>{count}</small></li>)}</ul>
+		{summary.points.length > 0 && <button type="button" className="graph-open" onClick={onPoints}>{summary.points.length === 1 ? '1 thing to improve here' : `${summary.points.length} things to improve here`}</button>}
+		<Sections label="Parts" all={summary.parts} onEnter={onEnter}/>
+		{summary.busy.length > 0 && <><h3>Most connected</h3><ul>{summary.busy.map(({ at, links }) => <li key={at}><Row graph={graph} at={at} look={looks(at)} note={`${links} links`} onPick={onPick}/></li>)}</ul></>}
+		<Sections label="Linked to" all={summary.beside.map(({ section, name, links }) => ({ section, name, count: links }))} onEnter={onEnter}/>
+		{summary.written.length > 0 && <><h3>Written about in<small>{summary.written.length}</small></h3><ul>{summary.written.slice(0, ROWS).map(at => <li key={at}><Row graph={graph} at={at} look={looks(at)} onPick={onPick}/></li>)}</ul></>}</article>;
 }
 
 /** What there is to see before anything is chosen. */
-function Overview({ graph, architecture, looks, onPick }: { graph: ProjectGraph; architecture: string; looks: (at: number) => Look; onPick: (at: number) => void }) {
+function Overview({ graph, architecture, looks, onPick, onEnter }: { graph: ProjectGraph; architecture: string; looks: (at: number) => Look; onPick: (at: number) => void; onEnter: (section: Section) => void }) {
 	const busy = useMemo(() => busiest(graph, architecture), [graph, architecture]); const only = graph.architectures.findIndex(item => item.architectureId === architecture); const inside = graph.items.filter(item => only < 0 || item.architecture === only); const blocks = inside.filter(item => item.kind === 'block').length; const pages = graph.items.filter(item => item.kind === 'page').length;
 	return <article><p className="graph-changed">{[only < 0 && graph.architectures.length > 1 ? `${graph.architectures.length} architectures` : '', `${blocks.toLocaleString('en-GB')} ${blocks === 1 ? 'resource' : 'resources'}`, only < 0 ? `${pages} ${pages === 1 ? 'page' : 'pages'}` : ''].filter(Boolean).join(', ')}</p>
+		<Sections label={only < 0 && graph.architectures.length > 1 ? 'Go into' : 'Parts'} all={only < 0 && graph.architectures.length > 1 ? inSections(graph) : sectionOf(graph, { architecture: Math.max(0, only) })?.parts ?? []} onEnter={onEnter}/>
 		{busy.length > 0 && <><h3>Most connected</h3><ul>{busy.map(({ at, links }) => <li key={at}><Row graph={graph} at={at} look={looks(at)} note={only < 0 && graph.architectures.length > 1 ? `${graph.architectures[graph.items[at].architecture!].name} · ${links}` : `${links} links`} onPick={onPick}/></li>)}</ul></>}
 		<p className="graph-none">Click a dot to see what it is connected to. Shift and click a second one for the way between them. Ctrl and click opens it.</p></article>;
 }
@@ -128,13 +163,13 @@ function Work({ graph, architecture }: { graph: ProjectGraph; architecture: stri
 }
 
 const sizeNames: Record<Sizing, string> = { links: 'Its links', reach: 'What a change reaches', same: 'All the same' };
-const looksOnly = ['deep', 'turning', 'arrows', 'sizes', 'names', 'text', 'dots', 'lines', 'distance', 'push'] as const; const looksFirst = Object.fromEntries(looksOnly.map(key => [key, firstChoice[key]]));
+const looksOnly = ['deep', 'turning', 'flow', 'arrows', 'sizes', 'names', 'text', 'dots', 'lines', 'distance', 'push'] as const; const looksFirst = Object.fromEntries(looksOnly.map(key => [key, firstChoice[key]]));
 function Settings({ choice, onClose }: { choice: GraphChoice; onClose: () => void }) {
-	const check = (key: 'pages' | 'values' | 'notes' | 'shared' | 'arrows' | 'turning', label: string) => <GraphCheck label={label} checked={choice[key]} onChange={value => choose({ [key]: value })}/>;
+	const check = (key: 'pages' | 'values' | 'notes' | 'shared' | 'arrows' | 'turning' | 'flow', label: string) => <GraphCheck label={label} checked={choice[key]} onChange={value => choose({ [key]: value })}/>;
 	const slide = (key: keyof typeof choiceRanges, label: string, shown?: (value: number) => string) => <GraphSlide label={label} range={choiceRanges[key]} value={choice[key]} first={firstChoice[key]} shown={shown} onChange={value => choose({ [key]: value })}/>;
 	return <aside className="graph-settings" aria-label="Graph settings" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}><header><b>Graph settings</b><button type="button" className="tab-tool" aria-label="Start again" title="Back to how the graph starts" onClick={() => choose(looksFirst)}><RotateCcw size={15}/></button><button type="button" className="tab-tool" aria-label="Close" title="Close" autoFocus onClick={onClose}><X size={16}/></button></header>
 		<div>
-			<section><GraphSegments label="View" options={[['2D', '2D'], ['3D', '3D']]} value={choice.deep ? '3D' : '2D'} onChange={value => choose({ deep: value === '3D' })}/>{choice.deep && check('turning', 'Turn slowly')}</section>
+			<section><GraphSegments label="View" options={[['2D', '2D'], ['3D', '3D']]} value={choice.deep ? '3D' : '2D'} onChange={value => choose({ deep: value === '3D' })}/>{choice.deep && check('turning', 'Turn slowly')}{check('flow', 'Moving lights on links')}</section>
 			<section><GraphTitles names={choice.names} onChange={names => choose({ names })}/>{slide('text', 'Size of titles')}</section>
 			<section><h2>Dots and lines</h2><label className="graph-pick"><span>Size by</span><select value={choice.sizes} onChange={event => choose({ sizes: event.target.value as Sizing })}>{sizings.map(id => <option key={id} value={id}>{sizeNames[id]}</option>)}</select></label>{slide('dots', 'Dots')}{slide('lines', 'Lines')}{check('arrows', 'Arrows')}</section>
 			<section><h2>Spacing</h2>{slide('distance', 'Length of links', value => inPercent(value / firstChoice.distance))}{slide('push', 'Push apart')}</section>

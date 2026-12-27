@@ -21,7 +21,7 @@ export const dotSize = (links: number) => Math.min(34, 2.8 + 3 * Math.sqrt(links
 export function areaMiddles(graph: PageGraph, deep = false): readonly Place[] {
 	const counts = (graph.areas ?? []).map(() => 0); for (const { area } of graph.nodes) { if (area !== undefined) { counts[area]++; } }
 	// In steps, so that one resource more does not move the others.
-	const sizes = counts.map(count => Math.ceil(((deep ? 52 * Math.cbrt(count) : 30 * Math.sqrt(count)) + 50) / 60) * 60); const out: Place[] = counts.map(() => nowhere); const placed: { x: number; y: number; z: number; size: number }[] = [];
+	const sizes = counts.map(count => Math.ceil(((deep ? 52 * Math.cbrt(count) : 30 * Math.sqrt(count)) + 50) * roomFor(deep) / 60) * 60); const out: Place[] = counts.map(() => nowhere); const placed: { x: number; y: number; z: number; size: number }[] = [];
 	const ways = deep ? Array.from({ length: 90 }, (_, at) => towards(at, true)) : Array.from({ length: 24 }, (_, turn) => ({ x: Math.cos(turn * Math.PI / 12), y: Math.sin(turn * Math.PI / 12), z: 0 }));
 	for (const at of counts.map((_, at) => at).sort((a, b) => sizes[b] - sizes[a] || a - b)) {
 		// Against one that is there, where it lies closest to the middle of all of them.
@@ -40,7 +40,7 @@ export function areaMiddles(graph: PageGraph, deep = false): readonly Place[] {
 
 /** How the dots push and pull. 1 is how the graph starts; `distance` is the length a link wants to have. */
 export interface Forces { readonly distance: number; readonly push: number; readonly pull: number; readonly middle: number }
-const REACH = 130; const LENGTH = 85; const usual: Forces = { distance: LENGTH, push: 1, pull: 1, middle: 1 };
+const REACH = 130; const LENGTH = 85; /** How much wider everything stands apart than its size asks for, so that nothing clumps together: in depth one also looks through it from the side. */ const roomFor = (deep: boolean) => deep ? 2.1 : 1.45; const usual: Forces = { distance: LENGTH, push: 1, pull: 1, middle: 1 };
 
 /** The least value, and how far it is to the largest one. */
 function extent(values: Float32Array): [number, number] { let least = Infinity; let largest = -Infinity; for (let at = 0; at < values.length; at++) { const value = values[at]; if (value < least) { least = value; } if (value > largest) { largest = value; } } return [least, largest - least]; }
@@ -64,15 +64,15 @@ export class GraphLayout {
 		const beside = new Int32Array(count).fill(-1); if (before) { edges.forEach(([a, b]) => { if (before.placeOf(nodes[b].id) >= 0) { beside[a] = b; } if (before.placeOf(nodes[a].id) >= 0) { beside[b] = a; } }); }
 		// The parts of an area lie around its middle from the start, each with its own dots together.
 		const inArea = this.homes.map(() => 0); const partSizes = this.parts.count.slice(); for (const part of this.part) { if (part >= 0) { partSizes[part]++; } }
-		const partHome = new Map<number, Place>(); const partUsed = partSizes.slice().fill(0); let fresh = 0;
+		const partHome = new Map<number, Place>(); const partUsed = partSizes.slice().fill(0); let fresh = 0; const room = roomFor(deep);
 		nodes.forEach((node, at) => {
 			const known = before?.placeOf(node.id) ?? -1; if (before && known >= 0) { this.x[at] = before.x[known]; this.y[at] = before.y[known]; this.z[at] = before.z[known]; return; }
 			const put = (from: Place, way: Place, far: number) => { this.x[at] = from.x + way.x * far; this.y[at] = from.y + way.y * far; this.z[at] = from.z + way.z * far; }; const way = towards(at, deep);
 			fresh++; const area = this.area[at]; const part = this.part[at]; const home = area < 0 ? nowhere : this.homes[area]; if (node.id === around) { put(home, way, 0); return; }
-			const friend = beside[at] < 0 ? -1 : before!.placeOf(nodes[beside[at]].id); if (friend >= 0) { put({ x: before!.x[friend], y: before!.y[friend], z: before!.z[friend] }, way, 40); return; }
-			const place = area < 0 ? at : inArea[area]++; const far = 28 * outwards(place + 1, deep); if (part < 0) { put(home, towards(place, deep), far); return; }
+			const friend = beside[at] < 0 ? -1 : before!.placeOf(nodes[beside[at]].id); if (friend >= 0) { put({ x: before!.x[friend], y: before!.y[friend], z: before!.z[friend] }, way, 40 * room); return; }
+			const place = area < 0 ? at : inArea[area]++; const far = 28 * room * outwards(place + 1, deep); if (part < 0) { put(home, towards(place, deep), far); return; }
 			let own = partHome.get(part); if (!own) { const out = towards(place, deep); own = { x: home.x + out.x * far, y: home.y + out.y * far, z: home.z + out.z * far }; partHome.set(part, own); }
-			const used = partUsed[part]++; put(own, towards(used, deep), 22 * outwards(used, deep));
+			const used = partUsed[part]++; put(own, towards(used, deep), 22 * room * outwards(used, deep));
 		});
 		this.fresh = fresh;
 	}
@@ -83,7 +83,7 @@ export class GraphLayout {
 	/** One step. `heat` goes down to 0 while the graph comes to rest. */
 	step(heat: number, forces: Forces = usual): void {
 		const { x, y, z, vx, vy, vz, next, area, part, homes, size, from, to, deep } = this; const count = x.length; if (!count) { return; } const { nodes } = this.graph;
-		const cell = REACH * Math.max(.6, forces.distance / LENGTH, Math.sqrt(forces.push)); const strength = 9 * heat * forces.push; const middle = .008 * heat * forces.middle; const pulling = .09 * heat * forces.pull;
+		const room = roomFor(deep); const cell = REACH * room * Math.max(.6, forces.distance / LENGTH, Math.sqrt(forces.push)); const strength = 9 * room * heat * forces.push; const middle = .008 * heat * forces.middle; const pulling = .09 * heat * forces.pull;
 		const [left, long] = extent(x); const [top, tall] = extent(y); const [front, thick] = extent(z); const most = count * 4 + 4096;
 		// Dots only push those close by, so each looks in its own cell of a grid and the ones around it. Dots far away from all others make larger cells, never a larger grid.
 		const side = Math.max(cell, Math.sqrt(Math.max(long * tall, long * thick, tall * thick) / most), Math.cbrt(long * tall * thick / most), Math.max(long, tall, thick) / 4096);
@@ -111,14 +111,16 @@ export class GraphLayout {
 			const gather = .05 * heat * forces.pull; for (let at = 0; at < count; at++) { const own = part[at]; if (own >= 0) { const held = parts.count[own]; vx[at] -= (x[at] - parts.x[own] / held) * gather; vy[at] -= (y[at] - parts.y[own] / held) * gather; vz[at] -= (z[at] - parts.z[own] / held) * gather; } }
 		}
 		for (let edge = 0; edge < from.length; edge++) {
-			const a = from[edge]; const b = to[edge]; const dx = x[b] - x[a]; const dy = y[b] - y[a]; const dz = z[b] - z[a]; const away = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1; const length = forces.distance + Math.max(0, size[a] + size[b] - 16);
+			const a = from[edge]; const b = to[edge]; const dx = x[b] - x[a]; const dy = y[b] - y[a]; const dz = z[b] - z[a]; const away = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1; const most = Math.max(nodes[a].links, nodes[b].links);
+			// What much is connected to needs a wider circle, and not all of it at the same distance.
+			const length = (forces.distance * (.85 + (edge * .61803 % 1) * .4) + 5.5 * Math.sqrt(Math.min(most, 120))) * room + Math.max(0, size[a] + size[b] - 16);
 			// The one with fewer links moves more. What ties two parts together, or all of them, does not draw them into one ball.
 			const pull = (away - length) / away * pulling * (part[a] === part[b] ? 2 : .3); const share = nodes[a].links / (nodes[a].links + nodes[b].links || 1); const forA = pull * (1 - share); const forB = pull * share;
 			vx[a] += dx * forA; vy[a] += dy * forA; vz[a] += dz * forA; vx[b] -= dx * forB; vy[b] -= dy * forB; vz[b] -= dz * forB;
 		}
 		for (let at = 0; at < count; at++) {
 			if (at === this.held) { vx[at] = vy[at] = vz[at] = 0; continue; }
-			const speed = Math.sqrt(vx[at] * vx[at] + vy[at] * vy[at] + vz[at] * vz[at]); const slow = speed > 24 ? 24 / speed : 1; x[at] += vx[at] * slow; y[at] += vy[at] * slow; z[at] += vz[at] * slow; vx[at] *= .72; vy[at] *= .72; vz[at] *= .72;
+			const speed = Math.sqrt(vx[at] * vx[at] + vy[at] * vy[at] + vz[at] * vz[at]); const slow = speed > 24 * room ? 24 * room / speed : 1; x[at] += vx[at] * slow; y[at] += vy[at] * slow; z[at] += vz[at] * slow; vx[at] *= .72; vy[at] *= .72; vz[at] *= .72;
 		}
 		this.version++;
 	}

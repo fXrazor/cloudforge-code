@@ -25,7 +25,7 @@ test('the other colours say what they stand for', () => {
 	assert.deepEqual([label('part', 0), label('part', 0, 'a'), label('part', 1)], ['Web shop: virtual_network.hub', 'virtual_network.hub', 'In no part']); assert.deepEqual([label('agent', 0), label('agent', 1)], ['CloudForge Otter', 'Not known']);
 	assert.deepEqual([label('architecture', 2), label('architecture', 5)], ['Bank', 'Whole project']); assert.deepEqual([label('open', 0), label('open', 1)], ['Something is open', 'Nothing open']);
 });
-test('a page is a ring in every colouring', () => { for (const colours of ['service', 'kind', 'architecture', 'part', 'agent', 'open'] as const) { assert.equal(look(colours, 5).ring, true, colours); assert.equal(look(colours, 0).ring, undefined, colours); } });
+test('a page is a square in every colouring', () => { for (const colours of ['service', 'kind', 'architecture', 'part', 'agent', 'open'] as const) { assert.equal(look(colours, 5).square, true, colours); assert.equal(look(colours, 0).square, undefined, colours); } });
 test('each colour can be seen on a light and on a dark page', () => {
 	const light = (colour: string) => { const [r, g, b] = [1, 3, 5].map(at => Number.parseInt(colour.slice(at, at + 2), 16) / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
 	const contrast = (a: string, b: string) => { const [low, high] = [light(a), light(b)].sort((one, two) => one - two); return (high + .05) / (low + .05); };

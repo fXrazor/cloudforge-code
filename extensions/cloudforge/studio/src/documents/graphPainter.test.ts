@@ -10,7 +10,7 @@ import { GraphLayout } from './graphLayout.ts';
 import { GraphPainter, litDots, tone, type Scene } from './graphPainter.ts';
 
 const nodes = ['Hub', 'One', 'Two', 'Far'].map((title, at) => ({ id: String(at), title, kind: at === 3 ? 'page' : 'block', links: at ? 1 : 3 })); const graph: PageGraph = { nodes, edges: [[1, 0, false], [2, 0, false], [3, 0, false]] };
-const looks = nodes.map(({ kind }) => kind === 'page' ? { label: 'Page', colour: '#b7860b', ring: true } : { label: 'Network', colour: '#3b82f6' }); const near = [new Set([1, 2, 3]), new Set([0]), new Set([0]), new Set([0])];
+const looks = nodes.map(({ kind }) => kind === 'page' ? { label: 'Page', colour: '#b7860b', square: true } : { label: 'Network', colour: '#3b82f6' }); const near = [new Set([1, 2, 3]), new Set([0]), new Set([0]), new Set([0])];
 const scene = (more: Partial<Scene> = {}): Scene => ({ graph, layout: new GraphLayout(graph), looks, near, over: -1, chosen: -1, arrows: true, names: 1, text: 1, dots: 1, lines: 1, dark: true, ...more });
 /** Writes down what is drawn. */
 function paint(more: Partial<Scene> = {}, camera: Partial<Camera> = {}) {
@@ -41,4 +41,21 @@ test('names can be off, the main ones or all, and close by they say more', () =>
 test('in depth what is far away is drawn first and is fainter', () => {
 	const layout = new GraphLayout(graph, undefined, undefined, true); layout.x.set([0, 60, -60, 0]); layout.y.fill(0); layout.z.set([0, -300, 300, 500]); const dots = paint({ layout, arrows: false, names: 0 }).filter(call => call.name === 'fill' && call.fill !== '#000' && call.fill !== '#fff'); const alphas = dots.map(call => Number(call.alpha));
 	assert.ok(alphas.length >= 4); assert.deepEqual(alphas, [...alphas].sort((a, b) => a - b)); assert.ok(alphas[0] < .5 && alphas.at(-1)! > .9);
+});
+
+test('one section stands out, with a colour in it, and lines that have nothing to do with it are left out', () => {
+	const within = new Set([0, 1]); assert.deepEqual([...litDots(scene({ within }))!], [0, 1]); assert.deepEqual([...litDots(scene({ within, only: 'Page' }))!], []); assert.deepEqual([...litDots(scene({ within, over: 3 }))!], [3, 0]);
+	const lines = (more: Partial<Scene>) => paint({ arrows: false, ...more }).filter(call => call.name === 'lineTo').length; assert.equal(lines({}), 3); assert.equal(lines({ within: new Set([1]) }), 1);
+});
+test('small lights run along the lines: all of them in depth, only the ones looked at on the flat graph', () => {
+	const shown = (real: number, more: Partial<Scene> = {}, now = 0) => {
+		let count = 0; const state: Record<string, unknown> = {}; const context = new Proxy(state, { get: (_, name: string) => name in state ? state[name] : () => { if (name === 'arc') { count++; } }, set: (_, name: string, value) => { state[name] = value; return true; } }) as unknown as CanvasRenderingContext2D;
+		const on = scene(more); const view = new View().look({ x: 0, y: 0, z: 0, zoom: 1, ...straight }, 800, 600); view.real = real; view.project(on.layout); new GraphPainter().lights(context, on, view, 1, { text: '#fff', muted: '#999', back: '#000', chosen: '#ff3d71' }, now); return count;
+	};
+	const most = (real: number, more: Partial<Scene> = {}) => Math.max(...Array.from({ length: 80 }, (_, at) => shown(real, more, at * 100))); assert.equal(most(0), 0); assert.ok(most(1) > 0); assert.equal(most(0, { over: 1 }), 1); assert.equal(most(1, { over: 1 }), 1, 'the others rest while something is pointed at');
+});
+test('the ground and the name of an area can be found on the screen', () => {
+	const own: PageGraph = { nodes: nodes.map((node, at) => ({ ...node, area: at % 2 })), edges: [], areas: ['Shop', 'Bank'] }; const layout = new GraphLayout(own); const view = new View().look({ x: layout.x[0], y: layout.y[0], z: 0, zoom: 1, ...straight }, 800, 600); view.project(layout);
+	const state: Record<string, unknown> = { measureText: () => ({ width: 200 }) }; const context = new Proxy(state, { get: (_, name: string) => name in state ? state[name] : () => undefined, set: (_, name: string, value) => { state[name] = value; return true; } }) as unknown as CanvasRenderingContext2D; const painter = new GraphPainter(); painter.paint(context, scene({ graph: own, layout }), view, 1, { text: '#fff', muted: '#999', back: '#000', chosen: '#ff3d71' });
+	assert.equal(painter.areaAt(400, 300), -1); assert.equal(painter.areaAt(400, 300, true), 0); assert.equal(painter.areas.length, 2);
 });

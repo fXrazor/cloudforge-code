@@ -33,7 +33,7 @@ test('what was there keeps its place, and something new starts beside what it is
 	const before = new GraphLayout(wheel, undefined, '0'); for (let step = 0; step < 200; step++) { before.step(.98 ** step); }
 	const graph: PageGraph = { nodes: [{ id: 'new', title: '', kind: 'note', links: 1 }, ...wheel.nodes], edges: [[0, 6, false], ...wheel.edges.map(([a, b, both]) => [a + 1, b + 1, both] as const)] }; const after = new GraphLayout(graph, before, '0');
 	assert.equal(after.fresh, 1); wheel.nodes.forEach((node, at) => { assert.equal(after.x[after.placeOf(node.id)], before.x[at]); assert.equal(after.y[after.placeOf(node.id)], before.y[at]); });
-	const friend = after.placeOf('5'); assert.ok(Math.abs(Math.hypot(after.x[0] - after.x[friend], after.y[0] - after.y[friend]) - 40) < .1);
+	const friend = after.placeOf('5'); assert.ok(Math.abs(Math.hypot(after.x[0] - after.x[friend], after.y[0] - after.y[friend]) - 58) < .1);
 });
 test('the parts of an area lie together', () => {
 	const nodes = Array.from({ length: 60 }, (_, at) => ({ id: String(at), title: '', kind: 'block', links: 1, area: 0, part: at % 3 })); const graph: PageGraph = { nodes, edges: nodes.slice(3).map((_, at) => [at + 3, at % 3, false] as const), areas: ['one'], parts: ['a', 'b', 'c'] };

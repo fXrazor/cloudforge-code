@@ -76,17 +76,17 @@ export interface GraphChoice {
 	readonly colours: Colouring;
 	readonly pages: boolean; readonly values: boolean; readonly notes: boolean; /** Blocks nearly everything refers to, which tie all of a design together. */ readonly shared: boolean;
 	/** Only what is near the item that is chosen, this many steps away. 0 is everything. */ readonly near: number;
-	/** Seen in depth, so that it can be turned around. */ readonly deep: boolean; /** Turns slowly by itself. */ readonly turning: boolean; readonly arrows: boolean;
+	/** Seen in depth, so that it can be turned around. */ readonly deep: boolean; /** Turns slowly by itself. */ readonly turning: boolean; /** Small lights run along the links. */ readonly flow: boolean; readonly arrows: boolean;
 	readonly sizes: Sizing; /** 0 is no names, 1 the main ones, 3 all there is room for. */ readonly names: number; /** How large the names are. */ readonly text: number; readonly dots: number; readonly lines: number; /** How long links want to be. */ readonly distance: number; readonly push: number;
 }
-export const firstChoice: GraphChoice = { architecture: '', colours: 'service', pages: true, values: false, notes: true, shared: true, near: 0, deep: false, turning: false, arrows: true, sizes: 'links', names: 1, text: 1, dots: 1, lines: 1, distance: 60, push: 1 };
+export const firstChoice: GraphChoice = { architecture: '', colours: 'service', pages: true, values: false, notes: true, shared: true, near: 0, deep: false, turning: false, flow: true, arrows: true, sizes: 'links', names: 1, text: 1, dots: 1, lines: 1, distance: 60, push: 1 };
 export function graphChoice(value: unknown): GraphChoice {
-	const held = isRecord(value) ? value : {}; const flag = (key: 'pages' | 'values' | 'notes' | 'shared' | 'deep' | 'turning' | 'arrows') => typeof held[key] === 'boolean' ? held[key] : firstChoice[key];
+	const held = isRecord(value) ? value : {}; const flag = (key: 'pages' | 'values' | 'notes' | 'shared' | 'deep' | 'turning' | 'flow' | 'arrows') => typeof held[key] === 'boolean' ? held[key] : firstChoice[key];
 	const slide = (key: keyof typeof choiceRanges) => { const number = held[key]; const [least, most] = choiceRanges[key]; return typeof number === 'number' && Number.isFinite(number) ? Math.min(most, Math.max(least, number)) : firstChoice[key]; };
 	return {
 		architecture: text(held.architecture).slice(0, 200), colours: colourings.includes(held.colours as Colouring) ? held.colours as Colouring : firstChoice.colours, pages: flag('pages'), values: flag('values'), notes: flag('notes'), shared: flag('shared'),
 		near: typeof held.near === 'number' && Number.isInteger(held.near) ? Math.min(4, Math.max(0, held.near)) : 0,
-		deep: flag('deep'), turning: flag('turning'), arrows: flag('arrows'), sizes: sizings.includes(held.sizes as Sizing) ? held.sizes as Sizing : firstChoice.sizes, names: [0, 1, 3].includes(held.names as number) ? held.names as number : firstChoice.names,
+		deep: flag('deep'), turning: flag('turning'), flow: flag('flow'), arrows: flag('arrows'), sizes: sizings.includes(held.sizes as Sizing) ? held.sizes as Sizing : firstChoice.sizes, names: [0, 1, 3].includes(held.names as number) ? held.names as number : firstChoice.names,
 		text: slide('text'), dots: slide('dots'), lines: slide('lines'), distance: slide('distance'), push: slide('push')
 	};
 }
@@ -187,6 +187,35 @@ export interface Busy { readonly at: number; readonly links: number }
 export function busiest(graph: ProjectGraph, architecture = '', most = 8): Busy[] {
 	const only = graph.architectures.findIndex(item => item.architectureId === architecture); const near = beside(graph);
 	return graph.items.flatMap((item, at) => item.kind === 'block' && !item.shared && (only < 0 || item.architecture === only) ? [{ at, links: new Set(near[at]).size }] : []).filter(({ links }) => links > 1).sort((a, b) => b.links - a.links || a.at - b.at).slice(0, most);
+}
+
+/** One architecture, or one part of its design. */
+export interface Section { readonly architecture: number; readonly group?: number }
+export interface SectionSummary {
+	readonly name: string; readonly items: readonly number[]; /** Links between two of its own items. */ readonly links: number; /** Links from or to other Terraform and notes outside of it. */ readonly out: number;
+	/** The parts of an architecture, the largest first. */ readonly parts: readonly { readonly section: Section; readonly name: string; readonly count: number }[];
+	/** What it is linked to outside of itself, the most links first. For a part these are other parts too. */ readonly beside: readonly { readonly section: Section; readonly name: string; readonly links: number }[];
+	/** What most in it is connected to. */ readonly busy: readonly Busy[]; /** Pages and notes outside of it that name something in it. */ readonly written: readonly number[]; readonly points: readonly OpenPoint[];
+}
+const partName = (graph: ProjectGraph, { architecture, group }: Section) => group === undefined ? graph.architectures[architecture].name : shortName({ kind: 'block', title: graph.architectures[architecture].groups[group] ?? '' });
+/** What there is to know about one section. Nothing when it is not there any more. */
+export function sectionOf(graph: ProjectGraph, section: Section): SectionSummary | undefined {
+	const { architecture, group } = section; const own = graph.architectures[architecture]; if (!own || group !== undefined && own.groups[group] === undefined) { return undefined; }
+	const isIn = (item: GraphItem) => item.architecture === architecture && (group === undefined || item.group === group); const items = graph.items.flatMap((item, at) => isIn(item) ? [at] : []); const inside = new Set(items);
+	const near = new Map(items.map(at => [at, new Set<number>()])); const outside = new Map<string, { section: Section; links: number }>(); const written = new Set<number>(); let links = 0; let out = 0;
+	for (const [from, to] of graph.edges) {
+		near.get(from)?.add(to); near.get(to)?.add(from); if (inside.has(from) && inside.has(to)) { links++; continue; } if (!inside.has(from) && !inside.has(to)) { continue; } const other = inside.has(from) ? to : from; const item = graph.items[other];
+		if (item.architecture === undefined || group !== undefined && item.architecture === architecture && item.group === undefined) { if (other === from && isWritten(item)) { written.add(other); } else { out++; } continue; } out++;
+		const place: Section = item.architecture === architecture ? { architecture, group: item.group! } : { architecture: item.architecture }; const key = `${place.architecture}/${place.group ?? ''}`; const held = outside.get(key); if (held) { held.links++; } else { outside.set(key, { section: place, links: 1 }); }
+	}
+	const counts = own.groups.map(() => 0); if (group === undefined) { for (const at of items) { const { group: part } = graph.items[at]; if (part !== undefined && part < counts.length) { counts[part]++; } } }
+	return {
+		name: partName(graph, section), items, links, out, written: [...written],
+		parts: counts.flatMap((count, part) => count > 1 ? [{ section: { architecture, group: part }, name: partName(graph, { architecture, group: part }), count }] : []).sort((a, b) => b.count - a.count),
+		beside: [...outside.values()].map(({ section, links }) => ({ section, links, name: partName(graph, section) })).sort((a, b) => b.links - a.links || a.name.localeCompare(b.name)),
+		busy: items.flatMap(at => graph.items[at].kind === 'block' && !graph.items[at].shared ? [{ at, links: near.get(at)!.size }] : []).filter(({ links }) => links > 1).sort((a, b) => b.links - a.links || a.at - b.at).slice(0, 8),
+		points: own.points.filter(point => point.kind !== 'turnedDown' && (group === undefined || point.about.some(at => inside.has(at)))).map(point => ({ ...point, architecture }))
+	};
 }
 
 // ----- what is open
