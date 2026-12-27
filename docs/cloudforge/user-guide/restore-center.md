@@ -37,7 +37,7 @@ Like the History panel in Photoshop. Every canvas action (move, resize, add, ren
 
 ### Saved (revisions)
 
-A revision is a saved state of the architecture: its Terraform files and its canvas layout (positions, frames, drawings). Revisions are stored inside the project folder, so they travel with it, and they survive closing CloudForge.
+A revision is a saved state of the architecture: its Terraform files and its canvas layout (positions, frames, drawings). Revisions are stored in CloudForge's own data on this computer, not in the project folder. They survive closing CloudForge, but they do not go along when you share the project through Git, copy its folder or send a protected package. What goes along then is the design as it is now, with its canvas layout.
 
 - **Automatic:** saving adds a revision. Auto-save is grouped: one revision after 15 seconds of quiet, at most one every 2 minutes.
 - **Checkpoint:** made automatically before every restore, so you can always go back.
