@@ -1,5 +1,41 @@
 # CloudForge Code OSS handoff
 
+## Merged on 27 December 2026
+
+Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.
+
+## Studio AI asks before a change, and uses the same sign-ins, 27 December 2026
+
+Claude, branch `claude/project-thread-tcgbya` in cloudforge-code, cloudforge-agent and cloudforge-backend. The three belong together. Not in an installer.
+
+Dale saw no Apply in the Studio while the agent said "press Apply", and the Studio AI answered "Claude Code is not logged in".
+
+Why Apply was missing: the change replaced a Linux VM by a Windows VM, so it took a block out and could not land by itself. For those the desktop only showed a message in the corner of the main window, which goes away. The Studio showed nothing, and a change that waited before a restart was never offered again.
+
+- `studio/src/ChangeAsk.tsx` is a dialogue on the canvas. It names what is taken out and stays until it is answered. Data: message `changeAsks`, from `showAsks()` in `aiStudio.ts`. Without an open canvas the old message comes.
+- In the chat the change is a question. `plainAnswer()` takes a bare yes or no without a model.
+- In CloudForge Agents a yes in the chat works through the new tool `cloudforge_apply_change`: the service sets `applyAskedAt`, and `agentChanges.ts` carries it out.
+- `own` on a proposal says that CloudForge started the agent. It replaces the guess from the agent's name, so Claude Code and Codex in CloudForge Agents land their changes too.
+
+Why the login was asked for: the engine starts Claude Code without user settings, and Dale's sign-in is a gateway in those settings. CloudForge Agents reads them. The engine now takes the connection settings, and only those, from the same file (`own-sign-in.ts` in cloudforge-agent), and uses the Claude account chosen in CloudForge Agents. When an account is not signed in, the chat goes on with another connected model or offers the agent settings.
+
+Checked in the cloud: 865 tests of the extension, 985 of the Studio, type checks of both, the dialogue and the chat in Chromium in light and dark, the service tests under Wine, and the real engine with the real Claude Code and a stand-in gateway in `settings.json` (fails with Dale's message before, answers now). Not tried: the Windows app, a real model, a second Claude account.
+
+Known limits: in CloudForge Agents the desktop cannot check that the yes really came from the person, so only the instructions of the agent and Undo guard that. A separate Codex account chosen there is not followed. The decisions are 33 and 34 in docs/cloudforge/agent-and-quiz-studio.md. Test checklist: project files `studio-ai-apply/TEST-CHECKLIST.md`.
+
+## Variable values and the header count, 27 December 2026
+
+Branch `claude/project-thread-69iqna`, not in an installer. Reported by Dale from the installed app.
+
+- **"This workspace is no longer active in this window"** had nothing to do with the workspace. `_cloudforge.openSourceLocation` was called without a line and column. Command arguments cross from the extension host as JSON, so `undefined` arrived as `null`, the check refused it, and it answered `SCOPE_DENIED`. Every "Open source" without a line and column failed like this. See `cloudForgeSourcePosition.ts`. When you add a command with optional arguments, accept `null`.
+- **Set value on a secret** opened the `.tf` file (and hit the fault above) instead of asking for the secret. It now opens the variable's card and asks at once.
+- **Inputs that were not undeclared**: `variableUses` counted `<resource>_<field>` for each sensitive field, also when the field already read another variable. It now follows `projectTerraform`.
+- **"No errors" with inputs missing**: the header only counted findings, and the Variables panel worked its two lists out alone. Both now read `studio/src/inputFindings.ts`, and so do Issues and Problems. Undeclared is an error, without a value is a warning with its own text in the header. These findings never hold back a save.
+- Storing or removing an input refreshes Deployment Center.
+- Checks (cloud): Studio 990 tests and extension 857 tests pass, both `tsc` clean, before and after compared in Chromium with a stand-in host. Not run: the Windows app, the workbench unit test `cloudForgeSourcePosition.test.ts` (its function was run alone), a full Code OSS compile.
+- Not looked into: why saving `main.tf` paused "to prevent removal" in that project. The guard stops an automatic save that would take blocks out of the file. Review draft shows which.
+- Limit: with `.tf.json` files, or a file that does not parse, undeclared inputs are not reported, because Studio cannot see every declaration.
+
 ## Unfinished work, 26 December 2026
 
 Start here when you take over. Look at the state of each pull request again.
@@ -34,6 +70,17 @@ Dale asked to merge everything and to build a new installer.
 
 The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
 
+### Forms: the region a resource ends up in, 27 December
+
+The live lists (VM sizes and prices, VM images, disk types, AKS and PostgreSQL versions, and the AWS and Google ones) were missing for every resource that takes its region from another one, such as `location = azurerm_resource_group.main.location`. `resource.region` only holds a region typed on the resource itself. Use `resourceRegion(architecture, resource)` (`studio/src/resourceRegion.ts`) wherever a region is needed: it follows references, containers and variables.
+
+- Without a known region the form says so and links to the resource that should have one.
+- Then a "Look in" region (`LookupRegion` in ResourceFields.tsx) still fills the lists. It starts at the default region, or the region the rest of the design shares, and never changes the design. "Set on <group>" writes it to the resource that decides (`regionOwner`); it is not offered when a variable or expression decides. Do not take that message away: on 24 December it was, and a missing region then looked like lost features.
+- A value picked from a live list replaces the variable, reference or expression of the field (`pickedValuePatch`). Before, the pick had no effect.
+- "Save paused" names the resource and field that hold the save, with Show field.
+- Checked all form pull requests since 20 December (92, 94, 96, 97, 100, 104, 110, 122, 124) and every merge of the form files: all are in main. One label went back to an older version in merge 78acfbe2 ("Use inherited ..."), and is repaired.
+- Not tried: the Windows app, and a real Azure account.
+
 ### Never tried
 
 Everything since 21 December was tested with unit tests, Chromium, Wine and stand-ins. Still open, most important first:
@@ -60,6 +107,62 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## A form for database tables in the side panel, 27 December 2026
+
+Dale asked for a form editor for the columns of a diagram, with the options of WanderD and Supabase, from our own components. WanderD is closed source: only its ideas were used, no code.
+
+- **Form.** `TableForm.tsx` takes the place of the table settings in the side panel. On top: which table (with the number of columns) and New table. Then the name and a row for each column: grip to drag (or Alt+Up and Alt+Down), key, name, type. The arrow unfolds a column: primary key, not null, unique, auto number, array, default with the usual values for its type, points at, what happens on delete and on key change, note, duplicate, delete. Below: used by, indexes, header colour, what the table shows, note, show as SQL or DBML. A list of values has only names, notes and order.
+- **One set of fields.** `ColumnName`, `ColumnType` and `ColumnRules` also make the small panel beside a column on the canvas. The old options panel of a table (`TablePanel`) is gone.
+- **Opening.** The pencil on a table and on the bar opens the form (`openTableForm` in `App.tsx`), and moves the canvas when the panel would lie over the table. With the form open, a click on a column unfolds it there, otherwise the small panel opens. Clicking another table shows that table, but Issues, History and Deploy stay as they are.
+- **Writing.** Text is written on Enter or on leaving the field, so it is one undo step; Escape takes it back. Everything goes through the same `table`, `relate` and `relation` commands as before, so the canvas, the form, SQL and DBML stay the same thing. A name that is used twice is marked, not refused.
+- **Where.** `tableHost.ts` (what a table knows of the others, and how to open its form), `columnTypes.ts` with its test (types, default values, free names).
+- **Not checked:** Windows, the whole app. **Not built:** checks, computed columns, and changing a live database.
+
+## Tables keep their shape, canvas under the panels, refresh turns, 27 December 2026
+
+Claude, branch `claude/project-thread-pvnjhu` of cloudforge-code, with new text for two canvas abilities in cloudforge-agent on a branch with the same name. Either can be merged first. Not in an installer.
+
+- **Tables.** A database table or a Kanban board can no longer be turned into another shape, note or text, by hand or by the AI: `convertItem` in `canvasOperations.ts` leaves them alone, also in a mixed selection. The side panel shows the settings of a table instead (`TableAppearance` in `TableCard.tsx`): name, header colour with a free choice, what it shows. The bar has the header colour too, for several tables at once. `style` with a `fill` sets the header. `headerTextColor` in `shapes.ts` makes the text dark on a light header.
+- **Canvas under the panels.** The canvas stopped at an edge beside each panel, so a blank strip showed around the side panels and the AI panel. It keeps its box, so fitting and stored positions are as before, but what is drawn and the grid go on under the panels, and the gaps can be clicked and dragged. The rules start at `.is-floating > .studio-body` in `styles.css`. Do not move or widen `.react-flow__pane` itself: it holds the drawings. Up to 200 elements all are drawn; above that only the visible ones, so a drawing that is wholly in a gap can be missing there.
+- **Refresh.** The refresh icon starts to turn at once and stops after whole turns of 0.8 s (`TURN` in `working.ts`). A quick refresh only showed the pulse of the click before. With reduced motion in Windows the icon faded in and out; refresh icons now turn there too, slowly.
+- **Limit.** A table that was turned into a shape before this change has lost its columns. Undo brings it back, otherwise delete the shape and draw the table again.
+
+Checked: type check, all Studio tests, Chromium in light and dark with both side panels and the AI panel. Not checked: Windows and the whole app.
+
+## The page editor works like Capacities, 27 December 2026
+
+Claude, branch `claude/project-thread-wb40cx`, with a small pull request in cloudforge-agent. Not in an installer. Dale sent screenshots of Capacities and asked for the same behaviour, better, in place of what we had. Our own code; nothing was taken from Capacities.
+
+- **Select text**: `PageStrip.tsx`, a bar above the text with bold, italic, strikethrough, underline, further out and in, link, code, formula, colours, insert below, link to a page or resource, and AI. It waits until the mouse is let go; Esc sends it away.
+- **Colours**: `ColourPanel.tsx`, with search, the last one used (Ctrl+Shift+H) and 18 colours each for letters and background. `pageColours.ts` is the only table of colours. After a change there, paste what `colourRules` writes into `styles.css`; a test compares them. The seven old names still work. An older CloudForge shows the eleven new names as plain tags in the text.
+- **Choose a block** with the six dots or Ctrl+/: the block menu opens, and `PageDock.tsx` appears at the bottom of the tab or panel. `blockChoice.ts` holds what is chosen (a plugin), so it stays chosen through colours, moves and another kind. With a block chosen: arrows go to the next one, Shift+arrows take more, Ctrl+Shift+arrows move, Ctrl+D, Ctrl+G, Backspace, Enter back to the text, Esc lets go.
+- **Group** is new: `<!-- group -->` … `<!-- /group -->` in the Markdown. Ctrl+Shift+G lets go of it.
+- **Removed**: the bar that was always at the bottom, the old strip over text and the round colour buttons. Moving blocks to a page or a card of their own is now under Turn into.
+- **Italic was saved but could not be seen**: `font-synthesis: none` on `:root`, and our fonts have no slanted letters. `.markdown` now has `font-synthesis: style`. The same holds for any other text in the Studio.
+- The encrypted page (`secureViewer.ts`) had no rules for coloured letters; it has them now.
+- Checked: type check, 991 Studio tests, the editor in Chromium in light and dark, as a tab and in the panel beside the canvas. Not checked: Windows, the whole app, a real AI model.
+
+## The right number of things, well laid out, 27 December 2026
+
+Claude, branch `claude/project-thread-cr7a5p` in cloudforge-code, cloudforge-agent and cloudforge-backend. The three belong together; the service goes first. Not in an installer.
+
+Dale asked for 5 virtual machines and saw 1. Three causes, all fixed:
+
+1. The agent wrote `count = 5` and the canvas drew such a block as one icon. Now it draws every copy with its own name, and a tag ×5 (`copies.ts`; `hclValue.ts` works the number out, also from a variable). More than 12 copies are shown as 12 and the tag. A number that is only known after a plan, or comes from a local, shows ×n.
+2. CloudForge dropped the number before a design was built: the library has one machine in its design, and nobody compared. `cloudforge_build` now takes `quantities`, makes one block that many times with its network cards, and holds a design back once when there are fewer than asked.
+3. The agent edited main.tf itself and said that the board was not updated. Agents in the Agents window only read the short text of the MCP server. It now says first: use CloudForge's tools, and leave `.cloudforge/canvas.json` alone, because Studio keeps it.
+
+What is new for layout:
+
+- `placeInContainer` in `serviceAdapter.ts`: more of the same goes under what is there, in the same columns. Nothing that stands moves, as before.
+- `layOut.ts`: "Lay out by connections" under Arrange in the right-click menu, and `lay_out` for agents. For one box it arranges what is in it and moves the neighbours aside; for several elements it arranges those. Only when somebody asks: a saved canvas is never rearranged by itself.
+- `boardQuality.ts` measures what is hard to read. Agents get it as `layout` with op look, and after an edit that made something worse, each with the edit that fixes it (`agentCanvas.ts`).
+- The preview of a design shows ×5 and the boxes that will grow.
+
+The service has a new part, `service/src/design/`: facts of 120 resource types that the provider schemas do not have (name rules, what goes with it, one for each), and checks for names, shared network cards and overlapping subnets. How it works: "The right number, and a design that reads well" in docs/cloudforge/agent-and-quiz-studio.md.
+
+Tested: Studio 996, extension 860, agent plugin and context 70, service tests under Wine, Chromium with stand-in messages. 190 designs with one part made three times were validated by OpenTofu with the real providers. Not tried: Windows, the whole app, a real model. Pull requests 146 to 150 were open at the same time; expect small conflicts in this file, `canvas-abilities.json` and `aiStudio.ts`.
+
 ## Database diagrams, feedback on clicks and the bar in pages, 26 December 2026
 
 Claude, branch `claude/project-thread-sqguli`, the same pull requests as the two sections below. Not in an installer.
@@ -76,13 +179,13 @@ Compared: dbdiagram, DrawSQL, ChartDB, drawDB, Azimutt, Mermaid. What we took is
 
 ### Feedback on clicks
 
-`working.ts`: a click pulses; a message to the desktop part carries a `work` number, and the button shows that it works from 120 ms until `workDone` comes back, at least 450 ms and at most 3 minutes. `Loading.tsx` is the one loading line. Everything is still with reduced motion.
+`working.ts`: a click pulses; a message to the desktop part carries a `work` number, and the button shows that it works from 120 ms until `workDone` comes back, at least 450 ms and at most 3 minutes. A refresh icon turns at once and for whole turns. `Loading.tsx` is the one loading line. Everything is still with reduced motion.
 
 ### The bar in pages
 
 Dale likes the bar and the line menu of Capacities; ours is built from scratch.
 
-- `PageDock.tsx`: a bar at the bottom of every page. At a caret it has the look of the text and Insert; with several blocks chosen it changes to Turn into, Colour, Tag, Move, Copy, Delete. It replaces the old bar at the top. Shift+click on the six dots chooses the blocks up to there.
+- Replaced on 27 December, see the section above. `PageDock.tsx`: a bar at the bottom of every page. At a caret it has the look of the text and Insert; with several blocks chosen it changes to Turn into, Colour, Tag, Move, Copy, Delete. It replaces the old bar at the top. Shift+click on the six dots chooses the blocks up to there.
 - `pageMenu.tsx`: the menus, with rows that open more beside them. `pageMoves.ts`: tags, and blocks as a page of their own.
 - Only in CloudForge: blocks move to a page of their own or a new work item (documents), or a card beside it (canvas), and leave a link. The text goes only after the new page is written, message `split` in `pageProtocol.ts`.
 

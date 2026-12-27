@@ -28,7 +28,7 @@ test('attached disks and other regions are marked; picking twice reuses one data
 		{ id: '/subscriptions/1/resourceGroups/rg-test/providers/Microsoft.Compute/disks/osdisk1', name: 'osdisk1', resourceGroup: 'rg-test', location: 'uksouth' },
 		{ id: '/x/disks/used', name: 'used', resourceGroup: 'rg-test', location: 'uksouth', managedBy: '/subscriptions/1/resourceGroups/rg-test/providers/Microsoft.Compute/virtualMachines/vm-old' },
 		{ id: '/x/disks/far', name: 'far', resourceGroup: 'rg-test', location: 'eastus' },
-	], kind, vm);
+	], kind, 'UK South');
 	assert.equal(rows[0].restricted, false);
 	assert.deepEqual(rows[0].badges, ['Unattached']);
 	assert.match(rows[1].title ?? '', /Attached to vm-old/);

@@ -120,4 +120,7 @@ label:has(> input:is([type="checkbox"], [type="radio"])):active > input { scale:
 	@keyframes cf-wait { 50% { opacity: .35; } }
 	.spin, .working-line, .page-editor[aria-busy="true"], :is(button, summary):is([aria-busy="true"], [data-working]), :is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type { animation: cf-wait 2s ease-in-out infinite !important; }
 	.canvas-context-item:active { scale: none; }
+	/* A small refresh icon still turns, slowly: fading, it looks like a flash and not like work. */
+	:is(button, summary):is([aria-busy="true"], [data-working]):has(> .lucide-refresh-cw, > .lucide-rotate-cw) { animation: none !important; }
+	:is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type:is(.lucide-refresh-cw, .lucide-rotate-cw) { animation: cf-spin 1.6s linear infinite !important; }
 }

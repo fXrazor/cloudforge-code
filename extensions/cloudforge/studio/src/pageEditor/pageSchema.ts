@@ -27,6 +27,7 @@ export const pageSchema = new Schema({
 		callout: { attrs: { kind: { default: 'note' } }, content: 'block+', group: 'block', defining: true, parseDOM: [{ tag: 'div[data-callout]', getAttrs: dom => ({ kind: Object.hasOwn(calloutKinds, dom.dataset.callout ?? '') ? dom.dataset.callout : 'note' }) }], toDOM: node => ['div', { class: 'callout is-' + node.attrs.kind, 'data-callout': node.attrs.kind, 'data-title': calloutKinds[node.attrs.kind as CalloutKind] }, 0] },
 		toggle: { attrs: { open: { default: true } }, content: 'toggle_title block+', group: 'block', defining: true, parseDOM: [{ tag: 'div[data-toggle]', getAttrs: dom => ({ open: dom.dataset.toggle !== 'shut' }) }], toDOM: node => ['div', { class: 'page-toggle', 'data-toggle': node.attrs.open ? 'open' : 'shut' }, 0] },
 		toggle_title: { content: 'inline*', defining: true, parseDOM: [{ tag: 'p[data-toggle-title]', priority: 60 }], toDOM: () => ['p', { class: 'toggle-title', 'data-toggle-title': '' }, 0] },
+		group: { content: 'block+', group: 'block', defining: true, parseDOM: [{ tag: 'div[data-group]' }], toDOM: () => ['div', { class: 'page-group', 'data-group': '' }, 0] },
 		columns: { content: 'column{2,4}', group: 'block', defining: true, isolating: true, parseDOM: [{ tag: 'div[data-columns]' }], toDOM: () => ['div', { class: 'page-columns', 'data-columns': '' }, 0] },
 		column: { attrs: { width: { default: 1 } }, content: 'block+', isolating: true, parseDOM: [{ tag: 'div[data-column]', getAttrs: dom => ({ width: Number(dom.dataset.column) || 1 }) }], toDOM: node => ['div', { class: 'page-column', 'data-column': String(node.attrs.width), style: `flex-grow:${node.attrs.width}` }, 0] },
 		bullet_list: { content: 'list_item+', group: 'block list', parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0] },
@@ -69,6 +70,7 @@ function toNode(block: Block): PageNode {
 		case 'callout': return nodes.callout.create({ kind: block.kind }, inside(block.blocks));
 		case 'toggle': return nodes.toggle.create({ open: block.open }, [nodes.toggle_title.create(null, inline(block.runs)), ...inside(block.blocks)]);
 		case 'list': return (block.ordered ? nodes.ordered_list : nodes.bullet_list).create(block.ordered ? { start: block.start } : null, block.items.map(item => nodes.list_item.create({ done: item.done ?? null }, [nodes.paragraph.create(null, inline(item.runs)), ...item.below.filter(below => below.type === 'list').map(toNode)])));
+		case 'group': return nodes.group.create(null, inside(block.blocks));
 		case 'columns': return nodes.columns.create(null, block.columns.map((column, index) => nodes.column.create({ width: block.widths?.[index] ?? 1 }, inside(column))));
 		case 'table': return nodes.table.create({ board: block.board ?? null }, block.rows.map((row, y) => nodes.table_row.create(null, row.map((cell, x) => cellNode(!y, { align: block.align[x], colour: cell.colour ?? null }, inline(cell.runs))))));
 	}
@@ -112,6 +114,7 @@ function toBlock(node: PageNode): Block | undefined {
 		case nodes.blockquote: return { type: 'quote', blocks: blocksOf(node) };
 		case nodes.callout: return { type: 'callout', kind: node.attrs.kind, blocks: blocksOf(node) };
 		case nodes.toggle: return { type: 'toggle', open: node.attrs.open, runs: runsOf(node.firstChild!), blocks: blocksOf(node) };
+		case nodes.group: return { type: 'group', blocks: blocksOf(node) };
 		case nodes.columns: { const widths = node.content.content.map(column => column.attrs.width as number); return { type: 'columns', ...(widths.every(width => width === widths[0]) ? {} : { widths }), columns: node.content.content.map(blocksOf) }; }
 		case nodes.bullet_list: case nodes.ordered_list: {
 			const items: ListEntry[] = []; node.forEach(item => { const below: Block[] = []; item.forEach((child, _offset, index) => { const list = index ? toBlock(child) : undefined; if (list) { below.push(list); } }); items.push({ runs: item.firstChild ? runsOf(item.firstChild) : [], ...(item.attrs.done === null ? {} : { done: item.attrs.done }), below }); });

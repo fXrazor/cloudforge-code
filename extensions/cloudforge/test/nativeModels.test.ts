@@ -5,7 +5,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeArgs, nativeFailure, nativeModels, nativeReply, requestNative, shimTarget, windowsLaunch } from '../src/aiStudio/nativeModels.ts';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { claudeAccount, nativeArgs, nativeFailure, nativeModels, nativeReply, requestNative, shimTarget, windowsLaunch } from '../src/aiStudio/nativeModels.ts';
 
 const [claude, codex] = nativeModels;
 
@@ -36,7 +39,7 @@ test('a refused request says why without repeating CLI output', () => {
 		nativeFailure(codex, '', 'ERROR: You’ve hit your usage limit. Upgrade or try again at Dec 27th, 2026 9:23 AM.'),
 		nativeFailure(codex, '', 'something secret'),
 	], [
-		'Claude Code was refused sign-in (401). Check the gateway token in your Claude Code settings, or run claude auth login.',
+		'Claude Code was refused sign-in (401). Check the account in the agent settings.',
 		'Codex has reached its usage limit. It resets Dec 27th, 2026 9:23 AM.',
 		undefined,
 	]);
@@ -73,4 +76,17 @@ test('explicit smaller Codex models use one fixed argument and reject flags', ()
 	assert.equal(args[args.indexOf('--model') + 1], 'gpt-6-luna');
 	assert.throws(() => nativeArgs({ ...codex, modelId: '--sandbox' }));
 	assert.ok(!nativeArgs(codex).includes('--model'));
+});
+
+test('the chat uses the Claude account that was chosen in CloudForge Agents', () => {
+	const root = mkdtempSync(join(tmpdir(), 'cf-account-'));
+	const folder = join(root, 'agents', 'claude-profiles');
+	mkdirSync(join(folder, 'work', 'home'), { recursive: true });
+	assert.deepEqual(claudeAccount(root), {});
+	writeFileSync(join(folder, 'selected-host'), '');
+	assert.deepEqual(claudeAccount(root), {}, 'the usual account of this computer');
+	writeFileSync(join(folder, 'selected-host'), join(folder, 'work', 'home'));
+	assert.deepEqual(claudeAccount(root), { CLAUDE_CONFIG_DIR: join(folder, 'work', 'home') });
+	writeFileSync(join(folder, 'selected-host'), join(folder, 'gone'));
+	assert.deepEqual(claudeAccount(root), {});
 });

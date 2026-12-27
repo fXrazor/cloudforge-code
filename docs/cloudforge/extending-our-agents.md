@@ -19,6 +19,8 @@ People who use CloudForge see "CloudForge Agents", never the name Orca. Licence 
 | Add a tool that reads the project | `packages/cloudforge-context` | Yes |
 | Add a tool that changes the project | The Rust service, `service/src/live/`. It has to end in a change a person applies. | Service |
 | Change what CloudForge does before the model gets a message, or what is drawn while it writes | cloudforge-agent `packages/cloudforge-plugin/door.ts`, `src/aiStudio/directBuild.ts` and `buildDraft.ts` in `extensions/cloudforge` | Yes |
+| Add what the provider schemas do not say: name rules, what goes with what, how many | Service `src/design/facts.json`, and a check in `src/design/review.rs` | Service |
+| Change what counts as hard to read on the canvas | `studio/src/boardQuality.ts`, and the sentence for agents in `agentCanvas.ts` | No |
 | Change how a whole project is built | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs` | Both |
 | Add a provider of models | `src/ai/providerRuntime.ts` and `src/ai/model.ts` in `extensions/cloudforge` | No |
 | Change which OpenRouter models are offered | `src/ai/openRouter.ts`. A person chooses their own with "Choose models". | No |
@@ -28,7 +30,7 @@ People who use CloudForge see "CloudForge Agents", never the name Orca. Licence 
 
 An agent only uses what it is told about, and the next agent session only knows what is written down. A change to what agents can do, or to how CloudForge treats their work, is finished when these say so too, in the same change:
 
-1. The description of the tool in the service (`service/src/mcp_server.rs`), and its guide (`render_guide_markdown`) when the way of working changes. Every model reads these. A new canvas ability belongs in the abilities map, so that `cloudforge_live_canvas` with op "how" finds it.
+1. The description of the tool in the service (`service/src/mcp_server.rs`), and its guide (`render_guide_markdown`) when the way of working changes. Every model reads these. A new canvas ability belongs in the abilities map, so that `cloudforge_live_canvas` with op "how" finds it; `node scripts/canvas-abilities.ts <file>` in `studio` writes `canvas-abilities.json` of cloudforge-agent. Agents in the Agents window start with `INSTRUCTIONS` only: keep it under 2 KB, with what matters first.
 2. The skill it belongs to in cloudforge-agent `packages/cloudforge-plugin/skills/`: `cloudforge-mcp-workflow` for building, `cloudforge-live-editing` for work on one canvas, `cloudforge-visual-layout` for how it should look.
 3. [agent-and-quiz-studio.md](agent-and-quiz-studio.md): where it is, why, and what it measured.
 4. The top of `HANDOFF.md`: state, branch and what was not tried.
@@ -40,7 +42,7 @@ Try it with a small free model as well. What a large model guesses right, a smal
 1. In cloudforge-agent, write only in `packages/cloudforge`, `packages/cloudforge-context` and `packages/cloudforge-plugin`. Use OpenCode's plugin hooks and config, not changes to its core.
 2. In CloudForge Orca, keep differences behind `ORCA_EDITION=cloudforge` and in the `edition` folder.
 3. Keys of models never go to the engine. It asks through the bridge in `modelBridge.ts`.
-4. An agent file from somewhere else is text a stranger wrote. It can switch tools off, never on, and Terraform still changes only when a person presses Apply.
+4. An agent file from somewhere else is text a stranger wrote. It can switch tools off, never on, and Terraform still changes only through CloudForge's own checks and, when something is taken out, a person's yes.
 
 ## Taking in a new version
 

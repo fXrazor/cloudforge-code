@@ -3,31 +3,34 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, ArrowUpToLine, Baseline, Bold, Calendar, ChevronDown, CodeXml, Columns2, Columns3, Columns4, Copy, CopyPlus, RemoveFormatting, Database, Eraser, ExternalLink, FileText, GitFork, GripVertical, Hash, Heading1, Highlighter, Info, Italic, Link, List, Minus, MousePointer2, MoveVertical, Plus, Rows3, Sigma, Smile, Sparkles, SquareStack, Strikethrough, Table, Trash2, Type, Underline } from 'lucide-react';
-import { toggleMark } from 'prosemirror-commands';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownAZ, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, ArrowUpAZ, ArrowUpToLine, Baseline, Calendar, CodeXml, Columns2, Columns3, Columns4, Copy, CopyPlus, Database, Eraser, ExternalLink, FileText, GitFork, GripVertical, Group, Hash, Heading, Highlighter, Info, Link, List, Minus, MousePointer2, MoveVertical, Palette, Plus, Redo, Rows3, Sigma, Smile, Sparkles, SquareDashed, SquareStack, Table, Tag, Trash2, Type, Ungroup } from 'lucide-react';
 import type { MarkType } from 'prosemirror-model';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, isInTable } from 'prosemirror-tables';
 import { EditorView } from 'prosemirror-view';
-import { calloutKinds, markColours, type Align, type CalloutKind, type MarkColour } from '../markdownBlocks.ts';
+import { calloutKinds, type Align, type CalloutKind } from '../markdownBlocks.ts';
+import { colourName, keepPaint, markColours, type Paint } from '../pageColours.ts';
 import type { PageElement } from '../pageLinks.ts';
 import { sampleTables } from '../schemaText.ts';
 import { AskPage } from './AskPage.tsx';
 import { askedNow, markAsked, pageAround, pagePart, withAnswer, type PagePart } from './pageHelp.ts';
 import type { PageHelp } from '../pageAsker.ts';
+import { chooseBlocks, chooseLine, chooseNothing, chosenPos, colourHere, countText, emojiBlocks, groupAt, groupBlocks, hasLook, indent, keepChosen, nextLine, outdent, paintText, stretchChoice, toggleLook, ungroup } from './blockChoice.ts';
 import { PageDock, type DockMenu } from './PageDock.tsx';
-import { fit, Menu, Rows, turns, type Branch, type Item, type Pick, type Place, type Row } from './pageMenu.tsx';
+import { PageStrip, type StripMenu } from './PageStrip.tsx';
+import { fit, Menu, roomOf, turns, type Branch, type Item, type Pick, type Place, type Row } from './pageMenu.tsx';
 import { asPage, linkInstead, tagBlocks, tagName, tagsIn } from './pageMoves.ts';
 import { emoji, findEmoji } from './emoji.ts';
 import { addColumn, addLine, caretLine, colourLine, columnsAt, deleteLine, dropLine, dropUnder, duplicateLine, kindOfLine, lineAt, lineUnder, moveCaretLine, moveLine, newColumns, setWidths, stackColumns, turnLine, type Line } from './pageLines.ts';
-import { blockAt, clearLook, colourBlocks, copiedText, deleteBlocks, duplicateBlocks, insertBlocks, insertFormula, lineMarkdown, linkAt, linkLooks, type LinkLook, menuWord, pagePlugins, pageViews, pastedText, selectedBlocks, setLink, shiftBlocks, tableAt, turnBlocks, turnInto, type BlockKind } from './pagePlugins.ts';
+import { blockAt, clearLook, copiedText, deleteBlocks, duplicateBlocks, insertBlocks, insertFormula, lineMarkdown, linkAt, linkLooks, type LinkLook, menuWord, pagePlugins, pageViews, pastedText, selectedBlocks, setLink, shiftBlocks, tableAt, turnBlocks, turnInto, type BlockKind } from './pagePlugins.ts';
 import { pageDocument, pageMarkdown, pageNodes, pageSchema } from './pageSchema.ts';
 import { newBoard, newTable, tableCsv, tableTransaction, type TableEdit } from './tableEdits.ts';
 
 const { marks, nodes } = pageSchema;
 interface Choice { key: string; label: string; hint?: string; group: string; icon: ReactNode; words?: string; run: () => void }
-type Open = { kind: 'ask'; part: PagePart; at: Place } | { kind: 'block'; pos: number; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'turn' } | { kind: 'colour' } | { kind: 'dock'; menu: DockMenu; at: Place } | { kind: 'link'; from: number; to: number; href: string };
+type Open = { kind: 'ask'; part: PagePart; at: Place } | { kind: 'block'; at: Place } | { kind: 'line'; axis: 'row' | 'column'; pos: number; at: Place; index: number } | { kind: 'tool'; menu: StripMenu; at: Place; up: boolean } | { kind: 'dock'; menu: DockMenu; at: Place } | { kind: 'link'; from: number; to: number; href: string };
 
 const isoDay = (days: number) => { const day = new Date(); day.setDate(day.getDate() + days); return day.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }); };
 
@@ -48,6 +51,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const [state, setState] = useState<EditorState | null>(null); const [open, setOpen] = useState<Open | null>(null); const [full, setFull] = useState(false); const [focused, setFocused] = useState(false);
 	const [over, setOver] = useState<{ pos: number; top: number; left: number; inner: boolean } | null>(null); const [cell, setCell] = useState<{ pos: number; row: number; column: number; rowBox: DOMRect; columnBox: DOMRect; table: DOMRect } | null>(null);
 	const [dismissed, setDismissed] = useState(''); const [pick, setPick] = useState(0); const [drop, setDrop] = useState<{ left: number; top: number; width: number; height: number } | null>(null); const embedding = useRef(false); const [sending, setSending] = useState(false);
+	/** The part of the tab the bar at the bottom belongs to. */ const [tab, setTab] = useState<HTMLElement | null>(null); const dock = useRef<HTMLDivElement>(null); /** While the mouse still selects, nothing floats in its way. */ const [pressing, setPressing] = useState(false); /** A selection whose bar was sent away with Escape. */ const [hushed, setHushed] = useState('');
 	const latest = useRef({ onChange, onOpenElement, limit, look, onPicture, menu: undefined as ((event: KeyboardEvent) => boolean) | undefined }); latest.current.onChange = onChange; latest.current.onOpenElement = onOpenElement; latest.current.limit = limit; latest.current.look = look; latest.current.onPicture = onPicture;
 
 	useEffect(() => {
@@ -60,7 +64,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			state: EditorState.create({ doc: pageDocument(value), plugins: [...pagePlugins(), linkLooks(() => latest.current.look)] }), nodeViews: pageViews, attributes: { class: 'markdown page-text', role: 'textbox', 'aria-multiline': 'true', 'aria-label': label, spellcheck: 'true' },
 			clipboardTextParser: (text, context, plain) => context.parent.type.spec.code || plain ? undefined as never : pastedText(text), clipboardTextSerializer: copiedText,
 			handleKeyDown: (_, event) => latest.current.menu?.(event) ?? false,
-			handleDOMEvents: { focus: () => { setFocused(true); return false; }, blur: () => { setFocused(false); return false; } },
+			handleDOMEvents: { focus: () => { setFocused(true); return false; }, blur: () => { setFocused(false); return false; }, mousedown: (editor, event) => { if (!event.button) { setHushed(''); setPressing(true); window.addEventListener('pointerup', () => setPressing(false), { once: true }); window.addEventListener('dragend', () => setPressing(false), { once: true }); } if (chosenPos(editor.state) !== undefined) { editor.dispatch(chooseNothing(editor.state.tr)); } return false; } },
 			handleClick: (editor, pos, event) => {
 				const link = (event.target as HTMLElement).closest('a'); const href = link?.getAttribute('href'); if (!href || event.button) { return false; }
 				if (href[0] === '#') { latest.current.onOpenElement(href.slice(1)); return true; }
@@ -81,6 +85,9 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		view.current = editor; setState(editor.state); if (!value.trim()) { editor.focus(); }
 		return () => { view.current = null; editor.destroy(); };
 	}, []);
+	useLayoutEffect(() => { setTab(place.current!.closest<HTMLElement>('.page-tab, .doc-panel, .document-pages') ?? place.current); }, []);
+	// A press somewhere else puts away what is open. Beside the text of the page it also lets go of the blocks.
+	useEffect(() => { const press = (event: PointerEvent) => { const target = event.target as HTMLElement; if (!place.current || target.closest('.page-float')) { return; } if (!askHeld.current) { setOpen(null); } const editor = view.current; if (editor && target.closest('.page-scroll')?.contains(editor.dom) && !target.closest('button, input, select, a')) { editor.dispatch(chooseNothing(editor.state.tr).setSelection(TextSelection.near(editor.state.selection.$to, -1))); } }; document.addEventListener('pointerdown', press); return () => document.removeEventListener('pointerdown', press); }, []);
 	// An undo on the canvas, or an edit made elsewhere, shows here too.
 	useEffect(() => { const editor = view.current; if (editor && value !== written.current) { written.current = value; const doc = pageDocument(value); editor.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, doc.content).setMeta('outside', true).setMeta('addToHistory', false)); } }, [value]);
 
@@ -109,8 +116,8 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		const link: Choice = { key: 'element', label: elements.some(item => item.group === 'Pages') ? 'Link a page or resource' : 'Link an element', hint: '@', group: 'Insert', icon: <MousePointer2/>, words: 'mention reference resource linked', run: say('@') };
 		const ask: Choice[] = help ? [{ key: 'ask', label: 'Ask AI', hint: 'Ctrl+J', group: 'AI', icon: <Sparkles/>, words: 'ai write generate summarise continue', run: () => { choose(() => undefined)(); startAsk(pagePart(now())); } }] : [];
 		const formula: Choice = { key: 'formula', label: 'Formula in this line', hint: 'Ctrl+Shift+M', group: 'Insert', icon: <Sigma/>, words: 'math equation tex latex inline', run: choose(() => insertFormula(now())) };
-		const paint = (type: MarkType, colour: MarkColour | null) => choose(() => { const line = caretLine(now()); if (!line) { return undefined; } const tr = colourLine(now(), line, type, colour); return now().selection.$from.parent.content.size ? tr : colour ? tr.addStoredMark(type.create({ colour })) : tr.removeStoredMark(type); });
-		const paints: Choice[] = searching?.word ? markColours.flatMap(colour => { const name = colour[0].toUpperCase() + colour.slice(1); return [{ key: 'ink-' + colour, label: name + ' text', group: 'Colour', icon: <Baseline/>, words: 'colour color letters', run: paint(marks.colour, colour) }, { key: 'back-' + colour, label: name + ' background', group: 'Colour', icon: <Highlighter/>, words: 'colour color highlight mark', run: paint(marks.highlight, colour) }]; }) : [];
+		const paint = (paint: Paint) => choose(() => { keepPaint(paint); const line = caretLine(now()); return line && now().selection.$from.parent.content.size ? colourLine(now(), line, paint.on === 'text' ? marks.colour : marks.highlight, paint.colour) : paintText(now(), paint); });
+		const paints: Choice[] = searching?.word ? markColours.flatMap(colour => { const name = colourName(colour); return [{ key: 'ink-' + colour, label: name + ' text', group: 'Colour', icon: <Baseline/>, words: 'colour color letters', run: paint({ on: 'text', colour }) }, { key: 'back-' + colour, label: name + ' background', group: 'Colour', icon: <Highlighter/>, words: 'colour color highlight mark', run: paint({ on: 'background', colour }) }]; }) : [];
 		if (table) { return [link, formula, ...dates, ...paints]; }
 		const step = (by: number) => choose(() => moveCaretLine(now(), by)); const inColumns = !!columnsAt(now().selection.$from);
 		const drawing = (key: string, label: string, text: string, icon: ReactNode, words: string): Choice => ({ key, label, group: 'Insert', icon, words, run: made(() => [nodes.code_block.create({ language: key }, pageSchema.text(text))]) });
@@ -136,8 +143,10 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	latest.current.menu = event => {
 		if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') { event.preventDefault(); startLink(); return true; }
 		if (help && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') { event.preventDefault(); startAsk(pagePart(now())); return true; }
-		if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === '/' || event.shiftKey && event.key.toLowerCase() === 'e')) { const line = lineAt(now().selection.$from); if (line) { event.preventDefault(); const spot = caret(now().selection.from); setOpen({ kind: 'block', pos: line.pos, at: { x: Math.min(spot.x, 48), y: spot.y + 4 } }); return true; } }
-		if (!searching || !choices.length || event.isComposing) { if (event.key === 'Escape' && open) { setOpen(null); event.stopPropagation(); return true; } if (event.key === 'Escape' && many) { event.stopPropagation(); run(now().tr.setSelection(TextSelection.near(now().selection.$to, -1))); return true; } return false; }
+		if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === '/' || event.shiftKey && event.key.toLowerCase() === 'e')) { const line = lineAt(now().selection.$from); if (line) { event.preventDefault(); const spot = caret(now().selection.from); openBlock(line.pos, { x: Math.min(spot.x, 48), y: spot.y + 4 }); return true; } }
+		if (held && !event.isComposing && blockKey(event)) { event.preventDefault(); return true; }
+		if (event.key === 'Escape' && selection && !open && hushed !== textKey) { setHushed(textKey); event.stopPropagation(); return true; }
+		if (!searching || !choices.length || event.isComposing) { if (event.key === 'Escape' && open) { setOpen(null); event.stopPropagation(); return true; } return false; }
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { setPick(at => (at + (event.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length); return true; }
 		if (event.key === 'Enter' || event.key === 'Tab') { choices[Math.min(pick, choices.length - 1)].run(); event.preventDefault(); return true; }
 		if (event.key === 'Escape') { setDismissed(wordKey); event.stopPropagation(); return true; }
@@ -149,7 +158,7 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const caret = (pos: number) => { try { const box = view.current!.coordsAtPos(pos); return { ...local(box.left, box.bottom), above: local(box.left, box.top).y }; } catch { return { x: 0, y: 0, above: 0 }; } };
 	const hover = (event: React.PointerEvent) => {
 		const editor = view.current; if (!editor || open || event.buttons) { return; }
-		const target = event.target as HTMLElement; if (target.closest('.page-handle, .page-grip')) { return; }
+		const target = event.target as HTMLElement; if (target.closest('.page-handle, .page-grip, .page-dock')) { return; }
 		const line = lineUnder(editor, event.clientX, event.clientY);
 		if (line) {
 			const { box } = line; const dom = editor.nodeDOM(line.pos) as HTMLElement; const text = line.node.type === nodes.list_item ? dom.querySelector('p') ?? dom : dom; const lead = parseFloat(getComputedStyle(text).lineHeight) || 20; const top = text.getBoundingClientRect().top;
@@ -175,41 +184,62 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 	const edit = (pos: number, change: TableEdit, at?: { row: number; column: number }) => run(tableTransaction(now(), pos, change, at));
 
 	/** Blocks that are chosen together; a selection inside one block is about its text. */
-	const chosen = state && !state.selection.empty && !(state.selection instanceof CellSelection) ? selectedBlocks(state) : undefined; const many = chosen && chosen.last > chosen.first ? chosen.last - chosen.first + 1 : 0;
-	const selection = open?.kind !== 'ask' && !many && state && !state.selection.empty && !(state.selection instanceof CellSelection) && state.selection instanceof TextSelection && state.selection.$from.parent.type !== nodes.code_block ? state.selection : null;
+	const across = state && !state.selection.empty && !(state.selection instanceof CellSelection) ? selectedBlocks(state) : undefined; const many = across && across.last > across.first ? across.last - across.first + 1 : 0;
+	const single = state && !many ? chosenPos(state) : undefined;
+	const selection = open?.kind !== 'ask' && !many && single === undefined && state && !state.selection.empty && !(state.selection instanceof CellSelection) && state.selection instanceof TextSelection && state.selection.$from.parent.type !== nodes.code_block ? state.selection : null;
+	const textKey = selection ? selection.from + '-' + selection.to : '';
+	useEffect(() => { setHushed(before => before === textKey ? before : ''); }, [textKey]);
 	const link = state && !selection && focused && open?.kind !== 'ask' ? linkAt(state) : undefined; const webLink = link && link.href[0] !== '#' ? link : undefined;
-	const has = (type: MarkType) => !!state && (state.selection.empty ? !!type.isInSet(state.storedMarks ?? state.selection.$from.marks()) : state.doc.rangeHasMark(state.selection.from, state.selection.to, type));
-	const toggle = (type: MarkType, attrs?: { colour: MarkColour }) => { const editor = view.current!; toggleMark(type, attrs)(editor.state, editor.dispatch); setOpen(null); editor.focus(); };
-	const strip = selection ?? (open?.kind === 'link' ? open : null); const spot = strip ? caret(strip.from) : webLink ? caret(webLink.from) : null;
+	const has = (type: MarkType) => !!state && hasLook(state.doc, state.selection.from, state.selection.to, type);
+	const strip = selection ?? (open?.kind === 'link' ? open : null); const spot = strip && !(selection && !open && (pressing || hushed === textKey)) ? caret(strip.from) : webLink ? caret(webLink.from) : null;
 	const count = state ? (state.doc.textBetween(0, state.doc.content.size, ' ', ' ').match(/[\p{L}\p{N}][\p{L}\p{N}'’_.-]*/gu)?.length ?? 0) : 0;
-	const current = state && caretLine(state); const kind = current && kindOfLine(state.doc, current);
-	/** Every selected block, or only the line the caret is in. */
-	const turnSelected = (kind: BlockKind) => { const line = caretLine(now()); const { first, last } = selectedBlocks(now()); run(line ? turnTo(line, kind) : turnBlocks(now(), first, last, kind)); };
-
 	const shut = () => { setOpen(null); view.current?.focus(); };
 	/** From the blocks that are chosen, or the one the caret is in, up to this one. */
-	const reach = (pos: number) => { const { doc } = now(); const here = doc.resolve(pos).index(0); const held = selectedBlocks(now()); const first = blockAt(doc, Math.min(held.first, here))!; const last = blockAt(doc, Math.max(here > held.last ? here : here < held.first ? held.last : here, 0))!; run(now().tr.setSelection(TextSelection.between(doc.resolve(first.pos + 1), doc.resolve(Math.max(first.pos + 1, last.pos + last.node.nodeSize - 1))))); };
+	const reach = (pos: number) => { const { doc, selection: { $anchor } } = now(); run(chooseBlocks(now().tr, $anchor.index(0), doc.resolve(pos).index(0))); };
 
 	/** A line, or all chosen blocks when it is one of them. */
 	const about = (pos: number) => {
 		const { doc } = state!; const node = doc.nodeAt(pos); if (!node) { return undefined; } const $pos = doc.resolve(pos); const line: Line = { pos, node };
-		if (!many || !chosen || $pos.depth || $pos.index() < chosen.first || $pos.index() > chosen.last) { return { line, node, $pos, from: pos, to: pos + node.nodeSize, first: $pos.index(0), last: $pos.index(0), size: 1 }; }
-		const end = blockAt(doc, chosen.last)!; return { line, node, $pos, from: blockAt(doc, chosen.first)!.pos, to: end.pos + end.node.nodeSize, first: chosen.first, last: chosen.last, size: many };
+		if (!many || !across || $pos.depth || $pos.index() < across.first || $pos.index() > across.last) { return { line, node, $pos, from: pos, to: pos + node.nodeSize, first: $pos.index(0), last: $pos.index(0), size: 1 }; }
+		const end = blockAt(doc, across.last)!; return { line, node, $pos, from: blockAt(doc, across.first)!.pos, to: end.pos + end.node.nodeSize, first: across.first, last: across.last, size: many };
 	};
 	type Block = NonNullable<ReturnType<typeof about>>;
+	/** What the block menu and the bar at the bottom are about. */
+	const held = state ? many ? about(blockAt(state.doc, across!.first)!.pos) : single === undefined ? undefined : about(single) : undefined;
+	/** The text of the blocks themselves, without the items below an item. */
+	const textOf = ({ size, line, from, to }: Block) => size === 1 && line.node.type === nodes.list_item ? { from: from + 1, to: from + 1 + line.node.firstChild!.nodeSize } : { from, to };
+	/** Does something with blocks and leaves them chosen, so that more can follow. */
+	const runOn = (block: Block, tr: Transaction | undefined) => run(tr && keepChosen(tr, { pos: block.line.pos, node: block.node, several: block.size > 1 }));
+	const openBlock = (pos: number, at: Place) => { const inside = many && across && !now().doc.resolve(pos).depth && now().doc.resolve(pos).index() >= across.first && now().doc.resolve(pos).index() <= across.last; if (!inside) { view.current!.dispatch(chooseLine(now().tr, pos)); } setOpen({ kind: 'block', at }); };
+	const letGo = () => run(chooseNothing(now().tr).setSelection(TextSelection.near(now().selection.$to, -1)));
+	const removeHeld = (block: Block) => run(block.size > 1 ? deleteBlocks(now(), block.first, block.last) : deleteLine(now(), block.line.pos)); const twice = (block: Block) => runOn(block, block.size > 1 ? duplicateBlocks(now(), block.first, block.last) : duplicateLine(now(), block.line.pos));
+	const stepOf = (block: Block, by: number) => block.size > 1 ? shiftBlocks(now(), block.first, block.last, by < 0 ? -1 : 1) : moveLine(now(), block.line.pos, by);
+	const together = (block: Block) => { if (block.size === 1 && block.node.type === nodes.group) { run(ungroup(now(), block.line.pos)); } else { run(groupBlocks(now(), block.from, block.to)); } };
+	const groupRound = (block: Block) => block.size === 1 && block.node.type === nodes.group ? block.line.pos : groupAt(now().doc, block.line.pos);
+	/** The keys while blocks are chosen, also from inside the menu. */
+	const blockKey = (event: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): boolean => {
+		if (!held || !state) { return false; } const main = event.ctrlKey || event.metaKey; const letter = event.key.toLowerCase(); const up = event.key === 'ArrowUp'; const menu = open?.kind === 'block' || open?.kind === 'dock';
+		if (main && !event.altKey && letter === 'd' && !event.shiftKey) { twice(held); return true; } if (main && !event.altKey && letter === 'g') { if (event.shiftKey) { const group = groupRound(held); if (group !== undefined) { run(ungroup(now(), group)); } } else { together(held); } return true; }
+		if (!main && !event.altKey && (event.key === 'Backspace' || event.key === 'Delete')) { removeHeld(held); return true; } if ((main && event.shiftKey || event.altKey && !main) && (up || event.key === 'ArrowDown')) { const tr = stepOf(held, up ? -1 : 1); if (tr) { runOn(held, tr); } return true; }
+		if (menu || main || event.altKey) { return false; } if (event.key === 'Escape') { letGo(); return true; } if (event.key === 'Enter' && !event.shiftKey) { letGo(); return true; }
+		if (event.shiftKey && (up || event.key === 'ArrowDown')) { run(stretchChoice(now(), up ? -1 : 1)); return true; }
+		if (up || event.key === 'ArrowDown') { const next = nextLine(state.doc, up || held.size === 1 ? held.line.pos : blockAt(state.doc, held.last)!.pos, up ? -1 : 1, pos => { const dom = view.current!.nodeDOM(pos); return dom instanceof HTMLElement && dom.offsetHeight > 0; }); if (next !== undefined) { run(chooseLine(now().tr, next).scrollIntoView()); } return true; } return false;
+	};
 	const turned = (block: Block, kind: BlockKind) => block.size > 1 ? turnBlocks(now(), block.first, block.last, kind) : turnTo(block.line, kind);
-	const turnRows = (block: Block): Item[] => {
-		const is = block.size > 1 ? undefined : kindOfLine(state!.doc, block.line);
-		const row = (kind: BlockKind, name?: string): Row => { const item = turns.find(turn => turn.kind === kind); return { label: name ?? item?.label ?? calloutKinds[kind as CalloutKind], icon: item && kind !== 'note' ? item.icon : <Info/>, keys: item?.hint, on: is === kind, off: is !== kind && !turned(block, kind), run: () => run(turned(block, kind)) }; };
-		const branch = (label: string, icon: ReactNode, kinds: readonly BlockKind[], names?: Readonly<Record<string, string>>): Branch => ({ label, icon, on: !!is && kinds.includes(is), more: kinds.map(kind => row(kind, names?.[kind])) });
-		return [row('text'), branch('Heading', <Heading1/>, ['h1', 'h2', 'h3', 'h4']), branch('List', <List/>, ['bullets', 'numbers']), row('tasks', 'To-do'), row('quote'), row('toggle'), branch('Callout', <Info/>, Object.keys(calloutKinds) as CalloutKind[], calloutKinds), row('code')];
-	};
+	const kindOf = (block: Block): BlockKind | undefined => { if (block.size === 1) { return kindOfLine(state!.doc, block.line); } const kinds = new Set(Array.from({ length: block.size }, (_, at) => kindOfLine(state!.doc, blockAt(state!.doc, block.first + at)!))); return kinds.size === 1 ? [...kinds][0] : undefined; };
+	const turnRow = (block: Block, kind: BlockKind, name?: string): Row => { const item = turns.find(turn => turn.kind === kind); const is = kindOf(block); return { label: name ?? item?.label ?? calloutKinds[kind as CalloutKind], icon: item && kind !== 'note' ? item.icon : <Info/>, keys: item?.hint, on: is === kind, off: is !== kind && !turned(block, kind), run: () => runOn(block, turned(block, kind)) }; };
+	const headingRows = (block: Block): Row[] => [turnRow(block, 'text', 'Standard'), ...(['h1', 'h2', 'h3', 'h4'] as const).map(kind => turnRow(block, kind))]; const listRows = (block: Block): Row[] => [turnRow(block, 'bullets'), turnRow(block, 'numbers')];
+	/** Whether the blocks hold text that can become another kind. */
+	const canTurn = (block: Block) => block.size > 1 || !!kindOfLine(state!.doc, block.line);
+	const noLook = (block: Block) => block.size === 1 && (block.node.type === nodes.code_block || block.node.type === nodes.horizontal_rule);
+	/** Everything a block can become besides a heading, a list and the like. */
+	const moreRows = (block: Block): Item[] => [...(canTurn(block) ? [turnRow(block, 'text'), turnRow(block, 'code'), { head: 'Callout' }, ...(Object.keys(calloutKinds) as CalloutKind[]).map(kind => turnRow(block, kind, calloutKinds[kind]))] : []), ...(block.node.type === nodes.list_item && block.size === 1 || !moves.length ? [] : [{ head: 'A place of its own' }, ...moves.map((item): Row => ({ label: item.label, icon: item.icon, off: sending || !asPage(state!, block.from, block.to), run: () => send(block, item) }))])];
+	/** The colours for blocks, or for the text that is selected. */
 	const colourRows = (block?: Block): Item[] => {
-		// At the caret the next words take the colour; words that are chosen take it themselves.
-		const paint = (type: MarkType) => (colour: MarkColour | null) => { const { tr, selection: { from, to, empty } } = now(); run(block ? block.size > 1 ? colourBlocks(now(), block.first, block.last, type, colour) : colourLine(now(), block.line, type, colour) : empty ? colour ? tr.addStoredMark(type.create({ colour })) : tr.removeStoredMark(type) : colour ? tr.addMark(from, to, type.create({ colour })) : tr.removeMark(from, to, type)); };
-		return [{ head: 'Text' }, { swatches: paint(marks.colour), ink: true }, { head: 'Background' }, { swatches: paint(marks.highlight) }];
+		const { from, to } = block ? textOf(block) : state!.selection;
+		return [{ colours: { text: colourHere(state!.doc, from, to, marks.colour), background: colourHere(state!.doc, from, to, marks.highlight), clear: () => run(clearLook(now(), from, to)), pick: (on, colour) => { const type = on === 'text' ? marks.colour : marks.highlight; run(colour ? now().tr.addMark(from, to, type.create({ colour })) : now().tr.removeMark(from, to, type)); } } }];
 	};
-	const tagRows = (block: Block): Item[] => { const tag = (name: string | undefined) => run(name ? tagBlocks(now(), block.first, block.last, name) : undefined); return [{ ask: 'New tag', done: text => tag(tagName(text)) }, ...[...new Set([...tagsIn(state!.doc.textBetween(0, state!.doc.content.size, '\n', ' ')), ...tags ?? []])].slice(0, 12).map((name): Row => ({ label: name, icon: <Hash/>, run: () => tag(name) }))]; };
+	const tagRows = (block: Block): Item[] => { const tag = (name: string | undefined) => runOn(block, name ? tagBlocks(now(), block.first, block.last, name) : undefined); return [{ ask: 'New tag', done: text => tag(tagName(text)) }, ...[...new Set([...tagsIn(state!.doc.textBetween(0, state!.doc.content.size, '\n', ' ')), ...tags ?? []])].slice(0, 12).map((name): Row => ({ label: name, icon: <Hash/>, run: () => tag(name) }))]; };
 	/** To a page or a card of its own. The text only goes once it is safely there. */
 	const send = (block: Block, move: PageMove) => {
 		const made = asPage(now(), block.from, block.to); const editor = view.current; setOpen(null); if (!made || !editor) { return; }
@@ -217,16 +247,16 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		void move.go(made.title, made.body).catch(() => undefined).then(ref => { const there = view.current; setSending(false); if (!there) { return; } const part = ref === undefined ? undefined : askedNow(there.state, made.part); there.dispatch(part ? linkInstead(there.state, part, made.title, ref!) : markAsked(there.state, null)); if (part) { there.dispatch(markAsked(there.state, null)); } there.focus(); });
 	};
 	const moveRows = (block: Block): Item[] => {
-		const { size, first, last, line, node } = block; const step = (by: number) => size > 1 ? shiftBlocks(state!, first, last, by < 0 ? -1 : 1) : moveLine(state!, line.pos, by); const move = (label: string, icon: ReactNode, by: number, keys?: string): Row => { const tr = step(by); return { label, icon, keys, off: !tr, run: () => run(tr) }; };
-		return [move('Up', <ArrowUp/>, -1, 'Ctrl+Shift+↑'), move('Down', <ArrowDown/>, 1, 'Ctrl+Shift+↓'), ...(size > 1 ? [] : [move('To the top', <ArrowUpToLine/>, -Infinity), move('To the bottom', <ArrowDownToLine/>, Infinity)]), ...(node.type === nodes.list_item && size === 1 || !moves.length ? [] : [{ line: true } as const, ...moves.map((item): Row => ({ label: item.label, icon: item.icon, off: sending || !asPage(state!, block.from, block.to), run: () => send(block, item) }))])];
+		const move = (label: string, icon: ReactNode, by: number, keys?: string): Row => ({ label, icon, keys, off: !stepOf(block, by), run: () => runOn(block, stepOf(block, by)) });
+		return [move('Up', <ArrowUp/>, -1, 'Ctrl+Shift+↑'), move('Down', <ArrowDown/>, 1, 'Ctrl+Shift+↓'), ...(block.size > 1 ? [] : [move('To the top', <ArrowUpToLine/>, -Infinity), move('To the bottom', <ArrowDownToLine/>, Infinity)])];
 	};
+	const emojiRows = (block: Block): Item[] => { const starts = block.size > 1 ? Array.from({ length: block.size }, (_, at) => blockAt(state!.doc, block.first + at)!.pos) : [block.line.pos]; const put = (sign?: string) => runOn(block, emojiBlocks(now(), starts, sign)); return [{ find: 'Search emoji', rows: search => [...(search ? [] : [{ label: 'No emoji', icon: <Eraser/>, run: () => put() }]), ...(search ? findEmoji(search, 30) : emoji.slice(0, 30)).map((item): Row => ({ label: item.words.split(' ')[0], keys: item.words.split(' ').slice(1, 3).join(' '), icon: <i className="page-emoji">{item.sign}</i>, run: () => put(item.sign) }))] }]; };
 	const copied = (block: Block) => block.size > 1 ? pageMarkdown(nodes.doc.create(null, state!.doc.slice(block.from, block.to).content)) : lineMarkdown(state!.doc, block.line.pos);
-	const copyRows = (block: Block): Item[] => { const copy = (text: string) => { void navigator.clipboard.writeText(text).catch(() => undefined); shut(); }; const { line, first, last, size } = block; return [
-		{ label: 'Copy as Markdown', keys: 'Ctrl+Shift+C', icon: <Copy/>, run: () => copy(copied(block)) }, { label: 'Copy the words only', icon: <Type/>, run: () => copy(state!.doc.textBetween(block.from, block.to, '\n', ' ').trim()) }, ...(size === 1 && line.node.type === nodes.table ? [{ label: 'Copy as CSV', icon: <Table/>, run: () => copy(tableCsv(line.node)) }] : []),
-		{ label: 'Duplicate', keys: 'Ctrl+D', icon: <CopyPlus/>, run: () => run(size > 1 ? duplicateBlocks(now(), first, last) : duplicateLine(now(), line.pos)) }]; };
+	const copyRows = (block: Block): Item[] => { const copy = (text: string) => { void navigator.clipboard.writeText(text).catch(() => undefined); shut(); }; const { line, size } = block; return [
+		{ label: 'Copy as Markdown', keys: 'Ctrl+Shift+C', icon: <Copy/>, run: () => copy(copied(block)) }, { label: 'Copy the words only', icon: <Type/>, run: () => copy(state!.doc.textBetween(block.from, block.to, '\n', ' ').trim()) }, ...(size === 1 && line.node.type === nodes.table ? [{ label: 'Copy as CSV', icon: <Table/>, run: () => copy(tableCsv(line.node)) }] : [])]; };
 	const askBlock = ({ node, size, from, to }: Block) => startAsk(pagePart(now(), node.type === nodes.list_item && size === 1 ? { from: from + 2, to: Math.max(from + 3, from + 2 + node.firstChild!.content.size) } : { from, to }));
 	const blockMenu = (block: Block): Item[] => {
-		const { line, node, $pos, size, first, last } = block; const { pos } = line; const one = size === 1; const is = kindOfLine(state!.doc, line); const plain = one && (node.type === nodes.code_block || node.type === nodes.horizontal_rule); const columns = columnsAt($pos);
+		const { line, node, $pos, size } = block; const { pos } = line; const one = size === 1; const is = kindOf(block); const plain = noLook(block); const columns = columnsAt($pos);
 		const alone = one && node.type === nodes.paragraph && node.childCount === 1 ? marks.link.isInSet(node.firstChild!.marks)?.attrs.href as string | undefined : undefined; const page = alone && /^#(wiki|embed)\//.exec(alone)?.[1];
 		const own: Item[] = [
 			...(onDraw && one && node.type === nodes.code_block && /^(?:mermaid|dbml|sql)$/i.test(node.attrs.language ?? '') ? [{ label: 'Draw on the canvas', icon: <GitFork/>, run: () => { onDraw(node.textContent); shut(); } }] : []),
@@ -234,36 +264,48 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 			...(node.type === nodes.table && one ? [{ label: 'Add a row', icon: <Plus/>, run: () => edit(pos, { do: 'insert', axis: 'row', at: node.childCount }, { row: node.childCount, column: 0 }) }] : []),
 			...(columns ? [{ head: 'Columns' }, { grid: [...(columns.node.childCount === 2 ? [['Wide left column', [2, 1]], ['Equal columns', [1, 1]], ['Wide right column', [1, 2]]] as const : [['Equal columns', columns.node.content.content.map(() => 1)]] as const).map(([label, widths]): Pick => ({ label, icon: <span className="page-widths">{widths.map((width, at) => <i key={at} style={{ flexGrow: width }}/>)}</span>, run: () => run(setWidths(now(), columns.pos, widths)) })), { label: 'Add a column', icon: <Plus/>, off: columns.node.childCount > 3, run: () => run(addColumn(now(), columns.pos, columns.index + 1)) }, { label: 'Put below each other', icon: <Rows3/>, run: () => run(stackColumns(now(), columns.pos)) }] }] : [])];
 		return [
-			...(help ? [{ label: 'Ask AI', keys: 'Ctrl+J', icon: <Sparkles/>, run: () => askBlock(block) }, { line: true } as const] : []),
-			...(is || !one ? [...(one ? [] : [{ head: `Turn ${size} blocks into` }]), ...turnRows(block), { line: true } as const] : []), ...(own.length ? [...own, { line: true } as const] : []),
-			...(plain ? [] : [{ label: 'Colour', icon: <Baseline/>, more: colourRows(block) }]), ...(tags && !plain ? [{ label: 'Tag', icon: <Hash/>, more: tagRows(block) }] : []),
-			{ label: 'Move', icon: <MoveVertical/>, more: moveRows(block) }, { label: 'Copy', icon: <Copy/>, more: copyRows(block) },
-			{ label: 'Delete', icon: <Trash2/>, danger: true, run: () => run(one ? deleteLine(now(), pos) : deleteBlocks(now(), first, last)) }
+			...(canTurn(block) ? [
+				{ label: `Hierarchy (${is && /^h\d$/.test(is) ? 'Heading ' + is[1] : 'Standard'})`, icon: <Heading/>, on: !!is && /^h\d$/.test(is), more: headingRows(block) }, { label: 'List', icon: <List/>, on: is === 'bullets' || is === 'numbers', more: listRows(block) },
+				turnRow(block, 'tasks', 'To-do'), turnRow(block, 'quote'), turnRow(block, 'toggle')].map(row => 'keys' in row ? { ...row, keys: undefined } : row) : []),
+			node.type === nodes.group && one ? { label: 'Ungroup', keys: 'Ctrl+G', icon: <Ungroup/>, run: () => together(block) } : { label: 'Group', keys: 'Ctrl+G', icon: <Group/>, run: () => together(block) },
+			...(!(node.type === nodes.group && one) && groupRound(block) !== undefined ? [{ label: 'Choose the whole group', icon: <SquareDashed/>, run: () => run(chooseLine(now().tr, groupRound(block)!)) }, { label: 'Ungroup', keys: 'Ctrl+Shift+G', icon: <Ungroup/>, run: () => run(ungroup(now(), groupRound(block)!)) }] : []),
+			{ line: true }, ...(help ? [{ label: 'AI assistant…', keys: 'Ctrl+J', icon: <Sparkles/>, run: () => askBlock(block) }, { line: true } as const] : []), ...(own.length ? [...own, { line: true } as const] : []),
+			...(moreRows(block).length ? [{ label: 'Turn into…', icon: <Redo/>, more: moreRows(block) }] : []), ...(plain ? [] : [{ label: 'Colour', icon: <Palette/>, more: colourRows(block) }]), ...(tags && !plain ? [{ label: 'Tag', icon: <Tag/>, more: tagRows(block) }] : []),
+			{ label: 'Move', icon: <MoveVertical/>, more: moveRows(block) }, { label: 'Copy', icon: <Copy/>, more: copyRows(block) }, { label: 'Duplicate', keys: 'Ctrl+D', icon: <CopyPlus/>, run: () => twice(block) },
+			{ label: 'Remove', keys: 'Backspace', icon: <Trash2/>, danger: true, run: () => removeHeld(block) }
 		];
 	};
 	/** Everything that can be put in, below the line of the caret. */
 	const insertRows = (): Item[] => {
 		const sign = (text: string) => () => { const { $from } = now().selection; const before = $from.parent.textBetween(0, $from.parentOffset, ' ', ' '); run(now().tr.insertText((before && !/\s$/.test(before) ? ' ' : '') + text).scrollIntoView()); }; const all = slash(); const one = (key: string): Item[] => { const item = all.find(choice => choice.key === key); return item ? [{ label: item.label, icon: item.icon, run: item.run }] : []; }; const some = (test: (item: Choice) => boolean) => all.filter(test).map((item): Row => ({ label: item.label, icon: item.icon, keys: item.group === 'Date' ? item.hint : undefined, run: item.run }));
+		/** Text that is selected stays as it is; what is added comes after it. */ const after = (item: Item): Item => 'more' in item ? { ...item, more: item.more.map(after) } : 'run' in item ? { ...item, run: () => { const { selection: held } = now(); if (!held.empty) { view.current!.dispatch(now().tr.setSelection(TextSelection.near(held.$to, -1))); } item.run(); } } : item;
 		const layout = [...some(item => item.key.startsWith('columns-')), ...one('rule')]; const groups = some(item => item.group === 'Page');
-		return [{ label: elements.some(item => item.group === 'Pages') ? 'Link a page or resource' : 'Link an element', keys: '@', icon: <MousePointer2/>, run: sign('@') }, { label: 'Emoji', keys: ':', icon: <Smile/>, run: sign(':') }, { label: 'Date', icon: <Calendar/>, more: some(item => item.group === 'Date') }, { line: true }, ...one('table'), ...one('board'), ...one('mermaid'), ...one('dbml'), ...(inTable ? [] : [{ label: 'Code', icon: <CodeXml/>, run: () => { run(insertBlocks(now(), [nodes.code_block.create()])); } }]), ...one('formula'), ...one('embed'), ...(layout.length ? [{ label: 'Layout', icon: <Columns2/>, more: layout }] : []), ...(inTable ? [] : [{ label: 'Callout', icon: <Info/>, more: some(item => item.key in calloutKinds) }]), ...(groups.length && !inTable ? [{ line: true } as const, { label: 'Template', icon: <FileText/>, more: groups }] : [])];
+		const rows: Item[] = [{ label: elements.some(item => item.group === 'Pages') ? 'Link a page or resource' : 'Link an element', keys: '@', icon: <MousePointer2/>, run: sign('@') }, { label: 'Emoji', keys: ':', icon: <Smile/>, run: sign(':') }, { label: 'Date', icon: <Calendar/>, more: some(item => item.group === 'Date') }, { line: true }, ...one('table'), ...one('board'), ...one('mermaid'), ...one('dbml'), ...(inTable ? [] : [{ label: 'Code', icon: <CodeXml/>, run: () => { run(insertBlocks(now(), [nodes.code_block.create()])); } }]), ...one('formula'), ...one('embed'), ...(layout.length ? [{ label: 'Layout', icon: <Columns2/>, more: layout }] : []), ...(inTable ? [] : [{ label: 'Callout', icon: <Info/>, more: some(item => item.key in calloutKinds) }]), ...(groups.length && !inTable ? [{ line: true } as const, { label: 'Template', icon: <FileText/>, more: groups }] : [])]; return rows.map(after);
 	};
-	const dockMenu = (menu: DockMenu): Item[] => {
-		if (menu === 'insert') { return insertRows(); } if (menu === 'colour' && !many) { return colourRows(); }
-		if (menu === 'heading' || menu === 'list') { return (menu === 'heading' ? ['text', 'h1', 'h2', 'h3', 'h4'] as const : ['bullets', 'numbers', 'tasks'] as const).map((wanted): Row => { const item = turns.find(turn => turn.kind === wanted)!; return { label: item.label, icon: item.icon, keys: item.hint, on: kind === wanted, run: () => turnSelected(menu === 'list' && kind === wanted ? 'text' : wanted) }; }); }
-		const block = chosen && about(blockAt(state!.doc, chosen.first)!.pos); if (!block) { return []; } return menu === 'turn' ? turnRows(block) : menu === 'colour' ? colourRows(block) : menu === 'tag' ? tagRows(block) : menu === 'move' ? moveRows(block) : copyRows(block);
+	/** The text that is selected becomes a link to what is picked. */
+	const mentionRows = (): Item[] => {
+		const { from, to } = state!.selection; const goTo = (ref: string) => () => run(now().tr.removeMark(from, to, marks.link).addMark(from, to, marks.link.create({ href: '#' + ref }))); const words = state!.doc.textBetween(from, to, ' ', ' ').trim().slice(0, 60);
+		return [{ find: elements.some(item => item.group === 'Pages') ? 'Search pages and resources' : 'Search elements', rows: search => [...elements.filter(item => matches(item.title + ' ' + item.type + ' ' + item.ref, search)).slice(0, 30).map((item): Row => ({ label: item.title, keys: item.type, icon: item.icon ? <img src={item.icon} alt=""/> : item.group === 'Pages' ? <FileText/> : <MousePointer2/>, run: goTo(item.ref) })), ...(newPageRef && (search || words) && !elements.some(item => item.title.toLowerCase() === (search || words).toLowerCase()) ? [{ label: `New page “${search || words}”`, icon: <Plus/>, run: goTo(newPageRef(search || words)) }] : [])] }];
 	};
+	const toolMenu = (menu: StripMenu): Item[] => menu === 'colour' ? colourRows() : menu === 'insert' ? insertRows() : mentionRows();
+	const dockMenu = (menu: DockMenu, block: Block): Item[] => menu === 'heading' ? headingRows(block) : menu === 'list' ? listRows(block) : menu === 'emoji' ? emojiRows(block) : menu === 'colour' ? colourRows(block) : menu === 'turn' ? moreRows(block) : menu === 'tag' ? tagRows(block) : moveRows(block);
 	/** Where the blocks are that a menu or the bar is about. */
 	const picked = ((): React.CSSProperties | null => {
-		const editor = view.current; if (!editor || !state || open?.kind === 'ask' || open?.kind !== 'block' && !many) { return null; } const block = about(open?.kind === 'block' ? open.pos : blockAt(state.doc, chosen!.first)!.pos); if (!block) { return null; }
+		const editor = view.current; const block = held; if (!editor || !state || open?.kind === 'ask' || !block) { return null; }
 		const top = editor.nodeDOM(block.size > 1 ? block.from : block.line.pos); const end = block.size > 1 ? editor.nodeDOM(blockAt(state.doc, block.last)!.pos) : top; if (!(top instanceof HTMLElement) || !(end instanceof HTMLElement)) { return null; }
 		const one = top.getBoundingClientRect(); const two = end.getBoundingClientRect(); const spot = local(one.left, one.top); return { left: spot.x - 6, top: spot.y - 3, width: Math.max(one.width, two.width) + 12, height: two.bottom - one.top + 6 };
 	})();
 
-	return <div className={'page-editor' + (many ? ' is-choosing' : '')} ref={place} onKeyDown={event => { if (event.defaultPrevented) { event.stopPropagation(); } }} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip, .page-ask') && !(open.kind === 'ask' && askHeld.current) && !(event.target as HTMLElement).closest('.page-dock')) { setOpen(null); } }}>
+	// The bar takes room at the bottom, and what it is about stays in sight.
+	useEffect(() => { if (!held || many) { return; } const dom = view.current?.nodeDOM(held.line.pos); const scroll = place.current?.closest('.page-scroll')?.getBoundingClientRect(); if (dom instanceof HTMLElement && scroll) { const box = dom.getBoundingClientRect(); if (box.bottom > scroll.bottom - 8 && box.height < scroll.height) { dom.scrollIntoView({ block: 'nearest' }); } } }, [single]);
+	const middle = selection && spot ? caret(selection.to).above === spot.above ? (caret(selection.to).x + spot.x) / 2 : (() => { const box = (view.current!.domAtPos(selection.from).node.parentElement?.closest('p, h3, h4, h5, h6, td, th, li') ?? view.current!.dom).getBoundingClientRect(); return local(box.left + box.width / 2, 0).x; })() : undefined;
+	const above = !!spot && !!place.current && local(0, roomOf(place.current)?.top ?? 0).y < spot.above - 50;
+
+	return <div className={'page-editor page-float' + (held ? ' is-choosing' : '')} ref={place} onKeyDown={event => { if (event.defaultPrevented) { event.stopPropagation(); } }} onPointerMove={hover} onPointerLeave={() => { if (!open) { setOver(null); setCell(null); } }} onMouseDown={event => { if (open && !(event.target as HTMLElement).closest('.page-menu, .page-strip, .page-ask') && !(open.kind === 'ask' && askHeld.current) && !(event.target as HTMLElement).closest('.page-dock')) { setOpen(null); } }}>
 		<div ref={host} onClick={event => { if (event.target === event.currentTarget) { view.current?.focus(); } }}/>
 		{over && state && over.pos < state.doc.content.size && <div className={'page-handle' + (over.inner ? ' is-inner' : '')} style={{ top: over.top, left: over.left, /* The handle holds the pointer for the whole drag. */ opacity: drop ? 0 : undefined }}>
 			<button type="button" tabIndex={-1} aria-label="Add a block below" title="Add a line below. Alt+click adds it above" onMouseDown={event => event.preventDefault()} onClick={event => run(addLine(now(), over.pos, event.altKey, '/'))}><Plus size={14}/></button>
-			<button type="button" tabIndex={-1} aria-label="Move or change this block" title="Click to change this line. Shift+click chooses the blocks up to here. Drag to move it; at the right edge of another block it goes beside that block" onPointerDown={event => { const { pos } = over; const at = { x: over.left, y: over.top + 24 }; const more = event.shiftKey; const spot = (next: PointerEvent) => dropUnder(view.current!, pos, next.clientX, next.clientY); drag(event, next => { const found = spot(next); setDrop(found && { ...found.line, left: local(found.line.left, 0).x, top: local(0, found.line.top).y } || null); }, (next, moved) => { setDrop(null); if (!moved && more) { reach(pos); return; } if (!moved) { setOpen({ kind: 'block', pos, at }); return; } const found = spot(next); run(found && dropLine(now(), pos, found.drop)); }); }}><GripVertical size={14}/></button>
+			<button type="button" tabIndex={-1} aria-label="Move or change this block" title="Click to change this line. Shift+click chooses the blocks up to here. Drag to move it; at the right edge of another block it goes beside that block" onPointerDown={event => { const { pos } = over; /* Beside the block where there is room for it, so that the block stays in sight. */ const beside = !over.inner && event.currentTarget.getBoundingClientRect().left - roomOf(event.currentTarget)!.left > 250; const at = beside ? { x: local(event.currentTarget.getBoundingClientRect().left, 0).x - 238, y: over.top - 6 } : (() => { const dom = view.current!.nodeDOM(pos); const box = dom instanceof HTMLElement ? dom.getBoundingClientRect() : undefined; return { x: over.left, y: box && box.height < 220 ? local(0, box.bottom).y + 6 : over.top + 24 }; })(); const more = event.shiftKey; const spot = (next: PointerEvent) => dropUnder(view.current!, pos, next.clientX, next.clientY); drag(event, next => { const found = spot(next); setDrop(found && { ...found.line, left: local(found.line.left, 0).x, top: local(0, found.line.top).y } || null); }, (next, moved) => { setDrop(null); if (!moved && more) { reach(pos); return; } if (!moved) { openBlock(pos, at); return; } const found = spot(next); run(found && dropLine(now(), pos, found.drop)); }); }}><GripVertical size={14}/></button>
 		</div>}
 		{drop && <div className="page-drop" style={drop}/>}
 		{cell && !open && (() => { const top = local(cell.columnBox.left, cell.table.top); const side = local(cell.table.left, cell.rowBox.top); const end = local(cell.table.right, cell.table.bottom);
@@ -275,17 +317,13 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 				<button type="button" tabIndex={-1} className="page-grip is-add" aria-label="Add a row" title="Add a row" style={{ left: side.x, top: end.y + 2, width: cell.table.width, height: 14 }} onMouseDown={event => event.preventDefault()} onClick={() => { const rows = now().doc.nodeAt(cell.pos)!.childCount; edit(cell.pos, { do: 'insert', axis: 'row', at: rows }, { row: rows, column: 0 }); }}><Plus size={11}/></button>
 			</>; })()}
 
-		{spot && (open?.kind !== 'block' && open?.kind !== 'line' && open?.kind !== 'dock') && <div className="page-strip" role="toolbar" aria-label="Text" style={{ left: spot.x, top: spot.above > 46 ? spot.above - 42 : spot.y + 6 }} ref={fit} onMouseDown={event => { if (!(event.target as HTMLElement).closest('input')) { event.preventDefault(); } }}>
+		{spot && (open?.kind !== 'block' && open?.kind !== 'line' && open?.kind !== 'dock') && <div className={'page-strip' + (middle === undefined || open?.kind === 'link' ? '' : ' is-middle')} role="toolbar" aria-label="Text" style={{ left: open?.kind === 'link' ? spot.x : middle ?? spot.x, ...(above ? { bottom: `calc(100% - ${spot.above - 6}px)` } : { top: (selection ? caret(selection.to).y : spot.y) + 8 }) }} ref={fit} onMouseDown={event => { if (!(event.target as HTMLElement).closest('input')) { event.preventDefault(); } }}>
 			{open?.kind === 'link' ? <form onSubmit={event => { event.preventDefault(); run(setLink(now(), open.from, open.to, String(new FormData(event.currentTarget).get('link')))); }}><input name="link" aria-label="Web address" autoFocus placeholder="https://…" defaultValue={open.href} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(null); view.current?.focus(); } }}/><button type="submit">Apply</button>{open.href && <button type="button" onClick={() => run(setLink(now(), open.from, open.to, ''))}>Remove</button>}</form>
 				: webLink && !selection ? <><a href={webLink.href} target="_blank" rel="noreferrer noopener" title={webLink.href}><ExternalLink size={13}/>Open</a><button type="button" onClick={() => setOpen({ kind: 'link', ...webLink })}>Edit link</button></> : <>
-					{help && <><button type="button" className="is-ask" title="Ask AI about this text (Ctrl+J)" onClick={() => startAsk(pagePart(now()))}><Sparkles size={14}/>Ask AI</button><i/></>}
-					{!inTable && <button type="button" className="is-wide" aria-expanded={open?.kind === 'turn'} onClick={() => setOpen(open?.kind === 'turn' ? null : { kind: 'turn' })}>{turns.find(item => item.kind === kind)?.label ?? (kind && kind in calloutKinds ? 'Callout' : 'Text')}<ChevronDown size={12}/></button>}
-					{([['Bold', marks.bold, Bold, 'Ctrl+B'], ['Italic', marks.italic, Italic, 'Ctrl+I'], ['Underline', marks.underline, Underline, 'Ctrl+U'], ['Strikethrough', marks.strike, Strikethrough, 'Ctrl+Shift+S'], ['Code', marks.code, CodeXml, 'Ctrl+E']] as const).map(([name, type, Icon, keys]) => <button key={name} type="button" aria-label={name} title={`${name} (${keys})`} aria-pressed={has(type)} onClick={() => toggle(type)}><Icon size={14}/></button>)}
-					<button type="button" aria-label="Colour" title="Text colour and highlight" aria-expanded={open?.kind === 'colour'} aria-pressed={has(marks.highlight) || has(marks.colour)} onClick={() => setOpen(open?.kind === 'colour' ? null : { kind: 'colour' })}><Baseline size={14}/><ChevronDown size={11}/></button>
-					<button type="button" aria-label="Link" title="Link (Ctrl+K)" aria-pressed={has(marks.link)} onClick={startLink}><Link size={14}/></button>
+					{selection && <PageStrip has={has} open={open?.kind === 'tool' ? open.menu : undefined} toggle={type => run(toggleLook(now(), now().selection.from, now().selection.to, type))} link={startLink} formula={insertFormula(state!) ? () => run(insertFormula(now())) : undefined}
+						indent={indent(state!) ? () => { indent(now(), view.current!.dispatch); shut(); } : undefined} outdent={outdent(state!) ? () => { outdent(now(), view.current!.dispatch); shut(); } : undefined} ask={help && (() => startAsk(pagePart(now())))}
+						show={(menu, button) => { const box = button.getBoundingClientRect(); const room = roomOf(button)!; const up = box.top - room.top > Math.min(menu === 'colour' ? 400 : 320, (room.bottom - room.top) / 2); setOpen(open?.kind === 'tool' && open.menu === menu ? null : { kind: 'tool', menu, up, at: local(box.left - (menu === 'colour' ? 130 : 60), up ? box.top - 8 : box.bottom + 8) }); }}/>}
 				</>}
-			{open?.kind === 'turn' && current && <div className="page-menu" role="menu">{turns.map(item => <button key={item.kind} type="button" role="menuitemradio" aria-checked={kind === item.kind} onClick={() => turnSelected(item.kind)}>{item.icon}<span>{item.label}</span></button>)}</div>}
-			{open?.kind === 'colour' && <div className="page-menu is-colours" role="menu"><Rows items={colourRows()}/><button type="button" role="menuitem" onClick={() => { const { from, to } = now().selection; run(clearLook(now(), from, to)); }}><RemoveFormatting/><span>Plain text</span><small>Alt+Shift+X</small></button></div>}
 		</div>}
 
 		{searching && choices.length > 0 && <div className="page-menu is-search" role="listbox" aria-label={searching.sign === '/' ? 'Blocks' : 'Elements'} style={{ left: caret(searching.from).x, top: caret(searching.from).y + 4 }} ref={fit} onMouseDown={event => event.preventDefault()}>
@@ -293,8 +331,8 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 		</div>}
 
 		{picked && <div className="page-picked" style={picked}/>}
-		{open?.kind === 'block' && state && (() => { const block = about(open.pos); return block && <Menu key={open.pos} at={open.at} close={shut} items={blockMenu(block)}/>; })()}
-		{open?.kind === 'dock' && state && <Menu key={open.menu} at={open.at} up close={shut} items={dockMenu(open.menu)}/>}
+		{open?.kind === 'block' && held && <Menu key={held.line.pos} at={open.at} close={shut} keys={blockKey} items={blockMenu(held)}/>}
+		{open?.kind === 'tool' && selection && <Menu key={open.menu} at={open.at} up={open.up} close={shut} items={toolMenu(open.menu)}/>}
 		{open?.kind === 'ask' && help && state && <AskPage part={open.part} around={() => pageAround(now(), open.part)} help={help} at={open.at} left={(place.current?.clientWidth ?? 460) - 16} fit={fit} held={held => { askHeld.current = held; }} canReplace={() => !!askedNow(state, open.part)} close={endAsk}
 			use={(answer, where) => { const there = askedNow(now(), open.part) ?? (where === 'below' ? pagePart(now(), { from: Math.min(open.part.to, now().doc.content.size), to: Math.min(open.part.to, now().doc.content.size) }) : undefined); if (there) { view.current!.dispatch(withAnswer(now(), there, answer, where)); } endAsk(); }}/>}
 		{open?.kind === 'line' && state && (() => { const { pos, axis, index: at } = open; const table = state.doc.nodeAt(pos); if (table?.type !== nodes.table) { return null; } const row = axis === 'row'; const last = (row ? table.childCount : table.firstChild!.childCount) - 1; const caret = (to: number) => row ? { row: to, column: 0 } : { row: 0, column: to }; const align = table.firstChild!.maybeChild(at)?.attrs.align as Align;
@@ -303,11 +341,13 @@ export default function PageEditor({ value, onChange, limit, elements, onOpenEle
 					...([['left', 'Align left', <AlignLeft/>], ['center', 'Align centre', <AlignCenter/>], ['right', 'Align right', <AlignRight/>]] as const).map(([side, label, icon]) => ({ label, icon, on: (align ?? 'left') === side, run: () => edit(pos, { do: 'align', at, align: side === 'left' ? null : side }) }))]),
 				{ head: row ? 'Row' : 'Place' }, { label: row ? 'Insert above' : 'Insert left', icon: row ? <ArrowUp/> : <ArrowLeft/>, run: () => edit(pos, { do: 'insert', axis, at }, caret(at)) }, { label: row ? 'Insert below' : 'Insert right', icon: row ? <ArrowDown/> : <ArrowRight/>, run: () => edit(pos, { do: 'insert', axis, at: at + 1 }, caret(at + 1)) },
 				{ label: row ? 'Move up' : 'Move left', icon: row ? <ArrowUp/> : <ArrowLeft/>, off: !at, run: () => edit(pos, { do: 'move', axis, at, to: at - 1 }, caret(at - 1)) }, { label: row ? 'Move down' : 'Move right', icon: row ? <ArrowDown/> : <ArrowRight/>, off: at >= last, run: () => edit(pos, { do: 'move', axis, at, to: at + 1 }, caret(at + 1)) },
-				{ label: 'Duplicate', icon: <CopyPlus/>, run: () => edit(pos, { do: 'duplicate', axis, at }, caret(at + 1)) }, { swatches: colour => edit(pos, { do: 'colour', axis, at, colour }) }, { label: 'Clear', icon: <Eraser/>, run: () => edit(pos, { do: 'clear', axis, at }, caret(at)) }, { label: 'Delete', icon: <Trash2/>, run: () => edit(pos, { do: 'delete', axis, at }, caret(Math.max(0, at - 1))) }
+				{ label: 'Duplicate', icon: <CopyPlus/>, run: () => edit(pos, { do: 'duplicate', axis, at }, caret(at + 1)) }, { label: 'Colour', icon: <Palette/>, more: [{ colours: { only: 'background', background: undefined, pick: (_on, colour) => edit(pos, { do: 'colour', axis, at, colour }) } }] }, { label: 'Clear', icon: <Eraser/>, run: () => edit(pos, { do: 'clear', axis, at }, caret(at)) }, { label: 'Delete', icon: <Trash2/>, run: () => edit(pos, { do: 'delete', axis, at }, caret(Math.max(0, at - 1))) }
 			]}/>; })()}
 		<footer className="page-foot"><span>{count} {count === 1 ? 'word' : 'words'}</span>{full && <span role="alert">This page is full. Start another page, or make this one shorter.</span>}</footer>
-		{state && <PageDock kind={kind || undefined} many={many} inTable={inTable} inCode={state.selection.$from.parent.type === nodes.code_block} open={open?.kind === 'dock' ? open.menu : undefined} has={has} toggle={toggle} turn={turnSelected} link={() => { if (state.selection.empty && !linkAt(now())) { run(now().tr.insertText('@')); } else { startLink(); } }} tags={!!tags} ask={help && (() => startAsk(pagePart(now())))}
-			show={(menu, button) => { const box = button.getBoundingClientRect(); setOpen(open?.kind === 'dock' && open.menu === menu ? null : { kind: 'dock', menu, at: { ...local(box.left, box.top - 8) } }); }}
-			remove={() => { if (chosen) { run(deleteBlocks(now(), chosen.first, chosen.last)); } }} close={() => run(now().tr.setSelection(TextSelection.near(now().selection.$to, -1)))}/>}
+		{held && tab && open?.kind !== 'ask' && createPortal(<PageDock bar={dock} size={held.size} counts={countText(state!.doc.textBetween(textOf(held).from, textOf(held).to, '\n', ' '))} kind={kindOf(held)} plain={noLook(held)} turns={canTurn(held)} open={open?.kind === 'dock' ? open.menu : undefined} tags={!!tags} close={letGo} remove={() => removeHeld(held)} ask={help && (() => askBlock(held))}
+			has={type => hasLook(state!.doc, textOf(held).from, textOf(held).to, type)} toggle={type => run(toggleLook(now(), textOf(held).from, textOf(held).to, type))} turn={kind => runOn(held, turned(held, kind))}
+			show={(menu, button) => { const box = button.getBoundingClientRect(); const bar = dock.current!.getBoundingClientRect(); setOpen(open?.kind === 'dock' && open.menu === menu ? null : { kind: 'dock', menu, at: { x: box.left - bar.left, y: box.top - bar.top - 8 } }); }}>
+			{open?.kind === 'dock' && <Menu key={open.menu} at={open.at} up close={shut} keys={blockKey} items={dockMenu(open.menu, held)}/>}
+		</PageDock>, tab)}
 	</div>;
 }

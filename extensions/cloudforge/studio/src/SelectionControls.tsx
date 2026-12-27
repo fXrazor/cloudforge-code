@@ -17,15 +17,18 @@ import { elementTitle } from './canvasHit.ts';
 import { AppearanceStrip, ContainerColours, StripMenu } from './AppearanceStrip.tsx';
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, FlipHorizontal2, FlipVertical2, Scaling } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { TableContext } from './TableCard.tsx';
-import { FileCode2, MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack } from 'lucide-react';
+import { HeaderColours } from './TableForm.tsx';
+import { TableContext } from './tableHost.ts';
+import { tableColours } from './schema.ts';
+import { SquarePen, FileCode2, MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack, Workflow } from 'lucide-react';
+import { canLayOut } from './layOut.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
 import { selectionUnits } from './selectionGeometry.ts';
 import { resourceTitle } from './resourceNaming.ts';
 
-export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
+export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'layOut' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
 /** The alignment grid, row by row: across then down, each ending with its even spacing. */
 const alignChoices = [
 	['left', 'Align left', AlignStartVertical], ['center', 'Align horizontal centres', AlignCenterVertical], ['right', 'Align right', AlignEndVertical], ['horizontal', 'Equal horizontal gaps', AlignHorizontalDistributeCenter],
@@ -60,6 +63,7 @@ export function selectionActions(architecture: Architecture, ids: string[], hasC
 		{ id: 'saveAsComponent', label: 'Save as component', enabled: !!selected.length, section: 'structure', icon: ComponentIcon },
 		...(canSaveTemplate ? [{ id: 'saveAsTemplate' as const, label: 'Save selection as template…', enabled: architecture.resources.some(resource => ids.includes(resource.id)), section: 'structure' as const, icon: BookmarkPlus }] : []),
 		{ id: 'align-tidy', label: 'Tidy up spacing', enabled: units > 1 && editable, section: 'arrange', icon: LayoutGrid },
+		...(canLayOut(architecture, ids) ? [{ id: 'layOut' as const, label: 'Lay out by connections', enabled: true, section: 'arrange' as const, icon: Workflow }] : []),
 		{ id: 'front', label: 'Bring to front', enabled: editable, shortcut: 'Ctrl+Shift+]', section: 'arrange', icon: BringToFront }, { id: 'forward', label: 'Bring forward', enabled: editable, shortcut: 'Ctrl+]', section: 'arrange', icon: ArrowUpToLine },
 		{ id: 'backward', label: 'Send backward', enabled: editable, shortcut: 'Ctrl+[', section: 'arrange', icon: ArrowDownToLine }, { id: 'back', label: 'Send to back', enabled: editable, shortcut: 'Ctrl+Shift+[', section: 'arrange', icon: SendToBack },
 		{ id: 'fit', label: 'Zoom to selection', enabled: !!selected.length, shortcut: 'Shift+2', section: 'view', icon: Focus },
@@ -125,8 +129,11 @@ export function resizable(architecture: Architecture, ids: string[], mode: Desig
 
 /** For tables: how they look and lie, and the way to their SQL. */
 function TableTools({ tables, dispatch }: { tables: readonly Architecture['items'][number][]; dispatch: Dispatch<Action> }) {
- const { openText } = useContext(TableContext); const ids = tables.map(item => item.id);
+ const { openText, openForm } = useContext(TableContext); const ids = tables.map(item => item.id);
+ const colour = tables[0].table!.colour ?? tableColours[0];
  return <>
+  <StripMenu label="Header colour" tip="Header colour" trigger={<span className="strip-dot" style={{ background: colour }}/>}><HeaderColours value={colour} onPick={fill => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch: { fill } } })}/></StripMenu>
+  {tables.length === 1 && <button className="strip-button" aria-label="Edit table" data-tip="Edit the table in a form" onClick={() => openForm(ids[0])}><SquarePen size={16}/></button>}
   <button className="strip-button" aria-label="Show as SQL or DBML" data-tip="As text: DBML or SQL" onClick={() => openText(ids)}><FileCode2 size={16}/></button>
   {tables.length > 1 && <button className="strip-button" aria-label="Tidy the tables" data-tip="Lay the tables out by their relations" onClick={() => dispatch({ type: 'canvas', command: { kind: 'tidyTables', ids } })}><LayoutGrid size={16}/></button>}
  </>;

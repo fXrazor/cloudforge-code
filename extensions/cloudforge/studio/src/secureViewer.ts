@@ -7,6 +7,8 @@
 // browser and shows the pages. It must work as a file opened from disk, so everything it needs is inside it,
 // and its content security policy allows no connections and no script but its own.
 
+import { colourRules } from './pageColours.ts';
+
 const STYLE = `:root{color-scheme:light dark;--bg:#f4f6f9;--panel:#fff;--text:#1d2233;--muted:#5b6779;--border:#d9dfe8;--input:#eef1f5;--accent:#6741e8}
 @media (prefers-color-scheme:dark){:root{--bg:#12151c;--panel:#1b1f29;--text:#e7ebf3;--muted:#a0abbd;--border:#323947;--input:#262c38;--accent:#a48cff}}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
@@ -22,7 +24,9 @@ button{min-height:40px;padding:0 16px;border:1px solid var(--border);border-radi
 .markdown>:first-child{margin-top:.4em}.markdown p,.markdown ul,.markdown ol,.markdown pre,.markdown blockquote,.markdown-table{margin:.6em 0}.markdown h3,.markdown h4,.markdown h5,.markdown h6{margin:1em 0 .3em;font-size:1.05em;line-height:1.3}.markdown [data-level="1"]{font-size:1.3em}.markdown [data-level="2"]{font-size:1.15em}
 .markdown ul,.markdown ol{padding-left:1.5em}.markdown li.is-task{list-style:none;margin-left:-1.5em}.markdown li.is-task>label{display:flex;gap:.5em;align-items:baseline;margin:0;font-weight:400;font-size:inherit}.markdown code{padding:.1em .35em;border-radius:4px;background:var(--input);font-family:ui-monospace,Consolas,monospace;font-size:.92em}.markdown pre{padding:12px;border-radius:8px;background:var(--input);overflow-x:auto}.markdown pre code{padding:0;background:none;white-space:pre}
 .markdown blockquote{margin-inline:0;padding-left:12px;border-left:3px solid var(--border);color:var(--muted)}a{color:var(--accent)}.markdown-table{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:.35em .65em;border:1px solid var(--border);text-align:left;vertical-align:top}th{background:var(--input)}hr{border:0;border-top:1px solid var(--border)}
-.markdown mark{padding:.05em .15em;border-radius:3px;background:color-mix(in srgb,var(--tint,#ffd43b) 42%,transparent);color:inherit}.markdown :is(td,th)[data-colour]{background:color-mix(in srgb,var(--tint) 18%,transparent)}.red,[data-colour=red]{--tint:#f03e3e}.orange,[data-colour=orange]{--tint:#f76707}.yellow,[data-colour=yellow]{--tint:#ffd43b}.green,[data-colour=green]{--tint:#37b24d}.blue,[data-colour=blue]{--tint:#1c7ed6}.purple,[data-colour=purple]{--tint:#7048e8}.grey,[data-colour=grey]{--tint:#868e96}
+.markdown mark{padding:.05em .15em;border-radius:3px;background:var(--back);color:inherit}.markdown :is(td,th)[data-colour]{background:color-mix(in srgb,var(--back) 70%,transparent)}[class^="ink-"]{color:var(--ink)}.page-group{margin:.6em 0;padding:10px 14px;border:1px solid var(--border);border-left-width:3px;border-radius:9px}
+${colourRules(false)}
+@media (prefers-color-scheme:dark){${colourRules(true)}}
 .callout{--tint:#1c7ed6;margin:.6em 0;padding:9px 14px;border-left:3px solid var(--tint);border-radius:6px;background:color-mix(in srgb,var(--tint) 9%,transparent)}.callout.is-tip{--tint:#2b8a3e}.callout.is-important{--tint:#7048e8}.callout.is-warning{--tint:#e67700}.callout.is-caution{--tint:#e03131}.callout>:last-child{margin-bottom:0}.callout-title{display:block;color:color-mix(in srgb,var(--tint) 80%,var(--text));font-size:.92em}
 .code-comment{color:var(--muted);font-style:italic}.code-string{color:#2b8a3e}.code-number{color:#b3541e}.code-word{color:var(--accent)}@media (prefers-color-scheme:dark){.code-string{color:#8ce99a}.code-number{color:#ffc078}}`;
 

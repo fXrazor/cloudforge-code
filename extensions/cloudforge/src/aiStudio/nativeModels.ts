@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, win32 } from 'node:path';
+import { isAbsolute, join, win32 } from 'node:path';
 
 export const nativeModels = [
 	{ value: 'native:claude', label: 'Claude Code', command: 'claude' },
@@ -54,9 +54,7 @@ export function nativeFailure(model: NativeModel, stdout: string, stderr: string
 		return model.label + ' has reached its usage limit.' + (until ? ' It resets ' + until + '.' : ' Try again later.');
 	}
 	if (/\b401\b|failed to authenticate|invalid (bearer token|api key)/i.test(text)) {
-		return model.label + ' was refused sign-in (401). ' + (model.command === 'claude'
-			? 'Check the gateway token in your Claude Code settings, or run claude auth login.'
-			: 'Run codex login in a terminal.');
+		return model.label + ' was refused sign-in (401). ' + 'Check the account in the agent settings.';
 	}
 	return undefined;
 }
@@ -107,7 +105,15 @@ export function claudeLocation(): Record<string, string> {
 	return found ? { OPENCODE_CLAUDE_PATH: found.args[0] ?? found.file } : {};
 }
 
-export async function requestNative(model: NativeModel, prompt: string, signal: AbortSignal): Promise<string> {
+/** The Claude account that was chosen in CloudForge Agents, so that the chat uses the same one. Nothing for the usual one of this computer. */
+export function claudeAccount(dataRoot: string): Record<string, string> {
+	try {
+		const folder = readFileSync(join(dataRoot, 'agents', 'claude-profiles', 'selected-host'), 'utf8').trim();
+		return isAbsolute(folder) && existsSync(folder) ? { CLAUDE_CONFIG_DIR: folder } : {};
+	} catch { return {}; }
+}
+
+export async function requestNative(model: NativeModel, prompt: string, signal: AbortSignal, account: Readonly<Record<string, string>> = {}): Promise<string> {
 	signal.throwIfAborted();
 	const cwd = await mkdtemp(join(tmpdir(), 'cloudforge-guide-'));
 	try {
@@ -115,7 +121,7 @@ export async function requestNative(model: NativeModel, prompt: string, signal: 
 		return await new Promise<string>((resolve, reject) => {
 			const launch = nativeLaunch(model.command);
 			const child = execFile(launch.file, [...launch.args, ...nativeArgs(model)], {
-				cwd, env: { ...process.env, ...launch.env }, windowsHide: true, timeout: 150_000, maxBuffer: 1024 * 1024, encoding: 'utf8',
+				cwd, env: { ...process.env, ...account, ...launch.env }, windowsHide: true, timeout: 150_000, maxBuffer: 1024 * 1024, encoding: 'utf8',
 			}, (error, stdout, stderr) => {
 				signal.removeEventListener('abort', cancel);
 				if (signal.aborted) { reject(signal.reason); return; }
@@ -125,11 +131,10 @@ export async function requestNative(model: NativeModel, prompt: string, signal: 
 					reject(new Error(model.label + ' was not found on this computer. Install it, or choose another model.'));
 					return;
 				}
-				const login = model.command === 'claude' ? 'claude auth login' : 'codex login';
 				const reason = nativeFailure(model, stdout, stderr);
 				if (reason) { reject(new Error(reason)); return; }
 				reject(new Error(model.label + (error?.killed ? ' timed out.' : ' did not respond successfully.') +
-					' Check your configured provider or gateway, or sign in with ' + login + ' in a terminal and retry.'));
+					' Check the account in the agent settings, then try again.'));
 			});
 			const cancel = () => { child.kill(); };
 			signal.addEventListener('abort', cancel, { once: true });

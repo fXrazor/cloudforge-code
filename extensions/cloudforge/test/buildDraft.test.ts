@@ -59,6 +59,15 @@ test('a design named by its reference is drawn before the model writes a block',
 	assert.equal(readDraft('{"use":"design:unknown "}', new Set(), pieces).nodes.length, 0);
 });
 
+test('a draft says how many a block makes', () => {
+	const two = 'resource "azurerm_subnet" "a" {\n  count = 3\n  name = "x"\n}\nresource "azurerm_linux_virtual_machine" "vm" {\n  os_disk {\n    count = 9\n  }\n}\nresource "aws_vpc" "v" {\n  count = var.on ? 1 : 0\n}';
+	const copies = (input: object) => readDraft(JSON.stringify(input)).nodes.map(node => node.copies);
+	assert.deepEqual(copies({ hcl: two }), [3, undefined, undefined]);
+	assert.deepEqual(copies({ hcl: two, quantities: { machine: 5, azurerm_subnet: 7 } }), [3, 5, undefined], 'what is written down counts');
+	const reader = new DraftReader(new Set(), new Map([['design:vm', 'resource "aws_instance" "web" {\n}']]));
+	assert.deepEqual(['{"use":"design:vm",', '"quantities":{"machine":5', '}}'].map(text => reader.add(text)?.nodes[0].copies), [undefined, undefined, 5]);
+});
+
 test('parts that are written at the same time are one drawing, and a correction changes only its block', () => {
 	const reader = new DraftReader(new Set());
 	const part = (name: string, hcl: string) => JSON.stringify({ title: name, hcl });

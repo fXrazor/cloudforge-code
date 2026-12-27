@@ -17,6 +17,7 @@ import { IMainProcessService } from '../../platform/ipc/common/mainProcessServic
 import { IWorkspaceContextService } from '../../platform/workspace/common/workspace.js';
 import { IEditorService } from '../services/editor/common/editorService.js';
 import { ITextFileService } from '../services/textfile/common/textfiles.js';
+import { isOptionalSourcePosition } from './cloudForgeSourcePosition.js';
 
 interface CloudForgeCallSuccess {
 	readonly ok: true;
@@ -661,8 +662,8 @@ CommandsRegistry.registerCommand('_cloudforge.sourceFileUris', async (accessor, 
  * be current, so a stale diagnostic never opens a line in changed source.
  */
 CommandsRegistry.registerCommand('_cloudforge.openSourceLocation', async (accessor, workspaceId: unknown, architectureId: unknown, sourceRevision: unknown, fileName: unknown, line: unknown, column: unknown): Promise<CloudForgeCallResult> => {
-	if (!isSourceSegment(fileName) || !/\.(tf|tfvars)(\.json)?$/i.test(fileName) || (line !== undefined && (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1)) || (column !== undefined && (typeof column !== 'number' || !Number.isSafeInteger(column) || column < 1))) {
-		return failure('SCOPE_DENIED', 'The requested source is not active in this window.');
+	if (!isSourceSegment(fileName) || !/\.(tf|tfvars)(\.json)?$/i.test(fileName) || !isOptionalSourcePosition(line) || !isOptionalSourcePosition(column)) {
+		return failure('INVALID_PARAMS', 'The requested source location is not valid.');
 	}
 	const editorService = accessor.get(IEditorService);
 	const resolved = await resolveArchitectureSource(accessor, workspaceId, architectureId, sourceRevision);

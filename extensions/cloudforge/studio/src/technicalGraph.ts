@@ -18,6 +18,7 @@ import { classifyResourceType, infrastructureLayers, resourceIntelligence, type 
 import { documentedHubSpokes, infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceAddress, terraformIdentifier } from './resourceHierarchy.ts';
 import { resourceTitle } from './resourceNaming.ts';
+import { resourceRegion } from './resourceRegion.ts';
 import {
 	detectTechnicalGraphPatterns,
 	summarizeGraphBoundaries,
@@ -272,7 +273,7 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
 			const fields = [...new Set(edge.evidence.map(item => item.field))];
 			return fields.map(field => ({ id: portId(resource.id, field, edge.source), field, peer: edge.source, peerLabel: labelOf(edge.source), category: edge.category, edgeId: edge.id }));
 		});
-		const region = resource.region?.trim();
+		const region = resourceRegion(architecture, resource);
 		const zone = (resource.settings?.zone ?? resource.settings?.availability_zone ?? resource.settings?.zones ?? '').trim();
 		return {
 			id: resource.id, label: resourceTitle(resource, architecture), name: resource.name, address: safeAddress(resource), type: definition.type, typeLabel: definition.label, icon: definition.icon,

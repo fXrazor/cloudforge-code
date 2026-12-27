@@ -24,6 +24,7 @@ import { lineCrossings, withJumps } from './lineJumps.ts';
 import { inkDefaults } from './ink.ts';
 import type { Architecture, BoardItem, DesignConnection, Resource } from './model.ts';
 import { NOTE_TAG_FONT, NOTE_TAG_TEXT, chipText, noteTagLayout } from './noteTags.ts';
+import { copiesReach, copiesView } from './copies.ts';
 import { containerIconSize, resourceIconSize } from './resourceGeometry.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { isIconContainer, isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
@@ -297,8 +298,16 @@ function writeResource(slide: SlideWriter, architecture: Architecture, resource:
 		return;
 	}
 	const size = resourceIconSize(resource);
-	slide.picture(name, icon, { x, y, width: size, height: size });
-	slide.text(name, name, { x: x + size / 2 - 80, y: y + size + 6, width: 160, height: 34 }, { size: 11, colour: TEXT, align: 'center' });
+	const view = copiesView(resource, architecture, size);
+	const one = (label: string, left: number, top: number) => {
+		slide.picture(label, icon, { x: left, y: top, width: size, height: size });
+		slide.text(label, label, { x: left + size / 2 - 80, y: top + size + 6, width: 160, height: 34 }, { size: 11, colour: TEXT, align: 'center' });
+	};
+	if (view?.copies.length) { for (const copy of view.copies) { one(copy.name, x + copy.x, y + copy.y); } } else { one(name, x, y); }
+	if (view) {
+		slide.shape(name + ' copies', { x: view.copies.length ? x + size / 2 - 60 : x + size - 8, y: view.copies.length ? y - 23 : y + size - 12, width: view.text.length * 6 + 16, height: 18 }, { fill: colourXml('#ffffff', '#ffffff'), stroke: colourXml('#7565bd', '#7565bd'), width: 1, corner: 9 }, 0,
+			{ value: view.text, style: { size: 10, colour: '#5b4ba3', bold: true, align: 'center', anchor: 'middle', insets: [0, 0, 0, 0], wrap: false } });
+	}
 }
 
 function elementBox(architecture: Architecture, id: string): Box | undefined {
@@ -307,8 +316,8 @@ function elementBox(architecture: Architecture, id: string): Box | undefined {
 	const resource = architecture.resources.find(entry => entry.id === id);
 	if (!resource) { return undefined; }
 	if (isResourceContainer(resource)) { return { ...resource.positions.visual, ...resourceDimensions(architecture, resource, 'visual') }; }
-	const size = resourceIconSize(resource);
-	return { ...resource.positions.visual, width: size, height: size };
+	const size = resourceIconSize(resource); const reach = copiesReach(resource, architecture, size);
+	return { ...resource.positions.visual, width: size + reach.x, height: size + reach.y };
 }
 
 const middleInside = (box: Box, view: Box) => { const x = box.x + box.width / 2; const y = box.y + box.height / 2; return x >= view.x && x <= view.x + view.width && y >= view.y && y <= view.y + view.height; };
@@ -360,7 +369,7 @@ function writeSlide(architecture: Architecture, view: Box, frame?: BoardItem): {
 
 /** Everything drawn, with a margin, for a design that has no slide frames. */
 function wholeDesign(architecture: Architecture): Box {
-	const boxes = sceneOrder(architecture).flatMap(id => { const box = elementBox(architecture, id); return !box ? [] : architecture.resources.some(resource => resource.id === id) ? [box, { x: box.x + box.width / 2 - 70, y: box.y, width: 140, height: box.height + 40 }] : [box]; });
+	const boxes = sceneOrder(architecture).flatMap(id => { const box = elementBox(architecture, id); return !box ? [] : architecture.resources.some(resource => resource.id === id) ? [box, { x: box.x - 46, y: box.y, width: box.width + 92, height: box.height + 40 }] : [box]; });
 	for (const connection of architecture.connections) {
 		if (connection.origin?.kind !== 'service') { for (const point of lineRoute(architecture, connection)?.points ?? []) { boxes.push({ ...point, width: 0, height: 0 }); } }
 	}

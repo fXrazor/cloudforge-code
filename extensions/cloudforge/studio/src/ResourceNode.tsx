@@ -17,7 +17,7 @@ import { frameScopeIcon } from './frameScope.ts';
 import { drawingIcon, iconUrl } from './ownShapes.ts';
 import { DocBadge, DocCard, DrawingPin } from './DocCard.tsx';
 import { SwimlaneLayer } from './SwimlaneLayer.tsx';
-import { memo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
 import { mindBorder, mindCorner, mindNodeSize } from './mindMap.ts';
 import { LockKeyhole, Minus, MessageSquare, TriangleAlert, Variable } from 'lucide-react';
@@ -29,7 +29,7 @@ import { isResourceContainer } from './resourceHierarchy.ts';
 import type { Dispatch } from 'react';
 import { resourceDefinition } from './fixture.ts';
 import { catalogueIconsVersion, subscribeCatalogueIcons } from './catalogue.ts';
-import { iconSizeLimits } from './resourceGeometry.ts';
+import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import type { VariableDefinition } from './variables.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
 
@@ -37,6 +37,7 @@ import { resourceIntelligence } from './providerKnowledge.ts';
  * Everything a resource node shows is computed up front by `designCanvasNodes`, so the data object
  * holds no whole-model references and stays identical when an unrelated part of the diagram changes.
  */
+import type { CopiesView } from './copies.ts';
 import type { CostBadgeView } from './costBadges.ts';
 import type { CommentPinView } from './canvasComments.ts';
 import { cloudName, resourceTitle } from './resourceNaming.ts';
@@ -49,6 +50,8 @@ export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; disp
 	settings: { name: string; text: string }[];
 	/** Set for a container shown as just its icon: the space it still keeps for its contents. */
 	extent?: { x: number; y: number; width: number; height: number };
+	/** Set for a block with `count` or `for_each`: every copy it makes. */
+	copies?: CopiesView;
 	/** FinOps list-price badge for the saved files, when the host sent an estimate. */
 	cost?: CostBadgeView;
 	/** AI Studio comments pinned to this resource, and what a click on the pin does. */
@@ -69,6 +72,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	const costBadge = data.cost ? <span className={'node-cost-badge is-'+data.cost.tone} title={data.cost.title} aria-label={'Estimated cost: '+data.cost.text}>{data.cost.text}</span> : null;
 	const commentPin = data.comment ? <button className={'node-comment-pin nodrag nopan is-'+data.comment.severity} aria-label={data.comment.count+' canvas comment'+(data.comment.count===1?'':'s')+' on '+resourceTitle(data.resource, data)} title={data.comment.title} onClick={event=>{event.stopPropagation();data.onComment?.(data.comment!.id);}}><MessageSquare size={11}/><span>{data.comment.count}</span></button> : null;
 	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+resourceTitle(data.resource, data)} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
+	const copiesTag = data.copies ? <span className="copies-tag" title={data.copies.title}>{data.copies.text}</span> : null;
 	const docBadge = <DocBadge id={data.resource.id} doc={data.resource.doc}/>;
 	const styleSwitch = (icon: boolean) => !technical && !data.resource.canvasLocked && <ContainerStyleSwitch id={data.resource.id} name={resourceTitle(data.resource, data)} icon={icon} dispatch={data.dispatch}/>;
 	if (data.extent) {
@@ -77,7 +81,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			<span className="icon-container-extent" style={{ left: data.extent.x, top: data.extent.y, width: data.extent.width, height: data.extent.height }} aria-hidden="true"/>
 			<Ports label="Infrastructure"/>{selected && !technical && <PortsAbove/>}
 			<img src={'./assets/' + graphic.icon} alt="" draggable={false}/>
-			<span className="icon-container-name"><strong>{resourceTitle(data.resource, data)}</strong><small>{metadata.label}</small>{styleSwitch(true)}</span>
+			<span className="icon-container-name"><strong>{resourceTitle(data.resource, data)}</strong><small>{metadata.label}</small>{copiesTag}{styleSwitch(true)}</span>
 			{data.resource.canvasLocked && <LockKeyhole className="icon-container-lock" size={12} aria-label="Canvas locked"/>}{issueButton}{commentPin}{docBadge}
 		</div>;
 	}
@@ -87,13 +91,15 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			<ContainerBorderHit filled={!!containerFill && !technical && !data.resource.canvasLocked} />
 			<ElementResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>{selected && !technical && <PortsAbove className="is-container"/>}
-			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt="" draggable={false}/><strong>{resourceTitle(data.resource, data)}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
+			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt="" draggable={false}/><strong>{resourceTitle(data.resource, data)}</strong>{copiesTag}<span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}{docBadge}{styleSwitch(false)}</header>
 			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
 			{!data.childCount&&<div className="container-empty">Drop resources here</div>}
 		</div>;
 	}
+	const copies = technical ? [] : data.copies?.copies ?? [];
 	return (
-		<div className={'resource-node ' + data.mode + (selected ? ' is-selected' : '')}>
+		<div className={'resource-node ' + data.mode + (selected ? ' is-selected' : '') + (copies.length ? ' has-copies' : '') + (data.copies?.none ? ' is-none' : '')}>
+			{!!copies.length && <CopyOutline copies={copies} icon={resourceIconSize(data.resource)} tag={copiesTag}/>}
 			<ElementResizer isVisible={!technical && selected && !data.resource.canvasLocked} keepAspectRatio minWidth={iconSizeLimits.min} minHeight={iconSizeLimits.min} maxWidth={iconSizeLimits.max} maxHeight={iconSizeLimits.max}
 				onResizeEnd={(_, size) => data.dispatch({type:'resizeResource',id:data.resource.id,iconSize:Math.round(size.width),position:{x:size.x+data.origin.x,y:size.y+data.origin.y}})}/>
 			<Ports label="Design link"/>{selected && !technical && <PortsAbove/>}
@@ -102,9 +108,10 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 				<img src={'./assets/' + graphic.icon} alt="" draggable={false} />
 				{issueButton}
 				{commentPin}{docBadge}
-				{technical && <span title={metadata.label}>{metadata.label}</span>}
+				{technical && <span title={metadata.label}>{metadata.label}</span>}{!copies.length && copiesTag}
 			</div>
-			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??cloudName(data.resource, data.variables)}><Breakable text={resourceTitle(data.resource, data)}/></strong>
+			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??cloudName(data.resource, data.variables)}><Breakable text={copies[0]?.name ?? resourceTitle(data.resource, data)}/></strong>
+			{copies.slice(1).map(copy => <span key={copy.name} className="resource-copy" style={{ left: copy.x, top: copy.y, width: resourceIconSize(data.resource), height: resourceIconSize(data.resource) }}><img src={'./assets/' + graphic.icon} alt="" draggable={false}/><strong title={copy.name}><Breakable text={copy.name}/></strong></span>)}
 			<span className="resource-node-caption" title={technical ? metadata.type : metadata.label}>{technical ? metadata.type : metadata.label}</span>
 			{costBadge}
 			{technical && (
@@ -118,6 +125,12 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 		</div>
 	);
 });
+
+/** Around all copies of one block, with their number, so that it is clear they are changed as one. */
+function CopyOutline({ copies, icon, tag }: { copies: CopiesView['copies']; icon: number; tag: ReactNode }) {
+	const side = (140 - icon) / 2; const right = Math.max(...copies.map(copy => copy.x)); const bottom = Math.max(...copies.map(copy => copy.y));
+	return <span className="copies-outline" style={{ left: -side, top: -14, width: right + icon + side * 2, height: bottom + icon + 14 + 44 }}>{tag}</span>;
+}
 
 /**
  * The outline is a hit target. An empty interior belongs to the canvas pane, which selects the container on a

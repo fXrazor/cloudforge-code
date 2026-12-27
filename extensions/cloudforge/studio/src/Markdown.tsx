@@ -37,6 +37,7 @@ const shown = (blocks: readonly Block[]): ReactNode => blocks.map((block, key) =
 		case 'heading': { const Tag = ('h' + Math.min(6, block.level + 2)) as 'h3'; return <Tag key={key} data-level={block.level}>{words(block.runs)}</Tag>; }
 		case 'rule': return <hr key={key}/>;
 		case 'code': { const text = <pre key={key}><code>{code(block.text, block.language)}</code></pre>; return drawn(block.language) ? <Drawing key={key} language={block.language} text={block.text}>{text}</Drawing> : text; }
+		case 'group': return <div key={key} className="page-group">{shown(block.blocks)}</div>;
 		case 'columns': return <div key={key} className="page-columns">{block.columns.map((column, index) => <div key={index} className="page-column" style={{ flexGrow: block.widths?.[index] ?? 1 }}>{shown(column)}</div>)}</div>;
 		case 'quote': return <blockquote key={key}>{shown(block.blocks)}</blockquote>;
 		case 'callout': return <div key={key} className={'callout is-' + block.kind}><strong className="callout-title">{calloutKinds[block.kind]}</strong>{shown(block.blocks)}</div>;

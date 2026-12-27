@@ -15,7 +15,7 @@ import { MAX_CANVAS_TAGS, mentionAt, mentionsFor } from '../canvas/studioAi.ts';
 import { TABS_CSS } from './agentsView.ts';
 import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
-import { toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
+import { changeWarning, toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
 	| { readonly state: 'starting' }
@@ -93,8 +93,9 @@ export function renderStudioItem(item: StudioItem): string {
 			const id = escapeHtml(item.id);
 			const { title, summary, files, agent, colour } = item.change;
 			const list = files.map(file => `<li><button class="link" data-action="changeShow" data-id="${id}" data-answer="${escapeHtml(file)}" title="Compare ${escapeHtml(file)} with your version">${escapeHtml(file)}</button></li>`).join('');
+			const warning = item.state === 'waiting' ? changeWarning(item.change) : '';
 			const end = item.state === 'waiting'
-				? `<div class="actions"><button class="primary" data-action="changeApply" data-id="${id}">Apply to architecture</button><button data-action="changeShow" data-id="${id}">Compare</button><button data-action="changeDiscard" data-id="${id}">Discard</button></div>`
+				? `<p class="ask"><strong>Shall I put this on the canvas?</strong>${warning ? ` ${escapeHtml(warning)}` : ''} <span class="muted small">Answer yes or no below, or choose here.</span></p><div class="actions"><button class="primary" data-action="changeApply" data-id="${id}">Yes, apply it</button><button data-action="changeShow" data-id="${id}">See the change</button><button data-action="changeDiscard" data-id="${id}">No</button></div>`
 				: item.state === 'working' ? '<p class="muted" role="status"><span class="spin" aria-hidden="true"></span> Applying…</p>'
 					: item.state === 'applied' ? `<div class="actions" role="status"><span class="pill ok">On the canvas</span><button data-action="changeUndo" data-id="${id}">Undo</button><button data-action="changeShow" data-id="${id}">Compare</button></div>`
 						: item.state === 'undone' ? '<p role="status"><span class="pill">Undone</span></p>' : item.state === 'discarded' ? '<p role="status"><span class="pill bad">Discarded</span></p>'
@@ -108,7 +109,7 @@ export function renderStudioItem(item: StudioItem): string {
 				const note = filed?.state === 'kept' ? ' <span class="muted small">already there, left as it is</span>' : filed?.state === 'changed' ? ' <span class="muted small">rewritten</span>' : '';
 				return `<li>${filed && item.state === 'there' ? `<button class="link" data-action="papersOpen" data-id="${id}:${index}" title="${escapeHtml(filed.path)}">${escapeHtml(paper.title)}</button>${note}` : escapeHtml(paper.title)}</li>`;
 			}).join('');
-			const end = item.state === 'waiting' ? '<p class="muted small">Added when you apply the change.</p>'
+			const end = item.state === 'waiting' ? '<p class="muted small">Added together with the change.</p>'
 				: item.state === 'offered' || item.state === 'failed' ? `<div class="actions">${item.state === 'failed' ? '<span class="pill bad">Not added</span>' : ''}<button data-action="papersAdd" data-id="${id}">${item.state === 'failed' ? 'Try again' : 'Add to project'}</button></div>`
 					: item.state === 'working' ? '<p class="muted" role="status"><span class="spin" aria-hidden="true"></span> Adding…</p>'
 						: item.state === 'there' ? `<p role="status"><span class="pill ok">${item.drawn?.length ? 'In Documents and on the canvas' : 'In Documents'}</span></p>`
@@ -122,7 +123,7 @@ export function renderStudioItem(item: StudioItem): string {
 		case 'ready':
 			return `<section class="card" aria-label="Ready-made design"><header><strong>${escapeHtml(item.name)}</strong></header><p class="muted small">Already in your library, ${item.resources} ${item.resources === 1 ? 'resource' : 'resources'}. Use it now, or wait for the AI's own design.</p><div class="actions"><button data-action="readyOpen" data-id="${escapeHtml(item.id)}">Open design</button></div></section>`;
 		case 'notice':
-			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button> <button class="small-btn" data-action="chooseModel">Change model</button>' : ''}</div>`;
+			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}${item.settings ? ' <button class="small-btn" data-action="configureModels">Open agent settings</button> <button class="small-btn" data-action="chooseModel">Change model</button>' : item.retry ? ' <button class="small-btn retry" data-action="retry">Try again</button> <button class="small-btn" data-action="chooseModel">Change model</button>' : ''}</div>`;
 	}
 }
 

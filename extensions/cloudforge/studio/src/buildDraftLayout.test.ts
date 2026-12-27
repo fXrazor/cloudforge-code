@@ -19,10 +19,11 @@ test('A design that is still being written is drawn with its blocks and lines', 
 	assert.deepEqual(drawing.boxes.map(box => box.address).sort(), ['azurerm_resource_group.main', 'azurerm_subnet.app', 'azurerm_virtual_network.main']);
 	assert.ok(drawing.boxes.every(box => box.isNew && Number.isFinite(box.x) && Number.isFinite(box.y)));
 	assert.ok(drawing.lines.every(line => line.from && line.to));
+	assert.equal(draftDrawing([{ address: 'azurerm_linux_virtual_machine.vm', dependsOn: [], copies: 5 }], empty).boxes[0].copies, 5);
 });
 
 test('An empty draft draws nothing', () => {
-	assert.deepEqual(draftDrawing([], empty), { boxes: [], lines: [] });
+	assert.deepEqual(draftDrawing([], empty), { boxes: [], grown: [], lines: [] });
 });
 
 test('The design stays clear of the chat, beside it or above it', () => {

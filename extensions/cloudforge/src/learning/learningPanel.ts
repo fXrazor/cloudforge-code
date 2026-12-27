@@ -34,7 +34,7 @@ import { detectCursorResourceAddress, registerLearningEditorProviders } from './
 import { ProposalDiffProvider } from './proposalDiff';
 import { aiConnections } from '../aiStudio/aiConnections.ts';
 import { agentOf } from '../aiStudio/agentsModel.ts';
-import { AGENTS_GRANT_LABEL, GRANT_LABEL, type ChangeReview } from '../aiStudio/aiStudioModel.ts';
+import { type ChangeReview } from '../aiStudio/aiStudioModel.ts';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
 import type { AiProviderView } from '../ai/model';
 import {
@@ -1059,10 +1059,14 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		}
 		return store.record?.proposals.find(p => p.proposalId === id);
 	};
+	const described = (proposal: ProposalDraft) => ({
+		title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName), agent: agentOf(proposal.origin),
+		removes: removedBlocks(host.getGraph()?.nodes ?? [], proposal.files), flagged: proposal.findings.length > 0
+	});
 	return {
 		read: async id => {
 			const proposal = await find(id);
-			return proposal && { title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName), agent: agentOf(proposal.origin) };
+			return proposal && described(proposal);
 		},
 		show: async (id, file) => {
 			const proposal = await find(id);
@@ -1093,9 +1097,12 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			const pending = record.proposals.filter(proposal => proposal.status === 'pending');
 			// The list on screen is drawn again only when something came in.
 			if (pending.some(proposal => !store.record?.proposals.some(known => known.proposalId === proposal.proposalId))) { await store.refresh(); }
-			// An agent that a person connected themself has the same kind of name, and was promised only to propose.
-			const connected = store.grants.some(grant => grant.active && !grant.revoked && ![GRANT_LABEL, AGENTS_GRANT_LABEL].includes(grant.clientLabel));
-			return { architectureId, changes: pending.flatMap(proposal => { const agent = agentOf(proposal.origin); return agent ? [{ id: proposal.proposalId, title: proposal.title, agent, ours: !connected && agent.startsWith('CloudForge ') }] : []; }) };
+			return {
+				architectureId, changes: pending.flatMap(proposal => {
+					const agent = agentOf(proposal.origin);
+					return agent ? [{ ...described(proposal), id: proposal.proposalId, agent, ours: proposal.own === true, asked: proposal.applyAskedAt }] : [];
+				})
+			};
 		},
 		bindLanding: handler => { landing = handler; }
 	};

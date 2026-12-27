@@ -27,6 +27,8 @@ import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
 import { fieldAliases } from './fieldBindings.ts';
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
+import { resourceCanvasBounds, type CanvasBounds } from './resourceBounds.ts';
+import { copiesOf, copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { rebaseSnapshot } from './historyRebase.ts';
 import { containerRules } from './containerRules.ts';
@@ -317,23 +319,7 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 	return containerRules(child).parents.includes(parentType);
 }
 
-interface CanvasBounds { left: number; top: number; right: number; bottom: number }
-
-/** Icon, label, and container rect actually drawn for a resource. */
-function resourceCanvasBounds(resource: Resource): CanvasBounds {
-	const { x, y } = resource.positions.visual;
-	if (isResourceContainer(resource)) {
-		const width = resource.containerSize?.width ?? LAYOUT.minContainerWidth;
-		const height = resource.containerSize?.height ?? LAYOUT.emptyHeight;
-		return { left: x, top: y, right: x + width, bottom: y + height };
-	}
-	const icon = resourceIconSize(resource);
-	const labelWidth = Math.max(LAYOUT.cellWidth, icon + 108);
-	const left = x + icon / 2 - labelWidth / 2;
-	return { left, top: y - LAYOUT.iconTop, right: left + labelWidth, bottom: y + icon + LAYOUT.labelHeight };
-}
-
-function unionBounds(resources: readonly Resource[], items: Architecture['items'] = []): CanvasBounds | undefined {
+function unionBounds(architecture: Pick<Architecture, 'variables'>, resources: readonly Resource[], items: Architecture['items'] = []): CanvasBounds | undefined {
 	let bounds: CanvasBounds | undefined;
 	const include = (left: number, top: number, right: number, bottom: number) => {
 		if (![left, top, right, bottom].every(Number.isFinite)) {
@@ -344,7 +330,7 @@ function unionBounds(resources: readonly Resource[], items: Architecture['items'
 			: { left, top, right, bottom };
 	};
 	for (const resource of resources) {
-		const box = resourceCanvasBounds(resource);
+		const box = resourceCanvasBounds(resource, architecture);
 		include(box.left, box.top, box.right, box.bottom);
 	}
 	for (const item of items) {
@@ -378,7 +364,7 @@ function arrangeNewCluster(architecture: Architecture, members: readonly Resourc
 		resources: members.map(resource => structuredClone(resource)),
 		items: [],
 	}, { origin: { x: 0, y: 0 }, refineContainers: false }).resources : [];
-	const box = unionBounds(resources);
+	const box = unionBounds(architecture, resources);
 	return box ? { resources, box } : undefined;
 }
 
@@ -410,14 +396,16 @@ const shared = (a: CanvasBounds, b: CanvasBounds) => Math.max(0, Math.min(a.righ
 
 /**
  * Where a new cluster goes in a box that already holds something. Nothing that is there moves, so the box may only
- * grow over empty canvas: first a free place inside it, beside or below what it holds; then growing to the right or
- * down, whichever covers less of the boxes around it.
+ * grow over empty canvas: more of the same goes under what is there already, in the same columns, so a second machine
+ * stands under the first; then a free place inside it, beside or below what it holds; then growing to the right or down,
+ * whichever covers less of the boxes around it.
  */
-function placeInContainer(architecture: Architecture, container: Resource, size: { readonly width: number; readonly height: number }, preserved: readonly Resource[], byId: ReadonlyMap<string, Resource>): Position {
+function placeInContainer(architecture: Architecture, container: Resource, cluster: NonNullable<ReturnType<typeof arrangeNewCluster>>, preserved: readonly Resource[], byId: ReadonlyMap<string, Resource>): Position {
+	const size = { width: cluster.box.right - cluster.box.left, height: cluster.box.bottom - cluster.box.top };
 	// Measured without the newcomers, which have no place yet.
 	const standing: Architecture = { ...architecture, resources: [...preserved] };
 	const boxOf = (resource: Resource): CanvasBounds => {
-		if (!isResourceContainer(resource)) { return resourceCanvasBounds(resource); }
+		if (!isResourceContainer(resource)) { return resourceCanvasBounds(resource, architecture); }
 		const { x, y } = resource.positions.visual;
 		const { width, height } = drawnDimensions(standing, resource, 'visual');
 		return { left: x, top: y, right: x + width, bottom: y + height };
@@ -436,10 +424,20 @@ function placeInContainer(architecture: Architecture, container: Resource, size:
 	const beside = { x: content.right + LAYOUT.columnGap, y: Math.max(origin.y, content.top) };
 	const below = { x: Math.max(origin.x, content.left), y: content.bottom + LAYOUT.rowGap };
 	const slots = [beside, ...[origin.y, ...inside.map(area => area.bottom + LAYOUT.rowGap)].sort((a, b) => a - b).flatMap(y => [origin.x, ...inside.map(area => area.right + LAYOUT.rowGap)].sort((a, b) => a - b).map(x => ({ x, y })))];
+	/** Under its own kind, when everything new has its kind here. A column stops before the box gets much taller than wide. */
+	const under = (): Position | undefined => {
+		const kinds = new Map<string, Resource[]>();
+		for (const resource of preserved) { if (visualParentId(resource) === container.id && !isResourceContainer(resource)) { const { type } = resourceDefinition(resource); kinds.set(type, [...kinds.get(type) ?? [], resource]); } }
+		const pairs = cluster.resources.map(resource => ({ resource, like: isResourceContainer(resource) ? undefined : kinds.get(resourceDefinition(resource).type) }));
+		if (!pairs.every(pair => pair.like)) { return undefined; }
+		const [first] = [...pairs].sort((a, b) => a.resource.positions.visual.x - b.resource.positions.visual.x || a.resource.positions.visual.y - b.resource.positions.visual.y);
+		const x = Math.max(own.left, Math.min(...first.like!.map(resource => resource.positions.visual.x)) - (first.resource.positions.visual.x - cluster.box.left));
+		const above = inside.filter(area => area.left < x + size.width && area.right > x);
+		const spot = { x, y: Math.max(origin.y, ...above.map(area => area.bottom + LAYOUT.rowGap)) };
+		const all = union(inside.reduce(union), at(spot));
+		return all.bottom - all.top > Math.max(LAYOUT.foldWidth, (all.right - all.left) * 2) ? undefined : spot;
+	};
 	const slot = slots.find(spot => spot.x >= origin.x && spot.y >= origin.y && fits(spot) && free(spot));
-	if (slot) {
-		return slot;
-	}
 	/** How much this box, grown around the cluster, would newly cover of what stands around it, and so on outwards. */
 	const covers = (spot: Position): number => {
 		let covered = 0;
@@ -459,7 +457,11 @@ function placeInContainer(architecture: Architecture, container: Resource, size:
 		}
 		return covered;
 	};
-	return covers(below) < covers(beside) ? below : beside;
+	const same = under();
+	if (same && covers(same) === 0) {
+		return same;
+	}
+	return slot ?? (covers(below) < covers(beside) ? below : beside);
 }
 
 /**
@@ -512,8 +514,7 @@ export function layoutNewResources(architecture: Architecture, preservedIds: Rea
 		}
 		const cluster = arrangeNewCluster(architecture, members);
 		if (cluster) {
-			const size = { width: cluster.box.right - cluster.box.left, height: cluster.box.bottom - cluster.box.top };
-			placeNewCluster(architecture, cluster, placeInContainer(architecture, container, size, preserved, byId));
+			placeNewCluster(architecture, cluster, placeInContainer(architecture, container, cluster, preserved, byId));
 			// What is placed now is in the way of the next cluster.
 			preserved.push(...members);
 		}
@@ -523,7 +524,7 @@ export function layoutNewResources(architecture: Architecture, preservedIds: Rea
 		return;
 	}
 	const freeIds = new Set(free.map(resource => resource.id));
-	const occupied = unionBounds(architecture.resources.filter(resource => !freeIds.has(resource.id)), architecture.items);
+	const occupied = unionBounds(architecture, architecture.resources.filter(resource => !freeIds.has(resource.id)), architecture.items);
 	placeNewCluster(architecture, arrangeNewCluster(architecture, free), occupied
 		? { x: occupied.right + LAYOUT.columnGap, y: occupied.top }
 		: { x: 60, y: 60 });
@@ -973,6 +974,45 @@ function withPlaces(architecture: Architecture, places: Architecture): Architect
 	};
 }
 
+const drawnCopies = (resource: Resource | undefined, architecture: Architecture) => resource ? copiesOf(resource, architecture)?.keys.length ?? 1 : 1;
+
+/** Blocks that make more copies than before, and whose new copies would lie on what stands beside them. Only these get a new place. */
+function crowdedCopies(before: Architecture, after: Architecture): Set<string> {
+	const earlier = new Map(before.resources.map(resource => [resource.id, resource])); const crowded = new Set<string>();
+	for (const resource of after.resources) {
+		if (resource.canvasLocked || isResourceContainer(resource) || !earlier.has(resource.id) || drawnCopies(resource, after) <= drawnCopies(earlier.get(resource.id), before)) { continue; }
+		const parent = visualParentId(resource); const own = resourceCanvasBounds(resource, after);
+		const beside = after.resources.filter(other => other.id !== resource.id && visualParentId(other) === parent).map(other => {
+			if (!isResourceContainer(other)) { return resourceCanvasBounds(other, after); }
+			const { x, y } = other.positions.visual; const { width, height } = drawnDimensions(after, other, 'visual');
+			return { left: x, top: y, right: x + width, bottom: y + height };
+		});
+		if (beside.some(area => shared(own, area) > 0)) { crowded.add(resource.id); }
+	}
+	return crowded;
+}
+
+/**
+ * How many copies a block makes is in its values, which arrive after the blocks themselves got their places. What was
+ * placed a moment ago is placed again with the room the copies need; anything else only moves when its new copies would
+ * lie on something. `before` is the same architecture without the values. A canvas that was just opened is shown as it
+ * was saved: there is nothing to compare the number of copies with, so only what is new on it is placed.
+ */
+export function makeRoomForCopies(architecture: Architecture, before: Architecture, unplaced: ReadonlySet<string>, opened = false): Architecture {
+	const earlier = new Map(before.resources.map(resource => [resource.id, resource]));
+	const grown = architecture.resources.filter(resource => !isResourceContainer(resource) && drawnCopies(resource, architecture) > drawnCopies(earlier.get(resource.id), before));
+	if (!grown.length) { return architecture; }
+	const moving = opened ? new Set<string>() : crowdedCopies(before, architecture);
+	if (grown.some(resource => unplaced.has(resource.id))) { for (const id of unplaced) { moving.add(id); } }
+	if (architecture.resources.every(resource => moving.has(resource.id) && unplaced.has(resource.id))) {
+		return fitResourceContainers(arrangeArchitecture(architecture, { refineContainers: true, origin: { x: 60, y: 60 } }));
+	}
+	const next = { ...architecture, resources: architecture.resources.map(resource => ({ ...resource })) };
+	for (const id of [...moving]) { if (next.resources.some(resource => resource.id === id && resource.canvasLocked)) { moving.delete(id); } }
+	if (moving.size) { layoutNewResources(next, new Set(next.resources.filter(resource => !moving.has(resource.id)).map(resource => resource.id))); }
+	return fitResourceContainers(next);
+}
+
 /**
  * A refresh is projected from what the files said last, which knows only the places of the last save. The person may
  * have moved things since, and places are not in the files, so the canvas decides: what is on it stays where it is, and
@@ -983,8 +1023,9 @@ export function placeOnCanvas(incoming: Architecture, base: Architecture, presen
 	const standing = rekey(present);
 	const here = new Set(standing.resources.map(resource => resource.id));
 	let canvas = withPlaces(rebaseSnapshot(standing, rekey(base), incoming, { preserveConflicts: true }), standing);
-	if (canvas.resources.some(resource => !here.has(resource.id))) {
-		layoutNewResources(canvas, new Set(canvas.resources.filter(resource => here.has(resource.id) || !unplaced.has(resource.id)).map(resource => resource.id)));
+	const crowded = crowdedCopies(standing, canvas);
+	if (crowded.size || canvas.resources.some(resource => !here.has(resource.id))) {
+		layoutNewResources(canvas, new Set(canvas.resources.filter(resource => !crowded.has(resource.id) && (here.has(resource.id) || !unplaced.has(resource.id))).map(resource => resource.id)));
 		canvas = fitResourceContainers(canvas);
 	}
 	return { architecture: withPlaces(incoming, canvas), base: withPlaces(base, present) };

@@ -4,6 +4,7 @@ import { identityIssues } from './identityReview.ts';
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { resourceRegion } from './resourceRegion.ts';
 import { listedRegion } from './regionMatch.ts';
 import type { Architecture, Resource } from './model.ts';
 import { checkDraft } from './model.ts';
@@ -58,7 +59,7 @@ export function effectiveLocation(architecture: Architecture, resource: Resource
 		if (value) { return value; }
 		current = current.parentId ? architecture.resources.find(item => item.id === current!.parentId) : undefined;
 	}
-	return resource.region ?? '';
+	return resourceRegion(architecture, resource);
 }
 
 /**

@@ -1,6 +1,8 @@
 import { agentOnCanvas, agentRef, type AgentCanvasCall } from './agentCanvas.ts';
 import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
-import { noTables, TableContext, tableHost } from './TableCard.tsx';
+import { noTables, TableContext, tableHost } from './tableHost.ts';
+import { tableItem } from './schema.ts';
+import { freeName } from './columnTypes.ts';
 import { SchemaPanel } from './SchemaPanel.tsx';
 import { drawSchemaText, schemaSize } from './schemaDrawing.ts';
 import { schemaKind, type SchemaLanguage } from './schemaText.ts';
@@ -23,6 +25,7 @@ import { canvasUndoFromKey } from './canvasUndoKey.ts';
 import { readPenSettings, rememberPenSettings, type PenSettings } from './penSettings.ts';
 import { endpointElementId, remapEndpoint } from './connectionEndpoints.ts';
 import { VariablePanel } from './VariablePanel.tsx';
+import { INPUT_NEEDS_VALUE, inputFindings, inputOfFinding, isInputFinding } from './inputFindings.ts';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { requestAddCloudImport, requestAddTerraform, requestCloudImport, type AddedTerraform } from './inputFiles.ts';
 import { exportableArchitecture } from './variables.ts';
@@ -77,7 +80,7 @@ import { ArrowLeft, LoaderCircle, Scan, PanelsTopLeft, PanelRightClose, Code2, L
 import { ElementAppearance } from './ElementAppearance.tsx';
 
 function drawingKindLabel(item: BoardItem): string {
-	return { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
+	return item.table ? 'Table' : item.kanban ? 'Board' : { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
 }
 import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
@@ -116,7 +119,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -139,6 +142,7 @@ import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { ChatBar, CommandBar, DrawOffers } from './CommandBar.tsx';
 import { AgentNews } from './AgentNews.tsx';
+import { ChangeAsk } from './ChangeAsk.tsx';
 import { followEdits, type AgentEdit } from './liveChanges.ts';
 import { OpenComments, OpenDoc } from './DocCard.tsx';
 import { CommentPanel, type CanvasAnswered, type CanvasAsking } from './CommentPanel.tsx';
@@ -262,6 +266,7 @@ export function Studio() {
 	const [assistantStart, setAssistantStart] = useState('');
 	/** The elements the chat is about, and what was asked about them on the canvas. */
 	const [chatIds, setChatIds] = useState<readonly string[]>([]); const [chatAsk, setChatAsk] = useState<ChatAsk>();
+	const [changeAsks, setChangeAsks] = useState<import('../../src/canvas/studioAi.ts').ChangeAsks>();
 	const [buildDraft, setBuildDraft] = useState<import('../../src/canvas/studioAi.ts').BuildDraft | null>(null);
 	const [docId, setDocId] = useState(''); const [documentOpen, setDocumentOpen] = useState(false); const [sending, setSending] = useState<{ only?: string }>(); const [received, setReceived] = useState(''); const [patternsOpen, setPatternsOpen] = useState(false); const [diagramsPicked, setDiagramsPicked] = useState(false); const [presenting, setPresenting] = useState(false);
 	const closeAssistant = () => {
@@ -321,6 +326,8 @@ export function Studio() {
 	const liveProjectionRef = useRef<LiveProjectionState>(liveProjection);
 	const liveFileValues = useRef<ReturnType<typeof parseResourceValues>>(undefined);
 	const nativeProjectionBase = useRef<Architecture | null>(null);
+	/** What the last refresh gave a place to, before its values said how many copies it makes. */
+	const justPlaced = useRef<ReadonlySet<string>>(new Set());
 	liveProjectionRef.current = liveProjection;
 	const [foundConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
 	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
@@ -598,7 +605,7 @@ export function Studio() {
 		autoCodeSaveRef.current = next;
 		setAutoCodeSave(next);
 	}, []);
-	const [autoSaveOutcome, setAutoSaveOutcome] = useState<AutoSaveOutcome & { readonly scopeKey?: string }>();
+	const [autoSaveOutcome, setAutoSaveOutcome] = useState<AutoSaveOutcome & { readonly scopeKey?: string; readonly blocker?: Diagnostic }>();
 	const autoSavePreviewArchitecture = useRef<Architecture | undefined>(undefined);
 	const saveHoldReported = useRef(false);
 	const reportSaveHoldRef = useRef(() => undefined);
@@ -793,15 +800,22 @@ export function Studio() {
 	const openDetails = useCallback((id:string)=>{setSelectedId(id);setWorkspaceResourceId(id);setWorkspaceOpen(true);},[]);
 	const selectedItem = architecture.items.find(item => item.id === selectedId);
  const resourceEditing = inspectorOpen && (inspectorCategory === 'variables' || inspectorCategory === 'outputs' || detailTab === 'code' || (!overview && !!selected));
+	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, selectedVarFile);
 	const hostFindings = useMemo(
 		() => hostBridge.isHosted ? projectHostDiagnostics(architecture, hostSnapshot, validationRun, engineReport) : [],
 		[hostBridge.isHosted, architecture, hostSnapshot, validationRun, engineReport]
 	);
 	const findings = useMemo(
 		// Until the values in the files are read, every field looks empty.
-		() => [...hostFindings, ...(hostSnapshot && !sourceValues ? [] : architectureDiagnostics(architecture, liveSchemas))],
+		() => [...hostFindings, ...(hostSnapshot && !sourceValues ? [] : [
+			...architectureDiagnostics(architecture, liveSchemas),
+			...inputFindings(architecture, {
+				inventory: studioInputs?.inventory, fileVariables: sourceMeta.variables, environmentFile: selectedVarFile,
+				// A variable can be declared in a file that did not parse, or in JSON, which Studio does not read.
+				declarationsUnknown: !!scaffoldInventory?.unparsed.length || !!hostSnapshot?.nodes.some(item => item.sourceFile?.toLowerCase().endsWith('.json')),
+			})])],
 		// The checks read provider rules that load after the project opens, so run them again when those arrive.
-		[hostFindings, architecture, liveSchemas, providerMetadataRevision, hostSnapshot, sourceValues]
+		[hostFindings, architecture, liveSchemas, providerMetadataRevision, hostSnapshot, sourceValues, studioInputs?.inventory, sourceMeta.variables, selectedVarFile, scaffoldInventory]
 	);
 	const installedEngines = useMemo(
 		() => detectedEngines.filter(item => item.status === 'available').map(item => item.engine),
@@ -881,6 +895,8 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
+					const standing = new Set(sameArch ? rekey(architectureRef.current)!.resources.map(resource => resource.id) : []);
+					justPlaced.current = new Set([...sameArch ? [...justPlaced.current].map(id => idMap.get(id) ?? id) : [], ...[...projected.unplaced].filter(id => !standing.has(id))]);
 					let rebaseBase = sameArch ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
 					nativeProjectionBase.current = null;
 					if (rebaseBase) {
@@ -1152,7 +1168,9 @@ export function Studio() {
 						break;
 					}
 					const last = lastFileValuesRef.current;
-					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs, liveSchemasRef.current, architectureRef.current.variables);
+					let hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs, liveSchemasRef.current, architectureRef.current.variables);
+					hydrated = makeRoomForCopies(hydrated, base, justPlaced.current, last?.architectureId !== graph.architectureId);
+					justPlaced.current = new Set();
 					lastFileValuesRef.current = { architectureId: graph.architectureId, values: parsed };
 					setScaffoldInventory(parseScaffoldInventory((incoming.values as { scaffold?: unknown } | null)?.scaffold));
 					sourceValuesRef.current = parsed;
@@ -1330,6 +1348,9 @@ export function Studio() {
 					break;
 				case 'studioState':
 					setAssistant(before => incoming.mentions || before?.scope !== incoming.scope ? incoming : { ...incoming, mentions: before.mentions });
+					break;
+				case 'changeAsks':
+					setChangeAsks(incoming.data);
 					break;
 				case 'buildDraft':
 					setBuildDraft(incoming.data);
@@ -1940,6 +1961,8 @@ export function Studio() {
 		});
 	}
 	function revealIssue(finding:Diagnostic){
+		const input = inputOfFinding(finding);
+		if (input) { setInspectorOpen(true); setInspectorCategory('variables'); setDetailTab('form'); showRow('var.' + input); return; }
 		// A multi-resource finding fits every target on the canvas, then opens the first one's field.
 		if(finding.targets&&finding.targets.length>1){void flow?.fitView({nodes:finding.targets.map(target=>({id:target.resourceId})),padding:0.3,maxZoom:1.2});}
 		else if(finding.resourceId){void flow?.fitView({nodes:[{id:finding.resourceId}],padding:0.5,maxZoom:1.2});}
@@ -2154,8 +2177,9 @@ export function Studio() {
 		reportSaveHoldRef.current();
 	}, [hostSnapshot?.sourceRevision, startAutoCodeSave, updateAutoCodeSave]);
 
+	// These hold back a save. An input to declare or fill in is no reason to: its declaration may be the very thing to save.
 	const formFindings = useRef(findings);
-	formFindings.current = findings;
+	formFindings.current = findings.filter(item => !isInputFinding(item));
 	const dispatchLiveCanvasEdit = useCallback((action: Action) => {
 		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
 		if (hostBridge.isHosted && scopeKey) {
@@ -2172,8 +2196,11 @@ export function Studio() {
 				for (const fileName of files) {
 					if (!editedVariables?.has(fileName) && terraformCode(current, undefined, fileName) === terraformCode(batch.before, undefined, fileName)) { continue; }
 					const ids = new Set(current.resources.filter(item => resourceSourceFile(item) === fileName).map(item => item.id));
-					if (!editedVariables?.has(fileName) && formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId))) {
-						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, detail: 'Your edit is in the canvas draft. Resolve field errors to resume.' });
+					const blockers = editedVariables?.has(fileName) ? [] : formFindings.current.filter(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId));
+					if (blockers.length) {
+						// Name the field: the error is often in another resource of the same file than the one being edited.
+						const owner = current.resources.find(item => item.id === blockers[0].resourceId);
+						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, blocker: blockers[0], detail: `Your edit is kept in the canvas draft. To resume, fix ${owner ? resourceTitle(owner, current) + ': ' : ''}${blockers[0].message}${blockers.length > 1 ? ` (and ${blockers.length - 1} more)` : ''}` });
 						continue;
 					}
 					const variableFile = editedVariables?.has(fileName) || autoCodeSaveRef.current.pending.some(request => request.fileName === fileName && request.variableFile);
@@ -2568,6 +2595,7 @@ export function Studio() {
 		return () => clearTimeout(timer);
 	}, [findings, hostSnapshot, architecture.resources]);
 	const warningCount = useMemo(() => findings.filter(item => item.severity === 'warning').length, [findings]);
+	const inputsNeeded = useMemo(() => findings.filter(item => item.code === INPUT_NEEDS_VALUE).length, [findings]);
 
 	const architectureGuidance = useMemo(() => {
 		if (!inspectorOpen || detailTab !== 'issues') {
@@ -2604,7 +2632,6 @@ export function Studio() {
 		});
 	}, [workspaceOpen, workspaceResource, architecture, hostSnapshot?.sourceRevision, liveProjection, pendingConflicts, findings, liveSchemas, hostBridge.isHosted, hasSourceById]);
 
-	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, workspaceOpen || (inspectorOpen && inspectorCategory === 'variables'), selectedVarFile);
 	const variableProvenance = useMemo(() => {
 		if (!inspectorOpen && !workspaceOpen) {
 			return undefined;
@@ -3103,7 +3130,22 @@ export function Studio() {
 		};
 	}, [hasBoard, architecture, findings, flow]);
 	const hasTables = architecture.items.some(item => item.table);
-	const tables = useMemo(() => hasTables ? tableHost(architecture, { select: id => setSelectedIds([id]), openText: only => setSchemaOpen({ only }) }) : undefined, [hasTables, architecture.items, architecture.connections]);
+	const [wantedTable, setWantedTable] = useState<{ table: string; column?: string; ask: number }>(); const pickedTable = selectedItem?.table && !selectedItem.canvasLocked ? selectedItem.id : undefined;
+	const formOf = inspectorOpen && !overview && detailTab === 'form' && inspectorCategory === 'resources' ? pickedTable : undefined;
+	/** Opens the table in the side panel, and keeps it in view when that panel comes up over it. */
+	const openTableForm = (id: string, column?: string) => {
+		setSelectedIds([id]); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form'); setWantedTable(now => ({ table: id, column, ask: (now?.ask ?? 0) + 1 }));
+		setTimeout(() => {
+			const canvas = document.querySelector('main.canvas')?.getBoundingClientRect(); const box = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect(); if (!flow || !canvas) { return; }
+			if (!box || box.right < canvas.left || box.bottom < canvas.top || box.top > canvas.bottom || box.left > canvas.right + 700) { showOnCanvas(id); return; }
+			const left = canvas.left + 64; const by = box.right > canvas.right - 12 ? Math.max(canvas.right - 12 - box.right, left - box.left) : box.left < left ? Math.min(left - box.left, Math.max(0, canvas.right - 12 - box.right)) : 0; if (by) { const { x, y, zoom } = flow.getViewport(); void flow.setViewport({ x: x + by, y, zoom }, { duration: 200 }); }
+		}, 60);
+	};
+	// The side panel follows the canvas: a table that is clicked shows its form, unless the panel is on another subject.
+	useEffect(() => { if (pickedTable && inspectorCategory === 'resources' && (detailTab === 'form' || detailTab === 'code')) { setOverview(false); setDetailTab('form'); } }, [pickedTable]);
+	const tables = useMemo(() => hasTables ? tableHost(architecture, { select: id => setSelectedIds([id]), openText: only => setSchemaOpen({ only }), openForm: openTableForm, wanted: wantedTable, formOf, newTable: () => {
+		const names = architectureRef.current.items.flatMap(item => item.table ? [{ name: item.text }] : []); const placed = placeDrawing({ items: [tableItem(freeName('new_table', names), { columns: [{ id: 'id', name: 'id', type: 'integer', pk: true, auto: true }] }, 'table', { x: 0, y: 0 })] }); if (placed) { openTableForm(placed[0]); }
+	} }) : undefined, [hasTables, architecture.items, architecture.connections, wantedTable, formOf, flow]);
 	const mentions = useMemo(() => { const element = docId && (architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId)); return element ? pageBacklinks(architecture).get(pageRef(element)) ?? [] : []; }, [architecture, docId]);
 	const newPage = (kind: DocKind) => { const placed = placeDrawing({ items: [docCard(kind, 'page', { x: 0, y: 0 }, kind === 'note' ? 'New page' : undefined)] }); return placed ? placed[0] : undefined; };
 	/** Writes one page out of the selection and puts it beside what it came from, which stays as it is. */
@@ -3164,6 +3206,8 @@ export function Studio() {
 		problems: ids => findings.filter(item => item.severity === 'error' && item.resourceId && ids.includes(item.resourceId)).map(item => item.message)
 	} : undefined;
 	const pageHelp = (id: string, title: string): PageHelp | undefined => askAi && { ask: (question, signal) => pageAsks.ask(title, question, signal), chat: (text, task) => askAi.ask([id], text.trim() ? `${text.trim().slice(0, 6000).split('\n').map(line => '> ' + line).join('\n')}\n\n${task}` : task, false) };
+	// The chat asks about its own change while it is open here.
+	const waitingAsks = changeAsks && hostSnapshot && changeAsks.workspaceId === hostSnapshot.workspaceId && changeAsks.architectureId === hostSnapshot.architectureId ? changeAsks.changes.filter(change => !(change.chat && assistantOpen)) : [];
 	const chatTags = assistantOpen ? askable(architecture, chatIds).map(id => ({ id, tag: canvasTag(architecture, id) })) : [];
 	const chatOffered = assistantOpen && mode === 'visual' ? askable(architecture, selectedIds).filter(id => !chatIds.includes(id)).slice(0, MAX_CANVAS_TAGS).map(id => ({ id, tag: canvasTag(architecture, id) })) : [];
 	const applyModelEdits = (result: EditResult, id: string) => {
@@ -3289,6 +3333,7 @@ export function Studio() {
 			{row.detail && <span>{row.detail}</span>}
 			{row.reason === 'conflicts' && <button type="button" className="quiet-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>}
 			{hostSnapshot && (row.reason === 'dirty-buffer' || row.reason === 'invalid-buffer') && <button type="button" className="quiet-button" onClick={() => hostBridge.post({ type: 'openSourceLocation', fileName: row.fileName, sourceRevision: hostSnapshot.sourceRevision })}>Open editor file</button>}
+			{row.state === 'error' && autoSaveOutcome?.blocker && autoSaveOutcome.fileName === row.fileName && <button type="button" className="quiet-button" onClick={() => revealIssue(autoSaveOutcome.blocker!)}>Show field</button>}
 			{row.state === 'error' && <button type="button" className="quiet-button" onClick={() => openDraftSave(row.fileName)}>Review draft</button>}
 			{(row.state === 'saved' || row.state === 'error') && <button type="button" className="quiet-button" onClick={() => setAutoSaveOutcome(undefined)}>Dismiss</button>}
 		</li>)}
@@ -3303,7 +3348,7 @@ export function Studio() {
 				if (accepted) hostBridge.post({type:'runHostAction',action:identityReviewAction,...(selectedVarFile?{varFile:selectedVarFile}:{})});
 			}}/>}
 			<VisualTopbar architecture={architecture} exported={exported} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
-     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount} onIssues={showIssues} onDeployPanel={showDeploy}
+     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount - inputsNeeded} inputsNeeded={inputsNeeded} onInputs={() => { setInspectorOpen(true); setInspectorCategory('variables'); setDetailTab('form'); }} onIssues={showIssues} onDeployPanel={showDeploy}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
 				onRename={renameArchitecture}
@@ -3370,7 +3415,7 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined}
 							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
-							onBuildDraft={action => { if (buildDraft?.proposalId) { hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value: buildDraft.proposalId, version: 0 }); } }} agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+							agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={canvasViewMoved}
 							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!schemaKind(text) && !isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
@@ -3382,7 +3427,8 @@ export function Studio() {
 								onQuickAdd={quickAdd} offers={canvasShown && !documentOpen ? (text, done) => <DrawOffers {...withoutAi} text={text} onDone={done}/> : undefined}/>
 								: canvasShown && !presenting && !documentOpen && <ChatBar onOpen={text => { setAssistantStart(text); setAssistantOpen(true); }} onQuickAdd={quickAdd} onImportCloud={canAddTerraform && !architecture.resources.length ? () => openCloudImport() : undefined}/>
 							: canvasShown && !presenting && !documentOpen && <CommandBar {...withoutAi} onQuickAdd={quickAdd}/>}
-						{canvasShown && !presenting && !documentOpen && !buildDraft && <AgentNews architecture={architecture} edits={agentEdits} onShow={showAgentChange} onHistory={hostBridge.isHosted ? () => { setInspectorOpen(true); setDetailTab('history'); } : undefined} onClose={() => setAgentEdits(edits => edits.filter(edit => edit.state === 'working'))}/>}
+						{canvasShown && !presenting && !documentOpen && !!waitingAsks.length && <ChangeAsk changes={waitingAsks} onAnswer={(action, value) => hostBridge.post({ type: 'studioRequest', scope: assistantScope, action, value, version: 0 })}/>}
+						{canvasShown && !presenting && !documentOpen && !buildDraft && !waitingAsks.length && <AgentNews architecture={architecture} edits={agentEdits} onShow={showAgentChange} onHistory={hostBridge.isHosted ? () => { setInspectorOpen(true); setDetailTab('history'); } : undefined} onClose={() => setAgentEdits(edits => edits.filter(edit => edit.state === 'working'))}/>}
 						{documentOpen && canvasShown && <DocumentView onLink={openPageLink} architecture={shownDesign} dispatch={dispatch} onClose={() => setDocumentOpen(false)} onEdit={setDocId} onShow={id => { setDocumentOpen(false); showOnCanvas(id); }} onNewPage={newPage} onSend={() => setSending({})} onDownload={text => saveTextFile('markdown', sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '.md'), text)}/>}
 						{documented && canvasShown && !presenting && <DocPanel key={documented.id} onSplit={(title, body) => splitPageCard(documented.id, title, body)} onDraw={drawText} element={documented} elements={linkable} backlinks={mentions} onOpenElement={openElement} onSend={() => setSending({ only: documented.id })} help={pageHelp(documented.id, linkable.find(item => item.id === documented.id)?.title ?? 'Untitled')} {...(hostBridge.isHosted ? { onKeep: keepPage, onOpenFile: (file: string) => hostBridge.post({ type: 'canvasPageOpen', path: file }) } : {})} dispatch={dispatch} onClose={() => { setDocId(''); document.querySelector<HTMLElement>('main.canvas')?.focus(); }} onLocate={() => { setDocumentOpen(false); showOnCanvas(documented.id); }}/>}
 						{schemaOpen && !documented && canvasShown && !presenting && !documentOpen && <SchemaPanel architecture={architecture} only={schemaOpen.only} onAll={() => setSchemaOpen({})} dispatch={dispatch} middle={viewMiddle} onSave={saveSchema} onClose={() => { setSchemaOpen(undefined); document.querySelector<HTMLElement>('main.canvas')?.focus(); }}/>}
@@ -3450,7 +3496,7 @@ export function Studio() {
 						<div className="board-item-inspector">
 							<h2>{drawingKindLabel(selectedItem)}</h2>
 							{selectedItem.canvasLocked ? <p className="muted">This element is locked. Unlock it from the canvas bar or with Ctrl+L to edit it.</p> : <ElementAppearance item={selectedItem} ids={[selectedItem.id]} dispatch={dispatch}/>}
-							<p className="muted">Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</p>
+							{!selectedItem.table && <p className="muted">Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</p>}
 							<button className="delete-button" disabled={selectedItem.canvasLocked} onClick={() => { dispatch({ type: 'deleteItem', id: selectedItem.id }); setSelectedId(''); }}><Trash2 size={13} aria-hidden="true"/>Delete {drawingKindLabel(selectedItem).toLowerCase()}</button>
 						</div>
 					) : <div className="empty-inspector"><h2>Select an element</h2><p>Choose a resource, note, text, shape or frame on the canvas.</p></div>}
