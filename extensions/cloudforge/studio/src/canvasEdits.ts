@@ -18,6 +18,7 @@ import { patternDrawing } from './designPatterns.ts';
 import { diagramDrawing } from './diagramTemplates.ts';
 import { designDrawing } from './designDrawings.ts';
 import type { DesignDrawing } from '../../src/canvas/drawingRequest.ts';
+import { listed } from './providerRules.ts';
 import { canvasFile } from '../../src/documents/canvasPages.ts';
 import { docCard, docLimit, type DocKind } from './elementDocs.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition, fieldPath, type FieldTarget } from './fieldBindings.ts';
@@ -384,7 +385,7 @@ const runs: Readonly<Record<string, Run>> = {
 		if (inheritedReference(editor.architecture, resource, name.split('.'))) { fail(`“${name}” comes from the container it is in. Move it to another container instead.`); }
 		if (!['string', 'number', 'bool'].includes(field.type)) { fail(`“${name}” is a list or a block. Change it in the form.`); } if (/[$%]\{/.test(text) || text.length > 4_000) { fail(`The value for “${name}” must be a plain value, not an expression.`); }
 		if (field.type === 'number' && (!text.trim() || !Number.isFinite(Number(text)))) { fail(`“${name}” must be a number.`); } if (field.type === 'bool' && !/^(?:true|false)$/.test(text)) { fail(`“${name}” must be true or false.`); }
-		if (field.options?.length && !field.options.includes(text)) { fail(`“${name}” cannot be “${plain(text)}”. It can be ${field.options.slice(0, 12).join(', ')}${field.options.length > 12 ? ' and others' : ''}.`); }
+		if (field.options?.length && !listed(text, field.options, field.anyCase)) { fail(`“${name}” cannot be “${plain(text)}”. It can be ${field.options.slice(0, 12).join(', ')}${field.options.length > 12 ? ' and others' : ''}.`); }
 		const write = (blocks: Resource['blocks']): Resource['blocks'] => blocks.map(block => target.kind === 'block' && block.id === target.blockId ? { ...block, values: { ...block.values, [target.name]: text } } : { ...block, blocks: write(block.blocks) });
 		const before = target.kind === 'setting' ? resource.settings[target.name] : undefined; if (field.type === 'bool' && (before === 'Enabled' || before === 'Disabled')) { text = text === 'true' ? 'Enabled' : 'Disabled'; } if (before === text) { fail(`“${name}” is already ${plain(text)}.`); }
 		editor.edit({ type: 'update', id, patch: target.kind === 'setting' ? { settings: { ...resource.settings, [target.name]: text } } : { blocks: write(resource.blocks) } }, `“${name}” is already ${plain(text)}.`);

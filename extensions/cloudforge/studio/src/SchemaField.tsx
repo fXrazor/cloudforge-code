@@ -19,6 +19,8 @@ import type { Architecture, Resource } from './model.ts';
 import { helpTip } from './fieldHelp.ts';
 import { FieldIssueMarker } from './FieldIssueMarker.tsx';
 import { resourceTitle } from './resourceNaming.ts';
+import { CredentialTools } from './CredentialTools.tsx';
+import type { CredentialField } from './localCredentials.ts';
 
 export type FieldInheritance = { reference?: InheritedReference; available?: InheritedReference; onInherit: (enabled:boolean)=>void; onReveal?: (id:string)=>void };
 export type FieldList = { binding?: ResourceRefBinding; candidates: ResourceRefCandidate[]; issue?: string; onChange: (items: ListEntry[] | null) => void };
@@ -34,7 +36,7 @@ export type FieldResourceReference = {
  * Literal, input, typed resource reference and inherited modes share the same field in both resource editors.
  * The description is never printed under the field: it is in the help icon. Only problems and risks show inline.
  */
-export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, onCreateSensitiveVariable, inheritance, resourceReference, list, path, impact, terraform, hint, alternatives, docsUrl, resolvedValue }: {
+export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, onCreateSensitiveVariable, inheritance, resourceReference, list, path, impact, terraform, hint, alternatives, docsUrl, resolvedValue, credential, keyName }: {
 	name:string; value:string; definition?:AttrDef; onChange:(value:string)=>void; variables?:VariableDefinition[]; binding?:VariableBinding;
 	onBind?:(variableId?:string,path?:string[])=>void; onManageVariables?:()=>void; onCreateSensitiveVariable?:(name:string)=>void; inheritance?:FieldInheritance; resourceReference?:FieldResourceReference; path?:string; impact?:FieldImpact;
 	terraform?: TerraformFieldValue;
@@ -43,6 +45,8 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	docsUrl?: string;
 	/** The value a reference or expression comes to, when it is known: "Australia East" for a resource group's location. */
 	resolvedValue?: string;
+	/** The password or public key CloudForge can make for this field, and what a key would be called. */
+	credential?: CredentialField; keyName?: string;
 	onUnset?: () => void; list?: FieldList; hint?: { text: string; suggestion?: string; onUse?: (value: string) => void };
 }) {
 	const id = useId(); const reference = inheritance?.reference;
@@ -56,7 +60,8 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	const entries = mixed ?? literalEntries;
 	const sensitive = isSensitiveProperty(definition?.name ?? name, definition?.sensitive) || isSensitiveProperty(name, definition?.sensitive);
 	const [sensitiveDraft, setSensitiveDraft] = useState<string | null>(null);
-	const suggestedVarName = (path ?? definition?.name ?? name).toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z_]+/, '') || 'secret';
+	// A password belongs to one resource, so its variable says which: two databases never share one by accident.
+	const suggestedVarName = ((credential?.kind === 'password' && keyName ? keyName + '_' : '') + (path ?? definition?.name ?? name)).toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z_]+/, '') || 'secret';
 	const sensitiveDisplay = sensitiveDraft ?? (isSensitiveExpression(value) ? value : '');
 	const sensitiveError = sensitive && sensitiveDraft !== null && sensitiveDraft.trim() !== '' && !isSensitiveExpression(sensitiveDraft)
 		? 'Use a Terraform reference (var.<name>, data.*, local.*, or azurerm_key_vault_secret.*). Plaintext secrets are not stored.'
@@ -119,12 +124,15 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		: definition?.literalShape && ['object','list','set','map','tuple'].includes(definition.literalShape.kind) ? <LiteralFields value={value} shape={definition.literalShape} name={name} id={id} labelId={id+'-label'} onChange={onChange} onUnset={onUnset}/>
 		: definition?.type==='list'||definition?.type==='map'||definition?.type==='json' ? <textarea {...props} rows={2} spellCheck={false}/>
 		: sensitive ? <div className="sensitive-ref-input"><input id={id} type="text" value={sensitiveDisplay} aria-invalid={!!issue} aria-required={!!definition?.required} aria-describedby={id+'-help'} placeholder={'var.'+suggestedVarName} spellCheck={false} onChange={event=>{const next=event.target.value;const trimmed=next.trim();if(!trimmed){setSensitiveDraft(null);onChange('');}else if(isSensitiveExpression(trimmed)){setSensitiveDraft(null);onChange(trimmed);}else{setSensitiveDraft(next);}}}/><button type="button" className="quiet-button" onClick={()=>{setSensitiveDraft(null);if(onCreateSensitiveVariable){onCreateSensitiveVariable(suggestedVarName);}else{onChange('var.'+suggestedVarName);}}} title={onCreateSensitiveVariable?'Creates the sensitive input variable '+suggestedVarName+' and uses it here. The typed text is not kept.':undefined}>{variables.some(variable=>variable.name===suggestedVarName)?'Use':'Create'} sensitive variable (<code>var.{suggestedVarName}</code>)</button></div>
-		: <input {...props} type="text" inputMode={definition?.type==='number'?'decimal':undefined} placeholder={definition?.placeholder}/>}
+		: <input {...props} type="text" inputMode={definition?.type==='number'?'decimal':undefined} placeholder={definition?.placeholder} list={definition?.suggestions ? id+'-suggestions' : undefined}/>}
+		{definition?.suggestions && definition.type === 'string' && <datalist id={id+'-suggestions'}>{definition.suggestions.map(option => <option key={option} value={option}/>)}</datalist>}
 		{!reference&&inheritance?.available&&<button className="restore-inheritance" onClick={()=>inheritance.onInherit(true)}>Use inherited {resourceTitle(inheritance.available.source, resourceReference?.architecture ?? { variables })}.{inheritance.available.attribute}</button>}
 		<div id={id+'-help'} className={issue?'schema-field-error':'sr-only'}>{issue ?? definition?.description}</div>
 		{definition?.riskGuidance && !reference && !terraform && <p className="field-help field-help-risk"><TriangleAlert size={13} aria-hidden="true"/> {definition.riskGuidance}</p>}
 		{impact && <details className="field-impact"><summary><TriangleAlert size={14} aria-hidden="true"/>{impact.kind === 'replacement' ? 'Changing this may replace the resource' : 'Changing this may stop the instance'}</summary><p>{impact.kind === 'replacement' ? 'Review the plan for affected dependencies.' : 'Review allow_stopping_for_update and the instance status first.'}</p>{impact.docsUrl ? <a href={impact.docsUrl} target="_blank" rel="noreferrer">{impact.source}</a> : <small>{impact.source}</small>}</details>}
 		{hintNode}
+		{credential && !terraform && !reference && !refBinding && <CredentialTools credential={credential} keyName={keyName ?? name} value={value} onChange={onChange} bound={!!binding} variableName={suggestedVarName}
+			variable={variable ?? variables.find(item => value.trim() === 'var.' + item.name)} onCreateVariable={onCreateSensitiveVariable && (() => { setSensitiveDraft(null); onCreateSensitiveVariable(suggestedVarName); })}/>}
 		{!terraform && !reference && !binding && alternatives}
 	</div>;
 }

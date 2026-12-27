@@ -27,6 +27,11 @@ export interface InputReply {
 	} | null;
 	/** `setMany`: the inputs that were written. */
 	saved?: string[];
+	/** `sshKey`: the public half, and whether the pair is new. */
+	publicKey?: string;
+	created?: boolean;
+	/** `saveSshKey`: where the private key went. */
+	path?: string;
 }
 
 type Request = Omit<Extract<HostOutboundMessage, { type: 'studioInput' }>, 'type' | 'requestId' | 'sourceRevision'>;

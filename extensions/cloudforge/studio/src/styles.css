@@ -1764,6 +1764,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 /* Variable editor: the value a required input gets when deploying. */
 .deploy-value { display: grid; gap: 6px; }
 .deploy-value-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.credential-tools { display: grid; gap: 4px; justify-items: start; margin-top: 4px; }
+.credential-tools .quiet-button { display: inline-flex; align-items: center; gap: 5px; }
+.credential-tools [role=status]:empty { display: none; }
 .variable-needs-value { border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border)); }
 .line-head-panel { grid-template-columns: repeat(6, 40px); gap: 3px; min-width: 0; max-height: min(400px, 60vh); overflow-y: auto; }
 .line-head-panel h6 { grid-column: 1 / -1; margin: 6px 4px 1px; color: var(--muted); font-size: 11px; font-weight: 600; }
@@ -2326,4 +2329,4 @@ button.kanban-about:hover { border-color: var(--accent); background: var(--selec
 .react-flow__nodes:has(> .react-flow__node.selected ~ .react-flow__node.selected) .db-add { display: none; }
 
 /* "What is this?": a block in everyday words. */
-.what-is-this { display: grid; gap: 6px; min-width: 260px; font-size: 13px; line-height: 1.5; white-space: normal; } .what-is-this > strong { font-size: 14px; } .what-is-this h4 { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); } .what-is-this p { margin: 0; }
+.what-is-this { display: grid; gap: 6px; min-width: 260px; font-size: 13px; line-height: 1.5; white-space: normal; } .what-is-this > strong { font-size: 14px; } .what-is-this h4 { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); } .what-is-this p { margin: 0; } .what-is-this figure { margin: 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--accent); } .what-is-this blockquote { margin: 0; } .what-is-this figcaption, .what-is-this-links span { font-size: 12px; color: var(--muted); } .what-is-this-links { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; } .what-is-this-links a { color: var(--accent); }

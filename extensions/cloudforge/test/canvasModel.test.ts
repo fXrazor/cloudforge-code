@@ -239,6 +239,14 @@ test('Studio input requests reject paths, unreviewed writes and secret bytes fro
 	assert.ok(parseWebviewMessage({ ...request, action: 'set', value: false, revision: 'missing' }));
 	const many = { ...request, file: 'prod.tfvars', action: 'setMany', revision: 'missing', values: { region: 'north', replicas: 3 } };
 	assert.deepEqual(parseWebviewMessage(many), many);
+	const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdRmj7LnglOhpaMZ5hMGpV+o7bBYaeY9j9l8/41ywU6 web_vm';
+	const made = { type: 'studioInput', requestId: '1234', sourceRevision: 'a'.repeat(64), name: 'db_password' };
+	for (const accepted of [{ action: 'generate', value: 24 }, { action: 'generate', value: 32, file: 'dev.tfvars' }, { action: 'copy' }, { action: 'copy', file: 'dev.tfvars' }, { action: 'sshKey', value: 'ed25519' }, { action: 'sshKey', value: 'rsa4096' }, { action: 'saveSshKey', value: key }]) {
+		assert.deepEqual(parseWebviewMessage({ ...made, ...accepted }), { ...made, ...accepted });
+	}
+	for (const refused of [{ action: 'generate', value: 'my own' }, { action: 'generate', value: 8 }, { action: 'generate' }, { action: 'generate', value: 24, file: '../dev.tfvars' }, { action: 'copy', value: 'x' }, { action: 'sshKey', value: 'dsa' }, { action: 'sshKey', value: 'ed25519', name: 'x'.repeat(65) }, { action: 'saveSshKey', value: '-----BEGIN OPENSSH PRIVATE KEY-----' }, { action: 'saveSshKey', value: key, file: 'dev.tfvars' }]) {
+		assert.equal(parseWebviewMessage({ ...made, ...refused }), undefined, JSON.stringify(refused));
+	}
 	for (const wrong of [{ values: {} }, { values: { '../x': 1 } }, { values: { region: null } }, { values: ['north'] }, { revision: undefined }, { file: 'main.tf' }]) { assert.equal(parseWebviewMessage({ ...many, ...wrong }), undefined); }
 });
 

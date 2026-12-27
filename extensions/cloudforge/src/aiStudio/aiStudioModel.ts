@@ -764,6 +764,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 	cloudforge_explore: 'Looked it up in the project',
 	cloudforge_new_architecture: 'Made new architectures',
 	cloudforge_write_page: 'Wrote a page',
+	cloudforge_ssh_key: 'Got an SSH public key',
 	cloudforge_brief: 'Read the architecture brief',
 	cloudforge_search: 'Searched the architecture',
 	cloudforge_node: 'Read a block',

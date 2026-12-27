@@ -4,12 +4,12 @@
 
 Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
 
-| Repository | Branch | Commit | Pull requests of today, second round |
+| Repository | Branch | Commit | Pull requests of today, after 10:00 |
 | --- | --- | --- | --- |
-| cloudforge-code | `main` | the merge that brought this section | 153 to 160 |
-| cloudforge-backend | `main` | `a770cd2c` | 68 to 72, joined in 73 |
-| cloudforge-agent | `dev` | `af885529` | 30 and 31, joined in 32 |
-| cloudforge-templates | `main` | `fddeb379` | 8 |
+| cloudforge-code | `main` | the merge that brought this section | 153 to 164 |
+| cloudforge-backend | `main` | `3cfa6981` | 68 to 75 |
+| cloudforge-agent | `dev` | `ad9b12c1` | 30 to 34, and the join |
+| cloudforge-templates | `main` | `2d83d817` | 8 and 9 |
 | cloudforge-orca | `main` | `ba85f78e` | none, unchanged |
 
 These belong together. Build an installer from all of them, never from one alone.
@@ -25,6 +25,9 @@ These belong together. Build an installer from all of them, never from one alone
 | The AI and CloudForge Agents start in the background | code 158 | The AI starts in the background |
 | Copies of a block get their own room | code 159 | Room for the copies |
 | Every block and template in plain words | code 160, backend 72, templates 8 | Explanations in plain words |
+| Official documentation, links and uses in those explanations, and an index of the user guides | code 162 | Explanations in plain words |
+| CloudForge's own Terraform checks | code 163, backend 74, agent 33 | CloudForge's own Terraform checks |
+| SSH keys and passwords made on the computer, never shown to an agent | code 164, backend 75, agent 34 | SSH keys and passwords |
 
 The sections were written on each branch before the merge. Where one says "Merge the backend first" or expects conflicts, that is done.
 
@@ -35,15 +38,38 @@ Settled while joining, so that nobody undoes it:
 - `historyPanel.test.ts` is gone on purpose: 155 replaced that panel.
 - Decisions 46 and 47 of pull request 158 are 50 and 51 now in docs/cloudforge/agent-and-quiz-studio.md.
 
-Checked on the joined code, in the cloud: Studio 1,068 tests, extension 926 (1 skipped), both type checks and the Studio build. Service channel test: 49 pass and 6 need Windows paths, as before. Backend under Wine: only the 9 tests fail that Wine cannot run. Agent: 96 tests. Not run: the Windows app, a real model, the workbench tests in Chromium after the join.
+Checked on the joined code, in the cloud: Studio 1,079 tests, extension 931 (2 skipped), both type checks and the Studio build. Service channel test: 50 pass and 6 need Windows paths, as before. Backend under Wine: only the 9 tests fail that Wine cannot run. Agent: 96 tests. Not run: the Windows app, a real model, the workbench tests in Chromium after the join.
 
 Still open, most useful first:
 
 1. Try the Windows app with all of this. The checklists are in the project's files, one folder for each piece of work.
-2. In progress: CloudForge's own Terraform checks (sizes, option values, names) from the data the clouds publish. TFLint stays an optional extra.
+2. On Windows: Generate SSH key, Save private key and the copied password. The clipboard and the rights on the key file could not be tried in the cloud.
 3. Stories in plain words for the other templates, and a signed catalogue release for the 4 online ones that have one.
-4. Dale decides: in the template `app-gateway-waf-hub` the network rules of the `endpoints` subnet have no effect until `private_endpoint_network_policies` is set.
-5. cloudforge-templates 2, 3 and 4 (Dependabot, GitHub Actions) are left open. They are major versions: read what changed first.
+4. cloudforge-templates 2, 3 and 4 (Dependabot, GitHub Actions) are left open. They are major versions: read what changed first.
+
+## SSH keys and passwords, 27 December 2026
+
+Claude, branch `claude/project-thread-7cs0jh`, paired with the branches of the same name in cloudforge-backend and cloudforge-agent. Merged, not in an installer. User guide: docs/cloudforge/user-guide/ssh-keys-and-passwords.md. Reasons: decision 55 in docs/cloudforge/agent-and-quiz-studio.md.
+
+- **Studio:** `localCredentials.ts` says which fields take a public key or a password, `CredentialTools.tsx` has the buttons under them, and `StudioInputs.tsx` has them where a variable gets its value. A generated password waits until its variable is in the `.tf` file.
+- **Extension:** `credentials.ts` and `credentialsModel.ts`; the new `studioInput` actions `generate`, `copy`, `sshKey` and `saveSshKey`; SSH keys in the Project Secrets card of Cloud Accounts. The canvas never gets a secret: it receives a public key or a yes.
+- **Script:** `resources/scripts/cloudforge-secrets.ps1` and `.sh`, added to a project with **Add script to project**.
+- **Bug fixed:** `cloudForgeServiceChannel.ts` dropped the environment when a secret was stored or forgotten, so a secret for prod went to the default environment. It also refused `claimState`, so the question whose resources are deployed could not be answered. Secrets stored for an environment before this have to be stored again.
+- **Variable names:** the variable for a password field is now called after its resource (`db_password`, not `password`), so two databases do not share one by accident.
+- **Tests:** Studio, extension and service channel tests pass (6 channel tests need Windows paths). The buttons were tried in Chromium with a stand-in for the service. Not tried: the packaged app, Windows, a real cloud account.
+
+## CloudForge's own Terraform checks, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, pull requests code 163, backend 74 and agent 33. Merged, not in an installer. They also work apart. Dale chose "Build ours, keep TFLint optional". Why and how: decisions 52 to 54 in docs/cloudforge/agent-and-quiz-studio.md.
+
+- `studio/src/providerValues.data.ts` is made by `service/scripts/accepted_values.py` in cloudforge-backend (`--studio`). Do not edit it. `providerRules.ts` joins it with the older learnt rules; per argument the new one wins. `rulesForVersion` decides what counts for the version an architecture uses.
+- The forms got the lists as dropdowns, and limits of numbers and lengths of texts. With the live schema they had no lists at all before, except quick-start ones.
+- Wrong learnt lists are gone: the version of a shared image or gallery application could only be "latest" or "recent", and a few more of that kind.
+- Hand-written forms get the provider's lists at once (`setAttributeEnhancer`). Lambda offered three runtimes until its full definition was loaded, and called Python 3.14 a mistake.
+- Problems shows `DESIGN_CHECK` from the service. `syncCanvasChecks` leaves out what the service already said of the same field.
+- CloudForge no longer offers TFLint by itself. The command and the setting stay.
+- Checked: Studio 1,071 tests, extension 926, type checks, the Studio build, and 52 designs in the preview in Chromium: no new false errors. Not tried: Windows, a real model, the workbench's Problems view.
+- Refresh the lists with a new major version of a provider and before a release: it takes 15 minutes and no account.
 
 ## Focus mode is Zen Mode, and the canvas uses the workbench's own functions, 27 December 2026
 
@@ -153,7 +179,7 @@ Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-bac
 - **The Agents window shows its name instead of one lone tab** (`AgentsWindowTitle` in `cloudForgeAiStudio.contribution.ts`). The tabs inside the page stay: they are the conversations. Only type-checked, because this container cannot start the workbench.
 - Fewer tokens: about 9,800 before the first word became about 8,900. A question about a large design gets the names of its main resources, not every block.
 - Checked: extension 875 tests, type checks, the page in Chromium in light and dark, and the real engine, service and extension together with a stand-in model (build, change, comment, remove, switches in mid-conversation). Not tried: Windows, a real model.
-- **Next, decided by Dale:** CloudForge's own Terraform checks (sizes, option values, names, simple rules) from the data the clouds publish, no code from TFLint. TFLint stays an optional extra.
+- Next, decided by Dale: CloudForge's own Terraform checks. Done, see the section above.
 
 ## TFLint after every change, false errors and Modified, 27 December 2026
 
@@ -195,7 +221,7 @@ Cause: since 151 every copy of a block with `count` or `for_each` is drawn, but 
 
 ## Explanations in plain words, 27 December 2026
 
-Claude, branch `claude/project-thread-us5ke6` in cloudforge-code, cloudforge-backend and cloudforge-templates. Not in an installer. Any of the three can be merged first.
+Claude, branch `claude/project-thread-us5ke6` in cloudforge-code, cloudforge-backend and cloudforge-templates (160, 72 and 8, merged). Not in an installer.
 
 Dale does not understand most blocks of a design and asked for breakdown documents that grow. There is one dictionary of block types in everyday words (`extensions/cloudforge/src/learning/plainWords`), read by every screen. Its README says where it shows, how to add to it and how to write.
 
@@ -204,7 +230,10 @@ Dale does not understand most blocks of a design and asked for breakdown documen
 - Page `docs/explained/What is in <architecture>.md`, command "Explain This Design in Plain Words". A new architecture from a template gets it at once. An update rewrites only "The blocks".
 - A template tells its own story in `learning.plain` (`like`, `steps`), and why a block is there in `learning.notes`. 15 built-in and 4 online templates have a story. The others show the dictionary and their notes.
 - Checks (cloud): Studio and extension tests, both type checks, the service's template tests under Wine, popover and library tab in Chromium, light and dark. Not run: the Windows app, the page inside a real project.
-- Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. In `app-gateway-waf-hub` the network rules on the `endpoints` subnet do nothing until `private_endpoint_network_policies` is set there. The Terraform and its README are unchanged; Dale decides.
+- Second round, same day, same branch, cloudforge-code only. Dale found "Do I need it?" too vague and wants the official documentation, with links, Terraform included. `officialPages.ts` holds the provider's page for 392 of the 395 types, most with one sentence word for word. The popover, the library tab and the project page show it with a link to the Terraform provider's page. "Do I need it here?" now names the blocks that use the block (`studio/src/doINeedIt.ts`).
+- **Documentation hub, later.** Dale wants a proper hub that explains how to use CloudForge. [docs/cloudforge/user-guide/README.md](docs/cloudforge/user-guide/README.md) is its starting point: ready guides, guides to write with their source, and the facts it can read from code. Keep that page current with every change a user notices.
+- `node src/learning/plainWords/checkOfficialPages.ts` opens all pages and compares the sentences. Microsoft passed (95 of 95 pages). AWS was compared through AWS's own documentation service. Google and Kubernetes were read once through a page reader, and no Terraform Registry link was opened: that needs a normal internet connection.
+- Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. The network rules on the `endpoints` subnet of `app-gateway-waf-hub` had no effect; cloudforge-templates 9 fixed that (version 1.1.1). Not deployed to Azure.
 
 ## Merged on 27 December 2026
 

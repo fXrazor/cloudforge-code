@@ -147,7 +147,11 @@ let reader: CatalogReader = async (path) => {
 };
 /** Adds provider rules learnt outside the schema (allowed values, value formats) to loaded definitions. */
 let attributeEnhancer: (type: string, attributes: AttrDef[]) => AttrDef[] = (_type, attributes) => attributes;
-export const setAttributeEnhancer = (enhance: (type: string, attributes: AttrDef[]) => AttrDef[]) => { attributeEnhancer = enhance; };
+export const setAttributeEnhancer = (enhance: (type: string, attributes: AttrDef[]) => AttrDef[]) => {
+  attributeEnhancer = enhance;
+  // The hand-written forms are used until the full definition is loaded, and their lists are shorter than the provider's.
+  for (const [type, def] of byType) byType.set(type, { ...def, attributes: enhance(type, def.attributes) });
+};
 /** Re-apply the enhancer to loaded definitions after its rules changed (Form Build Terraform --learn-rules). */
 export function refreshEnhancedDefinitions(): void { for (const [type, def] of generated) { generated.set(type, { ...def, attributes: attributeEnhancer(type, def.attributes) }); } changed(); }
 export const setCatalogReader = (r: CatalogReader) => {

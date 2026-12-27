@@ -9,7 +9,7 @@
 
 import { readAttributes, scanTerraformBlocks } from '../../templates/hclScan.ts';
 import type { TemplateLearning } from '../templateLearning.ts';
-import { LOOKED_UP, nameOfType, PARTS, plainWords, type Part } from './plainWords.ts';
+import { LOOKED_UP, nameOfType, officialPage, PARTS, plainWords, terraformPage, type Part } from './plainWords.ts';
 
 export interface ExplainedFile { readonly fileName: string; readonly contents: string }
 export interface ExplainOptions {
@@ -67,12 +67,16 @@ export function blocksInWords(files: readonly ExplainedFile[], { notes = {}, lin
 		types.set(block.type, [...types.get(block.type) ?? [], block]);
 	}
 	const here = (block: Block) => { const note = notes[block.address]; return `${links && !block.looked ? `[${block.name}](#${block.address})` : code(block.name)}${note || block.copies ? ': ' + [note && short(note), block.copies].filter(Boolean).join(' ') : ''}`; };
+	const official = (type: string, data: boolean) => {
+		const page = officialPage(type); const terraform = terraformPage(type, { data });
+		return [page && `${page.quote ? `“${cell(page.quote)}” ` : ''}[${cell(page.title)}](${page.url}), ${page.source}`, terraform && `[Terraform settings](${terraform})`].filter(Boolean).join(' · ');
+	};
 	const row = ([type, own]: readonly [string, Block[]]) => {
 		const words = plainWords(type); const explained = own.filter(block => notes[block.address] || block.copies); const plain = own.filter(block => !explained.includes(block));
 		const inDesign = [...explained.map(here), ...(plain.length ? [plain.map(here).join(', ')] : [])].join(' · ');
-		return `| **${cell(words?.name ?? nameOfType(type))}** ${code(type)} | ${cell(words?.what ?? (own[0].looked ? LOOKED_UP : 'Nobody has explained this kind of block yet. Select it on the canvas and choose Ask AI.'))} | ${cell(inDesign)} |`;
+		return `| **${cell(words?.name ?? nameOfType(type))}** ${code(type)} | ${cell(words?.what ?? (own[0].looked ? LOOKED_UP : 'Nobody has explained this kind of block yet. Select it on the canvas and choose Ask AI.'))} | ${official(type, own[0].looked)} | ${cell(inDesign)} |`;
 	};
-	const table = (title: string, about: string, types: ReadonlyMap<string, Block[]>) => `### ${title}\n${about}\n\n| Block | What it is | In this design |\n| --- | --- | --- |\n${[...types].map(row).join('\n')}`;
+	const table = (title: string, about: string, types: ReadonlyMap<string, Block[]>) => `### ${title}\n${about}\n\n| Block | In short | Official documentation | In this design |\n| --- | --- | --- | --- |\n${[...types].map(row).join('\n')}`;
 	const sections = [...Object.keys(PARTS) as Part[]].flatMap(part => { const types = parts.get(part); return types ? [table(PARTS[part].title, PARTS[part].about, types)] : []; });
 	const unknown = parts.get('unknown'); if (unknown) { sections.push(table('Not explained yet', 'CloudForge has no plain words for these yet.', unknown)); }
 	if (modules.length) { sections.push(`### Ready-made packages\nA module is a package of blocks that somebody else wrote. What is inside is not listed here: ${modules.map(code).join(', ')}.`); }

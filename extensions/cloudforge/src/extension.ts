@@ -49,6 +49,8 @@ import {
 	type TaskExecution,
 } from 'vscode';
 import { askSecret } from './secretInput';
+import { createSshKey, saveSshKey } from './credentials';
+import { samePublicKey } from './credentialsModel';
 import { activateProjects } from './project/index';
 import { activateSharing, type Sharing } from './sharing/index';
 import { architectureForFile, buildArchitectureSwitchItems, buildStartScreenContext, isPathComponent } from './project/model';
@@ -123,7 +125,7 @@ import { activateDocuments, type ProjectDocuments } from './documents';
 import { activateProjectGraph } from './projectGraph';
 import { canvasNotes, fileOn, type CanvasNote } from './documents/canvasPages';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseProjectSecrets, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsSecretsPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureKeyVaultsPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, parseGcpSecretsPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsSecretsPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureKeyVaultsPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload, type GcpSecretsPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
@@ -1075,6 +1077,8 @@ export function activate(context: ExtensionContext): void {
 		const before = canvasChecksByArchId.get(architectureId);
 		const graph = provider.getGraph();
 		const nodes = graph?.workspaceId === workspaceId && graph.architectureId === architectureId ? new Map(graph.nodes.map(node => [node.id, node])) : new Map<string, GraphNode>();
+		// The service reads the saved file and names the value there: what it says of a field is not said twice.
+		const told = new Set(nodes.size && graph ? graph.diagnostics.filter(item => item.code === 'DESIGN_CHECK').map(item => nodeForLocation(graph.nodes, item.source?.file, item.source?.line)?.id + ' ' + item.message.split(': ')[0]) : []);
 		const folder = diagnosticArchitectureFolder({ workspaceId, architectureId });
 		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
 		let errors = 0;
@@ -1083,6 +1087,7 @@ export function activate(context: ExtensionContext): void {
 		draftIssueIds.set(architectureId, drafts);
 		for (const finding of findings) {
 			const node = nodes.get(finding.resourceId);
+			if (finding.path && told.has(finding.resourceId + ' ' + finding.path.replace(/\[\d+\]/g, ''))) { continue; }
 			if (finding.severity === 'error') { errors++; } else { warnings++; }
 			// A resource that is only on the canvas has no line of its own yet; its row says so and still opens its form.
 			const draft = node ? undefined : finding.draft;
@@ -3339,7 +3344,15 @@ export function activate(context: ExtensionContext): void {
 				const decision = await decideEnvironment({ workspaceId, architectureId, sourceRevision }, file!);
 				return decision === 'decided' || decision === 'clear' ? { stored: true } : { error: decision === 'dismissed' ? l10n.t('No change made.') : l10n.t('The answer could not be saved. Reload and try again.') };
 			}
-			if (action === 'store' && file) {
+			// Every call below follows the project when it reconnected since the canvas opened.
+			const callProject = async (method: string, params: Record<string, unknown>) => (await callWritable({ workspaceId, architectureId }, target => callService<unknown>(method, { workspaceId: target.workspaceId, ...params }))).result;
+			if (action === 'sshKey') { return createSshKey(callProject, name, request.value); }
+			if (action === 'saveSshKey') {
+				const listed = await callProject('listProjectSecrets', {});
+				const key = listed.ok ? parseProjectSecrets(listed.value)?.find(secret => secret.publicKey && samePublicKey(secret.publicKey, request.value)) : undefined;
+				return key ? saveSshKey(callProject, key.secretId, key.varName) : { error: l10n.t('CloudForge did not make this key in this project, so it has no private key to save.') };
+			}
+			if ((action === 'store' || action === 'generate') && file) {
 				// A secret belongs to one environment, so it must be clear which state that environment has.
 				const decision = await decideEnvironment({ workspaceId, architectureId, sourceRevision }, file);
 				if (decision === 'dismissed' || decision === 'failed') { return { error: l10n.t('No change made.') }; }
@@ -3348,6 +3361,13 @@ export function activate(context: ExtensionContext): void {
 			if (action === 'store') {
 				value = await askSecret(environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.'));
 				if (!value) { return { error: l10n.t('No change made.') }; }
+			} else if (action === 'generate') {
+				const inventory = await callProject('studioInput', { architectureId, expectedSourceRevision: sourceRevision, action: 'inventory', name, ...(file ? { file } : {}) });
+				const stored = inventory.ok ? (inventory.value as { stored?: unknown } | undefined)?.stored : undefined;
+				if (Array.isArray(stored) && stored.includes(name)) {
+					const replace = l10n.t('Replace');
+					if (await window.showWarningMessage(environment ? l10n.t('Replace the protected value for {0} in {1} with a new password?', name, environment) : l10n.t('Replace the protected value for {0} with a new password?', name), { modal: true, detail: l10n.t('The old value cannot be brought back. What is deployed keeps it until you deploy again.') }, replace) !== replace) { return { error: l10n.t('No change made.') }; }
+				}
 			} else if (action === 'setMany') {
 				const count = Object.keys(request.values).length;
 				if (!await window.showWarningMessage(count === 1 ? l10n.t('Save 1 value to {0}?', file!) : l10n.t('Save {0} values to {1}?', count, file!), { modal: true, detail: Object.keys(request.values).join(', ') }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
@@ -3369,7 +3389,7 @@ export function activate(context: ExtensionContext): void {
 				return called.result;
 			};
 			const snapshot = captureActiveBuffers(current);
-			if (action !== 'inventory' && (!snapshot || snapshot.incomplete || snapshot.entries.some(entry => entry.dirty && (entry.kind === 'hcl' || entry.relativePath.toLowerCase() === file?.toLowerCase())))) {
+			if (action !== 'inventory' && action !== 'copy' && (!snapshot || snapshot.incomplete || snapshot.entries.some(entry => entry.dirty && (entry.kind === 'hcl' || entry.relativePath.toLowerCase() === file?.toLowerCase())))) {
 				return { error: l10n.t('Save or revert pending Terraform edits before changing this input.') };
 			}
 			if (action === 'setMany') {
@@ -3385,7 +3405,7 @@ export function activate(context: ExtensionContext): void {
 				return { saved, revision: at };
 			}
 			const result = await studioInput({ action, name, file, revision, value });
-			if (result.ok && action !== 'inventory' && action !== 'read') { inputsChanged(); }
+			if (result.ok && action !== 'inventory' && action !== 'read' && action !== 'copy') { inputsChanged(); }
 			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };
 		},
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {
@@ -8927,6 +8947,7 @@ export function activate(context: ExtensionContext): void {
 			cloudOpsChecks[checkedProvider] = check;
 			renderCloudOps();
 		},
+		projectFolder: () => projectControllerRef.current?.projectFolder(),
 		openCloudTerminal: (targetProvider, intent, overrideCommand) => openGuardedCloudTerminal(targetProvider, intent, overrideCommand),
 	});
 	const revealAddress = async (address: string): Promise<boolean> => {
@@ -9541,7 +9562,7 @@ export function activate(context: ExtensionContext): void {
 			installed ? l10n.t('Add the TFLint rules for Azure, AWS and Google Cloud?') : l10n.t('Set up TFLint?'),
 			{
 				modal: true,
-				detail: l10n.t('TFLint finds values that Terraform accepts and the cloud refuses, such as a machine size that does not exist. CloudForge then checks every change by itself, also the changes of agents.')
+				detail: l10n.t('CloudForge checks sizes, values, names and address ranges by itself. TFLint is an extra with more rules, mostly for AWS and Google Cloud. With it, every change is checked by both, also the changes of agents.')
 					+ '\n\n' + (installed ? '' : l10n.t('It is a separate program with its own license. winget downloads it from its makers and checks it.') + ' ')
 					+ l10n.t('The rules for each cloud come from the same makers on GitHub, and TFLint checks their signature.'),
 			},
@@ -9603,7 +9624,6 @@ export function activate(context: ExtensionContext): void {
 		}
 		const options = await tflintOptions(folderUri, true);
 		if (!options.command) {
-			await offerTflintOnce();
 			return;
 		}
 		automaticLint.set(graph.architectureId, graph.sourceRevision);
@@ -9614,18 +9634,6 @@ export function activate(context: ExtensionContext): void {
 		}
 		// The engine reports a file that does not parse, so TFLint need not say it again.
 		publishLint({ folderUri, architectureId: graph.architectureId }, result.findings.filter(item => item.rule !== 'tflint.error'), lastTrivyFindings.get(graph.architectureId) ?? []);
-	}
-
-	async function offerTflintOnce(): Promise<void> {
-		const key = 'cloudforge.tflintOffered';
-		if (process.platform !== 'win32' || context.globalState.get<boolean>(key)) {
-			return;
-		}
-		await context.globalState.update(key, true);
-		const start = l10n.t('Set Up TFLint…');
-		if (await window.showInformationMessage(l10n.t('TFLint finds values that Terraform accepts and the cloud refuses. CloudForge can check your Terraform with it after every change.'), start) === start) {
-			await setUpTflint();
-		}
 	}
 
 	context.subscriptions.push(

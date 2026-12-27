@@ -9,6 +9,7 @@ import { providerRegions } from './fixture.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { terraformCode } from './terraformProjection.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { limits, type Limits } from './cloudlab-core/catalog/types.ts';
 import { oneOfIssues, oneOfRules, unmetOneOf, unmetTogether } from './providerRules.ts';
 import { additionalBlocks, requiredBlockInstances, type BlockDefinition } from './formDefinition.ts';
 import { isSensitiveProperty } from './variables.ts';
@@ -22,14 +23,14 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 	const curated = getDef(entry.type)?.attributes ?? [];
 	const skip = ['name', 'location', 'region'];
 	const required = entry.fields.filter(field => field.required && !skip.includes(field.name));
-	const withRules = (field: CatalogueField) => { const attribute = curated.find(item => item.name === field.name); return (attribute ? { ...field, ...(attribute.options ? { options: attribute.options } : {}), itemOptions: attribute.itemOptions, format: attribute.format, example: attribute.example, type: attribute.type === 'list' ? 'list' : field.type } : field) as CatalogueField; };
+	const withRules = (field: CatalogueField) => { const attribute = curated.find(item => item.name === field.name); return (attribute ? { ...field, ...(attribute.options ? { options: attribute.options } : {}), ...limits(attribute), itemOptions: attribute.itemOptions, format: attribute.format, example: attribute.example, type: attribute.type === 'list' ? 'list' : field.type } : field) as CatalogueField; };
 	const settings: Record<string, string> = Object.fromEntries(required.map(field => [field.name, fill ? placeholder(withRules(field)) : field.default === undefined ? '' : String(field.default)]));
 	if (fill) {
 		// What the user must also fill: fields the curated form marks required, and one-of groups the provider enforces in code.
 		const extra = [...curated.filter(attribute => attribute.required && attribute.type !== 'block' && !skip.includes(attribute.name)).map(attribute => attribute.name)];
 		for (const name of extra) {
 			const attribute = curated.find(item => item.name === name);
-			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, element: elementKind(attribute), format: attribute.format, example: attribute.example, options: attribute.options, itemOptions: attribute.itemOptions, description: '' } as unknown as CatalogueField : undefined);
+			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, element: elementKind(attribute), format: attribute.format, example: attribute.example, options: attribute.options, ...limits(attribute), itemOptions: attribute.itemOptions, description: '' } as unknown as CatalogueField : undefined);
 			if (field && !settings[name]) { settings[name] = placeholder(field); }
 		}
 		// A sample trust must be a concrete issuer, audience and subject, not generic placeholders.
@@ -66,7 +67,7 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 				const block = level.find(item => item.type === choice);
 				if (block) { const added = requiredBlockInstances([{ ...block, min: 1 }], () => id + '-block-' + next++); fillBlocks(added, level); scope.blocks.push(...added); continue; }
 				const attribute = attributes.find(item => item.name === choice);
-				scope.values[choice] = attribute?.options?.length && attribute.type !== 'list' ? attribute.options[0] : placeholder({ name: choice, type: attribute?.type ?? 'string', element: attribute ? elementKind(attribute) : undefined, format: attribute?.format, example: attribute?.example, options: attribute?.options, itemOptions: attribute?.itemOptions, description: '' } as unknown as CatalogueField);
+				scope.values[choice] = attribute?.options?.length && attribute.type !== 'list' ? attribute.options[0] : placeholder({ name: choice, type: attribute?.type ?? 'string', element: attribute ? elementKind(attribute) : undefined, format: attribute?.format, example: attribute?.example, options: attribute?.options, ...limits(attribute), itemOptions: attribute?.itemOptions, description: '' } as unknown as CatalogueField);
 			}
 		}
 	}
@@ -82,7 +83,7 @@ function fillBlocks(blocks: ResourceBlock[], definitions: readonly BlockDefiniti
 		if (!definition) { continue; }
 		for (const attribute of definition.attributes ?? []) {
 			if (!attribute.required || block.values[attribute.name]) { continue; }
-			block.values[attribute.name] = attribute.options?.length && attribute.type !== 'list' ? attribute.options[0] : placeholder({ name: attribute.name, type: attribute.type, element: elementKind(attribute), format: attribute.format, example: attribute.example, itemOptions: attribute.itemOptions, options: attribute.options, description: '', ...(attribute.default !== undefined ? { default: attribute.default } : {}) } as unknown as CatalogueField);
+			block.values[attribute.name] = attribute.options?.length && attribute.type !== 'list' ? attribute.options[0] : placeholder({ name: attribute.name, type: attribute.type, element: elementKind(attribute), format: attribute.format, example: attribute.example, ...limits(attribute), itemOptions: attribute.itemOptions, options: attribute.options, description: '', ...(attribute.default !== undefined ? { default: attribute.default } : {}) } as unknown as CatalogueField);
 		}
 		fillBlocks(block.blocks, definition.children);
 	}
@@ -102,15 +103,16 @@ export function placeholder(field: CatalogueField): string {
 	const items = (field as { itemOptions?: string[] }).itemOptions;
 	if (items?.length) { return JSON.stringify([items[0]]); }
 	if (field.options?.length) { return (field.type as string) === 'list' ? JSON.stringify([field.options[0]]) : field.options[0]; }
-	if (field.type === 'number') { return field.name === 'priority' ? '100' : '1'; }
+	const { min, max, length } = field as Limits;
+	if (field.type === 'number') { return String(Math.min(Math.max(field.name === 'priority' ? 100 : 1, min ?? -Infinity), max ?? Infinity)); }
 	if (field.type === 'bool') { return 'false'; }
 	if ((field.type as string) === 'map') { const element = (field as { element?: string }).element; return JSON.stringify({ fbt: element === 'bool' ? true : element === 'object' ? { source_bot_version: '1' } : 'fbt' }); }
 	if (/^policy_data$/.test(field.name)) { return '{"bindings":[]}'; }
 	if ((field.type as string) === 'list' && /policy|secret/.test(field.name)) { return JSON.stringify(['fbt-' + field.name.replaceAll('_', '-')]); }
-	if ((field.type as string) === 'json' || /policy|document|_json$/.test(field.name)) { return JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::111122223333:root' }, Action: 'example:Read', Resource: '*' }] }); }
+	if ((field.type as string) === 'json' || /policy|document|_json$/.test(field.name) && !(length && (length[0] > 100 || length[1] < 200))) { return JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::111122223333:root' }, Action: 'example:Read', Resource: '*' }] }); }
 	if (isSensitiveProperty(field.name)) { return 'var.fbt_' + field.name; }
 	const text = /^(tenant|subscription|client|object|principal|application)_id$/.test(field.name) ? '00000000-0000-0000-0000-000000000000' : /^account_id$/.test(field.name) && placeholderProvider === 'aws' ? '111122223333' : /_ids?$/.test(field.name) ? (placeholderProvider === 'azure' ? '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fbt/providers/Example/items/fbt' : 'fbt-' + field.name.replaceAll('_', '-')) : /prefix|cidr|address_space/.test(field.name) ? '10.0.1.0/24' : 'fbt-' + field.name.replaceAll('_', '-');
-	return (field.type as string) === 'list' || /_ids$|prefixes$|address_space$/.test(field.name) ? JSON.stringify([text]) : text;
+	return (field.type as string) === 'list' || /_ids$|prefixes$|address_space$/.test(field.name) ? JSON.stringify([text]) : length ? text.slice(0, length[1]).padEnd(length[0], 'x') : text;
 }
 
 const architectureOf = (resource: Resource): Architecture => ({ id: 'fbt', name: 'fbt', resources: [resource], connections: [], variables: [] } as unknown as Architecture);

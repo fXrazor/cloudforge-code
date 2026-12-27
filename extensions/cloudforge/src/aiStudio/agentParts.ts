@@ -53,6 +53,7 @@ export interface ToolGroup {
 export const TOOL_GROUPS: readonly ToolGroup[] = [
 	{ id: 'project', name: 'Whole projects', about: 'Several agents write the parts of a large project at the same time, and one request can make several separate designs.', where: 'chat', tools: { cloudforge_project: 521, cloudforge_new_architecture: 180 } },
 	{ id: 'pages', name: 'Project pages', about: 'Writes pages about the design into the project\'s documentation.', where: 'chat', tools: { cloudforge_write_page: 330 } },
+	{ id: 'keys', name: 'SSH keys', about: 'Has CloudForge make an SSH key for a machine. The agent gets the public half only.', where: 'chat', tools: { cloudforge_ssh_key: 260 } },
 	{ id: 'comments', name: 'Comments and drawing changes', about: 'Pins comments on the canvas, answers yours there, and suggests changes to the drawing. Ask AI on an element needs this.', where: 'chat', tools: { cloudforge_comment: 374, cloudforge_comments: 150, cloudforge_canvas: 160 } },
 	{ id: 'templates', name: 'Template Library', about: 'Finds a template and puts its files in as they are. Checked designs stay available for building without it.', where: 'chat', tools: { cloudforge_list_templates: 305, cloudforge_get_template: 151, cloudforge_scaffold_from_template: 202 } },
 	{ id: 'docs', name: 'Official documentation', about: 'Looks things up in the documentation of the clouds and of Terraform.', where: 'chat', tools: { cloudforge_search_docs: 346, cloudforge_service_graph: 157 } },
