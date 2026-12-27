@@ -39,6 +39,7 @@
 	"command.renameArchitecture": "Rename Architecture",
 	"command.deleteArchitecture": "Delete Architecture...",
 	"command.restoreDeletedArchitecture": "Restore Deleted Architecture",
+	"command.recoverProject": "Recover a Deleted Project...",
 	"command.discardDeletedArchitecture": "Delete Permanently...",
 	"command.showDeletedArchitectures": "Show Deleted Architectures",
 	"command.deleteProject": "Delete Project...",

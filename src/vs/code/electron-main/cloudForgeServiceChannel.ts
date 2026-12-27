@@ -64,6 +64,7 @@ const coordinatorShutdownRpcTimeoutMs = 3000;
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'previewProjectPackage', 'saveProjectPackage', 'chooseProjectPackage', 'openProjectPackage',
+	'listLostProjects', 'recoverLostProject',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
 	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
 	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData',
@@ -652,6 +653,16 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				return undefined;
 			}
 			return { password: value.password, location: value.location };
+		}
+		case 'listLostProjects':
+			return hasOnlyKeys(value, []) ? {} : undefined;
+		case 'recoverLostProject': {
+			const { name, historyIds, location } = value;
+			if (!hasOnlyKeys(value, ['name', 'historyIds', 'location']) || !isPathComponent(name) || (location !== 'documents' && location !== 'choose') ||
+				!Array.isArray(historyIds) || !historyIds.length || historyIds.length > 128 || !historyIds.every(id => typeof id === 'string' && historyRevisionId.test(id))) {
+				return undefined;
+			}
+			return { name, historyIds, location };
 		}
 		case 'createProject': {
 			// `location` says where, never a path: 'documents' is Documents\CloudForge, anything else asks with the native picker.
@@ -2923,7 +2934,8 @@ export type CloudForgeResolvedRequest =
  */
 export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, params: Record<string, unknown>, context: ICloudForgeRequestContext): Promise<CloudForgeResolvedRequest> {
 	switch (method) {
-		case 'createProject': {
+		case 'createProject':
+		case 'recoverLostProject': {
 			const parentPath = params.location === 'documents' && context.defaultProjectsFolder
 				? await context.defaultProjectsFolder() ?? await context.pickParentFolder()
 				: await context.pickParentFolder();
@@ -2933,7 +2945,7 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
 			if (!isLocalPath(parentPath)) {
 				return { kind: 'failure', code: 'SCOPE_DENIED' };
 			}
-			return { kind: 'call', params: { parentPath, name: params.name } };
+			return { kind: 'call', params: { parentPath, name: params.name, ...(method === 'recoverLostProject' ? { historyIds: params.historyIds } : {}) } };
 		}
 		case 'saveProjectPackage': {
 			const { suggestedName, ...rest } = params;
@@ -3512,7 +3524,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 											? downloadOnlineTemplatePackageTimeoutMs
 											: undefined;
 			let value = await service.call(method, request.params, timeoutMs);
-			if (method === 'createProject') {
+			if (method === 'createProject' || method === 'recoverLostProject') {
 				value = completeCreateProject(value, request.params.parentPath);
 			} else if (method === 'openProjectPackage' && isRecord(value)) {
 				value = { ...value, ...completeCreateProject(value, request.params.parentPath) };

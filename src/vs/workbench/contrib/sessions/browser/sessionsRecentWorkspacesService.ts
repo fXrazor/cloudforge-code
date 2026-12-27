@@ -12,7 +12,7 @@ import { Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposa
 import { IObservable, observableValue } from '../../../../base/common/observable.js';
 import { isDefined, isObject } from '../../../../base/common/types.js';
 import { URI, UriComponents } from '../../../../base/common/uri.js';
-import { IFileService } from '../../../../platform/files/common/files.js';
+import { FileOperationResult, IFileService, toFileOperationResult } from '../../../../platform/files/common/files.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -203,6 +203,8 @@ export class SessionsRecentWorkspacesService extends Disposable implements ISess
 	private readonly _historyLoadState = observableValue<WorkspaceHistoryLoadState>(this, 'loading');
 	readonly historyLoadState: IObservable<WorkspaceHistoryLoadState> = this._historyLoadState;
 	private readonly _workspaceFile: SessionWorkspaceFile;
+	/** The workspace files of VS Code's history that are gone, by comparison key, to log each of them once. */
+	private readonly _missingWorkspaceFiles = new Set<string>();
 
 	constructor(
 		@IStorageService private readonly storageService: IStorageService,
@@ -525,10 +527,11 @@ export class SessionsRecentWorkspacesService extends Disposable implements ISess
 							...(result.folders.length ? { workspaceFile: { ...workspaceFile, uri: entry.workspace.configPath, historyIndex: index } } : {}),
 						};
 					} catch (error) {
-						if (!cancellation.token.isCancellationRequested) {
+						const missing = this._isMissingWorkspaceFile(entry, error);
+						if (!missing && !cancellation.token.isCancellationRequested) {
 							this.logService.warn('[SessionsRecentWorkspaces] Could not read recent workspace folders', error);
 						}
-						loaded[index] = { folders: [], hasErrors: true };
+						loaded[index] = { folders: [], hasErrors: !missing };
 					}
 					if (!refresh.isDisposed) {
 						publication.schedule();
@@ -657,7 +660,7 @@ export class SessionsRecentWorkspacesService extends Disposable implements ISess
 				const { hasErrors: _hasErrors, ...content } = await this._readWorkspaceFolders(entry, token);
 				return [changedFile, version, content.folders.length ? { ...content, uri: entry.workspace.configPath, historyIndex } : undefined] as const;
 			} catch (error) {
-				if (!token.isCancellationRequested) {
+				if (!this._isMissingWorkspaceFile(entry, error) && !token.isCancellationRequested) {
 					this.logService.warn('[SessionsRecentWorkspaces] Could not read a recent workspace file again', error);
 				}
 				return [changedFile, version, undefined] as const;
@@ -694,6 +697,22 @@ export class SessionsRecentWorkspacesService extends Disposable implements ISess
 		}
 		this._vsCodeRecentWorkspaceFiles.set(this._historyWorkspaceFiles.map(({ entry }) => files.get(extUri.getComparisonKey(entry.workspace.configPath))).filter(isDefined), undefined);
 		this._onDidChangeRecentWorkspaces.fire();
+	}
+
+	/**
+	 * Whether reading `recent` failed because the file is gone. That is an answer and not an error: the project was deleted or
+	 * moved. The entry stays in the history, since its drive may only be disconnected, and Open Recent offers to remove it.
+	 */
+	private _isMissingWorkspaceFile(recent: IRecentWorkspaceFile, error: Error): boolean {
+		if (toFileOperationResult(error) !== FileOperationResult.FILE_NOT_FOUND) {
+			return false;
+		}
+		const key = this.uriIdentityService.extUri.getComparisonKey(recent.workspace.configPath);
+		if (!this._missingWorkspaceFiles.has(key)) {
+			this._missingWorkspaceFiles.add(key);
+			this.logService.info(`[SessionsRecentWorkspaces] A recent workspace no longer exists: ${recent.workspace.configPath.toString(true)}`);
+		}
+		return true;
 	}
 
 	private _includeVSCodeFolder(uri: URI): boolean {

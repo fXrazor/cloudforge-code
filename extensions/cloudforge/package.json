@@ -773,6 +773,12 @@
 				"icon": "$(discard)"
 			},
 			{
+				"command": "cloudforge.recoverProject",
+				"title": "%command.recoverProject%",
+				"category": "CloudForge",
+				"icon": "$(history)"
+			},
+			{
 				"command": "cloudforge.discardDeletedArchitecture",
 				"title": "%command.discardDeletedArchitecture%",
 				"category": "CloudForge",

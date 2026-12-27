@@ -79,6 +79,7 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 		commands.registerCommand('cloudforge.restoreDeletedArchitecture', (arg?: unknown) => controller.restoreDeletedArchitecture(extractDeletedId(arg))),
 		commands.registerCommand('cloudforge.discardDeletedArchitecture', (arg?: unknown) => controller.discardDeletedArchitecture(extractDeletedId(arg))),
 		commands.registerCommand('cloudforge.showDeletedArchitectures', () => gallery.show(true)),
+		commands.registerCommand('cloudforge.recoverProject', (path?: unknown) => controller.recoverProject(typeof path === 'string' ? path : undefined)),
 		commands.registerCommand('cloudforge.deleteProject', () => controller.deleteProject()),
 		commands.registerCommand('cloudforge.openArchitecture', (arg?: unknown) => {
 			const id = extractArchitectureId(arg);

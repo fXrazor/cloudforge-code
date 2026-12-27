@@ -362,6 +362,17 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', { ...scope, repair: true }), undefined);
 	});
 
+	test('recovering a deleted project takes a name and histories, never a path', () => {
+		const historyId = '0123456789abcdef0123456789abcdef';
+		const params = { name: 'Shop', historyIds: [historyId], location: 'documents' };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listLostProjects', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('listLostProjects', { path: 'C:\\' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('recoverLostProject', params), params);
+		for (const bad of [{ name: '..' }, { historyIds: [] }, { historyIds: ['../x'] }, { location: 'C:\\' }, { parentPath: 'C:\\' }]) {
+			assert.strictEqual(validateCloudForgeServiceParams('recoverLostProject', { ...params, ...bad }), undefined, JSON.stringify(bad));
+		}
+	});
+
 	test('accepts summarizeArchitectures with only the workspace id', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('summarizeArchitectures', { workspaceId }), { workspaceId });
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeArchitectures', {}), undefined);

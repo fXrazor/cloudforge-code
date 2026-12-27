@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Deleted projects in the recent list, and getting them back, 27 December 2026
+
+Claude, branch `claude/project-thread-lnsb4s` here and in cloudforge-backend. Merge the backend first. Not in an installer. Dale's log was full of `[SessionsRecentWorkspaces] Could not read recent workspace folders` for projects that are no longer on disk, with an `OverlayWebview has been disposed` error.
+
+- **Warnings**: the sessions list read every recent workspace file again at each change of the history. A file that is gone is now told once, at info level, and is not an error.
+- **Open Recent** (`missingRecents.ts`, `windowActions.ts`): an entry that is gone says "Not found", with Locate and Remove. Choosing it offers Locate, Recover from History and Remove from List. With two or more there is a button to remove them all. Nothing leaves the list by itself, because a drive can be disconnected. The check waits at most 400 ms and looks only at local entries.
+- **Recover a Deleted Project...** (`cloudforge.recoverProject`, `project/recovery.ts`): the service's histories outlive a project folder deleted in File Explorer. The command makes a new project from them, with its canvas and history. State, variable values, secrets, module subfolders and documents are not in a history. The dialogue says so, because deploying without the state would create running resources a second time.
+- **OverlayWebview**: a custom editor closed while its input resolved still claimed the disposed webview. `webviewEditor.ts` checks for that now.
+
+Checked in the cloud: 871 extension tests, 37 workbench tests in Chromium, the service channel test (48 of 54 pass; the other 6 need Windows paths and fail on `main` too), extension type check. The core type check shows only errors outside this change: `cloudForgeServiceChannel.test.ts` line 1930, and Electron typings that were not installed here. Not run: ESLint, the Windows app, a real deleted project.
+
+Likely small conflicts with #155 and backend #69 in the history files, `controller.ts` and the method lists: keep both sides. User guide: docs/cloudforge/user-guide/deleted-projects.md. Test checklist: project files `deleted-projects/TEST-CHECKLIST.md`.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.
