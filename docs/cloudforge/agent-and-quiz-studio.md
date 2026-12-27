@@ -176,10 +176,10 @@ cd /d E:\cloudforge-orca
 corepack pnpm install --frozen-lockfile
 corepack pnpm -C mobile install --frozen-lockfile
 corepack pnpm run build:mobile-web
-corepack pnpm run build:cloudforge-agents
+pnpm run build:cloudforge-agents
 ```
 
-The two `mobile` steps come first: the bundle takes the page they build.
+The two `mobile` steps come first: the bundle takes the page they build. The last line has no `corepack`: with it, the pnpm that this script starts is the global one, and it stops with `ERR_PNPM_BAD_PM_VERSION` when that is not the pinned version.
 
 It prints the folder as `bundle`. Pass that to `build/cloudforge/package-win32-x64.ps1` as `-AgentStudioDir`, next to `-AgentEngineDir`. The script checks the target, the files and two SHA-256 values and copies it to `resources/app/cloudforge-agents`, about 320 MB before compression. The bundle carries `orcad/package.json` with `"type": "commonjs"`: the application's own package.json says `module`, and without it the server stops at its first `require`. For a development build, set `cloudforge.aiStudio.agentsPath` to the same folder. Without the folder the tab says that Agent Studio is not installed, and Chat and Quiz work as usual.
 
