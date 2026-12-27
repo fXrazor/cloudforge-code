@@ -190,6 +190,7 @@
 	"command.restoreCenter.compareWithCurrent": "Compare with Current Files",
 	"command.restoreCenter.fileHistory": "Open File History",
 	"command.restoreCenter.verifyHistory": "Check Architecture History",
+	"command.restoreCenter.cleanUp": "Clean Up Architecture History…",
 	"command.restoreCenter.openChanges": "Open Changes",
 	"command.restoreCenter.nameRevision": "Name as Snapshot…",
 	"command.restoreCenter.copyRevisionId": "Copy Revision ID",

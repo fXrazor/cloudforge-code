@@ -10,7 +10,6 @@ import { randomBytes } from 'node:crypto';
 import {
 	commands,
 	EventEmitter,
-	l10n,
 	Uri,
 	workspace,
 	type Disposable,
@@ -107,19 +106,6 @@ export class HistoryDiffProvider implements TextDocumentContentProvider, Disposa
 			this.revisionTexts.delete(oldest);
 		}
 		return text;
-	}
-
-	/** Older snapshot on the left. The file on disk, when it exists, on the right. Writes nothing. */
-	async openSavedCopy(fileName: string, savedText: string, current: Uri | undefined): Promise<void> {
-		const id = randomBytes(4).toString('hex');
-		const safeName = encodeURIComponent(fileName);
-		const left = Uri.parse(`${CLOUDFORGE_HISTORY_SCHEME}:/${id}/${safeName}`);
-		this.remember(left, savedText);
-		const right = current ?? Uri.parse(`${CLOUDFORGE_HISTORY_SCHEME}:/${id}/empty?side=empty`);
-		const title = current
-			? l10n.t('{0} (Saved copy ↔ Current)', fileName)
-			: l10n.t('{0} (Saved copy ↔ Not on disk)', fileName);
-		await commands.executeCommand('vscode.diff', left, right, title, { preview: true });
 	}
 
 	/** Restore Center: a revision's text on the left, the file on disk (or nothing) on the right. Writes nothing. */

@@ -125,7 +125,7 @@ export function buildExplorerHtml(page: ExplorerPage, nonce: string, cspSource: 
 		body += group('History retention', `<p class="note">${history.total} revisions · ${escapeHtml(bytes(history.storageBytes))} stored on this computer.${history.corruptRecords ? ` ${history.corruptRecords} damaged records skipped.` : ''}</p>
 ${page.revisionRetentionLimit !== undefined ? `<p class="note">Target per architecture: <strong>${page.revisionRetentionLimit} revisions</strong></p>` : ''}
 <p class="note">When a new revision is recorded, CloudForge trims the oldest eligible revisions. Named snapshots, the current revision, and recent restores with their undo checkpoints are kept.</p>
-<button type="button" class="link" data-action="retention">Change retention limit</button><button type="button" class="link" data-action="settings">History settings</button><button type="button" class="link" data-action="backups">Older file backups…</button>`, false);
+<button type="button" class="link" data-action="cleanUp" title="See what a clean-up would remove before anything goes">Clean up history…</button><button type="button" class="link" data-action="retention">Change retention limit</button><button type="button" class="link" data-action="settings">History settings</button><button type="button" class="link" data-action="backups">Older file backups…</button>`, false);
 		const days = groupRevisionsByDay(revisions.slice(0, 60), page.now);
 		body += group('Architecture history', revisions.length
 			? `<input type="search" id="filter" placeholder="Filter revisions, files, resources" aria-label="Filter history"><p class="note" id="no-results" role="status" hidden>No revisions match.</p><ul id="history">${days.map(day => `<li class="day" role="presentation">${escapeHtml(day.label)}</li>${day.revisions.map(item => revisionItem(item, page, true)).join('')}`).join('')}</ul>${revisions.length > 60 || history.truncated ? '<button type="button" class="link" data-action="graph">Show all in the revision graph</button>' : ''}`
@@ -342,6 +342,9 @@ export function activateHistoryExplorer(context: ExtensionContext, service: Revi
 						return;
 					case 'retention':
 						await commands.executeCommand('workbench.action.openSettings', '@id:cloudforge.history.maxRevisions');
+						return;
+					case 'cleanUp':
+						await commands.executeCommand('cloudforge.restoreCenter.cleanUp', target);
 						return;
 					case 'backups':
 						await commands.executeCommand('cloudforge.restoreFromHistory');

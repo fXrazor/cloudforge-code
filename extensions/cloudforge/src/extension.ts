@@ -8089,6 +8089,9 @@ export function activate(context: ExtensionContext): void {
 			await restorePanel.open(architectureId);
 			await restorePanel.verify(architectureId);
 		}),
+		commands.registerCommand('cloudforge.restoreCenter.cleanUp', async (architectureId?: unknown) => {
+			await restorePanel.cleanUp(typeof architectureId === 'string' ? architectureId : restorePanel.currentArchitectureId ?? provider.getGraph()?.architectureId);
+		}),
 		commands.registerCommand('cloudforge.restoreCenter.openChangesFor', async (workspaceId?: unknown, architectureId?: unknown, revisionId?: unknown) => {
 			const target = timelineRevisionTarget({ command: { arguments: [workspaceId, architectureId, revisionId] } });
 			if (target) {

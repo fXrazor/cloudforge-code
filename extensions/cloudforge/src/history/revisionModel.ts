@@ -523,58 +523,6 @@ export function stableStringify(value: unknown): string {
 	return JSON.stringify(value) ?? 'null';
 }
 
-export interface CanvasDifference {
-	readonly moved: readonly string[];
-	readonly added: readonly string[];
-	readonly removed: readonly string[];
-	readonly drawingsChanged: boolean;
-}
-
-/** Layout difference between two canvas documents (architecture view positions only). */
-export function compareCanvasDocuments(before: string | undefined, after: string | undefined): CanvasDifference {
-	const positions = (doc: string | undefined): Record<string, { x?: number; y?: number } | number[]> => {
-		try {
-			const parsed = doc ? JSON.parse(doc) as Json : {};
-			const all = isRecord(parsed.nodePositions) ? parsed.nodePositions : {};
-			const merged: Record<string, { x?: number; y?: number } | number[]> = {};
-			for (const view of Object.values(all)) {
-				if (isRecord(view)) {
-					Object.assign(merged, view);
-				}
-			}
-			return merged;
-		} catch {
-			return {};
-		}
-	};
-	const drawings = (doc: string | undefined): string => {
-		try {
-			const parsed = doc ? JSON.parse(doc) as Json : {};
-			return stableStringify([parsed.frames, parsed.annotations, parsed.board]);
-		} catch {
-			return '';
-		}
-	};
-	const left = positions(before);
-	const right = positions(after);
-	const moved: string[] = [];
-	const added: string[] = [];
-	const removed: string[] = [];
-	for (const key of Object.keys(right)) {
-		if (!(key in left)) {
-			added.push(key);
-		} else if (stableStringify(left[key]) !== stableStringify(right[key])) {
-			moved.push(key);
-		}
-	}
-	for (const key of Object.keys(left)) {
-		if (!(key in right)) {
-			removed.push(key);
-		}
-	}
-	return { moved, added, removed, drawingsChanged: drawings(before) !== drawings(after) };
-}
-
 /** What is saved, unsaved and in history for one architecture, from the workbench and the recorder. */
 export interface WorkingState {
 	/** Terraform editors of this architecture with unsaved text (VS Code dirty state). */
@@ -659,6 +607,65 @@ export function historyStatusBar(working: WorkingState, architectureName: string
 		return { text: '$(sync~spin) Adding to history', tooltip: `${architectureName}: saved. History is grouping your latest save into a revision in a moment. Click to open the Restore Center.` };
 	}
 	return { text: '$(history) In history', tooltip: `${architectureName}: everything saved is in history. Click to open the Restore Center.` };
+}
+
+/** What a clean-up may remove: `daily` keeps the last revision of each day. */
+export type CleanupChoice = 'layout' | 'checkpoints' | 'daily' | 'all';
+
+export interface CleanupPlan {
+	readonly cleanupToken: string;
+	readonly revisionIds: readonly string[];
+	readonly remaining: number;
+	readonly freedBytes: number;
+	readonly oldestMs?: number;
+	readonly newestMs?: number;
+	/** Revisions the choice covers that stay anyway. */
+	readonly kept: { readonly named: number; readonly current: number; readonly restores: number };
+}
+
+export interface CleanupOutcome {
+	readonly removed: number;
+	readonly kept: number;
+	readonly remaining: number;
+	readonly storageBytes: number;
+}
+
+export function parseCleanupPlan(value: unknown): CleanupPlan | undefined {
+	if (!isRecord(value) || typeof value.cleanupToken !== 'string' || !/^clean-[0-9a-f]{32}$/.test(value.cleanupToken)) {
+		return undefined;
+	}
+	const kept = isRecord(value.kept) ? value.kept : {};
+	return {
+		cleanupToken: value.cleanupToken,
+		revisionIds: list(value.revisionIds, 100_000).filter((item): item is string => !!id(item)),
+		remaining: count(value.remaining),
+		freedBytes: count(value.freedBytes),
+		...(typeof value.oldestMs === 'number' ? { oldestMs: count(value.oldestMs) } : {}),
+		...(typeof value.newestMs === 'number' ? { newestMs: count(value.newestMs) } : {}),
+		kept: { named: count(kept.named), current: count(kept.current), restores: count(kept.restores) },
+	};
+}
+
+export function parseCleanupOutcome(value: unknown): CleanupOutcome | undefined {
+	return isRecord(value) && typeof value.removed === 'number'
+		? { removed: count(value.removed), kept: count(value.kept), remaining: count(value.remaining), storageBytes: count(value.storageBytes) }
+		: undefined;
+}
+
+/**
+ * Joins a revision whose recorded parent is no longer stored to the nearest older one, so "before this
+ * change" always leads somewhere. `revisions` is newest first; `complete` when nothing older is left out.
+ */
+export function withKnownParents(revisions: readonly RevisionSummary[], complete: boolean): readonly RevisionSummary[] {
+	const known = new Set(revisions.map(revision => revision.id));
+	return revisions.map((revision, index) => {
+		if (!revision.parentId || known.has(revision.parentId) || (!complete && index === revisions.length - 1)) {
+			return revision;
+		}
+		const { parentId: _gone, ...rest } = revision;
+		const older = revisions[index + 1];
+		return older ? { ...rest, parentId: older.id } : rest;
+	});
 }
 
 /** What a history check found (`verifyArchitectureHistory`). */

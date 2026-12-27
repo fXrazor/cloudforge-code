@@ -7,7 +7,6 @@ import { test } from 'node:test';
 import {
 	buildGraphRows,
 	canvasHistoryDocument,
-	compareCanvasDocuments,
 	describeOrigin,
 	describePlan,
 	filterRevisions,
@@ -99,17 +98,11 @@ test('the plan summary says what changes, that a checkpoint is taken, and that n
 	assert.match(text, /Nothing is deployed/);
 });
 
-test('canvas documents keep layout and drawings, ignore zoom, and compare by element', () => {
+test('canvas documents keep layout and drawings, and ignore zoom', () => {
 	const before = canvasHistoryDocument({ nodePositions: { architecture: { 'azurerm_vnet.main': { x: 1, y: 2 }, 'azurerm_subnet.a': { x: 5, y: 5 } } }, zoom: 2, frames: [] })!;
 	const same = canvasHistoryDocument({ frames: [], zoom: 0.5, nodePositions: { architecture: { 'azurerm_subnet.a': { y: 5, x: 5 }, 'azurerm_vnet.main': { y: 2, x: 1 } } } })!;
 	assert.equal(before, same, 'key order and zoom must not change the document');
 	assert.equal(canvasHistoryDocument({ zoom: 1 }), undefined);
-	const after = canvasHistoryDocument({ nodePositions: { architecture: { 'azurerm_vnet.main': { x: 40, y: 2 }, 'azurerm_nsg.web': { x: 0, y: 0 } } }, frames: [{ id: 'f' }] })!;
-	const difference = compareCanvasDocuments(before, after);
-	assert.deepEqual(difference.moved, ['azurerm_vnet.main']);
-	assert.deepEqual(difference.added, ['azurerm_nsg.web']);
-	assert.deepEqual(difference.removed, ['azurerm_subnet.a']);
-	assert.equal(difference.drawingsChanged, true);
 	assert.equal(stableStringify({ b: 1, a: [undefined, { d: 2, c: 1 }] }), '{"a":[null,{"c":1,"d":2}],"b":1}');
 });
 

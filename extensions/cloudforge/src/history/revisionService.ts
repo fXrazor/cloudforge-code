@@ -5,13 +5,19 @@
 
 import {
 	parseArchitectureHistory,
+	parseCleanupOutcome,
+	parseCleanupPlan,
 	parseHistoryHealth,
 	type HistoryHealth,
 	parseRestorePlan,
 	parseRevisionComparison,
 	parseRevisionDetail,
 	parseRevisionSummary,
+	withKnownParents,
 	type ArchitectureHistory,
+	type CleanupChoice,
+	type CleanupOutcome,
+	type CleanupPlan,
 	type RestorePlan,
 	type RestoreScope,
 	type RevisionComparison,
@@ -82,7 +88,10 @@ export class RevisionService {
 	}
 
 	history(ref: ArchitectureRef, limit = 400, beforeSequence?: number): Promise<Result<ArchitectureHistory>> {
-		return this.request('getArchitectureHistory', { ...idsOf(ref), limit, ...(beforeSequence !== undefined ? { beforeSequence } : {}) }, parseArchitectureHistory);
+		return this.request('getArchitectureHistory', { ...idsOf(ref), limit, ...(beforeSequence !== undefined ? { beforeSequence } : {}) }, value => {
+			const history = parseArchitectureHistory(value);
+			return history && { ...history, revisions: withKnownParents(history.revisions, !history.truncated) };
+		});
 	}
 
 	revision(ref: ArchitectureRef, revisionId: string): Promise<Result<RevisionDetail>> {
@@ -106,6 +115,19 @@ export class RevisionService {
 	/** Checks every stored copy; rewrites damaged ones whose bytes are still in the folder. */
 	verify(ref: ArchitectureRef): Promise<Result<HistoryHealth>> {
 		return this.request('verifyArchitectureHistory', { ...idsOf(ref) }, parseHistoryHealth);
+	}
+
+	/** What a clean-up would remove. Removes nothing. */
+	planCleanup(ref: ArchitectureRef, choice: { readonly what: readonly CleanupChoice[]; readonly beforeMs?: number } | { readonly revisionIds: readonly string[] }): Promise<Result<CleanupPlan>> {
+		// `daily` keeps the last revision of each day as this computer's clock counts days.
+		const params = 'what' in choice ? { ...choice, utcOffsetMinutes: -new Date().getTimezoneOffset() } : choice;
+		return this.request('planHistoryCleanup', { ...idsOf(ref), ...params }, parseCleanupPlan);
+	}
+
+	/** Removes what a plan listed, for good. */
+	async applyCleanup(ref: ArchitectureRef, cleanupToken: string): Promise<Result<CleanupOutcome>> {
+		const result = await this.request('applyHistoryCleanup', { ...idsOf(ref), cleanupToken }, parseCleanupOutcome);
+		return !result.ok && result.code === 'STALE_SOURCE' ? fail(result.code, 'The history changed since this was planned. Check the clean-up again.') : result;
 	}
 
 	compare(ref: ArchitectureRef, from: string, to: string): Promise<Result<RevisionComparison>> {
