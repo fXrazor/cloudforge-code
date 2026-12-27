@@ -51,6 +51,7 @@ export class ProvidersViewProvider {
 	readonly onDidChangeModel: Event<ProvidersModel | undefined> = this.modelEmitter.event;
 	private model: ProvidersModel | undefined;
 	private loading: Promise<void> | undefined;
+	private refreshQueued = false;
 	private failed = false;
 
 	private readonly versions = new Map<string, { readonly versions: readonly string[]; readonly stale: boolean } | null>();
@@ -136,20 +137,36 @@ export class ProvidersViewProvider {
 	}
 
 	refresh(): Promise<void> {
-		this.loading ??= this.load()
-			.then(model => { this.model = model; this.failed = !model; })
-			.catch(() => { this.failed = true; })
-			.finally(() => {
-				this.loading = undefined;
-				this.changeEmitter.fire(undefined);
-				this.modelEmitter.fire(this.model);
-			});
+		if (this.loading) {
+			// The active architecture or provider inventory may have changed since this load began.
+			this.refreshQueued = true;
+			return this.loading;
+		}
+		this.loading = Promise.resolve().then(() => this.loadLatestModel());
 		return this.loading;
+	}
+
+	private async loadLatestModel(): Promise<void> {
+		do {
+			this.refreshQueued = false;
+			try {
+				const model = await this.load();
+				if (!this.refreshQueued) {
+					this.model = model;
+					this.failed = !model;
+				}
+			} catch {
+				this.failed = true;
+			}
+		} while (this.refreshQueued);
+		this.loading = undefined;
+		this.changeEmitter.fire(undefined);
+		this.modelEmitter.fire(this.model);
 	}
 
 	private async getChildrenForSection(section: ProvidersSectionKind, element?: ProvidersNode): Promise<ProvidersNode[]> {
 		if (!this.model && !this.failed) {
-			await this.refresh();
+			await (this.loading ?? this.refresh());
 		}
 		const model = this.model;
 		if (!element) {
@@ -324,7 +341,9 @@ function projectTooltip(row: ProjectProviderRow): MarkdownString {
 			lines.push('', l10n.t('The package is downloaded. Extract its schema so Studio shows the fields for this version.'));
 			break;
 		case 'notDownloaded':
-			lines.push('', l10n.t('Download this version to get its schema and to run init and plan offline.'));
+			lines.push('', row.hasSchema
+				? l10n.t('Studio can already show the fields for this version. Download the Windows package to run init and plan offline.')
+				: l10n.t('Download this version for Windows to get its schema and to run init and plan offline.'));
 			break;
 		case 'unlocked':
 			lines.push('', row.constraint

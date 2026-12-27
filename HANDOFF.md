@@ -6,10 +6,10 @@ Start here when you take over: Claude, Codex, Antigravity or a person. Everythin
 
 | Repository | Branch | Commit | Pull requests of today, after 10:00 |
 | --- | --- | --- | --- |
-| cloudforge-code | `main` | the merge that brought this section | 153 to 164 |
+| cloudforge-code | `main` | the merge that brought this section | 153 to 166 |
 | cloudforge-backend | `main` | `3cfa6981` | 68 to 75 |
 | cloudforge-agent | `dev` | `ad9b12c1` | 30 to 34, and the join |
-| cloudforge-templates | `main` | `2d83d817` | 8 and 9 |
+| cloudforge-templates | `main` | `f65c8eb7` | 8 to 10; 10 holds the GitHub Actions updates 2, 3 and 4 |
 | cloudforge-orca | `main` | `ba85f78e` | none, unchanged |
 
 These belong together. Build an installer from all of them, never from one alone.
@@ -38,14 +38,28 @@ Settled while joining, so that nobody undoes it:
 - `historyPanel.test.ts` is gone on purpose: 155 replaced that panel.
 - Decisions 46 and 47 of pull request 158 are 50 and 51 now in docs/cloudforge/agent-and-quiz-studio.md.
 
-Checked on the joined code, in the cloud: Studio 1,079 tests, extension 931 (2 skipped), both type checks and the Studio build. Service channel test: 50 pass and 6 need Windows paths, as before. Backend under Wine: only the 9 tests fail that Wine cannot run. Agent: 96 tests. Not run: the Windows app, a real model, the workbench tests in Chromium after the join.
+Checked on the joined code, in the cloud: Studio 1,079 tests, extension 932 (2 skipped), both type checks and the Studio build. Service channel test: 50 pass and 6 need Windows paths, as before. Backend under Wine: only the 9 tests fail that Wine cannot run. Agent: 96 tests. Not run: the Windows app, a real model, the workbench tests in Chromium after the join.
 
 Still open, most useful first:
 
 1. Try the Windows app with all of this. The checklists are in the project's files, one folder for each piece of work.
 2. On Windows: Generate SSH key, Save private key and the copied password. The clipboard and the rights on the key file could not be tried in the cloud.
 3. Stories in plain words for the other templates, and a signed catalogue release for the 4 online ones that have one.
-4. cloudforge-templates 2, 3 and 4 (Dependabot, GitHub Actions) are left open. They are major versions: read what changed first.
+
+No pull request is open in any repository.
+
+Old branches, looked at on 27 December. 63 branches in cloudforge-code and cloudforge-backend still hold commits that are not on `main`. Do not merge them: they are weeks behind, and what they brought is on `main` in a newer form (their lines were compared with `main`, and the main features that differed were looked up in today's code; not every line was read). They were not deleted. Two fixes of `codex/provider-setup-readiness` had never come over and are on `main` now, in the Providers view:
+
+- A provider whose fields are known but whose Windows package is missing no longer counts as ready, so Get Ready downloads it (`buildProvidersModel`).
+- A refresh asked for during a load reads again when the load ends. Before, the view could keep the providers of the architecture that was open before (`providersView.ts`).
+
+These stay out:
+
+- cloudforge-backend `claude/project-thread-1x5zzp`: rename a saved resource with a `moved` block. It has no caller, and the Studio keeps the Terraform name once it is saved.
+- cloudforge-backend `copilot/finops-cost-data-contracts`: cost records in the engine. The Studio has its own half (`costData.ts`), and nothing uses the engine's.
+- cloudforge-backend `codex/first-init-mirror-protection`: no provider package can be removed while a first init is choosing versions. A rare case, written for the old engine layout. Worth writing again, not merging.
+- cloudforge-code `fxrazor/broker-window-reload`: a reload of the window restarts the service. It would stop a deployment that is running.
+- cloudforge-code `claude/project-thread-uucbc7`: the patches recovered on 21 December. The useful parts came in with pull request 100.
 
 ## SSH keys and passwords, 27 December 2026
 
@@ -289,7 +303,7 @@ Dale asked to merge everything. Nothing of the list below waits on a PC any more
 
 cloudforge-agent `dev` now also has the OpenCode version of 25 December, which Dale took over from the original. Our tests and `bun run smoke` pass with it on Windows.
 
-Still open: cloudforge-templates #2, #3 and #4 (Dependabot, GitHub Actions). `actions/checkout` goes from 4 to 7: read what changed.
+The GitHub Actions updates cloudforge-templates #2, #3 and #4 were merged on 27 December.
 
 ### Merged on 26 December, evening
 
