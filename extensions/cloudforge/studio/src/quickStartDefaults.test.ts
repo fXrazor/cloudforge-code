@@ -25,7 +25,7 @@ test('a new VM OS disk starts with a disk type and caching, shown as dropdowns w
 	assert.equal(osDisk.fields.storage_account_type, 'StandardSSD_LRS');
 	assert.equal(osDisk.fields.name, undefined, 'no value for arguments without a quick-start value');
 	const type = osDisk.attributes?.find(field => field.name === 'storage_account_type');
-	assert.deepEqual(type?.options, ['Standard_LRS', 'StandardSSD_LRS', 'Premium_LRS', 'StandardSSD_ZRS', 'Premium_ZRS']);
+	assert.deepEqual(type?.options?.slice().sort(), ['Premium_LRS', 'Premium_ZRS', 'StandardSSD_LRS', 'StandardSSD_ZRS', 'Standard_LRS']);
 	assert.match(type?.riskGuidance ?? '', /not a storage account/);
 	assert.match(type?.riskGuidance ?? '', /os_managed_disk_id/);
 	const [block] = requiredBlockInstances([osDisk], () => 'id');

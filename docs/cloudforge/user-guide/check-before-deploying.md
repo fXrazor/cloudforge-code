@@ -7,9 +7,15 @@ CloudForge checks every plan before you can approve it:
 
 The result is in **Deploy**, under the planned changes.
 
-## Check values with TFLint
+## Wrong values are found while you work
 
-Terraform accepts a machine size that does not exist, and the deployment then fails. TFLint knows the values of Azure, AWS and Google Cloud, and finds unused variables and old notation too.
+Terraform accepts a machine size that does not exist, and the deployment then fails. CloudForge knows which values, sizes, limits and address ranges Azure, AWS and Google Cloud accept. The form offers them as a list, and a wrong value in a file is shown under **Problems** with its line. Nothing needs to be installed.
+
+A red entry is refused by the provider. A yellow one is not in CloudForge's lists; a very new size or option can be right all the same. A blue one is a variable or local that nothing uses.
+
+## More rules with TFLint
+
+TFLint is an optional extra with more rules, mostly for AWS and Google Cloud.
 
 1. Open the Command Palette (**Ctrl+Shift+P**) and run **CloudForge: Set Up TFLint**. CloudForge asks before it installs anything.
 2. From then on CloudForge checks an architecture after every change, and shows what it finds under **Problems**. Agents get the errors before their change is written.

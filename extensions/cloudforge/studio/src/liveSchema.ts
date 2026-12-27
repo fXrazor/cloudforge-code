@@ -13,7 +13,8 @@
  */
 
 import { quickStartValue, withQuickStart } from './quickStartDefaults.ts';
-import type { AttrDef, AttrType } from './cloudlab-core/catalog/types.ts';
+import { limits, type AttrDef, type AttrType } from './cloudlab-core/catalog/types.ts';
+import { rulesForVersion, withValues } from './providerRules.ts';
 import type { BlockDefinition } from './formDefinition.ts';
 import type { LiteralShape } from '../../src/canvas/literalSchema.ts';
 import { attributeBlockShape, writesAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
@@ -105,14 +106,19 @@ function mapFieldType(valueType: HostFieldValueType): AttrType {
 	}
 }
 
-function toAttrDef(attribute: HostFormAttribute, curated?: AttrDef): AttrDef {
+function toAttrDef(attribute: HostFormAttribute, curated: AttrDef | undefined, known: ReturnType<typeof rulesForVersion>): AttrDef {
+	const type = mapFieldType(attribute.valueType);
+	const rule = known.rules[schemaPath(attribute.path || attribute.name).join('.')];
+	const values = !attribute.options?.length && rule?.options ? [...rule.options] : undefined;
 	return {
 		name: attribute.name,
 		...(attribute.literalShape ? { literalShape: attribute.literalShape } : {}),
-		type: mapFieldType(attribute.valueType),
+		type,
 		required: attribute.access === 'required',
 		description: attribute.description || curated?.description || '',
 		...(attribute.options?.length ? { options: [...attribute.options] } : {}),
+		...limits(rule),
+		...(values ? !known.sure ? { suggestions: values } : withValues(type, values) : {}),
 		...(curated?.refTypes?.length ? { refTypes: [...curated.refTypes] } : {}),
 		...(curated?.refAttr ? { refAttr: curated.refAttr } : {}),
 		...(curated?.cidr ? { cidr: true } : {}),
@@ -182,13 +188,14 @@ export function withAttributeBlocks(schema: HostFormSchema, curatedAttributes: r
 /** Convert editable (non-computedOnly) live Rust `FormSchema` attributes to `AttrDef[]`. */
 export function liveSchemaAttributes(source: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): AttrDef[] {
 	const schema = withAttributeBlocks(source, curatedAttributes);
+	const known = rulesForVersion(schema.kind === 'dataSource' ? '' : schema.typeName, schema.providerVersion);
 	const curatedByName = new Map(curatedAttributes.filter(attr => attr.type !== 'block').map(attr => [attr.name, attr]));
 	const merged = new Map<string, AttrDef>();
 	for (const attr of schema.attributes) {
 		if (attr.access === 'computedOnly') {
 			continue;
 		}
-		merged.set(attr.name, withQuickStart(toAttrDef(attr, curatedByName.get(attr.name)), quickStartValue(schema.typeName, attr.name)));
+		merged.set(attr.name, withQuickStart(toAttrDef(attr, curatedByName.get(attr.name), known), quickStartValue(schema.typeName, attr.name)));
 	}
 	return [...merged.values()];
 }
@@ -196,6 +203,7 @@ export function liveSchemaAttributes(source: HostFormSchema, curatedAttributes: 
 /** Convert live Rust `FormSchema` nested blocks to Studio `BlockDefinition[]`, preserving curated child rules. */
 export function liveSchemaBlocks(source: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): BlockDefinition[] {
 	const schema = withAttributeBlocks(source, curatedAttributes);
+	const known = rulesForVersion(schema.kind === 'dataSource' ? '' : schema.typeName, schema.providerVersion);
 	const definitions = new Map<string, BlockDefinition>();
 	const pathOf = (path: string) => path.replace(/\[(?:\d*|\*)\]/g, '').split('.').filter(Boolean);
 	const curatedAt = (path: string[]): AttrDef | undefined => {
@@ -211,7 +219,7 @@ export function liveSchemaBlocks(source: HostFormSchema, curatedAttributes: read
 		const curatedChildren = new Map((curated?.children ?? []).filter(child => child.type !== 'block').map(child => [child.name, child]));
 		const attributes: AttrDef[] = block.attributes
 			.filter(attr => attr.access !== 'computedOnly')
-			.map(attr => withQuickStart(toAttrDef(attr, curatedChildren.get(attr.name)), quickStartValue(schema.typeName, [...path, attr.name].join('.'))));
+			.map(attr => withQuickStart(toAttrDef(attr, curatedChildren.get(attr.name), known), quickStartValue(schema.typeName, [...path, attr.name].join('.'))));
 		const fields = Object.fromEntries(
 			attributes
 				.map(attr => [attr.name, attr.default ?? curatedChildren.get(attr.name)?.default] as const)

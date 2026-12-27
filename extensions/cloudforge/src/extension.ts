@@ -1075,6 +1075,8 @@ export function activate(context: ExtensionContext): void {
 		const before = canvasChecksByArchId.get(architectureId);
 		const graph = provider.getGraph();
 		const nodes = graph?.workspaceId === workspaceId && graph.architectureId === architectureId ? new Map(graph.nodes.map(node => [node.id, node])) : new Map<string, GraphNode>();
+		// The service reads the saved file and names the value there: what it says of a field is not said twice.
+		const told = new Set(nodes.size && graph ? graph.diagnostics.filter(item => item.code === 'DESIGN_CHECK').map(item => nodeForLocation(graph.nodes, item.source?.file, item.source?.line)?.id + ' ' + item.message.split(': ')[0]) : []);
 		const folder = diagnosticArchitectureFolder({ workspaceId, architectureId });
 		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
 		let errors = 0;
@@ -1083,6 +1085,7 @@ export function activate(context: ExtensionContext): void {
 		draftIssueIds.set(architectureId, drafts);
 		for (const finding of findings) {
 			const node = nodes.get(finding.resourceId);
+			if (finding.path && told.has(finding.resourceId + ' ' + finding.path.replace(/\[\d+\]/g, ''))) { continue; }
 			if (finding.severity === 'error') { errors++; } else { warnings++; }
 			// A resource that is only on the canvas has no line of its own yet; its row says so and still opens its form.
 			const draft = node ? undefined : finding.draft;
@@ -9541,7 +9544,7 @@ export function activate(context: ExtensionContext): void {
 			installed ? l10n.t('Add the TFLint rules for Azure, AWS and Google Cloud?') : l10n.t('Set up TFLint?'),
 			{
 				modal: true,
-				detail: l10n.t('TFLint finds values that Terraform accepts and the cloud refuses, such as a machine size that does not exist. CloudForge then checks every change by itself, also the changes of agents.')
+				detail: l10n.t('CloudForge checks sizes, values, names and address ranges by itself. TFLint is an extra with more rules, mostly for AWS and Google Cloud. With it, every change is checked by both, also the changes of agents.')
 					+ '\n\n' + (installed ? '' : l10n.t('It is a separate program with its own license. winget downloads it from its makers and checks it.') + ' ')
 					+ l10n.t('The rules for each cloud come from the same makers on GitHub, and TFLint checks their signature.'),
 			},
@@ -9603,7 +9606,6 @@ export function activate(context: ExtensionContext): void {
 		}
 		const options = await tflintOptions(folderUri, true);
 		if (!options.command) {
-			await offerTflintOnce();
 			return;
 		}
 		automaticLint.set(graph.architectureId, graph.sourceRevision);
@@ -9614,18 +9616,6 @@ export function activate(context: ExtensionContext): void {
 		}
 		// The engine reports a file that does not parse, so TFLint need not say it again.
 		publishLint({ folderUri, architectureId: graph.architectureId }, result.findings.filter(item => item.rule !== 'tflint.error'), lastTrivyFindings.get(graph.architectureId) ?? []);
-	}
-
-	async function offerTflintOnce(): Promise<void> {
-		const key = 'cloudforge.tflintOffered';
-		if (process.platform !== 'win32' || context.globalState.get<boolean>(key)) {
-			return;
-		}
-		await context.globalState.update(key, true);
-		const start = l10n.t('Set Up TFLint…');
-		if (await window.showInformationMessage(l10n.t('TFLint finds values that Terraform accepts and the cloud refuses. CloudForge can check your Terraform with it after every change.'), start) === start) {
-			await setUpTflint();
-		}
 	}
 
 	context.subscriptions.push(

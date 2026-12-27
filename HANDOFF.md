@@ -40,10 +40,23 @@ Checked on the joined code, in the cloud: Studio 1,068 tests, extension 926 (1 s
 Still open, most useful first:
 
 1. Try the Windows app with all of this. The checklists are in the project's files, one folder for each piece of work.
-2. In progress: CloudForge's own Terraform checks (sizes, option values, names) from the data the clouds publish. TFLint stays an optional extra.
+2. Merge CloudForge's own Terraform checks (section below), backend first. TFLint stays an optional extra.
 3. Stories in plain words for the other templates, and a signed catalogue release for the 4 online ones that have one.
 4. Dale decides: in the template `app-gateway-waf-hub` the network rules of the `endpoints` subnet have no effect until `private_endpoint_network_policies` is set.
 5. cloudforge-templates 2, 3 and 4 (Dependabot, GitHub Actions) are left open. They are major versions: read what changed first.
+
+## CloudForge's own Terraform checks, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, new pull requests after 157, 71 and 31. Not merged, not in an installer. They also work apart. Dale chose "Build ours, keep TFLint optional". Why and how: decisions 52 to 54 in docs/cloudforge/agent-and-quiz-studio.md.
+
+- `studio/src/providerValues.data.ts` is made by `service/scripts/accepted_values.py` in cloudforge-backend (`--studio`). Do not edit it. `providerRules.ts` joins it with the older learnt rules; per argument the new one wins. `rulesForVersion` decides what counts for the version an architecture uses.
+- The forms got the lists as dropdowns, and limits of numbers and lengths of texts. With the live schema they had no lists at all before, except quick-start ones.
+- Wrong learnt lists are gone: the version of a shared image or gallery application could only be "latest" or "recent", and a few more of that kind.
+- Hand-written forms get the provider's lists at once (`setAttributeEnhancer`). Lambda offered three runtimes until its full definition was loaded, and called Python 3.14 a mistake.
+- Problems shows `DESIGN_CHECK` from the service. `syncCanvasChecks` leaves out what the service already said of the same field.
+- CloudForge no longer offers TFLint by itself. The command and the setting stay.
+- Checked: Studio 1,071 tests, extension 926, type checks, the Studio build, and 52 designs in the preview in Chromium: no new false errors. Not tried: Windows, a real model, the workbench's Problems view.
+- Refresh the lists with a new major version of a provider and before a release: it takes 15 minutes and no account.
 
 ## Focus mode is Zen Mode, and the canvas uses the workbench's own functions, 27 December 2026
 
@@ -153,7 +166,7 @@ Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-bac
 - **The Agents window shows its name instead of one lone tab** (`AgentsWindowTitle` in `cloudForgeAiStudio.contribution.ts`). The tabs inside the page stay: they are the conversations. Only type-checked, because this container cannot start the workbench.
 - Fewer tokens: about 9,800 before the first word became about 8,900. A question about a large design gets the names of its main resources, not every block.
 - Checked: extension 875 tests, type checks, the page in Chromium in light and dark, and the real engine, service and extension together with a stand-in model (build, change, comment, remove, switches in mid-conversation). Not tried: Windows, a real model.
-- **Next, decided by Dale:** CloudForge's own Terraform checks (sizes, option values, names, simple rules) from the data the clouds publish, no code from TFLint. TFLint stays an optional extra.
+- Next, decided by Dale: CloudForge's own Terraform checks. Done, see the section above.
 
 ## TFLint after every change, false errors and Modified, 27 December 2026
 

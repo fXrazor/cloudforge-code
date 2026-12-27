@@ -28,6 +28,14 @@ export interface AttrDef {
   default?: unknown;
   /** Allowed values (rendered as a select). */
   options?: string[];
+  /** Values to offer where the provider may take others as well. */
+  suggestions?: string[];
+  /** The provider takes a listed value in upper or lower case. */
+  anyCase?: boolean;
+  /** Limits of a number, and of the number of characters in a text. */
+  min?: number;
+  max?: number;
+  length?: readonly [number, number];
   /** Resource types this argument may point at (makes relationship lines). */
   refTypes?: string[];
   /** refTypes guessed from the argument name rather than curated (see referenceInference.ts). */
@@ -148,3 +156,7 @@ export interface ProviderInfo {
   repo: string;
   docsDir: string;
 }
+
+export type Limits = Pick<AttrDef, 'min' | 'max' | 'length' | 'anyCase'>;
+/** The limits of a value, to carry from one form definition to the next. */
+export const limits = (from: Limits | undefined): Limits => ({ ...(from?.min !== undefined ? { min: from.min } : {}), ...(from?.max !== undefined ? { max: from.max } : {}), ...(from?.length ? { length: from.length } : {}), ...(from?.anyCase ? { anyCase: true } : {}) });

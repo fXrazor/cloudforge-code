@@ -9,16 +9,18 @@
  */
 import type { Resource, ResourceBlock } from './model.ts';
 import { providerRuleData } from './providerRules.data.ts';
+import { providerValues, providerValueVersions } from './providerValues.data.ts';
 import { bindingKey, type FieldTarget } from './fieldBindings.ts';
 import { dynamicBlockConfigured, extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
 import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { limits } from './cloudlab-core/catalog/types.ts';
 import { applyQuickStart } from './quickStartDefaults.ts';
 
 /** Members are argument or block paths from the resource root, without list indexes (e.g. `site_config.application_stack`). */
 /** `together`: the provider's RequiredWith ("all of … must be specified"): once one member is set, all must be. A one-member group is simply required. */
 export interface OneOfRule { readonly members: readonly string[]; readonly exactly: boolean; readonly together?: boolean }
 /** A value rule for one argument (path without indexes, e.g. `sku.tier`): allowed values, or the shape the provider checks. */
-export interface ValueRule { readonly options?: readonly string[]; readonly itemOptions?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string }
+export interface ValueRule { readonly options?: readonly string[]; readonly itemOptions?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string; readonly min?: number; readonly max?: number; readonly length?: readonly [number, number]; readonly anyCase?: boolean }
 export interface ProviderRuleSet { readonly provider: string; readonly version: string; readonly oneOf: Readonly<Record<string, readonly OneOfRule[]>>; readonly values?: Readonly<Record<string, Readonly<Record<string, ValueRule>>>>; readonly retired?: Readonly<Record<string, string>> }
 
 /** Resource types the provider marks deprecated or retiring (Dale, 6 Dec: hidden from the palette; existing ones get a warning). */
@@ -143,9 +145,26 @@ export function oneOfIssues(resource: Resource, type: string, missingCheckedElse
 	return issues;
 }
 
+/** What the providers answered when asked for every argument (providerValues.data.ts), and beside it the shapes learnt before. */
 export function valueRules(type: string): Readonly<Record<string, ValueRule>> {
-	for (const set of providerRuleData) { const rules = set.values?.[type]; if (rules) { return rules; } }
-	return {};
+	const learnt = providerRuleData.find(set => set.values?.[type])?.values?.[type] ?? {};
+	const asked = providerValues[type] ?? {};
+	return Object.fromEntries([...new Set([...Object.keys(learnt), ...Object.keys(asked)])].map(path => {
+		const { options, itemOptions, ...shape } = learnt[path] ?? {};
+		return [path, asked[path] ? { ...(asked[path].options ? {} : { ...(options ? { options } : {}), ...(itemOptions ? { itemOptions } : {}) }), ...shape, ...asked[path] } : learnt[path]];
+	}));
+}
+
+/**
+ * The rule for one argument of the provider version that an architecture really uses. A newer provider may take more
+ * values, and one of another major version other ones, so there the list only suggests, or is left out.
+ */
+export function rulesForVersion(type: string, version: string): { readonly rules: Readonly<Record<string, ValueRule>>; readonly sure: boolean } {
+	const parts = (text: string) => text.split('.').map(part => Number.parseInt(part, 10) || 0);
+	const [used, asked] = [parts(version), parts(providerValueVersions[type.split('_')[0]] ?? '')];
+	if (used[0] !== asked[0]) { return { rules: {}, sure: false }; }
+	const at = used.findIndex((part, index) => part !== (asked[index] ?? 0));
+	return { rules: providerValues[type] ?? {}, sure: at < 0 || used[at] < (asked[at] ?? 0) };
 }
 
 /** A value rule from a validate diagnostic: allowed values, an Azure id shape (with the validator's example), an ARN or an IAM member. */
@@ -192,11 +211,25 @@ export function mergeValue(into: Record<string, Record<string, ValueRule>>, type
 	return true;
 }
 
+/** Whether a value is in the list, as the provider compares it. */
+export const listed = (value: string, options: readonly string[], anyCase?: boolean): boolean => options.includes(value) || !!anyCase && options.some(option => option.toLowerCase() === value.toLowerCase());
+
+/** What is wrong with the size of a literal value: a number outside its limits, or a text of the wrong length. */
+export function limitIssue(value: string, attribute: Pick<AttrDef, 'type' | 'min' | 'max' | 'length'>): string | undefined {
+	const { min, max, length } = attribute;
+	if (attribute.type === 'number' && Number.isFinite(Number(value)) && (Number(value) < (min ?? -Infinity) || Number(value) > (max ?? Infinity))) { return min === undefined ? 'Enter ' + max + ' or less' : max === undefined ? 'Enter ' + min + ' or more' : 'Enter a number from ' + min + ' to ' + max; }
+	if (attribute.type === 'string' && length && !looksLikeExpression(value) && ([...value].length < length[0] || [...value].length > length[1])) { return length[0] === length[1] ? 'Enter exactly ' + length[0] + ' characters' : 'Enter ' + length[0] + ' to ' + length[1] + ' characters'; }
+	return undefined;
+}
+
+/** Where the list belongs: the values of a text, or each item of a list. For a map the provider means its keys, which the form does not check. */
+export const withValues = (type: AttrDef['type'], values: string[]): Pick<AttrDef, 'options' | 'itemOptions'> => type === 'list' ? { itemOptions: values } : type === 'map' || type === 'json' || type === 'block' ? {} : { options: values };
+
 /** Fold value rules into loaded provider forms, so fields get their allowed values, formats and examples. */
 const enhance = (attributes: AttrDef[], rules: Readonly<Record<string, ValueRule>>, prefix: string): AttrDef[] => attributes.map(attribute => {
 	const rule = rules[prefix + attribute.name];
 	const options = (rule?.options ?? rule?.itemOptions)?.filter(Boolean);
-	const next = rule ? { ...attribute, ...(options ? (attribute.type === 'list' ? { itemOptions: [...options] } : { options: [...options] }) : {}), ...(rule.format ? { format: rule.format } : {}), ...(rule.example ? { example: rule.example, placeholder: attribute.placeholder ?? rule.example } : {}) } : attribute;
+	const next = rule ? { ...attribute, ...(options ? withValues(attribute.type, [...options]) : {}), ...limits(rule), ...(rule.format ? { format: rule.format } : {}), ...(rule.example ? { example: rule.example, placeholder: attribute.placeholder ?? rule.example } : {}) } : attribute;
 	return next.children ? { ...next, children: enhance(next.children, rules, prefix + attribute.name + '.') } : next;
 });
 /** Formats every provider uses by naming convention, before anything is learnt: AWS *_arn(s), Google IAM members. */
@@ -213,7 +246,7 @@ const requiredByRule = (type: string, attributes: AttrDef[]): AttrDef[] => {
 };
 setAttributeEnhancer((type, attributes) => { const rules = valueRules(type); return applyQuickStart(type, requiredByRule(type, conventions(type, Object.keys(rules).length ? enhance(attributes, rules, '') : attributes))); });
 
-const looksLikeExpression = (value: string) => /^(var|local|data|module)\.|^[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_]|\$\{/.test(value.trim());
+export const looksLikeExpression = (value: string) => /^(var|local|data|module)\.|^[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_]|\$\{/.test(value.trim());
 
 /** Format check for one literal value (lists are checked item by item). */
 export function formatIssue(value: string, attribute: Pick<AttrDef, 'format' | 'example' | 'type'>): string | undefined {

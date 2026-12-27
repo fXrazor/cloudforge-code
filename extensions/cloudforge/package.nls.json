@@ -71,7 +71,7 @@
 	"config.cloudTerminal.enabled": "Allow CloudForge to open opt-in Guarded Cloud CLI terminals (Azure, AWS, Google Cloud) in VS Code. Stored CloudForge keys are never exported to terminals; turn off to disable Cloud Terminals completely.",
 	"config.templates.autoRefresh": "When CloudForge downloads the official online template catalogue. It is signed, and every package is checked before it is shown. Nothing in a template is ever run.",
 	"config.templates.trivy": "Run an advisory Trivy security scan of the architecture's Terraform after adding a template. Findings are shown as a non-blocking warning and never prevent the add. Requires Trivy (https://trivy.dev) on your PATH; when it is not installed the scan is skipped.",
-	"config.lint.tflint": "Include TFLint (https://github.com/terraform-linters/tflint) in the checks of your Terraform. Run CloudForge: Set Up TFLint to install it with the rules for Azure, AWS and Google Cloud.",
+	"config.lint.tflint": "An optional extra beside CloudForge's own checks: include TFLint (https://github.com/terraform-linters/tflint) when your Terraform is checked. Run CloudForge: Set Up TFLint to install it with the rules for Azure, AWS and Google Cloud.",
 	"config.lint.automatic": "Check an architecture with TFLint by itself after every change, when TFLint is installed. Findings are shown under Problems.",
 	"config.lint.trivy": "Include Trivy (https://trivy.dev) security and misconfiguration checks when running CloudForge: Lint Architecture. Critical and high findings report as errors; medium and low report as warnings.",
 	"config.templates.autoRefresh.daily": "When the Template Library or Templates view opens and the saved copy is more than a day old, and on Refresh.",
