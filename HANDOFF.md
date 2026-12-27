@@ -7,9 +7,9 @@ Start here when you take over: Claude, Codex, Antigravity or a person. Everythin
 | Repository | Branch | Commit | Pull requests of today, after 10:00 |
 | --- | --- | --- | --- |
 | cloudforge-code | `main` | the merge that brought this section | 153 to 164 |
-| cloudforge-backend | `main` | `@BE@` | 68 to 75 |
-| cloudforge-agent | `dev` | `@AG@` | 30 to 34, and the join |
-| cloudforge-templates | `main` | `@TE@` | 8 and 9 |
+| cloudforge-backend | `main` | `3cfa6981` | 68 to 75 |
+| cloudforge-agent | `dev` | `ad9b12c1` | 30 to 34, and the join |
+| cloudforge-templates | `main` | `2d83d817` | 8 and 9 |
 | cloudforge-orca | `main` | `ba85f78e` | none, unchanged |
 
 These belong together. Build an installer from all of them, never from one alone.
@@ -233,7 +233,7 @@ Dale does not understand most blocks of a design and asked for breakdown documen
 - Second round, same day, same branch, cloudforge-code only. Dale found "Do I need it?" too vague and wants the official documentation, with links, Terraform included. `officialPages.ts` holds the provider's page for 392 of the 395 types, most with one sentence word for word. The popover, the library tab and the project page show it with a link to the Terraform provider's page. "Do I need it here?" now names the blocks that use the block (`studio/src/doINeedIt.ts`).
 - **Documentation hub, later.** Dale wants a proper hub that explains how to use CloudForge. [docs/cloudforge/user-guide/README.md](docs/cloudforge/user-guide/README.md) is its starting point: ready guides, guides to write with their source, and the facts it can read from code. Keep that page current with every change a user notices.
 - `node src/learning/plainWords/checkOfficialPages.ts` opens all pages and compares the sentences. Microsoft passed (95 of 95 pages). AWS was compared through AWS's own documentation service. Google and Kubernetes were read once through a page reader, and no Terraform Registry link was opened: that needs a normal internet connection.
-- Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. In `app-gateway-waf-hub` the network rules on the `endpoints` subnet do nothing until `private_endpoint_network_policies` is set there. The Terraform and its README are unchanged; Dale decides.
+- Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. The network rules on the `endpoints` subnet of `app-gateway-waf-hub` had no effect; cloudforge-templates 9 fixed that (version 1.1.1). Not deployed to Azure.
 
 ## Merged on 27 December 2026
 
