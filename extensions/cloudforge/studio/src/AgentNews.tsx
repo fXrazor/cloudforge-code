@@ -18,7 +18,7 @@ export function AgentNews({ architecture, edits, onShow, onHistory, onClose }: {
 				: <code key={item.address} title={item.address}>{item.label}</code>)}
 			{more > 0 && <span>and {more} more</span>}
 			{state === 'changed' && index === 0 && <span className="agent-news-end">
-				{onHistory && <button type="button" title="See every change, and undo one" aria-label="Open the history of this architecture" onClick={onHistory}><History size={12} aria-hidden="true"/></button>}
+				{onHistory && <button type="button" title="See every saved change in the Restore Center, and undo one" aria-label="Open this architecture in the Restore Center" onClick={onHistory}><History size={12} aria-hidden="true"/></button>}
 				<button type="button" title="I have seen these changes" aria-label="Close the list of changes" onClick={onClose}><X size={12} aria-hidden="true"/></button>
 			</span>}
 		</div>)}

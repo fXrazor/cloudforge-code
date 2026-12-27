@@ -83,7 +83,6 @@ import {
 	parseProviderUpgradeApply,
 	parseProviderUpgradePreview,
 	parseRecoverySnapshots,
-	parseRecoverySourceRevision,
 	parseRestoreSnapshotApply,
 	parseRestoreSnapshotPreview,
 	parseUpgradeJournalRecovery
@@ -106,13 +105,13 @@ import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type Canv
 import { AZURE_RETAIL_PRICES_SOURCE, fetchAzureVmPrices, normalizePriceCurrency, parseAzureVmPricesPayload } from './pricing/azureRetailPrices';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
-import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
+import { architectureFolderName, workingCopyFiles, workingCopyStatus } from './history/timeline';
 import { HistoryDiffProvider } from './history/historyDiff';
 import { activateHistoryExplorer } from './history/historyExplorer';
 import { activateFinOps } from './finops/view';
 import { checkpointBeforeChange, noteHistoryIntent, registerHistoryIntentHandlers } from './history/intents';
 import { RestoreCenterPanel } from './history/restoreCenterPanel';
-import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './history/revisionModel';
+import { canvasHistoryDocument, historyStatusBar } from './history/revisionModel';
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateDocuments, type ProjectDocuments } from './documents';
@@ -2939,7 +2938,6 @@ export function activate(context: ExtensionContext): void {
 		void window.showWarningMessage(l10n.t(staleUserMessage(landed)));
 	}
 
-	let revealHistoryFile = async (_architectureId: string, _fileName: string, _stepId?: string): Promise<void> => undefined;
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
 	const canvasPictures = new CanvasPictures(context.storageUri && Uri.joinPath(context.storageUri, 'canvas-pictures'));
@@ -3073,15 +3071,6 @@ export function activate(context: ExtensionContext): void {
 		},
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
-		onPlanStudioRestore: (ref, revisionId, scope, files) => restorePanel.planForStudio(ref, revisionId, scope, files),
-		onApplyStudioRestore: (ref, token) => restorePanel.apply(ref, token),
-		onCompareHistoryFile: async (workspaceId, architectureId, fileName, stepId) => {
-			if (stepId && /^[0-9a-f]{32}$/.test(stepId)) {
-				await commands.executeCommand('cloudforge.restoreCenter.diffRevisionFile', workspaceId, architectureId, stepId, fileName);
-				return;
-			}
-			await revealHistoryFile(architectureId, fileName, stepId);
-		},
 		async onRefresh(workspaceId, architectureId) {
 			await reloadOpenArchitecture(workspaceId, architectureId);
 		},
@@ -3415,48 +3404,6 @@ export function activate(context: ExtensionContext): void {
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {
 			const { result } = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('readResourceValues', { ...target, expectedSourceRevision: sourceRevision }));
 			return result.ok ? result.value : undefined;
-		},
-		async onListRecoveryHistory(workspaceId, architectureId) {
-			// The Studio History tab shows Restore Center revisions when the service has them.
-			const revisions = await revisionService.history({ workspaceId, architectureId }, 200);
-			if (revisions.ok && revisions.value.revisions.length > 0) {
-				const activeEditor = window.activeTextEditor;
-				const activePath = activeEditor?.document.uri.scheme === 'file' ? activeEditor.document.uri.fsPath : undefined;
-				const baseScope = historyViewScope(revisions.value.architectureName, activePath);
-				return {
-					ok: true as const,
-					snapshots: [],
-					steps: studioHistorySteps(revisions.value, baseScope.fileName),
-					scope: {
-						...baseScope,
-						restore: l10n.t('Every save, layout change, AI change and template import of this architecture. Restore… previews the plan in Studio. Terraform never runs during a restore.'),
-						source: 'revisions' as const,
-					},
-				};
-			}
-			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
-			if (!listResult.ok) {
-				return { ok: false as const, message: errorMessage(listResult.error.code) };
-			}
-			const snapshots = parseRecoverySnapshots(listResult.value);
-			if (!snapshots) {
-				return { ok: false as const, message: l10n.t('CloudForge received an unexpected recovery history.') };
-			}
-			const project = projectControllerRef.current?.current;
-			const architectureName = project?.architectures.find(item => item.architectureId === architectureId)?.displayName
-				?? (provider.getGraph()?.architectureId === architectureId ? currentArchitectureName : '');
-			const activeEditor = window.activeTextEditor;
-			const activePath = activeEditor?.document.uri.scheme === 'file' ? activeEditor.document.uri.fsPath : undefined;
-			const scope = historyViewScope(architectureName, activePath);
-			return {
-				ok: true as const,
-				snapshots,
-				steps: forgeHistory?.rowsFor(workspaceId, architectureId, snapshots, scope.fileName, architectureName) ?? [],
-				scope,
-			};
-		},
-		async onRestoreRecoverySnapshot(snapshotId) {
-			await commands.executeCommand('cloudforge.restoreFromHistory', snapshotId);
 		},
 		async onRenderResourceDraft(resourceId, draft) {
 			const typeName = typeof draft.typeName === 'string' ? draft.typeName : '';
@@ -4094,8 +4041,8 @@ export function activate(context: ExtensionContext): void {
 				}
 			}
 		}),
-		window.onDidChangeActiveTextEditor(() => { canvas.reloadHistory(); restoreCenter?.refresh(); }),
-		provider.onDidChangeGraph(() => { canvas.reloadHistory(); restoreCenter?.refresh(); }),
+		window.onDidChangeActiveTextEditor(() => restoreCenter?.refresh()),
+		provider.onDidChangeGraph(() => restoreCenter?.refresh()),
 		workspace.onDidSaveTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
 				scheduleBufferStatusRefresh();
@@ -7852,84 +7799,6 @@ export function activate(context: ExtensionContext): void {
 		return result.ok ? result.value : undefined;
 	});
 	context.subscriptions.push(historyDiff);
-	revealHistoryFile = async (architectureId, fileName, stepId) => {
-		const controller = projectControllerRef.current;
-		const project = controller?.current;
-		const folder = controller?.projectFolder();
-		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
-		if (!folder || !project || !architecture || architecture.source !== 'local' || !isPathComponent(architecture.displayName) || !isSafeHistoryFile(fileName)) {
-			return;
-		}
-		const uri = Uri.joinPath(folder, 'architectures', architecture.displayName, fileName);
-		const openCurrent = async () => {
-			try {
-				await workspace.fs.stat(uri);
-			} catch {
-				void window.showInformationMessage(l10n.t('{0} is not in {1} now.', fileName, architecture.displayName));
-				return;
-			}
-			await window.showTextDocument(uri, { preview: true });
-		};
-		if (!stepId) {
-			await openCurrent();
-			return;
-		}
-		const listed = await callService<unknown>('listRecoverySnapshots', { workspaceId: project.workspaceId, architectureId });
-		const snapshots = listed.ok ? parseRecoverySnapshots(listed.value) : undefined;
-		if (!listed.ok || !snapshots) {
-			void window.showInformationMessage(l10n.t('CloudForge could not read the saved copy of {0}. Opening the current file.', fileName));
-			await openCurrent();
-			return;
-		}
-		const target = forgeHistory?.compareTarget(architecture.displayName, snapshots, stepId, fileName);
-		if (!target || target.kind === 'missing') {
-			void window.showInformationMessage(l10n.t('That saved copy is no longer available.'));
-			await openCurrent();
-			return;
-		}
-		if (target.kind === 'added') {
-			void window.showInformationMessage(l10n.t('{0} was added in this step, so there is no older copy.', fileName));
-			await openCurrent();
-			return;
-		}
-		if (target.kind !== 'saved') {
-			await openCurrent();
-			return;
-		}
-		const openGraph = provider.getGraph();
-		const revision = (openGraph?.architectureId === architectureId ? openGraph.sourceRevision : undefined) ?? parseRecoverySourceRevision(listed.value);
-		if (!revision) {
-			void window.showInformationMessage(l10n.t('Open {0} to restore this step. This graph stays on that architecture.', architecture.displayName));
-			return;
-		}
-		const previewResult = await callService<unknown>('previewRestoreSnapshot', {
-			workspaceId: project.workspaceId,
-			architectureId,
-			expectedSourceRevision: revision,
-			snapshotId: target.snapshotId,
-		});
-		const preview = previewResult.ok ? parseRestoreSnapshotPreview(previewResult.value) : undefined;
-		if (!preview || preview.snapshotId !== target.snapshotId) {
-			void window.showInformationMessage(l10n.t('CloudForge could not read the saved copy of {0}. Opening the current file.', fileName));
-			await openCurrent();
-			return;
-		}
-		if (preview.restoredContents === undefined) {
-			void window.showInformationMessage(l10n.t('This CloudForge service does not include the saved text for {0}. Opening the current file.', fileName));
-			await openCurrent();
-			return;
-		}
-		let current: Uri | undefined;
-		if (!preview.created) {
-			try {
-				await workspace.fs.stat(uri);
-				current = uri;
-			} catch {
-				current = undefined;
-			}
-		}
-		await historyDiff.openSavedCopy(fileName, preview.restoredContents, current);
-	};
 	// ----- Restore Center: activity-bar History Explorer + revision graph editor -----
 	const architectureFolder = (architectureId: string): Uri | undefined => {
 		const controller = projectControllerRef.current;
@@ -8050,7 +7919,6 @@ export function activate(context: ExtensionContext): void {
 				syncProblems(refreshed);
 				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
 			}
-			canvas.reloadHistory();
 		},
 		onHistoryChanged: () => explorer.refresh(),
 	});
@@ -8231,11 +8099,6 @@ export function activate(context: ExtensionContext): void {
 			const target = timelineRevisionTarget({ command: { arguments: [workspaceId, architectureId, revisionId, fileName] } });
 			if (target?.fileName) {
 				await restorePanel.openDiff(target.ref, target.revisionId, target.fileName, 'parent');
-			}
-		}),
-		commands.registerCommand('cloudforge.restoreCenter.diffRevisionFile', async (workspaceId?: unknown, architectureId?: unknown, revisionId?: unknown, fileName?: unknown) => {
-			if (typeof workspaceId === 'string' && typeof architectureId === 'string' && typeof revisionId === 'string' && /^[0-9a-f]{32}$/.test(revisionId) && typeof fileName === 'string') {
-				await restorePanel.openDiff({ workspaceId, architectureId }, revisionId, fileName, 'current');
 			}
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.nameRevision', async (context?: unknown) => {

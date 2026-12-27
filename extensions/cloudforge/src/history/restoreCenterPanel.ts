@@ -627,23 +627,6 @@ export class RestoreCenterPanel {
 		this.post({ type: 'plan', plan: { ...result.value, sentence: describePlan(result.value) } });
 	}
 
-	/** The Studio modal uses the same service plan and guarded apply as the graph inspector. */
-	async planForStudio(ref: ArchitectureRef, revisionId: string, scope: RestoreScope, files: readonly string[]) {
-		await this.recorder.flushAll();
-		const [history, target] = await Promise.all([this.service.history(ref, 1), this.service.revision(ref, revisionId)]);
-		if (!history.ok) { return { error: history.message }; }
-		if (!target.ok) { return { error: target.message }; }
-		const headId = history.value.headRevisionId;
-		const [result, head] = await Promise.all([
-			scope === 'files' && files.length === 0 ? undefined : this.service.plan(ref, revisionId, scope, files, headId),
-			headId ? this.service.revision(ref, headId) : undefined,
-		]);
-		const choices = [...new Set([...target.value.files, ...(head?.ok ? head.value.files : [])].map(file => file.name))].sort();
-		if (!result) { return { choices }; }
-		if (!result.ok) { return { error: result.message, choices }; }
-		return { plan: { ...result.value, sentence: describePlan(result.value) }, choices };
-	}
-
 	async apply(ref: ArchitectureRef, planToken: string): Promise<boolean> {
 		if (this.restoring) {
 			return false;
@@ -689,12 +672,14 @@ export class RestoreCenterPanel {
 
 	/** Undoes a change from the place that made it, with the same checks as a restore from the graph. */
 	async restoreTo(ref: ArchitectureRef, revisionId: string): Promise<boolean> {
-		const { plan, error } = await this.planForStudio(ref, revisionId, 'full', []);
-		if (!plan) {
-			if (error) { void window.showWarningMessage(error); }
+		await this.recorder.flushAll();
+		const history = await this.service.history(ref, 1);
+		const plan = history.ok ? await this.service.plan(ref, revisionId, 'full', [], history.value.headRevisionId) : history;
+		if (!plan.ok) {
+			void window.showWarningMessage(plan.message);
 			return false;
 		}
-		return this.apply(ref, plan.planToken);
+		return this.apply(ref, plan.value.planToken);
 	}
 
 	/** Puts back only what a revision deleted. Everything done since stays, and the result is a new revision. */

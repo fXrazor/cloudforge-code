@@ -5,9 +5,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { architectureFolderName, fileBelongsToArchitecture, historyFileName, historyItemsForFile, historyViewScope, revertTargetFromTimelineItem, workingCopyFiles, workingCopyStatus } from '../src/history/timeline.ts';
+import { fileBelongsToArchitecture, historyFileName, historyItemsForFile, revertTargetFromTimelineItem, workingCopyFiles, workingCopyStatus } from '../src/history/timeline.ts';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { buildHistorySteps, filesOnStep, historyCompareTarget, historyPanelRows, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
+import { buildHistorySteps, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
 import type { RecoverySnapshot } from '../src/project/architectureWorkflows.ts';
 
 const main = (id: string, fileName: string): RecoverySnapshot => ({
@@ -23,19 +23,6 @@ test('a file belongs to an architecture only inside that architectures folder', 
 	assert.equal(fileBelongsToArchitecture('E:\\Projects\\NEXT2\\architectures\\other\\main.tf', 'NEXT2-PROJECT'), false);
 	assert.equal(fileBelongsToArchitecture('E:/Projects/NEXT2/main.tf', 'NEXT2-PROJECT'), false);
 	assert.equal(fileBelongsToArchitecture('E:/Projects/NEXT2/architectures/NEXT2-PROJECT/main.tf', 'NEXT2/PROJECT'), false);
-});
-
-test('the active file selects that file graph, and another architecture stays on its own', () => {
-	const file = historyViewScope('web', 'E:/Projects/app/architectures/web/app.tf');
-	assert.equal(file.kind, 'file');
-	assert.equal(file.title, 'app.tf');
-	assert.equal(file.fileName, 'app.tf');
-	const other = historyViewScope('api', 'E:/Projects/app/architectures/web/app.tf');
-	assert.equal(other.kind, 'architecture');
-	assert.equal(other.title, 'api');
-	assert.equal(other.fileName, undefined);
-	assert.equal(historyViewScope('web', 'E:/Projects/app/readme.md').kind, 'architecture');
-	assert.equal(architectureFolderName('E:/Projects/app/architectures/web/app.tf'), 'web');
 });
 
 test('the file timeline keeps one architecture and one file', () => {
@@ -127,43 +114,9 @@ test('renaming an architecture keeps its history steps', () => {
 	assert.deepEqual(steps.map(step => step.label), ['Added a template']);
 });
 
-test('the inspector shows the same steps without file copies', () => {
-	const steps = buildHistorySteps(
-		[main('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'app.tf')],
-		[{ id: 'op-1', architectureName: 'NEXT2-PROJECT', at: 1_800_000_000_000, label: 'Added a template', createdFiles: ['network.tf'], snapshotIds: [] }],
-		'NEXT2-PROJECT',
-	);
-	const rows = historyPanelRows(steps);
-	assert.deepEqual(rows.map(row => row.label), ['Added a template', 'Saved app.tf']);
-	assert.deepEqual(rows.map(row => row.detail), ['+1', '1 file']);
-	assert.equal(Object.hasOwn(rows[0] ?? {}, 'snapshotIds'), false);
-	assert.deepEqual(filesOnStep(steps[0], []), { added: ['network.tf'], changed: [] });
-	const saved = steps.find(step => step.label === 'Saved app.tf');
-	assert.ok(saved);
-	assert.deepEqual(filesOnStep(saved, [main('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'app.tf')]), { added: [], changed: ['app.tf'] });
-});
-
-test('a file click uses that step’s snapshot and does not diff the newest copy', () => {
-	const older = main('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'app.tf');
-	const newer = { ...main('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'app.tf'), createdAt: older.createdAt + 5_000 };
-	const steps = buildHistorySteps([older, newer], [], 'NEXT2-PROJECT');
-	assert.deepEqual(historyCompareTarget(steps, [older, newer], undefined, 'app.tf'), { kind: 'current' });
-	assert.deepEqual(historyCompareTarget(steps, [older, newer], older.snapshotId, 'app.tf'), { kind: 'saved', snapshotId: older.snapshotId });
-	assert.deepEqual(historyCompareTarget(steps, [older, newer], 'missing', 'app.tf'), { kind: 'missing' });
-	const added = buildHistorySteps([], [{
-		id: 'op-template',
-		architectureName: 'NEXT2-PROJECT',
-		at: 1_800_000_000_000,
-		label: 'Added a template',
-		createdFiles: ['network.tf'],
-		snapshotIds: [],
-	}], 'NEXT2-PROJECT');
-	assert.deepEqual(historyCompareTarget(added, [newer], 'op-template', 'network.tf'), { kind: 'added' });
-	assert.deepEqual(parseWebviewMessage({ type: 'compareHistoryFile', fileName: 'network.tf', stepId: 'op-template' }), {
-		type: 'compareHistoryFile',
-		fileName: 'network.tf',
-		stepId: 'op-template',
-	});
-	assert.equal(parseWebviewMessage({ type: 'compareHistoryFile', fileName: '../network.tf' }), undefined);
-	assert.equal(parseWebviewMessage({ type: 'compareHistoryFile', fileName: 'terraform.tfstate' }), undefined);
+test('the canvas can open the Restore Center and has no restore of its own', () => {
+	for (const type of ['requestRecoveryHistory', 'restoreRecoverySnapshot', 'revertHistoryStep', 'requestStudioRestore', 'applyStudioRestore', 'compareHistoryFile']) {
+		assert.equal(parseWebviewMessage({ type, requestId: 1, revisionId: 'a'.repeat(32), snapshotId: 'a'.repeat(32), stepId: 'a'.repeat(32), planToken: `hist-${'a'.repeat(32)}`, scope: 'full', files: [], fileName: 'network.tf' }), undefined);
+	}
+	assert.deepEqual(parseWebviewMessage({ type: 'openRestoreCenter' }), { type: 'openRestoreCenter' });
 });

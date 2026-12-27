@@ -68,12 +68,13 @@ test('a pin keeps a point: going back to it is one new step that Undo reverses',
 	let h = withNotes();
 	const pins = pinStep([], h, 1, 1000);
 	assert.equal(pins.length, 1);
-	assert.equal(pins[0].label, 'Added sticky note');
+	assert.equal(pins[0].label, 'Snapshot 1');
+	assert.equal(pins[0].after, 'Added sticky note');
 	assert.equal(pinStep(pins, h, 1, 2000), pins, 'the same point is pinned once');
 	h = historyReducer(h, { type: 'deleteItem', id: 'n1' });
-	h = historyReducer(h, { type: 'applyContent', architecture: pins[0].architecture, label: `Went back to pin: ${pins[0].label}` });
+	h = historyReducer(h, { type: 'applyContent', architecture: pins[0].architecture, label: `Went back to ${pins[0].label}` });
 	assert.equal(h.present.items.find(item => item.id === 'n1')?.positions.visual.x, 10);
-	assert.equal(sessionStepRows(h)[0].label, 'Went back to pin: Added sticky note');
+	assert.equal(sessionStepRows(h)[0].label, 'Went back to Snapshot 1');
 	h = historyReducer(h, { type: 'undo' });
 	assert.equal(h.present.items.length, 0);
 });
