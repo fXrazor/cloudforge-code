@@ -238,6 +238,7 @@
 	"config.aiStudio.agentsPath": "Folder with CloudForge Agents (`orcad/`, `runtimes/`, `web/`). Leave empty to use the one that ships with CloudForge.",
 	"config.aiStudio.codexModel": "Optional Codex model ID for Studio AI. Leave empty for the signed-in CLI default. Reload the window after changing this setting.",
 	"config.aiStudio.useDocuments": "Send the parts of your project documents that match a question to the AI model along with it. The chat lists the pages that were used.",
+	"config.aiStudio.startInBackground": "Start the AI and CloudForge Agents in the background after CloudForge has loaded, so they are ready when you open them. They use about 0.8 GB of memory. With less than 2 GB free, or with this off, they start when you open them. Nothing is sent to a model before you ask something.",
 	"config.aiStudio.statusBar": "Show the AI Studio button in the status bar.",
 	"command.aiStudio.improve": "AI Studio: Improve This Architecture",
 	"command.aiStudio.teach": "AI Studio: Teach Me This Architecture",

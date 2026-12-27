@@ -118,6 +118,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 47. **A skill costs nothing until it is read.** Its name is not even in the prompt; `cloudforge_skill` lists them. So a skill is switched off to keep an agent from using it, and a tool to save tokens. The page says which is which.
 48. **Rules are told once.** The service gives its rules to every MCP client, and the engine has them in its prompt already. The engine names itself `cloudforge`, and the service then leaves them out. Other clients, such as Claude Code, get them as before. `home_memory` of OpenCode is off: it cost 422 tokens in every message, and once a day it sent parts of the conversations of all projects to a model without being asked.
 49. **A proposal is the whole file.** The canvas saves with `focused_save`, which keeps blocks the new text leaves out, because the canvas may not know them. Proposals went the same way, so a block an agent took out stayed in the file while the chat said it was done. `applyProposalGuarded` now sends `baseContents`, the text the new one was written from; when the file on disk still equals it, the new text is taken exactly. A starter design only adds, so the service joins it with the file first (`learning::added_to`).
+50. **The AI starts behind everything else, before anyone asks.** When the startup steps are done, or after 30 seconds, the engine starts and then CloudForge Agents. One after the other: the agents get the sign-ins that the engine finds, and the computer is not busy with both. Getting ready lists the open architecture in CloudForge Agents and does no more. It shares nothing with an agent, opens no chat, loads no local model and sends nothing to a model; those still wait for the person. With less than 2 GB of memory free, in a folder that is not trusted, or with `cloudforge.aiStudio.startInBackground` off, everything starts when it is opened.
+51. **One server for all windows, and any window can take it on.** Windows that open together start it at the same moment. The later ones join the first. A window that joined looks every 5 seconds whether the server is there, and starts its own when the window that ran it was closed. The engine of the Studio chat belongs to one architecture, so each window has its own.
 
 ## The right number, and a design that reads well
 
@@ -253,6 +255,20 @@ What made the difference, in this order:
 Most of the waiting that is left is the model thinking before it writes. The draft shows blocks only once it writes.
 
 Claude Code and Codex as command-line agents are programs of their own and do not have this door. Models through a Claude or ChatGPT account use it, but were not timed.
+
+## Starting in the background, 27 December 2026
+
+Measured in the cloud container (Linux, 4 cores) with the real engine and the real server of CloudForge Agents, in Chromium. One run each. Windows was not measured.
+
+| | Before | With the background start |
+| --- | --- | --- |
+| AI engine with its agents | 1.2 to 1.8 s | ready |
+| Server of CloudForge Agents | 4.5 to 4.8 s | ready |
+| Opening CloudForge Agents, until its page can load | 4.8 s | 0 s |
+| Until the architecture is in its list | 8.6 s | 3.7 s |
+| Until one can type to an agent | 10.8 s | 5.4 s |
+
+What is left is the page itself: 2 to 3.5 seconds of its own work until the list is drawn, in the web client of CloudForge Orca, and then the chat. Memory: the engine about 270 MB, the server and its helpers 450 to 560 MB, and one more engine of about 300 MB once a chat is open there.
 
 ## Checks
 

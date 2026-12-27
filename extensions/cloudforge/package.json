@@ -409,6 +409,12 @@
 					"pattern": "^([a-zA-Z0-9][a-zA-Z0-9._-]{0,95})?$",
 					"description": "%config.aiStudio.codexModel%"
 				},
+				"cloudforge.aiStudio.startInBackground": {
+					"type": "boolean",
+					"default": true,
+					"scope": "machine",
+					"description": "%config.aiStudio.startInBackground%"
+				},
 				"cloudforge.aiStudio.statusBar": {
 					"type": "boolean",
 					"default": true,

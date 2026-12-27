@@ -63,21 +63,23 @@ class Disposable { private readonly fn: () => void; constructor(fn: () => void) 
 interface FakePanel { type: string; revealed: number; sent: Message[]; say: (message: Message) => void; close: () => void; webview: Record<string, unknown> }
 const panels: FakePanel[] = [];
 const chatModels = new Emitter();
+let status: { text: string; tooltip?: { value: string } };
+let background = true;
 const commands = new Map<string, (...args: unknown[]) => unknown>();
 let provider: { resolveWebviewView(view: unknown): void };
 (globalThis as Record<string, unknown>).__vscode = {
-	Disposable, EventEmitter: Emitter, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {}, ConfigurationTarget: { Global: 1 }, QuickPickItemKind: { Separator: -1 },
+	Disposable, EventEmitter: Emitter, MarkdownString: class { value = ''; appendMarkdown(text: string) { this.value += text; } }, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {}, ConfigurationTarget: { Global: 1 }, QuickPickItemKind: { Separator: -1 },
 	CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => undefined) }; cancel() { } dispose() { } },
 	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
 	Uri: { parse: (text: string) => ({ fsPath: text.startsWith('file:') ? fileURLToPath(text) : text }), file: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
 	env: { appRoot: root, clipboard: { writeText: async () => undefined } },
 	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000, sendRequest: async ([prompt]: string[]) => ({ text: [writer(prompt)] }) })), onDidChangeChatModels: chatModels.event },
-	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
+	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : key === 'startInBackground' ? background : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
 	window: {
 		onDidChangeWindowState: () => ({ dispose: () => undefined }),
 		showQuickPick: async (items: { label: string }[]) => items.find(item => item.label === pick),
 		showInputBox: async () => pick, showTextDocument: async () => undefined,
-		createStatusBarItem: () => ({ show() { }, hide() { }, dispose() { } }),
+		createStatusBarItem: () => status = { text: '', show() { }, hide() { }, dispose() { } },
 		registerWebviewViewProvider: (_: string, value: typeof provider) => { provider = value; return new Disposable(() => undefined); },
 		showInformationMessage: async (text: string) => { asked.push(text); return answers.length ? answers.shift() : 'Allow architecture chat'; },
 		showWarningMessage: async () => undefined,
@@ -397,25 +399,49 @@ test('a design asked for with nothing open gets an architecture first, and the r
 	commands.delete('cloudforge.createArchitecture');
 });
 
-test('the engine starts with an architecture the AI was used on, and with no other', async () => {
-	const first = await open();
-	await first.chat('first');
-	first.studio.dispose();
-	const starts = engine.starts;
-	const changed = new Emitter();
-	let architectureId = 'never';
-	const studio = activateAiStudio({ globalStorageUri: { fsPath: join(root, 'warm') }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState: first.workspaceState, secrets: { get: async () => undefined } } as never, {
-		changes, setGuidedPreview() { }, getGraph: () => ({ workspaceId: 'w', architectureId, sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] }) as never, selectedNode: () => undefined, architectureName: () => architectureId === 'arch' ? 'Shop' : 'Never used', onDidChangeGraph: changed.event as never,
-		callService: async () => ({ ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: 'r1' } }) as never
+for (const on of [true, false]) {
+	test(on ? 'the engine starts by itself once CloudForge has loaded, and follows the architecture that stays open' : 'with that turned off it starts with an architecture the AI was used on, and with no other', async () => {
+		const first = await open();
+		await first.chat('first');
+		first.studio.dispose();
+		background = on;
+		const starts = engine.starts;
+		const changed = new Emitter();
+		let architectureId = 'never';
+		const studio = activateAiStudio({ globalStorageUri: { fsPath: join(root, 'warm' + on) }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true }), workspaceState: first.workspaceState, secrets: { get: async () => undefined } } as never, {
+			changes, setGuidedPreview() { }, getGraph: () => ({ workspaceId: 'w', architectureId, sourceRevision: 'r1', nodes: [], edges: [], diagnostics: [] }) as never, selectedNode: () => undefined, architectureName: () => architectureId === 'arch' ? 'Shop' : 'Never used', onDidChangeGraph: changed.event as never,
+			callService: async () => ({ ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: 'r1' } }) as never
+		});
+		const started = async (count: number) => { for (let i = 0; i < 300 && engine.starts < starts + count; i++) { await wait(10); } assert.equal(engine.starts, starts + count); };
+		const now = () => [status.text, ...[...status.tooltip!.value.matchAll(/\): (?<state>.+)$/gm)].map(match => match.groups!.state)];
+		try {
+			changed.fire();
+			await wait(1_700);
+			assert.equal(engine.starts, starts, 'CloudForge is still loading');
+			const ready = commands.get('cloudforge.aiStudio.prepare')!();
+			if (on) {
+				assert.deepEqual(now(), ['$(loading~spin) AI Studio', 'starting', 'starts when you open it']);
+				await ready;
+				await wait(100);
+				assert.equal(engine.starts, starts + 1, 'no chat is open and it is ready');
+				assert.deepEqual(now(), ['$(chat-sparkle) AI Studio', 'ready', 'not installed']);
+				// Someone who looks through architectures does not start an engine for each.
+				architectureId = 'passing';
+				changed.fire();
+				await wait(200);
+			} else {
+				await wait(1_700);
+				assert.equal(engine.starts, starts, 'nobody used the AI on this one');
+			}
+			architectureId = 'arch';
+			changed.fire();
+			await started(on ? 2 : 1);
+			await commands.get('cloudforge.aiStudio.prepare')!();
+			await wait(100);
+			await started(on ? 2 : 1);
+		} finally { background = true; studio.dispose(); }
 	});
-	await wait(1_700);
-	assert.equal(engine.starts, starts, 'nobody used the AI on this one');
-	architectureId = 'arch';
-	changed.fire();
-	for (let i = 0; i < 300 && engine.starts === starts; i++) { await wait(10); }
-	assert.equal(engine.starts, starts + 1, 'no chat is open and it is ready');
-	studio.dispose();
-});
+}
 
 test('the chosen model stays after a restart when the engine lists it later than a subscription', async () => {
 	signedIn = 'found';

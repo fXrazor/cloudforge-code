@@ -17,6 +17,13 @@ import { agentLink, agentsLayout, engineStamp, loopbackUrl, parseReady, parseRun
 const START_TIMEOUT_MS = 90_000;
 const STOP_TIMEOUT_MS = 8_000;
 const CALL_TIMEOUT_MS = 20_000;
+/** How often a window looks whether the server of another window is still there. */
+const WATCH_MS = 5_000;
+/** Two windows that open together start it at the same moment. The later one waits this long for the first, then tries again. */
+const JOIN_MS = 10_000;
+const JOIN_TRIES = 3;
+/** What the server says when another one has its data folder. */
+const TAKEN = /OrcadInstanceLockError|already owns the data root/;
 const MAX_REPLY = 8 * 1024 * 1024;
 /** The version of Orca's task rules this client was written for. The server refuses any other. */
 const ORCHESTRATION_CONTRACT = 1;
@@ -126,13 +133,51 @@ function serverFor(runtime: Runtime, child: ChildProcess | undefined, first: str
 	};
 }
 
+const answers = (runtime: Runtime) => rpc(runtime, 'status.get', {}, 3_000).then(() => true, () => false);
+
+/** The server that another CloudForge window runs on the same data. */
+async function join(dataDir: string): Promise<AgentsServer | undefined> {
+	const runtime = await readRuntime(dataDir);
+	return runtime && await answers(runtime) ? joinedServer(runtime) : undefined;
+}
+
+/** It ends with the window that started it, and nothing tells this window, so it looks. One missed answer is not the end. */
+function joinedServer(runtime: Runtime): AgentsServer {
+	let over: (said: string) => void = () => undefined;
+	const closed = new Promise<string>(resolve => { over = resolve; });
+	let left = false;
+	const look = (missed: number) => {
+		setTimeout(async () => {
+			if (left) { return; }
+			if (await answers(runtime)) { look(0); } else if (missed) { over(''); } else { look(1); }
+		}, missed ? 1_000 : WATCH_MS).unref();
+	};
+	look(0);
+	return { ...serverFor(runtime, undefined, undefined, closed), async stop() { left = true; } };
+}
+
 /** Starts the server, or joins the one another CloudForge window already runs on the same data. */
 export async function startAgents(layout: AgentsLayout, dataDir: string, base: NodeJS.ProcessEnv, timeoutMs = START_TIMEOUT_MS): Promise<AgentsServer> {
 	await mkdir(dataDir, { recursive: true, mode: 0o700 });
-	const running = await readRuntime(dataDir);
-	if (running && await rpc(running, 'status.get', {}, 3_000).then(() => true, () => false)) {
-		return serverFor(running, undefined, undefined, new Promise(() => undefined));
+	for (let attempt = 1; ; attempt++) {
+		const running = await join(dataDir);
+		if (running) { return running; }
+		try {
+			return await launchAgents(layout, dataDir, base, timeoutMs);
+		} catch (error) {
+			if (!(error instanceof Error) || !TAKEN.test(error.message)) { throw error; }
+			// Another window is starting it, or still closing it after a reload.
+			for (const until = Date.now() + JOIN_MS; Date.now() < until;) {
+				await new Promise(resolve => setTimeout(resolve, 500));
+				const other = await join(dataDir);
+				if (other) { return other; }
+			}
+			if (attempt === JOIN_TRIES) { throw new Error('CloudForge Agents is already running, but it does not answer. Close the other CloudForge windows and try again.'); }
+		}
 	}
+}
+
+async function launchAgents(layout: AgentsLayout, dataDir: string, base: NodeJS.ProcessEnv, timeoutMs: number): Promise<AgentsServer> {
 	// The views of the last run are gone, so nothing that signed in then may sign in now.
 	await rm(path.join(dataDir, 'orca-devices.json'), { force: true });
 	const portFile = path.join(dataDir, 'cloudforge-port');
