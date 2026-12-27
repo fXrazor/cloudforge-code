@@ -1764,6 +1764,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 /* Variable editor: the value a required input gets when deploying. */
 .deploy-value { display: grid; gap: 6px; }
 .deploy-value-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.credential-tools { display: grid; gap: 4px; justify-items: start; margin-top: 4px; }
+.credential-tools .quiet-button { display: inline-flex; align-items: center; gap: 5px; }
+.credential-tools [role=status]:empty { display: none; }
 .variable-needs-value { border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border)); }
 .line-head-panel { grid-template-columns: repeat(6, 40px); gap: 3px; min-width: 0; max-height: min(400px, 60vh); overflow-y: auto; }
 .line-head-panel h6 { grid-column: 1 / -1; margin: 6px 4px 1px; color: var(--muted); font-size: 11px; font-weight: 600; }

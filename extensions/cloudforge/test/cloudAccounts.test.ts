@@ -230,6 +230,19 @@ test('project secrets metadata is parsed strictly, rendered without values, and 
 	assert.match(html, /data-message="replaceProjectSecret" data-secret-id="sec-01"/);
 	assert.match(html, /data-message="deleteProjectSecret" data-secret-id="sec-02"/);
 	assert.ok(!html.includes('MUST_NEVER_APPEAR'));
+	assert.match(html, /data-message="copyProjectSecret" data-secret-id="sec-01"/);
+
+	const publicKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdRmj7LnglOhpaMZ5hMGpV+o7bBYaeY9j9l8/41ywU6 web_vm';
+	const sshKey = { secretId: 'sec-03', varName: 'web_vm', label: 'web_vm', secretType: 'sshKey', createdAt: '', updatedAt: '', available: true, publicKey, privateKey: 'MUST_NEVER_APPEAR' };
+	const keys = parseProjectSecrets({ secrets: [sshKey, { ...sshKey, publicKey: '-----BEGIN OPENSSH PRIVATE KEY-----' }, { ...sshKey, publicKey: undefined }] })!;
+	assert.equal(keys.length, 1);
+	assert.equal(keys[0].publicKey, publicKey);
+	assert.equal('privateKey' in keys[0], false);
+	const keyHtml = buildCloudAccountsHtml({ ...base, projectSecrets: keys }, 'n', 'c');
+	assert.match(keyHtml, /data-message="copyPublicKey" data-secret-id="sec-03"/);
+	assert.match(keyHtml, /data-message="saveSshKey" data-secret-id="sec-03"/);
+	assert.doesNotMatch(keyHtml, /var\.web_vm|replaceProjectSecret|copyProjectSecret/);
+	for (const type of ['generateSshKey', 'addSecretScripts']) { assert.deepEqual(parseCloudAccountsMessage({ type }), { type }); assert.match(html, new RegExp('data-message="' + type + '"')); }
 
 	const closed = buildCloudAccountsHtml({ ...base, projectOpen: false }, 'n', 'c');
 	assert.doesNotMatch(closed, /id="project-secrets"/);

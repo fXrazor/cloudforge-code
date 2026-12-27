@@ -127,6 +127,53 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 suite('CloudForgeServiceChannel', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
 
+	test('keeps the environment a secret belongs to, and never takes a made secret from the window', () => {
+		const base = { workspaceId, architectureId: 'architecture-1', expectedSourceRevision: 'a'.repeat(64), name: 'db_password' };
+		const input = (params: Record<string, unknown>) => validateCloudForgeServiceParams('studioInput', { ...base, ...params });
+		const file = 'prod.tfvars';
+		for (const kept of [
+			{ action: 'store', value: 'typed', file }, { action: 'store', value: 'typed' },
+			{ action: 'forget', file }, { action: 'forget' },
+			{ action: 'generate', value: 24, file }, { action: 'generate', value: 32 },
+			{ action: 'copy', file }, { action: 'copy' },
+			{ action: 'claimState', value: true, file }, { action: 'claimState', value: false, file },
+		]) {
+			assert.deepStrictEqual(input(kept), { ...base, ...kept });
+		}
+		for (const refused of [
+			{ action: 'store', value: 'typed', file: '../prod.tfvars' }, { action: 'forget', file: 'main.tf' }, { action: 'copy', file: 'a/b.tfvars' },
+			{ action: 'generate', value: 8 }, { action: 'generate', value: 65 }, { action: 'generate', value: 24.5 }, { action: 'generate', value: 'chosen by the window' }, { action: 'generate' },
+			{ action: 'claimState', value: true }, { action: 'claimState', value: 'yes', file },
+		]) {
+			assert.strictEqual(input(refused), undefined, JSON.stringify(refused));
+		}
+
+		const accepted: readonly [string, Record<string, unknown>][] = [
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'ed25519' }],
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'rsa4096' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1', passphrase: 'a phrase' }],
+			['generateProjectSecret', { workspaceId, varName: 'db_password', label: 'Database', length: 32 }],
+			['copyProjectSecret', { workspaceId, secretId: 'sec_1' }],
+		];
+		for (const [method, params] of accepted) {
+			assert.deepStrictEqual(validateCloudForgeServiceParams(method as CloudForgeServiceMethod, params), params);
+		}
+		const rejected: readonly [string, Record<string, unknown>][] = [
+			['createSshKey', { workspaceId, name: '../id_rsa', algorithm: 'ed25519' }],
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'dsa' }],
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'ed25519', path: 'C:\\' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1', passphrase: '' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1', path: 'C:\\Windows' }],
+			['generateProjectSecret', { workspaceId, varName: 'db_password', label: 'Database', length: 32, value: 'mine' }],
+			['generateProjectSecret', { workspaceId, varName: 'db password', label: 'Database', length: 32 }],
+			['copyProjectSecret', { workspaceId }],
+		];
+		for (const [method, params] of rejected) {
+			assert.strictEqual(validateCloudForgeServiceParams(method as CloudForgeServiceMethod, params), undefined, method + JSON.stringify(params));
+		}
+	});
+
 	test('accepts the delete, restore and permanent delete requests only in their exact form', () => {
 		const architectureId = 'architecture-1';
 		const deletedId = 'deleted-0123456789abcdef';

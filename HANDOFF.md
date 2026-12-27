@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## SSH keys and passwords, 27 December 2026
+
+Claude, branch `claude/project-thread-7cs0jh`, paired with the branches of the same name in cloudforge-backend and cloudforge-agent. Not merged; merge the backend first. Not in an installer. User guide: docs/cloudforge/user-guide/ssh-keys-and-passwords.md. Reasons: decision 55 in docs/cloudforge/agent-and-quiz-studio.md.
+
+- **Studio:** `localCredentials.ts` says which fields take a public key or a password, `CredentialTools.tsx` has the buttons under them, and `StudioInputs.tsx` has them where a variable gets its value. A generated password waits until its variable is in the `.tf` file.
+- **Extension:** `credentials.ts` and `credentialsModel.ts`; the new `studioInput` actions `generate`, `copy`, `sshKey` and `saveSshKey`; SSH keys in the Project Secrets card of Cloud Accounts. The canvas never gets a secret: it receives a public key or a yes.
+- **Script:** `resources/scripts/cloudforge-secrets.ps1` and `.sh`, added to a project with **Add script to project**.
+- **Bug fixed:** `cloudForgeServiceChannel.ts` dropped the environment when a secret was stored or forgotten, so a secret for prod went to the default environment. It also refused `claimState`, so the question whose resources are deployed could not be answered. Secrets stored for an environment before this have to be stored again.
+- **Variable names:** the variable for a password field is now called after its resource (`db_password`, not `password`), so two databases do not share one by accident.
+- **Tests:** Studio, extension and service channel tests pass (6 channel tests need Windows paths). The buttons were tried in Chromium with a stand-in for the service. Not tried: the packaged app, Windows, a real cloud account.
+
 ## Where everything stands, 27 December 2026, evening
 
 Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.

@@ -1021,6 +1021,18 @@
 				"icon": "$(cloud)"
 			},
 			{
+				"command": "cloudforge.generateSshKey",
+				"title": "%command.generateSshKey%",
+				"category": "%displayName%",
+				"enablement": "cloudforge.projectOpen"
+			},
+			{
+				"command": "cloudforge.addSecretScripts",
+				"title": "%command.addSecretScripts%",
+				"category": "%displayName%",
+				"enablement": "cloudforge.projectOpen"
+			},
+			{
 				"command": "cloudforge.importFromCloud",
 				"title": "%command.importFromCloud%",
 				"category": "%displayName%",
