@@ -114,7 +114,7 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 | Checks the design | `design/review.rs`: too few, one name for all copies, names the cloud refuses, one network card for several machines, subnets outside their network or on top of each other |
 | Gives advice | The same file: one or two sentences about what usually goes with a new resource. Never a reason to refuse |
 | Tells an agent about one type | `cloudforge_explain_resource`, `design`: from `design/facts.json` |
-| Places and draws it | `copies.ts`, `placeInContainer` in `serviceAdapter.ts`, `layOut.ts` |
+| Places and draws it | `copies.ts`, `roomForCopies.ts`, `placeInContainer` in `serviceAdapter.ts`, `layOut.ts` |
 
 To add a resource type to the facts, edit `design/facts.json`: its kind and the words people use, how its name must look, what goes with it. The tests check the file, and hold every design of the library to the rules.
 

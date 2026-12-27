@@ -75,7 +75,7 @@ function makeRoom(before: Architecture, after: Architecture, id: string): Archit
 }
 
 /** The bends of a line were made for the old places of its ends. */
-function straighten(before: Architecture, after: Architecture, ids: ReadonlySet<string>): Architecture {
+export function straighten(before: Architecture, after: Architecture, ids: ReadonlySet<string>): Architecture {
 	const was = new Map(before.resources.map(resource => [resource.id, resource.positions.visual])); const is = new Map(after.resources.map(resource => [resource.id, resource.positions.visual]));
 	const step = (id: string) => { const from = was.get(id)!; const to = is.get(id)!; return `${to.x - from.x},${to.y - from.y}`; };
 	return {

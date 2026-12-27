@@ -69,6 +69,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'schema': return 'Changed the database diagram';
 				case 'tidyTables': return 'Tidied the tables';
 				case 'layOut': return many(before, command.ids, 'Laid out');
+				case 'makeRoom': return 'Made room for copies';
 				case 'doc': return command.title !== undefined ? 'Renamed a page' : command.doc ? 'Wrote documentation' : 'Removed documentation';
 				case 'insertOnLine': return 'Put a shape on a connector';
 				case 'mind': return { add: 'Added a mind-map node', reparent: 'Moved a mind-map branch', detach: 'Split a mind map', collapse: 'Folded a mind-map branch', foldAll: 'Folded a mind map', step: 'Moved a mind-map node', map: 'Changed a mind map', weight: 'Changed the thickness of mind-map lines', tidy: 'Tidied a mind map', shape: 'Changed mind-map nodes', outline: 'Added mind-map branches' }[command.edit.op];

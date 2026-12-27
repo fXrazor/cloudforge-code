@@ -976,6 +976,12 @@ function withPlaces(architecture: Architecture, places: Architecture): Architect
 
 const drawnCopies = (resource: Resource | undefined, architecture: Architecture) => resource ? copiesOf(resource, architecture)?.keys.length ?? 1 : 1;
 
+/** Whether a block is drawn more often than before. */
+export function drawsMoreCopies(after: Architecture, before: Architecture): boolean {
+	const earlier = new Map(before.resources.map(resource => [resource.id, resource]));
+	return after.resources.some(resource => !isResourceContainer(resource) && drawnCopies(resource, after) > drawnCopies(earlier.get(resource.id), before));
+}
+
 /** Blocks that make more copies than before, and whose new copies would lie on what stands beside them. Only these get a new place. */
 function crowdedCopies(before: Architecture, after: Architecture): Set<string> {
 	const earlier = new Map(before.resources.map(resource => [resource.id, resource])); const crowded = new Set<string>();

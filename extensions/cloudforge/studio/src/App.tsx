@@ -118,8 +118,9 @@ import type { FileOutput } from './outputs.ts';
 import { buildOutputsProvenance, buildVariableProvenance } from './variableProvenance.ts';
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
+import { makeRoomForDrawnCopies } from './roomForCopies.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, drawsMoreCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -752,6 +753,7 @@ export function Studio() {
 		pendingTemplateLayouts.current = keep;
 		if (next !== history.present) {
 			flushViewStateNowRef.current = true;
+			laidByTemplate.current = added;
 			dispatch({ type: 'applyContent', architecture: next });
 			setMessage(notes.join(' '));
 			// A new architecture is shown whole. In one that was there already, the view only moves to show what was added.
@@ -766,6 +768,19 @@ export function Studio() {
 		}
 		return undefined;
 	}, [history.present, pendingLayoutTick, flow]);
+	// A template's layout has one place per block, and the number of copies comes with the values, a moment after the
+	// blocks. While nobody has arranged the canvas, the copies get their room by themselves. Otherwise a person asks for it.
+	const copiesArrived = useRef(false);
+	/** Addresses a template brought to this canvas, until their values have come. */
+	const laidByTemplate = useRef<ReadonlySet<string>>(new Set());
+	useEffect(() => {
+		if (!copiesArrived.current) { return; }
+		copiesArrived.current = false;
+		const present = history.present; const added = new Set(present.resources.filter(resource => laidByTemplate.current.has(resourceIdentity(resource))).map(resource => resource.id));
+		laidByTemplate.current = new Set();
+		const next = present.layoutOrigin === 'template' ? makeRoomForDrawnCopies(present) : added.size ? makeRoomForDrawnCopies(present, added) : present;
+		if (next !== present) { flushViewStateNowRef.current = true; dispatch({ type: 'applyContent', architecture: next, label: 'Made room for copies' }); }
+	}, [history.present]);
 	// Pasted Terraform: select what was added and bring it into view once the graph has it.
 	const pendingAdded = useRef<{ readonly architectureId: string; readonly addresses: ReadonlySet<string>; readonly since: number } | null>(null);
 	useEffect(() => {
@@ -1169,6 +1184,7 @@ export function Studio() {
 					}
 					const last = lastFileValuesRef.current;
 					let hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs, liveSchemasRef.current, architectureRef.current.variables);
+					if (drawsMoreCopies(hydrated, base)) { copiesArrived.current = true; }
 					hydrated = makeRoomForCopies(hydrated, base, justPlaced.current, last?.architectureId !== graph.architectureId);
 					justPlaced.current = new Set();
 					lastFileValuesRef.current = { architectureId: graph.architectureId, values: parsed };
