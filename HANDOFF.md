@@ -148,6 +148,19 @@ Cause: since 151 every copy of a block with `count` or `for_each` is drawn, but 
 - `scripts/template-layout.ts` now counts copies too: 107 problems in the 78 templates before, 3 after. The 3 are empty subnets without a size in `hub-spoke-private-dns` and `vpc-service-controls` and have nothing to do with copies.
 - Checked in the cloud: 1,024 Studio tests, type check, and the template in Chromium with a stand-in host (values before and after the layout, both kinds of saved canvas, the menu). Not run: the Windows app.
 
+## Explanations in plain words, 27 December 2026
+
+Claude, branch `claude/project-thread-us5ke6` in cloudforge-code, cloudforge-backend and cloudforge-templates. Not in an installer. Any of the three can be merged first.
+
+Dale does not understand most blocks of a design and asked for breakdown documents that grow. There is one dictionary of block types in everyday words (`extensions/cloudforge/src/learning/plainWords`), read by every screen. Its README says where it shows, how to add to it and how to write.
+
+- "?" in the bar of a selected block: what it is, why there are several, whether the design needs it.
+- Tab "Explained simply" in the Template Library, for every template, online ones too.
+- Page `docs/explained/What is in <architecture>.md`, command "Explain This Design in Plain Words". A new architecture from a template gets it at once. An update rewrites only "The blocks".
+- A template tells its own story in `learning.plain` (`like`, `steps`), and why a block is there in `learning.notes`. 15 built-in and 4 online templates have a story. The others show the dictionary and their notes.
+- Checks (cloud): Studio and extension tests, both type checks, the service's template tests under Wine, popover and library tab in Chromium, light and dark. Not run: the Windows app, the page inside a real project.
+- Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. In `app-gateway-waf-hub` the network rules on the `endpoints` subnet do nothing until `private_endpoint_network_policies` is set there. The Terraform and its README are unchanged; Dale decides.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

@@ -7,6 +7,7 @@ import { blocks } from './blocks.ts';
 import { ArrowDownToLine, ArrowUpToLine, BookmarkPlus, BoxSelect, BringToFront, ChevronRight, ClipboardPaste, Copy, CopyPlus, Focus, Frame, Group, Layers, LayoutGrid, Lock, LockKeyhole, LockOpen, Maximize2, Network, Paintbrush, SendToBack, Sparkles, Trash2, Ungroup, X, type LucideIcon, SquareDashed, SquareX, Presentation, Component as ComponentIcon, BookOpenText } from 'lucide-react';
 import { OpenComments, OpenDoc } from './DocCard.tsx';
 import { AskAiButton } from './AskAi.tsx';
+import { WhatIsThis } from './WhatIsThis.tsx';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, useContext, type Dispatch, type ReactNode } from 'react';
 import type { MindPlace } from './mindMap.ts';
@@ -165,6 +166,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
   {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban && !first.table) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
    {mode === 'visual' && <AskAiButton architecture={architecture} ids={ids}/>}
+   {resource && <WhatIsThis resource={resource} architecture={architecture}/>}
    {!locked && resource && <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>}
    {!locked && mode === 'visual' && <MakeRealMenu architecture={architecture} ids={ids} container={container}/>}
    {!locked && allDrawings && drawings.every(item => item.mind) && mode === 'visual' && <MindTools items={architecture.items} ids={ids} dispatch={dispatch} onAdd={onMindAdd}/>}

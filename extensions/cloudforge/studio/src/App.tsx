@@ -147,6 +147,7 @@ import { AgentNews } from './AgentNews.tsx';
 import { ChangeAsk } from './ChangeAsk.tsx';
 import { followEdits, type AgentEdit } from './liveChanges.ts';
 import { OpenComments, OpenDoc } from './DocCard.tsx';
+import { ExplainDesign } from './WhatIsThis.tsx';
 import { CommentPanel, type CanvasAnswered, type CanvasAsking } from './CommentPanel.tsx';
 import { commentTarget } from './canvasAsk.ts';
 import type { EditResult } from './canvasEdits.ts';
@@ -3363,9 +3364,10 @@ export function Studio() {
 			{(row.state === 'saved' || row.state === 'error') && <button type="button" className="quiet-button" onClick={() => setAutoSaveOutcome(undefined)}>Dismiss</button>}
 		</li>)}
 	</ul>;
+	const explainDesign = () => hostBridge.post({ type: 'runHostAction', action: 'explainDesign' });
 	return (
 		<StudioTheme.Provider value={theme}><InputContext.Provider value={studioInputs}>
-		<WorkingLine/><AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><LinkedPages.Provider value={pageStates}><PickProjectPage.Provider value={pickProjectPage}><KanbanContext.Provider value={kanbanHost}><TableContext.Provider value={tables ?? noTables}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<WorkingLine/><ExplainDesign.Provider value={hostBridge.isHosted && hostSnapshot ? explainDesign : undefined}><AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><LinkedPages.Provider value={pageStates}><PickProjectPage.Provider value={pickProjectPage}><KanbanContext.Provider value={kanbanHost}><TableContext.Provider value={tables ?? noTables}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
@@ -3559,7 +3561,7 @@ export function Studio() {
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
 			<ControlTips/>
-		</div></MakeReal.Provider></TableContext.Provider></KanbanContext.Provider></PickProjectPage.Provider></LinkedPages.Provider></OpenDoc.Provider></OpenComments.Provider></AskAi.Provider>
+		</div></MakeReal.Provider></TableContext.Provider></KanbanContext.Provider></PickProjectPage.Provider></LinkedPages.Provider></OpenDoc.Provider></OpenComments.Provider></AskAi.Provider></ExplainDesign.Provider>
 		</InputContext.Provider></StudioTheme.Provider>
 	);
 }

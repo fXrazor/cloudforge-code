@@ -18,6 +18,7 @@ import { EXAM_NAMES, withLearningNotes } from '../learning/templateLearning.ts';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
 import { scanWithTrivy } from './trivyRunner.ts';
+import { explainTemplate, type DesignStory, type ExplainedFile } from '../learning/plainWords/explainDesign.ts';
 import { templateGuide, type TemplateGuide } from './templateGuide.ts';
 import type { TemplateStore, TemplateView } from './store';
 
@@ -77,6 +78,8 @@ export interface TemplateLibraryHost {
 	organiseImportedFile?(architectureId: string, fileName: string): void;
 	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
 	activeArchitectureFolder?(): string | undefined;
+	/** Writes the page that explains a new architecture in plain words. */
+	explainDesign?(architecture: string, files: readonly ExplainedFile[], summary: string, story?: DesignStory): Promise<void>;
 	/** Keeps the deployment guide with the project documents, and offers to open it. */
 	keepGuide?(guide: TemplateGuide): Promise<void>;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
@@ -650,6 +653,8 @@ export class TemplateLibraryPanel implements Disposable {
 		}
 		// Creating already opened the canvas and told the user. Close this page so the canvas is in front.
 		this.panel?.dispose();
+		// Like the guide: what goes wrong here never fails the template.
+		try { await this.host.explainDesign?.(name, files, details.summary.summary, details.learning); } catch { /* the same text is in the library */ }
 		void this.keepGuide(templateGuide(details, fields, { architecture: name, filled: filledIn(values) }));
 	}
 
@@ -682,6 +687,7 @@ function pageDetails(view: TemplateView): Record<string, unknown> {
 	const guide = templateGuide(details, view.fields);
 	return {
 		...(guide ? { guide: guide.body } : {}),
+		explained: explainTemplate(details.summary.summary, details.terraformFiles, details.learning),
 		archiveSha256: details.archiveSha256,
 		...(details.readme ? { readme: details.readme } : {}),
 		...(details.changelog ? { changelog: details.changelog } : {}),

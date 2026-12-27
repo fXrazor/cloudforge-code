@@ -1751,6 +1751,7 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 	.studio button:active, .canvas button:active, .connected-copy-handle:hover { scale: none !important; }
 }
 .strip-panel .element-appearance-grid { width: 280px; }
+.strip-panel.is-wide.is-from-left { left: -6px; right: auto; width: min(350px, 80vw); }
 .strip-panel.is-wide .element-appearance-grid { width: auto; }
 /* The edit bar stays one line, like Miro's; the strip is sized to fit a narrow canvas. */
 .selection-anchor .selection-controls, .selection-anchor .selection-controls .selection-quick-actions { flex-wrap: nowrap; }
@@ -2323,3 +2324,6 @@ button.kanban-about:hover { border-color: var(--accent); background: var(--selec
 .schema-state { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; padding: 8px 14px 10px; color: var(--muted); font-size: 12px; line-height: 1.45; } .schema-state[data-warn] { color: light-dark(#8a5a00, #f0c060); }
 /* With several tables selected, each has no button of its own. */
 .react-flow__nodes:has(> .react-flow__node.selected ~ .react-flow__node.selected) .db-add { display: none; }
+
+/* "What is this?": a block in everyday words. */
+.what-is-this { display: grid; gap: 6px; min-width: 260px; font-size: 13px; line-height: 1.5; white-space: normal; } .what-is-this > strong { font-size: 14px; } .what-is-this h4 { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); } .what-is-this p { margin: 0; }

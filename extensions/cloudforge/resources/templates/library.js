@@ -710,7 +710,7 @@
 			'<div class="tbl"><table><thead><tr><th>Version</th><th>What changed</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
 			'<p class="note">Removing a version removes only its stored package. Save a new version from the ⋯ menu.</p></div>';
 	}
-	const DTABS = [['overview', 'Overview'], ['guide', 'Deployment guide'], ['learn', 'Learn'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
+	const DTABS = [['overview', 'Overview'], ['explained', 'Explained simply'], ['guide', 'Deployment guide'], ['learn', 'Learn'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	// Opened from an architecture's canvas: its buttons add there. Opened from the sidebar: they create a new one.
 	const addHere = () => !!(S.project && S.project.activeName && S.project.addHere);
 	const CREATE_TIP = 'Create a new architecture from this template';
@@ -781,8 +781,8 @@
 		const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => isHttpsUrl(url) ? '<a href="' + url + '" data-ext="' + url + '">' + label + ' <span aria-hidden="true">↗</span></a>' : label + ' <span class="mono">(' + url + ')</span>');
 		const lines = text.split(/\r?\n/);
 		const item = li => { const box = /^\[([ xX])\]\s+(.*)$/.exec(li); return box ? '<li class="task"><span class="box" role="img" aria-label="' + (box[1] === ' ' ? 'To do' : 'Done') + '">' + (box[1] === ' ' ? '' : '✓') + '</span><span>' + inline(box[2]) + '</span></li>' : '<li>' + inline(li) + '</li>'; };
-		let out = '', para = [], list = [], rows = [], code = null;
-		const flush = () => { if (para.length) { out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } if (list.length) { out += '<ul>' + list.map(item).join('') + '</ul>'; list = []; } if (rows.length) { const [first, ...rest] = rows; out += '<div class="tbl"><table><thead><tr>' + first.map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>' + rest.map(r => '<tr>' + r.map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'; rows = []; } };
+		let out = '', para = [], list = [], steps = [], rows = [], code = null;
+		const flush = () => { if (para.length) { out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } if (list.length) { out += '<ul>' + list.map(item).join('') + '</ul>'; list = []; } if (steps.length) { out += '<ol>' + steps.map(item).join('') + '</ol>'; steps = []; } if (rows.length) { const [first, ...rest] = rows; out += '<div class="tbl"><table><thead><tr>' + first.map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>' + rest.map(r => '<tr>' + r.map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'; rows = []; } };
 		for (const line of lines) {
 			if (code !== null) { if (/^```/.test(line)) { out += '<pre class="mono">' + esc(code.join('\n')) + '</pre>'; code = null; } else { code.push(line); } continue; }
 			if (/^```/.test(line)) { flush(); code = []; continue; }
@@ -790,9 +790,11 @@
 			if (h) { flush(); out += (h[1].length <= 2 ? '<h3>' : '<h4>') + inline(h[2]) + (h[1].length <= 2 ? '</h3>' : '</h4>'); continue; }
 			const li = /^\s*[-*]\s+(.*)$/.exec(line);
 			if (li) { if (para.length) { out += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } list.push(li[1]); continue; }
+			const step = /^\d+\.\s+(.*)$/.exec(line);
+			if (step) { if (!steps.length) { flush(); } steps.push(step[1]); continue; }
 			if (!line.trim()) { flush(); continue; }
 			if (/^\|.*\|$/.test(line)) { if (!rows.length) { flush(); } if (!/^\|[\s:|-]+\|$/.test(line)) { rows.push(line.slice(1, -1).split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'))); } continue; }
-			if (list.length || rows.length) { flush(); }
+			if (list.length || steps.length || rows.length) { flush(); }
 			para.push(line.trim());
 		}
 		if (code !== null) { out += '<pre class="mono">' + esc(code.join('\n')) + '</pre>'; }
@@ -853,6 +855,8 @@
 		switch (S.detailTab) {
 			case 'learn':
 				return learnPanel(t, det);
+			case 'explained':
+				return '<div class="panel explained"><p class="note">What every block is, in everyday words, and whether you need it. No cloud knowledge needed.</p>' + markdownHtml(det.explained || '') + '</div>';
 			case 'guide':
 				return '<div class="panel">' + (det.guide ? '<p class="note">What it takes to deploy this template. When you use it, the same page is kept with the project documents, where you can tick things off and add your own notes.</p>' + markdownHtml(det.guide) : '<p>This template has no deployment guide. Its README is under Docs.</p>') + '</div>';
 			case 'overview': {
