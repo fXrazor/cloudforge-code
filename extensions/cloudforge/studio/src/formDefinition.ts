@@ -9,7 +9,7 @@ import { resourceDefinition } from './fixture.ts';
 import { bindingKey, bindingTarget, fieldDefinition, fieldTargetPath, resourceRefBindingIssue, variableBindingIssue, hasRefBinding } from './fieldBindings.ts';
 import { inheritedReference } from './resourceHierarchy.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, type LiveSchemaMap } from './liveSchema.ts';
-import { dynamicBlockConfigured, extraFieldValue } from './additionalTerraform.ts';
+import { dynamicBlockConfigured, extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
 import { formatIssue, oneOfIssues } from './providerRules.ts';
 import { literalIssue } from '../../src/canvas/literalSchema.ts';
 
@@ -56,7 +56,8 @@ export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap):
 	for (const field of live ? [] : getDef(typeName)?.schemaVersion ? (resource.catalogue?.fields ?? []).filter(item => item.required) : resource.catalogue?.fields ?? []) {
 		if (!fields.has(field.name)) { fields.set(field.name, { ...field, description: field.description ?? '' }); }
 	}
-	return [...fields.values()];
+	// The catalogue describes the resource. A data source of that type looks something up, and needs other arguments.
+	return resource.blockKind === 'data' && !live ? [...fields.values()].map(field => ({ ...field, required: false })) : [...fields.values()];
 }
 
 /** Local shape checks only. Expressions and provider constraints require Terraform. */
@@ -82,7 +83,7 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 	for (const [key, binding] of Object.entries(resource.resourceRefs ?? {})) { const target = bindingTarget(key); const issue = resourceRefBindingIssue(binding, architecture, resource, target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
 	if (resource.catalogue || liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]) {
 		for (const field of editableFields(resource, liveSchemas)) {
-			if (extraFieldValue(resource, {kind:'setting',name:field.name}) !== undefined) { continue; }
+			if (extraFieldValue(resource, {kind:'setting',name:field.name}) !== undefined || setOnlyInFile(resource, field.name)) { continue; }
 			if (['name', 'location', 'region'].includes(field.name)) { continue; }
 			if(architecture&&inheritedReference(architecture,resource,[field.name])){continue;}
 			const key = bindingKey({kind:'setting',name:field.name});
@@ -98,7 +99,7 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 			matching.forEach((block, index) => {
 				const prefix = path + definition.type + '[' + (index + 1) + '].';
 				for (const field of definition.attributes ?? []) {
-					if (extraFieldValue(resource, {kind:'block',blockId:block.id,name:field.name}) !== undefined) { continue; }
+					if (extraFieldValue(resource, {kind:'block',blockId:block.id,name:field.name}) !== undefined || setOnlyInFile(resource, field.name, block.id)) { continue; }
 					if(architecture&&inheritedReference(architecture,resource,fieldTargetPath(resource,{kind:'block',blockId:block.id,name:field.name}),block.id)){continue;}
 					const key = bindingKey({kind:'block',blockId:block.id,name:field.name});
 					const issue = resource.fieldBindings?.[key] || hasRefBinding(resource.resourceRefs?.[key]) ? undefined : fieldIssue(block.values[field.name] ?? '', field);
@@ -110,8 +111,9 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 	};
 	visit(resource.blocks, additionalBlocks(resource, liveSchemas), '');
 	// Pick-one groups the provider enforces in code (networks and subnets get a friendlier message from networkAddressing).
+	// They are learnt for resources: a data source of the same type asks for other arguments.
 	const typeName = resourceDefinition(resource).type;
-	issues.push(...oneOfIssues(resource, typeName, typeName === 'azurerm_virtual_network' || typeName === 'azurerm_subnet'));
+	if (resource.blockKind !== 'data') { issues.push(...oneOfIssues(resource, typeName, typeName === 'azurerm_virtual_network' || typeName === 'azurerm_subnet')); }
 	return issues;
 }
 

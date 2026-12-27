@@ -80,6 +80,12 @@ export interface Resource {
 	blocks: ResourceBlock[];
 	/** Sparse expressions/dynamic blocks which cannot be represented by ordinary form fields. */
 	terraformExtras?: TerraformExtraBody;
+	/**
+	 * Arguments and blocks the `.tf` file sets but the canvas cannot show: `dynamic` blocks and lines the service
+	 * hides because they look like a secret. Keys as in `bindingKey`. Only the checks read this, so that a field
+	 * the file sets is not called missing; it is never written to a file.
+	 */
+	setInFile?: readonly string[];
 	/** Terraform meta-arguments: count, for_each, depends_on and lifecycle. */
 	meta?: ResourceMeta;
 	positions: Record<DesignMode, Position>;

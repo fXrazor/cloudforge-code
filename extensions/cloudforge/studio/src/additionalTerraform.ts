@@ -180,7 +180,13 @@ export function pruneTerraformExtras(resource: Resource, blocks: readonly Resour
 	return resource.terraformExtras ? prune(resource.terraformExtras) : undefined;
 }
 
+/** The `.tf` file sets this argument or block with something the canvas cannot show, such as a `dynamic` block. */
+export function setOnlyInFile(resource: Resource, name: string, blockId?: string): boolean {
+	return !!resource.setInFile?.includes(bindingKey(blockId ? { kind: 'block', blockId, name } : { kind: 'setting', name }));
+}
+
 export function dynamicBlockConfigured(resource: Resource, type: string, parentBlockId?: string): boolean {
+	if (setOnlyInFile(resource, type, parentBlockId)) { return true; }
 	const at = (body: TerraformExtraBody | undefined): TerraformExtraBody | undefined => {
 		if (!parentBlockId) { return body; }
 		for (const block of body?.blocks ?? []) { if (block.resourceBlockId === parentBlockId) { return block.body; } const found = atNested(block.body); if (found) { return found; } }

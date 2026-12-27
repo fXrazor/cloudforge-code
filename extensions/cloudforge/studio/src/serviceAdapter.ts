@@ -1380,6 +1380,15 @@ export function changedFilePayloads(
 	return payloads;
 }
 
+/** Whether the canvas may hold Terraform the files do not have. An edit counts as one until it has been compared with the files. */
+export function canvasDiffersFromFiles(
+	present: Architecture,
+	baseline: Architecture | null | undefined,
+	checked: { readonly present?: Architecture; readonly baseline?: Architecture | null; readonly dirty: boolean },
+): boolean {
+	return !!baseline && present !== baseline && (checked.present !== present || checked.baseline !== baseline || checked.dirty);
+}
+
 /**
  * TF-03: Partition all changed canvas payloads plus optional missing project-file additions into
  * the 16-file guarded RPC batch (`batchFiles`) and any overflow (`deferredFileNames`) so no file
