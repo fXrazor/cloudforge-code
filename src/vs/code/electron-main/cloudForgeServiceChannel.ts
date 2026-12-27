@@ -75,7 +75,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
 	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listCloudResources', 'generateCloudImport', 'checkCloudLimits', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts', 'listLiveCloudRegions', 'listCloudIdentities',
-	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
+	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret', 'generateProjectSecret', 'copyProjectSecret', 'createSshKey', 'saveSshKeyFile',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
 	'detectEngines', 'runEngineValidate', 'runEnginePlan', 'runEngineFmt',
@@ -279,6 +279,19 @@ function isProviderAlias(value: unknown): value is string {
 
 function isOpaqueId(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+/** The name of a Terraform variable or of an SSH key. It becomes part of a file name, so nothing else is allowed. */
+function isProjectSecretName(value: unknown): value is string {
+	return typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value) && !value.startsWith('TF_VAR_');
+}
+
+function isProjectSecretLabel(value: unknown): value is string {
+	return typeof value === 'string' && value.length >= 1 && value.length <= 120 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function isPasswordLength(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 16 && value <= 64;
 }
 
 const historyRevisionId = /^[0-9a-f]{32}$/;
@@ -1420,10 +1433,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			if (!hasOnlyKeys(value, ['workspaceId', 'varName', 'label', 'secretType', 'value']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
-			if (typeof value.varName !== 'string' || !/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value.varName) || value.varName.startsWith('TF_VAR_')) {
-				return undefined;
-			}
-			if (typeof value.label !== 'string' || value.label.length < 1 || value.label.length > 120 || /[\u0000-\u001f\u007f]/.test(value.label)) {
+			if (!isProjectSecretName(value.varName) || !isProjectSecretLabel(value.label)) {
 				return undefined;
 			}
 			if (value.secretType !== 'password' && value.secretType !== 'apiKey' && value.secretType !== 'token' && value.secretType !== 'privateKey' && value.secretType !== 'connectionString' && value.secretType !== 'generic') {
@@ -1440,10 +1450,33 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				value: value.value,
 			};
 		}
-		case 'deleteProjectSecret': {
+		case 'deleteProjectSecret':
+		case 'copyProjectSecret': {
 			return hasOnlyKeys(value, ['workspaceId', 'secretId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.secretId)
 				? { workspaceId: value.workspaceId, secretId: value.secretId }
 				: undefined;
+		}
+		case 'generateProjectSecret': {
+			// The service makes the password and keeps it. No value passes through here in either direction.
+			if (!hasOnlyKeys(value, ['workspaceId', 'varName', 'label', 'length']) || !isOpaqueId(value.workspaceId) || !isProjectSecretName(value.varName) || !isProjectSecretLabel(value.label) || !isPasswordLength(value.length)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, varName: value.varName, label: value.label, length: value.length };
+		}
+		case 'createSshKey': {
+			return hasOnlyKeys(value, ['workspaceId', 'name', 'algorithm']) && isOpaqueId(value.workspaceId) && isProjectSecretName(value.name) && (value.algorithm === 'ed25519' || value.algorithm === 'rsa4096')
+				? { workspaceId: value.workspaceId, name: value.name, algorithm: value.algorithm }
+				: undefined;
+		}
+		case 'saveSshKeyFile': {
+			// The passphrase is passed through once to encrypt the file and never logged.
+			if (!hasOnlyKeys(value, ['workspaceId', 'secretId', 'passphrase']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.secretId)) {
+				return undefined;
+			}
+			if (value.passphrase !== undefined && (typeof value.passphrase !== 'string' || value.passphrase.length < 1 || value.passphrase.length > 1024)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, secretId: value.secretId, ...(value.passphrase === undefined ? {} : { passphrase: value.passphrase }) };
 		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':
@@ -1478,9 +1511,12 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				!isOpaqueId(workspaceId) || !isOpaqueId(architectureId) || typeof expectedSourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSourceRevision) ||
 				typeof name !== 'string' || !/^[A-Za-z_][\w-]{0,127}$/.test(name)) { return undefined; }
 			const base = { workspaceId, architectureId, expectedSourceRevision, action, name };
-			if (action === 'inventory' && file !== undefined) { return isVarFileName(file) ? { ...base, file } : undefined; }
-			if (action === 'inventory' || action === 'forget') { return base; }
-			if (action === 'store') { return typeof value.value === 'string' && value.value.length <= 1800 ? { ...base, value: value.value } : undefined; }
+			// Secrets, the review and the state belong to the environment this file names. Without it the service would use the default one.
+			const environment = file === undefined ? base : isVarFileName(file) ? { ...base, file } : undefined;
+			if (action === 'inventory' || action === 'forget' || action === 'copy') { return environment; }
+			if (action === 'store') { return environment && typeof value.value === 'string' && value.value.length <= 1800 ? { ...environment, value: value.value } : undefined; }
+			if (action === 'generate') { return environment && isPasswordLength(value.value) ? { ...environment, value: value.value } : undefined; }
+			if (action === 'claimState') { return file !== undefined && environment && typeof value.value === 'boolean' ? { ...environment, value: value.value } : undefined; }
 			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
 			if (action === 'read') { return { ...base, file }; }
 			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }

@@ -20,6 +20,7 @@ import type { CloudPageKind } from '../deploy/cloudLinks';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 import { parseCanvasTags } from './studioAi.ts';
+import { SSH_KEY_NAME, SSH_PUBLIC_KEY, type SshKeyAlgorithm } from '../credentialsModel.ts';
 
 /** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
 export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
@@ -1583,7 +1584,13 @@ export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
 	/** Whose resources are the ones deployed before each environment had its own state? The host asks the person. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'claimState'; name: string; file: string; revision?: undefined; value?: undefined }
-	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory' | 'copy'; name: string; file?: string; revision?: string; value?: unknown }
+	/** Has the service make and keep a password of this length. The answer never holds it, and neither does the one to `copy`. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'generate'; name: string; file?: string; revision?: undefined; value: 24 | 32 }
+	/** Has the service make an SSH key pair called `name`. Answered with the public half. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'sshKey'; name: string; file?: undefined; revision?: undefined; value: SshKeyAlgorithm }
+	/** Saves the private half of a public key in the person's .ssh folder. The host asks for a passphrase. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'saveSshKey'; name: string; file?: undefined; revision?: undefined; value: string }
 	| { readonly type: 'ready' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
@@ -2372,7 +2379,13 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				typeof sourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(sourceRevision) ||
 				typeof name !== 'string' || !/^[a-zA-Z_][\w-]{0,127}$/.test(name)) { return undefined; }
 			const base = { type: 'studioInput' as const, requestId, sourceRevision, name };
-			if (action === 'store' || action === 'forget' || action === 'inventory') {
+			if (action === 'sshKey') { return file === undefined && SSH_KEY_NAME.test(name) && (value.value === 'ed25519' || value.value === 'rsa4096') ? { ...base, action, value: value.value } : undefined; }
+			if (action === 'saveSshKey') { return file === undefined && typeof value.value === 'string' && SSH_PUBLIC_KEY.test(value.value) ? { ...base, action, value: value.value } : undefined; }
+			if (action === 'generate') {
+				return (value.value === 24 || value.value === 32) && (file === undefined || typeof file === 'string' && /^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))
+					? { ...base, action, value: value.value, ...(file ? { file } : {}) } : undefined;
+			}
+			if (action === 'store' || action === 'forget' || action === 'inventory' || action === 'copy') {
 				if (value.value !== undefined || file !== undefined && (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))) { return undefined; }
 				return { ...base, action, ...(file ? { file } : {}) };
 			}

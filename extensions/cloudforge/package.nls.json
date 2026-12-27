@@ -103,6 +103,8 @@
 	"command.openProjectStatus": "Open Project Status",
 	"command.refreshSidePanel": "Refresh",
 	"command.openCloudAccounts": "Open Cloud Accounts",
+	"command.addSecretScripts": "Add Key and Password Script to Project",
+	"command.generateSshKey": "Generate SSH Key...",
 	"command.importFromCloud": "Import from the Cloud…",
 	"command.linkCloudConnection": "Link Cloud Account…",
 	"command.storeCloudKey": "Store Key…",

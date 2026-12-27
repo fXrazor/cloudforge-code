@@ -6,6 +6,8 @@
 // Side panel view models: the Rust `summarizeState` and `listCloudConnections` results, checked
 // and reduced to what the CloudForge side panel shows. No `vscode` imports, so it is unit tested.
 
+import { SSH_PUBLIC_KEY } from '../credentialsModel.ts';
+
 export type CloudProvider = 'azure' | 'aws' | 'google';
 export const CLOUD_PROVIDERS: readonly CloudProvider[] = ['azure', 'aws', 'google'];
 
@@ -59,7 +61,8 @@ export interface CloudAliasLink {
 export const PROVIDER_ALIAS = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 export const PROJECT_SECRET_TYPES = ['password', 'apiKey', 'token', 'privateKey', 'connectionString', 'generic'] as const;
-export type ProjectSecretType = typeof PROJECT_SECRET_TYPES[number];
+/** `sshKey` is made by CloudForge only: it is no variable, and nobody types one in. */
+export type ProjectSecretType = typeof PROJECT_SECRET_TYPES[number] | 'sshKey';
 export const PROJECT_SECRET_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 
 /** Metadata-only summary of a DPAPI-encrypted project secret from `listProjectSecrets`. Never holds values. */
@@ -71,6 +74,8 @@ export interface ProjectSecretMeta {
 	readonly createdAt: string;
 	readonly updatedAt: string;
 	readonly available: boolean;
+	/** The half of an SSH key that is no secret. */
+	readonly publicKey?: string;
 }
 
 export function secretTypeLabel(secretType: ProjectSecretType): string {
@@ -81,6 +86,7 @@ export function secretTypeLabel(secretType: ProjectSecretType): string {
 		case 'privateKey': return 'Private key';
 		case 'connectionString': return 'Connection string';
 		case 'generic': return 'Generic';
+		case 'sshKey': return 'SSH key';
 	}
 }
 
@@ -953,7 +959,7 @@ export function parseProjectSecrets(value: unknown): ProjectSecretMeta[] | undef
 			!secretId || hasControl(secretId) ||
 			!varName || !PROJECT_SECRET_VAR_NAME.test(varName) || varName.startsWith('TF_VAR_') ||
 			!label || hasControl(label) ||
-			!(PROJECT_SECRET_TYPES as readonly unknown[]).includes(item.secretType)
+			!(PROJECT_SECRET_TYPES as readonly unknown[]).includes(item.secretType) && !(item.secretType === 'sshKey' && typeof item.publicKey === 'string' && SSH_PUBLIC_KEY.test(item.publicKey))
 		) {
 			continue;
 		}
@@ -965,6 +971,7 @@ export function parseProjectSecrets(value: unknown): ProjectSecretMeta[] | undef
 			createdAt: text(item.createdAt, 64) ?? '',
 			updatedAt: text(item.updatedAt, 64) ?? '',
 			available: item.available === true,
+			...(item.secretType === 'sshKey' ? { publicKey: item.publicKey as string } : {}),
 		});
 	}
 	return rows;
@@ -993,6 +1000,12 @@ export type CloudAccountsMessage =
 	| { readonly type: 'openFinding'; readonly index: number }
 	| { readonly type: 'copyIgnoreRules' }
 	| { readonly type: 'addProjectSecret' }
+	| { readonly type: 'generateSshKey' }
+	/** Adds the script that makes keys and passwords in a terminal. */
+	| { readonly type: 'addSecretScripts' }
+	| { readonly type: 'copyProjectSecret'; readonly secretId: string }
+	| { readonly type: 'copyPublicKey'; readonly secretId: string }
+	| { readonly type: 'saveSshKey'; readonly secretId: string }
 	| { readonly type: 'replaceProjectSecret'; readonly secretId: string }
 	| { readonly type: 'deleteProjectSecret'; readonly secretId: string };
 
@@ -1005,10 +1018,10 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 		return undefined;
 	}
 	const message = value as Record<string, unknown>;
-	if (message.type === 'refresh' || message.type === 'checkCredentials' || message.type === 'copyIgnoreRules' || message.type === 'addProjectSecret') {
+	if (message.type === 'refresh' || message.type === 'checkCredentials' || message.type === 'copyIgnoreRules' || message.type === 'addProjectSecret' || message.type === 'generateSshKey' || message.type === 'addSecretScripts') {
 		return { type: message.type };
 	}
-	if (message.type === 'replaceProjectSecret' || message.type === 'deleteProjectSecret') {
+	if (message.type === 'replaceProjectSecret' || message.type === 'deleteProjectSecret' || message.type === 'copyProjectSecret' || message.type === 'copyPublicKey' || message.type === 'saveSshKey') {
 		const secretId = typeof message.secretId === 'string' && message.secretId.length > 0 && message.secretId.length <= 256 && !hasControl(message.secretId)
 			? message.secretId
 			: undefined;
@@ -1295,8 +1308,8 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 			return '';
 		}
 		const list = input.projectSecrets;
-		const explanation = '<p class="muted">Encrypted in your Windows profile (DPAPI). Injected as <code>TF_VAR_&lt;name&gt;</code> only during plan/apply and never written to <code>.tf</code> files, exports, or webviews.</p>';
-		const addBtn = button('Add secret…', { message: 'addProjectSecret' }, { primary: !list?.length });
+		const explanation = '<p class="muted">Encrypted in your Windows profile (DPAPI). Injected as <code>TF_VAR_&lt;name&gt;</code> only during plan/apply and never written to <code>.tf</code> files, exports, or webviews. CloudForge can make passwords and SSH keys itself, so neither you nor an AI agent has to type or see them.</p>';
+		const addBtn = `<div class="actions">${button('Add secret…', { message: 'addProjectSecret' }, { primary: !list?.length })}${button('Generate SSH key…', { message: 'generateSshKey' })}${button('Add script to project', { message: 'addSecretScripts' })}</div>`;
 		if (list === undefined) {
 			return `<section class="card" id="project-secrets"><header><h2>Project Secrets (Encrypted Local Store)</h2>${addBtn}</header>${explanation}<p class="muted">Loading…</p></section>`;
 		}
@@ -1308,7 +1321,10 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 				? '<span class="chip ok">Ready</span>'
 				: '<span class="tag warn">Missing</span>';
 			const updated = secret.updatedAt ? ` · Updated ${escapeHtml(secret.updatedAt)}` : '';
-			return `<li class="target"><div class="who"><div><code>var.${escapeHtml(secret.varName)}</code> <span class="tag">${escapeHtml(secretTypeLabel(secret.secretType))}</span>${statusChip}</div><div class="muted">${escapeHtml(secret.label)}${updated}</div></div><div class="actions">${button('Replace…', { message: 'replaceProjectSecret', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId }, { danger: true })}</div></li>`;
+			if (secret.publicKey) {
+				return `<li class="target"><div class="who"><div><code>${escapeHtml(secret.varName)}</code> <span class="tag">${secret.publicKey.startsWith('ssh-rsa') ? 'SSH key · RSA' : 'SSH key'}</span>${statusChip}</div><div class="muted">Private key kept here${updated}</div></div><div class="actions">${button('Copy public key', { message: 'copyPublicKey', 'secret-id': secret.secretId })}${button('Save private key…', { message: 'saveSshKey', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId }, { danger: true })}</div></li>`;
+			}
+			return `<li class="target"><div class="who"><div><code>var.${escapeHtml(secret.varName)}</code> <span class="tag">${escapeHtml(secretTypeLabel(secret.secretType))}</span>${statusChip}</div><div class="muted">${escapeHtml(secret.label)}${updated}</div></div><div class="actions">${button('Copy', { message: 'copyProjectSecret', 'secret-id': secret.secretId })}${button('Replace…', { message: 'replaceProjectSecret', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId }, { danger: true })}</div></li>`;
 		}).join('');
 		return `<section class="card" id="project-secrets"><header><h2>Project Secrets (Encrypted Local Store)</h2>${addBtn}</header>${explanation}<ul class="targets">${rows}</ul></section>`;
 	})();

@@ -64,7 +64,7 @@ export type CloudForgeServiceMethod =
 	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'studioInput' | 'readResourceValues' | 'projectEphemeralSnapshot'
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
 	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts' | 'listLiveCloudRegions' | 'listCloudIdentities'
-	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret'
+	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret' | 'generateProjectSecret' | 'copyProjectSecret' | 'createSshKey' | 'saveSshKeyFile'
 	| 'inspectDependencies' | 'listCloudRegions' | 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions' | 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones' | 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listCloudResources' | 'generateCloudImport' | 'checkCloudLimits' | 'listAwsVpcs' | 'listGcpNetworks' | 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets' | 'readModule'
 	| 'diffCatalogueSnapshots' | 'auditExportReadiness' | 'exportPortableBundle'
 	| 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal'

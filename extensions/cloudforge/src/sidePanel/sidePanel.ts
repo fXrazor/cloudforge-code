@@ -19,6 +19,8 @@ import {
 	PROJECT_SECRET_TYPES, PROJECT_SECRET_VAR_NAME, PROVIDER_ALIAS, providerLabel, providersInUse, secretTypeLabel, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
 	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type ProjectSecretMeta, type ProjectSecretType, type SignInCheck, type StateSummary,
 } from './model';
+import { addSecretScripts, createSshKey, saveSshKey } from '../credentials';
+import { SSH_KEY_NAME } from '../credentialsModel';
 import { shouldReloadStale, staleReloadKey, staleUserMessage } from '../canvas/staleRefresh';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
@@ -61,6 +63,7 @@ export interface SidePanelHost {
 	onCloudConnectionsChanged?(provider?: CloudProvider): void;
 	/** Pushes a completed SignInCheck to the extension host so the Status Bar & Bottom Panel stay in sync. */
 	onSignInChecked?(provider: CloudProvider, check: SignInCheck): void;
+	projectFolder?(): Uri | undefined;
 	/** Opens an opt-in Guarded Cloud CLI terminal verified by Rust `prepareCloudTerminal`. */
 	openCloudTerminal?(provider: CloudProvider, intent: 'shell' | 'signIn', overrideCommand?: string): Promise<void>;
 }
@@ -1084,6 +1087,26 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		terminal.sendText(command, false);
 	};
 
+	/** Offers a generated password. `type` means the person has one of their own. */
+	const offerPassword = async (workspaceId: string, title: string, varName: string, label: string): Promise<'type' | 'done'> => {
+		const how = await window.showQuickPick([
+			{ label: l10n.t('Generate a password'), detail: l10n.t('24 characters. It goes straight into the store, and Copy puts it on the clipboard.'), length: 24 },
+			{ label: l10n.t('Generate a longer password'), detail: l10n.t('32 characters.'), length: 32 },
+			{ label: l10n.t('Type or paste my own'), length: 0 },
+		], { title, ignoreFocusOut: true });
+		if (!how || workspaceId !== data.workspaceId()) { return 'done'; }
+		if (!how.length) { return 'type'; }
+		const result = await host.callService<unknown>('generateProjectSecret', { workspaceId, varName, label, length: how.length });
+		if (workspaceId !== data.workspaceId()) { return 'done'; }
+		if (result.ok) {
+			await data.refreshProjectSecrets(workspaceId);
+			void window.showInformationMessage(l10n.t('Made and stored a password for var.{0}.', varName));
+		} else {
+			void window.showErrorMessage(l10n.t('CloudForge could not make the password ({0}).', result.error.code));
+		}
+		return 'done';
+	};
+
 	const onAccountsMessage = async (message: CloudAccountsMessage) => {
 		const workspaceId = data.workspaceId();
 		switch (message.type) {
@@ -1248,6 +1271,10 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 					{ title, placeHolder: l10n.t('Choose secret type'), ignoreFocusOut: true },
 				);
 				if (!pickedType || workspaceId !== data.workspaceId()) { return; }
+				if (pickedType.secretType === 'password') {
+					const generated = await offerPassword(workspaceId, title, varName, label);
+					if (generated !== 'type') { return; }
+				}
 				let secretValue = await window.showInputBox({
 					title,
 					prompt: l10n.t('Secret value for var.{0}. Encrypted with Windows DPAPI and never shown again.', varName),
@@ -1277,10 +1304,58 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				void window.showInformationMessage(l10n.t('Saved encrypted secret for var.{0}.', varName));
 				return;
 			}
+			case 'generateSshKey': {
+				if (!workspaceId) { return; }
+				const title = l10n.t('Generate SSH Key');
+				const name = await ask(title, l10n.t('Name of the key, e.g. web_server'), { validate: text => SSH_KEY_NAME.test(text) && !text.startsWith('TF_VAR_'), invalid: l10n.t('Start with a letter or _; use letters, digits, _ or - (max 64 chars).') });
+				if (!name || workspaceId !== data.workspaceId()) { return; }
+				const kind = await window.showQuickPick([
+					{ label: 'Ed25519', description: l10n.t('Recommended'), detail: l10n.t('Linux machines on Azure, AWS and Google Cloud.'), algorithm: 'ed25519' as const },
+					{ label: 'RSA 4096', detail: l10n.t('For Windows on EC2, azurerm_ssh_public_key and older systems.'), algorithm: 'rsa4096' as const },
+				], { title, ignoreFocusOut: true });
+				if (!kind || workspaceId !== data.workspaceId()) { return; }
+				const key = await createSshKey((method, params) => host.callService<unknown>(method, { workspaceId, ...params }), name, kind.algorithm);
+				if (workspaceId !== data.workspaceId()) { return; }
+				if ('error' in key) { void window.showErrorMessage(key.error); return; }
+				await data.refreshProjectSecrets(workspaceId);
+				const copy = l10n.t('Copy Public Key');
+				if (await window.showInformationMessage(key.created ? l10n.t('Made the SSH key {0}. The private key stays in CloudForge.', name) : l10n.t('The SSH key {0} was there already and has not changed.', name), copy) === copy) { await env.clipboard.writeText(key.publicKey); }
+				return;
+			}
+			case 'addSecretScripts': {
+				const folder = host.projectFolder?.();
+				if (folder) { await addSecretScripts(context.extensionUri, folder); }
+				return;
+			}
+			case 'copyPublicKey': {
+				const key = data.projectSecrets?.find(item => item.secretId === message.secretId)?.publicKey;
+				if (key) { await env.clipboard.writeText(key); void window.showInformationMessage(l10n.t('Copied the public key.')); }
+				return;
+			}
+			case 'saveSshKey': {
+				const key = data.projectSecrets?.find(item => item.secretId === message.secretId);
+				if (!workspaceId || !key?.publicKey) { return; }
+				const saved = await saveSshKey((method, params) => host.callService<unknown>(method, { workspaceId, ...params }), key.secretId, key.varName);
+				if ('error' in saved && workspaceId === data.workspaceId()) { void window.showInformationMessage(saved.error); }
+				return;
+			}
+			case 'copyProjectSecret': {
+				const secret = data.projectSecrets?.find(item => item.secretId === message.secretId);
+				if (!workspaceId || !secret) { return; }
+				// The service puts it on the clipboard itself, outside the clipboard history. It does not pass through here.
+				const result = await host.callService<unknown>('copyProjectSecret', { workspaceId, secretId: secret.secretId });
+				if (result.ok) { void window.showInformationMessage(l10n.t('Copied the secret for var.{0}. Copy something else when you have used it.', secret.varName)); }
+				else { void window.showErrorMessage(l10n.t('CloudForge could not copy the secret ({0}).', result.error.code)); }
+				return;
+			}
 			case 'replaceProjectSecret': {
 				if (!workspaceId) { return; }
 				const existing = data.projectSecrets?.find(item => item.secretId === message.secretId);
 				if (!existing) { return; }
+				if (existing.secretType === 'password') {
+					const generated = await offerPassword(workspaceId, l10n.t('Replace secret for var.{0}', existing.varName), existing.varName, existing.label);
+					if (generated !== 'type') { return; }
+				}
 				let secretValue = await window.showInputBox({
 					title: l10n.t('Replace secret for var.{0}', existing.varName),
 					prompt: l10n.t('New secret value for {0} (var.{1}). Encrypted with Windows DPAPI and never shown again.', existing.label, existing.varName),
@@ -1316,7 +1391,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				if (!existing) { return; }
 				const confirm = l10n.t('Delete Secret');
 				const choice = await window.showWarningMessage(
-					l10n.t('Delete stored secret for var.{0} ({1})? Future Terraform plans and applies will no longer receive TF_VAR_{0} from CloudForge. Your .tf files are unchanged.', existing.varName, existing.label),
+					existing.publicKey ? l10n.t('Delete the SSH key {0}? Machines that trust it can then only be reached with a private key file you saved before. This cannot be undone.', existing.varName) : l10n.t('Delete stored secret for var.{0} ({1})? Future Terraform plans and applies will no longer receive TF_VAR_{0} from CloudForge. Your .tf files are unchanged.', existing.varName, existing.label),
 					{ modal: true },
 					confirm,
 				);
@@ -1328,7 +1403,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 					return;
 				}
 				await data.refreshProjectSecrets(workspaceId);
-				void window.showInformationMessage(l10n.t('Deleted stored secret for var.{0}.', existing.varName));
+				void window.showInformationMessage(existing.publicKey ? l10n.t('Deleted the SSH key {0}.', existing.varName) : l10n.t('Deleted stored secret for var.{0}.', existing.varName));
 				return;
 			}
 		}
@@ -1433,6 +1508,8 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		{ dispose: () => accountsPanel?.dispose() },
 		commands.registerCommand('cloudforge.openProjectStatus', openStatus),
 		commands.registerCommand('cloudforge.openCloudAccounts', openAccounts),
+		commands.registerCommand('cloudforge.addSecretScripts', () => onAccountsMessage({ type: 'addSecretScripts' })),
+		commands.registerCommand('cloudforge.generateSshKey', () => onAccountsMessage({ type: 'generateSshKey' })),
 		commands.registerCommand('cloudforge.refreshSidePanel', () => data.refresh()),
 		commands.registerCommand('cloudforge.linkCloudConnection', linkConnection),
 		commands.registerCommand('cloudforge.storeCloudKey', storeKey),
