@@ -18,8 +18,9 @@ export type BlockKind = 'text' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'bull
 /** A line and the position right before it. */
 export interface Line { readonly pos: number; readonly node: PageNode }
 
-const isList = (node: PageNode) => node.type === nodes.bullet_list || node.type === nodes.ordered_list;
-const holdsLines = (node: PageNode) => node.type === nodes.doc || node.type === nodes.column || node.type === nodes.toggle || isList(node);
+export const isList = (node: PageNode) => node.type === nodes.bullet_list || node.type === nodes.ordered_list;
+/** Whether the blocks directly inside this one are lines of their own. */
+export const holdsLines = (node: PageNode) => node.type === nodes.doc || node.type === nodes.group || node.type === nodes.column || node.type === nodes.toggle || isList(node);
 const sizeOf = (content: readonly PageNode[]) => content.reduce((sum, node) => sum + node.nodeSize, 0);
 
 /** The line a position is in. */
@@ -45,6 +46,7 @@ function remove(tr: Transaction, pos: number): void {
 	const node = tr.doc.nodeAt(pos)!; const $pos = tr.doc.resolve(pos); const { parent } = $pos; const end = pos + node.nodeSize;
 	if (parent.childCount > (parent.type === nodes.toggle ? 2 : 1)) { tr.delete(pos, end); return; }
 	if (isList(parent)) { const above = $pos.node(-1); if (above.type === nodes.list_item) { tr.delete($pos.before(), $pos.after()); } else { remove(tr, $pos.before()); } return; }
+	if (parent.type === nodes.group) { remove(tr, $pos.before()); return; }
 	if (parent.type === nodes.column) {
 		const columns = $pos.node(-1); const from = $pos.before(-1);
 		if (columns.childCount > 2) { tr.delete($pos.before(), $pos.after()); } else { tr.replaceWith(from, from + columns.nodeSize, columns.child($pos.index(-1) ? 0 : 1).content); } return;
@@ -147,7 +149,7 @@ export function lineUnder(view: EditorView, x: number, y: number): (Line & { rea
 			if (child.type === nodes.columns) { let found: (Line & { box: DOMRect }) | undefined; child.forEach((column, offset) => { const side = view.nodeDOM(pos + 1 + offset); if (side instanceof HTMLElement && (!offset || x >= side.getBoundingClientRect().left - 46)) { found = look(column, pos + 2 + offset); } }); return found; }
 			if (isList(child)) { const item = look(child, pos + 1); if (item) { return item; } continue; }
 			if (child.type === nodes.list_item) { let below = pos + 2 + child.firstChild!.nodeSize - 1; for (let n = 1; n < child.childCount; n++) { const found = look(child.child(n), below + 1); if (found) { return found; } below += child.child(n).nodeSize; } }
-			if (child.type === nodes.toggle && child.attrs.open) { const found = look(child, pos + 1); if (found) { return found; } }
+			if (child.type === nodes.group || child.type === nodes.toggle && child.attrs.open) { const found = look(child, pos + 1); if (found) { return found; } }
 			return { pos, node: child, box };
 		}
 		return undefined;

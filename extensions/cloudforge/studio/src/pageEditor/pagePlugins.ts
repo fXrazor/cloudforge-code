@@ -17,6 +17,8 @@ import { Decoration, DecorationSet, type EditorView, type NodeView } from 'prose
 import { codeLanguages, codeTokens } from '../codeTokens.ts';
 import { calloutKinds, readPage, rowCells, safeLink, writeText, type CalloutKind } from '../markdownBlocks.ts';
 import { cellNode, pageMarkdown, pageNodes, pageSchema, runsOf, tableGrid } from './pageSchema.ts';
+import { lastPaint } from '../pageColours.ts';
+import { chosenBlock, paintText } from './blockChoice.ts';
 import { askedPart } from './pageHelp.ts';
 import { addLine, caretLine, columnsAt, duplicateLine, kindOf, moveCaretLine, moveLine, turnLine, type BlockKind } from './pageLines.ts';
 import { draw, drawFormula, drawn } from './preview.ts';
@@ -69,8 +71,6 @@ export function turnBlocks(state: EditorState, first: number, last: number, kind
 	const next = kind === 'text' || /^h\d$/.test(kind) ? blocks.flatMap(node => turnInto(node, kind)) : kind === 'toggle' ? turnInto(blocks[0], kind).map((node, at) => at ? node : nodes.toggle.create({ open: true }, [node.firstChild!, ...node.content.content.slice(1).filter(child => child.content.size || child.isAtom), ...blocks.slice(1)])) : ['bullets', 'numbers', 'tasks', 'code'].includes(kind) ? turnInto(nodes.blockquote.create(null, blocks), kind) : [kind === 'quote' ? nodes.blockquote.create(null, blocks) : nodes.callout.create({ kind }, blocks)];
 	const tr = state.tr.replaceWith(span.from, span.to, next); const end = span.from + next.reduce((sum, node) => sum + node.nodeSize, 0); return tr.setSelection(TextSelection.between(tr.doc.resolve(span.from + 1), tr.doc.resolve(end - 1))).scrollIntoView();
 }
-/** A colour for all the text of these blocks. */
-export function colourBlocks(state: EditorState, first: number, last: number, type: MarkType, colour: string | null): Transaction | undefined { const span = spanOf(state.doc, first, last); return span && (colour ? state.tr.addMark(span.from, span.to, type.create({ colour })) : state.tr.removeMark(span.from, span.to, type)); }
 export function deleteBlock(state: EditorState, index: number): Transaction | undefined {
 	const block = blockAt(state.doc, index); if (!block) { return undefined; }
 	return state.doc.childCount === 1 ? state.tr.replaceWith(0, state.doc.content.size, nodes.paragraph.create()) : state.tr.delete(block.pos, block.pos + block.node.nodeSize);
@@ -85,7 +85,7 @@ function linesOf(node: PageNode): PageNode[] {
 }
 /** One block as another kind. Every line of its text is kept. */
 export function turnInto(node: PageNode, kind: BlockKind): PageNode[] {
-	const lines = linesOf(node); const box = node.type === nodes.blockquote || node.type === nodes.callout || node.type === nodes.toggle; const whole = !box ? [node] : node.content.content.map(child => child.type === nodes.toggle_title ? nodes.paragraph.create(null, child.content) : child);
+	const lines = linesOf(node); const box = node.type === nodes.blockquote || node.type === nodes.callout || node.type === nodes.toggle || node.type === nodes.group; const whole = !box ? [node] : node.content.content.map(child => child.type === nodes.toggle_title ? nodes.paragraph.create(null, child.content) : child);
 	if (kind === 'text') { return box ? [...whole] : lines; }
 	if (kind === 'toggle') { const [first, ...rest] = box ? whole : lines; const title = first?.isTextblock && first.type !== nodes.code_block; return [nodes.toggle.create({ open: true }, [nodes.toggle_title.create(null, title ? first.content : null), ...(title || !first ? rest : [first, ...rest]), ...((title || !first) && !rest.length ? [nodes.paragraph.create()] : [])])]; }
 	if (kind[0] === 'h' && kind.length === 2) { return lines.map(line => nodes.heading.create({ level: Number(kind[1]) }, line.content)); }
@@ -179,11 +179,13 @@ const enterToggle: Command = (state, dispatch) => {
 };
 /** Backspace at the start of the title takes the toggle away and keeps its text. */
 const plainToggle: Command = (state, dispatch) => { const { $from } = state.selection; if (!startOfBlock(state) || $from.parent.type !== nodes.toggle_title) { return false; } const pos = $from.before(-1); const toggle = $from.node(-1); const kept = turnInto(toggle, 'text'); if (kept.length > 1 && !kept.at(-1)!.content.size && kept.at(-1)!.type === nodes.paragraph) { kept.pop(); } const tr = state.tr.replaceWith(pos, pos + toggle.nodeSize, kept); dispatch?.(tr.setSelection(TextSelection.create(tr.doc, pos + 1))); return true; };
+/** Bold and the like: text that only partly has it gets it everywhere first. */
+const look = (type: MarkType) => toggleMark(type, null, { removeWhenPresent: false });
 /** Tab stays in the page, so that an indent never throws the reader out of it; Escape then Tab leaves. */
 const keep: Command = () => true;
 
 const keys = keymap({
-	'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo, 'Mod-b': toggleMark(marks.bold), 'Mod-i': toggleMark(marks.italic), 'Mod-u': toggleMark(marks.underline), 'Mod-e': toggleMark(marks.code), 'Mod-Shift-s': toggleMark(marks.strike), 'Mod-Shift-h': toggleMark(marks.highlight, { colour: 'yellow' }),
+	'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo, 'Mod-b': look(marks.bold), 'Mod-i': look(marks.italic), 'Mod-u': look(marks.underline), 'Mod-e': look(marks.code), 'Mod-Shift-s': look(marks.strike), 'Mod-Shift-h': command(state => paintText(state, lastPaint(), true)),
 	'Mod-Alt-0': turn('text'), 'Mod-Alt-1': turn('h1'), 'Mod-Alt-2': turn('h2'), 'Mod-Alt-3': turn('h3'), 'Mod-Alt-4': turn('h4'), 'Mod-Shift-7': wrapInList(nodes.ordered_list), 'Mod-Shift-8': wrapInList(nodes.bullet_list), 'Mod-Shift-9': turn('tasks'), 'Mod-Shift-.': wrapIn(nodes.blockquote),
 	'Mod-Shift-ArrowUp': command(state => moveCaretLine(state, -1)), 'Mod-Shift-ArrowDown': command(state => moveCaretLine(state, 1)), 'Alt-ArrowUp': command(state => moveCaretLine(state, -1)), 'Alt-ArrowDown': command(state => moveCaretLine(state, 1)), 'Alt-Shift-Home': onLine((state, pos) => moveLine(state, pos, -Infinity)), 'Alt-Shift-End': onLine((state, pos) => moveLine(state, pos, Infinity)),
 	'Alt-Enter': onLine((state, pos) => addLine(state, pos)), 'Alt-Shift-Enter': onLine((state, pos) => addLine(state, pos, true)), 'Mod-d': onLine(duplicateLine), 'Mod-Shift-c': copyMarkdown, 'Mod-Shift-m': command(insertFormula), 'Alt-Shift-o': allToggles, 'Alt-Shift-O': allToggles,
@@ -257,7 +259,7 @@ export function linkLooks(look: () => LinkLook | undefined): Plugin<DecorationSe
 	const key = new PluginKey<DecorationSet>('linkLooks');
 	return new Plugin<DecorationSet>({ key, state: { init: (_, state) => build(state.doc), apply: (tr, set) => tr.docChanged || tr.getMeta('looks') ? build(tr.doc) : set }, props: { decorations: state => key.getState(state) } });
 }
-export const pagePlugins = () => [rules, keys, keymap(baseKeymap), history(), dropCursor({ color: 'var(--accent)', width: 2 }), gapCursor(), tableEditing({ allowTableNodeSelection: true }), upkeep, folds, colours, placeholder, askedPart];
+export const pagePlugins = () => [rules, keys, keymap(baseKeymap), history(), dropCursor({ color: 'var(--accent)', width: 2 }), gapCursor(), tableEditing({ allowTableNodeSelection: true }), upkeep, folds, colours, placeholder, askedPart, chosenBlock];
 
 // --- Copy and paste -------------------------------------------------------------------------------------------
 
