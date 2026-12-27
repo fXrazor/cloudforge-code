@@ -158,6 +158,20 @@ export function withoutExtraFieldValue(resource: Resource, target: FieldTarget):
 	return hasTerraformExtras(next) ? next : null;
 }
 
+/** The patch for a value picked from a list. It replaces the variable, reference or Terraform code the field was set with, which would otherwise win. */
+export function pickedValuePatch(resource: Resource, name: string, value: string): Pick<Resource, 'settings'> & Partial<Pick<Resource, 'fieldBindings' | 'resourceRefs' | 'terraformExtras'>> {
+	const target: FieldTarget = { kind: 'setting', name };
+	const key = bindingKey(target);
+	const without = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([item]) => item !== key));
+	const extras = withoutExtraFieldValue(resource, target);
+	return {
+		settings: { ...resource.settings, [name]: value },
+		...(resource.fieldBindings?.[key] ? { fieldBindings: without(resource.fieldBindings) } : {}),
+		...(resource.resourceRefs?.[key] ? { resourceRefs: without(resource.resourceRefs) } : {}),
+		...(extras !== undefined ? { terraformExtras: extras ?? undefined } : {}),
+	};
+}
+
 export function pruneTerraformExtras(resource: Resource, blocks: readonly ResourceBlock[]): TerraformExtraBody | undefined {
 	const ids = new Set<string>();
 	const collect = (items: readonly ResourceBlock[]) => { for (const block of items) { ids.add(block.id); collect(block.blocks); } };

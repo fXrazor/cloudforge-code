@@ -602,7 +602,7 @@ export function Studio() {
 		autoCodeSaveRef.current = next;
 		setAutoCodeSave(next);
 	}, []);
-	const [autoSaveOutcome, setAutoSaveOutcome] = useState<AutoSaveOutcome & { readonly scopeKey?: string }>();
+	const [autoSaveOutcome, setAutoSaveOutcome] = useState<AutoSaveOutcome & { readonly scopeKey?: string; readonly blocker?: Diagnostic }>();
 	const autoSavePreviewArchitecture = useRef<Architecture | undefined>(undefined);
 	const saveHoldReported = useRef(false);
 	const reportSaveHoldRef = useRef(() => undefined);
@@ -2179,8 +2179,11 @@ export function Studio() {
 				for (const fileName of files) {
 					if (!editedVariables?.has(fileName) && terraformCode(current, undefined, fileName) === terraformCode(batch.before, undefined, fileName)) { continue; }
 					const ids = new Set(current.resources.filter(item => resourceSourceFile(item) === fileName).map(item => item.id));
-					if (!editedVariables?.has(fileName) && formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId))) {
-						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, detail: 'Your edit is in the canvas draft. Resolve field errors to resume.' });
+					const blockers = editedVariables?.has(fileName) ? [] : formFindings.current.filter(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId));
+					if (blockers.length) {
+						// Name the field: the error is often in another resource of the same file than the one being edited.
+						const owner = current.resources.find(item => item.id === blockers[0].resourceId);
+						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, blocker: blockers[0], detail: `Your edit is kept in the canvas draft. To resume, fix ${owner ? resourceTitle(owner, current) + ': ' : ''}${blockers[0].message}${blockers.length > 1 ? ` (and ${blockers.length - 1} more)` : ''}` });
 						continue;
 					}
 					const variableFile = editedVariables?.has(fileName) || autoCodeSaveRef.current.pending.some(request => request.fileName === fileName && request.variableFile);
@@ -3313,6 +3316,7 @@ export function Studio() {
 			{row.detail && <span>{row.detail}</span>}
 			{row.reason === 'conflicts' && <button type="button" className="quiet-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>}
 			{hostSnapshot && (row.reason === 'dirty-buffer' || row.reason === 'invalid-buffer') && <button type="button" className="quiet-button" onClick={() => hostBridge.post({ type: 'openSourceLocation', fileName: row.fileName, sourceRevision: hostSnapshot.sourceRevision })}>Open editor file</button>}
+			{row.state === 'error' && autoSaveOutcome?.blocker && autoSaveOutcome.fileName === row.fileName && <button type="button" className="quiet-button" onClick={() => revealIssue(autoSaveOutcome.blocker!)}>Show field</button>}
 			{row.state === 'error' && <button type="button" className="quiet-button" onClick={() => openDraftSave(row.fileName)}>Review draft</button>}
 			{(row.state === 'saved' || row.state === 'error') && <button type="button" className="quiet-button" onClick={() => setAutoSaveOutcome(undefined)}>Dismiss</button>}
 		</li>)}

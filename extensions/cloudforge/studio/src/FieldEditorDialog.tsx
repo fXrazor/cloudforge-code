@@ -24,7 +24,7 @@ export type TerraformFieldValue = { expression: string; onConfigure?: () => void
  * opens a dialog with the rest. The large configuration form has room, so the same editor is part of the
  * form there: never a dialog on top of that dialog (Dale, 24 Dec).
  */
-export function TerraformField({ id, labelId, name, definition, terraform, alternatives, docsUrl }: { id: string; labelId: string; name: string; definition?: AttrDef; terraform: TerraformFieldValue; /** Other ways to fill the field, such as an existing cloud resource. */ alternatives?: ReactNode; docsUrl?: string }) {
+export function TerraformField({ id, labelId, name, definition, terraform, alternatives, docsUrl, resolvedValue }: { id: string; labelId: string; name: string; definition?: AttrDef; terraform: TerraformFieldValue; /** Other ways to fill the field, such as an existing cloud resource. */ alternatives?: ReactNode; docsUrl?: string; /** What a reference comes to, when it is known. */ resolvedValue?: string }) {
 	const inline = useContext(FullFormContext);
 	const [open, setOpen] = useState(false);
 	const row = useRef<HTMLDivElement>(null);
@@ -39,7 +39,7 @@ export function TerraformField({ id, labelId, name, definition, terraform, alter
 		{suffix && onChange && <NameSuffix key={expression} suffix={suffix} onChange={onChange}/>}
 		<div className="configured-row">
 			{target ? <img src={'./assets/' + resourceDefinition(target).icon} alt=""/> : <Braces size={14} aria-hidden="true"/>}
-			<span className="configured-row-text" title={expression}>{summary.code ? <code>{summary.title}</code> : <strong>{summary.title}</strong>}{summary.detail && <small>{summary.code && preview !== undefined ? '= ' : ''}{summary.detail}</small>}</span>
+			<span className="configured-row-text" title={expression}>{summary.code ? <code>{summary.title}</code> : <strong>{summary.title}</strong>}{summary.detail && <small>{summary.code && preview !== undefined ? '= ' : ''}{summary.detail}</small>}{resolvedValue && preview === undefined && <small>= {resolvedValue}</small>}</span>
 			{target && onRevealResource && <button type="button" className="configured-row-open" aria-label={'Open ' + summary.title} title={'Open ' + summary.title} onClick={() => onRevealResource(target.id)}><ArrowUpRight size={14} aria-hidden="true"/></button>}
 			{!inline && <button ref={edit} type="button" className="quiet-button configured-row-edit" aria-haspopup="dialog" aria-label={'Edit ' + label} title="See where this value comes from, or change it" onClick={() => setOpen(true)}><Pencil size={12} aria-hidden="true"/>Edit</button>}
 		</div>
