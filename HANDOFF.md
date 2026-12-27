@@ -208,7 +208,7 @@ Cause: since 151 every copy of a block with `count` or `for_each` is drawn, but 
 
 ## Explanations in plain words, 27 December 2026
 
-Claude, branch `claude/project-thread-us5ke6` in cloudforge-code, cloudforge-backend and cloudforge-templates. Not in an installer. Any of the three can be merged first.
+Claude, branch `claude/project-thread-us5ke6` in cloudforge-code, cloudforge-backend and cloudforge-templates (160, 72 and 8, merged). Not in an installer.
 
 Dale does not understand most blocks of a design and asked for breakdown documents that grow. There is one dictionary of block types in everyday words (`extensions/cloudforge/src/learning/plainWords`), read by every screen. Its README says where it shows, how to add to it and how to write.
 
@@ -217,6 +217,9 @@ Dale does not understand most blocks of a design and asked for breakdown documen
 - Page `docs/explained/What is in <architecture>.md`, command "Explain This Design in Plain Words". A new architecture from a template gets it at once. An update rewrites only "The blocks".
 - A template tells its own story in `learning.plain` (`like`, `steps`), and why a block is there in `learning.notes`. 15 built-in and 4 online templates have a story. The others show the dictionary and their notes.
 - Checks (cloud): Studio and extension tests, both type checks, the service's template tests under Wine, popover and library tab in Chromium, light and dark. Not run: the Windows app, the page inside a real project.
+- Second round, same day, same branch, cloudforge-code only. Dale found "Do I need it?" too vague and wants the official documentation, with links, Terraform included. `officialPages.ts` holds the provider's page for 392 of the 395 types, most with one sentence word for word. The popover, the library tab and the project page show it with a link to the Terraform provider's page. "Do I need it here?" now names the blocks that use the block (`studio/src/doINeedIt.ts`).
+- **Documentation hub, later.** Dale wants a proper hub that explains how to use CloudForge. [docs/cloudforge/user-guide/README.md](docs/cloudforge/user-guide/README.md) is its starting point: ready guides, guides to write with their source, and the facts it can read from code. Keep that page current with every change a user notices.
+- `node src/learning/plainWords/checkOfficialPages.ts` opens all pages and compares the sentences. Microsoft passed (95 of 95 pages). AWS was compared through AWS's own documentation service. Google and Kubernetes were read once through a page reader, and no Terraform Registry link was opened: that needs a normal internet connection.
 - Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. In `app-gateway-waf-hub` the network rules on the `endpoints` subnet do nothing until `private_endpoint_network_policies` is set there. The Terraform and its README are unchanged; Dale decides.
 
 ## Merged on 27 December 2026
