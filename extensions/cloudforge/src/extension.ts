@@ -8454,6 +8454,19 @@ export function activate(context: ExtensionContext): void {
 		async bringInSharedLayout(folder, workspaceId, architectureId, name) {
 			await sharingRef.current?.layouts.bringInFrom(folder, { workspaceId, architectureId, name });
 		},
+		async bringBackCanvas(scope, name) {
+			const history = await revisionService.history(scope, 1);
+			const head = history.ok ? history.value.revisions[0] : undefined;
+			const kept = head?.hasCanvas ? await revisionService.readCanvas(scope, head.id) : undefined;
+			if (!kept?.ok || !kept.value) {
+				return;
+			}
+			try {
+				await canvas.restoreLayout(scope, name, JSON.parse(kept.value) as Record<string, unknown>);
+			} catch {
+				// A layout that cannot be read is not worth holding the project back for: the canvas lays itself out.
+			}
+		},
 		pictures: canvasPictures,
 		architectureRenamed(architectureId, name, oldName) {
 			void canvasPictures.move(`name:${oldName}`, `name:${name}`);

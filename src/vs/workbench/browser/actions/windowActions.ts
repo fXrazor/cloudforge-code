@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { localize, localize2 } from '../../../nls.js';
-import { IWindowOpenable } from '../../../platform/window/common/window.js';
-import { IDialogService } from '../../../platform/dialogs/common/dialogs.js';
+import { isWorkspaceToOpen, IWindowOpenable } from '../../../platform/window/common/window.js';
+import { IDialogService, IFileDialogService, IPromptButton } from '../../../platform/dialogs/common/dialogs.js';
 import { MenuRegistry, MenuId, Action2, registerAction2 } from '../../../platform/actions/common/actions.js';
 import { KeyChord, KeyCode, KeyMod } from '../../../base/common/keyCodes.js';
 import { IsMainWindowFullscreenContext } from '../../common/contextkeys.js';
@@ -13,7 +13,7 @@ import { IsMacNativeContext, IsDevelopmentContext, IsWebContext, IsIOSContext } 
 import { Categories } from '../../../platform/action/common/actionCommonCategories.js';
 import { KeybindingsRegistry, KeybindingWeight } from '../../../platform/keybinding/common/keybindingsRegistry.js';
 import { IQuickInputButton, IQuickInputService, IQuickPickSeparator, IKeyMods, IQuickPickItem } from '../../../platform/quickinput/common/quickInput.js';
-import { IWorkspaceContextService, IWorkspaceIdentifier, isWorkspaceIdentifier, isSingleFolderWorkspaceIdentifier } from '../../../platform/workspace/common/workspace.js';
+import { IWorkspaceContextService, IWorkspaceIdentifier, isWorkspaceIdentifier, isSingleFolderWorkspaceIdentifier, WORKSPACE_FILTER } from '../../../platform/workspace/common/workspace.js';
 import { ILabelService, Verbosity } from '../../../platform/label/common/label.js';
 import { IKeybindingService } from '../../../platform/keybinding/common/keybinding.js';
 import { IModelService } from '../../../editor/common/services/model.js';
@@ -21,7 +21,7 @@ import { ILanguageService } from '../../../editor/common/languages/language.js';
 import { IRecent, isRecentFolder, isRecentWorkspace, IWorkspacesService } from '../../../platform/workspaces/common/workspaces.js';
 import { URI } from '../../../base/common/uri.js';
 import { getIconClasses } from '../../../editor/common/services/getIconClasses.js';
-import { FileKind } from '../../../platform/files/common/files.js';
+import { FileKind, IFileService } from '../../../platform/files/common/files.js';
 import { splitRecentLabel } from '../../../base/common/labels.js';
 import { isMacintosh, isWeb, isWindows } from '../../../base/common/platform.js';
 import { ContextKeyExpr } from '../../../platform/contextkey/common/contextkey.js';
@@ -30,13 +30,15 @@ import { IHostService } from '../../services/host/browser/host.js';
 import { ResourceMap } from '../../../base/common/map.js';
 import { Codicon } from '../../../base/common/codicons.js';
 import { ThemeIcon } from '../../../base/common/themables.js';
-import { CommandsRegistry } from '../../../platform/commands/common/commands.js';
+import { CommandsRegistry, ICommandService } from '../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
 import { ServicesAccessor } from '../../../platform/instantiation/common/instantiation.js';
 import { isFolderBackupInfo, isWorkspaceBackupInfo } from '../../../platform/backup/common/backup.js';
 import { getActiveElement, getActiveWindow, isHTMLElement } from '../../../base/browser/dom.js';
 import { IWorkbenchEnvironmentService } from '../../services/environment/common/environmentService.js';
 import { isEqual } from '../../../base/common/resources.js';
+import { Schemas } from '../../../base/common/network.js';
+import { findMissingRecents } from './missingRecents.js';
 
 export const inRecentFilesPickerContextKey = 'inRecentFilesPicker';
 
@@ -44,13 +46,29 @@ interface IRecentlyOpenedPick extends IQuickPickItem {
 	resource: URI;
 	openable: IWindowOpenable;
 	remoteAuthority: string | undefined;
+	/** The folder or workspace file no longer exists. */
+	isMissing?: boolean;
 }
+
+/** Brings back a deleted CloudForge project from its history. Contributed by the CloudForge extension. */
+const RECOVER_PROJECT_COMMAND_ID = 'cloudforge.recoverProject';
 
 abstract class BaseOpenRecentAction extends Action2 {
 
 	private readonly removeFromRecentlyOpened: IQuickInputButton = {
 		iconClass: ThemeIcon.asClassName(Codicon.removeClose),
 		tooltip: localize('remove', "Remove from Recently Opened")
+	};
+
+	private readonly locateRecentlyOpened: IQuickInputButton = {
+		iconClass: ThemeIcon.asClassName(Codicon.folderOpened),
+		tooltip: localize('locateRecent', "Locate...")
+	};
+
+	private readonly removeMissingRecentlyOpened: IQuickInputButton = {
+		iconClass: ThemeIcon.asClassName(Codicon.clearAll),
+		tooltip: localize('removeMissingRecents', "Remove All That Were Not Found..."),
+		alwaysVisible: true
 	};
 
 	private readonly dirtyRecentlyOpenedFolder: IQuickInputButton = {
@@ -99,6 +117,9 @@ abstract class BaseOpenRecentAction extends Action2 {
 		const hostService = accessor.get(IHostService);
 		const dialogService = accessor.get(IDialogService);
 		const environmentService = accessor.get(IWorkbenchEnvironmentService);
+		const fileService = accessor.get(IFileService);
+		const fileDialogService = accessor.get(IFileDialogService);
+		const commandService = accessor.get(ICommandService);
 
 		const [mainWindows, recentlyOpened, dirtyWorkspacesAndFolders] = await Promise.all([
 			hostService.getWindows({ includeAuxiliaryWindows: false }),
@@ -144,13 +165,15 @@ abstract class BaseOpenRecentAction extends Action2 {
 			}
 		}
 
+		const missing = await findMissingRecents(fileService, recentlyOpened.workspaces.map(recent => isRecentFolder(recent) ? recent.folderUri : recent.workspace.configPath));
+
 		// Fill in all known recently opened workspaces
 		const workspacePicks: IRecentlyOpenedPick[] = [];
 		for (const recent of recentlyOpened.workspaces) {
 			const isDirty = isRecentFolder(recent) ? dirtyFolders.has(recent.folderUri) : dirtyWorkspaces.has(recent.workspace.configPath);
 			const windowState = isRecentFolder(recent) ? openedInWindows.get(recent.folderUri) : openedInWindows.get(recent.workspace.configPath);
 
-			workspacePicks.push(this.toQuickPick(modelService, languageService, labelService, environmentService, recent, { isDirty, windowState }));
+			workspacePicks.push(this.toQuickPick(modelService, languageService, labelService, environmentService, recent, { isDirty, windowState, isMissing: missing.has(isRecentFolder(recent) ? recent.folderUri : recent.workspace.configPath) }));
 		}
 
 		// Fill any backup workspace that is not yet shown at the end
@@ -173,7 +196,8 @@ abstract class BaseOpenRecentAction extends Action2 {
 
 		let keyMods: IKeyMods | undefined;
 
-		const workspaceSeparator: IQuickPickSeparator = { type: 'separator', label: hasWorkspaces ? localize('workspacesAndFolders', "folders & workspaces") : localize('folders', "folders") };
+		const missingPicks = workspacePicks.filter(pick => pick.isMissing);
+		const workspaceSeparator: IQuickPickSeparator = { type: 'separator', buttons: missingPicks.length > 1 ? [this.removeMissingRecentlyOpened] : undefined, label: hasWorkspaces ? localize('workspacesAndFolders', "folders & workspaces") : localize('folders', "folders") };
 		const fileSeparator: IQuickPickSeparator = { type: 'separator', label: localize('files', "files") };
 		const picks = [workspaceSeparator, ...workspacePicks, fileSeparator, ...filePicks];
 
@@ -186,7 +210,25 @@ abstract class BaseOpenRecentAction extends Action2 {
 			onKeyMods: mods => keyMods = mods,
 			quickNavigate: this.isQuickNavigate() ? { keybindings: keybindingService.lookupKeybindings(this.desc.id) } : undefined,
 			hideInput: this.isQuickNavigate(),
+			onDidTriggerSeparatorButton: async () => {
+				const { confirmed } = await dialogService.confirm({
+					message: localize('removeMissingRecentsConfirm', "Remove {0} entries that were not found?", missingPicks.length),
+					detail: localize('removeMissingRecentsConfirmDetail', "Only the entries in the list are removed, no files. If a drive is only disconnected, its projects are still there and you can open them again later.\n\n{0}", missingPicks.map(pick => labelService.getUriLabel(pick.resource)).join('\n')),
+					primaryButton: localize({ key: 'removeMissingRecentsButton', comment: ['&& denotes a mnemonic'] }, "&&Remove")
+				});
+				if (confirmed) {
+					await workspacesService.removeRecentlyOpened(missingPicks.map(pick => pick.resource));
+					quickInputService.cancel();
+				}
+			},
 			onDidTriggerItemButton: async context => {
+
+				// Locate
+				if (context.button === this.locateRecentlyOpened) {
+					quickInputService.cancel();
+					await this.locate(context.item, workspacesService, fileDialogService, hostService);
+					return;
+				}
 
 				// Remove
 				if (context.button === this.removeFromRecentlyOpened || context.button === this.windowOpenedRecentlyOpenedFolder || context.button === this.windowOpenedRecentlyOpenedWorkspace) {
@@ -214,6 +256,10 @@ abstract class BaseOpenRecentAction extends Action2 {
 			}
 		});
 
+		if (pick?.isMissing) {
+			return this.openMissing(pick, workspacesService, fileDialogService, hostService, dialogService, labelService, commandService);
+		}
+
 		if (pick) {
 			return hostService.openWindow([pick.openable], {
 				forceNewWindow: keyMods?.ctrlCmd,
@@ -223,7 +269,48 @@ abstract class BaseOpenRecentAction extends Action2 {
 		}
 	}
 
-	private toQuickPick(modelService: IModelService, languageService: ILanguageService, labelService: ILabelService, environmentService: IWorkbenchEnvironmentService, recent: IRecent, kind: { isDirty: boolean; windowState?: { isActive: boolean } }): IRecentlyOpenedPick {
+	/** Says that the folder or workspace is gone, and what can be done about it. */
+	private async openMissing(pick: IRecentlyOpenedPick, workspacesService: IWorkspacesService, fileDialogService: IFileDialogService, hostService: IHostService, dialogService: IDialogService, labelService: ILabelService, commandService: ICommandService): Promise<void> {
+		const buttons: IPromptButton<void>[] = [{
+			label: localize({ key: 'locateMissingRecent', comment: ['&& denotes a mnemonic'] }, "&&Locate..."),
+			run: () => this.locate(pick, workspacesService, fileDialogService, hostService)
+		}];
+		if (MenuRegistry.getCommand(RECOVER_PROJECT_COMMAND_ID)) {
+			buttons.push({
+				label: localize({ key: 'recoverMissingRecent', comment: ['&& denotes a mnemonic'] }, "Recover from &&History..."),
+				run: () => commandService.executeCommand(RECOVER_PROJECT_COMMAND_ID, pick.resource.fsPath)
+			});
+		}
+		buttons.push({
+			label: localize({ key: 'removeMissingRecent', comment: ['&& denotes a mnemonic'] }, "&&Remove from List"),
+			run: () => workspacesService.removeRecentlyOpened([pick.resource])
+		});
+		await dialogService.prompt({
+			message: localize('missingRecent', "'{0}' was not found", pick.label),
+			detail: localize('missingRecentDetail', "{0}\n\nIt was deleted or moved, or its drive is not connected.", labelService.getUriLabel(pick.resource)),
+			buttons,
+			cancelButton: true
+		});
+	}
+
+	/** Opens the place where the folder or workspace is now, which takes the place of the old entry. */
+	private async locate(pick: IRecentlyOpenedPick, workspacesService: IWorkspacesService, fileDialogService: IFileDialogService, hostService: IHostService): Promise<void> {
+		const isWorkspace = isWorkspaceToOpen(pick.openable);
+		const located = (await fileDialogService.showOpenDialog({
+			title: localize('locateRecentTitle', "Locate '{0}'", pick.label),
+			canSelectFiles: isWorkspace,
+			canSelectFolders: !isWorkspace,
+			canSelectMany: false,
+			filters: isWorkspace ? WORKSPACE_FILTER : undefined,
+			availableFileSystems: [Schemas.file]
+		}))?.[0];
+		if (located) {
+			await workspacesService.removeRecentlyOpened([pick.resource]);
+			await hostService.openWindow([isWorkspace ? { workspaceUri: located } : { folderUri: located }], { remoteAuthority: null });
+		}
+	}
+
+	private toQuickPick(modelService: IModelService, languageService: ILanguageService, labelService: ILabelService, environmentService: IWorkbenchEnvironmentService, recent: IRecent, kind: { isDirty: boolean; windowState?: { isActive: boolean }; isMissing?: boolean }): IRecentlyOpenedPick {
 		let openable: IWindowOpenable | undefined;
 		let iconClasses: string[];
 		let fullLabel: string | undefined;
@@ -269,14 +356,21 @@ abstract class BaseOpenRecentAction extends Action2 {
 				buttons.push(isWorkspace ? this.windowOpenedRecentlyOpenedWorkspace : this.windowOpenedRecentlyOpenedFolder);
 			}
 		} else {
+			if (kind.isMissing) {
+				buttons.push(this.locateRecentlyOpened);
+			}
 			buttons.push(this.removeFromRecentlyOpened);
 		}
+
+		// One with unsaved files opens as before, to review them, and one open in a window only comes to the front
+		const isMissing = !!kind.isMissing && !kind.isDirty && !kind.windowState;
 
 		return {
 			iconClasses,
 			label: name,
-			ariaLabel: kind.isDirty ? isWorkspace ? localize('recentDirtyWorkspaceAriaLabel', "{0}, workspace with unsaved changes", name) : localize('recentDirtyFolderAriaLabel', "{0}, folder with unsaved changes", name) : name,
-			description: parentPath,
+			ariaLabel: kind.isDirty ? isWorkspace ? localize('recentDirtyWorkspaceAriaLabel', "{0}, workspace with unsaved changes", name) : localize('recentDirtyFolderAriaLabel', "{0}, folder with unsaved changes", name) : isMissing ? localize('recentMissingAriaLabel', "{0}, not found", name) : name,
+			description: isMissing ? localize('recentMissing', "Not found: {0}", parentPath ?? fullLabel) : parentPath,
+			isMissing,
 			buttons,
 			openable,
 			resource,
