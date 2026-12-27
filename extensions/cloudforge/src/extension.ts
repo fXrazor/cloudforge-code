@@ -585,7 +585,7 @@ function errorMessage(code: string): string {
 		case 'UNSUPPORTED_FORMAT': return l10n.t('This workspace format is not supported.');
 		case 'WORKSPACE_UNAVAILABLE': return l10n.t('That folder is missing or in use. If you deleted this architecture, restore it from Deleted architectures on the project dashboard, or from the Windows Recycle Bin.');
 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
-		case 'SCOPE_DENIED': return l10n.t('This workspace is no longer active in this window.');
+		case 'SCOPE_DENIED': return l10n.t('CloudForge lost its link to this architecture, usually because it reconnected to the project. Open the architecture again from the CloudForge panel, then try again.');
 		case 'REGISTRY_UNAVAILABLE': return l10n.t('The provider registry could not be reached, or it has no release for that version and platform.');
 		case 'ALREADY_EXISTS': return l10n.t('A different archive or folder with that name already exists.');
 		case 'INVALID_STATE': return l10n.t('The requested action cannot run in the current architecture state.');
@@ -3385,6 +3385,8 @@ export function activate(context: ExtensionContext): void {
 			}
 			// The project may have reconnected since the canvas opened: recover its ids once, as saving does.
 			let scope: WritableTarget = { workspaceId, architectureId };
+			// The Deployment Center lists missing inputs, and a stored secret changes no file it could notice.
+			const inputsChanged = () => { invalidateDeployReview(false); void loadDeployAccounts(); };
 			const studioInput = async (params: Record<string, unknown>) => {
 				const called = await callWritable(scope, target => callService<unknown>('studioInput', { ...target, expectedSourceRevision: sourceRevision, ...params }));
 				scope = called.target;
@@ -3400,12 +3402,14 @@ export function activate(context: ExtensionContext): void {
 				for (const [input, next] of Object.entries(request.values)) {
 					const written = await studioInput({ action: 'set', name: input, file, revision: at, value: next });
 					const reply = written.ok ? written.value as { revision?: unknown } | undefined : undefined;
-					if (typeof reply?.revision !== 'string') { return { saved, revision: at, error: !written.ok && written.error.code === 'STALE_SOURCE' ? l10n.t('{0} changed while saving. Open the table again to continue.', file!) : l10n.t('{0} could not be saved to {1}. Check its declaration and the file.', input, file!) }; }
+					if (typeof reply?.revision !== 'string') { if (saved.length) { inputsChanged(); } return { saved, revision: at, error: !written.ok && written.error.code === 'STALE_SOURCE' ? l10n.t('{0} changed while saving. Open the table again to continue.', file!) : l10n.t('{0} could not be saved to {1}. Check its declaration and the file.', input, file!) }; }
 					at = reply.revision; saved.push(input);
 				}
+				inputsChanged();
 				return { saved, revision: at };
 			}
 			const result = await studioInput({ action, name, file, revision, value });
+			if (result.ok && action !== 'inventory' && action !== 'read') { inputsChanged(); }
 			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };
 		},
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {

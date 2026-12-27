@@ -38,7 +38,7 @@ export interface TopbarHostProps {
 	readonly onSaveAsTemplate?: () => void;
 }
 
-export function VisualTopbar({ mode, onMode, architecture, exported, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onImportDrawing, onDatabaseText, onOpenDocument, onToggleLibrary, onToggleInspector, canPresent, onPresent, documentOpen, onDocument, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, onDeployPanel, host }: {
+export function VisualTopbar({ mode, onMode, architecture, exported, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onImportDrawing, onDatabaseText, onOpenDocument, onToggleLibrary, onToggleInspector, canPresent, onPresent, documentOpen, onDocument, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, inputsNeeded, onInputs, onIssues, onDeployPanel, host }: {
  mode: DesignMode; onMode: (mode: DesignMode) => void; architecture: Architecture; /** What pictures and slides show: the saved view that is open. */ exported: Architecture; name: string;
  onRename: (name: string) => Promise<string | undefined>; onTechnical: () => void; onExport: () => void;
  onExportBundle?: () => void; onImportBundle?: (file: File) => void; /** A draw.io file or a database schema, drawn on the canvas. */ onImportDrawing: (file: File) => void; /** Opens the tables of the canvas as text. */ onDatabaseText: () => void; /** An encrypted document from somebody else. */ onOpenDocument: (file: File) => void;
@@ -47,7 +47,7 @@ export function VisualTopbar({ mode, onMode, architecture, exported, name, onRen
  onToggleLibrary: () => void; onToggleInspector: () => void; revisions: number;
  onUndo: () => void; onRedo: () => void; canRedo: boolean;
  theme: 'light' | 'dark'; onTheme: () => void;
- libraryOpen:boolean; inspectorOpen:boolean; errors:number; warnings:number; onIssues:(filter?: 'all' | 'error' | 'warning')=>void; onDeployPanel?: () => void;
+ libraryOpen:boolean; inspectorOpen:boolean; errors:number; warnings:number; /** Used inputs without a value, which stop a plan. */ inputsNeeded: number; onInputs: () => void; onIssues:(filter?: 'all' | 'error' | 'warning')=>void; onDeployPanel?: () => void;
  host?: TopbarHostProps;
 }) {
  const providersPresent = architectureProviders(architecture);
@@ -75,7 +75,7 @@ export function VisualTopbar({ mode, onMode, architecture, exported, name, onRen
   {providerBadge && <span className="schema-type" title="This architecture contains resources from multiple providers">{providerBadge}</span>}
   <span className="shell-count">{architecture.resources.length} in design</span>
   <span className={pillClass} title={pillTitle}>{revisionLabel}</span>
-  <div className="shell-diagnostics" aria-label={host?.isHosted ? 'Checks and validation' : 'Local checks'}><button className={errors?'has-errors':'checks-clear'} onClick={() => onIssues(errors ? 'error' : 'all')} title={host?.isHosted ? 'Review errors from validation and local checks' : 'Review local errors; Terraform validation has not run'}>{errors?errors+(errors===1?' error':' errors'):(host?.isHosted ? 'No errors' : 'No local errors')}</button>{!!warnings&&<button className="has-warnings" onClick={() => onIssues('warning')} title="Review warnings separately from errors">{warnings} {warnings===1?'warning':'warnings'}</button>}</div>
+  <div className="shell-diagnostics" aria-label={host?.isHosted ? 'Checks and validation' : 'Local checks'}>{(!!errors||!inputsNeeded)&&<button className={errors?'has-errors':'checks-clear'} onClick={() => onIssues(errors ? 'error' : 'all')} title={host?.isHosted ? 'Review errors from validation and local checks' : 'Review local errors; Terraform validation has not run'}>{errors?errors+(errors===1?' error':' errors'):(host?.isHosted ? 'No errors' : 'No local errors')}</button>}{!!inputsNeeded&&<button className="has-warnings" onClick={onInputs} title="A plan stops until these inputs have a value. Open Variables to set them">{inputsNeeded} {inputsNeeded===1?'input needs':'inputs need'} a value</button>}{!!warnings&&<button className="has-warnings" onClick={() => onIssues('warning')} title="Review warnings separately from errors">{warnings} {warnings===1?'warning':'warnings'}</button>}</div>
   </div>
   <div className="shell-actions">
    {host?.isHosted && <button aria-label="Refresh from workspace" title="Refresh from workspace" onClick={host.onRefresh}><RefreshCw size={15} /></button>}

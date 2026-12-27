@@ -5,24 +5,32 @@ import { parseVariableInput } from './variableInputs.ts';
 import { hclValue, isSensitiveProperty, type VariableDefinition, type VariableValue } from './variables.ts';
 import type { HostGraphSnapshot, StudioHostBridge } from './webviewBridge.ts';
 
-export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, active: boolean, /** The environment in use: secrets and the review belong to it. */ environmentFile?: string) {
+export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, /** The environment in use: secrets and the review belong to it. */ environmentFile?: string) {
 	const scope = graph ? graph.workspaceId + '/' + graph.architectureId : '';
 	const [snapshot, setSnapshot] = useState<{ scope: string; inventory: InputReply }>();
 	const inventory: InputReply = snapshot?.scope === scope ? snapshot.inventory : {};
 	const [generation, setGeneration] = useState(0);
 	const request = useCallback((action: Parameters<typeof requestInput>[2]) => requestInput(bridge, graph!.sourceRevision, action), [bridge, graph]);
 	useEffect(() => {
-		if (!graph || !active) { return; }
+		if (!graph) { return; }
 		let current = true;
 		void request({ action: 'inventory', name: 'inputs', ...(environmentFile ? { file: environmentFile } : {}) }).then(reply => { if (current) { setSnapshot({ scope, inventory: reply }); } });
 		return () => { current = false; };
-	}, [request, active, generation, graph, scope, environmentFile]);
+	}, [request, generation, graph, scope, environmentFile]);
+	// The host answers only the tab in use, so a tab that was behind another one asks again when it comes to the front.
+	const known = !!inventory.files;
+	useEffect(() => {
+		if (known) { return; }
+		const ask = () => setGeneration(n => n + 1);
+		window.addEventListener('focus', ask);
+		return () => window.removeEventListener('focus', ask);
+	}, [known]);
 	return graph ? { inventory, request, environmentFile, refresh: () => setGeneration(n => n + 1), scope } : null;
 }
 
 export const InputContext = createContext<ReturnType<typeof useStudioInputs>>(null);
 
-export function InputEditor({ variable, ephemeral }: { variable: VariableDefinition; ephemeral?: boolean }) {
+export function InputEditor({ variable, ephemeral, autoStore, onAutoStore }: { variable: VariableDefinition; ephemeral?: boolean; /** Open, and ask for the secret straight away. */ autoStore?: boolean; onAutoStore?: () => void }) {
 	const context = useContext(InputContext)!;
 	const { request, inventory, refresh, environmentFile } = context;
 	const { name, type } = variable;
@@ -58,6 +66,15 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 		return () => { current = false; };
 	}, [destination?.revision, file, name, modified, protectedInput, request]);
 
+	const canStore = !projectBound && !ephemeral && !!variable.sensitive && type === 'string' && variable.defaultValue === undefined;
+	const [open, setOpen] = useState(false);
+	useEffect(() => {
+		if (!autoStore) { return; }
+		onAutoStore?.();
+		setOpen(true);
+		if (canStore && inventory.files) { void run('store'); }
+	}, [autoStore]);
+
 	async function run(action: 'read' | 'store' | 'forget' | 'set' | 'clear') {
 		setBusy(true);
 		const reply = await request({ action, name, file: action === 'store' || action === 'forget' ? environmentFile : file || undefined, revision: read?.revision, value: action === 'set' ? review?.value : undefined });
@@ -86,11 +103,11 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 	if (projectBound && !stored) {
 		return <p className="input-destination">Managed in Project Secrets</p>;
 	}
-	return <details className="input-destination">
+	return <details className="input-destination" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
 		<summary>{protectedInput ? (stored ? 'Protected · stored' : 'Protected input') : sources.length ? 'Assignments · ' + sources.map(item => item.file).join(', ') : 'Set in .tfvars'}</summary>
 		<fieldset disabled={busy || !inventory.files}>
 			{protectedInput ? <>
-				{!projectBound && !ephemeral && variable.sensitive && type === 'string' && variable.defaultValue === undefined
+				{canStore
 					? <button type="button" onClick={() => run('store')}>{stored ? 'Replace secret' : 'Set secret'}</button>
 					: <p>Declare a sensitive string without a default in Terraform to bind a secret.</p>}
 				{stored && <button type="button" onClick={() => run('forget')}>Forget secret</button>}

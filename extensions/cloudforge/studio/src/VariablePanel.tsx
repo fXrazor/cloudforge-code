@@ -5,6 +5,7 @@
 import { EnvironmentTable } from './EnvironmentTable.tsx';
 import { validationFailure, validationRuleIssue } from './variableValidation.ts';
 import { VariableImport } from './VariableImport.tsx';
+import { inputHasValue, inputsWithoutValue, undeclaredInputs } from './inputFindings.ts';
 import { InputContext, InputEditor } from './StudioInputs.tsx';
 import { useContext, useEffect, useId, useRef, useState, type Dispatch } from 'react';
 import { ArrowLeft, Plus, Search, LockKeyhole, Download, Copy, MapPin, Variable } from 'lucide-react';
@@ -110,16 +111,16 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 	const [valueText, setValueText] = useState('');
 	const [error, setError] = useState('');
 	const filtered = variables.filter(variable => (variable.name + ' ' + variable.description).toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'sensitive' && variable.sensitive || filter === 'required' && variable.defaultValue === undefined && !inputs?.inventory.stored?.includes(variable.name) && !inputs?.inventory.projectBindings?.includes(variable.name) && !inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name)) || filter === 'referenced' && uses.has(variable.name))).sort((a,b) => { const order = sort.startsWith('name') ? a.name.localeCompare(b.name) : (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''); return (sort.endsWith('desc') ? -order : order) || a.name.localeCompare(b.name); });
-	const missing = [...uses.keys()].filter(name => !variables.some(variable => variable.name === name));
+	const missing = undeclaredInputs(architecture, fileVariables, uses);
 	/** A renamed or retyped variable leaves its old name behind; offer the declared one it most likely means. */
 	const repointed = (name: string) => {
 		const to = similarVariable(name, variables.map(variable => variable.name));
 		const resources = to ? architecture.resources.flatMap(resource => { const next = repointVariable(resource, name, to); return next === resource ? [] : [next]; }) : [];
 		return to && resources.length ? { to, resources } : undefined;
 	};
-	const hasValue = (variable: VariableDefinition) => variable.defaultValue !== undefined || !!inputs?.inventory.stored?.includes(variable.name) || !!inputs?.inventory.projectBindings?.includes(variable.name) || !!inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name));
+	const hasValue = (variable: VariableDefinition) => inputHasValue(variable, inputs?.inventory ?? {}, fileVariables, planFile);
 	// Inputs a deploy would stop and ask for: required, used, and set nowhere Terraform loads by itself.
-	const needsValue = inputs?.inventory.files ? variables.filter(variable => !hasValue(variable) && uses.has(variable.name)) : [];
+	const needsValue = inputsWithoutValue(architecture, inputs?.inventory, fileVariables, planFile, uses);
 	const sourceOnly = (variable: VariableDefinition) => {
 		const entry = provenanceByName.get(variable.name);
 		return entry?.file && (entry.duplicate || entry.sensitive || entry.ephemeral || (entry.typeLabel !== variable.type && entry.typeLabel !== 'any') || entry.defaultStatus === 'expression-default' || !/^[A-Za-z0-9._-]+\.tf$/i.test(entry.file)) ? entry.file : undefined;
@@ -131,6 +132,17 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		setEditing(variable); setError(''); setDefaultSet(variable.defaultValue !== undefined); setValueSet(variable.value !== undefined);
 		setDefaultText(displayValue(variable.defaultValue)); setValueText(displayValue(variable.value));
 	}
+	/** A protected input has its declaration in code, and its value here: open its card and ask for the secret. */
+	function setInputValue(variable: VariableDefinition) {
+		if (!sourceOnly(variable)) { edit(variable); return; }
+		setQuery(''); setFilter('all'); setSecretFor(variable.id);
+	}
+	useEffect(() => {
+		if (!secretFor || editing) { return; }
+		const card = list.current?.querySelector('[data-variable-id="' + CSS.escape(secretFor) + '"]')?.closest('article');
+		card?.querySelectorAll<HTMLDetailsElement>('.variable-more').forEach(item => { item.open = true; });
+		card?.scrollIntoView({ block: 'center' });
+	}, [secretFor, editing]);
 	/** Saves the declaration; true when it was accepted. */
 	function save(): boolean {
 		if (!editing) { return false; }
@@ -231,11 +243,11 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		})}
 		{needsValue.length > 0 && <div className="variable-discovery variable-needs-value" role="group" aria-label="Inputs that need a value">
 			<p><strong>{needsValue.length} input{needsValue.length === 1 ? ' needs' : 's need'} a value before deploying.</strong> Open one to type its value; it is saved to terraform.tfvars, or kept as a secret.</p>
-			<ul>{needsValue.map(variable => <li key={variable.id}><code title={'var.' + variable.name}>{variable.name}</code><button onClick={() => edit(variable)}>Set value</button></li>)}</ul>
+			<ul>{needsValue.map(variable => <li key={variable.id}><code title={'var.' + variable.name}>{variable.name}</code><button aria-label={'Set value of ' + variable.name} onClick={() => setInputValue(variable)}>Set value</button></li>)}</ul>
 		</div>}
 		{missing.length > 0 && <div className="variable-discovery" role="group" aria-label="Undeclared inputs">
 			<p><strong>{[...new Set(missing)].length} input{[...new Set(missing)].length === 1 ? '' : 's'} used but not declared.</strong> Declare each one to choose its type, or use a variable you already have.</p>
-			<ul>{[...new Set(missing)].map(name => { const fix = repointed(name); return <li key={name}><code title={'var.' + name}>{name}</code><button onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button>{fix && <button title={'Change var.' + name + ' to var.' + fix.to} onClick={() => dispatch({ type: 'applyResourceCode', resources: fix.resources })}>Use {fix.to}</button>}</li>; })}</ul>
+			<ul>{[...new Set(missing)].map(name => { const fix = repointed(name); return <li key={name}><code title={'var.' + name}>{name}</code><button data-address={'var.' + name} onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button>{fix && <button title={'Change var.' + name + ' to var.' + fix.to} onClick={() => dispatch({ type: 'applyResourceCode', resources: fix.resources })}>Use {fix.to}</button>}</li>; })}</ul>
 		</div>}
 		<div className="variable-list">
 		{filtered.map(variable => {
@@ -272,7 +284,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 							{meta.ephemeral && <span className="provenance-chip is-warning">ephemeral</span>}
 						</div>
 					)}
-					{meta?.file && !meta.duplicate && inputs && <InputEditor key={inputs.scope + variable.name} variable={variable} ephemeral={meta.ephemeral} />}
+					{meta?.file && !meta.duplicate && inputs && <InputEditor key={inputs.scope + variable.name} variable={variable} ephemeral={meta.ephemeral} autoStore={secretFor === variable.id} onAutoStore={() => setSecretFor(undefined)} />}
 					{onNavigate && useCount > 0 && <div className="input-destination"><span>Used by</span>
 						{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{resourceTitle(item, architecture)}</button>)}
 					</div>}

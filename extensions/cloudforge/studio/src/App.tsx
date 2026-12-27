@@ -25,6 +25,7 @@ import { canvasUndoFromKey } from './canvasUndoKey.ts';
 import { readPenSettings, rememberPenSettings, type PenSettings } from './penSettings.ts';
 import { endpointElementId, remapEndpoint } from './connectionEndpoints.ts';
 import { VariablePanel } from './VariablePanel.tsx';
+import { INPUT_NEEDS_VALUE, inputFindings, inputOfFinding, isInputFinding } from './inputFindings.ts';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { requestAddCloudImport, requestAddTerraform, requestCloudImport, type AddedTerraform } from './inputFiles.ts';
 import { exportableArchitecture } from './variables.ts';
@@ -797,15 +798,22 @@ export function Studio() {
 	const openDetails = useCallback((id:string)=>{setSelectedId(id);setWorkspaceResourceId(id);setWorkspaceOpen(true);},[]);
 	const selectedItem = architecture.items.find(item => item.id === selectedId);
  const resourceEditing = inspectorOpen && (inspectorCategory === 'variables' || inspectorCategory === 'outputs' || detailTab === 'code' || (!overview && !!selected));
+	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, selectedVarFile);
 	const hostFindings = useMemo(
 		() => hostBridge.isHosted ? projectHostDiagnostics(architecture, hostSnapshot, validationRun, engineReport) : [],
 		[hostBridge.isHosted, architecture, hostSnapshot, validationRun, engineReport]
 	);
 	const findings = useMemo(
 		// Until the values in the files are read, every field looks empty.
-		() => [...hostFindings, ...(hostSnapshot && !sourceValues ? [] : architectureDiagnostics(architecture, liveSchemas))],
+		() => [...hostFindings, ...(hostSnapshot && !sourceValues ? [] : [
+			...architectureDiagnostics(architecture, liveSchemas),
+			...inputFindings(architecture, {
+				inventory: studioInputs?.inventory, fileVariables: sourceMeta.variables, environmentFile: selectedVarFile,
+				// A variable can be declared in a file that did not parse, or in JSON, which Studio does not read.
+				declarationsUnknown: !!scaffoldInventory?.unparsed.length || !!hostSnapshot?.nodes.some(item => item.sourceFile?.toLowerCase().endsWith('.json')),
+			})])],
 		// The checks read provider rules that load after the project opens, so run them again when those arrive.
-		[hostFindings, architecture, liveSchemas, providerMetadataRevision, hostSnapshot, sourceValues]
+		[hostFindings, architecture, liveSchemas, providerMetadataRevision, hostSnapshot, sourceValues, studioInputs?.inventory, sourceMeta.variables, selectedVarFile, scaffoldInventory]
 	);
 	const installedEngines = useMemo(
 		() => detectedEngines.filter(item => item.status === 'available').map(item => item.engine),
@@ -1947,6 +1955,8 @@ export function Studio() {
 		});
 	}
 	function revealIssue(finding:Diagnostic){
+		const input = inputOfFinding(finding);
+		if (input) { setInspectorOpen(true); setInspectorCategory('variables'); setDetailTab('form'); showRow('var.' + input); return; }
 		// A multi-resource finding fits every target on the canvas, then opens the first one's field.
 		if(finding.targets&&finding.targets.length>1){void flow?.fitView({nodes:finding.targets.map(target=>({id:target.resourceId})),padding:0.3,maxZoom:1.2});}
 		else if(finding.resourceId){void flow?.fitView({nodes:[{id:finding.resourceId}],padding:0.5,maxZoom:1.2});}
@@ -2161,8 +2171,9 @@ export function Studio() {
 		reportSaveHoldRef.current();
 	}, [hostSnapshot?.sourceRevision, startAutoCodeSave, updateAutoCodeSave]);
 
+	// These hold back a save. An input to declare or fill in is no reason to: its declaration may be the very thing to save.
 	const formFindings = useRef(findings);
-	formFindings.current = findings;
+	formFindings.current = findings.filter(item => !isInputFinding(item));
 	const dispatchLiveCanvasEdit = useCallback((action: Action) => {
 		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
 		if (hostBridge.isHosted && scopeKey) {
@@ -2578,6 +2589,7 @@ export function Studio() {
 		return () => clearTimeout(timer);
 	}, [findings, hostSnapshot, architecture.resources]);
 	const warningCount = useMemo(() => findings.filter(item => item.severity === 'warning').length, [findings]);
+	const inputsNeeded = useMemo(() => findings.filter(item => item.code === INPUT_NEEDS_VALUE).length, [findings]);
 
 	const architectureGuidance = useMemo(() => {
 		if (!inspectorOpen || detailTab !== 'issues') {
@@ -2614,7 +2626,6 @@ export function Studio() {
 		});
 	}, [workspaceOpen, workspaceResource, architecture, hostSnapshot?.sourceRevision, liveProjection, pendingConflicts, findings, liveSchemas, hostBridge.isHosted, hasSourceById]);
 
-	const studioInputs = useStudioInputs(hostBridge, hostSnapshot, workspaceOpen || (inspectorOpen && inspectorCategory === 'variables'), selectedVarFile);
 	const variableProvenance = useMemo(() => {
 		if (!inspectorOpen && !workspaceOpen) {
 			return undefined;
@@ -3331,7 +3342,7 @@ export function Studio() {
 				if (accepted) hostBridge.post({type:'runHostAction',action:identityReviewAction,...(selectedVarFile?{varFile:selectedVarFile}:{})});
 			}}/>}
 			<VisualTopbar architecture={architecture} exported={exported} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
-     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount} onIssues={showIssues} onDeployPanel={showDeploy}
+     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount - inputsNeeded} inputsNeeded={inputsNeeded} onInputs={() => { setInspectorOpen(true); setInspectorCategory('variables'); setDetailTab('form'); }} onIssues={showIssues} onDeployPanel={showDeploy}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
 				onRename={renameArchitecture}
