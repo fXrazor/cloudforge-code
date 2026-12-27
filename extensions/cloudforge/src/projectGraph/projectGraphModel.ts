@@ -76,17 +76,18 @@ export interface GraphChoice {
 	readonly colours: Colouring;
 	readonly pages: boolean; readonly values: boolean; readonly notes: boolean; /** Blocks nearly everything refers to, which tie all of a design together. */ readonly shared: boolean;
 	/** Only what is near the item that is chosen, this many steps away. 0 is everything. */ readonly near: number;
+	/** A click on a block in the picture shows it in the code. */ readonly follow: boolean;
 	/** Seen in depth, so that it can be turned around. */ readonly deep: boolean; /** Turns slowly by itself. */ readonly turning: boolean; /** Small lights run along the links. */ readonly flow: boolean; readonly arrows: boolean;
 	readonly sizes: Sizing; /** 0 is no names, 1 the main ones, 3 all there is room for. */ readonly names: number; /** How large the names are. */ readonly text: number; readonly dots: number; readonly lines: number; /** How long links want to be. */ readonly distance: number; readonly push: number;
 }
-export const firstChoice: GraphChoice = { architecture: '', colours: 'service', pages: true, values: false, notes: true, shared: true, near: 0, deep: false, turning: false, flow: true, arrows: true, sizes: 'links', names: 1, text: 1, dots: 1, lines: 1, distance: 60, push: 1 };
+export const firstChoice: GraphChoice = { architecture: '', colours: 'service', pages: true, values: false, notes: true, shared: true, near: 0, follow: true, deep: false, turning: false, flow: true, arrows: true, sizes: 'links', names: 1, text: 1, dots: 1, lines: 1, distance: 60, push: 1 };
 export function graphChoice(value: unknown): GraphChoice {
-	const held = isRecord(value) ? value : {}; const flag = (key: 'pages' | 'values' | 'notes' | 'shared' | 'deep' | 'turning' | 'flow' | 'arrows') => typeof held[key] === 'boolean' ? held[key] : firstChoice[key];
+	const held = isRecord(value) ? value : {}; const flag = (key: 'pages' | 'values' | 'notes' | 'shared' | 'follow' | 'deep' | 'turning' | 'flow' | 'arrows') => typeof held[key] === 'boolean' ? held[key] : firstChoice[key];
 	const slide = (key: keyof typeof choiceRanges) => { const number = held[key]; const [least, most] = choiceRanges[key]; return typeof number === 'number' && Number.isFinite(number) ? Math.min(most, Math.max(least, number)) : firstChoice[key]; };
 	return {
 		architecture: text(held.architecture).slice(0, 200), colours: colourings.includes(held.colours as Colouring) ? held.colours as Colouring : firstChoice.colours, pages: flag('pages'), values: flag('values'), notes: flag('notes'), shared: flag('shared'),
 		near: typeof held.near === 'number' && Number.isInteger(held.near) ? Math.min(4, Math.max(0, held.near)) : 0,
-		deep: flag('deep'), turning: flag('turning'), flow: flag('flow'), arrows: flag('arrows'), sizes: sizings.includes(held.sizes as Sizing) ? held.sizes as Sizing : firstChoice.sizes, names: [0, 1, 3].includes(held.names as number) ? held.names as number : firstChoice.names,
+		follow: flag('follow'), deep: flag('deep'), turning: flag('turning'), flow: flag('flow'), arrows: flag('arrows'), sizes: sizings.includes(held.sizes as Sizing) ? held.sizes as Sizing : firstChoice.sizes, names: [0, 1, 3].includes(held.names as number) ? held.names as number : firstChoice.names,
 		text: slide('text'), dots: slide('dots'), lines: slide('lines'), distance: slide('distance'), push: slide('push')
 	};
 }
@@ -159,7 +160,7 @@ export function shownGraph(graph: ProjectGraph, choice: GraphChoice, chosen?: nu
 		const key = `${architecture}/${group}`; let part = parts.get(key); if (part === undefined) { part = names.push(shortName({ kind: 'block', title: centre })) - 1; parts.set(key, part); } return { part };
 	};
 	const weights = choice.sizes === 'reach' ? reaches(graph) : choice.sizes === 'same' ? graph.items.map(() => 3) : undefined;
-	const nodes = order.map((at, place): GraphNode => ({ id: String(at), title: shortName(graph.items[at]), kind: graph.items[at].kind, links: links[place], ...(weights ? { weight: weights[at] } : {}), ...areaOf(at), ...partOf(at) }));
+	const nodes = order.map((at, place): GraphNode => ({ id: String(at), title: shortName(graph.items[at]), kind: graph.items[at].kind, links: links[place], ...(weights ? { weight: weights[at] } : isWritten(graph.items[at]) ? { weight: Math.max(PAGE_WEIGHT, links[place]) } : {}), ...areaOf(at), ...partOf(at) }));
 	return { nodes, edges: [...edges.values()], ...(areas.length > 1 ? { areas: areas.map(area => graph.architectures[area].name) } : {}), ...(names.length ? { parts: names } : {}) };
 }
 
@@ -175,6 +176,7 @@ export function wayBetween(graph: ProjectGraph, from: number, to: number): numbe
 	return undefined;
 }
 
+/** Few links lead to a page, and it has to be found all the same. */ const PAGE_WEIGHT = 8;
 /** More than this makes no dot larger. */ const FAR_REACH = 110;
 /** How many items a change of each one reaches, over all steps. */
 export function reaches(graph: ProjectGraph): number[] {
@@ -249,6 +251,25 @@ export function taskFor(points: readonly Point[]): string {
 	return lines.length ? `Please deal with these open points of this architecture. Look each one up with cloudforge_explore first.\n\n${lines.join('\n').trim()}` : '';
 }
 
+// ----- where an item is in the code
+
+/** If an item has a block of Terraform to go to. */
+export const isInCode = (item: Pick<GraphItem, 'kind'>): boolean => item.kind === 'block' || item.kind === 'value';
+/** If an item can be on the canvas of its architecture. What is inside a module is not. */
+export const isOnCanvas = (item: Pick<GraphItem, 'kind' | 'address'>): boolean => item.kind === 'note' || item.kind === 'block' && !item.address?.includes('::');
+
+/** The first and the last line of a block, from 0. The file may have changed since the graph was read, so the name goes before the line. */
+export function blockLines(code: string, address: string | undefined, line: number): readonly [number, number] {
+	const lines = code.split(/\r?\n/); const last = lines.length - 1; const parts = (address ?? '').split('::').at(-1)!.split('.'); const [kind, name] = parts; const isLocal = kind === 'local' && parts.length === 2;
+	const labels = kind === 'data' && parts.length === 3 ? parts : ['variable', 'output', 'module', 'provider'].includes(kind) && parts.length === 2 ? parts : parts.length === 2 ? ['resource', ...parts] : [];
+	const starts = (text: string) => isLocal ? new RegExp(`^\\s+${escaped(name)}\\s*=`).test(text) : labels.length > 0 && new RegExp(`^\\s*${labels[0]}\\s+${labels.slice(1).map(label => `"?${escaped(label)}"?`).join('\\s+')}\\s*(\\{|$)`).test(text);
+	const told = Math.min(last, Math.max(0, line - 1)); const found = starts(lines[told]) ? told : lines.findIndex(starts); const start = found < 0 ? told : found; const opening = lines[start].replace(/\s*(#|\/\/).*$/, '');
+	if (!/[{[(]\s*$/.test(opening)) { return [start, start]; }
+	// Formatted code closes a block as far to the right as it opened it.
+	const [indent] = /^\s*/.exec(lines[start])!; const end = lines.findIndex((text, at) => at > start && text.startsWith(indent) && /^[}\])]/.test(text.slice(indent.length))); return [start, end < 0 ? start : end];
+}
+const escaped = (value: string): string => value.replace(/[^\w-]/g, '\\$&');
+
 // ----- messages between the view and the extension
 
 export type ToGraphView =
@@ -259,6 +280,7 @@ export type FromGraphView =
 	| { readonly type: 'ready' } | { readonly type: 'refresh' } | { readonly type: 'wide' }
 	| { readonly type: 'choice'; readonly choice: GraphChoice }
 	/** Shows an item where it lives: on the canvas, in the page or in its file. */ | { readonly type: 'show' | 'file'; readonly id: string }
+	/** Shows a block in the code beside the graph, which keeps the keyboard. */ | { readonly type: 'follow'; readonly id: string }
 	| { readonly type: 'architecture'; readonly architectureId: string }
 	/** Puts open points in the message box of the AI. */ | { readonly type: 'give'; readonly architectureId: string; readonly kind?: PointKind; /** One point of this kind, by its text. */ readonly text?: string }
 	| { readonly type: 'ask'; readonly id: string };
@@ -268,7 +290,7 @@ export function fromGraphView(raw: unknown): FromGraphView | undefined {
 	switch (raw.type) {
 		case 'ready': case 'refresh': case 'wide': return { type: raw.type };
 		case 'choice': return { type: 'choice', choice: graphChoice(raw.choice) };
-		case 'show': case 'file': case 'ask': return id && id.length <= 1000 ? { type: raw.type, id } : undefined;
+		case 'show': case 'file': case 'follow': case 'ask': return id && id.length <= 1000 ? { type: raw.type, id } : undefined;
 		case 'architecture': return architectureId ? { type: 'architecture', architectureId } : undefined;
 		case 'give': return architectureId && (raw.kind === undefined || pointKinds.includes(raw.kind as PointKind)) ? { type: 'give', architectureId, ...(raw.kind ? { kind: raw.kind as PointKind } : {}), ...(typeof raw.text === 'string' ? { text: raw.text.slice(0, 2000) } : {}) } : undefined;
 		default: return undefined;

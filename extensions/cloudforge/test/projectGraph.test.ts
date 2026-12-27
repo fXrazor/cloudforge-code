@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { around, busiest, findItems, firstChoice, fromGraphView, graphChoice, openPoints, reaches, readProjectGraph, sectionOf, shortName, shownGraph, taskFor, wayBetween } from '../src/projectGraph/projectGraphModel.ts';
+import { around, blockLines, busiest, findItems, firstChoice, fromGraphView, graphChoice, openPoints, reaches, readProjectGraph, sectionOf, shortName, shownGraph, taskFor, wayBetween } from '../src/projectGraph/projectGraphModel.ts';
 
 const block = (architecture: number, address: string, more = {}) => ({ id: `${architecture}/${address}`, kind: 'block', title: address, address, path: 'main.tf', line: 3, architecture, ...more });
 const sent = {
@@ -34,6 +34,19 @@ test('what the service sends is checked before it is shown', () => {
 	assert.equal(fromGraphView({ type: 'give', architectureId: 'a', kind: 'rm' }), undefined);
 	assert.equal(fromGraphView({ type: 'show' }), undefined);
 	assert.deepEqual(fromGraphView({ type: 'show', id: '0/x', more: 1 }), { type: 'show', id: '0/x' });
+});
+
+test('a block is found in the code by its name, also when the file has changed since', () => {
+	const code = ['# resource "azurerm_subnet" "app" {', 'resource "azurerm_virtual_network" "hub" {', '  subnet {', '    name = "a"', '  }', '}', '', 'data "azurerm_subnet" "app" {', '}', 'resource "azurerm_subnet" "app" { # the app', '  tags = {', '  }', '}', 'variable "location" {}', 'locals {', '  zones = [', '    1,', '  ]', '  size = 2', '}'].join('\r\n');
+	assert.deepEqual(blockLines(code, 'azurerm_virtual_network.hub', 2), [1, 5]);
+	assert.deepEqual(blockLines(code, 'azurerm_subnet.app', 3), [9, 12], 'not the comment and not the data source');
+	assert.deepEqual(blockLines(code, 'data.azurerm_subnet.app', 1), [7, 8]);
+	assert.deepEqual(blockLines(code, 'module.net::variable.location', 99), [13, 13]);
+	assert.deepEqual([blockLines(code, 'local.zones', 1), blockLines(code, 'local.size', 1)], [[15, 17], [18, 18]]);
+	assert.deepEqual(blockLines(code, 'azurerm_x.gone', 99), [19, 19], 'the line the service gave, as far as the file goes');
+	assert.deepEqual(blockLines('', undefined, 1), [0, 0]);
+	assert.deepEqual(fromGraphView({ type: 'follow', id: '0/x' }), { type: 'follow', id: '0/x' });
+	assert.equal(graphChoice({}).follow, true); assert.equal(graphChoice({ follow: false }).follow, false);
 });
 
 test('the graph shows the project, one architecture, or only what is near an item', () => {

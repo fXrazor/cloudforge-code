@@ -10,7 +10,7 @@ import { glyphPath, type Glyph } from './graphGlyphs.ts';
 import type { GraphLayout } from './graphLayout.ts';
 
 /** How a dot looks, and what its colour stands for. */
-export interface Look { readonly label: string; readonly colour: string; /** A square and not a disc, so that it does not depend on the colour alone. */ readonly square?: boolean; /** The sign inside it when it is large. */ readonly glyph?: Glyph }
+export interface Look { readonly label: string; readonly colour: string; /** A square and not a disc, so that it does not depend on the colour alone. */ readonly square?: boolean; /** A sheet of paper with a folded corner: a page or a file. */ readonly sheet?: boolean; /** The sign inside it when it is large. */ readonly glyph?: Glyph }
 export interface Paint { readonly text: string; readonly muted: string; readonly back: string; /** The chosen item, its links and a way between two items. */ readonly chosen: string }
 export interface Scene {
 	readonly graph: PageGraph; readonly layout: GraphLayout; readonly looks: readonly Look[]; readonly near: readonly ReadonlySet<number>[];
@@ -61,7 +61,17 @@ class Buckets {
 		const next = starts.slice(); for (let at = 0; at < keys.length; at++) { if (keys[at] >= 0) { order[next[keys[at]]++] = at; } }
 	}
 }
-interface Style { readonly colour: string; readonly shape: 'disc' | 'square' }
+/** Half the width, half the height and the folded corner of a sheet. */
+const sheetOf = (radius: number) => [radius * .84, radius * 1.06, radius * .56] as const;
+type Shape = 'disc' | 'square' | 'sheet';
+const shapeOf = (look: Look): Shape => look.sheet ? 'sheet' : look.square ? 'square' : 'disc';
+/** Adds the outline of an item to the path. */
+function outline(context: CanvasRenderingContext2D, shape: Shape, x: number, y: number, radius: number): void {
+	if (shape === 'sheet') { const [side, tall, fold] = sheetOf(radius); context.moveTo(x - side, y - tall); context.lineTo(x + side - fold, y - tall); context.lineTo(x + side, y - tall + fold); context.lineTo(x + side, y + tall); context.lineTo(x - side, y + tall); context.closePath(); return; }
+	if (shape === 'square') { const side = radius * .9; context.roundRect(x - side, y - side, side * 2, side * 2, side * .34); return; }
+	context.moveTo(x + radius, y); context.arc(x, y, radius, 0, Math.PI * 2);
+}
+interface Style { readonly colour: string; readonly shape: Shape }
 interface Styles { readonly looks: readonly Look[]; readonly dark: boolean; readonly dots: readonly Style[]; readonly ofDot: Int32Array; readonly lines: readonly string[]; readonly ofLine: Int32Array }
 interface Seen { readonly areas: readonly Round[]; readonly parts: readonly Round[]; readonly several: boolean; readonly lit: ReadonlySet<number> | undefined; readonly big: (at: number) => number; /** How clearly something is seen that is this far away. */ readonly clear: (depth: number) => number }
 
@@ -79,7 +89,7 @@ export class GraphPainter {
 	private styled({ graph, looks, dark }: Scene): Styles {
 		if (this.styles?.looks === looks && this.styles.dark === dark) { return this.styles; }
 		const dots: Style[] = []; const lines: string[] = []; const known = new Map<string, number>(); const place = (key: string, make: () => number) => { let at = known.get(key); if (at === undefined) { at = make() - 1; known.set(key, at); } return at; };
-		const ofDot = Int32Array.from(looks, look => { const colour = tone(look.colour, dark); const shape = look.square ? 'square' : 'disc'; return place(shape + colour, () => dots.push({ colour, shape })); });
+		const ofDot = Int32Array.from(looks, look => { const colour = tone(look.colour, dark); const shape = shapeOf(look); return place(shape + colour, () => dots.push({ colour, shape })); });
 		const ofLine = Int32Array.from(graph.edges, ([a, b]) => { const colour = tone(looks[graph.nodes[a].links > graph.nodes[b].links ? a : b].colour, dark); return place(colour, () => lines.push(colour)); });
 		return this.styles = { looks, dark, dots, ofDot, lines, ofLine };
 	}
@@ -147,7 +157,7 @@ export class GraphPainter {
 			const each = (kind: number, draw: (at: number, radius: number) => void) => { for (let at = starts[layer * dotKinds + kind]; at < starts[layer * dotKinds + kind + 1]; at++) { const dot = order[at]; if (!lit || lit.has(dot) !== faint) { draw(dot, big(dot)); } } };
 			for (let kind = 0; kind < dotKinds; kind++) {
 				if (starts[layer * dotKinds + kind] === starts[layer * dotKinds + kind + 1]) { continue; } const { colour, shape } = styles.dots[kind]; context.beginPath();
-				each(kind, (at, radius) => { const cx = x[at]; const cy = y[at]; if (radius < tiny) { context.rect(cx - radius, cy - radius, radius * 2, radius * 2); } else if (shape === 'square') { const side = radius * .9; context.roundRect(cx - side, cy - side, side * 2, side * 2, side * .34); } else { context.moveTo(cx + radius, cy); context.arc(cx, cy, radius, 0, Math.PI * 2); } });
+				each(kind, (at, radius) => { const cx = x[at]; const cy = y[at]; if (radius < tiny) { context.rect(cx - radius, cy - radius, radius * 2, radius * 2); } else { outline(context, shape, cx, cy, radius); } });
 				// A thin edge keeps dots apart that lie on top of each other. What lies behind a dot does not shine through.
 				if (layers > 1 && fine && !faint) { context.globalAlpha = 1; context.fillStyle = paint.back; context.fill(); context.globalAlpha = strong; }
 				context.fillStyle = colour; context.fill(); if (fine && !faint) { context.strokeStyle = paint.back; context.lineWidth = 1; context.stroke(); }
@@ -155,7 +165,9 @@ export class GraphPainter {
 		};
 		// A sign in each dot that is large enough for one. Each layer has its own, so that none shines through a dot in front.
 		let signs = 0; const sign = (at: number, ink: string, strong: number) => {
-			const { glyph } = looks[at]; const radius = big(at); if (!glyph || radius < 6) { return; } const scale = radius * 1.16 / 24; signs++; context.setTransform(ratio * scale, 0, 0, ratio * scale, ratio * (x[at] - 12 * scale), ratio * (y[at] - 12 * scale));
+			const { glyph, sheet } = looks[at]; const radius = big(at); if (!glyph || radius < 6) { return; } const scale = radius * (sheet ? 1.02 : 1.16) / 24; signs++;
+			if (sheet) { const [side, tall, fold] = sheetOf(radius); context.globalAlpha = .55 * strong; context.strokeStyle = ink; context.lineWidth = Math.max(1, radius / 11); context.beginPath(); context.moveTo(x[at] + side - fold, y[at] - tall); context.lineTo(x[at] + side - fold, y[at] - tall + fold); context.lineTo(x[at] + side, y[at] - tall + fold); context.stroke(); }
+			context.setTransform(ratio * scale, 0, 0, ratio * scale, ratio * (x[at] - 12 * scale), ratio * (y[at] + (sheet ? radius * .2 : 0) - 12 * scale));
 			context.lineCap = context.lineJoin = 'round'; context.globalAlpha = Math.min(1, (radius - 4.5) / 3) * strong; context.strokeStyle = ink; context.lineWidth = 2; context.stroke(glyphPath(glyph)); context.setTransform(ratio, 0, 0, ratio, 0, 0); context.lineCap = 'butt'; context.lineJoin = 'miter';
 		};
 		const ink = dark ? '#14151f' : '#fff'; const drawGlyphs = (layer: number) => { const { order, starts } = this.dots; for (let place = starts[layer * dotKinds]; place < starts[(layer + 1) * dotKinds] && signs < GLYPHS; place++) { const at = order[place]; if (!lit || lit.has(at)) { sign(at, ink, clearOf(layer)); } } };
@@ -164,7 +176,7 @@ export class GraphPainter {
 
 		// What is written about but not there is an empty dot.
 		context.globalAlpha = 1; graph.nodes.forEach((node, at) => { if (node.kind === 'missing' && big(at) && !(lit && !lit.has(at))) { context.beginPath(); context.arc(x[at], y[at], big(at), 0, Math.PI * 2); context.fillStyle = paint.back; context.fill(); context.setLineDash([3, 3]); context.strokeStyle = tone(looks[at].colour, dark); context.lineWidth = 1.5; context.stroke(); context.setLineDash([]); } });
-		const crown = (at: number, colour: string) => { const radius = Math.max(4, big(at)); if (!zoom[at]) { return; } context.fillStyle = colour; context.beginPath(); context.arc(x[at], y[at], radius, 0, Math.PI * 2); context.fill(); context.save(); context.globalAlpha *= .28; context.beginPath(); context.arc(x[at], y[at], radius + Math.max(6, radius * .32), 0, Math.PI * 2); context.fill(); context.restore(); sign(at, ink, 1); };
+		const crown = (at: number, colour: string) => { const radius = Math.max(4, big(at)); const shape = shapeOf(looks[at]); if (!zoom[at]) { return; } context.fillStyle = colour; context.beginPath(); outline(context, shape, x[at], y[at], radius); context.fill(); context.save(); context.globalAlpha *= .28; context.beginPath(); outline(context, shape, x[at], y[at], radius + Math.max(6, radius * .32)); context.fill(); context.restore(); sign(at, ink, 1); };
 		if (way?.length && over < 0) { crown(way[0], paint.chosen); crown(way.at(-1)!, paint.chosen); } else if (chosen >= 0) { context.globalAlpha = lit && !lit.has(chosen) ? .5 : 1; crown(chosen, paint.chosen); context.globalAlpha = 1; }
 		if (over >= 0 && over !== chosen) { crown(over, tone(looks[over].colour, dark)); }
 

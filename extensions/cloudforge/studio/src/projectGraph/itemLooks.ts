@@ -3,26 +3,32 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 // The colours of the project graph. Each one can be told apart on a light and on a dark page (3:1 or more on both), and
-// none is close to the red of the chosen item. Pages and notes are rings, so that a colour never says it alone.
+// none is close to the red of the chosen item. Pages and files are sheets of paper and notes are squares, so that a colour never says it alone.
 import { shortName, type GraphChoice, type GraphItem, type ProjectGraph } from '../../../src/projectGraph/projectGraphModel.ts';
+import { typeAt } from '../../../src/documents/pageTypes.ts';
+import type { Glyph } from '../documents/graphGlyphs.ts';
 import type { Look } from '../documents/graphPainter.ts';
 import { inferLayerFromType, type InfrastructureLayer } from '../providerKnowledge.ts';
 
 const grey = '#8a92a3'; const palette = ['#ea7317', '#0e9f8e', '#3b82f6', '#8b5cf6', '#b7860b', '#3f9b4f', '#0891b2', '#c050d0', '#a0714f', '#6b7fd7'];
-const page: Look = { label: 'Page', colour: '#b7860b', square: true, glyph: 'page' };
-const written: Partial<Record<GraphItem['kind'], Look>> = { page, section: page, note: { label: 'Note on the canvas', colour: '#a0714f', square: true }, text: { label: 'File', colour: grey, square: true }, value: { label: 'Variable or output', colour: '#7c8a2f' } };
+const page: Look = { label: 'Page', colour: '#b7860b', sheet: true, glyph: 'page' };
+const pageGlyphs: Readonly<Record<string, Glyph>> = { decision: 'decision', runbook: 'runbook', incident: 'incident', work: 'work', meeting: 'meeting', daily: 'daily', concept: 'idea', permanent: 'idea', fleeting: 'idea', api: 'api', slo: 'monitoring', policy: 'security' };
+/** All pages have one colour. The sign says which type a page is. */
+const pageLook = (item: GraphItem): Look => { const glyph = pageGlyphs[typeAt(item.path)?.id ?? '']; return glyph ? { ...page, glyph } : page; };
+const written: Partial<Record<GraphItem['kind'], Look>> = { note: { label: 'Note on the canvas', colour: '#a0714f', square: true, glyph: 'note' }, text: { label: 'File', colour: grey, sheet: true, glyph: 'file' }, value: { label: 'Variable or output', colour: '#7c8a2f' } };
 const services: Record<InfrastructureLayer, Look> = {
 	network: { label: 'Network', colour: '#3b82f6', glyph: 'network' }, compute: { label: 'Compute', colour: '#ea7317', glyph: 'compute' }, application: { label: 'Apps and messaging', colour: '#dd6b55', glyph: 'app' }, data: { label: 'Data and storage', colour: '#0e9f8e', glyph: 'data' },
 	security: { label: 'Security', colour: '#8b5cf6', glyph: 'security' }, identity: { label: 'Identity', colour: '#c050d0', glyph: 'identity' }, monitoring: { label: 'Monitoring', colour: '#3f9b4f', glyph: 'monitoring' }, scope: { label: 'Resource group or account', colour: grey, glyph: 'group' }, unknown: { label: 'Other', colour: '#6b7fd7' }
 };
+const writtenLook = (item: GraphItem) => item.kind === 'page' || item.kind === 'section' ? pageLook(item) : written[item.kind];
 const typeOf = (item: GraphItem) => item.title.replace(/^data\./, '').split('.')[0];
 
 export function itemLooks(graph: ProjectGraph, choice: GraphChoice): (at: number) => Look {
 	// The sign says what kind it is, whatever the colours stand for.
-	const shape = (item: GraphItem) => { const own = written[item.kind]; const glyph = own ? own.glyph : item.title.startsWith('module.') ? 'module' as const : services[inferLayerFromType(typeOf(item))].glyph; return { ...(own?.square ? { square: true } : {}), ...(glyph ? { glyph } : {}) }; };
+	const shape = (item: GraphItem) => { const own = writtenLook(item); const glyph = own ? own.glyph : item.title.startsWith('module.') ? 'module' as const : services[inferLayerFromType(typeOf(item))].glyph; return { ...(own?.square ? { square: true } : {}), ...(own?.sheet ? { sheet: true } : {}), ...(glyph ? { glyph } : {}) }; };
 	if (choice.colours === 'kind' || choice.colours === 'service') {
 		return at => {
-			const item = graph.items[at]; const own = written[item.kind]; if (own) { return own; } if (item.title.startsWith('module.')) { return { label: 'Module', colour: '#0891b2', glyph: 'module' }; }
+			const item = graph.items[at]; const own = writtenLook(item); if (own) { return own; } if (item.title.startsWith('module.')) { return { label: 'Module', colour: '#0891b2', glyph: 'module' }; }
 			return choice.colours === 'service' ? services[inferLayerFromType(typeOf(item))] : item.title.startsWith('data.') ? { label: 'Read from the cloud', colour: '#0e9f8e', ...shape(item) } : { label: 'Resource', colour: '#3b82f6', ...shape(item) };
 		};
 	}
