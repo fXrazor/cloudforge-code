@@ -2491,6 +2491,8 @@ export function Studio() {
 		const timer = setTimeout(() => {
 			const dirty = changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length > 0;
 			setFileCheck({ present: architecture, baseline: hostBaseline, dirty });
+			// Undo can take back the edit that held a save. Nothing is paused then.
+			if (hostBaseline && !dirty) { setAutoSaveOutcome(outcome => outcome?.state === 'error' ? undefined : outcome); }
 			if (dirty !== reportedDirtyRef.current) {
 				reportedDirtyRef.current = dirty;
 				hostBridge.post({ type: 'dirtyState', dirty });
