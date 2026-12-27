@@ -15,6 +15,8 @@ export interface InputReply {
 	files?: InputFile[];
 	stored?: string[];
 	projectBindings?: string[];
+	/** Where the engine found a value for each declared input. No sources: a plan stops and asks. */
+	review?: { rows?: { name: string; sources: string[] }[] };
 	revision?: string;
 	assigned?: boolean;
 	value?: VariableValue;

@@ -66,6 +66,9 @@ export function variableUses(architecture: Architecture): Map<string, Set<string
 		}
   const attrs = getDef(resourceDefinition(resource).type)?.attributes ?? [];
   for (const name of Object.keys(resource.settings)) {
+   // Only a value that Studio does not write itself becomes an input named after the field (see projectTerraform).
+   const key = JSON.stringify(['setting', name]); const ref = resource.resourceRefs?.[key];
+   if (resource.fieldBindings?.[key] || ref?.refs.length || ref?.items?.length || isSensitiveExpression(resource.settings[name])) { continue; }
    if (isSensitiveProperty(name, resource.catalogue?.fields.find(field => field.name === name)?.sensitive || attrs.find(attr => attr.name === name)?.sensitive)) {
     const localName = resource.terraformName ?? (/^[A-Za-z_]/.test(resource.name) ? resource.name.replace(/[^A-Za-z0-9_-]/g, '_') : '_' + resource.name.replace(/[^A-Za-z0-9_-]/g, '_'));
     const input = localName + '_' + name.toLowerCase().replace(/\s+/g, '_');

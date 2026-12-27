@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Variable values and the header count, 27 December 2026
+
+Branch `claude/project-thread-69iqna`, not in an installer. Reported by Dale from the installed app.
+
+- **"This workspace is no longer active in this window"** had nothing to do with the workspace. `_cloudforge.openSourceLocation` was called without a line and column. Command arguments cross from the extension host as JSON, so `undefined` arrived as `null`, the check refused it, and it answered `SCOPE_DENIED`. Every "Open source" without a line and column failed like this. See `cloudForgeSourcePosition.ts`. When you add a command with optional arguments, accept `null`.
+- **Set value on a secret** opened the `.tf` file (and hit the fault above) instead of asking for the secret. It now opens the variable's card and asks at once.
+- **Inputs that were not undeclared**: `variableUses` counted `<resource>_<field>` for each sensitive field, also when the field already read another variable. It now follows `projectTerraform`.
+- **"No errors" with inputs missing**: the header only counted findings, and the Variables panel worked its two lists out alone. Both now read `studio/src/inputFindings.ts`, and so do Issues and Problems. Undeclared is an error, without a value is a warning with its own text in the header. These findings never hold back a save.
+- Storing or removing an input refreshes Deployment Center.
+- Checks (cloud): Studio 990 tests and extension 857 tests pass, both `tsc` clean, before and after compared in Chromium with a stand-in host. Not run: the Windows app, the workbench unit test `cloudForgeSourcePosition.test.ts` (its function was run alone), a full Code OSS compile.
+- Not looked into: why saving `main.tf` paused "to prevent removal" in that project. The guard stops an automatic save that would take blocks out of the file. Review draft shows which.
+- Limit: with `.tf.json` files, or a file that does not parse, undeclared inputs are not reported, because Studio cannot see every declaration.
+
 ## Unfinished work, 26 December 2026
 
 Start here when you take over. Look at the state of each pull request again.
