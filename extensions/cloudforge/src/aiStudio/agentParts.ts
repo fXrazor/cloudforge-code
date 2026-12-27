@@ -51,7 +51,8 @@ export interface ToolGroup {
 }
 
 export const TOOL_GROUPS: readonly ToolGroup[] = [
-	{ id: 'project', name: 'Whole projects', about: 'Several agents write the parts of a large project at the same time.', where: 'chat', tools: { cloudforge_project: 521 } },
+	{ id: 'project', name: 'Whole projects', about: 'Several agents write the parts of a large project at the same time, and one request can make several separate designs.', where: 'chat', tools: { cloudforge_project: 521, cloudforge_new_architecture: 180 } },
+	{ id: 'pages', name: 'Project pages', about: 'Writes pages about the design into the project\'s documentation.', where: 'chat', tools: { cloudforge_write_page: 330 } },
 	{ id: 'comments', name: 'Comments and drawing changes', about: 'Pins comments on the canvas, answers yours there, and suggests changes to the drawing. Ask AI on an element needs this.', where: 'chat', tools: { cloudforge_comment: 374, cloudforge_comments: 150, cloudforge_canvas: 160 } },
 	{ id: 'templates', name: 'Template Library', about: 'Finds a template and puts its files in as they are. Checked designs stay available for building without it.', where: 'chat', tools: { cloudforge_list_templates: 305, cloudforge_get_template: 151, cloudforge_scaffold_from_template: 202 } },
 	{ id: 'docs', name: 'Official documentation', about: 'Looks things up in the documentation of the clouds and of Terraform.', where: 'chat', tools: { cloudforge_search_docs: 346, cloudforge_service_graph: 157 } },
@@ -65,14 +66,14 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
 	{
 		id: 'core', name: 'Reading and building', about: 'Reads your design, builds and changes it, and asks you when something is not clear.', where: 'chat', always: true,
 		tools: {
-			cloudforge_build: 850, question: 404, cloudforge_submit_proposal: 271, read: 254, cloudforge_search: 207, cloudforge_neighbors: 186, cloudforge_recall: 174, cloudforge_apply_change: 163,
+			cloudforge_build: 850, cloudforge_explore: 340, question: 404, cloudforge_submit_proposal: 271, read: 254, cloudforge_search: 207, cloudforge_neighbors: 186, cloudforge_recall: 174, cloudforge_apply_change: 163,
 			cloudforge_impact: 135, cloudforge_node: 128, cloudforge_skill: 121, cloudforge_explain_resource: 112, cloudforge_brief: 85, cloudforge_path: 76, structured_output: 65
 		}
 	}
 ];
 
 /** The rules, the open folder, the date and the like. */
-const RULES_USUAL = 1940;
+const RULES_USUAL = 2270;
 
 const ALWAYS = new Set(TOOL_GROUPS.filter(group => group.always).flatMap(group => Object.keys(group.tools)));
 const KNOWN = new Set(TOOL_GROUPS.flatMap(group => Object.keys(group.tools)));
