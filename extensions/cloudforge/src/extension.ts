@@ -42,6 +42,11 @@ import {
 	type WebviewView,
 	type TextDocument,
 	WorkspaceEdit,
+	ProcessExecution,
+	Task,
+	tasks,
+	TaskScope,
+	type TaskExecution,
 } from 'vscode';
 import { askSecret } from './secretInput';
 import { activateProjects } from './project/index';
@@ -198,8 +203,10 @@ import {
 	buildEphemeralSnapshotRequest,
 	parseEphemeralSnapshotResponse,
 } from './canvas/liveProjection';
-import { lintWithTflint } from './lint/tflintRunner';
-import { normalizeLintFindings } from './lint/tflintScan';
+import { initTflint, lintWithTflint } from './lint/tflintRunner';
+import { normalizeLintFindings, type TflintFinding } from './lint/tflintScan';
+import { findTflint, installedRulesets, TFLINT_PAGE, TFLINT_RULESETS, TFLINT_WINGET_ID, tflintConfiguration, tflintPluginFolder } from './lint/tflintSetup';
+import type { TrivyFinding } from './templates/trivyScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStudioInputInventory, stripSignedInFromVerification, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress, type StudioInputInventory, type TargetVerification } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
@@ -941,6 +948,8 @@ export function activate(context: ExtensionContext): void {
 	const architectureDiagnosticsById = new Map<string, { readonly errors: number; readonly warnings: number }>();
 	const lintDiagnosticsByArchId = new Map<string, { readonly errors: number; readonly warnings: number }>();
 	const lintUrisByArchId = new Map<string, readonly Uri[]>();
+	/** Runs TFLint on an architecture whose files changed. Set once the lint commands are there. */
+	let lintAfterChange: ((graph: ArchitectureGraph) => void) | undefined;
 	const canvasChecksByArchId = new Map<string, { readonly errors: number; readonly warnings: number }>();
 	const canvasCheckUrisByArchId = new Map<string, readonly Uri[]>();
 	const architectureDiagnosticsChanged = new EventEmitter<void>();
@@ -967,6 +976,7 @@ export function activate(context: ExtensionContext): void {
 		if (!graph) {
 			return;
 		}
+		lintAfterChange?.(graph);
 		if (architectureDiagnosticsWorkspace !== graph.workspaceId) {
 			architectureDiagnosticsWorkspace = graph.workspaceId;
 			architectureDiagnosticsById.clear();
@@ -9392,8 +9402,8 @@ export function activate(context: ExtensionContext): void {
 		}
 	}));
 
-	// Opt-in local architecture linting (TFLint + Trivy). Strictly on-demand: never auto-downloads
-	// binaries and never runs in background timers; feeds Problems and Project panel error markers.
+	// Local architecture linting (TFLint + Trivy); feeds Problems and Project panel error markers. TFLint
+	// also runs by itself after a change, when it is installed. Nothing is ever downloaded unasked.
 	function resolveLocalLintTarget(arg?: unknown): {
 		readonly folderUri: Uri;
 		readonly displayName: string;
@@ -9435,8 +9445,174 @@ export function activate(context: ExtensionContext): void {
 		return { error: l10n.t('Open a CloudForge project or Terraform folder before running architecture lint.') };
 	}
 
+	/** CloudForge's own configuration, or undefined when the folder has one and the person asked for this run. */
+	async function tflintOptions(folder: Uri, automatic: boolean): Promise<{ readonly command?: string; readonly configFile?: string; readonly missing: readonly string[] }> {
+		const command = findTflint();
+		const names = await workspace.fs.readDirectory(folder).then(entries => entries.map(([name]) => name), () => [] as string[]);
+		// A project's own file can name a program to run, so it only counts when a person starts the check.
+		if (!command || (!automatic && workspace.isTrusted && names.includes('.tflint.hcl'))) {
+			return { command, missing: [] };
+		}
+		const texts = await Promise.all(names.filter(name => name.endsWith('.tf')).map(name => workspace.fs.readFile(Uri.joinPath(folder, name)).then(bytes => Buffer.from(bytes).toString('utf8'), () => '')));
+		const used = Object.keys(TFLINT_RULESETS).filter(name => texts.some(text => text.includes(`"${name}_`)));
+		const plugins = tflintPluginFolder();
+		const { found, missing } = installedRulesets(plugins, used);
+		return { command, configFile: await writeTflintConfiguration(tflintConfiguration(plugins, found), used.join('-') || 'terraform'), missing };
+	}
+
+	async function writeTflintConfiguration(text: string, name: string): Promise<string> {
+		const folder = Uri.joinPath(context.globalStorageUri, 'tflint');
+		await workspace.fs.createDirectory(folder);
+		const file = Uri.joinPath(folder, `${name}.tflint.hcl`);
+		await workspace.fs.writeFile(file, Buffer.from(text, 'utf8'));
+		return file.fsPath;
+	}
+
+	const lastTrivyFindings = new Map<string, readonly TrivyFinding[]>();
+	function publishLint(target: { readonly folderUri: Uri; readonly architectureId?: string }, tflintFindings: readonly TflintFinding[], trivyFindings: readonly TrivyFinding[]) {
+		const { findings, counts } = normalizeLintFindings(tflintFindings, trivyFindings);
+		const archKey = target.architectureId ?? target.folderUri.toString();
+		const previousUris = lintUrisByArchId.get(archKey);
+		if (previousUris) {
+			for (const uri of previousUris) {
+				lintProblems.delete(uri);
+			}
+		}
+		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
+		for (const finding of findings) {
+			const segments = finding.file.split('/').filter(Boolean);
+			const uri = segments.length > 0
+				? Uri.joinPath(target.folderUri, ...segments)
+				: Uri.joinPath(target.folderUri, 'main.tf');
+			const lineIdx = Math.max(0, (finding.line ?? 1) - 1);
+			const colIdx = Math.max(0, (finding.column ?? 1) - 1);
+			const range = new Range(new Position(lineIdx, colIdx), new Position(lineIdx, colIdx));
+			const diag = new Diagnostic(range, finding.message, toVsSeverity(finding.severity));
+			diag.source = finding.tool === 'tflint' ? 'CloudForge (TFLint)' : 'CloudForge (Trivy)';
+			diag.code = finding.url
+				? { value: finding.code, target: Uri.parse(finding.url) }
+				: finding.code;
+			const key = uri.toString();
+			let bucket = byUri.get(key);
+			if (!bucket) {
+				bucket = { uri, list: [] };
+				byUri.set(key, bucket);
+			}
+			bucket.list.push(diag);
+		}
+		const nextUris: Uri[] = [];
+		for (const { uri, list } of byUri.values()) {
+			lintProblems.set(uri, list);
+			nextUris.push(uri);
+		}
+		lintUrisByArchId.set(archKey, nextUris);
+		if (target.architectureId) {
+			lintDiagnosticsByArchId.set(target.architectureId, { errors: counts.errors, warnings: counts.warnings });
+			architectureDiagnosticsChanged.fire();
+		}
+		return counts;
+	}
+
+	const cloudNames: Record<string, string> = { azurerm: 'Azure', aws: 'AWS', google: 'Google Cloud' };
+	async function setUpTflint(): Promise<void> {
+		const plugins = tflintPluginFolder();
+		const start = l10n.t('Set Up');
+		const installed = findTflint();
+		const choice = await window.showInformationMessage(
+			installed ? l10n.t('Add the TFLint rules for Azure, AWS and Google Cloud?') : l10n.t('Set up TFLint?'),
+			{
+				modal: true,
+				detail: l10n.t('TFLint finds values that Terraform accepts and the cloud refuses, such as a machine size that does not exist. CloudForge then checks every change by itself, also the changes of agents.')
+					+ '\n\n' + (installed ? '' : l10n.t('It is a separate program with its own license. winget downloads it from its makers and checks it.') + ' ')
+					+ l10n.t('The rules for each cloud come from the same makers on GitHub, and TFLint checks their signature.'),
+			},
+			start
+		);
+		if (choice !== start || !plugins) {
+			return;
+		}
+		if (!installed) {
+			const task = new Task({ type: 'cloudforge-tflint' }, TaskScope.Global, l10n.t('Install TFLint'), 'CloudForge',
+				new ProcessExecution('winget', ['install', '--id', TFLINT_WINGET_ID, '--exact', '--source', 'winget']));
+			await new Promise<void>(resolve => {
+				let execution: TaskExecution | undefined;
+				const ended = tasks.onDidEndTask(event => { if (event.execution === execution || event.execution.task.name === task.name) { ended.dispose(); resolve(); } });
+				tasks.executeTask(task).then(value => { execution = value; }, () => { ended.dispose(); resolve(); });
+			});
+		}
+		const command = findTflint();
+		if (!command) {
+			const open = l10n.t('Open the TFLint Page');
+			if (await window.showWarningMessage(l10n.t('TFLint was not installed. You can also install it yourself from its page.'), open) === open) {
+				await env.openExternal(Uri.parse(TFLINT_PAGE));
+			}
+			return;
+		}
+		const configFile = await writeTflintConfiguration(tflintConfiguration(plugins, TFLINT_RULESETS), 'set-up');
+		const problem = await window.withProgress(
+			{ location: ProgressLocation.Notification, title: l10n.t('Fetching the TFLint rules for Azure, AWS and Google Cloud…') },
+			() => initTflint(command, configFile)
+		);
+		if (problem) {
+			void window.showWarningMessage(l10n.t('TFLint is installed, but its cloud rules could not be fetched: {0}', problem));
+			return;
+		}
+		void window.showInformationMessage(l10n.t('TFLint is ready. CloudForge now checks your Terraform with it after every change.'));
+		automaticLint.clear();
+		const graph = provider.getGraph();
+		if (graph) { lintAfterChange?.(graph); }
+	}
+
+	/** The files that were checked last, for each architecture. */
+	const automaticLint = new Map<string, string>();
+	let automaticLintTimer: ReturnType<typeof setTimeout> | undefined;
+	lintAfterChange = graph => {
+		const cfg = workspace.getConfiguration('cloudforge');
+		if (!cfg.get<boolean>('lint.automatic', true) || !cfg.get<boolean>('lint.tflint', true) || (automaticLint.get(graph.architectureId) === graph.sourceRevision && lintUrisByArchId.has(graph.architectureId))) {
+			return;
+		}
+		clearTimeout(automaticLintTimer);
+		automaticLintTimer = setTimeout(() => { void lintQuietly(graph); }, 1500);
+	};
+	context.subscriptions.push({ dispose: () => clearTimeout(automaticLintTimer) });
+
+	/** Nobody asked for this run, so it shows its findings under Problems and says nothing else. */
+	async function lintQuietly(graph: ArchitectureGraph): Promise<void> {
+		const folderUri = diagnosticArchitectureFolder(graph);
+		if (!folderUri || !graph.nodes.length) {
+			return;
+		}
+		const options = await tflintOptions(folderUri, true);
+		if (!options.command) {
+			await offerTflintOnce();
+			return;
+		}
+		automaticLint.set(graph.architectureId, graph.sourceRevision);
+		const result = await lintWithTflint(folderUri.fsPath, undefined, 30_000, options);
+		const now = provider.getGraph();
+		if (result.status !== 'ok' || !now || now.architectureId !== graph.architectureId || now.sourceRevision !== graph.sourceRevision) {
+			return;
+		}
+		// The engine reports a file that does not parse, so TFLint need not say it again.
+		publishLint({ folderUri, architectureId: graph.architectureId }, result.findings.filter(item => item.rule !== 'tflint.error'), lastTrivyFindings.get(graph.architectureId) ?? []);
+	}
+
+	async function offerTflintOnce(): Promise<void> {
+		const key = 'cloudforge.tflintOffered';
+		if (process.platform !== 'win32' || context.globalState.get<boolean>(key)) {
+			return;
+		}
+		await context.globalState.update(key, true);
+		const start = l10n.t('Set Up TFLint…');
+		if (await window.showInformationMessage(l10n.t('TFLint finds values that Terraform accepts and the cloud refuses. CloudForge can check your Terraform with it after every change.'), start) === start) {
+			await setUpTflint();
+		}
+	}
+
 	context.subscriptions.push(
+		commands.registerCommand('cloudforge.setUpTflint', setUpTflint),
 		commands.registerCommand('cloudforge.clearLintFindings', () => {
+			lastTrivyFindings.clear();
 			lintProblems.clear();
 			lintUrisByArchId.clear();
 			lintDiagnosticsByArchId.clear();
@@ -9464,6 +9640,7 @@ export function activate(context: ExtensionContext): void {
 				return;
 			}
 
+			const options = await tflintOptions(target.folderUri, false);
 			const { tflintResult, trivyResult } = await window.withProgress(
 				{
 					location: ProgressLocation.Notification,
@@ -9472,7 +9649,7 @@ export function activate(context: ExtensionContext): void {
 				},
 				async () => {
 					const [tflintRes, trivyRes] = await Promise.all([
-						useTflint ? lintWithTflint(target.folderUri.fsPath) : Promise.resolve(undefined),
+						useTflint ? lintWithTflint(target.folderUri.fsPath, undefined, undefined, options) : Promise.resolve(undefined),
 						useTrivy ? scanWithTrivy(target.folderUri.fsPath) : Promise.resolve(undefined),
 					]);
 					return { tflintResult: tflintRes, trivyResult: trivyRes };
@@ -9507,14 +9684,14 @@ export function activate(context: ExtensionContext): void {
 
 			if (ranTools.length === 0) {
 				const actions: string[] = [];
-				const installTflint = l10n.t('Install TFLint');
+				const installTflint = l10n.t('Set Up TFLint…');
 				const installTrivy = l10n.t('Install Trivy');
 				if (unavailableTools.includes('tflint')) { actions.push(installTflint); }
 				if (unavailableTools.includes('trivy')) { actions.push(installTrivy); }
 				const parts: string[] = [];
 				if (unavailableTools.length > 0) {
 					const names = unavailableTools.map(tool => tool === 'tflint' ? 'TFLint' : 'Trivy').join(' and ');
-					parts.push(l10n.t('{0} not found on PATH.', names));
+					parts.push(l10n.t('{0} is not installed.', names));
 				}
 				if (failureNotes.length > 0) {
 					parts.push(failureNotes.join(' '));
@@ -9524,7 +9701,7 @@ export function activate(context: ExtensionContext): void {
 					...actions
 				);
 				if (choice === installTflint) {
-					void env.openExternal(Uri.parse('https://github.com/terraform-linters/tflint'));
+					await setUpTflint();
 				} else if (choice === installTrivy) {
 					void env.openExternal(Uri.parse('https://trivy.dev'));
 				}
@@ -9533,47 +9710,8 @@ export function activate(context: ExtensionContext): void {
 
 			const tflintFindings = tflintResult?.status === 'ok' ? tflintResult.findings : [];
 			const trivyFindings = trivyResult?.status === 'ok' ? trivyResult.findings : [];
-			const { findings, counts } = normalizeLintFindings(tflintFindings, trivyFindings);
-
-			const archKey = target.architectureId ?? target.folderUri.toString();
-			const previousUris = lintUrisByArchId.get(archKey);
-			if (previousUris) {
-				for (const uri of previousUris) {
-					lintProblems.delete(uri);
-				}
-			}
-			const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
-			for (const finding of findings) {
-				const segments = finding.file.split('/').filter(Boolean);
-				const uri = segments.length > 0
-					? Uri.joinPath(target.folderUri, ...segments)
-					: Uri.joinPath(target.folderUri, 'main.tf');
-				const lineIdx = Math.max(0, (finding.line ?? 1) - 1);
-				const colIdx = Math.max(0, (finding.column ?? 1) - 1);
-				const range = new Range(new Position(lineIdx, colIdx), new Position(lineIdx, colIdx));
-				const diag = new Diagnostic(range, finding.message, toVsSeverity(finding.severity));
-				diag.source = finding.tool === 'tflint' ? 'CloudForge (TFLint)' : 'CloudForge (Trivy)';
-				diag.code = finding.url
-					? { value: finding.code, target: Uri.parse(finding.url) }
-					: finding.code;
-				const key = uri.toString();
-				let bucket = byUri.get(key);
-				if (!bucket) {
-					bucket = { uri, list: [] };
-					byUri.set(key, bucket);
-				}
-				bucket.list.push(diag);
-			}
-			const nextUris: Uri[] = [];
-			for (const { uri, list } of byUri.values()) {
-				lintProblems.set(uri, list);
-				nextUris.push(uri);
-			}
-			lintUrisByArchId.set(archKey, nextUris);
-			if (target.architectureId) {
-				lintDiagnosticsByArchId.set(target.architectureId, { errors: counts.errors, warnings: counts.warnings });
-				architectureDiagnosticsChanged.fire();
-			}
+			lastTrivyFindings.set(target.architectureId ?? target.folderUri.toString(), trivyFindings);
+			const counts = publishLint(target, tflintFindings, trivyFindings);
 
 			const toolLabel = ranTools.join(' + ');
 			const summaryParts: string[] = [];
@@ -9594,7 +9732,10 @@ export function activate(context: ExtensionContext): void {
 			}
 			if (unavailableTools.length > 0) {
 				const missing = unavailableTools.map(tool => tool === 'tflint' ? 'TFLint' : 'Trivy').join(', ');
-				summaryParts.push(l10n.t('{0} not found on PATH.', missing));
+				summaryParts.push(l10n.t('{0} is not installed.', missing));
+			}
+			if (tflintResult?.status === 'ok' && options.missing.length > 0) {
+				summaryParts.push(l10n.t('TFLint has no rules for {0} yet: run "Set Up TFLint".', options.missing.map(name => cloudNames[name]).join(', ')));
 			}
 			if (failureNotes.length > 0) {
 				summaryParts.push(failureNotes.join(' '));

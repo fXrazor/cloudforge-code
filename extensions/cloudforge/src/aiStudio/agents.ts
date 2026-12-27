@@ -9,6 +9,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import { choicesFile } from './agentParts.ts';
 import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
@@ -207,7 +208,7 @@ export class Agents {
 		const { baseURL, key, models } = await this.host.models();
 		await writeFile(this.file('model-key'), key, { encoding: 'utf8', mode: 0o600 });
 		await this.replace('engine.json', agentConfig({
-			rules: engine.rules, plugin: engine.plugin, scopesFile: this.file('scopes.json'), ownAgents: ownAgentsFolder(this.host.dataRoot), baseURL, keyFile: this.file('model-key'), models,
+			rules: engine.rules, plugin: engine.plugin, scopesFile: this.file('scopes.json'), choicesFile: choicesFile(this.host.dataRoot), ownAgents: ownAgentsFolder(this.host.dataRoot), baseURL, keyFile: this.file('model-key'), models,
 			subscriptions: this.host.subscriptions(), model: this.host.model()
 		}));
 	}

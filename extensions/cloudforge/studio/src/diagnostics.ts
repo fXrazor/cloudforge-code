@@ -16,7 +16,7 @@ import { containerConflicts, inheritedReferences, referencedResource, resourceAn
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
-import { extraFieldValue } from './additionalTerraform.ts';
+import { extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
 import { addressFindings, addressRanges, parentNetwork } from './networkAddressing.ts';
 import { providerFormFindings } from './providerFormRules.ts';
 import { retiredMessage } from './providerRules.ts';
@@ -114,7 +114,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			const setting=Object.keys(resource.settings).find(name=>fieldTargetPath(resource,{kind:'setting',name}).join('.')===field.name);
 			const target=field.name==='location'||field.name==='region'?{kind:'region' as const}:{kind:'setting' as const,name:setting??field.name};
 			// A value configured in Terraform (an expression such as azurerm_resource_group.rg.name) is set, not missing.
-			if(extraFieldValue(resource,target)!==undefined){continue;}
+			if(extraFieldValue(resource,target)!==undefined||setOnlyInFile(resource,field.name)){continue;}
 			if(inheritedPaths.has(field.name)||resource.fieldBindings?.[bindingKey(target)]||hasRefBinding(resource.resourceRefs?.[bindingKey(target)])){continue;}
 			// A location the provider fixes (one allowed value, e.g. global) is written as that value, whatever the region.
 			let value=target.kind==='region'?(field.options?.length===1?field.options[0]:listedRegion(resource.region,field.options??[])):resource.settings[setting??field.name]??'';

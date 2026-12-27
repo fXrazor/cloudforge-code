@@ -98,6 +98,30 @@ Checked in the cloud: 871 extension tests, 37 workbench tests in Chromium, the s
 
 Likely small conflicts with #155 and backend #69 in the history files, `controller.ts` and the method lists: keep both sides. User guide: docs/cloudforge/user-guide/deleted-projects.md. Test checklist: project files `deleted-projects/TEST-CHECKLIST.md`.
 
+## Skills and tokens in the agent settings, and a removal that stayed in the file, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, in the same open pull requests as the TFLint work below (code 157, backend 71, agent 31). Not merged, not in an installer. Each works alone, but the token savings and the removal need all three. Dale asked what uses the tokens, for switches, a graph and fewer tabs.
+
+- **Bug: "Remove X" said "On the canvas" and the block stayed in the file.** Decision 49. `applyProposalGuarded` in `learningPanel.ts`; `focused_save.rs` in the service. The question before a suggested change on the Learning page now names what is taken out.
+- **Skills and tokens** is a new page in the agent settings: a bar of what a message carries, a switch for each skill and tool, all installed ones always listed. `aiStudio/agentParts.ts`, decisions 46 and 47. The chat's meter has a button to it.
+- The page's list is in two groups, Learning and Agents, and its tab is called "Agent settings" when it shows those.
+- **The Agents window shows its name instead of one lone tab** (`AgentsWindowTitle` in `cloudForgeAiStudio.contribution.ts`). The tabs inside the page stay: they are the conversations. Only type-checked, because this container cannot start the workbench.
+- Fewer tokens: about 9,800 before the first word became about 8,900. A question about a large design gets the names of its main resources, not every block.
+- Checked: extension 875 tests, type checks, the page in Chromium in light and dark, and the real engine, service and extension together with a stand-in model (build, change, comment, remove, switches in mid-conversation). Not tried: Windows, a real model.
+- **Next, decided by Dale:** CloudForge's own Terraform checks (sizes, option values, names, simple rules) from the data the clouds publish, no code from TFLint. TFLint stays an optional extra.
+
+## TFLint after every change, false errors and Modified, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Pull requests 153 to 156 were open at the same time; expect small conflicts in this file, `extension.ts`, `App.tsx` and `studio/package.json`.
+
+- False errors: the form said "Set one of http_listener or listener" for a listener in a `dynamic` block. The canvas does not show such blocks, nor lines the service hides, and the checks took them as missing. `Resource.setInFile` now names what is only in the file (`resourceValues.ts`); it is never written. Data sources were asked for the arguments of the resource, and an ARN of a policy that AWS manages was refused. In the 50 built-in templates 25 errors became 0.
+- A block from a file showed CloudForge's example for an argument the file leaves out, such as the address range 10.20.0.0/16 on a network with an address pool. It shows none now.
+- Modified compared objects, not content, so an icon that loaded late could switch it on. It now follows what a save would write, as the dot on the tab does (`canvasDiffersFromFiles`). The case Dale saw, right after opening, could not be repeated with the 50 templates.
+- "Save paused" stayed after Undo took back the edit that caused it. It goes away now.
+- TFLint runs by itself 1.5 seconds after a change (`lintAfterChange` in `extension.ts`, `lint/tflintSetup.ts`), and the command "Set Up TFLint" installs it with winget and fetches the cloud rules. It also finds TFLint outside PATH. Setting: `cloudforge.lint.automatic`. Why and how: decisions 44 and 45 in docs/cloudforge/agent-and-quiz-studio.md.
+- Checked: Studio 1026 tests, extension 870, type checks of both, TFLint itself on a sample. Not tried: Windows, the set-up command (winget, and the rules from GitHub, which this cloud machine cannot reach), a real model.
+- `scripts/hosted-refresh-verify.mjs` stops at `.selection-caption`, which the Studio no longer has. It did so before this work.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

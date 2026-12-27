@@ -360,6 +360,11 @@
 					"default": true,
 					"description": "%config.lint.tflint%"
 				},
+				"cloudforge.lint.automatic": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.lint.automatic%"
+				},
 				"cloudforge.lint.trivy": {
 					"type": "boolean",
 					"default": true,
@@ -753,6 +758,11 @@
 				"title": "%command.lintArchitecture%",
 				"category": "%displayName%",
 				"icon": "$(shield)"
+			},
+			{
+				"command": "cloudforge.setUpTflint",
+				"title": "%command.setUpTflint%",
+				"category": "%displayName%"
 			},
 			{
 				"command": "cloudforge.clearLintFindings",

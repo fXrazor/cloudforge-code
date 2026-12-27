@@ -6,6 +6,7 @@ import type { Architecture, Provider, Resource, ResourceBlock } from './model.ts
 import type { VariableDefinition } from './variables.ts';
 import { resourceDefinition } from './fixture.ts';
 import { bindingKey, bindingTarget, fieldTargetPath } from './fieldBindings.ts';
+import { dynamicBlockConfigured, setOnlyInFile } from './additionalTerraform.ts';
 import { resourceAncestors } from './resourceHierarchy.ts';
 import { resourceTitle } from './resourceNaming.ts';
 
@@ -525,7 +526,8 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 		if (!rule) { continue; }
 		const set = addressRanges(resource, architecture).some(item => item.value.trim()) || resource.terraformExtras?.attrs[rule.field] !== undefined
 			|| Object.keys(resource.fieldBindings ?? {}).some(key => key.includes(rule.field) || /address/i.test(key))
-			|| resource.blocks.some(block => block.type === 'ip_address_pool') || resource.terraformExtras?.blocks.some(block => block.type === 'ip_address_pool');
+			|| resource.blocks.some(block => block.type === 'ip_address_pool') || resource.terraformExtras?.blocks.some(block => block.type === 'ip_address_pool')
+			|| setOnlyInFile(resource, rule.field) || dynamicBlockConfigured(resource, 'ip_address_pool');
 		if (!set) { out.push({ resourceId: resource.id, severity: 'error', message: rule.label + ' is required: enter a range such as ' + rule.example + ' (or add an IP address pool).', path: rule.field }); }
 	}
 	// Inline blocks: blank list entries and inline subnets without a name are rejected by Terraform.

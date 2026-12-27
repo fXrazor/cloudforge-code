@@ -92,6 +92,7 @@ import { AgentChanges } from './agentChanges.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
+import { choicesFile, installedSkills, readChoices, withSwitch, writeChoices, type AgentParts, type AgentSwitch, type Breakdown, type Measured } from './agentParts.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
@@ -138,6 +139,7 @@ const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
 const WAITING_KEY = 'cloudforge.aiStudio.waitingRequest';
 const WAITING_LASTS_MS = 15 * 60 * 1000;
 const HELPER_KEY = 'cloudforge.aiStudio.helperModel';
+const MEASURED_KEY = 'cloudforge.aiStudio.lastMeasured';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
 /** The models the person let read each architecture, by conversation. */
@@ -250,6 +252,8 @@ interface Connection {
 	reply(sessionID: string, requestID: string, decision: 'once' | 'always' | 'reject'): Promise<void>;
 	// How full a chat is, and making room in it (engine 26 Dec and later).
 	usage?(sessionID: string): Promise<{ readonly used: number; readonly limit: number; readonly full: number }>;
+	/** What one message consists of (engine 27 Dec and later). */
+	breakdown?(sessionID: string): Promise<Breakdown>;
 	compact?(sessionID: string): Promise<void>;
 	// Questions from the agent (engine 24 Dec and later; an older one never reports them).
 	answer?(sessionID: string, questionID: string, answer: QuestionAnswer): Promise<void>;
@@ -335,6 +339,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** The model that writes the parts of a project, when the person chose another one than the chat's. */
 	private helper?: StudioModel;
 	private ownAgents: readonly string[] = [];
+	private parts: AgentParts | undefined;
+	private switching: Promise<void> = Promise.resolve();
 	private currentScope = '';
 	/** The architecture the conversation is about. Unlike `currentScope` it stays the same when a file is saved. */
 	private chat = '';
@@ -846,6 +852,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.model = context.globalState.get<string>(MODEL_STATE_KEY);
 		this.helper = context.globalState.get<StudioModel>(HELPER_KEY);
 		void this.readOwnAgents();
+		void this.readParts();
 		this.native = nativeModels.find(m => m.value === context.globalState.get(NATIVE_STATE_KEY));
 		this.choseBridge = !!this.model;
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
@@ -992,7 +999,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'ready', id: `ready-${this.transcript.items.length}`, template: ready.ref, name: ready.name, resources: ready.resources }] };
 			this.render();
 		}
-		return [amountsText(amounts), piecesText(found)].filter(Boolean).join('\n\n') || undefined;
+		return [amountsText(amounts), piecesText(found, !asksForChange(text))].filter(Boolean).join('\n\n') || undefined;
 	}
 
 	private get cloud(): Cloud | undefined {
@@ -1657,6 +1664,22 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (!this.dead) { this.render(); }
 	}
 
+	private async readParts(): Promise<void> {
+		const { layout } = locateEngine();
+		this.parts = { choices: await readChoices(this.dataRoot()), skills: layout ? await installedSkills(layout.plugin) : [], last: this.context.globalState.get<Measured>(MEASURED_KEY) };
+		if (!this.dead) { this.render(); }
+	}
+
+	/** Turns skills or tools on or off. The agents read the file at the next message, so nothing starts again. */
+	async agentSwitch(change: AgentSwitch): Promise<void> {
+		// Two quick clicks must not both start from the same file.
+		this.switching = this.switching.then(async () => {
+			await writeChoices(this.dataRoot(), withSwitch(await readChoices(this.dataRoot()), change));
+			await this.readParts();
+		}).catch(error => { void window.showErrorMessage(l10n.t('The switch could not be saved: {0}', error instanceof Error ? error.message : String(error))); });
+		return this.switching;
+	}
+
 	private async addAgent(): Promise<void> {
 		const name = await window.showInputBox({
 			title: l10n.t('Add an agent'), prompt: l10n.t('What is it called? CloudForge makes its file and opens it.'), placeHolder: l10n.t('Cost adviser'),
@@ -1770,7 +1793,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				base: { ...process.env, ...claudeLocation(), ...account, [BRIDGE_KEY_ENV]: bridge.key },
 				extras: {
 					noTools: !graph,
-					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], helperModel: this.helperNow() } },
+					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], choicesFile: choicesFile(this.dataRoot()), helperModel: this.helperNow() } },
 					mcp: grant ? { cloudforge: { command: grant.command, environment: grant.environment } } : undefined,
 					providers: models.length ? bridgeProviderConfig(`${bridge.baseURL}${BRIDGE_CHAT_PATH}`, models) : undefined
 				}
@@ -2001,6 +2024,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const { sessionID } = this.transcript; const live = this.live; if (!sessionID || !live?.connection.usage) { return; }
 		const usage = await live.connection.usage(sessionID).catch(() => undefined);
 		if (usage && live === this.live && sessionID === this.transcript.sessionID) { this.usage = { sessionID, ...usage }; this.scheduleRender(); }
+		const off = (await readChoices(this.dataRoot())).toolsOff;
+		const measured = await live.connection.breakdown?.(sessionID).catch(() => undefined);
+		// A chat without a design has no tools, which says nothing about the switches.
+		if (!measured?.tools.length || live !== this.live) { return; }
+		await this.context.globalState.update(MEASURED_KEY, { ...measured, off, model: this.activeModelLabel } satisfies Measured);
+		await this.readParts();
 	}
 	private get fill() { return this.guide || this.usage?.sessionID !== this.transcript.sessionID ? undefined : chatFill(this.usage, this.compacting); }
 	/** What "@" offers: the documents, and in the side panel the resources of the design too. */
@@ -2784,6 +2813,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await this.answerAgent(item, chosen);
 				return;
 			}
+			case 'tokenSettings':
+				await commands.executeCommand('cloudforge.openLearningStudio', 'parts');
+				return;
 			case 'compactChat': {
 				const { sessionID, busy } = this.transcript; if (!sessionID || busy || this.compacting || !this.live?.connection.compact) { return; }
 				this.compacting = true; this.render();
@@ -3060,7 +3092,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private render(): void {
 		this.renderAgentsWindow();
 		const allowed = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
-		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: this.activeModelLabel, helper: this.helper && modelLabel(this.helper), ownAgents: this.ownAgents });
+		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: this.activeModelLabel, helper: this.helper && modelLabel(this.helper), ownAgents: this.ownAgents, parts: this.parts });
 		// The canvas names the model that answers comments, so it hears when that changes.
 		if (!this.dead && this.commentModel !== this.activeModelLabel && this.host.getGraph()) { this.loadComments(); return; }
 		const webviews = this.webviews();
@@ -3248,6 +3280,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.chooseCommentModel', () => provider.chooseCommentModel()),
 		commands.registerCommand('cloudforge.aiStudio.refreshComments', () => provider.loadComments()),
 		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant()),
+		commands.registerCommand('cloudforge.aiStudio.agentSwitch', (change: AgentSwitch) => provider.agentSwitch(change)),
 		commands.registerCommand('cloudforge.aiStudio.connection', (action: AiConnectionAction) => provider.connectionAction(action)),
 		commands.registerCommand('cloudforge.aiStudio.useClaude', () => provider.connectClaude()),
 		commands.registerCommand('cloudforge.aiStudio.signInChatGPT', () => provider.signInChatGPT())

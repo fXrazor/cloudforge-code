@@ -28,21 +28,32 @@ const read = (item: Record<string, unknown>, name: unknown, about: string, resou
 	typeof item.ref === 'string' && /^(design|block):\S+$/.test(item.ref) && typeof item.hcl === 'string'
 		? [{ ref: item.ref, name: typeof name === 'string' ? name : item.ref, hcl: item.hcl, about, resources, fits: item.fits === true }] : [];
 
-const readDesign = (item: Record<string, unknown>): Piece[] => {
+/** What joins or watches other things says little about a design, and a large one has dozens of them. */
+const GLUE = /_(association|attachment|link|peering|assignment|setting|rule|route)s?\./;
+const MAX_NAMED = 12;
+
+/** The names in a design. A message stays in the conversation, so a long list would be paid for with every later one. */
+function named(all: readonly string[], whole: boolean): string {
+	if (whole || all.length <= MAX_NAMED) { return `Has: ${all.join(', ')}.`; }
+	const main = all.filter(name => !GLUE.test(name));
+	return `Has ${all.length} resources, such as ${(main.length ? main : all).slice(0, MAX_NAMED).join(', ')}. cloudforge_recall names them all.`;
+}
+
+const readDesign = (item: Record<string, unknown>, whole = false): Piece[] => {
 	const asks = strings(item.variablesToFill);
-	return read(item, item.name, `${item.name}. ${item.summary} Has: ${strings(item.resources).join(', ')}.${asks.length ? ` The user fills in: ${asks.join(', ')}.` : ''}`, strings(item.resources).length);
+	return read(item, item.name, `${item.name}. ${item.summary} ${named(strings(item.resources), whole)}${asks.length ? ` The user fills in: ${asks.join(', ')}.` : ''}`, strings(item.resources).length);
 };
 
 /** Reads from `recallLibrary` the design a large request can start from. */
 export function parseBase(value: unknown): Piece | undefined {
-	return records([(value as { base?: unknown } | undefined)?.base]).flatMap(readDesign)[0];
+	return records([(value as { base?: unknown } | undefined)?.base]).flatMap(item => readDesign(item, true))[0];
 }
 
 /** Reads `recallLibrary`. */
 export function parsePieces(value: unknown): Piece[] {
 	const found = value && typeof value === 'object' ? value as Record<string, unknown> : {};
 	return [
-		...records(found.designs).slice(0, MAX_DESIGNS).flatMap(readDesign),
+		...records(found.designs).slice(0, MAX_DESIGNS).flatMap(item => readDesign(item)),
 		...records(found.blocks).slice(0, MAX_BLOCKS).flatMap(item => {
 			const brings = strings(item.brings);
 			return read(item, item.from, brings.length ? `brings ${brings.join(', ')}` : 'one block', brings.length + 1);
@@ -76,6 +87,11 @@ export function amountsText(amounts: Amounts): string | undefined {
 }
 
 /** What the model is told. References only: the text itself would cost it more time than writing it saves. */
-export function piecesText(pieces: readonly Piece[]): string | undefined {
+export function piecesText(pieces: readonly Piece[], question = false): string | undefined {
+	// A question needs no list of blocks to build with. The names of the designs are enough to point to one.
+	if (question) {
+		const designs = pieces.filter(piece => piece.ref.startsWith('design:'));
+		return designs.length ? `Designs in CloudForge's library that may fit, by reference. Leave them out when the question is about something else: ${designs.map(design => `${design.ref} (${design.name})`).join(', ')}.` : undefined;
+	}
 	return pieces.length ? `Ready in CloudForge's library. To build with one, put its reference in "use" of cloudforge_build and write only what differs. Ignore these when the message asks for something else:\n${pieces.map(piece => `- ${piece.ref} (${piece.about})`).join('\n')}` : undefined;
 }

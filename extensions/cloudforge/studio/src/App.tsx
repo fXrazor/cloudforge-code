@@ -120,7 +120,7 @@ import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, view
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
 import { chooseTheme, workbenchTheme, type CanvasThemeChoice } from './canvasTheme.ts';
 import { runEditCommand } from './editCommand.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, canvasDiffersFromFiles, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -2286,7 +2286,10 @@ export function Studio() {
 
 	const organiseFileBlocks = useMemo(() => hostSnapshot ? organiseBlocks(architecture, hostSnapshot.nodes) : [], [architecture, hostSnapshot]);
 	const organiseAdvice = useMemo(() => splitAdvice(organiseFileBlocks), [organiseFileBlocks]);
-	const canvasDirty = hostBaseline ? history.present !== hostBaseline : false;
+	// What was compared with the files last, and whether a save would write anything. Moving a shape or loading an icon would not.
+	const [fileCheck, setFileCheck] = useState<{ readonly present?: Architecture; readonly baseline?: Architecture | null; readonly dirty: boolean }>({ dirty: false });
+	const canvasDirty = canvasDiffersFromFiles(history.present, hostBaseline, fileCheck);
+	const unsavedChanges = !hostBaseline ? history.past.length > 0 : history.present !== hostBaseline && fileCheck.dirty;
 	// Organising moves saved blocks between files, so only Terraform the files don't have yet blocks it, not moved or resized shapes.
 	const organiseDirty = useMemo(() => organiseOpen && hostSnapshot ? changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length > 0 : false, [organiseOpen, architecture, hostSnapshot, hostBaseline]);
 	const liveBanner = hostBridge.isHosted ? formatLiveProjectionBanner(liveProjection) : undefined;
@@ -2490,6 +2493,9 @@ export function Studio() {
 		const timer = setTimeout(() => {
 			const dirty = changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length > 0;
 			if (!dirty) { setSavedMeta(history.steps?.past.at(-1) ?? null); }
+			setFileCheck({ present: architecture, baseline: hostBaseline, dirty });
+			// Undo can take back the edit that held a save. Nothing is paused then.
+			if (hostBaseline && !dirty) { setAutoSaveOutcome(outcome => outcome?.state === 'error' ? undefined : outcome); }
 			if (dirty !== reportedDirtyRef.current) {
 				reportedDirtyRef.current = dirty;
 				hostBridge.post({ type: 'dirtyState', dirty });
@@ -2760,7 +2766,7 @@ export function Studio() {
 					architecture,
 					svg,
 					source: hostBridge.isHosted
-						? { mode: 'hosted', sourceRevision: hostSnapshot?.sourceRevision, status: hostSnapshot?.status, unsavedChanges: hostBaseline ? history.present !== hostBaseline : history.past.length > 0 }
+						? { mode: 'hosted', sourceRevision: hostSnapshot?.sourceRevision, status: hostSnapshot?.status, unsavedChanges: hostBaseline ? canvasDirty : history.past.length > 0 }
 						: { mode: 'sample' },
 				});
 				if (hostBridge.isHosted) {
@@ -2778,7 +2784,7 @@ export function Studio() {
 				setMessage(err instanceof Error ? err.message : 'Project export failed');
 			}
 		});
-	}, [hostBridge, architecture, hostSnapshot, hostBaseline, history.present, history.past.length]);
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline, canvasDirty, history.past.length]);
 
 	const importProjectBundle = useCallback((file: File) => {
 		void (async () => {
@@ -3363,7 +3369,7 @@ export function Studio() {
 					status: hostSnapshot?.status,
 					notice: hostNotice,
 					liveProjection,
-					isDirty: hostBaseline ? history.present !== hostBaseline : history.past.length > 0,
+					isDirty: unsavedChanges,
 					missingProjectFiles: projectFileAdditions.length,
 					onOrganiseFiles: organiseFileBlocks.length > 1 ? openOrganise : undefined,
 					onImportCloud: canAddTerraform ? () => openCloudImport() : undefined,
@@ -3415,7 +3421,7 @@ export function Studio() {
 							diagnostics={findings} hasSource={hasSourceById} onOpenSource={hostBridge.isHosted ? id => hostBridge.post({ type: 'openSource', nodeId: id }) : undefined}
 							moduleInspections={hostBridge.isHosted && hostSnapshot ? moduleInspections : undefined}
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
-							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined}
+							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || canvasDirty, changes: enginePlanReport.resourceChanges } : undefined}
 							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
 							agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={chosen => setThemeChoice(chooseTheme(chosen, followedTheme))} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
