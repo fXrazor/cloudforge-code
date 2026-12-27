@@ -7,7 +7,6 @@
 // makes it from the index the agents ask (`readProjectGraph`), so a person and an agent look at the same thing.
 // Here is what the view shows of it. No VS Code and no page code, so that both sides and the tests can use it.
 
-import { typeOf } from '../documents/pageTypes.ts';
 import type { GraphEdge, GraphNode, PageGraph } from '../documents/pageViews.ts';
 
 export type ItemKind = 'block' | 'value' | 'page' | 'section' | 'note' | 'text';
@@ -65,7 +64,7 @@ export function readProjectGraph(value: unknown): ProjectGraph | undefined {
 
 // ----- what is shown
 
-export const colourings = ['kind', 'architecture', 'part', 'agent', 'open'] as const;
+export const colourings = ['service', 'kind', 'architecture', 'part', 'agent', 'open'] as const;
 export type Colouring = typeof colourings[number];
 export interface GraphChoice {
 	/** The id of one architecture, or '' for the whole project. */ readonly architecture: string;
@@ -73,7 +72,7 @@ export interface GraphChoice {
 	readonly pages: boolean; readonly values: boolean; readonly notes: boolean; /** Blocks nearly everything refers to, which tie all of a design together. */ readonly shared: boolean;
 	/** Only what is near the item that is chosen, this many steps away. 0 is everything. */ readonly near: number;
 }
-export const firstChoice: GraphChoice = { architecture: '', colours: 'kind', pages: true, values: false, notes: true, shared: true, near: 0 };
+export const firstChoice: GraphChoice = { architecture: '', colours: 'service', pages: true, values: false, notes: true, shared: true, near: 0 };
 export function graphChoice(value: unknown): GraphChoice {
 	const held = isRecord(value) ? value : {}; const flag = (key: 'pages' | 'values' | 'notes' | 'shared') => typeof held[key] === 'boolean' ? held[key] : firstChoice[key];
 	return {
@@ -107,7 +106,7 @@ export function around(graph: ProjectGraph, at: number): Around {
 }
 
 /** The dots and lines for a choice. Ids are the places in `items`, as text. `chosen` always stays in. */
-export function shownGraph(graph: ProjectGraph, choice: GraphChoice, chosen?: number): PageGraph {
+export function shownGraph(graph: ProjectGraph, choice: GraphChoice, chosen?: number, /** More that has to stay in, such as a way between two items. */ also: readonly number[] = []): PageGraph {
 	const only = graph.architectures.findIndex(item => item.architectureId === choice.architecture);
 	const inside = (item: GraphItem) => {
 		if (item.kind === 'value' ? !choice.values : item.kind === 'block' ? !!item.shared && !choice.shared : item.kind === 'page' || item.kind === 'section' ? !choice.pages : !choice.notes) { return false; }
@@ -127,6 +126,7 @@ export function shownGraph(graph: ProjectGraph, choice: GraphChoice, chosen?: nu
 		for (let step = 0; step < choice.near; step++) { last = last.filter(at => at === chosen || !graph.items[at].shared).flatMap(at => beside.get(at) ?? []).filter(at => !seen.has(at) && !!seen.add(at)); }
 		kept = seen;
 	}
+	for (const at of also) { kept.add(at); }
 	const order = [...kept].sort((a, b) => a - b); const places = new Map(order.map((at, place) => [at, place])); const edges = new Map<string, GraphEdge>();
 	for (const [from, to] of graph.edges) {
 		const a = places.get(from); const b = places.get(to); if (a === undefined || b === undefined) { continue; }
@@ -142,41 +142,33 @@ export function shownGraph(graph: ProjectGraph, choice: GraphChoice, chosen?: nu
 		}
 	}
 	const areaOf = (at: number) => { const found = areas.indexOf(graph.items[at].architecture ?? about.get(at) ?? -1); return areas.length > 1 && found >= 0 ? { area: found } : {}; };
-	return { nodes: order.map((at, place): GraphNode => ({ id: String(at), title: shortName(graph.items[at]), kind: graph.items[at].kind, links: links[place], ...areaOf(at) })), edges: [...edges.values()], ...(areas.length > 1 ? { areas: areas.map(area => graph.architectures[area].name) } : {}) };
+	// The parts of a design lie together, each with the name of its busiest block.
+	const parts = new Map<string, number>(); const names: string[] = [];
+	const partOf = (at: number) => {
+		const { architecture, group } = graph.items[at]; const centre = architecture === undefined || group === undefined ? undefined : graph.architectures[architecture]?.groups[group]; if (!centre) { return {}; }
+		const key = `${architecture}/${group}`; let part = parts.get(key); if (part === undefined) { part = names.push(shortName({ kind: 'block', title: centre })) - 1; parts.set(key, part); } return { part };
+	};
+	const nodes = order.map((at, place): GraphNode => ({ id: String(at), title: shortName(graph.items[at]), kind: graph.items[at].kind, links: links[place], ...areaOf(at), ...partOf(at) }));
+	return { nodes, edges: [...edges.values()], ...(areas.length > 1 ? { areas: areas.map(area => graph.architectures[area].name) } : {}), ...(names.length ? { parts: names } : {}) };
 }
 
-/** What a colour stands for. */
-export interface ItemLook { readonly label: string; readonly colour: string; readonly square: boolean }
-const palette = ['#7048e8', '#1c7ed6', '#2b8a3e', '#e67700', '#c2255c', '#0b7a75', '#9c36b5', '#d9480f', '#4263eb', '#5c940d'];
-const grey = '#868e96';
-export function itemLooks(graph: ProjectGraph, choice: GraphChoice): (at: number) => ItemLook {
-	const square = (item: GraphItem) => item.kind === 'block' || item.kind === 'value';
-	if (choice.colours === 'kind') {
-		return at => {
-			const item = graph.items[at];
-			switch (item.kind) {
-				case 'block': return item.title.startsWith('module.') ? { label: 'Module', colour: '#9c36b5', square: true } : item.title.startsWith('data.') ? { label: 'Read from the cloud', colour: '#0b7a75', square: true } : { label: 'Resource', colour: '#0078d4', square: true };
-				case 'value': return { label: 'Variable or output', colour: '#5c940d', square: true };
-				case 'note': return { label: 'Note on the canvas', colour: typeOf('note').colour, square: false };
-				case 'text': return { label: 'File', colour: grey, square: false };
-				default: return { label: 'Page', colour: '#e67700', square: false };
-			}
-		};
+const beside = (graph: ProjectGraph): number[][] => { const out: number[][] = graph.items.map(() => []); for (const [from, to] of graph.edges) { out[from].push(to); out[to].push(from); } return out; };
+/** The shortest way from one item to another, both included. A resource group ties everything together and explains nothing, so it is only used when there is no other way. */
+export function wayBetween(graph: ProjectGraph, from: number, to: number): number[] | undefined {
+	const near = beside(graph);
+	for (const through of [(at: number) => !graph.items[at].shared, () => true]) {
+		const came = new Map<number, number>([[from, from]]); let last = [from];
+		while (last.length && !came.has(to)) { last = last.filter(at => at === from || through(at)).flatMap(at => near[at].filter(other => !came.has(other) && !!came.set(other, at))); }
+		if (came.has(to)) { const way = [to]; while (way[0] !== from) { way.unshift(came.get(way[0])!); } return way; }
 	}
-	if (choice.colours === 'open') {
-		const about = new Set(graph.architectures.flatMap(item => item.points).filter(point => point.kind !== 'turnedDown').flatMap(point => point.about));
-		return at => about.has(at) ? { label: 'Something is open', colour: '#e8590c', square: square(graph.items[at]) } : { label: 'Nothing open', colour: '#adb5bd', square: square(graph.items[at]) };
-	}
-	const label = (item: GraphItem): string | undefined => {
-		const own = item.architecture === undefined ? undefined : graph.architectures[item.architecture];
-		if (choice.colours === 'architecture') { return own?.name; }
-		if (choice.colours === 'agent') { return item.changed?.who; }
-		const centre = item.group === undefined ? undefined : own?.groups[item.group]; if (!centre) { return undefined; }
-		const name = shortName({ kind: 'block', title: centre }); return graph.architectures.length > 1 && !choice.architecture ? `${own!.name}: ${name}` : name;
-	};
-	const counts = new Map<string, number>(); for (const item of graph.items) { const name = label(item); if (name) { counts.set(name, (counts.get(name) ?? 0) + 1); } }
-	const colours = new Map([...counts].sort(([a, one], [b, two]) => two - one || a.localeCompare(b)).map(([name], place) => [name, palette[place] ?? grey])); const other = { architecture: 'Whole project', part: 'In no part', agent: 'Not known' }[choice.colours];
-	return at => { const item = graph.items[at]; const name = label(item); return name && colours.get(name) !== grey ? { label: name, colour: colours.get(name)!, square: square(item) } : { label: name ? 'Others' : other, colour: '#adb5bd', square: square(item) }; };
+	return undefined;
+}
+
+export interface Busy { readonly at: number; readonly links: number }
+/** What most is connected to, and so what a change reaches furthest. */
+export function busiest(graph: ProjectGraph, architecture = '', most = 8): Busy[] {
+	const only = graph.architectures.findIndex(item => item.architectureId === architecture); const near = beside(graph);
+	return graph.items.flatMap((item, at) => item.kind === 'block' && !item.shared && (only < 0 || item.architecture === only) ? [{ at, links: new Set(near[at]).size }] : []).filter(({ links }) => links > 1).sort((a, b) => b.links - a.links || a.at - b.at).slice(0, most);
 }
 
 // ----- what is open

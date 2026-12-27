@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { around, findItems, firstChoice, fromGraphView, graphChoice, itemLooks, openPoints, readProjectGraph, shortName, shownGraph, taskFor } from '../src/projectGraph/projectGraphModel.ts';
+import { around, busiest, findItems, firstChoice, fromGraphView, graphChoice, openPoints, readProjectGraph, shortName, shownGraph, taskFor, wayBetween } from '../src/projectGraph/projectGraphModel.ts';
 
 const block = (architecture: number, address: string, more = {}) => ({ id: `${architecture}/${address}`, kind: 'block', title: address, address, path: 'main.tf', line: 3, architecture, ...more });
 const sent = {
@@ -43,6 +43,7 @@ test('the graph shows the project, one architecture, or only what is near an ite
 	// Two steps from the subnet do not reach everything that is in the same resource group.
 	assert.deepEqual(names({ near: 2 }, 2), ['resource_group.main', 'virtual_network.hub', 'subnet.app', 'Why']);
 	assert.deepEqual(names({ pages: false }, 5).slice(-1), ['Why'], 'what is chosen stays');
+	const parts = shownGraph(graph, firstChoice); assert.deepEqual([parts.parts, parts.nodes.map(node => node.part)], [['virtual_network.hub'], [undefined, 0, 0, undefined, undefined, undefined, undefined]]);
 	assert.equal(shortName({ kind: 'block', title: 'data.aws_ami.web' }), 'data.ami.web');
 	assert.equal(shortName({ kind: 'block', title: 'module.net' }), 'module.net');
 });
@@ -56,12 +57,15 @@ test('words find an item by its name first, and also by who changed it', () => {
 	assert.deepEqual(around(graph, 6), { uses: [], usedBy: [], writtenIn: [], pages: [5] });
 });
 
-test('colours say what they stand for', () => {
-	const label = (colours: 'part' | 'agent' | 'architecture' | 'open', at: number, architecture = '') => itemLooks(graph, { ...firstChoice, colours, architecture })(at).label;
-	assert.deepEqual([label('part', 1), label('part', 1, 'a'), label('part', 3)], ['Web shop: virtual_network.hub', 'virtual_network.hub', 'In no part']);
-	assert.deepEqual([label('agent', 1), label('agent', 2)], ['CloudForge Otter', 'Not known']);
-	assert.deepEqual([label('architecture', 4), label('architecture', 5)], ['Bank', 'Whole project']);
-	assert.deepEqual([label('open', 1), label('open', 2)], ['Something is open', 'Nothing open']);
+test('the way between two items leaves out what everything is in, unless there is no other way', () => {
+	assert.deepEqual(wayBetween(graph, 5, 2), [5, 1, 2]);
+	assert.deepEqual(wayBetween(graph, 3, 2), [3, 0, 2], 'only the resource group ties them');
+	assert.deepEqual(wayBetween(graph, 2, 0), [2, 0]); assert.equal(wayBetween(graph, 4, 0), undefined);
+	const ids = shownGraph(graph, { ...firstChoice, pages: false }, 2, [6, 5, 1, 2]).nodes.map(node => node.id); assert.deepEqual(ids, ['0', '1', '2', '3', '4', '5', '6'], 'what is on the way is shown, whatever the settings say');
+});
+
+test('the most connected blocks come first, without the resource group', () => {
+	assert.deepEqual(busiest(graph).map(({ at, links }) => [at, links]), [[1, 3], [2, 2]]); assert.deepEqual(busiest(graph, 'b'), []); assert.equal(busiest(graph, '', 1).length, 1);
 });
 
 test('an agent gets what it can deal with, and the person keeps their own decisions', () => {
@@ -77,6 +81,6 @@ test('each architecture has its own area, with the pages that are only about it'
 	const item = (id: string, kind: string, architecture?: number) => ({ id, kind, title: id, path: id, line: 1, ...(architecture === undefined ? { } : { architecture, address: id }) });
 	const said = { stamp: '0123456789abcdef', leftOut: 0, nodes: [item('azurerm_subnet.a', 'block', 0), item('azurerm_subnet.b', 'block', 1), item('Only a', 'page'), item('Both', 'page')], edges: [[2, 0], [3, 0], [3, 1]], architectures: ['Shop', 'Bank'].map((name, at) => ({ architectureId: `architecture-${at}`, name, groups: [], points: [], done: [], atWork: [] })) };
 	const graph = readProjectGraph(said)!; const all = shownGraph(graph, firstChoice);
-	assert.deepEqual([all.areas, all.nodes.map(node => node.area)], [['Shop', 'Bank'], [0, 1, 0, undefined]]);
+	assert.deepEqual([all.areas, all.nodes.map(node => node.area)], [['Shop', 'Bank'], [0, 1, 0, undefined]]); assert.equal(all.parts, undefined, 'no block is in a part');
 	const one = shownGraph(graph, { ...firstChoice, architecture: 'architecture-0' }); assert.deepEqual([one.areas, one.nodes.map(node => node.area)], [undefined, one.nodes.map(() => undefined)]);
 });

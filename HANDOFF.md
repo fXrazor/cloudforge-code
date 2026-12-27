@@ -15,10 +15,18 @@ Second part, the same day. Dale: "build 5 projects and document it", the record 
 
 - **Several architectures.** CloudForge's own agents make them in the open project, build in each and write a page about each. What belongs to another architecture is not drawn on the open canvas: `architectureIn` in `buildDraft.ts` reads the argument while it is being written, and `elsewhere()` in `aiStudio.ts` keeps its changes, papers and labs away. A message that asks for several puts no ready-made design on the open canvas first (`asksForSeveral`).
 - **The record of the work** is `.cloudforge/work.jsonl` in each architecture. Only the service writes it. Importing a ZIP from CloudForge keeps it (`WORK_FILE` in `projectBundle.ts`).
-- **The project graph** has its own icon in the activity bar, and "Open the graph wide" gives it a tab. It shows the Terraform, pages and notes of every architecture with their links. Search it, colour it by kind, architecture or part, follow one item in steps, open it on the canvas or in its file. Three lists: Details, To improve, Work. A point in To improve goes to the AI Studio with one button: it opens the right architecture and fills the message box, and the person sends it.
+- **The project graph** has its own icon in the activity bar, and "Open the graph wide" gives it a tab. It shows the Terraform, pages and notes of every architecture with their links. Search it, colour it by kind of service, architecture, part or agent, follow one item in steps, find the way between two items, open it on the canvas or in its file. Three lists: Details, To improve, Work. A point in To improve goes to the AI Studio with one button: it opens the right architecture and fills the message box, and the person sends it.
   - Extension: `src/projectGraph/projectGraphModel.ts` (all rules, no `vscode`, tested), `index.ts` (the view and the tab). Webview: `studio/src/projectGraph/`. It draws with the page graph (`PageGraph.tsx`), so a repair there helps both. Data: `readProjectGraph` of the service.
   - The graph beside a page and the one of the documents stay. They answer another question: what is around this page.
   - To look at it without the app: `node build.ts` in `extensions/cloudforge/studio`, serve `dist` and open `project-graph.html` (`?dark`, `?wide`, or `?real` with an answer of the service saved as `dist/project-graph.json`).
+
+Third part, the same day. Dale sent two pictures of network graphs: go on with the design, look whether another library is better for large graphs.
+
+- **The engine stays our own, rewritten.** `studio/src/documents/graphLayout.ts` moves the dots (flat arrays and a grid) and `graphPainter.ts` draws them (one path for all dots or lines of a colour, nothing outside the window). `PageGraph.tsx` has the camera, mouse and keyboard. The documents graph and the graph beside a page use the same three files. Why no library, with the numbers: decision 42 in docs/cloudforge/agent-and-quiz-studio.md.
+- **The look.** Round dots, larger with more links, lines in the colour of the busier end, a chosen item with its links in red. Pages and notes are rings. Names come with the zoom: architectures, then the busiest item of each part, then the rest. Colours are in `studio/src/projectGraph/itemLooks.ts`; a test checks their contrast on light and dark.
+- **Exploring.** Click a colour below the graph to see only that. Shift and click a second item, or Find the way to, for the shortest way between two (`wayBetween`, which avoids resource groups). Details starts with what most is connected to (`busiest`). Arrow keys, + and -, 0 and Escape work.
+- The service sends up to 20,000 items now, or about 5 MB. Before, it was 4,000.
+- To look at a large one: put a graph as `dist/<name>.json` and open `project-graph.html?real=<name>`.
 
 Not tried: the Windows app, and a real model that chooses the tools by itself.
 
@@ -27,7 +35,8 @@ What another agent can improve next, most useful first (the list for the service
 1. Run "build 5 projects and document it" with a real model, and look at the tokens and at what stays open at the end.
 2. An agent cannot arrange or annotate the canvas of an architecture that is not open (`cloudforge_live_canvas`). Its drawing is laid out by itself when it is opened. Flow diagrams for made architectures are in their page, not on their canvas.
 3. The findings of Validate and of the review rules are not on the To improve list yet.
-4. In a large graph the names show only when you zoom in. Showing the parts first and opening one on a click would read better.
+4. A part of the graph cannot be folded into one dot yet. That would help above about 5,000 items, where a whole architecture is a cloud.
+5. The graph itself has no list for a screen reader. Search and the Details list are the way there now.
 
 ## Merged on 27 December 2026
 

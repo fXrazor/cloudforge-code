@@ -31,6 +31,6 @@ const send = (message: ToGraphView) => window.postMessage(message, '*'); let cho
 bridge.receive = async raw => {
 	const message = fromGraphView(raw); if (message?.type === 'choice') { choice = message.choice; return; } if (message?.type !== 'ready') { console.log(JSON.stringify(message)); return; }
 	// A graph the service made can be put beside the preview, to see a real one.
-	const real = wanted.has('real') ? await fetch('project-graph.json').then(answer => answer.json()) : sample(); const graph = readProjectGraph(real); send({ type: 'choice', choice }); send(graph ? { type: 'graph', graph, open: graph.architectures[0]?.architectureId } : { type: 'failed' });
+	const real = wanted.has('real') ? await fetch(`${wanted.get('real') || 'project-graph'}.json`).then(answer => answer.json()) : sample(); const graph = readProjectGraph(real); send({ type: 'choice', choice }); send(graph ? { type: 'graph', graph, open: graph.architectures[0]?.architectureId } : { type: 'failed' });
 };
 document.body.className = wanted.has('dark') ? 'vscode-dark' : 'vscode-light'; createRoot(document.getElementById('root')!).render(<ProjectGraphPage/>); post({ type: 'ready' });

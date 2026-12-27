@@ -6,82 +6,98 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, Scan, SlidersHorizontal } from 'lucide-react';
 import type { GraphSettings } from '../../../src/documents/graphSettings.ts';
 import type { GraphNode, PageGraph as Graph } from '../../../src/documents/pageViews.ts';
-import { layoutGraph, stepGraph, type Forces, type Spot } from './graphLayout.ts';
+import { GraphLayout, type Forces } from './graphLayout.ts';
+import { GraphPainter, scaleOf, tone, type Camera, type Look, type Scene } from './graphPainter.ts';
 
-/** How a dot looks, and what its colour stands for. */
-export interface Look { readonly label: string; readonly colour: string; readonly square?: boolean }
+export type { Look } from './graphPainter.ts';
 interface Props {
-	readonly graph: Graph; /** The page with a ring around it. */ readonly around?: string; /** Brings an item to the middle. A new object each time, also for the same one. */ readonly centre?: { readonly id: string }; readonly look: (node: GraphNode) => Look; readonly forces: Forces; readonly settings: Pick<GraphSettings, 'arrows' | 'names' | 'dots' | 'lines'>;
+	readonly graph: Graph; /** The item that is chosen. It has a ring, and its links stand out. */ readonly around?: string; /** Brings an item to the middle. A new object each time, also for the same one. */ readonly centre?: { readonly id: string };
+	/** The items from one to another, by id. */ readonly way?: readonly string[];
+	readonly look: (node: GraphNode) => Look; readonly forces: Forces; readonly settings: Pick<GraphSettings, 'arrows' | 'names' | 'dots' | 'lines'>;
 	readonly dark: boolean; readonly label: string; readonly showing: boolean; readonly onSettings: () => void; readonly onOpen: (node: GraphNode, beside: boolean) => void;
+	/** Shift and a click, which asks for the way from the chosen item to this one. */ readonly onWay?: (node: GraphNode) => void; /** Escape, or a click on nothing. */ readonly onNothing?: () => void;
 }
 
-/** Pages as dots and links as lines. Drag to move, scroll to zoom, click to open. */
-export function PageGraph({ graph, around, centre, look, forces, settings, dark, label, showing, onSettings, onOpen }: Props) {
-	const canvas = useRef<HTMLCanvasElement>(null); const spots = useRef(new Map<string, Spot>()); /** Until somebody moves the picture, it keeps everything in view. */ const camera = useRef({ x: 0, y: 0, zoom: 1, moved: false }); const [over, setOver] = useState<number>(-1); const draw = useRef<() => void>(() => undefined); const heat = useRef(0);
-	const near = useMemo(() => { const out = graph.nodes.map(() => new Set<number>()); for (const [a, b] of graph.edges) { out[a].add(b); out[b].add(a); } return out; }, [graph]); const looks = useMemo(() => graph.nodes.map(look), [graph, look]);
-	const legend = useMemo(() => { const counts = new Map<string, { look: Look; count: number }>(); for (const item of looks) { const held = counts.get(item.label); if (held) { held.count++; } else { counts.set(item.label, { look: item, count: 1 }); } } return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 12).map(item => item.look); }, [looks]);
-	const { arrows, names, dots, lines } = settings; const radius = (index: number) => (Math.min(13, 4.5 + Math.sqrt(graph.nodes[index].links) * 1.7) + (graph.nodes[index].id === around ? 2 : 0)) * dots;
-	const fit = () => { const element = canvas.current; const all = graph.nodes.map(node => spots.current.get(node.id)!).filter(Boolean); if (!element?.clientWidth || !all.length) { return; } const left = Math.min(...all.map(spot => spot.x)); const right = Math.max(...all.map(spot => spot.x)); const top = Math.min(...all.map(spot => spot.y)); const bottom = Math.max(...all.map(spot => spot.y));
-		// Room for the names beside the outer dots, for the buttons on the right and for the colours below.
-		const side = Math.min(74, element.clientWidth * .22); const tools = element.clientWidth > 220 ? 34 : 0; const above = Math.min(24, element.clientHeight * .1); const below = Math.min(64, element.clientHeight * .22); const zoom = Math.min(1.5, Math.max(.05, Math.min((element.clientWidth - side * 2 - tools) / Math.max(1, right - left), (element.clientHeight - above - below) / Math.max(1, bottom - top)))); camera.current = { x: (left + right) / 2 + tools / 2 / zoom, y: (top + bottom) / 2 + (below - above) / 2 / zoom, zoom, moved: false }; };
+const LEAST = .02; const FAR = .02; const CLOSE = 5; /** What a frame may spend on moving the dots. */ const FRAME_MS = 9; /** What the first picture may wait for. */ const START_MS = 140;
+const isCalm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-	useEffect(() => { camera.current.moved = false; }, [around]);
+/** Items as dots and links as lines. Drag to move, scroll to zoom, click to choose. */
+export function PageGraph({ graph, around, centre, way, look, forces, settings, dark, label, showing, onSettings, onOpen, onWay, onNothing }: Props) {
+	const canvas = useRef<HTMLCanvasElement>(null); const list = useRef<HTMLUListElement>(null); const layout = useRef<GraphLayout>(undefined); const painter = useRef<GraphPainter>(undefined); painter.current ??= new GraphPainter();
+	/** Until somebody moves the picture, it keeps everything in view. */ const camera = useRef<Camera & { moved: boolean }>({ x: 0, y: 0, zoom: 1, moved: false }); const flight = useRef<{ from: Camera; to: Camera; start: number }>(undefined);
+	const heat = useRef(0); const draw = useRef<() => void>(() => undefined); const [over, setOver] = useState(-1); const [only, setOnly] = useState<string>(); const { arrows, names, dots, lines } = settings;
+	const near = useMemo(() => { const out = graph.nodes.map(() => new Set<number>()); for (const [a, b] of graph.edges) { out[a].add(b); out[b].add(a); } return out; }, [graph]); const looks = useMemo(() => graph.nodes.map(look), [graph, look]);
+	const legend = useMemo(() => { const counts = new Map<string, { look: Look; count: number }>(); for (const item of looks) { const held = counts.get(item.label); if (held) { held.count++; } else { counts.set(item.label, { look: item, count: 1 }); } } return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 12); }, [looks]);
+	// A colour that is not in the picture any more would leave all of it faint.
+	const shownOnly = legend.some(item => item.look.label === only) ? only : undefined;
+
+	/** Where the camera has to be to show everything, with room for the names, the buttons on the right and the colours below. */
+	const whole = (): Camera | undefined => {
+		const element = canvas.current; const at = layout.current; if (!element?.clientWidth || !at?.x.length) { return undefined; } let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
+		for (let dot = 0; dot < at.x.length; dot++) { const size = at.size[dot]; left = Math.min(left, at.x[dot] - size); right = Math.max(right, at.x[dot] + size); top = Math.min(top, at.y[dot] - size); bottom = Math.max(bottom, at.y[dot] + size); }
+		const { clientWidth: wide, clientHeight: high } = element; const side = Math.min(48, wide * .13); const tools = wide > 220 ? 30 : 0; const above = Math.min(graph.areas?.length ? 40 : 22, high * .13); const below = Math.min(high * .35, (list.current?.offsetHeight ?? 40) + 32);
+		const zoom = Math.min(1.5, Math.max(FAR, Math.min((wide - side * 2 - tools) / Math.max(1, right - left), (high - above - below) / Math.max(1, bottom - top)))); return { x: (left + right) / 2 + tools / 2 / zoom, y: (top + bottom) / 2 + (below - above) / 2 / zoom, zoom };
+	};
+	const fit = () => { const to = whole(); if (to) { camera.current = { ...to, moved: false }; } };
+	/** A short move, so that the eye can follow it. */
+	const fly = (to: Camera, moved = true) => { if (isCalm()) { camera.current = { ...to, moved }; } else { const { x, y, zoom } = camera.current; flight.current = { from: { x, y, zoom }, to, start: performance.now() }; camera.current.moved = moved; } draw.current(); };
+	const zoomBy = (by: number) => { const { x, y, zoom } = flight.current?.to ?? camera.current; fly({ x, y, zoom: Math.min(CLOSE, Math.max(FAR, zoom * by)) }); };
+
 	useEffect(() => {
-		// What was there keeps its place, so the picture does not jump when a page is added.
-		const known = spots.current; spots.current = layoutGraph(graph, known, around); const still = matchMedia('(prefers-reduced-motion: reduce)').matches; const fresh = graph.nodes.filter(node => !known.has(node.id)).length; heat.current = Math.max(heat.current, fresh ? 1 : .15);
-		const settle = fresh > 3 || still ? Math.min(160, Math.ceil(120_000 / Math.max(1, graph.nodes.length))) : 0; for (let at = 0; at < settle; at++) { stepGraph(graph, spots.current, heat.current, forces); heat.current *= .975; } if (!camera.current.moved) { fit(); } draw.current();
-	}, [graph, around]);
-	useEffect(() => { const spot = centre && spots.current.get(centre.id); if (spot) { camera.current = { x: spot.x, y: spot.y, zoom: Math.max(.9, camera.current.zoom), moved: true }; draw.current(); } }, [centre]);
+		const before = layout.current; const now = new GraphLayout(graph, before, around); layout.current = now; const all = now.fresh === graph.nodes.length; setOver(-1); if (all) { camera.current.moved = false; flight.current = undefined; }
+		heat.current = Math.max(heat.current, now.fresh ? all ? 1 : .5 : .12);
+		// The first picture is nearly at rest already, as far as that is quick. The rest happens before your eyes.
+		if (now.fresh > 3 || isCalm()) { const start = performance.now(); const limit = isCalm() ? START_MS * 4 : START_MS; for (let step = 0; step < 220 && performance.now() - start < limit; step++) { now.step(heat.current, forces); heat.current *= .98; } if (isCalm()) { heat.current = 0; } }
+		if (!camera.current.moved) { fit(); } draw.current();
+	}, [graph]);
 	const first = useRef(true); useEffect(() => { if (first.current) { first.current = false; return; } heat.current = 1; draw.current(); }, [forces]);
+
 	useEffect(() => {
 		const element = canvas.current!; const context = element.getContext('2d')!; let frame = 0; let alive = true;
+		const scene = (): Scene => { const at = layout.current!; return { graph, layout: at, looks, near, over, chosen: around === undefined ? -1 : at.placeOf(around), ...(way ? { way: way.map(id => at.placeOf(id)).filter(place => place >= 0) } : {}), ...(shownOnly === undefined ? {} : { only: shownOnly }), arrows, names, dots, lines, dark }; };
 		const paint = () => {
-			frame = 0; if (!alive) { return; } const ratio = devicePixelRatio || 1; const wide = element.clientWidth; const high = element.clientHeight; if (!wide || !high) { return; } if (element.width !== Math.round(wide * ratio) || element.height !== Math.round(high * ratio)) { element.width = Math.round(wide * ratio); element.height = Math.round(high * ratio); }
-			if (heat.current > .02) { stepGraph(graph, spots.current, heat.current, forces); heat.current *= .96; if (!camera.current.moved) { fit(); } } const { x, y, zoom } = camera.current; const style = getComputedStyle(element); const text = style.getPropertyValue('--text') || '#222'; const back = style.getPropertyValue('--canvas') || (dark ? '#1f1f1f' : '#fff'); const line = dark ? '#5b6078' : '#c3c8d6'; const accent = style.getPropertyValue('--accent') || '#714eff';
-			context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, wide, high); context.translate(wide / 2, high / 2); context.scale(zoom, zoom); context.translate(-x, -y); const at = graph.nodes.map(node => spots.current.get(node.id)!); const lit = over >= 0 ? near[over] : undefined;
-			const point = (from: Spot, to: Spot, away: number, size: number) => { const turn = Math.atan2(to.y - from.y, to.x - from.x); const tipX = to.x - Math.cos(turn) * away; const tipY = to.y - Math.sin(turn) * away; context.beginPath(); context.moveTo(tipX, tipY); context.lineTo(tipX - Math.cos(turn - .45) * size, tipY - Math.sin(turn - .45) * size); context.lineTo(tipX - Math.cos(turn + .45) * size, tipY - Math.sin(turn + .45) * size); context.closePath(); context.fill(); };
-			for (const [a, b, both] of graph.edges) {
-				if (!at[a] || !at[b]) { continue; } const on = over === a || over === b; const width = (on ? 1.8 : 1) * lines / Math.max(.5, zoom); context.globalAlpha = lit && !on ? .25 : 1; context.strokeStyle = context.fillStyle = on ? accent : line; context.lineWidth = width; context.beginPath(); context.moveTo(at[a].x, at[a].y); context.lineTo(at[b].x, at[b].y); context.stroke();
-				if (arrows) { const size = 5 + width * 2.2; point(at[a], at[b], radius(b) + 1.5, size); if (both) { point(at[b], at[a], radius(a) + 1.5, size); } }
-			}
-			graph.nodes.forEach((node, index) => {
-				const spot = at[index]; if (!spot) { return; } const size = radius(index); const { colour, square } = looks[index]; context.globalAlpha = lit && index !== over && !lit.has(index) ? .25 : 1; context.beginPath(); if (square) { context.roundRect(spot.x - size, spot.y - size, size * 2, size * 2, 3); } else { context.arc(spot.x, spot.y, size, 0, Math.PI * 2); }
-				if (node.kind === 'missing') { context.fillStyle = back; context.fill(); context.setLineDash([3, 3]); context.strokeStyle = colour; context.lineWidth = 1.5; context.stroke(); context.setLineDash([]); } else { context.fillStyle = colour; context.fill(); }
-				if (node.id === around || index === over) { context.strokeStyle = accent; context.lineWidth = 2.5 / Math.max(.5, zoom); context.beginPath(); context.arc(spot.x, spot.y, size + 4, 0, Math.PI * 2); context.stroke(); }
-			});
-			// Names fade out with distance, the busiest pages last. A name goes above its dot when there is another one below it, and waits when there is no room at all.
-			context.textAlign = 'center'; context.textBaseline = 'top'; const font = 11.5 * (.7 + names * .3) / Math.min(zoom, 1.4); context.font = `500 ${font}px Inter, system-ui, sans-serif`; context.fillStyle = text; context.globalAlpha = 1; const taken: [number, number, number, number][] = [];
-			// Each area has its name above it, or below it when another one is in the way. The names of the dots leave room for it.
-			const large = 13 / zoom; const titles: { name: string; x: number; y: number }[] = [];
-			if (graph.areas?.length) {
-				const boxes = graph.areas.map(() => ({ left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity })); graph.nodes.forEach((node, index) => { const box = node.area === undefined ? undefined : boxes[node.area]; const spot = at[index]; if (box && spot) { const size = radius(index); box.left = Math.min(box.left, spot.x - size); box.right = Math.max(box.right, spot.x + size); box.top = Math.min(box.top, spot.y - size); box.bottom = Math.max(box.bottom, spot.y + size); } });
-				context.save(); context.font = `600 ${large}px Inter, system-ui, sans-serif`; const free = (box: [number, number, number, number]) => !taken.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
-				boxes.forEach((box, area) => { if (box.top === Infinity) { return; } const name = graph.areas![area].length > 32 ? graph.areas![area].slice(0, 31) + '…' : graph.areas![area]; const half = context.measureText(name).width / 2 + 3 / zoom; const x = (box.left + box.right) / 2; const place = [box.top - large * 1.9, box.bottom + font * 1.9].map((y): [number, number, number, number] => [x - half, y, x + half, y + large * 1.2]).find(free); if (place) { taken.push(place); titles.push({ name, x, y: place[1] }); } }); context.restore();
-			}
-			const named = graph.nodes.map((node, index) => ({ node, index, must: index === over || node.id === around })).filter(({ node, index, must }) => at[index] && (must || (lit ? lit.has(index) : names > 0 && zoom * (6 + node.links * 2) * names > 5))).sort((a, b) => Number(b.must) - Number(a.must) || b.node.links - a.node.links).slice(0, 500);
-			for (const { node, index, must } of named) {
-				const spot = at[index]; const name = node.title.length > 28 ? node.title.slice(0, 27) + '…' : node.title; const half = context.measureText(name).width / 2 + 2; const gap = radius(index) + 4 / Math.min(1, zoom);
-				const free = (from: number) => !taken.some(other => spot.x - half < other[2] && spot.x + half > other[0] && from < other[3] && from + font > other[1]); const top = [spot.y + gap, spot.y - gap - font].find(free) ?? (must ? spot.y + gap : undefined); if (top === undefined) { continue; } taken.push([spot.x - half, top, spot.x + half, top + font]);
-				// A thin edge in the colour of the background keeps a name readable on top of a line.
-				context.strokeStyle = back; context.lineWidth = 3 / zoom; context.lineJoin = 'round'; context.strokeText(name, spot.x, top); context.fillText(name, spot.x, top);
-			}
-			context.font = `600 ${large}px Inter, system-ui, sans-serif`; context.globalAlpha = lit ? .4 : 1; for (const { name, x: middle, y: top } of titles) { context.strokeStyle = back; context.lineWidth = 4 / zoom; context.lineJoin = 'round'; context.strokeText(name, middle, top); context.fillText(name, middle, top); }
-			if (heat.current > .02) { frame = requestAnimationFrame(paint); }
+			frame = 0; const at = layout.current; if (!alive || !at || at.graph !== graph) { return; } const ratio = devicePixelRatio || 1; const wide = element.clientWidth; const high = element.clientHeight; if (!wide || !high) { return; }
+			if (element.width !== Math.round(wide * ratio) || element.height !== Math.round(high * ratio)) { element.width = Math.round(wide * ratio); element.height = Math.round(high * ratio); }
+			if (heat.current > LEAST) { const start = performance.now(); do { at.step(heat.current, forces); heat.current *= .97; } while (heat.current > LEAST && performance.now() - start < FRAME_MS / 2); if (!camera.current.moved && !flight.current) { fit(); } }
+			if (flight.current) { const { from, to, start } = flight.current; const part = Math.min(1, (performance.now() - start) / 280); const ease = 1 - (1 - part) ** 3; const zoom = from.zoom * (to.zoom / from.zoom) ** ease; camera.current = { x: from.x + (to.x - from.x) * ease, y: from.y + (to.y - from.y) * ease, zoom, moved: camera.current.moved }; if (part === 1) { flight.current = undefined; } }
+			const style = getComputedStyle(element); const colour = (name: string, other: string) => style.getPropertyValue(name).trim() || other;
+			painter.current!.paint(context, scene(), camera.current, wide, high, ratio, { text: colour('--text', dark ? '#eee' : '#222'), back: colour('--canvas', dark ? '#1a1b26' : '#fff'), chosen: dark ? '#ff3d71' : '#e0134f' });
+			if (heat.current > LEAST || flight.current) { frame = requestAnimationFrame(paint); }
 		};
-		draw.current = () => { if (!frame && alive) { frame = requestAnimationFrame(paint); } }; draw.current(); const watch = new ResizeObserver(() => { if (!camera.current.moved) { fit(); } draw.current(); }); watch.observe(element);
-		const wheel = (event: WheelEvent) => { event.preventDefault(); const box = element.getBoundingClientRect(); const now = camera.current; const next = Math.min(4, Math.max(.05, now.zoom * Math.exp(-event.deltaY * .0015))); const px = event.clientX - box.left - box.width / 2; const py = event.clientY - box.top - box.height / 2; camera.current = { x: now.x + px / now.zoom - px / next, y: now.y + py / now.zoom - py / next, zoom: next, moved: true }; draw.current(); }; element.addEventListener('wheel', wheel, { passive: false });
-		return () => { alive = false; cancelAnimationFrame(frame); watch.disconnect(); element.removeEventListener('wheel', wheel); };
-	}, [graph, over, dark, around, near, looks, forces, arrows, names, dots, lines]);
+		draw.current = () => { if (!frame && alive) { frame = requestAnimationFrame(paint); } }; draw.current();
+		const watch = new ResizeObserver(() => { if (!camera.current.moved) { fit(); } draw.current(); }); watch.observe(element);
+		const wheel = (event: WheelEvent) => {
+			event.preventDefault(); flight.current = undefined; const box = element.getBoundingClientRect(); const now = camera.current; const next = Math.min(CLOSE, Math.max(FAR, now.zoom * Math.exp(-event.deltaY * (event.ctrlKey ? .008 : .0015))));
+			const px = event.clientX - box.left - box.width / 2; const py = event.clientY - box.top - box.height / 2; camera.current = { x: now.x + px / now.zoom - px / next, y: now.y + py / now.zoom - py / next, zoom: next, moved: true }; draw.current();
+		};
+		element.addEventListener('wheel', wheel, { passive: false }); return () => { alive = false; cancelAnimationFrame(frame); watch.disconnect(); element.removeEventListener('wheel', wheel); };
+	}, [graph, over, dark, around, way, near, looks, shownOnly, forces, arrows, names, dots, lines]);
+	useEffect(() => { const at = centre ? layout.current?.placeOf(centre.id) ?? -1 : -1; if (at >= 0) { fly({ x: layout.current!.x[at], y: layout.current!.y[at], zoom: Math.max(.9, camera.current.zoom) }); } }, [centre]);
+	// All of a way has to be in view.
+	useEffect(() => { const at = layout.current; const all = way?.map(id => at?.placeOf(id) ?? -1).filter(place => place >= 0); const element = canvas.current; if (!at || !element?.clientWidth || !all?.length) { return; } const xs = all.map(place => at.x[place]); const ys = all.map(place => at.y[place]); const left = Math.min(...xs); const right = Math.max(...xs); const top = Math.min(...ys); const bottom = Math.max(...ys); fly({ x: (left + right) / 2, y: (top + bottom) / 2, zoom: Math.min(1.3, Math.max(FAR, Math.min((element.clientWidth - 150) / Math.max(1, right - left), (element.clientHeight - 150) / Math.max(1, bottom - top)))) }); }, [way]);
 
-	const find = (event: { clientX: number; clientY: number }) => { const box = canvas.current!.getBoundingClientRect(); const { x, y, zoom } = camera.current; const px = (event.clientX - box.left - box.width / 2) / zoom + x; const py = (event.clientY - box.top - box.height / 2) / zoom + y; let best = -1; let close = Infinity; graph.nodes.forEach((node, index) => { const spot = spots.current.get(node.id); if (!spot) { return; } const away = Math.hypot(spot.x - px, spot.y - py) - radius(index); if (away < 6 / Math.min(1, zoom) && away < close) { close = away; best = index; } }); return { index: best, x: px, y: py }; };
+	const find = (event: { clientX: number; clientY: number }) => {
+		const box = canvas.current!.getBoundingClientRect(); const at = layout.current; const { x, y, zoom } = camera.current; const px = (event.clientX - box.left - box.width / 2) / zoom + x; const py = (event.clientY - box.top - box.height / 2) / zoom + y; let index = -1; let close = 6 / Math.min(1, zoom);
+		if (at) { for (let dot = 0; dot < at.x.length; dot++) { const away = Math.hypot(at.x[dot] - px, at.y[dot] - py) - at.size[dot] * dots * scaleOf(zoom) / zoom; if (away < close) { close = away; index = dot; } } } return { index: index < graph.nodes.length ? index : -1, x: px, y: py };
+	};
 	const down = (event: React.PointerEvent<HTMLCanvasElement>) => {
-		if (event.button) { return; } const element = event.currentTarget; element.setPointerCapture(event.pointerId); const start = find(event); const from = { x: event.clientX, y: event.clientY, camera: { ...camera.current } }; const spot = start.index >= 0 ? spots.current.get(graph.nodes[start.index].id) : undefined; let moved = false;
-		const move = (next: PointerEvent) => { moved ||= Math.hypot(next.clientX - from.x, next.clientY - from.y) > 4; if (!moved) { return; } if (spot) { camera.current.moved = true; const now = find(next); spot.x = now.x; spot.y = now.y; spot.held = true; heat.current = Math.max(heat.current, .3); } else { camera.current = { ...from.camera, x: from.camera.x - (next.clientX - from.x) / from.camera.zoom, y: from.camera.y - (next.clientY - from.y) / from.camera.zoom, moved: true }; } draw.current(); };
-		const up = (next: PointerEvent) => { element.removeEventListener('pointermove', move); element.removeEventListener('pointerup', up); element.removeEventListener('pointercancel', up); if (spot) { spot.held = false; } if (!moved && start.index >= 0 && next.type === 'pointerup') { onOpen(graph.nodes[start.index], next.ctrlKey || next.metaKey); } };
+		if (event.button) { return; } const element = event.currentTarget; element.setPointerCapture(event.pointerId); flight.current = undefined; const at = layout.current!; const start = find(event); const from = { x: event.clientX, y: event.clientY, camera: { ...camera.current } }; let moved = false;
+		const move = (next: PointerEvent) => {
+			moved ||= Math.hypot(next.clientX - from.x, next.clientY - from.y) > 4; if (!moved) { return; } camera.current.moved = true;
+			if (start.index >= 0) { const now = find(next); at.x[start.index] = now.x; at.y[start.index] = now.y; at.held = start.index; at.version++; heat.current = Math.max(heat.current, .3); } else { camera.current = { zoom: from.camera.zoom, x: from.camera.x - (next.clientX - from.x) / from.camera.zoom, y: from.camera.y - (next.clientY - from.y) / from.camera.zoom, moved: true }; } draw.current();
+		};
+		const up = (next: PointerEvent) => {
+			element.removeEventListener('pointermove', move); element.removeEventListener('pointerup', up); element.removeEventListener('pointercancel', up); at.held = -1; if (moved || next.type !== 'pointerup') { return; } const node = graph.nodes[start.index];
+			if (!node) { setOnly(undefined); onNothing?.(); } else if (next.shiftKey && onWay) { onWay(node); } else { onOpen(node, next.ctrlKey || next.metaKey); }
+		};
 		element.addEventListener('pointermove', move); element.addEventListener('pointerup', up); element.addEventListener('pointercancel', up);
 	};
-	const zoom = (by: number) => { camera.current = { ...camera.current, zoom: Math.min(4, Math.max(.05, camera.current.zoom * by)), moved: true }; draw.current(); }; const hovered = graph.nodes[over];
-	return <div className="page-graph"><canvas ref={canvas} role="img" aria-label={`${label}: ${graph.nodes.length} items and ${graph.edges.length} links`} style={{ cursor: over >= 0 ? 'pointer' : 'grab' }} onPointerDown={down} onPointerMove={event => { if (!event.buttons) { const { index } = find(event); if (index !== over) { setOver(index); } } }} onPointerLeave={() => setOver(-1)}/>
-		<div className="graph-tools"><button type="button" aria-label="Graph settings" title="Graph settings" aria-expanded={showing} onClick={onSettings}><SlidersHorizontal size={15}/></button><button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoom(1.25)}><Plus size={15}/></button><button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(.8)}><Minus size={15}/></button><button type="button" aria-label="Fit" title="Show everything" onClick={() => { fit(); draw.current(); }}><Scan size={15}/></button></div>
-		<ul className="graph-legend" aria-label="Colours">{legend.map(item => <li key={item.label}><i style={{ background: item.colour }} className={item.square ? 'is-square' : undefined}/>{item.label}</li>)}</ul>{hovered && <p className="graph-name" role="status">{hovered.title}<small>{looks[over]?.label} · {hovered.links === 1 ? '1 link' : hovered.links + ' links'}</small></p>}</div>;
+	const key = (event: React.KeyboardEvent) => {
+		const step = 60 / camera.current.zoom; const { x, y, zoom } = flight.current?.to ?? camera.current; const go = (dx: number, dy: number) => fly({ x: x + dx * step, y: y + dy * step, zoom });
+		switch (event.key) { case 'ArrowLeft': go(-1, 0); break; case 'ArrowRight': go(1, 0); break; case 'ArrowUp': go(0, -1); break; case 'ArrowDown': go(0, 1); break; case '+': case '=': zoomBy(1.3); break; case '-': zoomBy(1 / 1.3); break; case '0': { const to = whole(); if (to) { fly(to, false); } break; } case 'Escape': setOnly(undefined); onNothing?.(); break; default: return; } event.preventDefault();
+	};
+	const hovered = graph.nodes[over];
+	return <div className="page-graph"><canvas ref={canvas} role="img" tabIndex={0} aria-label={`${label}: ${graph.nodes.length} items and ${graph.edges.length} links. Arrow keys move it, plus and minus zoom, 0 shows everything.`} style={{ cursor: over >= 0 ? 'pointer' : 'grab' }} onPointerDown={down} onKeyDown={key} onPointerMove={event => { if (!event.buttons) { const { index } = find(event); if (index !== over) { setOver(index); } } }} onPointerLeave={() => setOver(-1)}/>
+		<div className="graph-tools"><button type="button" aria-label="Graph settings" title="Graph settings" aria-expanded={showing} onClick={onSettings}><SlidersHorizontal size={15}/></button><button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1.4)}><Plus size={15}/></button><button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / 1.4)}><Minus size={15}/></button><button type="button" aria-label="Fit" title="Show everything" onClick={() => { const to = whole(); if (to) { fly(to, false); } }}><Scan size={15}/></button></div>
+		<ul ref={list} className="graph-legend" aria-label="Colours">{legend.map(({ look: item, count }) => <li key={item.label}><button type="button" aria-pressed={shownOnly === item.label} title={shownOnly === item.label ? 'Show all colours again' : `Only ${item.label}: ${count}`} onClick={() => setOnly(shownOnly === item.label ? undefined : item.label)}><i style={{ color: tone(item.colour, dark) }} className={item.ring ? 'is-ring' : item.square ? 'is-square' : undefined}/>{item.label}</button></li>)}</ul>{hovered && <p className="graph-name" role="status">{hovered.title}<small>{looks[over]?.label} · {hovered.links === 1 ? '1 link' : hovered.links + ' links'}</small></p>}</div>;
 }
