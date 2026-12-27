@@ -24,7 +24,7 @@ import { resourceDefinition } from './fixture.ts';
 import { copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
-import { inheritedDependencies, isResourceContainer, visualAncestors, visualParentId } from './resourceHierarchy.ts';
+import { drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, visualAncestors, visualParentId } from './resourceHierarchy.ts';
 import { resourceTitle } from './resourceNaming.ts';
 
 export const LAYOUT = {
@@ -345,6 +345,38 @@ function arrangeItems(
 	const width = Math.max(...items.map(item => positions.get(item.id)!.x + item.box.width));
 	const height = Math.max(...items.map(item => positions.get(item.id)!.y + item.box.height));
 	return { positions, width, height };
+}
+
+/**
+ * Places for a few elements that stand in the same container, by what uses what. Each keeps its size, and a container
+ * keeps its contents as they are. The group stays where its top left corner was.
+ */
+export function arrangeTogether(architecture: Architecture, ids: readonly string[], pairs: readonly LayoutPair[] = layoutPairs(architecture)): Map<string, { x: number; y: number }> {
+	const members = architecture.resources.filter(resource => ids.includes(resource.id));
+	const box = (resource: Resource): Box => {
+		if (!isResourceContainer(resource)) { return leafBox(resource, architecture); }
+		const drawn = drawnDimensions(architecture, resource, 'visual');
+		return isIconContainer(resource) ? { width: cellWidth(drawn.width), height: LAYOUT.iconTop + drawn.height + LAYOUT.labelHeight } : drawn;
+	};
+	/** From the corner of a cell to the icon in it. A box fills its cell. */
+	const inset = (resource: Resource) => {
+		if (isResourceContainer(resource) && !isIconContainer(resource)) { return { x: 0, y: 0 }; }
+		const icon = isResourceContainer(resource) ? drawnDimensions(architecture, resource, 'visual').width : resourceIconSize(resource);
+		return { x: Math.round((cellWidth(icon) - icon) / 2), y: LAYOUT.iconTop };
+	};
+	const owner = new Map<string, string>(); const chosen = new Set(ids); const boxes = new Map(members.map(member => [member.id, box(member)]));
+	const anchors = new Map<string, Map<string, { x: number; y: number }>>(members.map(member => { const size = boxes.get(member.id)!; return [member.id, new Map([[member.id, { x: size.width / 2, y: size.height / 2 }]])]; }));
+	for (const resource of architecture.resources) {
+		const top = chosen.has(resource.id) ? resource : visualAncestors(architecture, resource).find(parent => chosen.has(parent.id)); if (!top) { continue; }
+		owner.set(resource.id, top.id); if (top === resource) { continue; }
+		const icon = resourceIconSize(resource) / 2; const from = top.positions.visual; const at = resource.positions.visual;
+		anchors.get(top.id)?.set(resource.id, { x: at.x - from.x + icon, y: at.y - from.y + icon });
+	}
+	const links = pairs.flatMap(([before, after]) => { const from = owner.get(before); const to = owner.get(after); return from && to && from !== to ? [{ from, fromAnchor: before, to, toAnchor: after }] : []; });
+	const { positions } = arrangeItems(members.map(member => ({ id: member.id, box: boxes.get(member.id)!, key: categoryKey(member), anchors: anchors.get(member.id)! })), links);
+	const corner = (axis: 'x' | 'y') => Math.min(...members.map(member => member.positions.visual[axis] - inset(member)[axis]));
+	const origin = { x: corner('x'), y: corner('y') };
+	return new Map(members.map(member => { const at = positions.get(member.id)!; const by = inset(member); return [member.id, { x: Math.round(origin.x + at.x + by.x), y: Math.round(origin.y + at.y + by.y) }]; }));
 }
 
 export interface ArrangeOptions {

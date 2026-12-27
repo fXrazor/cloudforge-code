@@ -724,6 +724,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		}
 		else if (action === 'delete') { repeatStep.current = null; dispatch({ type: 'canvas', command: { kind: 'delete', ids } }); }
 		else if (action === 'lock' || action === 'unlock') { dispatch({ type: 'canvas', command: { kind: 'lock', ids, locked: action === 'lock' } }); }
+		else if (action === 'layOut') { dispatch({ type: 'canvas', command: { kind: 'layOut', ids } }); }
 		else if (action === 'group') { dispatch({ type: 'canvas', command: { kind: 'group', ids, id: crypto.randomUUID() } }); }
 		else if (action === 'ungroup') { dispatch({ type: 'canvas', command: { kind: 'ungroup', ids } }); }
 		else if (action === 'frameSelection') {

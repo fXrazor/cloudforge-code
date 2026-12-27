@@ -50,9 +50,29 @@ export function parsePieces(value: unknown): Piece[] {
 	];
 }
 
+/** How many of each thing a message asks for: "5 vms" is five machines. The service reads them, and checks a build against them. */
+export type Amounts = Readonly<Record<string, number>>;
+
+/** Reads from `recallLibrary` the numbers in the message. */
+export function parseAmounts(value: unknown): Amounts {
+	const amounts = (value as { amounts?: unknown } | undefined)?.amounts;
+	return amounts && typeof amounts === 'object' ? Object.fromEntries(Object.entries(amounts).filter(([what, many]) => /^[a-z0-9_]{2,100}$/.test(what) && Number.isInteger(many) && many > 0 && many <= 100)) : {};
+}
+
+/** What the library has for a message, and the numbers in it. */
+export async function recallAll(host: Pick<AiStudioHost, 'callService'>, question: string, wait = WAIT_MS): Promise<{ readonly pieces: Piece[]; readonly amounts: Amounts }> {
+	const nothing = { pieces: [], amounts: {} };
+	const asked = host.callService<unknown>('recallLibrary', { query: question.slice(0, 6000) }).then(found => found.ok ? { pieces: parsePieces(found.value), amounts: parseAmounts(found.value) } : nothing, () => nothing);
+	return Promise.race([asked, new Promise<typeof nothing>(resolve => setTimeout(() => resolve(nothing), wait))]);
+}
+
 export async function recall(host: Pick<AiStudioHost, 'callService'>, question: string, wait = WAIT_MS): Promise<Piece[]> {
-	const asked = host.callService<unknown>('recallLibrary', { query: question.slice(0, 6000) }).then(found => found.ok ? parsePieces(found.value) : [], () => []);
-	return Promise.race([asked, new Promise<Piece[]>(resolve => setTimeout(() => resolve([]), wait))]);
+	return (await recallAll(host, question, wait)).pieces;
+}
+
+/** The numbers in a message, for the model. A design of the library has one of most things, so it has to say how many. */
+export function amountsText(amounts: Amounts): string | undefined {
+	return Object.keys(amounts).length ? `The message asks for a number of things. Send "quantities": ${JSON.stringify(amounts)} with cloudforge_build: CloudForge then makes that many, each with its own network card, and checks that none is missing. Correct the numbers when you read the message differently.` : undefined;
 }
 
 /** What the model is told. References only: the text itself would cost it more time than writing it saves. */

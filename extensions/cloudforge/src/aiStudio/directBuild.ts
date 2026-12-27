@@ -12,6 +12,7 @@ import { planTemplateImport, type HclFile } from '../templates/importPlan.ts';
 import { readAttributes, scanTerraformBlocks } from '../templates/hclScan.ts';
 import { asksForChange, asksForDesign, proposalIn, type BridgePart, type BridgeRequest } from './aiStudioModel.ts';
 import { withoutAttached } from './examQuestion.ts';
+import type { Amounts } from './library.ts';
 
 export type Cloud = 'azurerm' | 'aws' | 'google';
 
@@ -36,11 +37,29 @@ const CALLED: readonly (readonly [RegExp, Readonly<Record<Cloud, string>>])[] = 
 ];
 const ONLY_IN: readonly (readonly [RegExp, Cloud])[] = [[/^(?:vnet|nsg|aks)\b/, 'azurerm'], [/^(?:ec2|s3|eks|lambda)\b/, 'aws'], [/^gke\b/, 'google']];
 
-/** The resource type a message asks for, when it asks for one resource and nothing else. */
+const NUMBERS: readonly string[] = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const COUNTED = new RegExp(`^(?<many>\\d{1,3}|${NUMBERS.join('|')})(?: x)? (?<rest>.*[a-z])$`);
+
+/** How many of one thing a plain request asks for: "5 vms" is five times a vm. */
+function counted(thing: string): { readonly thing: string; readonly many: number } | undefined {
+	const found = COUNTED.exec(thing)?.groups;
+	if (!found) { return { thing, many: 1 }; }
+	const many = NUMBERS.indexOf(found.many) + 2;
+	const wanted = many > 1 ? many : Number(found.many);
+	return wanted > 0 && wanted <= 100 ? { thing: found.rest.replace(/^(?:new|separate|more|identical) /, '').replace(/(?<=[^s])s$/, ''), many: wanted } : undefined;
+}
+
+/** How many a plain request asks for. */
+export function plainAmount(text: string): number {
+	return counted(PLAIN.exec(text.trim())?.groups?.thing.toLowerCase().trim() ?? '')?.many ?? 1;
+}
+
+/** The resource type a message asks for, when it asks for one resource, or some of the same, and nothing else. */
 export function plainRequest(text: string, open: Cloud | undefined): string | undefined {
 	const found = PLAIN.exec(text.trim())?.groups;
 	if (!found) { return undefined; }
-	let thing = found.thing.toLowerCase();
+	let thing = counted(found.thing.toLowerCase())?.thing;
+	if (!thing) { return undefined; }
 	const said = CLOUD_WORDS.filter(([word]) => word.test(`${thing} ${found.where?.toLowerCase() ?? ''}`)).map(([, cloud]) => cloud);
 	for (const [word] of CLOUD_WORDS) { thing = thing.replace(word, ' '); }
 	thing = thing.replace(/\s+/g, ' ').trim();
@@ -217,7 +236,7 @@ export function directBuild(input: { readonly target: string; readonly template:
 export interface DirectCanvas {
 	/** The build call for a plain request, and what to say when it is on the canvas or waits for Apply. `tool` is the build tool the agent has. */
 	plan(text: string, tool: string, chat: boolean): Promise<{
-		readonly input: { readonly title: string; readonly hcl?: string; readonly use?: string }; readonly said: string; readonly waits: string;
+		readonly input: { readonly title: string; readonly hcl?: string; readonly use?: string; readonly quantities?: Amounts }; readonly said: string; readonly waits: string;
 		/** Set when this is only the start of what was asked for: what the model hears before it adds the rest. */
 		readonly then?: string;
 	} | undefined>;
@@ -225,6 +244,8 @@ export interface DirectCanvas {
 	land(proposalId: string): Promise<boolean>;
 	/** What the library has for a request, for the model. One that `reads` fast gets checked blocks to copy from, when no design already is what was asked for. */
 	lookup(text: string, reads?: boolean): Promise<string | undefined>;
+	/** How many of each thing a request names. */
+	amounts?(text: string): Promise<Amounts>;
 	/** Draws on the open canvas and says how that went. Undefined when the agent with this build tool works on another architecture. */
 	draw(what: DesignDrawing | { readonly mermaid: string }, tool: string): Promise<string | undefined>;
 	/** Shows on the canvas that an agent with this build tool began on something, or with no `doing` that it ended. */
@@ -280,7 +301,10 @@ export class DirectLane {
 		if (step !== 'plan' || !asked) { return {}; }
 		const { said, plan } = await this.without(asked, tool, false);
 		if (said || plan) { return { said, ...plan }; }
-		return asksForChange(asked) && !asksForDrawing(asked) ? { change: true, facts: await this.canvas.lookup(asked, true) } : {};
+		if (!asksForChange(asked) || asksForDrawing(asked)) { return {}; }
+		// The engine sends the numbers along itself when the model leaves them out.
+		const [facts, quantities] = await Promise.all([this.canvas.lookup(asked, true), this.canvas.amounts?.(asked)]);
+		return { change: true, facts, ...(quantities && Object.keys(quantities).length ? { quantities } : {}) };
 	}
 
 	/** `parts` is the whole answer. Without it the model answers `request`. */

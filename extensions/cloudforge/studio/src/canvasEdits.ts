@@ -351,6 +351,10 @@ const runs: Readonly<Record<string, Run>> = {
 		}
 		if (on_delete !== undefined) { const now = line() ?? fail(`“${plain(name)}” does not point at another table.`); editor.canvas({ kind: 'relation', id: now.id, patch: { onDelete: on_delete as 'cascade' } }, 'That is already the rule.'); editor.say(`When that row is deleted: ${on_delete}`); }
 	},
+	lay_out(editor, { on }) {
+		const ids = on as string[]; const names = list(ids.map(id => editor.name(id))); for (const id of ids) { editor.resource(id); }
+		editor.canvas({ kind: 'layOut', ids }, `${names} already ${ids.length > 1 ? 'stand' : 'stands'} like that, or something in it is locked.`); editor.say(`Lay out ${names} by what uses what`);
+	},
 	tidy_tables(editor, { on }) { const ids = on as string[] | undefined ?? editor.architecture.items.filter(item => item.table).map(item => item.id); editor.canvas({ kind: 'tidyTables', ids }, 'There are no two tables that need it.'); editor.say(`Lay out ${schemaSize(ids.length, 0)} by their relations`); },
 	draw_design(editor, { what, near }) {
 		const drawing = designDrawing(what as DesignDrawing, editor.architecture, () => editor.id()) ?? fail('The design has no resources yet.'); const count = editor.architecture.resources.length; editor.place(drawing, near as string | undefined);

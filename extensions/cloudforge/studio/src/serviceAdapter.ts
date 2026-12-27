@@ -27,6 +27,7 @@ import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
 import { fieldAliases } from './fieldBindings.ts';
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
+import { resourceCanvasBounds, type CanvasBounds } from './resourceBounds.ts';
 import { copiesOf, copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { rebaseSnapshot } from './historyRebase.ts';
@@ -316,22 +317,6 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 		return parentType === 'azurerm_resource_group' || parentType === 'aws_resourcegroups_group' || parentType === 'google_project';
 	}
 	return containerRules(child).parents.includes(parentType);
-}
-
-interface CanvasBounds { left: number; top: number; right: number; bottom: number }
-
-/** Icons, labels, and container rect actually drawn for a resource. */
-function resourceCanvasBounds(resource: Resource, architecture: Pick<Architecture, 'variables'>): CanvasBounds {
-	const { x, y } = resource.positions.visual;
-	if (isResourceContainer(resource)) {
-		const width = resource.containerSize?.width ?? LAYOUT.minContainerWidth;
-		const height = resource.containerSize?.height ?? LAYOUT.emptyHeight;
-		return { left: x, top: y, right: x + width, bottom: y + height };
-	}
-	const icon = resourceIconSize(resource);
-	const labelWidth = Math.max(LAYOUT.cellWidth, icon + 108);
-	const left = x + icon / 2 - labelWidth / 2; const reach = copiesReach(resource, architecture, icon);
-	return { left, top: y - LAYOUT.iconTop, right: left + labelWidth + reach.x, bottom: y + icon + LAYOUT.labelHeight + reach.y };
 }
 
 function unionBounds(architecture: Pick<Architecture, 'variables'>, resources: readonly Resource[], items: Architecture['items'] = []): CanvasBounds | undefined {
