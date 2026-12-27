@@ -11,12 +11,12 @@ import { layoutGraph, stepGraph, type Forces, type Spot } from './graphLayout.ts
 /** How a dot looks, and what its colour stands for. */
 export interface Look { readonly label: string; readonly colour: string; readonly square?: boolean }
 interface Props {
-	readonly graph: Graph; /** The page with a ring around it. */ readonly around?: string; readonly look: (node: GraphNode) => Look; readonly forces: Forces; readonly settings: Pick<GraphSettings, 'arrows' | 'names' | 'dots' | 'lines'>;
+	readonly graph: Graph; /** The page with a ring around it. */ readonly around?: string; /** Brings an item to the middle. A new object each time, also for the same one. */ readonly centre?: { readonly id: string }; readonly look: (node: GraphNode) => Look; readonly forces: Forces; readonly settings: Pick<GraphSettings, 'arrows' | 'names' | 'dots' | 'lines'>;
 	readonly dark: boolean; readonly label: string; readonly showing: boolean; readonly onSettings: () => void; readonly onOpen: (node: GraphNode, beside: boolean) => void;
 }
 
 /** Pages as dots and links as lines. Drag to move, scroll to zoom, click to open. */
-export function PageGraph({ graph, around, look, forces, settings, dark, label, showing, onSettings, onOpen }: Props) {
+export function PageGraph({ graph, around, centre, look, forces, settings, dark, label, showing, onSettings, onOpen }: Props) {
 	const canvas = useRef<HTMLCanvasElement>(null); const spots = useRef(new Map<string, Spot>()); /** Until somebody moves the picture, it keeps everything in view. */ const camera = useRef({ x: 0, y: 0, zoom: 1, moved: false }); const [over, setOver] = useState<number>(-1); const draw = useRef<() => void>(() => undefined); const heat = useRef(0);
 	const near = useMemo(() => { const out = graph.nodes.map(() => new Set<number>()); for (const [a, b] of graph.edges) { out[a].add(b); out[b].add(a); } return out; }, [graph]); const looks = useMemo(() => graph.nodes.map(look), [graph, look]);
 	const legend = useMemo(() => { const counts = new Map<string, { look: Look; count: number }>(); for (const item of looks) { const held = counts.get(item.label); if (held) { held.count++; } else { counts.set(item.label, { look: item, count: 1 }); } } return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 12).map(item => item.look); }, [looks]);
@@ -31,6 +31,7 @@ export function PageGraph({ graph, around, look, forces, settings, dark, label, 
 		const known = spots.current; spots.current = layoutGraph(graph, known, around); const still = matchMedia('(prefers-reduced-motion: reduce)').matches; const fresh = graph.nodes.filter(node => !known.has(node.id)).length; heat.current = Math.max(heat.current, fresh ? 1 : .15);
 		const settle = fresh > 3 || still ? Math.min(160, Math.ceil(120_000 / Math.max(1, graph.nodes.length))) : 0; for (let at = 0; at < settle; at++) { stepGraph(graph, spots.current, heat.current, forces); heat.current *= .975; } if (!camera.current.moved) { fit(); } draw.current();
 	}, [graph, around]);
+	useEffect(() => { const spot = centre && spots.current.get(centre.id); if (spot) { camera.current = { x: spot.x, y: spot.y, zoom: Math.max(.9, camera.current.zoom), moved: true }; draw.current(); } }, [centre]);
 	const first = useRef(true); useEffect(() => { if (first.current) { first.current = false; return; } heat.current = 1; draw.current(); }, [forces]);
 	useEffect(() => {
 		const element = canvas.current!; const context = element.getContext('2d')!; let frame = 0; let alive = true;
@@ -50,6 +51,13 @@ export function PageGraph({ graph, around, look, forces, settings, dark, label, 
 			});
 			// Names fade out with distance, the busiest pages last. A name goes above its dot when there is another one below it, and waits when there is no room at all.
 			context.textAlign = 'center'; context.textBaseline = 'top'; const font = 11.5 * (.7 + names * .3) / Math.min(zoom, 1.4); context.font = `500 ${font}px Inter, system-ui, sans-serif`; context.fillStyle = text; context.globalAlpha = 1; const taken: [number, number, number, number][] = [];
+			// Each area has its name above it, or below it when another one is in the way. The names of the dots leave room for it.
+			const large = 13 / zoom; const titles: { name: string; x: number; y: number }[] = [];
+			if (graph.areas?.length) {
+				const boxes = graph.areas.map(() => ({ left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity })); graph.nodes.forEach((node, index) => { const box = node.area === undefined ? undefined : boxes[node.area]; const spot = at[index]; if (box && spot) { const size = radius(index); box.left = Math.min(box.left, spot.x - size); box.right = Math.max(box.right, spot.x + size); box.top = Math.min(box.top, spot.y - size); box.bottom = Math.max(box.bottom, spot.y + size); } });
+				context.save(); context.font = `600 ${large}px Inter, system-ui, sans-serif`; const free = (box: [number, number, number, number]) => !taken.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
+				boxes.forEach((box, area) => { if (box.top === Infinity) { return; } const name = graph.areas![area].length > 32 ? graph.areas![area].slice(0, 31) + '…' : graph.areas![area]; const half = context.measureText(name).width / 2 + 3 / zoom; const x = (box.left + box.right) / 2; const place = [box.top - large * 1.9, box.bottom + font * 1.9].map((y): [number, number, number, number] => [x - half, y, x + half, y + large * 1.2]).find(free); if (place) { taken.push(place); titles.push({ name, x, y: place[1] }); } }); context.restore();
+			}
 			const named = graph.nodes.map((node, index) => ({ node, index, must: index === over || node.id === around })).filter(({ node, index, must }) => at[index] && (must || (lit ? lit.has(index) : names > 0 && zoom * (6 + node.links * 2) * names > 5))).sort((a, b) => Number(b.must) - Number(a.must) || b.node.links - a.node.links).slice(0, 500);
 			for (const { node, index, must } of named) {
 				const spot = at[index]; const name = node.title.length > 28 ? node.title.slice(0, 27) + '…' : node.title; const half = context.measureText(name).width / 2 + 2; const gap = radius(index) + 4 / Math.min(1, zoom);
@@ -57,6 +65,7 @@ export function PageGraph({ graph, around, look, forces, settings, dark, label, 
 				// A thin edge in the colour of the background keeps a name readable on top of a line.
 				context.strokeStyle = back; context.lineWidth = 3 / zoom; context.lineJoin = 'round'; context.strokeText(name, spot.x, top); context.fillText(name, spot.x, top);
 			}
+			context.font = `600 ${large}px Inter, system-ui, sans-serif`; context.globalAlpha = lit ? .4 : 1; for (const { name, x: middle, y: top } of titles) { context.strokeStyle = back; context.lineWidth = 4 / zoom; context.lineJoin = 'round'; context.strokeText(name, middle, top); context.fillText(name, middle, top); }
 			if (heat.current > .02) { frame = requestAnimationFrame(paint); }
 		};
 		draw.current = () => { if (!frame && alive) { frame = requestAnimationFrame(paint); } }; draw.current(); const watch = new ResizeObserver(() => { if (!camera.current.moved) { fit(); } draw.current(); }); watch.observe(element);
@@ -72,7 +81,7 @@ export function PageGraph({ graph, around, look, forces, settings, dark, label, 
 		element.addEventListener('pointermove', move); element.addEventListener('pointerup', up); element.addEventListener('pointercancel', up);
 	};
 	const zoom = (by: number) => { camera.current = { ...camera.current, zoom: Math.min(4, Math.max(.05, camera.current.zoom * by)), moved: true }; draw.current(); }; const hovered = graph.nodes[over];
-	return <div className="page-graph"><canvas ref={canvas} role="img" aria-label={`${label}: ${graph.nodes.length} pages and ${graph.edges.length} links`} style={{ cursor: over >= 0 ? 'pointer' : 'grab' }} onPointerDown={down} onPointerMove={event => { if (!event.buttons) { const { index } = find(event); if (index !== over) { setOver(index); } } }} onPointerLeave={() => setOver(-1)}/>
+	return <div className="page-graph"><canvas ref={canvas} role="img" aria-label={`${label}: ${graph.nodes.length} items and ${graph.edges.length} links`} style={{ cursor: over >= 0 ? 'pointer' : 'grab' }} onPointerDown={down} onPointerMove={event => { if (!event.buttons) { const { index } = find(event); if (index !== over) { setOver(index); } } }} onPointerLeave={() => setOver(-1)}/>
 		<div className="graph-tools"><button type="button" aria-label="Graph settings" title="Graph settings" aria-expanded={showing} onClick={onSettings}><SlidersHorizontal size={15}/></button><button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoom(1.25)}><Plus size={15}/></button><button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(.8)}><Minus size={15}/></button><button type="button" aria-label="Fit" title="Show everything" onClick={() => { fit(); draw.current(); }}><Scan size={15}/></button></div>
 		<ul className="graph-legend" aria-label="Colours">{legend.map(item => <li key={item.label}><i style={{ background: item.colour }} className={item.square ? 'is-square' : undefined}/>{item.label}</li>)}</ul>{hovered && <p className="graph-name" role="status">{hovered.title}<small>{looks[over]?.label} · {hovered.links === 1 ? '1 link' : hovered.links + ' links'}</small></p>}</div>;
 }

@@ -11,9 +11,23 @@ Dale wants an agent that builds and documents a design to leave an index, so tha
 - The service makes it from the files (`service/src/project_index` in cloudforge-backend), so nobody has to keep it up. It is kept outside the project, follows an architecture through rename, delete and restore, and goes when the architecture is deleted for good.
 - In this repository only the name of the tool in the chat is new (`TOOL_LABELS` in `aiStudioModel.ts`), and decision 38 in docs/cloudforge/agent-and-quiz-studio.md.
 
-Not tried: the Windows app, and a real model that chooses the tool by itself.
+Second part, the same day. Dale: "build 5 projects and document it", the record has to live and move with the project, learn from Graphify, a graph in the activity bar, and a list of what needs work that other agents can pick up.
 
-Open: who built what is kept on this computer, so it does not travel with a project to another one. An agent works on one architecture and cannot make a new one, so "build five projects" needs the person to make five architectures first.
+- **Several architectures.** CloudForge's own agents make them in the open project, build in each and write a page about each. What belongs to another architecture is not drawn on the open canvas: `architectureIn` in `buildDraft.ts` reads the argument while it is being written, and `elsewhere()` in `aiStudio.ts` keeps its changes, papers and labs away. A message that asks for several puts no ready-made design on the open canvas first (`asksForSeveral`).
+- **The record of the work** is `.cloudforge/work.jsonl` in each architecture. Only the service writes it. Importing a ZIP from CloudForge keeps it (`WORK_FILE` in `projectBundle.ts`).
+- **The project graph** has its own icon in the activity bar, and "Open the graph wide" gives it a tab. It shows the Terraform, pages and notes of every architecture with their links. Search it, colour it by kind, architecture or part, follow one item in steps, open it on the canvas or in its file. Three lists: Details, To improve, Work. A point in To improve goes to the AI Studio with one button: it opens the right architecture and fills the message box, and the person sends it.
+  - Extension: `src/projectGraph/projectGraphModel.ts` (all rules, no `vscode`, tested), `index.ts` (the view and the tab). Webview: `studio/src/projectGraph/`. It draws with the page graph (`PageGraph.tsx`), so a repair there helps both. Data: `readProjectGraph` of the service.
+  - The graph beside a page and the one of the documents stay. They answer another question: what is around this page.
+  - To look at it without the app: `node build.ts` in `extensions/cloudforge/studio`, serve `dist` and open `project-graph.html` (`?dark`, `?wide`, or `?real` with an answer of the service saved as `dist/project-graph.json`).
+
+Not tried: the Windows app, and a real model that chooses the tools by itself.
+
+What another agent can improve next, most useful first (the list for the service is in its own HANDOFF.md):
+
+1. Run "build 5 projects and document it" with a real model, and look at the tokens and at what stays open at the end.
+2. An agent cannot arrange or annotate the canvas of an architecture that is not open (`cloudforge_live_canvas`). Its drawing is laid out by itself when it is opened. Flow diagrams for made architectures are in their page, not on their canvas.
+3. The findings of Validate and of the review rules are not on the To improve list yet.
+4. In a large graph the names show only when you zoom in. Showing the parts first and opening one on a click would read better.
 
 ## Merged on 27 December 2026
 

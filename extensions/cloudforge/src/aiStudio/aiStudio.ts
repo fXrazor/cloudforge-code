@@ -121,7 +121,7 @@ import { amountsText, parseAmounts, parseBase, piecesText, recall, recallAll } f
 import { chatContext, taggedElements } from './chatContext.ts';
 import { pageAnswerText, pagePrompt, parsePageAsk, type PageAnswer } from './pageAi.ts';
 import { passagesText, type Passage } from '../documents/passages.ts';
-import { AgentDrafts, DraftReader, teamOf } from './buildDraft.ts';
+import { AgentDrafts, DraftReader, isElsewhere, teamOf } from './buildDraft.ts';
 import { agentFileName, createAgent, ownAgents, ownAgentsFolder } from './ownAgents.ts';
 import type { LabTemplate } from '../templates/libraryPanel';
 
@@ -1215,7 +1215,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		const papers = papersIn(answer);
 		if (!papers.length) { this.render(); return; }
-		const change = turn.flatMap(item => item.kind === 'tool' ? proposalIn(item.name, item.output) ?? [] : []).at(-1);
+		const change = turn.flatMap(item => item.kind === 'tool' && !this.elsewhere(item.input) ? proposalIn(item.name, item.output) ?? [] : []).at(-1);
 		const id = `papers-${this.transcript.items.length}`;
 		// Pages that nobody asked for wait for a click.
 		const state = change ? 'waiting' : wanted === 'asked' ? 'working' : 'offered';
@@ -2027,7 +2027,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		} else {
 			if (!graph) { return; }
 			this.agentScope = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
-			if (!this.agentDrafts.write(call, agent, text, () => new Set(graph.nodes.flatMap(node => nodeAddress(node) ?? [])), this.pieces)) { return; }
+			if (!this.agentDrafts.write(call, agent, text, () => new Set(graph.nodes.flatMap(node => nodeAddress(node) ?? [])), this.pieces, this.host.architectureName())) { return; }
 		}
 		this.showAgentDraft();
 	}
@@ -2048,15 +2048,22 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private writing(toolId: string, name: string, text: string, part = false): void {
 		const graph = this.host.getGraph();
 		if (!BUILD_TOOL.test(name) || !graph) { return; }
+		const project = part ? this.project() : undefined;
+		// The Builders' own calls do not say it: the engine puts in the architecture of the project they write for.
+		if (this.elsewhere(project?.input)) { return; }
 		// A correction goes on with what is drawn. After a change that can be applied, a new design starts.
 		if (!this.draft || this.draft.data.proposalId && !this.draft.reader.has(toolId)) {
 			const known = new Set(graph.nodes.flatMap(node => nodeAddress(node) ?? []));
-			this.draft = { reader: new DraftReader(known, this.pieces), data: { workspaceId: graph.workspaceId, architectureId: graph.architectureId, title: '', nodes: [], state: 'writing' } };
+			this.draft = { reader: new DraftReader(known, this.pieces, this.host.architectureName()), data: { workspaceId: graph.workspaceId, architectureId: graph.architectureId, title: '', nodes: [], state: 'writing' } };
 		}
-		if (!part) { this.draft.toolId = toolId; }
-		const project = part ? this.project() : undefined;
 		const found = this.draft.reader.add(text, toolId);
+		if (!part && !this.draft.reader.isAway(toolId)) { this.draft.toolId = toolId; }
 		if (!found) { return; }
+		if (this.draft.reader.isEmpty) {
+			// It is for another architecture. The reader stays, because it knows this call.
+			this.host.setBuildDraft?.(this.draft.data, null);
+			return;
+		}
 		const title = (project?.input as { title?: string } | undefined)?.title;
 		this.setDraft({ ...this.draft.data, title: title ?? found.title, ...this.credited(found.nodes, project?.input), state: 'writing' });
 		const last = found.nodes.at(-1)?.address;
@@ -2075,6 +2082,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (this.draft && found) { this.setDraft({ ...this.draft.data, ...this.credited(found.nodes, part ? this.project()?.input : undefined) }); }
 	}
 
+	/** Whether a tool call worked on another architecture than the one on the canvas. */
+	private elsewhere(input: unknown): boolean {
+		const name = (input as { architecture?: unknown } | undefined)?.architecture;
+		return typeof name === 'string' && !!name.trim() && isElsewhere(name.trim(), this.host.architectureName());
+	}
+
 	/** The team build that runs now. */
 	private project(): Extract<StudioItem, { kind: 'tool' }> | undefined {
 		return this.transcript.items.findLast(item => item.kind === 'tool' && item.name === PROJECT_TOOL && item.status === 'running') as Extract<StudioItem, { kind: 'tool' }> | undefined;
@@ -2088,7 +2101,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private wrote(toolId: string): void {
 		const tool = this.transcript.items.find(item => item.kind === 'tool' && item.id === toolId);
-		if (tool?.kind !== 'tool' || !BUILD_TOOL.test(tool.name)) { return; }
+		if (tool?.kind !== 'tool' || !BUILD_TOOL.test(tool.name) || this.elsewhere(tool.input)) { return; }
 		if (tool.status === 'running' && tool.input !== undefined) { this.written(toolId, tool.name, tool.input); }
 		if (this.draft?.toolId !== toolId) { return; }
 		if (tool.status === 'running') {
@@ -2130,7 +2143,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** An agent proposed a template: its quiz belongs to this architecture too. */
 	private noteLab(toolId: string): void {
 		const tool = this.transcript.items.find(item => item.kind === 'tool' && item.id === toolId);
-		const input = tool?.kind === 'tool' && tool.name.endsWith('cloudforge_scaffold_from_template') ? tool.input as { templateId?: unknown } | undefined : undefined;
+		const input = tool?.kind === 'tool' && tool.name.endsWith('cloudforge_scaffold_from_template') && !this.elsewhere(tool.input) ? tool.input as { templateId?: unknown } | undefined : undefined;
 		const graph = this.host.getGraph();
 		if (graph && typeof input?.templateId === 'string') {
 			void this.labText(input.templateId).then(found => found && this.labAdded(graph.architectureId, { id: input.templateId as string, name: found.name }));
@@ -2173,7 +2186,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** A change an agent sent for review is shown in the conversation, where the person asked for it. */
 	private async showChange(toolId: string): Promise<void> {
 		const tool = this.transcript.items.find(item => item.kind === 'tool' && item.id === toolId);
-		const id = tool?.kind === 'tool' ? proposalIn(tool.name, tool.output) : undefined;
+		const id = tool?.kind === 'tool' && !this.elsewhere(tool.input) ? proposalIn(tool.name, tool.output) : undefined;
 		if (!id || !this.host.changes || this.transcript.items.some(item => item.kind === 'change' && item.id === id)) { return; }
 		const turn = this.chatGeneration;
 		const read = await this.host.changes.read(id).catch(() => undefined);

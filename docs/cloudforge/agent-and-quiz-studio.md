@@ -44,6 +44,9 @@ Written before the first change to the panel. A change that touches a row marked
 | The pages and the diagram that go with a design | `src/aiStudio/designPapers.ts`, `src/documents/index.ts` (`addPapers`, `withdrawPapers`), skill `cloudforge-documentation` |
 | Live edits of several agents | service `src/live/` |
 | Agent marks on the canvas | `src/canvas/protocol.ts` (`CanvasAgents`), `studio/src/AgentMarks.tsx` |
+| The index of a project, open points, groups, the record of the work | service `src/project_index/`, `src/work_journal.rs` |
+| Several architectures by one agent | service `src/own_projects.rs`, `src/mcp_grants.rs`; `architectureIn` in `src/aiStudio/buildDraft.ts` keeps them off the open canvas |
+| The project graph in the activity bar | `src/projectGraph/`, `studio/src/projectGraph/`, drawn by `studio/src/documents/PageGraph.tsx`; service `src/project_index/picture.rs` |
 | CloudForge Superpower | cloudforge-agent `packages/cloudforge-context/src/superpower.ts`, `packages/cloudforge-plugin/skills/` |
 | Whole projects in parts | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs`, drawn by `buildDraft.ts` |
 | OpenRouter: models, prices, routing | `src/ai/openRouter.ts` |
@@ -104,6 +107,9 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 36. **A mistake is told once.** An agent that sends the same design again means it, and gets a warning with it. Otherwise a rule that is wrong in one case would stop the work for good.
 37. **Agents are told what is hard to read; they do not have to see it.** A model reads coordinates badly. `boardQuality.ts` measures overlaps and gives the edit that fixes them.
 38. **The index of a project is made by the service, not written by agents.** An index that agents keep up can be forgotten or wrong. `service/src/project_index` makes it from the files, the pages, the proposals and the live edits, so it is right for every agent, also after an edit by hand. Agents write one thing that cannot be read from files: why, as a page that names the blocks by address.
+39. **An agent makes the architectures it is asked for, and reaches no others.** "Build 5 projects" gives five new architectures in the open project (`cloudforge_new_architecture`). Its access grows by exactly those. What it made and the person has not touched is written at once, because nobody's work is in it; after that its changes wait for the person as everywhere. Agents that a person connected themselves do not get this.
+40. **The record of the work lies with the work.** Who built what, what waits and what was turned down is in `.cloudforge/work.jsonl` of each architecture, so it is there on another computer too. One line for each piece of work, so that Git can merge two copies.
+41. **One graph, not one for code and one for pages.** The Terraform, the pages, the notes on the canvas and the links between them are one index. Agents ask it with `cloudforge_explore`; the person sees the same one in the Graph view of the activity bar. Two graphs would cost twice and disagree. The view reads it only while it is visible, and its To improve list is the same list of open points that agents get.
 
 ## The right number, and a design that reads well
 
@@ -168,6 +174,7 @@ node build/cloudforge/checkAiStudio.ts "$env:LOCALAPPDATA\Programs\CloudForge\re
 
 - Limits: 32 agents in one architecture, 60 claims per agent, 40 edits in one call, claims end after 10 minutes. Orca's coordinator runs at most 4 workers at a time. CloudForge adds no limit of its own to the number of terminals.
 - An agent cannot start a plan or a deployment. That stays with a person in Deployment Center.
+- An agent makes at most 20 architectures in one conversation. It cannot change one that existed before and is not open, and it cannot move or annotate things on the canvas of one that is not open.
 - Asking one agent to hand out work to others goes through Orca's task graph (`orchestration.*`). CloudForge's own team, planner, builder and reviewer, is the guided design in the Chat tab.
 - Building architectures for a whole question bank at once is not there. One question becomes one architecture, and only for questions about what can be connected with what (network security groups, route tables and NAT gateways with subnets). Other questions get the tutor and the official page.
 - Scanned documents and pictures of text are not read.

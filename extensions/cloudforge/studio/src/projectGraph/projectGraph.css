@@ -1,0 +1,33 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/* The project graph: from a narrow side bar to a whole tab. */
+.studio.documents.project-graph { display: flex; flex-direction: column; min-width: 0; container: project-graph / size; }
+.project-graph { --panel-solid: var(--vscode-sideBar-background, var(--surface)); }
+.graph-wait { display: grid; gap: 12px; justify-items: start; padding: 24px 18px; color: var(--muted); line-height: 1.5; }
+.graph-bar { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 2px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.graph-bar .graph-search { position: relative; display: block; } .graph-search svg { position: absolute; top: 9px; left: 9px; color: var(--muted); pointer-events: none; } .graph-search input { min-height: 32px; padding-left: 29px; }
+.graph-bar select { min-height: 30px; } .graph-bar select:first-of-type { grid-column: 1; } .graph-bar select:last-of-type { grid-column: 1 / -1; grid-row: 3; }
+.graph-stage { flex: 1 1 0; min-height: 120px; height: auto; }
+.graph-found { position: absolute; z-index: 3; top: 48px; right: 10px; left: 10px; max-height: 60%; margin: 0; padding: 5px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-solid); box-shadow: 0 10px 28px #14233733; list-style: none; }
+.graph-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 8px; border: 0; border-radius: 6px; text-align: left; } .graph-row:hover { background: var(--hover); } .graph-row > i { flex: none; width: 9px; height: 9px; border-radius: 50%; } .graph-row > i.is-square { border-radius: 2px; }
+.graph-row > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .graph-row > small { flex: 0 1 auto; max-width: 45%; overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.graph-none { margin: 0; padding: 8px; color: var(--muted); font-size: 12.5px; line-height: 1.5; } .graph-note { flex: none; margin: 0; padding: 6px 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.graph-details { display: flex; flex: 0 1 46%; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); } .graph-details.is-folded { flex: none; }
+.graph-details > nav { display: flex; flex: none; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--border); } .graph-details.is-folded > nav { border-bottom: 0; } .graph-details > nav > [role="tab"] { min-height: 34px; padding: 0 9px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.graph-details > nav > [role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; } .graph-details > nav > .tab-tool { margin-left: auto; } .graph-details.is-folded > nav > .tab-tool svg { rotate: 180deg; }
+.graph-details > [role="tabpanel"] { flex: 1; min-height: 0; padding: 8px 8px 16px; overflow: auto; }
+.graph-details article > header { display: flex; align-items: start; gap: 6px; padding: 2px 0 0 6px; } .graph-details article > header > div { flex: 1; min-width: 0; } .graph-details h2 { font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; } .graph-details article > header p { margin: 2px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.graph-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 6px; } :is(.graph-actions, .graph-give, .graph-wait) button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); font-size: 12px; } :is(.graph-actions, .graph-give, .graph-wait) button:hover { background: var(--hover); }
+.graph-actions label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; } .graph-actions select { width: auto; min-height: 28px; padding: 3px 8px; font-size: 12px; }
+.graph-changed { margin: 0; padding: 3px 6px; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.graph-details h3 { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 12px 6px 4px; font-size: 12px; font-weight: 600; } .graph-details h3 small { color: var(--muted); font-weight: 400; } .graph-details h4 { margin: 0; padding: 6px 6px 2px; color: var(--muted); font-size: 11.5px; font-weight: 600; } .graph-details ul { margin: 0; padding: 0; list-style: none; }
+.graph-give { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 6px 0; } .graph-points > li { display: flex; align-items: start; gap: 4px; border-radius: 6px; } .graph-points > li:hover { background: var(--hover); } .graph-points .tab-tool { flex: none; width: 28px; height: 28px; }
+.graph-point { flex: 1; min-width: 0; margin: 0; padding: 5px 6px; border: 0; background: transparent; color: var(--text); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; text-align: left; }
+.graph-lines > li { padding: 4px 6px; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+/* In a tab the details stand beside the graph. */
+@container project-graph (width > 760px) {
+	.graph-bar { grid-column: 1 / -1; grid-template-columns: minmax(200px, 420px) 220px 220px auto; gap: 8px; justify-content: start; } .graph-bar select:first-of-type { grid-row: 1; grid-column: 2; } .graph-bar select:last-of-type { grid-row: 1; grid-column: 3; } .graph-bar .is-wide { display: none; }
+	.graph-found { right: auto; width: 480px; } .graph-stage { margin-right: 380px; } .graph-note { margin-right: 380px; } .graph-details, .graph-details.is-folded { position: absolute; top: 49px; right: 0; bottom: 0; width: 380px; border-top: 0; border-left: 1px solid var(--border); } .graph-details > nav > .tab-tool { display: none; }
+}

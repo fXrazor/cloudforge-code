@@ -103,10 +103,10 @@ export const addMonths = (month: string, count: number) => { const [year, at] = 
 
 // --- Graph ---------------------------------------------------------------------------------------------------
 
-export interface GraphNode { readonly id: string; readonly title: string; readonly kind: string; readonly links: number }
+export interface GraphNode { readonly id: string; readonly title: string; readonly kind: string; readonly links: number; /** The area it belongs to, by its place in `areas`. */ readonly area?: number }
 /** From one node to another, by their place in `nodes`. The last part says that the link goes both ways. */
 export type GraphEdge = readonly [number, number, boolean];
-export interface PageGraph { readonly nodes: readonly GraphNode[]; readonly edges: readonly GraphEdge[] }
+export interface PageGraph { readonly nodes: readonly GraphNode[]; readonly edges: readonly GraphEdge[]; /** Names of areas that stay apart, each with its own middle. */ readonly areas?: readonly string[] }
 export interface GraphOptions {
 	readonly around?: string; readonly depth?: number; /** Which way to follow links from the page in the middle. */ readonly incoming?: boolean; readonly outgoing?: boolean; /** Links between pages that are equally far away. */ readonly between?: boolean;
 	readonly resources?: boolean; readonly tags?: boolean; readonly missing?: boolean; /** Pages without a link. */ readonly alone?: boolean;

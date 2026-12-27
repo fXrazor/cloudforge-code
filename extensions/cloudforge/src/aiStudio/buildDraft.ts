@@ -66,6 +66,19 @@ export function partialTexts(json: string): Record<string, string> {
 	return out;
 }
 
+/**
+ * The architecture a call names, once its name is complete. Agents build in architectures they made themselves too, and
+ * those designs do not belong on the canvas that is open. Inside a text every quote has a backslash, so only the name of
+ * an argument can match.
+ */
+export function architectureIn(json: string): string | undefined {
+	const text = /"architecture"\s*:\s*(?<name>"(?:[^"\\]|\\.)*")/.exec(json)?.groups?.name;
+	try { return text && (JSON.parse(text) as string).trim() || undefined; } catch { return undefined; }
+}
+
+/** Whether a call's input is for another architecture than the open one. Without a name it is for the open one. */
+export const isElsewhere = (input: string | undefined, open: string | undefined): boolean => input !== undefined && input.toLowerCase() !== open?.toLowerCase();
+
 const DRAWN = new Set(['resource', 'data', 'module']);
 
 interface Written { readonly address: string; readonly names: readonly string[]; readonly copies?: number }
@@ -123,15 +136,25 @@ export function readDraft(json: string, known: ReadonlySet<string> = new Set(), 
  */
 export class DraftReader {
 	private readonly calls = new Map<string, { json: string; seen: number; title: string; blocks: readonly Written[]; read: boolean }>();
+	/** Calls that write another architecture than the open one. */
+	private readonly away = new Set<string>();
 	private readonly known: ReadonlySet<string>;
 	private readonly pieces: ReadonlyMap<string, string>;
+	private readonly open: string | undefined;
 
-	constructor(known: ReadonlySet<string>, pieces: ReadonlyMap<string, string> = new Map()) { this.known = known; this.pieces = pieces; }
+	constructor(known: ReadonlySet<string>, pieces: ReadonlyMap<string, string> = new Map(), /** The name of the open architecture. */ open?: string) { this.known = known; this.pieces = pieces; this.open = open; }
 
 	add(text: string, id = ''): Draft | undefined {
+		if (this.away.has(id)) { return undefined; }
 		let call = this.calls.get(id);
 		if (!call) { this.calls.set(id, call = { json: '', seen: 0, title: '', blocks: [], read: false }); }
 		call.json += text;
+		if (isElsewhere(architectureIn(call.json), this.open)) {
+			this.away.add(id);
+			this.calls.delete(id);
+			// Some models name the architecture last. What was drawn until then goes away again.
+			return call.read ? this.draft() : undefined;
+		}
 		// A block can only have ended when a closing brace arrived, and a reference when a quote or a space did.
 		const ended = !call.read || /[}", ]/.test(call.json.slice(call.seen));
 		call.seen = call.json.length;
@@ -142,13 +165,19 @@ export class DraftReader {
 		return this.draft();
 	}
 
-	has(id: string): boolean { return this.calls.has(id); }
+	has(id: string): boolean { return this.calls.has(id) || this.away.has(id); }
+
+	isAway(id: string): boolean { return this.away.has(id); }
+
+	/** No call writes the open architecture. */
+	get isEmpty(): boolean { return !this.calls.size; }
 
 	/**
 	 * The whole input of one call. A design that is neither a part nor a correction replaces what was written before it.
 	 * `isPart` is for a Builder's call: the name of its part is put in by the engine and is not in the input seen here.
 	 */
 	settle(id: string, input: unknown, isPart = false): Draft | undefined {
+		if (this.away.has(id)) { return undefined; }
 		const { part, finish, remove } = (input ?? {}) as { part?: unknown; finish?: unknown; remove?: unknown };
 		const gone = new Set(Array.isArray(remove) ? remove : []);
 		const alone = !isPart && !part && finish !== true;
@@ -175,10 +204,10 @@ export class AgentDrafts {
 	private readonly calls = new Map<string, { readonly agent: string; readonly reader: DraftReader; draft?: Draft }>();
 
 	/** The next piece of a build call. True when there is something new to draw. */
-	write(id: string, agent: string, text: string, known: () => ReadonlySet<string>, pieces: ReadonlyMap<string, string>): boolean {
+	write(id: string, agent: string, text: string, known: () => ReadonlySet<string>, pieces: ReadonlyMap<string, string>, open?: string): boolean {
 		let call = this.calls.get(id);
-		if (!call) { this.calls.set(id, call = { agent, reader: new DraftReader(known(), pieces) }); }
-		const found = call.reader.add(text);
+		if (!call) { this.calls.set(id, call = { agent, reader: new DraftReader(known(), pieces, open) }); }
+		const found = call.reader.add(text, id);
 		call.draft = found ?? call.draft;
 		return !!found;
 	}
@@ -190,7 +219,7 @@ export class AgentDrafts {
 
 	/** Everything being written now, and who writes it. */
 	shown(): Draft & { readonly nodes: readonly (DraftNode & { readonly by: string })[]; readonly team: readonly string[] } | undefined {
-		const calls = [...this.calls.values()];
+		const calls = [...this.calls].filter(([id, call]) => !call.reader.isAway(id)).map(([, call]) => call);
 		if (!calls.length) { return undefined; }
 		const nodes = new Map(calls.flatMap(({ agent, draft }) => (draft?.nodes ?? []).map(node => [node.address, { ...node, by: agent }] as const)));
 		return { title: calls.at(-1)!.draft?.title ?? '', nodes: [...nodes.values()], team: [...new Set(calls.map(call => call.agent))] };

@@ -10,7 +10,7 @@
 import { asksForDrawing, designDrawingAsked, DRAWING_GUIDANCE, drawingIn, type DesignDrawing } from '../canvas/drawingRequest.ts';
 import { planTemplateImport, type HclFile } from '../templates/importPlan.ts';
 import { readAttributes, scanTerraformBlocks } from '../templates/hclScan.ts';
-import { asksForChange, asksForDesign, proposalIn, type BridgePart, type BridgeRequest } from './aiStudioModel.ts';
+import { asksForChange, asksForDesign, asksForSeveral, proposalIn, type BridgePart, type BridgeRequest } from './aiStudioModel.ts';
 import { withoutAttached } from './examQuestion.ts';
 import type { Amounts } from './library.ts';
 
@@ -105,7 +105,7 @@ const NOT_FROM_SCRATCH = /\b(?:without|except|instead|no|not|don'?t|existing|alr
 
 /** The words to find a whole design with, when a message asks for one, in a known cloud and an architecture that has at most resource groups. Sketches are not in the way. */
 export function wholeDesignRequest(text: string, types: readonly (string | null | undefined)[]): string | undefined {
-	if (!asksForDesign(text) || asksForDrawing(text) || NOT_FROM_SCRATCH.test(text) || types.some(type => type !== GROUP && cloudOf([type]))) { return undefined; }
+	if (!asksForDesign(text) || asksForSeveral(text) || asksForDrawing(text) || NOT_FROM_SCRATCH.test(text) || types.some(type => type !== GROUP && cloudOf([type]))) { return undefined; }
 	const query = withCloud(text, cloudOf(types));
 	const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 	return CLOUD_WORDS.some(([word]) => word.test(query.toLowerCase())) || words.some(word => ONLY_IN.some(([name]) => name.test(word))) ? query : undefined;
