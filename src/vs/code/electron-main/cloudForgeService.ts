@@ -54,8 +54,9 @@ export function cloudForgeServiceEnvironment(source: NodeJS.ProcessEnv): Record<
 export type CloudForgeServiceMethod =
 	| 'openWorkspace' | 'chooseTerraformRoot' | 'selectArchitecture' | 'readArchitecture'
 	| 'previewProjectPackage' | 'saveProjectPackage' | 'chooseProjectPackage' | 'openProjectPackage'
+	| 'listLostProjects' | 'recoverLostProject'
 	| 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile'
-	| 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'installGit'
+	| 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'readProjectGraph' | 'installGit'
 	| 'previewArchitectureDelete' | 'listDeletedArchitectures' | 'restoreDeletedArchitecture' | 'discardDeletedArchitecture' | 'previewProjectDelete' | 'purgeProjectData'
 	| 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot'
 	| 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft'
@@ -78,7 +79,7 @@ export type CloudForgeServiceMethod =
 	| 'listTemplates' | 'getTemplateDetails' | 'checkTemplateCompatibility' | 'listTemplateSources' | 'templateStorePath' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage'
 	| 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
-	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
+	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory' | 'planHistoryCleanup' | 'applyHistoryCleanup';
 
 /** Methods the broker sends to a window's service for itself; a window cannot call them. */
 export type CloudForgeBrokerMethod = 'identifyDeploymentArchitectures';

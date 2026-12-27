@@ -106,32 +106,6 @@ export function revertTargetFromTimelineItem(item: unknown): { readonly id?: str
 	return { id: typeof record.id === 'string' ? record.id : undefined };
 }
 
-export interface HistoryViewScope {
-	readonly kind: 'architecture' | 'file';
-	readonly title: string;
-	readonly fileName?: string;
-	readonly restore: string;
-}
-
-/** The open architecture, narrowed to the active editor when that file is inside it. */
-export function historyViewScope(architectureName: string, activeFilePath?: string): HistoryViewScope {
-	const fileName = activeFilePath ? historyFileName(activeFilePath) : undefined;
-	if (architectureName && fileName && activeFilePath && fileBelongsToArchitecture(activeFilePath, architectureName)) {
-		return {
-			kind: 'file',
-			title: fileName,
-			fileName,
-			restore: `Undo puts ${fileName} back. Other files in ${architectureName} stay.`,
-		};
-	}
-	const title = architectureName || 'This architecture';
-	return {
-		kind: 'architecture',
-		title,
-		restore: `Undo puts that save back in ${title}. Other saves stay.`,
-	};
-}
-
 /**
  * Snapshots for one file in the active architecture. `fileName` undefined keeps the whole
  * architecture list, which the service already returns newest first.

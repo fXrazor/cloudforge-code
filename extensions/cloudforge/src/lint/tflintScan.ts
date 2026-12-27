@@ -94,8 +94,8 @@ function mapTflintSeverity(raw: unknown): LintSeverity | undefined {
 }
 
 /** Fixed, shell-free TFLint CLI arguments requesting JSON output without ANSI color. */
-export function tflintArgs(): string[] {
-	return ['--format=json', '--no-color'];
+export function tflintArgs(configFile?: string): string[] {
+	return ['--format=json', '--no-color', ...(configFile ? ['--config=' + configFile] : [])];
 }
 
 /**
@@ -176,6 +176,17 @@ export function parseTflintReport(value: unknown): { readonly findings: TflintFi
 	}
 
 	return { findings, truncated };
+}
+
+/** Why TFLint could not run at all: an error that names no place in a file. */
+export function tflintRefusal(stdout: string): string | undefined {
+	try {
+		const report: unknown = JSON.parse(stdout);
+		const errors = isRecord(report) && Array.isArray(report.errors) ? report.errors.filter(isRecord) : [];
+		return errors.filter(item => !isRecord(item.range)).map(item => safeText(item.message)).find(message => !!message);
+	} catch {
+		return undefined;
+	}
 }
 
 export function summariseTflint(findings: readonly TflintFinding[]): TflintSummary {

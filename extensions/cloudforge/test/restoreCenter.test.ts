@@ -7,7 +7,6 @@ import { test } from 'node:test';
 import {
 	buildGraphRows,
 	canvasHistoryDocument,
-	compareCanvasDocuments,
 	describeOrigin,
 	describePlan,
 	filterRevisions,
@@ -99,17 +98,11 @@ test('the plan summary says what changes, that a checkpoint is taken, and that n
 	assert.match(text, /Nothing is deployed/);
 });
 
-test('canvas documents keep layout and drawings, ignore zoom, and compare by element', () => {
+test('canvas documents keep layout and drawings, and ignore zoom', () => {
 	const before = canvasHistoryDocument({ nodePositions: { architecture: { 'azurerm_vnet.main': { x: 1, y: 2 }, 'azurerm_subnet.a': { x: 5, y: 5 } } }, zoom: 2, frames: [] })!;
 	const same = canvasHistoryDocument({ frames: [], zoom: 0.5, nodePositions: { architecture: { 'azurerm_subnet.a': { y: 5, x: 5 }, 'azurerm_vnet.main': { y: 2, x: 1 } } } })!;
 	assert.equal(before, same, 'key order and zoom must not change the document');
 	assert.equal(canvasHistoryDocument({ zoom: 1 }), undefined);
-	const after = canvasHistoryDocument({ nodePositions: { architecture: { 'azurerm_vnet.main': { x: 40, y: 2 }, 'azurerm_nsg.web': { x: 0, y: 0 } } }, frames: [{ id: 'f' }] })!;
-	const difference = compareCanvasDocuments(before, after);
-	assert.deepEqual(difference.moved, ['azurerm_vnet.main']);
-	assert.deepEqual(difference.added, ['azurerm_nsg.web']);
-	assert.deepEqual(difference.removed, ['azurerm_subnet.a']);
-	assert.equal(difference.drawingsChanged, true);
 	assert.equal(stableStringify({ b: 1, a: [undefined, { d: 2, c: 1 }] }), '{"a":[null,{"c":1,"d":2}],"b":1}');
 });
 
@@ -185,28 +178,6 @@ test('layout recording can be switched off in settings', async t => {
 	await new Promise(resolve => setImmediate(resolve));
 	assert.equal(calls.length, 0);
 	assert.equal(recorder.currentCanvas(ref), '{"a":1}', 'the canvas is still remembered for the next code revision');
-});
-
-test('the Studio History tab lists Restore Center revisions without the current one, per file when asked', async () => {
-	const { studioHistorySteps } = await import('../src/history/revisionModel.ts');
-	const history = parseArchitectureHistory({
-		workspaceId: 'w', architectureId: 'a', historyId: hex(50), headRevisionId: hex(4),
-		revisions: [
-			raw(4),
-			raw(3, { origin: 'ai', agent: { source: 'Learn' }, changes: [{ path: 'security.tf', change: 'added', addedLines: 30, removedLines: 0 }] }),
-			raw(2, { layoutOnly: true, changes: [], subsystems: ['canvas'], label: 'Changed the canvas layout' }),
-			raw(1, { kind: 'snapshot', name: 'Baseline', label: 'Baseline' }),
-		],
-	})!;
-	const steps = studioHistorySteps(history);
-	assert.deepEqual(steps.map(step => step.id), [hex(3), hex(2), hex(1)]);
-	assert.equal(steps[0].tag, 'AI');
-	assert.equal(steps[0].detail, '+1 · AI agent · Learn');
-	assert.deepEqual(steps[0].added, ['security.tf']);
-	assert.equal(steps[1].tag, 'Layout');
-	assert.equal(steps[2].tag, 'Snapshot');
-	assert.equal(steps[2].label, 'Baseline');
-	assert.deepEqual(studioHistorySteps(history, 'SECURITY.tf').map(step => step.id), [hex(3)]);
 });
 
 test('working state: unsaved, saved-and-recording and saved-behind never contradict each other', async () => {

@@ -272,7 +272,7 @@ Causes and fixes:
 - **A restore merged the old layout over the current one.** Keys the revision did not store (for example no positions yet) kept today's values, so later moves survived. `restoredViewState` now replaces every layout key (positions, frames, drawings, board, graph) and keeps only presentation (theme, zoom, panels).
 - **The plan now says so** when a revision has no stored canvas layout: "resources stay where they are on the canvas".
 
-Session pins (Photoshop snapshots): the step list has "Pin now" and a pin button on every step. A pin keeps that whole canvas; clicking it brings the canvas back as one new step ("Went back to pin: …"), so Ctrl+Z undoes it and nothing is saved until Save. Up to 20 pins, cleared when the canvas closes or another architecture opens. A pin that should outlive the session is a Restore Center snapshot (save first, then Create snapshot).
+Session pins (Photoshop snapshots; since 27 December they are called snapshots, see 11.19): the step list has "Pin now" and a pin button on every step. A pin keeps that whole canvas; clicking it brings the canvas back as one new step ("Went back to pin: …"), so Ctrl+Z undoes it and nothing is saved until Save. Up to 20 pins, cleared when the canvas closes or another architecture opens. A pin that should outlive the session is a Restore Center snapshot (save first, then Create snapshot).
 
 ### 11.14 Layout pass and new capabilities (10 December 2026)
 
@@ -311,3 +311,39 @@ When 19d938f is merged with #69, `App.tsx` conflicts only around the CodePanel p
 - **Open File History** (GitLens): `cloudforge.restoreCenter.fileHistory` on .tf files in the Explorer, editor tab and editor context menus. Opens the Restore Center for the file's architecture with the search set to the file name (one-time `query` in the `state` message) and selects the newest revision that touched it.
 - **History status bar entry** (GitLens shows blame there): bottom left while a canvas is open, "Unsaved", "Adding to history" or "In history" from `historyStatusBar(workingState)`, no service call; click opens the Restore Center.
 - **User guide:** [user-guide/restore-center.md](user-guide/restore-center.md), written for people using CloudForge.
+
+### 11.19 Session history on the canvas, more in the Restore Center (27 December 2026)
+
+Dale: the canvas had a session undo list and saved history in one panel, which is confusing. Decision: **the canvas has only this session, the Restore Center has everything saved.**
+
+- **Canvas:** the Studio's own revision list, restore dialog and their messages are gone. The History tab is `studio/src/SessionHistory.tsx`: snapshots with a picture, every step with what it changed (`sessionChanges.ts`), tools at the bottom, and a note that leads to the Restore Center. The one message left is `openRestoreCenter`.
+- **What a revision did** (`src/history/revisionDetails.ts`, no vscode import):
+  - `describeFileLines`: the changed lines in the inspector (Myers, 400 lines at most, falls back to removed-then-added past 1,500 edits). Values that look like secrets are hidden there: by `isSensitiveProperty`, the default of a variable with such a name, and heredocs. The diff editor still shows the file as it is.
+  - `mapCanvasChange`: two canvas documents over each other, matched by address, so an element id that was numbered again still matches itself. Replaces `compareCanvasDocuments`.
+  - `storedBlocks`: everything declared in a revision and whether it is the same now.
+  - `resourceTrail`: the revisions that touched one resource, followed back through renames. It covers the loaded pages.
+  - The page asks for these 150 ms after a revision is selected, so stepping through the graph with the keyboard asks for nothing.
+- **Restore one block:** `planPutBlock` in `bringBack.ts`. It replaces the block in the file it is in now, or adds it back with its place on the canvas. It shares confirmation, freshness check and writing with Bring back (`writeBlocks` in the panel). There is no button for a renamed block, because the old name would come back beside the new one.
+- **Save a copy:** writes the files of a revision to a new folder in a place the person picks. Never overwrites.
+- **Graph:** filters for who and when, steps through one kind of change, folded runs of layout changes, detailed rows, a strip of the whole history in place of the scroll bar, and the details on the right, below or hidden.
+- **Clean up** (prune): `planHistoryCleanup` and `applyHistoryCleanup` in the service. The window shows what would go before anything goes. A removed revision is taken out of the chain, and the one after it gets the one before it as parent, with its changes worked out again. The retention limit (`prune`) now does the same.
+- **Parents that are gone:** histories trimmed by older versions have revisions whose parent is missing. `withKnownParents` points them to the nearest older revision, so "Go to before this change" leads somewhere.
+
+Where the ideas come from: keep-the-last-per-day and the dry run from [restic forget](https://restic.readthedocs.io/en/stable/060_forget.html), restoring one piece from [JetBrains Local History](https://www.jetbrains.com/help/rust/local-history.html), and graph exploration from the [GitKraken commit graph](https://gitkraken.com/features/commit-graph).
+
+Not done: a clean-up over all architectures of a project at once, a schedule for clean-ups, and restoring a single argument of a block.
+
+### 11.20 The side bar shows the details, layout changes say what they did, a new architecture from a revision (27 December 2026)
+
+Dale's side bar listed 266 revisions, and almost all of them said only "Changed the canvas layout".
+
+- **Why there were so many:** the canvas document in history also holds how the canvas is looked at (`graph` lens and layout, `collapsedGroups`, `hiddenLayers`) and bookkeeping (`addresses`, `layoutOrigin`). Any difference made a revision.
+- **Now:** `describeLayoutChange` (`revisionDetails.ts`) puts the difference into words and says whether the design changed. `ChangeRecorder` keeps the canvas it sent last (`recorded`). When only the view differs, it sends that one again for a layout or outside change, so the service sees nothing new. The next real change stores the view. Places in the Technical Graph and its pins do count as design.
+- **Changes already in history:** `RevisionService.describeLayouts` reads the canvases of changes that only have the service's own words, 40 at a time, and `history()` puts the words in. Nothing stored is rewritten. The words last until the window closes.
+- **Side bar** (`historyExplorerPage.ts`, pure and tested; `historyExplorer.ts` is the vscode part): a row opens under itself. The card has the canvas as a drawing, files with line counts, changed settings, and how the design differs now. The canvas and the comparison are read when the row opens. The buttons call the same functions as the graph. Runs of three or more layout changes fold, and there are filters. The page is drawn again after every save, so what is open, the filter and the scroll place are kept in the webview state.
+- **New architecture from this…** (`newArchitecture.ts`, `newArchitectureFrom` in the panel, `createArchitectureFromRevision` in the project controller): a separate folder in the same project with the files and canvas of a revision. `backend` and `cloud` settings are left out, because two architectures on one Terraform state would change and destroy each other's resources. Local modules are not in history, so the message names the ones to copy.
+- **Not a second Git:** history stays one line (decision 2). Trying something beside the design is a new architecture. Real branches, merges and sharing are Git's.
+
+`importArchitectureFiles` answered with only the new architecture, while the desktop expects the whole project, so adding a Terraform ZIP archive ended in a service error after the folder was made. It now answers like `createArchitecture`, with `createdArchitectureId`. The new action needs that service.
+
+Not done: putting an edited copy back over the original in one step.

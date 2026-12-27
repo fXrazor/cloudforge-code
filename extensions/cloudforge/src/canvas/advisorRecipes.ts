@@ -8,6 +8,7 @@
 // Recipes, and Simulated Run Playback over retained validation events.
 // Pure TypeScript with zero DOM, network, or `vscode` runtime dependencies.
 
+import { plainWords } from '../learning/plainWords/plainWords.ts';
 import type {
 	ArchitectureCostEstimate,
 	FullRootPlanReview,
@@ -196,7 +197,9 @@ export function explainResource(
 		}
 	}
 
-	const summary = options.schema?.description
+	const words = plainWords(type);
+	const summary = (words && `**${words.name}.** ${words.what} ${words.need}`)
+		?? options.schema?.description
 		?? `${node.kind} declaration (${node.resourceType ?? node.label}) in ${graph.architectureName}.`;
 
 	return {

@@ -147,6 +147,12 @@ test('a whole design is looked for only in an empty architecture and a known clo
 const TOOL = 'cloudforge-shop-ab12_cloudforge_build';
 const PROPOSAL = `prop-${'a'.repeat(32)}`;
 
+test('several projects in one message are not put onto the canvas that is open', () => {
+	for (const text of ['Build 5 projects on Azure and document them', 'create three small web architectures on AWS', 'Please design a few separate Azure projects']) { assert.equal(wholeDesignRequest(text, []), undefined, text); }
+	assert.ok(wholeDesignRequest('Build a hub with 5 spokes on Azure', []));
+	assert.ok(wholeDesignRequest('Build a web project on Azure', []));
+});
+
 test('the short way builds, lands the change once and closes without a model', async () => {
 	const landed: string[] = [];
 	const drawn: unknown[] = [];

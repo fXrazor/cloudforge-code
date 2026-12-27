@@ -761,6 +761,9 @@ export function answerPermission(transcript: Transcript, id: string, answer: 'on
 }
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
+	cloudforge_explore: 'Looked it up in the project',
+	cloudforge_new_architecture: 'Made new architectures',
+	cloudforge_write_page: 'Wrote a page',
 	cloudforge_brief: 'Read the architecture brief',
 	cloudforge_search: 'Searched the architecture',
 	cloudforge_node: 'Read a block',
@@ -819,10 +822,13 @@ export function toolSubject(input: unknown): string | undefined {
 	if (!isRecord(input)) {
 		return undefined;
 	}
+	const names = Array.isArray(input.names) ? input.names.filter(name => typeof name === 'string').join(', ') : '';
+	if (names) { return names.length > 120 ? `${names.slice(0, 117)}…` : names; }
+	const place = typeof input.architecture === 'string' && input.architecture.trim() && input.architecture !== '*' ? `${input.architecture.trim()}: ` : '';
 	for (const key of ['query', 'address', 'id', 'from', 'skill', 'filePath', 'path', 'pattern', 'command', 'url', 'title', 'description']) {
 		const value = input[key];
 		if (typeof value === 'string' && value.trim()) {
-			const line = value.trim().split(/\r?\n/)[0];
+			const line = place + value.trim().split(/\r?\n/)[0];
 			return line.length > 120 ? `${line.slice(0, 117)}…` : line;
 		}
 	}
@@ -841,6 +847,11 @@ export function asksForChange(text: string): boolean {
 export function asksForDesign(text: string): boolean {
 	return /^\W*(?:(?:hi|hello|hey|please|ok|okay|now)\b[\s,.!]*)*(?:(?:can|could|would|will) you\s+(?:please\s+)?|i(?:'d like| want| need) (?:you )?to\s+|let'?s\s+)?(?:build|create|design|make|draw|generate|set up)\b(?! (?:me |us )?(?:a |an |some )?(?:quiz|question|summary|list|table|document|plan for me to learn))/i.test(text.trim());
 }
+
+const SEVERAL = /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|several|multiple|few)\s+(?:[\w-]+\s+){0,3}(?:projects|architectures|designs)\b/i;
+
+/** True for "build 5 projects and document them": each gets an architecture of its own, so nothing goes onto the open canvas first. */
+export function asksForSeveral(text: string): boolean { return asksForDesign(text) && SEVERAL.test(text); }
 
 /** A short session title from the first prompt. */
 export function sessionTitle(prompt: string): string {

@@ -20,11 +20,8 @@ import {
 	sanitizeViewState,
 	type CanvasCatalogueSnapshot,
 	type CanvasCatalogueTypes,
-	type CanvasHistoryScope,
-	type CanvasHistoryStep,
 	type CanvasSessionPin,
 	type CanvasSessionStep,
-	type CanvasRecoverySnapshot,
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
 	type CanvasStartIntent,
@@ -81,7 +78,8 @@ import {
 	type CanvasAsk,
 	type CanvasCommentAction,
 	type ExtensionToWebviewMessage,
-	type WebviewToExtensionMessage
+	type WebviewToExtensionMessage,
+	type CanvasEditCommand,
 } from './protocol';
 import type { FormSchema } from './schemaForm';
 import type { FromCanvasPages, ToCanvasPages } from '../documents/pageProtocol';
@@ -121,10 +119,6 @@ export interface CanvasPanelHost {
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
-	/** Opens a diff of one saved step, or the current file when the row is not a saved step. Writes nothing. */
-	onCompareHistoryFile?(workspaceId: string, architectureId: string, fileName: string, stepId?: string): Promise<void>;
-	onPlanStudioRestore?(ref: { workspaceId: string; architectureId: string }, revisionId: string, scope: 'full' | 'code' | 'canvas' | 'files', files: readonly string[]): Promise<{ plan?: { planToken: string }; error?: string }>;
-	onApplyStudioRestore?(ref: { workspaceId: string; architectureId: string }, planToken: string): Promise<boolean>;
 	onRefresh(workspaceId: string, architectureId: string): Promise<void>;
 	onRequestValidation?(
 		graph: CanvasGraphSnapshot,
@@ -189,10 +183,6 @@ export interface CanvasPanelHost {
 	onReadResourceValues?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<unknown>;
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
-	/** Lists saved copies of the architecture's .tf files, newest first. */
-	onListRecoveryHistory?(workspaceId: string, architectureId: string): Promise<{ readonly ok: true; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope } | { readonly ok: false; readonly message: string }>;
-	/** Runs the same guarded restore as the command palette for one saved copy. */
-	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadLiveRegions?(workspaceId: string, provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
@@ -298,8 +288,11 @@ export interface CanvasPanelHost {
 	onSaveAsNewArchitecture?(files: readonly SaveAllFile[], layout: Record<string, unknown>): Promise<void>;
 	/** Renames the open architecture in its project; resolves with an error message on failure. */
 	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
-	onToggleFocusMode?(active?: boolean): Promise<boolean>;
-	isFocusModeActive?(): boolean;
+	/** Focus mode of the window that shows this editor column. The workbench has the state; `refreshFocusMode` brings news of it. */
+	onSetFocusMode?(column: ViewColumn | undefined, active: boolean): Promise<void>;
+	hasFocusMode?(column: ViewColumn | undefined): boolean;
+	/** Leaves focus mode when it was turned on from the canvas, which hides the tabs. Zen Mode that was turned on otherwise stays. */
+	leaveCanvasFocusMode?(column: ViewColumn | undefined): Promise<void>;
 	/** Called when the Studio webview finishes initializing for the active graph. */
 	onCanvasReady?(graph: CanvasGraphSnapshot): void;
 }
@@ -360,7 +353,6 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private showSequence = 0;
 	private graph: CanvasGraphSnapshot | undefined;
 	private readonly saveReview = new SaveReview();
-	private historyRequest = 0;
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
 	private saveActive = false;
@@ -386,7 +378,6 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private pendingOpenExport = false;
 	private pendingCloudImport: { readonly provider?: CloudName } | undefined;
 	private pendingOpenTemplates = false;
-	private studioRestoreRequest: { requestId: number; workspaceId: string; architectureId: string; planToken?: string } | undefined;
 	private pendingStartIntent: { readonly intent: CanvasStartIntent; readonly sketchId?: string } | undefined;
 	private readonly disposables: Disposable[] = [];
 	/** JSON documents opened from a resource argument, by file URI. */
@@ -564,26 +555,6 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
-	/** The active editor tab changed. This architecture's graph follows that file when the file is inside it. */
-	reloadHistory(): void {
-		void this.postRecoveryHistory();
-	}
-
-	private async postRecoveryHistory(): Promise<void> {
-		const graph = this.graph;
-		const token = ++this.historyRequest;
-		if (!graph || !this.panel || !this.ready || !this.host.onListRecoveryHistory) {
-			return;
-		}
-		const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
-		if (!this.panel || !this.ready || this.graph !== graph || token !== this.historyRequest) {
-			return;
-		}
-		this.post(result.ok
-			? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots, steps: result.steps, scope: result.scope }
-			: { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: result.message });
-	}
-
 	/** Mirrors a selection from the native `CloudForge Graph` tree into the canvas. */
 	selectNode(nodeId: string | null): void {
 		if (!this.panel || !this.ready) {
@@ -633,12 +604,24 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.post({ type: 'notice', notice });
 	}
 
-	/** Synchronizes Canvas Focus Mode state into the open canvas topbar. */
-	setFocusMode(active: boolean): void {
+	/** Where the canvas is, also while another tab covers it. */
+	get column(): ViewColumn | undefined {
+		return this.panel?.viewColumn;
+	}
+
+	/** Shows on the Focus button whether the window of this canvas is in focus mode. */
+	refreshFocusMode(): void {
 		if (!this.panel || !this.ready) {
 			return;
 		}
-		this.post({ type: 'focusModeChanged', active });
+		this.post({ type: 'focusModeChanged', active: !!this.host.hasFocusMode?.(this.column) });
+	}
+
+	/** A command of the Edit menu, for what is selected on this canvas. */
+	runEditCommand(command: CanvasEditCommand): void {
+		if (this.panel?.active && this.ready) {
+			this.post({ type: 'editCommand', command });
+		}
 	}
 
 	/** Triggers a validation run inside the Architecture Canvas Webview. */
@@ -866,7 +849,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 			const handled = this.handleMessage(asked ? rest : raw);
 			void (asked ? handled.finally(() => { if (this.panel === panel) { this.post({ type: 'workDone', work }); } }) : handled);
 		});
+		let column = panel.viewColumn;
 		const visibilityListener = panel.onDidChangeViewState(({ webviewPanel }) => {
+			if (webviewPanel.viewColumn !== column) {
+				column = webviewPanel.viewColumn;
+				this.refreshFocusMode();
+			}
 			if (webviewPanel.active) {
 				void commands.executeCommand('setContext', 'cloudforge.studioDirty', this.dirty);
 				void this.ensureActiveScope();
@@ -905,9 +893,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.pendingStartIntent = undefined;
 				if (!this.graph || !this.tab || this.tab.isCurrent(this.graph)) {
 					void this.host.onCancelValidation?.();
-					if (this.host.isFocusModeActive?.()) {
-						void this.host.onToggleFocusMode?.(false);
-					}
+					void this.host.leaveCanvasFocusMode?.(column);
 				}
 				this.tab?.close();
 			}
@@ -1126,7 +1112,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.cloudDrift) {
 					this.post({ type: 'cloudDrift', drift: this.cloudDrift });
 				}
-				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
+				this.refreshFocusMode();
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
 					const fieldPath = this.pendingSelectFieldPath;
@@ -1228,15 +1214,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					await this.host.onRefresh(this.graph.workspaceId, this.graph.architectureId);
 				}
 				return;
-			case 'toggleFocusMode': {
-				if (this.host.onToggleFocusMode) {
-					const active = await this.host.onToggleFocusMode(message.active);
-					if (this.panel && this.ready) {
-						this.post({ type: 'focusModeChanged', active });
-					}
-				}
+			case 'toggleFocusMode':
+				await this.host.onSetFocusMode?.(this.column, message.active ?? !this.host.hasFocusMode?.(this.column));
 				return;
-			}
 			case 'requestValidation': {
 				const graph = this.graph;
 				if (!graph) {
@@ -2231,66 +2211,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
-			case 'requestRecoveryHistory': {
-				await this.postRecoveryHistory();
-				return;
-			}
 			case 'openRestoreCenter': {
 				const graph = this.graph;
 				if (graph) {
 					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.revisionId);
 				}
-				return;
-			}
-			case 'revertHistoryStep': {
-				const graph = this.graph;
-				if (!graph) {
-					return;
-				}
-				if (/^[0-9a-f]{32}$/.test(message.stepId)) {
-					// A Restore Center revision: open its restore plan; nothing is written until confirmed.
-					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.stepId, true);
-					return;
-				}
-				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId, graph.architectureId, graph.architectureName);
-				await this.postRecoveryHistory();
-				return;
-			}
-			case 'requestStudioRestore': {
-				const graph = this.graph;
-				if (!graph || !this.host.onPlanStudioRestore) { return; }
-				const request = { requestId: message.requestId, workspaceId: graph.workspaceId, architectureId: graph.architectureId };
-				this.studioRestoreRequest = request;
-				const result = await this.host.onPlanStudioRestore(request, message.revisionId, message.scope, message.files);
-				if (this.studioRestoreRequest !== request || this.graph?.workspaceId !== request.workspaceId || this.graph.architectureId !== request.architectureId) { return; }
-				this.studioRestoreRequest = { ...request, planToken: result.plan?.planToken };
-				this.post({ type: 'studioRestorePlan', requestId: request.requestId, result });
-				return;
-			}
-			case 'applyStudioRestore': {
-				const request = this.studioRestoreRequest;
-				if (!request || request.requestId !== message.requestId || request.planToken !== message.planToken || this.graph?.workspaceId !== request.workspaceId || this.graph.architectureId !== request.architectureId) { return; }
-				this.studioRestoreRequest = undefined;
-				const ok = await this.host.onApplyStudioRestore?.(request, message.planToken) ?? false;
-				this.post({ type: 'studioRestoreApplied', requestId: request.requestId, ok });
-				await this.postRecoveryHistory();
-				return;
-			}
-			case 'compareHistoryFile': {
-				const graph = this.graph;
-				if (!graph || !this.host.onCompareHistoryFile) {
-					return;
-				}
-				await this.host.onCompareHistoryFile(graph.workspaceId, graph.architectureId, message.fileName, message.stepId);
-				return;
-			}
-			case 'restoreRecoverySnapshot': {
-				const graph = this.graph;
-				if (!graph || !this.host.onRestoreRecoverySnapshot || !this.host.onListRecoveryHistory) {
-					return;
-				}
-				await this.host.onRestoreRecoverySnapshot(message.snapshotId);
-				await this.postRecoveryHistory();
 				return;
 			}
 			case 'requestCloudResources': {
@@ -2340,12 +2265,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (!graph || !this.host.onOpenSourceLocation) {
 					return;
 				}
-				if (this.host.isFocusModeActive?.() && this.host.onToggleFocusMode) {
-					const active = await this.host.onToggleFocusMode(false);
-					if (this.panel && this.ready) {
-						this.post({ type: 'focusModeChanged', active });
-					}
-				}
+				await this.host.leaveCanvasFocusMode?.(this.column);
 				const errorCode = await this.host.onOpenSourceLocation(graph.workspaceId, graph.architectureId, message.sourceRevision, message.fileName, message.line, message.column);
 				if (errorCode === 'STALE_SOURCE') {
 					await this.refreshAfterStaleSource(graph);
@@ -2362,12 +2282,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (!graph) {
 					return;
 				}
-				if (this.host.isFocusModeActive?.() && this.host.onToggleFocusMode) {
-					const active = await this.host.onToggleFocusMode(false);
-					if (this.panel && this.ready) {
-						this.post({ type: 'focusModeChanged', active });
-					}
-				}
+				await this.host.leaveCanvasFocusMode?.(this.column);
 				const errorCode = await this.host.onOpenSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.nodeId);
 				if (errorCode === 'STALE_SOURCE') {
 					await this.refreshAfterStaleSource(graph);
@@ -2739,13 +2654,6 @@ export class CloudForgeCanvasTabs implements Disposable {
 		this.entryFor(graph)?.panel.updateIfOpen(graph, options);
 	}
 
-	/** Each open architecture reloads its own graph. A file tab narrows only the architecture that owns the file. */
-	reloadHistory(): void {
-		for (const { panel } of this.tabs.values()) {
-			panel.reloadHistory();
-		}
-	}
-
 	get isOpen(): boolean {
 		return this.tabs.size > 0 || this.start.isOpen;
 	}
@@ -2871,7 +2779,15 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	selectNode(nodeId: string | null): void { this.active().selectNode(nodeId); }
-	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
+	get column(): ViewColumn | undefined { return this.active().column; }
+	refreshFocusMode(): void {
+		for (const { panel } of this.tabs.values()) { panel.refreshFocusMode(); }
+		this.start.refreshFocusMode();
+	}
+	runEditCommand(command: CanvasEditCommand): void {
+		for (const { panel } of this.tabs.values()) { panel.runEditCommand(command); }
+		this.start.runEditCommand(command);
+	}
 	cancelValidation(): void { this.active().cancelValidation(); }
 	refreshCatalogueTypes(): void {
 		for (const { panel } of this.tabs.values()) { panel.refreshCatalogueTypes(); }

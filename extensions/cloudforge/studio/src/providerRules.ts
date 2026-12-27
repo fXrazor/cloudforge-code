@@ -10,7 +10,7 @@
 import type { Resource, ResourceBlock } from './model.ts';
 import { providerRuleData } from './providerRules.data.ts';
 import { bindingKey, type FieldTarget } from './fieldBindings.ts';
-import { extraFieldValue } from './additionalTerraform.ts';
+import { dynamicBlockConfigured, extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
 import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { applyQuickStart } from './quickStartDefaults.ts';
 
@@ -79,16 +79,33 @@ function scopes(resource: Resource, rule: OneOfRule): { prefix: string[]; values
 	return level.map(scope => ({ ...scope, prefix }));
 }
 
-function present(resource: Resource, scope: { values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string }, relative: string[]): boolean {
+type Scope = { values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string };
+
+/**
+ * How sure it is that an argument or block is set. `maybe` is written in the file, but Terraform decides whether it
+ * is there: a `dynamic` block can come out empty, and an expression can be null. That is enough to call it set, and
+ * not enough to say that it collides with another one.
+ */
+function presence(resource: Resource, scope: Scope, relative: string[]): 'set' | 'maybe' | undefined {
 	const [head, ...rest] = relative;
-	if (rest.length) { return scope.blocks.some(block => block.type === head && present(resource, { values: block.values, blocks: block.blocks, blockId: block.id }, rest)); }
-	if ((scope.values[head] ?? '').trim() !== '' && scope.values[head] !== '[]') { return true; }
-	if (scope.blocks.some(block => block.type === head)) { return true; }
+	const inDynamic = dynamicBlockConfigured(resource, head, scope.blockId);
+	if (rest.length) {
+		const inner = scope.blocks.filter(block => block.type === head).map(block => presence(resource, { values: block.values, blocks: block.blocks, blockId: block.id }, rest));
+		return inner.includes('set') ? 'set' : inner.includes('maybe') || inDynamic ? 'maybe' : undefined;
+	}
+	if ((scope.values[head] ?? '').trim() !== '' && scope.values[head] !== '[]') { return 'set'; }
+	if (scope.blocks.some(block => block.type === head)) { return 'set'; }
 	const target: FieldTarget = scope.blockId ? { kind: 'block', blockId: scope.blockId, name: head } : { kind: 'setting', name: head };
 	const key = bindingKey(target);
-	if (extraFieldValue(resource, target) !== undefined || resource.fieldBindings?.[key] || resource.resourceRefs?.[key]) { return true; }
-	return !scope.blockId && !!resource.terraformExtras?.blocks?.some(block => block.type === head);
+	const extra = extraFieldValue(resource, target);
+	if (extra !== undefined) { return /\bnull\b/.test(JSON.stringify(extra)) ? 'maybe' : 'set'; }
+	if (resource.resourceRefs?.[key]) { return 'set'; }
+	// A variable can be null too: `source_image_id = var.image` beside a dynamic source_image_reference.
+	if (resource.fieldBindings?.[key]) { return 'maybe'; }
+	if (!scope.blockId && resource.terraformExtras?.blocks?.some(block => block.type === head)) { return 'set'; }
+	return inDynamic || setOnlyInFile(resource, head, scope.blockId) ? 'maybe' : undefined;
 }
+const present = (resource: Resource, scope: Scope, relative: string[]): boolean => presence(resource, scope, relative) !== undefined;
 
 /** Places where a pick-one rule has no member set: the values and blocks to fill there, and the members relative to it. */
 export function unmetOneOf(resource: Resource, rule: OneOfRule): { prefix: string[]; values: Record<string, string>; blocks: ResourceBlock[]; members: string[] }[] {
@@ -101,7 +118,7 @@ export function unmetTogether(resource: Resource, rule: OneOfRule): { prefix: st
 	if (!rule.together) { return []; }
 	return scopes(resource, rule).flatMap(scope => {
 		const relative = rule.members.map(member => member.split('.').slice(scope.prefix.length));
-		const set = relative.filter(path => present(resource, scope, path)).map(path => path.join('.'));
+		const set = relative.filter(path => presence(resource, scope, path) === 'set').map(path => path.join('.'));
 		const missing = relative.filter(path => !present(resource, scope, path)).map(path => path.join('.'));
 		return set.length && missing.length ? [{ prefix: scope.prefix, values: scope.values, blocks: scope.blocks, set, missing }] : [];
 	});
@@ -115,11 +132,12 @@ export function oneOfIssues(resource: Resource, type: string, missingCheckedElse
 		for (const scope of scopes(resource, rule)) {
 			const relative = rule.members.map(member => member.split('.').slice(scope.prefix.length));
 			const set = relative.filter(path => present(resource, scope, path));
+			const sure = set.filter(path => presence(resource, scope, path) === 'set');
 			const names = relative.map(path => path.join('.'));
 			const where = scope.prefix.length ? scope.prefix.join('.') + '.' : '';
 			const list = names.length === 1 ? names[0] : names.length === 2 ? names.join(' or ') : names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
 			if (!set.length) { if (!missingCheckedElsewhere) { issues.push(where + names[0] + (names.length === 1 ? ': Required' : ': Set one of ' + list)); } }
-			else if (rule.exactly && set.length > 1) { issues.push(where + set[0].join('.') + ': Set only one of ' + list); }
+			else if (rule.exactly && sure.length > 1) { issues.push(where + sure[0].join('.') + ': Set only one of ' + list); }
 		}
 	}
 	return issues;
@@ -204,7 +222,7 @@ export function formatIssue(value: string, attribute: Pick<AttrDef, 'format' | '
 	if (attribute.type === 'list') { try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) { items = parsed.filter((item): item is string => typeof item === 'string'); } } catch { return undefined; } }
 	for (const item of items) {
 		if (looksLikeExpression(item)) { continue; }
-		if (attribute.format === 'arn' && !/^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(\d{12})?:.+/.test(item)) { return 'Enter an ARN, for example arn:aws:iam::123456789012:role/name'; }
+		if (attribute.format === 'arn' && !/^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(\d{12}|aws)?:.+/.test(item)) { return 'Enter an ARN, for example arn:aws:iam::123456789012:role/name'; }
 		if (attribute.format === 'iam-member' && !/^(allUsers|allAuthenticatedUsers|(user|serviceAccount|group|domain|principal|principalSet|deleted:user|deleted:serviceAccount|deleted:group|projectOwner|projectEditor|projectViewer):\S+)$/.test(item)) { return 'Enter a member such as user:name@example.com or serviceAccount:name@project.iam.gserviceaccount.com'; }
 		if (attribute.format === 'arm-id') {
 			const shape = (text: string) => text.split('/').map((part, index) => index % 2 === 1 ? part.toLowerCase() : '*').join('/');

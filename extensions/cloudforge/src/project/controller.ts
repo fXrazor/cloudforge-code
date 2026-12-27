@@ -19,7 +19,7 @@ import {
 	type QuickPickItem,
 	type WorkspaceFolder
 } from 'vscode';
-import { BundleReadError, bundleArchitectureName, readTerraformZipArchive, type ZipArchiveImportResult } from './projectBundle';
+import { BundleReadError, bundleArchitectureName, readTerraformZipArchive, WORK_FILE, type ZipArchiveImportResult } from './projectBundle';
 import { isValidArchitectureName, validateImportSelections, type ImportSelection, type ImportSelectionError } from '../importSelections';
 import { findProjectRootTerraformFiles, findTerraformImportCandidates } from '../terraformDetection';
 import { ensureGit, repositoryRemote } from './git';
@@ -67,6 +67,7 @@ import {
 	type DeletedArchitecture,
 	type DeleteQuestion
 } from './deletion';
+import { describeLost, isPendingRecovery, lostProjectAt, parseLostProjects, recoverQuestion, type LostArchitecture, type LostProject, type PendingRecovery } from './recovery';
 import { parseArchitectureSummaries, relativeTime, type ArchitectureSummary } from './gallery';
 
 const PROJECT_MARKER = 'cloudforge.project.json';
@@ -82,6 +83,8 @@ const NEXT_PLACE_KEY = 'cloudforge.nextPlace';
 const PENDING_NEW_PROJECT_KEY = 'cloudforge.pendingNewProject';
 /** A canvas drawn before any project existed, carried across the window reload that opens one. */
 const PENDING_CANVAS_DRAFT_KEY = 'cloudforge.pendingCanvasDraft';
+/** A deleted project this window just recovered; the reopened window puts its canvas back. */
+const PENDING_RECOVERY_KEY = 'cloudforge.pendingRecovery';
 /** Drafts larger than this stay on the canvas; the user saves them into a project opened first. Room for the largest layout and files the canvas sends. */
 const PENDING_CANVAS_DRAFT_MAX_CHARS = 8 * 1024 * 1024;
 const WORKSPACE_FOLDER_ADD_TIMEOUT_MS = 5000;
@@ -106,6 +109,8 @@ export interface GraphHost {
 	seedBundleLayout?(architectureId: string, architecture: unknown): void;
 	/** Brings in the canvas layout a cloned repository keeps beside its Terraform, for an architecture copied from it. */
 	bringInSharedLayout?(folder: Uri, workspaceId: string, architectureId: string, name: string): Promise<void>;
+	/** Puts the canvas of the newest revision in place, for an architecture of a recovered project. */
+	bringBackCanvas?(scope: ArchitectureScopeRef, name: string): Promise<void>;
 	/** Hands a template's layout.json to the canvas for one architecture. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
 	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
@@ -350,6 +355,7 @@ export class ProjectController implements Disposable {
 		if (!project) {
 			return;
 		}
+		await this.finishRecovery(project);
 		if (await this.startNewProject(project)) {
 			project = this.project ?? project;
 		} else if (await this.savePendingCanvasDraft(project)) {
@@ -610,6 +616,111 @@ export class ProjectController implements Disposable {
 			item,
 		})), { title });
 		return picked?.item;
+	}
+
+	/**
+	 * Brings back a project whose folder is gone, from the history CloudForge kept outside it, as a new
+	 * project. `path` is the folder or workspace file it had, when the person came from a recent entry.
+	 */
+	async recoverProject(path?: string): Promise<void> {
+		const listed = await callProjectService('listLostProjects', {});
+		const projects = listed.ok ? parseLostProjects(listed.value) : undefined;
+		if (!projects) {
+			showProjectError(listed.ok ? 'SERVICE_ERROR' : listed.code);
+			return;
+		}
+		const nothing = l10n.t('Look in the Windows Recycle Bin, or in the backup or version history of your cloud drive.');
+		if (!projects.length) {
+			void window.showInformationMessage(l10n.t('CloudForge kept no history of a deleted project. {0}', nothing));
+			return;
+		}
+		let project = path ? lostProjectAt(projects, path) : undefined;
+		if (path && !project) {
+			const others = l10n.t('Show What Can Be Recovered');
+			if (await window.showInformationMessage(l10n.t('CloudForge found no history that belongs to {0}. {1}', path, nothing), others) !== others) {
+				return;
+			}
+		}
+		project ??= await this.pickLostProject(projects);
+		const chosen = project && await this.pickLostArchitectures(project);
+		if (!project || !chosen?.length) {
+			return;
+		}
+		const typed = await window.showInputBox({
+			title: l10n.t('Recover a Deleted Project'),
+			prompt: l10n.t('Name of the recovered project. It gets a folder of its own.'),
+			value: project.displayName ?? chosen[0].displayName ?? l10n.t('Recovered project'),
+			validateInput: value => isValidArchitectureName(value.trim()) ? undefined : l10n.t('Use a valid Windows folder name.'),
+			ignoreFocusOut: true,
+		});
+		const name = typed?.trim();
+		if (!name) {
+			return;
+		}
+		const documents = l10n.t('Recover in Documents\\CloudForge');
+		const choose = l10n.t('Choose Folder...');
+		const question = recoverQuestion(name, chosen.length, project.driveMissing);
+		const where = await window.showInformationMessage(question.message, { modal: true, detail: question.detail }, documents, choose);
+		if (!where) {
+			return;
+		}
+		const result = await callProjectService('recoverLostProject', { name, historyIds: chosen.map(item => item.historyId), location: where === documents ? 'documents' : 'choose' });
+		const created = result.ok ? parseCreatedProject(result.value) : undefined;
+		if (!created) {
+			showProjectError(result.ok ? 'SERVICE_ERROR' : result.code);
+			return;
+		}
+		if (path) {
+			await commands.executeCommand('vscode.removeFromRecentlyOpened', Uri.file(path)).then(undefined, () => undefined);
+		}
+		const pending: PendingRecovery = { workspaceFile: created.workspaceFile, createdAt: Date.now() };
+		await this.context.globalState.update(PENDING_RECOVERY_KEY, pending);
+		const forceNewWindow = await this.chooseForceNewWindow(l10n.t('Open {0}', created.folderName));
+		if (forceNewWindow === undefined) {
+			void window.showInformationMessage(l10n.t('{0} is recovered. Open it when you like.', created.folderName));
+			return;
+		}
+		await commands.executeCommand('vscode.openFolder', Uri.parse(created.workspaceFile), { forceNewWindow });
+	}
+
+	private async pickLostProject(projects: readonly LostProject[]): Promise<LostProject | undefined> {
+		const picked = await window.showQuickPick(projects.map(project => {
+			const count = project.architectures.length;
+			const when = l10n.t('last changed {0}', relativeTime(new Date(Math.max(...project.architectures.map(item => item.lastChangedMs))).toISOString(), Date.now()) ?? '');
+			const where = project.path && project.driveMissing ? l10n.t('{0} (this drive is not connected)', project.path) : project.path;
+			return {
+				label: project.displayName ?? l10n.t('Architectures of an unknown project'),
+				description: count === 1 ? l10n.t('1 architecture, {0}', when) : l10n.t('{0} architectures, {1}', count, when),
+				detail: where ?? project.architectures.slice(0, 5).map(item => item.displayName ?? l10n.t('no name kept')).join(', '),
+				project,
+			};
+		}), { title: l10n.t('Recover a Deleted Project'), placeHolder: l10n.t('Projects that are no longer on this computer, but still in the history of CloudForge'), matchOnDetail: true, ignoreFocusOut: true });
+		return picked?.project;
+	}
+
+	private async pickLostArchitectures(project: LostProject): Promise<readonly LostArchitecture[] | undefined> {
+		if (project.architectures.length === 1) {
+			return project.architectures;
+		}
+		const picked = await window.showQuickPick(project.architectures.map(architecture => ({
+			label: architecture.displayName ?? l10n.t('Architecture without a name'),
+			description: l10n.t('last changed {0}', relativeTime(new Date(architecture.lastChangedMs).toISOString(), Date.now()) ?? ''),
+			detail: describeLost(architecture),
+			// Those of an unknown project need not belong together.
+			picked: project.path !== undefined,
+			architecture,
+		})), { title: project.displayName ?? l10n.t('Recover a Deleted Project'), placeHolder: l10n.t('Choose the architectures to recover'), canPickMany: true, matchOnDetail: true, ignoreFocusOut: true });
+		return picked?.map(item => item.architecture);
+	}
+
+	private async finishRecovery(project: ProjectResult): Promise<void> {
+		if (!isPendingRecovery(this.context.globalState.get<unknown>(PENDING_RECOVERY_KEY), workspace.workspaceFile?.toString(), Date.now(), PENDING_CLONE_LIFETIME_MS)) {
+			return;
+		}
+		await this.context.globalState.update(PENDING_RECOVERY_KEY, undefined);
+		for (const architecture of project.architectures) {
+			await this.graph.bringBackCanvas?.({ workspaceId: project.workspaceId, architectureId: architecture.architectureId }, architecture.displayName);
+		}
 	}
 
 	/** Deletes the open project's folder: to the Recycle Bin, or for good with what CloudForge kept about it. */
@@ -1622,12 +1733,40 @@ export class ProjectController implements Disposable {
 		return true;
 	}
 
-	private async promptArchitectureName(project: ProjectResult): Promise<string | undefined> {
+	/**
+	 * Restore Center: a new architecture beside the others from the files of one revision. `beforeOpen` puts its
+	 * canvas in place first, so it opens looking like that revision.
+	 */
+	async createArchitectureFromRevision(suggested: string, prompt: string, files: readonly { readonly relativePath: string; readonly contents: string }[], beforeOpen: (created: { readonly workspaceId: string; readonly architectureId: string }, name: string) => Promise<void>): Promise<string | undefined> {
+		const project = this.project;
+		if (!project || !this.projectFolder()) {
+			void window.showInformationMessage(l10n.t('Open a CloudForge project before creating an architecture.'));
+			return undefined;
+		}
+		const taken = new Set(project.architectures.map(item => item.displayName.toLowerCase()));
+		const name = await this.promptArchitectureName(project, { title: l10n.t('New architecture from this revision'), prompt, value: bundleArchitectureName(suggested, taken) });
+		if (name === undefined) {
+			return undefined;
+		}
+		const imported = await callProjectService('importArchitectureFiles', { workspaceId: project.workspaceId, displayName: name, files });
+		const updated = this.handleProjectChange(imported);
+		// By name only: any other match would put this canvas on an architecture that was already there.
+		const created = imported.ok ? updated?.architectures.find(item => item.displayName.toLowerCase() === name.toLowerCase()) : undefined;
+		if (!updated || !created) {
+			return undefined;
+		}
+		await beforeOpen({ workspaceId: updated.workspaceId, architectureId: created.architectureId }, created.displayName);
+		await this.openArchitecture(created.architectureId);
+		await this.graph.openCanvas?.(false);
+		return created.displayName;
+	}
+
+	private async promptArchitectureName(project: ProjectResult, words?: { readonly title: string; readonly prompt: string; readonly value: string }): Promise<string | undefined> {
 		const existingNames = new Set(project.architectures.map(a => a.displayName.toLowerCase()));
-		const defaultName = existingNames.has(project.displayName.toLowerCase()) ? 'main' : project.displayName;
+		const defaultName = words?.value ?? (existingNames.has(project.displayName.toLowerCase()) ? 'main' : project.displayName);
 		const rawName = await window.showInputBox({
-			title: l10n.t('New CloudForge architecture'),
-			prompt: l10n.t('Architecture name (created under architectures/<name>/)'),
+			title: words?.title ?? l10n.t('New CloudForge architecture'),
+			prompt: words?.prompt ?? l10n.t('Architecture name (created under architectures/<name>/)'),
 			value: isValidArchitectureName(defaultName) ? defaultName : 'main',
 			validateInput: value => {
 				const trimmed = value.trim();
@@ -1843,6 +1982,11 @@ export class ProjectController implements Disposable {
 			void window.showWarningMessage(
 				l10n.t('{0} may contain secrets in {1} place(s). See Problems for the files.', trimmedName, findings.length)
 			);
+		}
+		if (parsed.work) {
+			// The design is there without it, only what was done before is not known.
+			const record = Uri.joinPath(folder, ARCHITECTURES_FOLDER, trimmedName, WORK_FILE);
+			await Promise.resolve(workspace.fs.writeFile(record, new TextEncoder().encode(parsed.work))).catch(() => undefined);
 		}
 		const createdId = extractImportedArchitectureId(imported.value, updated, trimmedName);
 		if (createdId) {

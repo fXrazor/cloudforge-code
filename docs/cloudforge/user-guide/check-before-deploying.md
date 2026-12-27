@@ -7,6 +7,15 @@ CloudForge checks every plan before you can approve it:
 
 The result is in **Deploy**, under the planned changes.
 
+## Check values with TFLint
+
+Terraform accepts a machine size that does not exist, and the deployment then fails. TFLint knows the values of Azure, AWS and Google Cloud, and finds unused variables and old notation too.
+
+1. Open the Command Palette (**Ctrl+Shift+P**) and run **CloudForge: Set Up TFLint**. CloudForge asks before it installs anything.
+2. From then on CloudForge checks an architecture after every change, and shows what it finds under **Problems**. Agents get the errors before their change is written.
+
+TFLint is a separate program with its own license, so it is not part of CloudForge. To stop the automatic check, turn off **Lint: Automatic** in the CloudForge settings. **Lint Architecture** still runs it when you ask, together with Trivy for security.
+
 ## Set company rules
 
 1. In **Deploy**, open the menu with the three dots and choose **Company Rules**. After a plan you can also choose **Add rules**.

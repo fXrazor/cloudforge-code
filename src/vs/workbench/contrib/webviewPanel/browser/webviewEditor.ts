@@ -158,7 +158,8 @@ export class WebviewEditor extends EditorPane {
 		await super.setInput(input, options, context, token);
 		await input.resolve();
 
-		if (token.isCancellationRequested || this._isDisposed) {
+		// The input can be closed while it resolves, for example when its extension disposes the panel right away
+		if (token.isCancellationRequested || this._isDisposed || input.isDisposed()) {
 			return;
 		}
 

@@ -34,7 +34,7 @@ test('agents: only this computer\'s own answers are used', () => {
 
 test('agents: CloudForge Agent keeps the engine rules and uses connected models only', () => {
 	const config = agentConfig({
-		rules: { policies: [{ action: 'tool.use', resource: 'shell:tofu apply*', effect: 'deny' }] }, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
+		rules: { policies: [{ action: 'tool.use', resource: 'shell:tofu apply*', effect: 'deny' }] }, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', choicesFile: '/choices.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
 		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], model: 'amazon-bedrock/x'
 	}) as { policies: { action: string; resource: string; effect: string }[]; model?: string; providers: { cloudforge: { env?: unknown; settings: { apiKey: string } } } };
 	assert.deepEqual(config.policies.map(p => `${p.action} ${p.resource} ${p.effect}`), ['tool.use shell:tofu apply* deny', 'provider.use * deny', 'provider.use cloudforge allow', 'provider.use claude-agent allow']);
@@ -257,6 +257,24 @@ test('agents: a second window joins the running server and does not end it', asy
 		assert.deepEqual(second.service, []);
 		await first.agents.show();
 		assert.equal(first.agents.view.message, '');
+	} finally { await second.agents.stop(); await first.agents.stop(); rmSync(first.root, { recursive: true, force: true }); }
+});
+
+test('agents: two windows that open together share one server, and the one left over takes it on', async () => {
+	const first = bench();
+	const second = bench({}, first.root);
+	try {
+		assert.ok((await Promise.all([first.agents.start(), second.agents.start()])).every(Boolean));
+		// One process here, so one after the other: the names of half-written files differ by process.
+		await first.agents.getReady();
+		await second.agents.getReady();
+		assert.deepEqual([first.agents.view.shared, second.agents.view.shared].sort(), [false, true]);
+		assert.deepEqual(first.sent().filter(([method]) => method === 'repo.add').map(([, p]) => p.displayName), ['Hub', 'Hub']);
+		assert.ok(!first.sent().some(([method]) => method === 'mcpServers.add' || method === 'agent.launch' || method === 'worktree.activate'), 'getting ready shares nothing and opens nothing');
+		const [owner, other] = first.agents.view.shared ? [second, first] : [first, second];
+		await owner.agents.stop();
+		for (let i = 0; i < 100 && (other.agents.view.shared || !other.agents.running); i++) { await new Promise(resolve => setTimeout(resolve, 100)); }
+		assert.deepEqual([other.agents.view.state, other.agents.view.shared, other.agents.view.message], ['ready', false, '']);
 	} finally { await second.agents.stop(); await first.agents.stop(); rmSync(first.root, { recursive: true, force: true }); }
 });
 

@@ -5,10 +5,11 @@
 
 // Runs TFLint (`tflint --format=json --no-color`) read-only over an architecture folder.
 // Optional & external (https://github.com/terraform-linters/tflint): resolves `unavailable`
-// cleanly when `tflint` is not on PATH, never downloads binaries, and never throws.
+// cleanly when TFLint is not installed, never downloads binaries, and never throws.
 
-import { spawn as nodeSpawn } from 'node:child_process';
-import { parseTflintReport, tflintArgs, type TflintFinding } from './tflintScan.ts';
+import { execFile, spawn as nodeSpawn } from 'node:child_process';
+import * as path from 'node:path';
+import { parseTflintReport, tflintArgs, tflintRefusal, type TflintFinding } from './tflintScan.ts';
 
 export type TflintRunResult =
 	| { readonly status: 'ok'; readonly findings: readonly TflintFinding[]; readonly truncated: boolean }
@@ -32,14 +33,23 @@ export type TflintSpawnLike = (
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_STDOUT = 8_000_000;
 
+/** Fetches the rulesets that `configFile` names. Resolves with what went wrong, or undefined. Only on request. */
+export function initTflint(command: string, configFile: string): Promise<string | undefined> {
+	return new Promise(resolve => {
+		execFile(command, ['--init', '--no-color', '--config=' + configFile], { cwd: path.dirname(configFile), windowsHide: true, timeout: 300_000 }, (error, _stdout, stderr) =>
+			resolve(error ? (stderr.trim().split(/\r?\n/)[0] || error.message).slice(0, 300) : undefined));
+	});
+}
+
 /**
- * Runs TFLint over `folder`. Note: TFLint exits with code `0` (clean) or `2` (issues found)
- * when JSON output is valid; exit `1`/`3` indicates an execution error.
+ * Runs TFLint over `folder`. It exits with `0` (clean), `2` (issues found) or `1` (an error). With `1` it
+ * prints JSON too: the place in a file that it could not read, or why it could not run at all.
  */
 export function lintWithTflint(
 	folder: string,
 	spawn: TflintSpawnLike = nodeSpawn as unknown as TflintSpawnLike,
 	timeoutMs: number = DEFAULT_TIMEOUT_MS,
+	options: { readonly command?: string; readonly configFile?: string } = {},
 ): Promise<TflintRunResult> {
 	return new Promise(resolve => {
 		let settled = false;
@@ -51,7 +61,7 @@ export function lintWithTflint(
 		};
 		let child: TflintChildLike;
 		try {
-			child = spawn('tflint', tflintArgs(), { cwd: folder, windowsHide: true });
+			child = spawn(options.command ?? 'tflint', tflintArgs(options.configFile), { cwd: folder, windowsHide: true });
 		} catch {
 			finish({ status: 'unavailable' });
 			return;
@@ -90,9 +100,9 @@ export function lintWithTflint(
 		child.on('close', code => {
 			clearTimeout(timer);
 			if (settled) { return; }
-			// TFLint exit codes: 0 = no issues, 2 = issues found (valid JSON on stdout)
-			if (code !== 0 && code !== 2) {
-				const detail = stderr.trim().split(/\r?\n/)[0] || `TFLint exited with code ${code ?? 'unknown'}.`;
+			const refusal = code === 1 ? tflintRefusal(stdout) : undefined;
+			if (code !== 0 && code !== 2 && (code !== 1 || !stdout.trim() || refusal)) {
+				const detail = refusal || stderr.trim().split(/\r?\n/)[0] || `TFLint exited with code ${code ?? 'unknown'}.`;
 				finish({ status: 'failed', message: detail });
 				return;
 			}

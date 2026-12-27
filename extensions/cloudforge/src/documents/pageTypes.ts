@@ -41,6 +41,7 @@ export const pageTypes: readonly PageType[] = [
 	{ id: 'meeting', label: 'Meeting', plural: 'Meetings', icon: 'comment-discussion', colour: '#1769c2', folder: 'meetings', properties: ['date', 'people', 'tags'], body: '## Agenda\n- \n\n## Notes\n\n## Actions\n- [ ] ' },
 	{ id: 'daily', label: 'Daily note', plural: 'Daily notes', icon: 'calendar', colour: '#b3541e', folder: 'daily', properties: ['date'], body: '## Today\n- [ ] \n\n## Notes\n' },
 	{ id: 'concept', label: 'Concept', plural: 'Concepts', icon: 'mortar-board', colour: '#2b8a3e', folder: 'concepts', properties: ['domain', 'last reviewed', 'next review', 'completed', 'source', 'tags'], body: '## In one sentence\n\n## How it works\n\n## When to use it\n\n## Easy to get wrong\n' },
+	{ id: 'explanation', label: 'Explanation', plural: 'Explained simply', icon: 'question', colour: '#1c7ed6', folder: 'explained', properties: ['architecture', 'tags'], body: '' },
 	{ id: 'permanent', label: 'Permanent note', plural: 'Permanent notes', icon: 'lightbulb', colour: '#9c36b5', folder: 'notes/permanent', properties: ['id', 'follows', 'from', 'tags'], body: '' },
 	{ id: 'fleeting', label: 'Fleeting note', plural: 'Fleeting notes', icon: 'zap', colour: '#d9730d', folder: 'notes/fleeting', properties: ['tags'], body: '' },
 	{ id: 'literature', label: 'Literature note', plural: 'Literature notes', icon: 'book', colour: '#5c7c0f', folder: 'notes/literature', properties: ['author', 'source', 'tags'], body: '## What it says\n\n## What I make of it\n' },
@@ -55,6 +56,11 @@ const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 export function typeOf(id: string): PageType {
 	const key = id.trim().toLowerCase(); const known = pageTypes.find(type => type.id === key || type.plural.toLowerCase() === key || type.label.toLowerCase() === key); if (known) { return known; }
 	const name = sentence(id.trim()) || 'Note'; return { id: key || 'note', label: name, plural: name, icon: 'tag', colour: '#6d7c90', folder: '', properties: ['tags'], body: '' };
+}
+
+/** The type of a page by the folder it is in, for who has only its path. */
+export function typeAt(path: string): PageType | undefined {
+	return pageTypes.filter(type => type.folder && `/${path}`.includes(`/${type.folder}/`)).sort((a, b) => b.folder.length - a.folder.length)[0];
 }
 
 /** How a property is shown and edited: by its name when that is known, or else by what it holds. */

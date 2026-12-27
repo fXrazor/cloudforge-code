@@ -49,7 +49,7 @@ export function timelineRevisionTarget(item: unknown): { readonly ref: Architect
 	return { ref: { workspaceId, architectureId }, revisionId, ...(typeof fileName === 'string' ? { fileName } : {}) };
 }
 
-/** A row of the canvas session in the Timeline: every step and pin of the open canvas, unsaved. */
+/** A row of the canvas session in the Timeline: every step and snapshot of the open canvas, unsaved. */
 export interface SessionTimelineRow {
 	readonly id: string;
 	readonly label: string;
@@ -86,12 +86,12 @@ export function sessionTimelineRows(session: {
 			argument: step.index,
 		});
 	}
-	session.pins.forEach((pin, number) => rows.push({
+	session.pins.forEach(pin => rows.push({
 		id: `session-${pin.id}`,
-		label: `Pin ${session.pins.length - number}: ${pin.label}`,
+		label: pin.label,
 		at: pin.at,
-		description: 'Pinned · not saved',
-		tooltip: 'Click to bring the canvas back to this pin as one new step (Ctrl+Z undoes it).',
+		description: 'Snapshot of this session · not saved',
+		tooltip: 'Click to bring the canvas back to this snapshot as one new step (Ctrl+Z undoes it).',
 		icon: 'pinned',
 		command: 'cloudforge.canvas.openSessionPin',
 		argument: pin.id,

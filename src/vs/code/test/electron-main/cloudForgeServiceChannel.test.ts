@@ -360,12 +360,38 @@ suite('CloudForgeServiceChannel', () => {
 		assert.ok(validateCloudForgeServiceParams('nameHistoryRevision', { ...scope, revisionId: revision, name: null }));
 		assert.deepStrictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', scope), scope);
 		assert.strictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', { ...scope, repair: true }), undefined);
+		const cleanup = { ...scope, what: ['layout', 'daily'], beforeMs: 1_700_000_000_000, utcOffsetMinutes: -120 };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('planHistoryCleanup', cleanup), cleanup);
+		assert.ok(validateCloudForgeServiceParams('planHistoryCleanup', { ...scope, revisionIds: [revision] }));
+		for (const bad of [{}, { what: [] }, { what: ['cloud'] }, { what: ['all'], revisionIds: [revision] }, { revisionIds: ['../x'] }, { what: ['all'], beforeMs: -1 }]) {
+			assert.strictEqual(validateCloudForgeServiceParams('planHistoryCleanup', { ...scope, ...bad }), undefined, JSON.stringify(bad));
+		}
+		assert.ok(validateCloudForgeServiceParams('applyHistoryCleanup', { ...scope, cleanupToken: `clean-${revision}` }));
+		assert.strictEqual(validateCloudForgeServiceParams('applyHistoryCleanup', { ...scope, cleanupToken: `hist-${revision}` }), undefined);
+	});
+
+	test('recovering a deleted project takes a name and histories, never a path', () => {
+		const historyId = '0123456789abcdef0123456789abcdef';
+		const params = { name: 'Shop', historyIds: [historyId], location: 'documents' };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listLostProjects', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('listLostProjects', { path: 'C:\\' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('recoverLostProject', params), params);
+		for (const bad of [{ name: '..' }, { historyIds: [] }, { historyIds: ['../x'] }, { location: 'C:\\' }, { parentPath: 'C:\\' }]) {
+			assert.strictEqual(validateCloudForgeServiceParams('recoverLostProject', { ...params, ...bad }), undefined, JSON.stringify(bad));
+		}
 	});
 
 	test('accepts summarizeArchitectures with only the workspace id', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('summarizeArchitectures', { workspaceId }), { workspaceId });
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeArchitectures', {}), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeArchitectures', { workspaceId, architectureId: `${workspaceId}-architecture-1` }), undefined);
+	});
+
+	test('accepts readProjectGraph with the workspace id and the stamp of the graph that is shown', () => {
+		assert.deepStrictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId }), { workspaceId });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, known: '0123456789abcdef' }), { workspaceId, known: '0123456789abcdef' });
+		assert.strictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, known: '../up' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, path: 'C:\\' }), undefined);
 	});
 
 	test('resolves the project scope from the window, never from the request', async () => {

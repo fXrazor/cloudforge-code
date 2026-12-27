@@ -1,5 +1,211 @@
 # CloudForge Code OSS handoff
 
+## Where everything stands, 27 December 2026, evening
+
+Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
+
+| Repository | Branch | Commit | Pull requests of today, second round |
+| --- | --- | --- | --- |
+| cloudforge-code | `main` | the merge that brought this section | 153 to 160 |
+| cloudforge-backend | `main` | `a770cd2c` | 68 to 72, joined in 73 |
+| cloudforge-agent | `dev` | `af885529` | 30 and 31, joined in 32 |
+| cloudforge-templates | `main` | `fddeb379` | 8 |
+| cloudforge-orca | `main` | `ba85f78e` | none, unchanged |
+
+These belong together. Build an installer from all of them, never from one alone.
+
+| What | Pull requests | Section below |
+| --- | --- | --- |
+| Focus and Zen Mode are one state; the Edit menu, Save and the theme work on the canvas | code 153 | Focus mode is Zen Mode |
+| Project graph, one index for all agents, several architectures by one agent | code 154, backend 68, agent 30 | One index of a project |
+| Session history on the canvas, a larger Restore Center, cleaning up a history | code 155, backend 69 | Session history |
+| Deleted projects are marked, and come back from their history | code 156, backend 70 | Deleted projects |
+| TFLint, checks for every change by an agent, false errors, Modified | code 157, backend 71, agent 31 | TFLint after every change |
+| Skills and tokens in the agent settings, a removal that stayed in the file | code 157, backend 71, agent 31 | Skills and tokens |
+| The AI and CloudForge Agents start in the background | code 158 | The AI starts in the background |
+| Copies of a block get their own room | code 159 | Room for the copies |
+| Every block and template in plain words | code 160, backend 72, templates 8 | Explanations in plain words |
+
+The sections were written on each branch before the merge. Where one says "Merge the backend first" or expects conflicts, that is done.
+
+Settled while joining, so that nobody undoes it:
+
+- The new tools of 154 are in the switches of 157 (`TOOL_GROUPS` in `aiStudio/agentParts.ts`). Looking things up (`cloudforge_explore`) has no switch. A new tool of the service needs a line there.
+- The agents' rules are the list in `packages/cloudforge-plugin/choices.ts` of cloudforge-agent, no longer in `index.ts`.
+- `historyPanel.test.ts` is gone on purpose: 155 replaced that panel.
+- Decisions 46 and 47 of pull request 158 are 50 and 51 now in docs/cloudforge/agent-and-quiz-studio.md.
+
+Checked on the joined code, in the cloud: Studio 1,068 tests, extension 926 (1 skipped), both type checks and the Studio build. Service channel test: 49 pass and 6 need Windows paths, as before. Backend under Wine: only the 9 tests fail that Wine cannot run. Agent: 96 tests. Not run: the Windows app, a real model, the workbench tests in Chromium after the join.
+
+Still open, most useful first:
+
+1. Try the Windows app with all of this. The checklists are in the project's files, one folder for each piece of work.
+2. In progress: CloudForge's own Terraform checks (sizes, option values, names) from the data the clouds publish. TFLint stays an optional extra.
+3. Stories in plain words for the other templates, and a signed catalogue release for the 4 online ones that have one.
+4. Dale decides: in the template `app-gateway-waf-hub` the network rules of the `endpoints` subnet have no effect until `private_endpoint_network_policies` is set.
+5. cloudforge-templates 2, 3 and 4 (Dependabot, GitHub Actions) are left open. They are major versions: read what changed first.
+
+## Focus mode is Zen Mode, and the canvas uses the workbench's own functions, 27 December 2026
+
+Claude, branch `claude/project-thread-mmaqe0`. Not in an installer. Reported by Dale: Zen Mode and the Focus button each kept their own state, so after one of them the other did the opposite of what it showed.
+
+- **One state.** `src/vs/workbench/contrib/cloudForge/electron-browser/cloudForgeCanvas.contribution.ts` is the only place that knows it, read from the layout service. The extension follows through `_cloudforge.focusModeChanged` (`src/canvas/focusState.ts`) and keeps nothing itself. Do not add a flag of your own.
+- Focus from the canvas also hides the tabs and uses the full width. It no longer writes `zenMode.showTabs` and `zenMode.centerLayout` into the workspace settings, where they stayed behind when the window closed in focus mode. It survives a reload.
+- A canvas in a window of its own makes that window full screen, instead of putting the main window in Zen Mode. The state goes by editor column.
+- Opening a source file or closing the canvas leaves focus mode only when it was turned on from the canvas. Zen Mode turned on otherwise stays.
+
+The same kind of fault elsewhere:
+
+- **Edit menu** (Undo, Redo, Copy, Cut, Paste, Select All) did nothing on the canvas. It now does what the shortcut does there (`studio/src/editCommand.ts`), and still edits text when a text box has the focus. Ctrl+Y was on the Redo button's label but did not work.
+- **File > Save** did nothing on the canvas. It is now the same as Ctrl+S there. Save All still leaves the canvas alone, because the Restore Center runs it.
+- **Light and dark**: the canvas saved its look on opening and never followed the workbench again. It follows until its own button makes it different (`studio/src/canvasTheme.ts`), so an own theme for the canvas is still possible.
+- **Page panes**: hiding the last pane of a side closed the wrong side after a pane was dragged by its title. The side is now asked of the workbench.
+
+Checked in the cloud: Studio 1,024 and extension 869 tests (1 skipped), type checks, 2 new workbench tests, and the real workbench in Chromium with a stand-in canvas: Focus, Zen Mode, Esc Esc, centered layout, reload, own window, the menus. The Studio build separately for themes and edit commands. Not run: the Windows app. Dragging a page pane was not tried, only the question to the workbench. With `window.titleBarStyle: native` the Edit menu still goes the old way.
+
+## One index of a project for all agents, 27 December 2026
+
+Claude, branch `claude/project-thread-1gclim` in cloudforge-backend (merge first), cloudforge-agent and cloudforge-code. The three belong together. Not in an installer.
+
+Dale wants an agent that builds and documents a design to leave an index, so that the next agent goes on from there and spends little on looking things up.
+
+- Every agent has the tool `cloudforge_explore` now: Studio chat, CloudForge Agents (Orca), Claude Code and Codex, because all of them use the service's tools. One question returns the Terraform and the pages themselves, what they are connected to, and what a change reaches. The `version` in the answer goes straight into `cloudforge_live_edit`.
+- Without a question it is a map: the resources by file, the pages, which agent built what, what waits for a yes, and what is open or has no page yet. The instructions tell an agent to start with it when it takes over work.
+- The service makes it from the files (`service/src/project_index` in cloudforge-backend), so nobody has to keep it up. It is kept outside the project, follows an architecture through rename, delete and restore, and goes when the architecture is deleted for good.
+- In this repository only the name of the tool in the chat is new (`TOOL_LABELS` in `aiStudioModel.ts`), and decision 38 in docs/cloudforge/agent-and-quiz-studio.md.
+
+Second part, the same day. Dale: "build 5 projects and document it", the record has to live and move with the project, learn from Graphify, a graph in the activity bar, and a list of what needs work that other agents can pick up.
+
+- **Several architectures.** CloudForge's own agents make them in the open project, build in each and write a page about each. What belongs to another architecture is not drawn on the open canvas: `architectureIn` in `buildDraft.ts` reads the argument while it is being written, and `elsewhere()` in `aiStudio.ts` keeps its changes, papers and labs away. A message that asks for several puts no ready-made design on the open canvas first (`asksForSeveral`).
+- **The record of the work** is `.cloudforge/work.jsonl` in each architecture. Only the service writes it. Importing a ZIP from CloudForge keeps it (`WORK_FILE` in `projectBundle.ts`).
+- **The project graph** has its own icon in the activity bar, and "Open the graph wide" gives it a tab. It shows the Terraform, pages and notes of every architecture with their links. Search it, colour it by kind of service, architecture, part or agent, follow one item in steps, find the way between two items, open it on the canvas or in its file. Three lists: Details, To improve, Work. A point in To improve goes to the AI Studio with one button: it opens the right architecture and fills the message box, and the person sends it.
+  - Extension: `src/projectGraph/projectGraphModel.ts` (all rules, no `vscode`, tested), `index.ts` (the view and the tab). Webview: `studio/src/projectGraph/`. It draws with the page graph (`PageGraph.tsx`), so a repair there helps both. Data: `readProjectGraph` of the service.
+  - The graph beside a page and the one of the documents stay. They answer another question: what is around this page.
+  - To look at it without the app: `node build.ts` in `extensions/cloudforge/studio`, serve `dist` and open `project-graph.html` (`?dark`, `?wide`, or `?real` with an answer of the service saved as `dist/project-graph.json`).
+
+Third part, the same day. Dale sent two pictures of network graphs: go on with the design, look whether another library is better for large graphs.
+
+- **The engine stays our own, rewritten.** `studio/src/documents/graphLayout.ts` moves the dots (flat arrays and a grid) and `graphPainter.ts` draws them (one path for all dots or lines of a colour, nothing outside the window). `PageGraph.tsx` has the camera, mouse and keyboard. The documents graph and the graph beside a page use the same three files. Why no library, with the numbers: decision 42 in docs/cloudforge/agent-and-quiz-studio.md.
+- **The look.** Round dots, larger with more links, lines in the colour of the busier end, a chosen item with its links in red. Pages and notes are rings. Names come with the zoom: architectures, then the busiest item of each part, then the rest. Colours are in `studio/src/projectGraph/itemLooks.ts`; a test checks their contrast on light and dark.
+- **Exploring.** Click a colour below the graph to see only that. Shift and click a second item, or Find the way to, for the shortest way between two (`wayBetween`, which avoids resource groups). Details starts with what most is connected to (`busiest`). Arrow keys, + and -, 0 and Escape work.
+- The service sends up to 20,000 items now, or about 5 MB. Before, it was 4,000.
+- To look at a large one: put a graph as `dist/<name>.json` and open `project-graph.html?real=<name>`.
+
+Fourth part, the same day. Dale sent a Cosmograph picture and a video of a 3D knowledge graph: better controls, a 2D and 3D switch, zoom in closer, titles on and off.
+
+- **2D and 3D are one picture seen by one camera.** `studio/src/documents/graphCamera.ts` places every dot on the screen; 2D is the same camera straight in front of a flat layout. So names, the chosen item, the way between two and the colour filter work in both. No WebGL and no new library: decision 43. 2D is what opens first.
+- **3D is flown through, as in Dale's video.** Shapes are flat, filled and always face the eye, with a sign of their kind inside (`graphGlyphs.ts`). Dale does not want balls or rings. A shape and its name are as large as they are near and slide past the eye; a line stays while one passes its end (`View.line`). The wheel flies to the pointer (`View.flown`), also past what was looked at, but not out at the far side. W, A, S, D, Q and E fly, a drag turns, Shift and drag moves.
+- **Room.** `roomFor` in `graphLayout.ts` keeps items apart: Dale said they were clumped together. What much is connected to gets longer links.
+- **Lights.** Small dots run along the links, from what refers to what it refers to (`GraphPainter.lights`). They have their own canvas, so a graph at rest is not drawn again for them. In 2D only what is chosen or pointed at has them. "Moving lights on links" turns them off, and so does the system's setting for less motion.
+- **Pointing at an item** leaves only its links and shows a card: kind, name, where it is, how much it refers to and is used by, what is open, who changed it last. The card has "Go to code" and "Go to canvas", or "Open page". It waits while the pointer is on its way to it (`reaches` in `PageGraph.tsx`), and after a click it stays.
+- **A click on a block shows it in the code**, marked for a moment. The graph keeps the keyboard, and from a tab the code comes beside it. `blockLines` finds the block by its name, because the file may have changed. A double click goes close and opens nothing. "A click shows the code" in the settings turns it off.
+- **Pages are sheets of paper**, all in one colour, with a sign for their type. The type comes from the folder (`typeAt` in `pageTypes.ts`), so a page of a type outside its folder has the plain sign. The service would have to send the type to do better. Notes on the canvas are squares.
+- **Sections.** "Go into" in Details, a click on an architecture's name, a double click on its ground or a click on the small map goes into it: the rest gets faint and Details takes it apart (`sectionOf` in `projectGraphModel.ts`). Its parts work the same. Escape goes back one step.
+- **Controls** are one panel in both graphs (`graphControls.tsx`): view, titles Off, Main or All and their size, size of dots by links or by what a change reaches (`reaches`), dots, lines, arrows, spacing. Keys: 2, 3, T, +, -, 0, arrows, Escape.
+- Above 6,000 items the smallest dots are squares while the picture moves, and round again when it stops.
+- Not built: words on the lines, such as `subnet_id`. The service would have to send with each link which argument makes it.
+- Not built: a timeline of changes as in Cosmograph. Items have `changed.at`, so it is possible.
+
+Not tried: the Windows app, and a real model that chooses the tools by itself.
+
+What another agent can improve next, most useful first (the list for the service is in its own HANDOFF.md):
+
+1. Run "build 5 projects and document it" with a real model, and look at the tokens and at what stays open at the end.
+2. An agent cannot arrange or annotate the canvas of an architecture that is not open (`cloudforge_live_canvas`). Its drawing is laid out by itself when it is opened. Flow diagrams for made architectures are in their page, not on their canvas.
+3. The findings of Validate and of the review rules are not on the To improve list yet.
+4. A part of the graph cannot be folded into one dot yet. That would help above about 5,000 items, where a whole architecture is a cloud.
+5. The graph itself has no list for a screen reader. Search and the Details list are the way there now.
+
+## Session history on the canvas, a larger Restore Center, 27 December 2026
+
+Claude, branch `claude/project-thread-ttk5ws` in cloudforge-code and cloudforge-backend. Merge the backend first. Not in an installer.
+
+Dale: the canvas had a session undo and saved history in one panel, which is confusing. Now the canvas has only this session, laid out like the History panel of Photoshop, and the Restore Center has everything saved. The full story is section 11.19 of docs/cloudforge/restore-center.md.
+
+- Canvas: `studio/src/SessionHistory.tsx`, `sessionChanges.ts`, `stepLabels.ts`. Removed: `HistoryPanel`, `SessionSteps`, `StudioRestoreDialog`, `historyGraph`, `historyPanelRows` and their messages in `canvas/protocol.ts` and `canvasPanel.ts`. The Studio keeps one message, `openRestoreCenter`.
+- Restore Center: `src/history/revisionDetails.ts` (lines, canvas map, stored blocks, trail of a resource), `planPutBlock` in `bringBack.ts`, new messages in `restoreCenterPanel.ts`, the page in `restoreCenterPage.ts`, command `cloudforge.restoreCenter.cleanUp`.
+- Side bar: `src/history/historyExplorerPage.ts` (new, the page) and `historyExplorer.ts`. A row opens its details under itself. Layout changes say what they did, and changes to only the view no longer make a revision. New architecture from a revision: `src/history/newArchitecture.ts`. The story is section 11.20 of restore-center.md.
+- Service methods `planHistoryCleanup` and `applyHistoryCleanup` go through `cloudForgeService.contribution.ts`, `cloudForgeService.ts` and `cloudForgeServiceChannel.ts`. An older service answers that it does not know them; the rest keeps working.
+- Checks (cloud): Studio 1,019 and extension 890 tests pass, both type checks are clean, the service channel test has the same 6 Windows-path failures as before, and the canvas history, the Restore Center and the side bar were driven in Chromium in light and dark with a made-up history. Not run: the Windows app, a real history, a full Code OSS compile.
+- Limits: the trail of a resource covers the loaded pages, a renamed block has no single restore, there is no clean-up for a whole project at once, and an edited copy cannot be put back over the original in one step.
+- Next: run the checklist in the project files, `history-redesign/TEST-CHECKLIST.md`, in the Windows app.
+
+## Deleted projects in the recent list, and getting them back, 27 December 2026
+
+Claude, branch `claude/project-thread-lnsb4s` here and in cloudforge-backend. Merge the backend first. Not in an installer. Dale's log was full of `[SessionsRecentWorkspaces] Could not read recent workspace folders` for projects that are no longer on disk, with an `OverlayWebview has been disposed` error.
+
+- **Warnings**: the sessions list read every recent workspace file again at each change of the history. A file that is gone is now told once, at info level, and is not an error.
+- **Open Recent** (`missingRecents.ts`, `windowActions.ts`): an entry that is gone says "Not found", with Locate and Remove. Choosing it offers Locate, Recover from History and Remove from List. With two or more there is a button to remove them all. Nothing leaves the list by itself, because a drive can be disconnected. The check waits at most 400 ms and looks only at local entries.
+- **Recover a Deleted Project...** (`cloudforge.recoverProject`, `project/recovery.ts`): the service's histories outlive a project folder deleted in File Explorer. The command makes a new project from them, with its canvas and history. State, variable values, secrets, module subfolders and documents are not in a history. The dialogue says so, because deploying without the state would create running resources a second time.
+- **OverlayWebview**: a custom editor closed while its input resolved still claimed the disposed webview. `webviewEditor.ts` checks for that now.
+
+Checked in the cloud: 871 extension tests, 37 workbench tests in Chromium, the service channel test (48 of 54 pass; the other 6 need Windows paths and fail on `main` too), extension type check. The core type check shows only errors outside this change: `cloudForgeServiceChannel.test.ts` line 1930, and Electron typings that were not installed here. Not run: ESLint, the Windows app, a real deleted project.
+
+Likely small conflicts with #155 and backend #69 in the history files, `controller.ts` and the method lists: keep both sides. User guide: docs/cloudforge/user-guide/deleted-projects.md. Test checklist: project files `deleted-projects/TEST-CHECKLIST.md`.
+
+## Skills and tokens in the agent settings, and a removal that stayed in the file, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, in the same pull requests as the TFLint work below (code 157, backend 71, agent 31). Merged, not in an installer. Each works alone, but the token savings and the removal need all three. Dale asked what uses the tokens, for switches, a graph and fewer tabs.
+
+- **Bug: "Remove X" said "On the canvas" and the block stayed in the file.** Decision 49. `applyProposalGuarded` in `learningPanel.ts`; `focused_save.rs` in the service. The question before a suggested change on the Learning page now names what is taken out.
+- **Skills and tokens** is a new page in the agent settings: a bar of what a message carries, a switch for each skill and tool, all installed ones always listed. `aiStudio/agentParts.ts`, decisions 46 and 47. The chat's meter has a button to it.
+- The page's list is in two groups, Learning and Agents, and its tab is called "Agent settings" when it shows those.
+- **The Agents window shows its name instead of one lone tab** (`AgentsWindowTitle` in `cloudForgeAiStudio.contribution.ts`). The tabs inside the page stay: they are the conversations. Only type-checked, because this container cannot start the workbench.
+- Fewer tokens: about 9,800 before the first word became about 8,900. A question about a large design gets the names of its main resources, not every block.
+- Checked: extension 875 tests, type checks, the page in Chromium in light and dark, and the real engine, service and extension together with a stand-in model (build, change, comment, remove, switches in mid-conversation). Not tried: Windows, a real model.
+- **Next, decided by Dale:** CloudForge's own Terraform checks (sizes, option values, names, simple rules) from the data the clouds publish, no code from TFLint. TFLint stays an optional extra.
+
+## TFLint after every change, false errors and Modified, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged, not in an installer.
+
+- False errors: the form said "Set one of http_listener or listener" for a listener in a `dynamic` block. The canvas does not show such blocks, nor lines the service hides, and the checks took them as missing. `Resource.setInFile` now names what is only in the file (`resourceValues.ts`); it is never written. Data sources were asked for the arguments of the resource, and an ARN of a policy that AWS manages was refused. In the 50 built-in templates 25 errors became 0.
+- A block from a file showed CloudForge's example for an argument the file leaves out, such as the address range 10.20.0.0/16 on a network with an address pool. It shows none now.
+- Modified compared objects, not content, so an icon that loaded late could switch it on. It now follows what a save would write, as the dot on the tab does (`canvasDiffersFromFiles`). The case Dale saw, right after opening, could not be repeated with the 50 templates.
+- "Save paused" stayed after Undo took back the edit that caused it. It goes away now.
+- TFLint runs by itself 1.5 seconds after a change (`lintAfterChange` in `extension.ts`, `lint/tflintSetup.ts`), and the command "Set Up TFLint" installs it with winget and fetches the cloud rules. It also finds TFLint outside PATH. Setting: `cloudforge.lint.automatic`. Why and how: decisions 44 and 45 in docs/cloudforge/agent-and-quiz-studio.md.
+- Checked: Studio 1026 tests, extension 870, type checks of both, TFLint itself on a sample. Not tried: Windows, the set-up command (winget, and the rules from GitHub, which this cloud machine cannot reach), a real model.
+- `scripts/hosted-refresh-verify.mjs` stops at `.selection-caption`, which the Studio no longer has. It did so before this work.
+
+## The AI starts in the background, 27 December 2026
+
+Claude, branch `claude/project-thread-jz3hjv` in cloudforge-code only. Not in an installer. Dale does not want to wait for the agents after switching to them.
+
+- `extension.ts` calls `cloudforge.aiStudio.prepare` after the startup steps, or after 30 seconds. `prepare()` in `aiStudio.ts` starts the engine, then `Agents.getReady()` starts the server and lists the open architecture. Nothing is shared and no chat opens before the window does.
+- Another architecture while nobody looks at the AI: the old engine stops at once, the new one starts when the person stays 1.5 seconds.
+- The AI Studio button in the status bar spins, warns or shows its usual icon, and the tooltip names both parts (`readiness.ts`).
+- `agentsServer.ts`: windows that open together, and a reload while the old server still closes, used to end in a stack trace ("already owns the data root"). Now the later one waits and joins. A window that joined notices when the server is gone and starts its own.
+- Setting `cloudforge.aiStudio.startInBackground` (on). Less than 2 GB free: starts when opened.
+- Decisions 50 and 51 and the times are in docs/cloudforge/agent-and-quiz-studio.md.
+
+Checked in the cloud: the extension's tests and its type check, and AI Studio's own code with the real engine and the real server (start, change of architecture, two windows, reload, close). Not tried: the Windows app, a real model. To improve next: the page of CloudForge Agents needs 2 to 3.5 seconds of its own, in the web client of cloudforge-orca. Test checklist: project files `background-start/TEST-CHECKLIST.md`.
+
+## Room for the copies of a block, 27 December 2026
+
+Claude, branch `claude/project-thread-9htdkr`, not in an installer. Reported by Dale from the template "app-gateway-waf-hub": the two copies of `app-https-only` lay on `allow-https-from-gateway`.
+
+Cause: since 151 every copy of a block with `count` or `for_each` is drawn, but a template's `layout.json` has one place per block, with rows 120 apart. A canvas saved before 151 has the same fault.
+
+- `studio/src/roomForCopies.ts` moves whole rows down and whole columns right, inside a box first and then around it. It does nothing where no copy lies on anything.
+- It runs when a template is laid out, and when the values arrive on a canvas nobody has arranged (`layoutOrigin: 'template'`). A template added to an existing design moves only its own blocks, and that design keeps its own `layoutOrigin`.
+- A canvas a person arranged is not moved. There "Make room for copies" is in the right-click menu under Arrange, only while copies lie on something. Undo takes it back.
+- A data source that `layout.json` leaves out now takes a free place in its box. Before, it could stretch a resource group over its neighbours.
+- `scripts/template-layout.ts` now counts copies too: 107 problems in the 78 templates before, 3 after. The 3 are empty subnets without a size in `hub-spoke-private-dns` and `vpc-service-controls` and have nothing to do with copies.
+- Checked in the cloud: 1,024 Studio tests, type check, and the template in Chromium with a stand-in host (values before and after the layout, both kinds of saved canvas, the menu). Not run: the Windows app.
+
+## Explanations in plain words, 27 December 2026
+
+Claude, branch `claude/project-thread-us5ke6` in cloudforge-code, cloudforge-backend and cloudforge-templates. Not in an installer. Any of the three can be merged first.
+
+Dale does not understand most blocks of a design and asked for breakdown documents that grow. There is one dictionary of block types in everyday words (`extensions/cloudforge/src/learning/plainWords`), read by every screen. Its README says where it shows, how to add to it and how to write.
+
+- "?" in the bar of a selected block: what it is, why there are several, whether the design needs it.
+- Tab "Explained simply" in the Template Library, for every template, online ones too.
+- Page `docs/explained/What is in <architecture>.md`, command "Explain This Design in Plain Words". A new architecture from a template gets it at once. An update rewrites only "The blocks".
+- A template tells its own story in `learning.plain` (`like`, `steps`), and why a block is there in `learning.notes`. 15 built-in and 4 online templates have a story. The others show the dictionary and their notes.
+- Checks (cloud): Studio and extension tests, both type checks, the service's template tests under Wine, popover and library tab in Chromium, light and dark. Not run: the Windows app, the page inside a real project.
+- Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. In `app-gateway-waf-hub` the network rules on the `endpoints` subnet do nothing until `private_endpoint_network_policies` is set there. The Terraform and its README are unchanged; Dale decides.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

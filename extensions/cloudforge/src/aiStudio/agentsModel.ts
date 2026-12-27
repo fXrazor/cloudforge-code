@@ -123,6 +123,8 @@ export function agentConfig(input: {
 	readonly rules: Record<string, unknown>;
 	readonly plugin: string;
 	readonly scopesFile: string;
+	/** The skills and tools the person turned off. */
+	readonly choicesFile: string;
 	/** Folder with the agents the person added. */
 	readonly ownAgents: string;
 	readonly baseURL: string;
@@ -147,7 +149,7 @@ export function agentConfig(input: {
 		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
 		default_agent: 'architect',
 		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
-		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, agentDirs: [input.ownAgents], door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
+		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, choicesFile: input.choicesFile, agentDirs: [input.ownAgents], door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
 		...(input.models.length ? { providers } : {})
 	};
 }
@@ -166,6 +168,8 @@ export function agentCalls(link: string, configFile: string, dataRoot: string): 
 		XDG_CONFIG_HOME: path.join(dataRoot, 'agents-setup', 'config'),
 		XDG_STATE_HOME: path.join(dataRoot, 'agents-setup', 'state'),
 		OPENCODE_CONFIG: configFile,
+		// CloudForge's service leaves its rules out for an agent with this name, which has them already.
+		OPENCODE_CLIENT: 'cloudforge',
 		OPENCODE_DISABLE_AUTOUPDATE: '1',
 		OPENCODE_DISABLE_MODELS_FETCH: '1',
 		OPENCODE_DISABLE_FREE_MODELS: '1',

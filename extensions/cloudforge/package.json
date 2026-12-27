@@ -360,6 +360,11 @@
 					"default": true,
 					"description": "%config.lint.tflint%"
 				},
+				"cloudforge.lint.automatic": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.lint.automatic%"
+				},
 				"cloudforge.lint.trivy": {
 					"type": "boolean",
 					"default": true,
@@ -403,6 +408,12 @@
 					"scope": "machine",
 					"pattern": "^([a-zA-Z0-9][a-zA-Z0-9._-]{0,95})?$",
 					"description": "%config.aiStudio.codexModel%"
+				},
+				"cloudforge.aiStudio.startInBackground": {
+					"type": "boolean",
+					"default": true,
+					"scope": "machine",
+					"description": "%config.aiStudio.startInBackground%"
 				},
 				"cloudforge.aiStudio.statusBar": {
 					"type": "boolean",
@@ -755,6 +766,11 @@
 				"icon": "$(shield)"
 			},
 			{
+				"command": "cloudforge.setUpTflint",
+				"title": "%command.setUpTflint%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.clearLintFindings",
 				"title": "%command.clearLintFindings%",
 				"category": "%displayName%",
@@ -771,6 +787,12 @@
 				"title": "%command.restoreDeletedArchitecture%",
 				"category": "CloudForge",
 				"icon": "$(discard)"
+			},
+			{
+				"command": "cloudforge.recoverProject",
+				"title": "%command.recoverProject%",
+				"category": "CloudForge",
+				"icon": "$(history)"
 			},
 			{
 				"command": "cloudforge.discardDeletedArchitecture",
@@ -901,6 +923,12 @@
 				"title": "%command.diffProviderSchema%",
 				"category": "%displayName%",
 				"icon": "$(versions)"
+			},
+			{
+				"command": "cloudforge.explainDesign",
+				"title": "%command.explainDesign%",
+				"category": "%displayName%",
+				"icon": "$(question)"
 			},
 			{
 				"command": "cloudforge.explainResource",
@@ -1222,6 +1250,11 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "cloudforge.restoreCenter.cleanUp",
+				"title": "%command.restoreCenter.cleanUp%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.restoreCenter.createSnapshot",
 				"title": "%command.restoreCenter.createSnapshot%",
 				"category": "%displayName%",
@@ -1497,6 +1530,18 @@
 				"title": "%command.documents.board%",
 				"category": "%displayName%",
 				"icon": "$(project)"
+			},
+			{
+				"command": "cloudforge.projectGraph.wide",
+				"title": "%command.projectGraph.wide%",
+				"category": "CloudForge",
+				"icon": "$(screen-full)"
+			},
+			{
+				"command": "cloudforge.projectGraph.refresh",
+				"title": "%command.projectGraph.refresh%",
+				"category": "CloudForge",
+				"icon": "$(refresh)"
 			},
 			{
 				"command": "cloudforge.documents.graph",
@@ -1865,6 +1910,14 @@
 					"name": "%view.deploy%",
 					"type": "webview",
 					"icon": "resources/deploy/deploy-mark.svg"
+				}
+			],
+			"cloudforge-graph": [
+				{
+					"id": "cloudforge.projectGraph",
+					"name": "%view.projectGraph%",
+					"type": "webview",
+					"icon": "resources/graph/graph-mark.svg"
 				}
 			],
 			"cloudforge-finops": [
@@ -2730,6 +2783,11 @@
 					"group": "navigation@0"
 				},
 				{
+					"command": "cloudforge.explainDesign",
+					"when": "view == cloudforge.documents",
+					"group": "2_explain@1"
+				},
+				{
 					"command": "cloudforge.documents.board",
 					"when": "view == cloudforge.documents",
 					"group": "navigation@1"
@@ -3336,6 +3394,11 @@
 					"id": "cloudforge",
 					"title": "%viewContainer.cloudforge%",
 					"icon": "resources/cloudforge-activity.svg"
+				},
+				{
+					"id": "cloudforge-graph",
+					"title": "%viewContainer.graph%",
+					"icon": "resources/graph/graph-mark.svg"
 				},
 				{
 					"id": "cloudforge-agent",

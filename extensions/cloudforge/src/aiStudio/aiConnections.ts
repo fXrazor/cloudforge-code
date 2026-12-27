@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import type { AgentParts } from './agentParts.ts';
 import type { StudioAccount } from './aiStudioModel.ts';
 import type { EngineStatus } from './aiStudioView.ts';
 
@@ -18,6 +19,8 @@ export interface AiConnections {
 	readonly helper?: string;
 	/** Names of the agents the person added. */
 	readonly ownAgents?: readonly string[];
+	/** The skills and tools, which of them are off, and what a message costs. */
+	readonly parts?: AgentParts;
 }
 
 let current: AiConnections = { engine: { state: 'off' }, accounts: [], subscriptions: true };

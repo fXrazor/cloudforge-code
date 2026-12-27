@@ -14,7 +14,7 @@ import { withInferredReferenceTypes } from './referenceInference.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
-import { bindingKey, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
+import { bindingKey, fieldPath, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { hasNameArgument } from './resourceNaming.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
@@ -34,6 +34,8 @@ export type FileValue =
 
 export interface FileBlockValues {
 	readonly name: string;
+	/** `dynamic "rule"` has the name `dynamic` and the label `rule`. */
+	readonly labels?: readonly string[];
 	readonly attributes: Readonly<Record<string, FileValue>>;
 	readonly blocks: readonly FileBlockValues[];
 }
@@ -507,6 +509,14 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 					}
 				}
 			}
+			// A new block starts with example values, such as an address space. One from a file that leaves the argument out has none.
+			for (const [key, example] of Object.entries(resourceDefinition(resource).defaults)) {
+				const path = fieldPath(key);
+				if ((path.length === 1 || resource.kind !== 'cluster') && next.settings[key] === example && !valueAt(file, path)) {
+					delete next.settings[key];
+					touched = true;
+				}
+			}
 			// Catalogue resources use attribute names as setting keys: add literal fields the file sets.
 			for (const field of resource.catalogue?.fields ?? []) {
 				if (field.name === 'name' && hasNameArgument(resource)) {
@@ -530,15 +540,18 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 			}
 		}
 		// Definitions can arrive after source values. Reconcile the actual source paths once known.
-		// Labelled/dynamic bodies are excluded: this protocol does not carry their labels.
+		// Bodies with a label (`dynamic`) stay in the file only; `setInFile` says that they are there.
 		if (resource.kind !== 'module') {
 			const resourceType = resourceDefinition(resource).type;
 			const liveSchema = resourceType ? liveSchemas?.[schemaKey(resourceType, resource.blockKind)] : undefined;
 			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : resource.blockKind === 'data' ? undefined : getDef(resourceType)?.attributes;
 			if (definitions) {
 				const existingBindings = bindings.get(resource.id) ?? [];
+				const setInFile: string[] = [];
 				const transfer = (source: Pick<FileResourceValues, 'attributes' | 'blocks'>, fields: readonly AttrDef[], previous: readonly ResourceBlock[], oldExtras: TerraformExtraBody | undefined, blockId?: string): { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } => {
 					const result: { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } = { values: {}, blocks: [], extras: structuredClone(oldExtras ?? { attrs: {}, blocks: [] }) };
+					const hidden = [...Object.entries(source.attributes).filter(([, value]) => value.kind === 'redacted').map(([name]) => name), ...source.blocks.filter(block => block.name === 'dynamic' && block.labels?.[0]).map(block => block.labels![0])];
+					setInFile.push(...hidden.map(name => bindingKey(blockId ? { kind: 'block', blockId, name } : { kind: 'setting', name })));
 					for (const definition of fields.filter(field => field.type !== 'block' && !field.readOnly).map(field => withInferredReferenceTypes(resourceDefinition(resource).type, field)!)) {
 						const field = source.attributes[definition.name];
 						if (!field || field.kind === 'redacted') { continue; }
@@ -621,6 +634,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 				next.settings = { ...next.settings, ...transferred.values }; next.blocks = transferred.blocks;
 				next.terraformExtras = pruneTerraformExtras({ ...next, terraformExtras: transferred.extras }, next.blocks);
 				if (!hasTerraformExtras(next.terraformExtras)) { delete next.terraformExtras; }
+				if (setInFile.length) { next.setInFile = setInFile; } else { delete next.setInFile; }
 				touched ||= JSON.stringify(next) !== JSON.stringify(resource);
 			}
 		}

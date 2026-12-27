@@ -64,8 +64,9 @@ const coordinatorShutdownRpcTimeoutMs = 3000;
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'previewProjectPackage', 'saveProjectPackage', 'chooseProjectPackage', 'openProjectPackage',
+	'listLostProjects', 'recoverLostProject',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
+	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'readProjectGraph', 'installGit',
 	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
@@ -89,7 +90,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
-	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory'
+	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory', 'planHistoryCleanup', 'applyHistoryCleanup'
 ]);
 
 /** What Quiz Studio can ask for in one `study` request. */
@@ -315,6 +316,30 @@ export function validateHistoryParams(method: string, value: Record<string, unkn
 		}
 		case 'verifyArchitectureHistory':
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) ? scope : undefined;
+		case 'planHistoryCleanup': {
+			const { what, beforeMs, utcOffsetMinutes, revisionIds } = value;
+			const whole = (number: unknown, low: number, high: number) => number === undefined || (typeof number === 'number' && Number.isInteger(number) && number >= low && number <= high);
+			const list = (items: unknown, allowed: (item: string) => boolean, max: number) => items === undefined || (Array.isArray(items) && items.length > 0 && items.length <= max && items.every(item => typeof item === 'string' && allowed(item)));
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'what', 'beforeMs', 'utcOffsetMinutes', 'revisionIds']) ||
+				(what === undefined) === (revisionIds === undefined) ||
+				!list(what, item => ['layout', 'checkpoints', 'daily', 'all'].includes(item), 4) ||
+				!list(revisionIds, item => historyRevisionId.test(item), 5000) ||
+				!whole(beforeMs, 0, Number.MAX_SAFE_INTEGER) || !whole(utcOffsetMinutes, -840, 840)
+			) {
+				return undefined;
+			}
+			return {
+				...scope,
+				...(what === undefined ? {} : { what }),
+				...(revisionIds === undefined ? {} : { revisionIds }),
+				...(beforeMs === undefined ? {} : { beforeMs }),
+				...(utcOffsetMinutes === undefined ? {} : { utcOffsetMinutes })
+			};
+		}
+		case 'applyHistoryCleanup':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'cleanupToken']) && typeof value.cleanupToken === 'string' && /^clean-[0-9a-f]{32}$/.test(value.cleanupToken)
+				? { ...scope, cleanupToken: value.cleanupToken } : undefined;
 		case 'getHistoryRevision':
 		case 'readHistoryCanvas':
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId']) && revision('revisionId') ? { ...scope, revisionId: value.revisionId } : undefined;
@@ -653,6 +678,16 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			}
 			return { password: value.password, location: value.location };
 		}
+		case 'listLostProjects':
+			return hasOnlyKeys(value, []) ? {} : undefined;
+		case 'recoverLostProject': {
+			const { name, historyIds, location } = value;
+			if (!hasOnlyKeys(value, ['name', 'historyIds', 'location']) || !isPathComponent(name) || (location !== 'documents' && location !== 'choose') ||
+				!Array.isArray(historyIds) || !historyIds.length || historyIds.length > 128 || !historyIds.every(id => typeof id === 'string' && historyRevisionId.test(id))) {
+				return undefined;
+			}
+			return { name, historyIds, location };
+		}
 		case 'createProject': {
 			// `location` says where, never a path: 'documents' is Documents\CloudForge, anything else asks with the native picker.
 			if (!hasOnlyKeys(value, ['name', 'location']) || !isPathComponent(value.name) || (value.location !== undefined && value.location !== 'documents' && value.location !== 'choose')) {
@@ -777,6 +812,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		}
 		case 'summarizeArchitectures': {
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'readProjectGraph': {
+			return hasOnlyKeys(value, ['workspaceId', 'known']) && isOpaqueId(value.workspaceId) && (value.known === undefined || typeof value.known === 'string' && /^[0-9a-f]{16}$/.test(value.known))
+				? { workspaceId: value.workspaceId, ...(value.known !== undefined ? { known: value.known } : {}) } : undefined;
 		}
 		case 'deleteArchitecture': {
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId)
@@ -1922,6 +1961,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'applyHistoryRestore':
 		case 'recoverHistoryRestore':
 		case 'verifyArchitectureHistory':
+		case 'planHistoryCleanup':
+		case 'applyHistoryCleanup':
 			return validateHistoryParams(method, value);
 		case 'listRecoverySnapshots':
 		case 'recoverUpgradeJournal': {
@@ -2923,7 +2964,8 @@ export type CloudForgeResolvedRequest =
  */
 export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, params: Record<string, unknown>, context: ICloudForgeRequestContext): Promise<CloudForgeResolvedRequest> {
 	switch (method) {
-		case 'createProject': {
+		case 'createProject':
+		case 'recoverLostProject': {
 			const parentPath = params.location === 'documents' && context.defaultProjectsFolder
 				? await context.defaultProjectsFolder() ?? await context.pickParentFolder()
 				: await context.pickParentFolder();
@@ -2933,7 +2975,7 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
 			if (!isLocalPath(parentPath)) {
 				return { kind: 'failure', code: 'SCOPE_DENIED' };
 			}
-			return { kind: 'call', params: { parentPath, name: params.name } };
+			return { kind: 'call', params: { parentPath, name: params.name, ...(method === 'recoverLostProject' ? { historyIds: params.historyIds } : {}) } };
 		}
 		case 'saveProjectPackage': {
 			const { suggestedName, ...rest } = params;
@@ -3512,7 +3554,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 											? downloadOnlineTemplatePackageTimeoutMs
 											: undefined;
 			let value = await service.call(method, request.params, timeoutMs);
-			if (method === 'createProject') {
+			if (method === 'createProject' || method === 'recoverLostProject') {
 				value = completeCreateProject(value, request.params.parentPath);
 			} else if (method === 'openProjectPackage' && isRecord(value)) {
 				value = { ...value, ...completeCreateProject(value, request.params.parentPath) };

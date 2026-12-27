@@ -89,6 +89,38 @@ export function planBringBack(changes: readonly RevisionResourceChange[], before
 	return { files, addresses, alreadyThere, notFound };
 }
 
+export interface PutBlockPlan extends BringBackPlan {
+	/** The design has the block now and its text is replaced; otherwise it is added. */
+	readonly replaces: boolean;
+	/** Why nothing can be written. */
+	readonly problem?: 'same' | 'not-then' | 'twice';
+}
+
+/** One block as it was in an older revision, put into the files of now. Nothing else in them changes. */
+export function planPutBlock(address: string, then: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>): PutBlockPlan {
+	const find = (files: ReadonlyMap<string, string>) => [...files].flatMap(([name, text]) => /\.json$/i.test(name) ? []
+		: scanTerraformBlocks(text, name).filter(block => blockAddress(block) === address).map(block => ({ name, text, block })));
+	const [old] = find(then);
+	const current = find(now);
+	const nothing = (problem: PutBlockPlan['problem']): PutBlockPlan => ({ files: [], addresses: [], alreadyThere: problem === 'same' ? [address] : [], notFound: problem === 'not-then' ? [address] : [], replaces: current.length > 0, problem });
+	if (!old) {
+		return nothing('not-then');
+	}
+	if (!current.length) {
+		return { ...planBringBack([{ address, change: 'removed', file: old.name, attributes: [] }], then, now), replaces: false };
+	}
+	if (current.length > 1) {
+		return nothing('twice');
+	}
+	const [{ name, text, block }] = current;
+	const body = old.text.slice(old.block.start, old.block.end).replace(/\r\n/g, '\n');
+	if (text.slice(block.start, block.end).replace(/\r\n/g, '\n') === body) {
+		return nothing('same');
+	}
+	const eol = text.includes('\r\n') ? '\r\n' : '\n';
+	return { files: [{ name, text: text.slice(0, block.start) + body.replace(/\n/g, eol) + text.slice(block.end), created: false }], addresses: [address], alreadyThere: [], notFound: [], replaces: true };
+}
+
 function parse(document: string | undefined): Record<string, unknown> | undefined {
 	try {
 		const value: unknown = document ? JSON.parse(document) : undefined;

@@ -20,9 +20,12 @@ import { ensureTypes, getDef, setCatalogReader } from '../src/cloudlab-core/cata
 import { parseHcl } from '../src/cloudlab-core/hcl.ts';
 import type { HclBlock } from '../src/cloudlab-core/hcl.ts';
 import { containerRules } from '../src/containerRules.ts';
+import { hclValue } from '../src/hclValue.ts';
 import type { Architecture, Resource } from '../src/model.ts';
+import { isResourceContainer } from '../src/resourceHierarchy.ts';
 import { resourceIdentity } from '../src/resourceIdentity.ts';
 import { projectGraphSnapshotToArchitecture } from '../src/serviceAdapter.ts';
+import type { VariableDefinition } from '../src/variables.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, type TemplateLayout } from '../src/templateLayout.ts';
 
 setCatalogReader(async file => JSON.parse(readFileSync(new URL('../assets/provider-forms/' + file, import.meta.url), 'utf8')));
@@ -53,7 +56,21 @@ export async function templateArchitecture(folder: string): Promise<{ architectu
 		}
 		return resource;
 	});
-	return { architecture: { ...architecture, resources }, bodies };
+	return { architecture: { ...architecture, variables: defaults(source), resources: resources.map(resource => withCopies(resource, bodies.get(resourceIdentity(resource)))) }, bodies };
+}
+
+/** `count` and `for_each`, so that the check sees every icon the canvas draws. */
+function withCopies(resource: Resource, body: HclBlock | undefined): Resource {
+	const count = text(body?.attrs.count); const forEach = text(body?.attrs.for_each);
+	return isResourceContainer(resource) || !count && !forEach ? resource : { ...resource, meta: { ...resource.meta, ...(count ? { count } : {}), ...(forEach ? { forEach } : {}) } };
+}
+
+/** The default of every variable: they say how many copies a new architecture starts with. */
+function defaults(source: string): VariableDefinition[] {
+	return readdirSync(source).filter(name => name.endsWith('.tf')).flatMap(name => parseHcl(readFileSync(path.join(source, name), 'utf8')).blocks).filter(block => block.type === 'variable' && block.attrs.default !== undefined).map(block => {
+		const value = block.attrs.default; const read = typeof value === 'object' && value !== null && '$expr' in value ? hclValue(String(value.$expr), {}) : value;
+		return { id: block.labels[0], name: block.labels[0], type: 'any', description: '', sensitive: false, defaultValue: read } as unknown as VariableDefinition;
+	});
 }
 
 const at = (bodies: readonly HclBlock[], blocks: readonly string[]): readonly HclBlock[] => blocks.reduce((list, name) => list.flatMap(block => block.blocks.filter(child => child.type === name)), bodies);

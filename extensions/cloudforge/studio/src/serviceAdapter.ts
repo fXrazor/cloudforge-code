@@ -976,6 +976,12 @@ function withPlaces(architecture: Architecture, places: Architecture): Architect
 
 const drawnCopies = (resource: Resource | undefined, architecture: Architecture) => resource ? copiesOf(resource, architecture)?.keys.length ?? 1 : 1;
 
+/** Whether a block is drawn more often than before. */
+export function drawsMoreCopies(after: Architecture, before: Architecture): boolean {
+	const earlier = new Map(before.resources.map(resource => [resource.id, resource]));
+	return after.resources.some(resource => !isResourceContainer(resource) && drawnCopies(resource, after) > drawnCopies(earlier.get(resource.id), before));
+}
+
 /** Blocks that make more copies than before, and whose new copies would lie on what stands beside them. Only these get a new place. */
 function crowdedCopies(before: Architecture, after: Architecture): Set<string> {
 	const earlier = new Map(before.resources.map(resource => [resource.id, resource])); const crowded = new Set<string>();
@@ -1380,6 +1386,15 @@ export function changedFilePayloads(
 	return payloads;
 }
 
+/** Whether the canvas may hold Terraform the files do not have. An edit counts as one until it has been compared with the files. */
+export function canvasDiffersFromFiles(
+	present: Architecture,
+	baseline: Architecture | null | undefined,
+	checked: { readonly present?: Architecture; readonly baseline?: Architecture | null; readonly dirty: boolean },
+): boolean {
+	return !!baseline && present !== baseline && (checked.present !== present || checked.baseline !== baseline || checked.dirty);
+}
+
 /**
  * TF-03: Partition all changed canvas payloads plus optional missing project-file additions into
  * the 16-file guarded RPC batch (`batchFiles`) and any overflow (`deferredFileNames`) so no file
@@ -1501,7 +1516,7 @@ export function buildHostViewState(params: {
 	readonly libraryProvider?: Provider;
 	readonly architecture: Architecture;
 	readonly mode: 'visual' | 'technical';
-	readonly theme: 'light' | 'dark';
+	readonly theme: 'workbench' | 'light' | 'dark';
 	readonly selectedId: string;
 	readonly focusedWorkspaceOpen: boolean;
 	readonly inspectorOpen: boolean;

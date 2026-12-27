@@ -111,18 +111,20 @@ export class PagePanes {
 
 	private visible(pane: PaneId): boolean { return pane === 'links' ? this.linksView.visible : pane === 'outline' ? this.outlineView.visible : !!this.graph?.view.visible; }
 	private seen(): void { this.tabs.showPanes(paneIds.filter(pane => this.visible(pane))); this.update(); }
-	private sideOf(pane: PaneId): Side { return this.context.globalState.get<Partial<Record<PaneId, Side>>>(SIDE_KEY, {})[pane] ?? 'right'; }
+	/** Asked of the workbench, because a pane can be dragged by its title without the extension being told. */
+	private async sideOf(pane: PaneId): Promise<Side> { return await commands.executeCommand<Side | undefined>('_cloudforge.viewSide', paneViews[pane]) ?? this.context.globalState.get<Partial<Record<PaneId, Side>>>(SIDE_KEY, {})[pane] ?? 'right'; }
 	private async show(pane: PaneId): Promise<void> { await commands.executeCommand(paneViews[pane] + '.focus', { preserveFocus: true }); }
 	/** The first page that is opened in a project brings the panes with it. After that they stay as they were left. */
 	private async introduce(): Promise<void> { if (this.asked) { return; } this.asked = true; if (this.context.workspaceState.get(SEEN_KEY)) { return; } await this.context.workspaceState.update(SEEN_KEY, true); if (!paneIds.some(pane => this.visible(pane))) { await this.show('links'); } }
 
 	/** Shows a pane, or hides it when it can be seen. The last pane of a side takes the side with it. */
 	async toggle(pane: PaneId): Promise<void> {
-		if (!this.visible(pane)) { await this.show(pane); return; } const side = this.sideOf(pane); clearTimeout(this.marking);
-		if (side !== 'left' && !paneIds.some(other => other !== pane && this.sideOf(other) === side && this.visible(other))) { await commands.executeCommand(side === 'right' ? 'workbench.action.closeAuxiliaryBar' : 'workbench.action.closePanel'); } else { await commands.executeCommand(paneViews[pane] + '.removeView'); }
+		if (!this.visible(pane)) { await this.show(pane); return; } const side = await this.sideOf(pane); clearTimeout(this.marking);
+		const others = await Promise.all(paneIds.filter(other => other !== pane && this.visible(other)).map(other => this.sideOf(other)));
+		if (side !== 'left' && !others.includes(side)) { await commands.executeCommand(side === 'right' ? 'workbench.action.closeAuxiliaryBar' : 'workbench.action.closePanel'); } else { await commands.executeCommand(paneViews[pane] + '.removeView'); }
 	}
 	async move(pane: PaneId): Promise<void> {
-		const now = this.sideOf(pane); const places: readonly { side: Side; label: string; icon: string }[] = [{ side: 'right', label: l10n.t('Right side'), icon: 'layout-sidebar-right' }, { side: 'left', label: l10n.t('Left side, with the list of documents'), icon: 'layout-sidebar-left' }, { side: 'bottom', label: l10n.t('Bottom'), icon: 'layout-panel' }];
+		const now = await this.sideOf(pane); const places: readonly { side: Side; label: string; icon: string }[] = [{ side: 'right', label: l10n.t('Right side'), icon: 'layout-sidebar-right' }, { side: 'left', label: l10n.t('Left side, with the list of documents'), icon: 'layout-sidebar-left' }, { side: 'bottom', label: l10n.t('Bottom'), icon: 'layout-panel' }];
 		const picked = await window.showQuickPick(places.map(place => ({ ...place, iconPath: new ThemeIcon(place.icon), description: place.side === now ? l10n.t('now') : '' })), { title: l10n.t('Move this pane'), placeHolder: l10n.t('You can also drag a pane by its title') }); if (picked) { await this.place([pane], picked.side); }
 	}
 	private async place(panes: readonly PaneId[], side: Side): Promise<void> { await this.context.globalState.update(SIDE_KEY, { ...this.context.globalState.get<Partial<Record<PaneId, Side>>>(SIDE_KEY, {}), ...Object.fromEntries(panes.map(pane => [pane, side])) }); await commands.executeCommand('vscode.moveViews', { viewIds: panes.map(pane => paneViews[pane]), destinationId: containers[side] }); for (const pane of panes) { await this.show(pane); } }
