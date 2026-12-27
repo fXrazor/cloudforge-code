@@ -61,9 +61,9 @@ export function BuildDraftView({ draft, architecture, onAction }: { draft: Build
 	return <>
 		<ViewportPortal>
 			<svg className="build-lines" aria-hidden="true">{lines.map(({ source, target, from, to }) => <path key={source + '>' + target} d={getBezierPath(floatingAnchors(from, to))[0]}/>)}</svg>
-			{boxes.map(box => <div key={box.address} className={'build-block' + (box.container ? ' is-box' : '') + (box.isNew ? '' : ' is-changed') + (colours.get(box.address) === undefined ? '' : ' colour-' + colours.get(box.address))} role="note" aria-label={`${box.isNew ? 'New' : 'Changed'}: ${box.address}`}
+			{boxes.map(box => <div key={box.address} className={'build-block' + (box.container ? ' is-box' : '') + (box.isNew ? '' : ' is-changed') + (colours.get(box.address) === undefined ? '' : ' colour-' + colours.get(box.address))} role="note" aria-label={`${box.isNew ? 'New' : 'Changed'}: ${box.address}${box.copies ? `, ${box.copies} copies` : ''}`}
 				style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.width, height: box.height, zIndex: box.container ? box.depth : 40 }}>
-				<strong>{box.name}</strong><small>{label(box.type)}</small>
+				<strong>{box.name}</strong><small>{label(box.type)}</small>{box.copies && <span className="build-copies" aria-hidden="true">×{box.copies}</span>}
 			</div>)}
 		</ViewportPortal>
 		{!!players.length && <AgentPlayers players={players} boxOf={address => places.get(address)}/>}

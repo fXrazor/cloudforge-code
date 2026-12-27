@@ -8,8 +8,8 @@ import { guidedProjection, type PreviewBox, type PreviewLine, type ProposedNode 
 import { visualParentId } from './resourceHierarchy.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 
-export interface DraftNode { readonly address: string; readonly dependsOn: readonly string[] }
-export interface DraftDrawing { readonly boxes: readonly (PreviewBox & { readonly isNew: boolean })[]; readonly lines: readonly (PreviewLine & { readonly from: PreviewBox; readonly to: PreviewBox })[] }
+export interface DraftNode { readonly address: string; readonly dependsOn: readonly string[]; readonly copies?: number }
+export interface DraftDrawing { readonly boxes: readonly (PreviewBox & { readonly isNew: boolean; readonly copies?: number })[]; readonly lines: readonly (PreviewLine & { readonly from: PreviewBox; readonly to: PreviewBox })[] }
 
 /** Above this, only what the design is connected to counts for the layout, so that it stays quick while it grows. */
 const MANY = 300;
@@ -35,8 +35,9 @@ export function draftDrawing(draft: readonly DraftNode[], current: Architecture)
 	const { boxes, lines } = guidedProjection([...existing, ...fresh], current);
 	const added = new Set(fresh.map(node => node.address));
 	const changed = new Set(draft.filter(node => here.has(node.address)).map(node => node.address));
+	const copies = new Map(draft.flatMap(node => node.copies ? [[node.address, node.copies] as const] : []));
 	return {
-		boxes: boxes.filter(box => added.has(box.address) || changed.has(box.address)).map(box => ({ ...box, isNew: added.has(box.address) })),
+		boxes: boxes.filter(box => added.has(box.address) || changed.has(box.address)).map(box => ({ ...box, isNew: added.has(box.address), ...(copies.has(box.address) ? { copies: copies.get(box.address)! } : {}) })),
 		lines: lines.filter(line => added.has(line.source) || added.has(line.target))
 			.map(line => ({ ...line, from: boxes.find(box => box.address === line.source)!, to: boxes.find(box => box.address === line.target)! }))
 	};
