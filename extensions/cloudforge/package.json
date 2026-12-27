@@ -1222,6 +1222,11 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "cloudforge.restoreCenter.cleanUp",
+				"title": "%command.restoreCenter.cleanUp%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.restoreCenter.createSnapshot",
 				"title": "%command.restoreCenter.createSnapshot%",
 				"category": "%displayName%",

@@ -116,8 +116,12 @@ export function architectureAt(history: Pick<History, 'past' | 'present' | 'futu
 export interface SessionPin {
 	readonly id: string;
 	readonly label: string;
+	/** The step it was taken after. */
+	readonly after?: string;
 	readonly at: number;
 	readonly architecture: Architecture;
+	/** What it looked like, as a picture address. Empty when there was nothing to draw. */
+	readonly picture?: string;
 }
 
 export const MAX_SESSION_PINS = 20;
@@ -129,9 +133,21 @@ export function pinStep(pins: readonly SessionPin[], history: Pick<History, 'pas
 		return pins;
 	}
 	const row = sessionStepRows(history).find(item => item.index === index);
-	const pin: SessionPin = { id: `pin-${now}-${index}`, label: row?.label ?? 'Canvas', at: now, architecture };
+	const pin: SessionPin = { id: `pin-${now}-${index}`, label: `Snapshot ${1 + Math.max(0, ...pins.map(item => Number(/^Snapshot (\d+)$/.exec(item.label)?.[1] ?? 0)))}`, ...(row ? { after: row.label } : {}), at: now, architecture };
 	return [pin, ...pins].slice(0, MAX_SESSION_PINS);
 }
+
+/** What sort of change a step was, for its icon. Read from the label, so steps from any source have one. */
+export function stepKind(label: string): StepKind {
+	return STEP_KINDS.find(([pattern]) => pattern.test(label))?.[1] ?? 'edit';
+}
+
+export type StepKind = 'start' | 'add' | 'remove' | 'move' | 'size' | 'line' | 'style' | 'text' | 'code' | 'variable' | 'return' | 'edit';
+const STEP_KINDS: readonly (readonly [RegExp, StepKind])[] = [
+	[/^Start of session/, 'start'], [/^Went back/, 'return'], [/code of/, 'code'], [/variables|outputs/, 'variable'], [/connector|connected|relation|related/i, 'line'],
+	[/^(Added|Duplicated|Placed|Made|Put)/, 'add'], [/^(Deleted|Removed|Erased|Took)/, 'remove'], [/^(Moved|Laid|Tidied|Applied a layout|Brought|Sent)/, 'move'],
+	[/^(Resized|Fitted|Rotated)/, 'size'], [/^(Styled|Showed|Tagged)/, 'style'], [/^(Renamed|Edited text|Wrote)/, 'text'],
+];
 
 /** The session step list, newest first, ending with "Start of session". */
 export function sessionStepRows(history: Pick<History, 'past' | 'future' | 'steps'>): SessionStepRow[] {

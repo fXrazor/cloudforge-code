@@ -1164,37 +1164,6 @@ export interface CanvasNotice {
 	readonly message: string;
 }
 
-export interface CanvasRecoverySnapshot {
-	readonly snapshotId: string;
-	/** Unix time in milliseconds. */
-	readonly createdAt: number;
-	readonly fileName: string;
-	readonly bytes: number;
-	readonly sha256: string;
-}
-
-/** One Timeline step shown in the inspector. File names only. No file contents. */
-export interface CanvasHistoryStep {
-	readonly id: string;
-	readonly at: number;
-	readonly label: string;
-	readonly detail: string;
-	readonly added?: readonly string[];
-	readonly changed?: readonly string[];
-	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
-	readonly tag?: string;
-}
-
-/** Which graph the inspector is showing. A file graph is one file inside one architecture. */
-export interface CanvasHistoryScope {
-	readonly kind: 'architecture' | 'file';
-	readonly title: string;
-	readonly fileName?: string;
-	readonly restore: string;
-	/** `revisions`: steps are Restore Center revisions; the action opens a restore plan, not a one-step undo. */
-	readonly source?: 'revisions' | 'operations';
-}
-
 /** One row of the canvas session step list, mirrored to the Timeline. */
 export interface CanvasSessionStep {
 	readonly index: number;
@@ -1256,7 +1225,6 @@ export type ExtensionToWebviewMessage =
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
-	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope; readonly message?: string }
 	| {
 		readonly type: 'graph';
 		readonly graph: CanvasGraphSnapshot;
@@ -1545,8 +1513,6 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'openTemplates';
 	}
 	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
-	| { readonly type: 'studioRestorePlan'; readonly requestId: number; readonly result: unknown }
-	| { readonly type: 'studioRestoreApplied'; readonly requestId: number; readonly ok: boolean }
 	| {
 		readonly type: 'exportResult';
 		readonly ok: boolean;
@@ -1619,15 +1585,9 @@ export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'claimState'; name: string; file: string; revision?: undefined; value?: undefined }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
-	| { readonly type: 'requestRecoveryHistory' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
-	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
-	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
-	| { readonly type: 'requestStudioRestore'; readonly requestId: number; readonly revisionId: string; readonly scope: 'full' | 'code' | 'canvas' | 'files'; readonly files: readonly string[] }
-	| { readonly type: 'applyStudioRestore'; readonly requestId: number; readonly planToken: string }
 	/** Compare one saved step's file with the file on disk. No step id opens the current file. */
-	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	/** Save with no architecture open: create one from the drawn files and keep the canvas layout. */
@@ -2346,20 +2306,6 @@ export function isOpaqueRecoveryId(value: unknown): value is string {
 	return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 }
 
-/** A Timeline step id: a snapshot id, or an operation id such as `op-` or `trash-`. */
-export function isHistoryStepId(value: unknown): value is string {
-	return typeof value === 'string' && value.length > 0 && value.length <= 80 && /^[A-Za-z0-9_-]+$/.test(value);
-}
-
-function isHistoryCompareFile(value: unknown): value is string {
-	return typeof value === 'string'
-		&& /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(value)
-		&& !value.includes('..')
-		&& !value.toLowerCase().includes('.tfstate')
-		&& !value.toLowerCase().endsWith('.lock.hcl')
-		&& /\.(tf\.json|tf|tofu|tfvars)$/i.test(value);
-}
-
 export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') {
 		return undefined;
@@ -2367,40 +2313,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 	switch (value.type) {
 		case 'ready':
 			return { type: 'ready' };
-		case 'requestRecoveryHistory':
-			return { type: 'requestRecoveryHistory' };
 		case 'openRestoreCenter':
 			if (value.revisionId !== undefined && (typeof value.revisionId !== 'string' || !/^[0-9a-f]{32}$/.test(value.revisionId))) {
 				return undefined;
 			}
 			return { type: 'openRestoreCenter', ...(typeof value.revisionId === 'string' ? { revisionId: value.revisionId } : {}) };
-		case 'restoreRecoverySnapshot':
-			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
-		case 'revertHistoryStep':
-			return isHistoryStepId(value.stepId) ? { type: 'revertHistoryStep', stepId: value.stepId } : undefined;
-		case 'requestStudioRestore': {
-			const { requestId, revisionId, scope, files } = value;
-			return typeof requestId === 'number' && Number.isSafeInteger(requestId) && typeof revisionId === 'string' && /^[0-9a-f]{32}$/.test(revisionId)
-				&& (scope === 'full' || scope === 'code' || scope === 'canvas' || scope === 'files')
-				&& Array.isArray(files) && files.length <= 256 && files.every(file => typeof file === 'string' && /^[A-Za-z0-9][A-Za-z0-9._ -]{0,200}\.tf(\.json)?$/i.test(file) && !file.includes('..'))
-				? { type: 'requestStudioRestore', requestId, revisionId, scope, files } : undefined;
-		}
-		case 'applyStudioRestore':
-			return typeof value.requestId === 'number' && Number.isSafeInteger(value.requestId) && typeof value.planToken === 'string' && /^hist-[0-9a-f]{32}$/.test(value.planToken)
-				? { type: 'applyStudioRestore', requestId: value.requestId, planToken: value.planToken } : undefined;
-		case 'compareHistoryFile': {
-			if (!isHistoryCompareFile(value.fileName)) {
-				return undefined;
-			}
-			if (value.stepId !== undefined && !isHistoryStepId(value.stepId)) {
-				return undefined;
-			}
-			return {
-				type: 'compareHistoryFile',
-				fileName: value.fileName,
-				...(value.stepId === undefined ? {} : { stepId: value.stepId }),
-			};
-		}
 		case 'refresh':
 			return { type: 'refresh' };
 		case 'toggleFocusMode':

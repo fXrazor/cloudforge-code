@@ -89,7 +89,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
-	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory'
+	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory', 'planHistoryCleanup', 'applyHistoryCleanup'
 ]);
 
 /** What Quiz Studio can ask for in one `study` request. */
@@ -315,6 +315,30 @@ export function validateHistoryParams(method: string, value: Record<string, unkn
 		}
 		case 'verifyArchitectureHistory':
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) ? scope : undefined;
+		case 'planHistoryCleanup': {
+			const { what, beforeMs, utcOffsetMinutes, revisionIds } = value;
+			const whole = (number: unknown, low: number, high: number) => number === undefined || (typeof number === 'number' && Number.isInteger(number) && number >= low && number <= high);
+			const list = (items: unknown, allowed: (item: string) => boolean, max: number) => items === undefined || (Array.isArray(items) && items.length > 0 && items.length <= max && items.every(item => typeof item === 'string' && allowed(item)));
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'what', 'beforeMs', 'utcOffsetMinutes', 'revisionIds']) ||
+				(what === undefined) === (revisionIds === undefined) ||
+				!list(what, item => ['layout', 'checkpoints', 'daily', 'all'].includes(item), 4) ||
+				!list(revisionIds, item => historyRevisionId.test(item), 5000) ||
+				!whole(beforeMs, 0, Number.MAX_SAFE_INTEGER) || !whole(utcOffsetMinutes, -840, 840)
+			) {
+				return undefined;
+			}
+			return {
+				...scope,
+				...(what === undefined ? {} : { what }),
+				...(revisionIds === undefined ? {} : { revisionIds }),
+				...(beforeMs === undefined ? {} : { beforeMs }),
+				...(utcOffsetMinutes === undefined ? {} : { utcOffsetMinutes })
+			};
+		}
+		case 'applyHistoryCleanup':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'cleanupToken']) && typeof value.cleanupToken === 'string' && /^clean-[0-9a-f]{32}$/.test(value.cleanupToken)
+				? { ...scope, cleanupToken: value.cleanupToken } : undefined;
 		case 'getHistoryRevision':
 		case 'readHistoryCanvas':
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId']) && revision('revisionId') ? { ...scope, revisionId: value.revisionId } : undefined;
@@ -1926,6 +1950,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'applyHistoryRestore':
 		case 'recoverHistoryRestore':
 		case 'verifyArchitectureHistory':
+		case 'planHistoryCleanup':
+		case 'applyHistoryCleanup':
 			return validateHistoryParams(method, value);
 		case 'listRecoverySnapshots':
 		case 'recoverUpgradeJournal': {

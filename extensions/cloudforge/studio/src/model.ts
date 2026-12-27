@@ -256,6 +256,9 @@ export interface HistoryStepMeta {
 /** Live code edits to the same resources within this long of each other are one step. */
 export const LIVE_EDIT_JOIN_MS = 3000;
 
+/** Undo steps kept for one session; the oldest go first. */
+export const MAX_STEPS = 200;
+
 const UNNAMED_STEP: HistoryStepMeta = { label: 'Edited the canvas', at: 0 };
 
 /** Keeps step names lined up with the snapshots after a rebase or an older history. */
@@ -328,6 +331,10 @@ export type Edit =
 export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'replace'; architecture: Architecture }
 	/** Session step list: go to the state after step `index` (0 = before any step), undoing or redoing as needed. */
 	| { type: 'jumpTo'; index: number }
+	/** Session step list: takes back step `index` and forgets it with every step after it. */
+	| { type: 'dropSteps'; index: number }
+	/** Session step list: forgets every step. The canvas stays as it is. */
+	| { type: 'clearSteps' }
 	/** A live refresh of the same architecture: keeps undo/redo, rebased onto the refreshed state. */
 	/** The text of project pages. It is part of the page and its own history, so no step of the canvas. */
 	| { type: 'pageText'; pages: readonly PageText[] }
@@ -723,6 +730,18 @@ export function historyReducer(history: History, action: Action): History {
 		return moved;
 	}
 	const steps = alignSteps(history.steps, history.past.length, history.future.length);
+	if (action.type === 'dropSteps') {
+		const count = history.past.length + history.future.length;
+		if (action.index < 1 || action.index > count) { return history; }
+		// A step that is already undone goes without moving the canvas.
+		const kept = historyReducer(history, { type: 'jumpTo', index: Math.min(history.past.length, action.index - 1) });
+		const undone = action.index - 1 - kept.past.length;
+		const names = alignSteps(kept.steps, kept.past.length, kept.future.length);
+		return { ...kept, future: kept.future.slice(0, undone), steps: { past: names.past, future: names.future.slice(0, undone) } };
+	}
+	if (action.type === 'clearSteps') {
+		return createHistory(history.present);
+	}
 	if (action.type === 'undo') {
 		const previous = history.past.at(-1);
 		return previous ? {
@@ -753,7 +772,7 @@ export function historyReducer(history: History, action: Action): History {
 		return { ...history, present: next, future: [], steps: { past: [...steps.past.slice(0, -1), { ...last, at: now }], future: [] } };
 	}
 	const meta: HistoryStepMeta = { label: describeEdit(action, history.present), at: now, ...(key ? { key } : {}) };
-	return { past: [...history.past.slice(-99), history.present], present: next, future: [], steps: { past: [...steps.past.slice(-99), meta], future: [] } };
+	return { past: [...history.past.slice(1 - MAX_STEPS), history.present], present: next, future: [], steps: { past: [...steps.past.slice(1 - MAX_STEPS), meta], future: [] } };
 }
 
 export interface Finding {

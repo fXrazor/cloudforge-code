@@ -29,17 +29,13 @@ import type { RecoverySnapshot } from '../project/architectureWorkflows';
 import { fileBelongsToArchitecture, historyFileName, revertTargetFromTimelineItem } from './timeline';
 import {
 	buildHistorySteps,
-	historyCompareTarget,
-	historyPanelRows,
 	parseHistoryOperations,
 	planJump,
 	planUndoOne,
 	renameHistoryOperations,
 	snapshotsSince,
 	stepsForFile,
-	type HistoryCompareTarget,
 	type HistoryOperation,
-	type HistoryPanelRow,
 	type HistoryStep,
 	type RevertPlan
 } from './steps';
@@ -58,10 +54,6 @@ export interface ForgeHistory {
 	recordSave(input: { readonly architectureName: string; readonly startedAt: number; readonly fileNames: readonly string[] }): Promise<void>;
 	/** Keep saved steps when the architecture folder is renamed. */
 	renameArchitecture(from: string, to: string): Promise<void>;
-	/** Timeline steps for one architecture. A file name keeps only the steps that touch that file. */
-	rowsFor(workspaceId: string, architectureId: string, snapshots: readonly RecoverySnapshot[], fileName?: string, architectureName?: string): readonly HistoryPanelRow[];
-	/** Saved copy for one file on one step. No step means open the current file. */
-	compareTarget(architectureName: string, snapshots: readonly RecoverySnapshot[], stepId: string | undefined, fileName: string): HistoryCompareTarget;
 }
 
 export function activateForgeHistory(context: ExtensionContext, options: {
@@ -155,18 +147,6 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 			}
 			await state.update(OPERATIONS_KEY, next);
 			publish();
-		},
-		rowsFor(workspaceId, architectureId, snapshots, fileName, architectureName) {
-			const scope = options.getScope();
-			const name = architectureName
-				?? (scope && scope.workspaceId === workspaceId && scope.architectureId === architectureId ? scope.architectureName : '');
-			const steps = buildHistorySteps(snapshots, name ? operations() : [], name);
-			const visible = fileName ? stepsForFile(steps, snapshots, fileName) : steps;
-			return historyPanelRows(visible, snapshots);
-		},
-		compareTarget(architectureName, snapshots, stepId, fileName) {
-			const steps = buildHistorySteps(snapshots, operations(), architectureName);
-			return historyCompareTarget(steps, snapshots, stepId, fileName);
 		},
 	};
 

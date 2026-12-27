@@ -360,6 +360,14 @@ suite('CloudForgeServiceChannel', () => {
 		assert.ok(validateCloudForgeServiceParams('nameHistoryRevision', { ...scope, revisionId: revision, name: null }));
 		assert.deepStrictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', scope), scope);
 		assert.strictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', { ...scope, repair: true }), undefined);
+		const cleanup = { ...scope, what: ['layout', 'daily'], beforeMs: 1_700_000_000_000, utcOffsetMinutes: -120 };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('planHistoryCleanup', cleanup), cleanup);
+		assert.ok(validateCloudForgeServiceParams('planHistoryCleanup', { ...scope, revisionIds: [revision] }));
+		for (const bad of [{}, { what: [] }, { what: ['cloud'] }, { what: ['all'], revisionIds: [revision] }, { revisionIds: ['../x'] }, { what: ['all'], beforeMs: -1 }]) {
+			assert.strictEqual(validateCloudForgeServiceParams('planHistoryCleanup', { ...scope, ...bad }), undefined, JSON.stringify(bad));
+		}
+		assert.ok(validateCloudForgeServiceParams('applyHistoryCleanup', { ...scope, cleanupToken: `clean-${revision}` }));
+		assert.strictEqual(validateCloudForgeServiceParams('applyHistoryCleanup', { ...scope, cleanupToken: `hist-${revision}` }), undefined);
 	});
 
 	test('accepts summarizeArchitectures with only the workspace id', () => {

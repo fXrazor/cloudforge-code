@@ -57,18 +57,6 @@ export interface HostGraphSnapshot {
 	readonly diagnostics: readonly HostDiagnosticSummary[];
 }
 
-export type StudioRestoreScope = 'full' | 'code' | 'canvas' | 'files';
-
-export interface StudioRestorePlan {
-	readonly planToken: string;
-	readonly targetLabel: string;
-	readonly sentence: string;
-	readonly blocked: boolean;
-	readonly fileOperations: readonly { name: string; op: 'create' | 'replace' | 'delete'; addedLines: number; removedLines: number }[];
-	readonly resourceChanges: readonly { address: string; change: string }[];
-	readonly findings: readonly { severity: string; message: string; address?: string; file?: string }[];
-}
-
 export interface HostLiveBufferFileState {
 	readonly relativePath: string;
 	readonly kind: 'hcl' | 'tfvars' | 'lockfile';
@@ -817,36 +805,6 @@ export interface HostEngineInitOfflineReport {
 	readonly summary: string;
 }
 
-/** One saved copy of a .tf file from the recovery history. */
-export interface RecoveryHistoryItem {
-	readonly snapshotId: string;
-	readonly createdAt: number;
-	readonly fileName: string;
-	readonly bytes: number;
-	readonly sha256: string;
-}
-
-/** One Timeline step for the inspector History tab. File names only. No file contents. */
-export interface RecoveryHistoryStep {
-	readonly id: string;
-	readonly at: number;
-	readonly label: string;
-	readonly detail: string;
-	readonly added?: readonly string[];
-	readonly changed?: readonly string[];
-	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
-	readonly tag?: string;
-}
-
-export interface RecoveryHistoryScope {
-	readonly kind: 'architecture' | 'file';
-	readonly title: string;
-	readonly fileName?: string;
-	readonly restore: string;
-	/** `revisions`: Restore Center revisions; the step action opens a restore plan. */
-	readonly source?: 'revisions' | 'operations';
-}
-
 /** FinOps list-price estimate per Terraform address for the saved files (host `costBadges`). */
 export interface HostCostBadges {
 	readonly sourceRevision: string;
@@ -968,7 +926,6 @@ export type HostInboundMessage =
 	| { readonly type: 'resourceValues'; readonly sourceRevision: string; readonly values: unknown }
 	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
-	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly steps?: readonly RecoveryHistoryStep[]; readonly scope?: RecoveryHistoryScope; readonly message?: string }
 	| { readonly type: 'directoryLookup'; readonly architectureId: string; readonly sourceRevision: string; readonly typeName: string; readonly selector: string; readonly version: string }
 	| { readonly type: 'catalogueTypes'; readonly types: readonly { readonly provider: 'azure' | 'aws' | 'gcp' | 'azuread'; readonly dataSources?: readonly string[]; readonly configurationFields?: readonly string[]; readonly version: string; readonly resources: readonly string[]; readonly versions?: readonly string[]; readonly bundled?: boolean }[] }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
@@ -1031,8 +988,6 @@ export type HostInboundMessage =
 	| { readonly type: 'openExport' }
 	| { readonly type: 'openTemplates' }
 	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
-	| { readonly type: 'studioRestorePlan'; readonly requestId: number; readonly result: { readonly plan?: StudioRestorePlan; readonly choices?: readonly string[]; readonly error?: string } }
-	| { readonly type: 'studioRestoreApplied'; readonly requestId: number; readonly ok: boolean }
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'requestTemplateLayout'; readonly requestId: string; readonly addresses?: readonly string[] }
@@ -1095,13 +1050,7 @@ export type HostOutboundMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
-	| { readonly type: 'requestRecoveryHistory' }
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
-	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
-	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
-	| { readonly type: 'requestStudioRestore'; readonly requestId: number; readonly revisionId: string; readonly scope: StudioRestoreScope; readonly files: readonly string[] }
-	| { readonly type: 'applyStudioRestore'; readonly requestId: number; readonly planToken: string }
-	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly key?: number; readonly keep?: true; readonly close?: true; readonly file?: 'save' | 'as'; readonly architecture: unknown }

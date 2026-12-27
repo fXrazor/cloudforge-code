@@ -1622,12 +1622,40 @@ export class ProjectController implements Disposable {
 		return true;
 	}
 
-	private async promptArchitectureName(project: ProjectResult): Promise<string | undefined> {
+	/**
+	 * Restore Center: a new architecture beside the others from the files of one revision. `beforeOpen` puts its
+	 * canvas in place first, so it opens looking like that revision.
+	 */
+	async createArchitectureFromRevision(suggested: string, prompt: string, files: readonly { readonly relativePath: string; readonly contents: string }[], beforeOpen: (created: { readonly workspaceId: string; readonly architectureId: string }, name: string) => Promise<void>): Promise<string | undefined> {
+		const project = this.project;
+		if (!project || !this.projectFolder()) {
+			void window.showInformationMessage(l10n.t('Open a CloudForge project before creating an architecture.'));
+			return undefined;
+		}
+		const taken = new Set(project.architectures.map(item => item.displayName.toLowerCase()));
+		const name = await this.promptArchitectureName(project, { title: l10n.t('New architecture from this revision'), prompt, value: bundleArchitectureName(suggested, taken) });
+		if (name === undefined) {
+			return undefined;
+		}
+		const imported = await callProjectService('importArchitectureFiles', { workspaceId: project.workspaceId, displayName: name, files });
+		const updated = this.handleProjectChange(imported);
+		// By name only: any other match would put this canvas on an architecture that was already there.
+		const created = imported.ok ? updated?.architectures.find(item => item.displayName.toLowerCase() === name.toLowerCase()) : undefined;
+		if (!updated || !created) {
+			return undefined;
+		}
+		await beforeOpen({ workspaceId: updated.workspaceId, architectureId: created.architectureId }, created.displayName);
+		await this.openArchitecture(created.architectureId);
+		await this.graph.openCanvas?.(false);
+		return created.displayName;
+	}
+
+	private async promptArchitectureName(project: ProjectResult, words?: { readonly title: string; readonly prompt: string; readonly value: string }): Promise<string | undefined> {
 		const existingNames = new Set(project.architectures.map(a => a.displayName.toLowerCase()));
-		const defaultName = existingNames.has(project.displayName.toLowerCase()) ? 'main' : project.displayName;
+		const defaultName = words?.value ?? (existingNames.has(project.displayName.toLowerCase()) ? 'main' : project.displayName);
 		const rawName = await window.showInputBox({
-			title: l10n.t('New CloudForge architecture'),
-			prompt: l10n.t('Architecture name (created under architectures/<name>/)'),
+			title: words?.title ?? l10n.t('New CloudForge architecture'),
+			prompt: words?.prompt ?? l10n.t('Architecture name (created under architectures/<name>/)'),
 			value: isValidArchitectureName(defaultName) ? defaultName : 'main',
 			validateInput: value => {
 				const trimmed = value.trim();
