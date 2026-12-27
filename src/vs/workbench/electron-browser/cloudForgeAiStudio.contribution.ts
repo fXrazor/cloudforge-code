@@ -13,12 +13,15 @@
 import { getZoomLevel } from '../../base/browser/browser.js';
 import { mainWindow } from '../../base/browser/window.js';
 import { Codicon } from '../../base/common/codicons.js';
+import { Disposable, DisposableMap, DisposableStore, MutableDisposable } from '../../base/common/lifecycle.js';
 import { localize } from '../../nls.js';
 import { MenuId, MenuRegistry } from '../../platform/actions/common/actions.js';
 import { ChatAIDisabledSettingId } from '../../platform/chat/common/chatSettings.js';
 import { CommandsRegistry } from '../../platform/commands/common/commands.js';
 import { ContextKeyExpr } from '../../platform/contextkey/common/contextkey.js';
-import { IEditorGroupsService } from '../services/editor/common/editorGroupsService.js';
+import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../common/contributions.js';
+import { WebviewInput } from '../contrib/webviewPanel/browser/webviewEditorInput.js';
+import { IEditorGroup, IEditorGroupsService, IEditorPart } from '../services/editor/common/editorGroupsService.js';
 
 const AI_STUDIO_COMMAND = 'cloudforge.aiStudio.open';
 const aiFeaturesOff = ContextKeyExpr.has(`config.${ChatAIDisabledSettingId}`);
@@ -88,3 +91,43 @@ CommandsRegistry.registerCommand('_cloudforge.moveAgentsToWindow', async accesso
 	group.moveEditor(editor, part.activeGroup);
 	part.activeGroup.focus();
 });
+
+/**
+ * CloudForge Agents has tabs of its own, one for each agent. While nothing else is in its window, the row above them
+ * would hold a single tab with the window's name, so that row is a plain title with the buttons. The tabs come back when
+ * a second editor is opened there.
+ */
+class AgentsWindowTitle extends Disposable implements IWorkbenchContribution {
+	static readonly ID = 'workbench.contrib.cloudForgeAgentsWindowTitle';
+
+	constructor(@IEditorGroupsService editorGroupsService: IEditorGroupsService) {
+		super();
+		// A window that was open when CloudForge closed is there before this starts.
+		for (const part of editorGroupsService.parts) {
+			if (part !== editorGroupsService.mainPart) { this.watch(part); }
+		}
+		this._register(editorGroupsService.onDidCreateAuxiliaryEditorPart(part => this.watch(part)));
+	}
+
+	private watch(part: IEditorPart): void {
+		const store = this._register(new DisposableStore());
+		const plain = store.add(new MutableDisposable());
+		const groups = store.add(new DisposableMap<number>());
+		const update = () => {
+			const editor = part.groups.length === 1 && part.groups[0].count === 1 ? part.groups[0].activeEditor : undefined;
+			const alone = editor instanceof WebviewInput && editor.viewType.endsWith('cloudforge.agentsPanel');
+			if (alone && !plain.value) {
+				plain.value = part.enforcePartOptions({ showTabs: 'single' });
+			} else if (!alone) {
+				plain.clear();
+			}
+		};
+		const add = (group: IEditorGroup) => groups.set(group.id, group.onDidModelChange(update));
+		part.groups.forEach(add);
+		store.add(part.onDidAddGroup(group => { add(group); update(); }));
+		store.add(part.onDidRemoveGroup(group => { groups.deleteAndDispose(group.id); update(); }));
+		store.add(part.onWillDispose(() => this._store.delete(store)));
+		update();
+	}
+}
+registerWorkbenchContribution2(AgentsWindowTitle.ID, AgentsWindowTitle, WorkbenchPhase.BlockRestore);

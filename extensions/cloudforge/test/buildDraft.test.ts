@@ -92,6 +92,9 @@ test('the library is offered by reference, and a strange answer is left out', ()
 	assert.deepEqual(found.map(piece => [piece.ref, piece.fits]), [['design:vm', true], ['block:vm/a.b', false]]);
 	assert.match(piecesText(found)!, /design:vm \(VM\. One\. Has: a\.b\. The user fills in: key\.\)/);
 	assert.ok(!piecesText(found)!.includes('secret text'));
+	assert.doesNotMatch(piecesText(found, true)!, /Has:|block:/);
+	const large = parsePieces({ designs: [{ ref: 'design:hub', name: 'Hub', summary: 'Large.', hcl: '', resources: [...Array(20).keys()].flatMap(i => [`azurerm_subnet.s${i}`, `azurerm_subnet_route_table_association.s${i}`]) }] });
+	assert.match(piecesText(large)!, /Has 40 resources, such as azurerm_subnet\.s0, (?:azurerm_subnet\.s\d+, ){10}azurerm_subnet\.s11\. cloudforge_recall/);
 	assert.deepEqual([parsePieces(undefined), piecesText([]), parseBase(undefined), parseBase({ base: null }), parseBase({ base: { ref: 'design:hub', name: 'Hub', summary: 'One.', resources: ['a.b'], hcl: '' } })?.about], [[], undefined, undefined, undefined, 'Hub. One. Has: a.b.']);
 });
 

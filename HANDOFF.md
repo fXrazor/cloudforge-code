@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Skills and tokens in the agent settings, and a removal that stayed in the file, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, in the same open pull requests as the TFLint work below (code 157, backend 71, agent 31). Not merged, not in an installer. Each works alone, but the token savings and the removal need all three. Dale asked what uses the tokens, for switches, a graph and fewer tabs.
+
+- **Bug: "Remove X" said "On the canvas" and the block stayed in the file.** Decision 49. `applyProposalGuarded` in `learningPanel.ts`; `focused_save.rs` in the service. The question before a suggested change on the Learning page now names what is taken out.
+- **Skills and tokens** is a new page in the agent settings: a bar of what a message carries, a switch for each skill and tool, all installed ones always listed. `aiStudio/agentParts.ts`, decisions 46 and 47. The chat's meter has a button to it.
+- The page's list is in two groups, Learning and Agents, and its tab is called "Agent settings" when it shows those.
+- **The Agents window shows its name instead of one lone tab** (`AgentsWindowTitle` in `cloudForgeAiStudio.contribution.ts`). The tabs inside the page stay: they are the conversations. Only type-checked, because this container cannot start the workbench.
+- Fewer tokens: about 9,800 before the first word became about 8,900. A question about a large design gets the names of its main resources, not every block.
+- Checked: extension 875 tests, type checks, the page in Chromium in light and dark, and the real engine, service and extension together with a stand-in model (build, change, comment, remove, switches in mid-conversation). Not tried: Windows, a real model.
+- **Next, decided by Dale:** CloudForge's own Terraform checks (sizes, option values, names, simple rules) from the data the clouds publish, no code from TFLint. TFLint stays an optional extra.
+
 ## TFLint after every change, false errors and Modified, 27 December 2026
 
 Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Pull requests 153 to 156 were open at the same time; expect small conflicts in this file, `extension.ts`, `App.tsx` and `studio/package.json`.

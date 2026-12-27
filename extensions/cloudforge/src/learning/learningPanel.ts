@@ -34,7 +34,7 @@ import { detectCursorResourceAddress, registerLearningEditorProviders } from './
 import { ProposalDiffProvider } from './proposalDiff';
 import { aiConnections } from '../aiStudio/aiConnections.ts';
 import { agentOf } from '../aiStudio/agentsModel.ts';
-import { type ChangeReview } from '../aiStudio/aiStudioModel.ts';
+import { changeWarning, type ChangeReview } from '../aiStudio/aiStudioModel.ts';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
 import type { AiProviderView } from '../ai/model';
 import {
@@ -53,6 +53,7 @@ import {
 	touchedBlocks,
 	type LearningMode,
 	type LearningRecord,
+	AGENT_TABS,
 	type LearningStudioTab,
 	type McpGrantSummary,
 	type PinnedSkill,
@@ -308,10 +309,17 @@ class CloudForgeLearnTreeProvider implements TreeDataProvider<LearnTreeNode>, Di
 				const rows: LearnTreeNode[] = [
 					{
 						kind: 'agentInfo',
-						label: l10n.t('AI Models & Simple Auth…'),
-						description: l10n.t('local Ollama/LM Studio, custom & cloud'),
+						label: l10n.t('Models and sign-ins'),
+						description: l10n.t('Claude, ChatGPT, API keys, this computer'),
 						command: 'cloudforge.openLearningStudio',
 						tab: 'models'
+					},
+					{
+						kind: 'agentInfo',
+						label: l10n.t('Skills and tokens'),
+						description: l10n.t('what each message costs, and switches'),
+						command: 'cloudforge.openLearningStudio',
+						tab: 'parts'
 					},
 					{
 						kind: 'agentInfo',
@@ -394,6 +402,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		}
 		const graph = host.getGraph();
 		const nonce = randomBytes(16).toString('hex');
+		panel.title = AGENT_TABS.has(activeTab) ? l10n.t('Agent settings') : l10n.t('CloudForge Learning Studio');
 		panel.webview.html = buildLearningStudioHtml({
 			architectureName: host.architectureName(),
 			sourceRevision: graph?.sourceRevision,
@@ -490,14 +499,17 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			}
 			return applyProposalGuarded(proposalId, asked);
 		}
+		const before = await currentFiles(graph, proposal.files.map(file => file.fileName)).catch(() => undefined);
+		const removed = removedBlocks(graph.nodes ?? [], proposal.files);
 		const preview = await host.callService<unknown>('previewFocusedSaveBatch', {
 			workspaceId: graph.workspaceId,
 			architectureId: graph.architectureId,
 			expectedSourceRevision: graph.sourceRevision,
-			files: proposal.files.map(file => ({
-				fileName: file.fileName,
-				contents: file.contents
-			}))
+			files: proposal.files.map(file => {
+				// A save keeps what the new text leaves out, unless it knows the text the change started from.
+				const baseContents = before?.find(old => old.fileName === file.fileName)?.contents;
+				return { fileName: file.fileName, contents: file.contents, ...(baseContents ? { baseContents } : { removeAddresses: removed }) };
+			})
 		});
 		if (!preview.ok || !isRecord(preview.value) || typeof preview.value.previewToken !== 'string') {
 			const code = preview.ok ? 'SERVICE_ERROR' : preview.error.code;
@@ -505,12 +517,10 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			return code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
 		const fileList = proposal.files.map(f => f.fileName).join(', ');
-		const warning = proposal.findings.length > 0
-			? l10n.t(' Warning: {0} sensitive literal finding(s) were flagged in this proposal.', proposal.findings.length)
-			: '';
+		const warning = changeWarning({ removes: removed, flagged: proposal.findings.length > 0 });
 		const confirmAction = l10n.t('Apply Proposal Changes');
 		const choice = asked && !proposal.findings.length ? confirmAction : await window.showWarningMessage(
-			l10n.t('Apply "{0}" to {1} ({2})?{3}', proposal.title, host.architectureName() ?? 'architecture', fileList, warning),
+			l10n.t('Apply "{0}" to {1} ({2})? {3}', proposal.title, host.architectureName() ?? 'architecture', fileList, warning),
 			{ modal: true },
 			confirmAction
 		);
@@ -537,7 +547,6 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			return accepted.error.code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
 		const agent = agentOf(proposal.origin);
-		const before = agent && landing ? await currentFiles(graph, proposal.files.map(file => file.fileName)).catch(() => undefined) : undefined;
 		if (agent && before) { landing?.(agent, touchedBlocks(before, proposal.files)); }
 		// Restore Center: a checkpoint first, then the AI change as one attributable revision.
 		const historyRef = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
@@ -873,6 +882,9 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 				case 'aiConnection':
 					void commands.executeCommand('cloudforge.aiStudio.connection', msg.action);
 					break;
+				case 'agentSwitch':
+					void commands.executeCommand('cloudforge.aiStudio.agentSwitch', msg.change);
+					break;
 				case 'scanLocalModels':
 					void aiManager.scanLocalRuntimes().then(counts => {
 						statusMessage = l10n.t('Scanned local runtimes: {0} Ollama model(s), {1} LM Studio model(s).', counts.ollama, counts.lmstudio);
@@ -945,7 +957,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		commands.registerCommand('cloudforge.agent.explain', () => commands.executeCommand('cloudforge.aiStudio.teach')),
 		diffProvider,
 		aiManager,
-		aiConnections.onDidChange(() => { if (activeTab === 'models') { renderPanel(); } }),
+		aiConnections.onDidChange(() => { if (activeTab === 'models' || activeTab === 'parts') { renderPanel(); } }),
 		aiManager.onDidChangeState(() => { void refreshAiViewsAndRender(); }),
 		editorNotesDisposable,
 		treeProvider,

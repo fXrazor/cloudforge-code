@@ -7,6 +7,7 @@
 // Stage 12B (Learning Studio, Baked-in Skills, Topology Blueprints, Proposals, and Scoped MCP).
 // No `vscode` imports so every parser and renderer is unit tested directly.
 
+import { AGENT_PARTS_STYLE, parseAgentSwitch, renderAgentParts, type AgentSwitch } from '../aiStudio/agentParts.ts';
 import { AI_CONNECTION_ACTIONS, type AiConnectionAction, type AiConnections } from '../aiStudio/aiConnections.ts';
 import { scanTerraformBlocks } from '../templates/hclScan.ts';
 import type {
@@ -177,7 +178,9 @@ export interface IssuedMcpGrant extends McpGrantSummary {
 	readonly mcpCommand: string;
 }
 
-export type LearningStudioTab = 'task' | 'proposals' | 'skills' | 'blueprints' | 'models' | 'agents';
+export type LearningStudioTab = 'task' | 'proposals' | 'skills' | 'blueprints' | 'models' | 'parts' | 'agents';
+/** The pages about AI and agents. The others are about learning and the open architecture. */
+export const AGENT_TABS: ReadonlySet<LearningStudioTab> = new Set(['models', 'parts', 'agents']);
 
 export interface LearningStudioViewState {
 	readonly architectureName?: string;
@@ -223,6 +226,7 @@ export type LearningStudioMessage =
 	| { readonly type: 'removeCustomModel'; readonly providerId: string; readonly modelId: string }
 	| { readonly type: 'openAiSettings' }
 	| { readonly type: 'aiConnection'; readonly action: AiConnectionAction }
+	| { readonly type: 'agentSwitch'; readonly change: AgentSwitch }
 	| { readonly type: 'copyMcpConfig'; readonly client: 'codex' | 'claude-code' }
 	| { readonly type: 'revokeGrant'; readonly grantIdPreview: string }
 	| { readonly type: 'refresh' };
@@ -236,7 +240,7 @@ const SKILL_CATEGORIES: ReadonlySet<string> = new Set<SkillCategory>([
 
 const LEARNING_MODES: ReadonlySet<string> = new Set<LearningMode>(['hint', 'guided', 'workedExample']);
 const PROPOSAL_STATUSES: ReadonlySet<string> = new Set<ProposalStatus>(['pending', 'stale', 'accepted', 'rejected']);
-const STUDIO_TABS: ReadonlySet<string> = new Set<LearningStudioTab>(['task', 'proposals', 'skills', 'blueprints', 'models', 'agents']);
+const STUDIO_TABS: ReadonlySet<string> = new Set<LearningStudioTab>(['task', 'proposals', 'skills', 'blueprints', 'models', 'parts', 'agents']);
 
 export function parseChatTopologyArgs(prompt: string): ChatTopologyArgs {
 	const tokens = prompt.trim().split(/\s+/).filter(Boolean);
@@ -792,6 +796,10 @@ export function parseLearningStudioMessage(raw: unknown): LearningStudioMessage 
 			const action = AI_CONNECTION_ACTIONS.find(known => known === raw.action);
 			return action && { type: 'aiConnection', action };
 		}
+		case 'agentSwitch': {
+			const change = parseAgentSwitch(raw);
+			return change && { type: 'agentSwitch', change };
+		}
 		case 'addCustomModel': {
 			const id = str(typeof raw.id === 'string' ? raw.id.trim() : '', 128);
 			const name = str(typeof raw.name === 'string' ? raw.name.trim() : '', 100) ?? id;
@@ -1092,6 +1100,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		? state.skills
 		: state.skills.filter(s => s.category === state.skillCategoryFilter);
 
+	const onAgents = AGENT_TABS.has(state.activeTab);
 	const navItem = (tab: LearningStudioTab, label: string, count?: number): string => {
 		const active = state.activeTab === tab ? ' aria-current="page" class="nav-btn active"' : ' class="nav-btn"';
 		const pill = count ? `<span class="nav-count">${count}</span>` : '';
@@ -1327,6 +1336,8 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 					<div class="row-actions full"><button type="submit" class="primary-btn">Add the model</button></div>
 				</form></details>
 			</section>`;
+	} else if (state.activeTab === 'parts') {
+		bodyHtml = state.aiConnections?.parts ? renderAgentParts(state.aiConnections.parts) : '<p class="muted">Reading the list of skills and tools.</p>';
 	} else {
 		const agentStatus = state.vscodeAgentEnabled
 			? `<div class="entry"><div class="entry-head"><div><h3>VS Code Agent View (MCP auto-discovery)</h3><div class="meta">Provider ID: <code>cloudforge.mcp</code> · Self-updating docs via <code>cloudforge://docs/catalogue</code>, <code>/topologies</code>, <code>/skills</code></div></div><span class="badge" style="--badge-color:#16A34A">Registered</span></div><p class="prose">Open-source VS Code Agent View discovers CloudForge's scoped MCP server automatically whenever an architecture is active and mints a revocable grant only when an agent connects.</p></div>`
@@ -1365,7 +1376,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>CloudForge Learning Studio</title>
+<title>${onAgents ? 'Agent settings' : 'CloudForge Learning Studio'}</title>
 <style nonce="${nonce}">
 	:root { color-scheme: light dark; }
 	* { box-sizing: border-box; }
@@ -1403,6 +1414,8 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,.18));
 		margin-bottom: 10px;
 	}
+	.rail-group { margin: 12px 0 2px; padding: 0 10px; font-size: 11px; font-weight: 600; color: var(--vscode-descriptionForeground); }
+	.rail-sub + .rail-group { margin-top: 0; }
 	.nav-btn {
 		display: flex;
 		align-items: center;
@@ -1584,6 +1597,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 	.add-model { margin-top: 10px; }
 	.add-model > summary { cursor: pointer; font-weight: 600; }
 	.checkbox-label { flex-direction: row !important; align-items: center; gap: 8px !important; padding-top: 18px; }
+	${state.activeTab === 'parts' ? AGENT_PARTS_STYLE : ''}
 	@media (max-width: 640px) {
 		.shell { grid-template-columns: 1fr; }
 		.form-grid, .custom-bar { grid-template-columns: 1fr; }
@@ -1595,13 +1609,16 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 <body>
 <div class="shell">
 	<nav class="rail" aria-label="Learning Studio sections">
-		<h1 class="rail-title">Learning Studio</h1>
+		<h1 class="rail-title">${onAgents ? 'Agent settings' : 'Learning Studio'}</h1>
 		<div class="rail-sub">${headerSub}</div>
-		${navItem('task', 'Task & Notes', state.record?.task?.requirements.length ?? 0)}
-		${navItem('proposals', 'Proposals', pendingCount)}
-		${navItem('skills', 'Skills', state.skills.length)}
-		${navItem('blueprints', 'Starter Blueprints', state.blueprints.length)}
-		${navItem('models', 'Agent settings', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
+		<div class="rail-group">Learning</div>
+		${navItem('task', 'Task and notes', state.record?.task?.requirements.length ?? 0)}
+		${navItem('proposals', 'Suggested changes', pendingCount)}
+		${navItem('blueprints', 'Starter designs', state.blueprints.length)}
+		${navItem('skills', 'Guides', state.skills.length)}
+		<div class="rail-group">Agents</div>
+		${navItem('models', 'Models and sign-ins', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
+		${navItem('parts', 'Skills and tokens')}
 		${navItem('agents', 'Connect other agents', state.grants.filter(g => g.active && !g.revoked).length)}
 		<div class="rail-footer">
 			<button type="button" class="ghost-btn" data-action="refresh">Refresh</button>
@@ -1615,6 +1632,22 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 <script nonce="${nonce}">
 (function () {
 	const vscode = acquireVsCodeApi();
+	// The page's policy ignores style attributes, so colours and widths are set here.
+	for (const element of document.querySelectorAll('[style]')) { element.style.cssText = element.getAttribute('style'); }
+	// The page is written again after each change. It stays where the person was, with the same lists open.
+	const page = '${state.activeTab}';
+	const before = vscode.getState();
+	if (before && before.page === page) {
+		for (const id of before.open) { const list = document.getElementById(id); if (list) { list.open = true; } }
+		window.scrollTo(0, before.y);
+		const again = before.focus && document.querySelector('[data-names="' + CSS.escape(before.focus) + '"][role="switch"]');
+		if (again) { again.focus({ preventScroll: true }); }
+	}
+	const remember = function (focus) {
+		vscode.setState({ page: page, y: window.scrollY, focus: focus, open: Array.from(document.querySelectorAll('details[id][open]'), function (list) { return list.id; }) });
+	};
+	window.addEventListener('scroll', function () { remember(); }, { passive: true });
+	document.addEventListener('toggle', function () { remember(); }, true);
 	document.addEventListener('click', function (event) {
 		const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
 		if (!target || target.hasAttribute('disabled')) {
@@ -1656,6 +1689,9 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 			vscode.postMessage({ type: action });
 		} else if (action === 'aiConnection') {
 			vscode.postMessage({ type: 'aiConnection', action: target.getAttribute('data-id') });
+		} else if (action === 'agentSwitch') {
+			remember(target.getAttribute('data-names'));
+			vscode.postMessage({ type: 'agentSwitch', kind: target.getAttribute('data-kind'), names: target.getAttribute('data-names').split(' '), on: target.getAttribute('data-on') === 'true' });
 		} else if (action === 'openAiSettings') {
 			vscode.postMessage({ type: 'openAiSettings' });
 		} else if (action === 'removeCustomModel') {

@@ -422,7 +422,7 @@ ${STUDY_HTML}
 			<select id="agent" class="pick" aria-label="Agent" title="Agent"></select>
 			<button id="model" class="pick" data-action="chooseModel" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<span class="grow"></span>
-			<details id="meter" class="meter" hidden><summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="meterRing" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg><span id="meterText"></span></summary><div><p id="meterAbout"></p><button data-action="compactChat">Sum up now</button><button data-action="new">Start a new chat</button></div></details>
+			<details id="meter" class="meter" hidden><summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="meterRing" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg><span id="meterText"></span></summary><div><p id="meterAbout"></p><button data-action="compactChat">Sum up now</button><button data-action="new">Start a new chat</button><button data-action="tokenSettings">What uses them</button></div></details>
 			<button id="stop" class="icon-btn" data-action="stop" title="Stop" aria-label="Stop" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5h7v7h-7z"/></svg></button>
 			<button id="send" class="icon-btn primary" data-action="send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
 		</div>
@@ -597,7 +597,7 @@ ${STUDY_SCRIPT}
 		if (m.context) {
 			meter.classList.toggle('near', m.context.near); document.getElementById('meterRing').setAttribute('stroke-dasharray', m.context.percent + ' 100');
 			document.getElementById('meterText').textContent = m.context.working ? 'Summing up…' : m.context.percent + '%'; document.getElementById('meterAbout').textContent = m.context.text; meter.querySelector('summary').title = m.context.text;
-			for (const button of meter.querySelectorAll('button')) { button.disabled = !!m.busy || !!m.context.working; }
+			for (const button of meter.querySelectorAll('button:not([data-action="tokenSettings"])')) { button.disabled = !!m.busy || !!m.context.working; }
 		}
 		if (m.study) { drawStudy(m.study); }
 		busy = !!m.busy;
