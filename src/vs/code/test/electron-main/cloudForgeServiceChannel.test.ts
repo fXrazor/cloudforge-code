@@ -368,6 +368,13 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeArchitectures', { workspaceId, architectureId: `${workspaceId}-architecture-1` }), undefined);
 	});
 
+	test('accepts readProjectGraph with the workspace id and the stamp of the graph that is shown', () => {
+		assert.deepStrictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId }), { workspaceId });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, known: '0123456789abcdef' }), { workspaceId, known: '0123456789abcdef' });
+		assert.strictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, known: '../up' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, path: 'C:\\' }), undefined);
+	});
+
 	test('resolves the project scope from the window, never from the request', async () => {
 		const contosoFolders = contosoWindow.resolved!.folders.map(folder => folder.uri.fsPath);
 		const single = URI.file('C:\\Projects\\Single');

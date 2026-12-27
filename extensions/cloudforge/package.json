@@ -1499,6 +1499,18 @@
 				"icon": "$(project)"
 			},
 			{
+				"command": "cloudforge.projectGraph.wide",
+				"title": "%command.projectGraph.wide%",
+				"category": "CloudForge",
+				"icon": "$(screen-full)"
+			},
+			{
+				"command": "cloudforge.projectGraph.refresh",
+				"title": "%command.projectGraph.refresh%",
+				"category": "CloudForge",
+				"icon": "$(refresh)"
+			},
+			{
 				"command": "cloudforge.documents.graph",
 				"title": "%command.documents.graph%",
 				"category": "%displayName%",
@@ -1865,6 +1877,14 @@
 					"name": "%view.deploy%",
 					"type": "webview",
 					"icon": "resources/deploy/deploy-mark.svg"
+				}
+			],
+			"cloudforge-graph": [
+				{
+					"id": "cloudforge.projectGraph",
+					"name": "%view.projectGraph%",
+					"type": "webview",
+					"icon": "resources/graph/graph-mark.svg"
 				}
 			],
 			"cloudforge-finops": [
@@ -3336,6 +3356,11 @@
 					"id": "cloudforge",
 					"title": "%viewContainer.cloudforge%",
 					"icon": "resources/cloudforge-activity.svg"
+				},
+				{
+					"id": "cloudforge-graph",
+					"title": "%viewContainer.graph%",
+					"icon": "resources/graph/graph-mark.svg"
 				},
 				{
 					"id": "cloudforge-agent",

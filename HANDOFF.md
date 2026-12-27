@@ -18,6 +18,59 @@ The same kind of fault elsewhere:
 
 Checked in the cloud: Studio 1,024 and extension 869 tests (1 skipped), type checks, 2 new workbench tests, and the real workbench in Chromium with a stand-in canvas: Focus, Zen Mode, Esc Esc, centered layout, reload, own window, the menus. The Studio build separately for themes and edit commands. Not run: the Windows app. Dragging a page pane was not tried, only the question to the workbench. With `window.titleBarStyle: native` the Edit menu still goes the old way.
 
+## One index of a project for all agents, 27 December 2026
+
+Claude, branch `claude/project-thread-1gclim` in cloudforge-backend (merge first), cloudforge-agent and cloudforge-code. The three belong together. Not in an installer.
+
+Dale wants an agent that builds and documents a design to leave an index, so that the next agent goes on from there and spends little on looking things up.
+
+- Every agent has the tool `cloudforge_explore` now: Studio chat, CloudForge Agents (Orca), Claude Code and Codex, because all of them use the service's tools. One question returns the Terraform and the pages themselves, what they are connected to, and what a change reaches. The `version` in the answer goes straight into `cloudforge_live_edit`.
+- Without a question it is a map: the resources by file, the pages, which agent built what, what waits for a yes, and what is open or has no page yet. The instructions tell an agent to start with it when it takes over work.
+- The service makes it from the files (`service/src/project_index` in cloudforge-backend), so nobody has to keep it up. It is kept outside the project, follows an architecture through rename, delete and restore, and goes when the architecture is deleted for good.
+- In this repository only the name of the tool in the chat is new (`TOOL_LABELS` in `aiStudioModel.ts`), and decision 38 in docs/cloudforge/agent-and-quiz-studio.md.
+
+Second part, the same day. Dale: "build 5 projects and document it", the record has to live and move with the project, learn from Graphify, a graph in the activity bar, and a list of what needs work that other agents can pick up.
+
+- **Several architectures.** CloudForge's own agents make them in the open project, build in each and write a page about each. What belongs to another architecture is not drawn on the open canvas: `architectureIn` in `buildDraft.ts` reads the argument while it is being written, and `elsewhere()` in `aiStudio.ts` keeps its changes, papers and labs away. A message that asks for several puts no ready-made design on the open canvas first (`asksForSeveral`).
+- **The record of the work** is `.cloudforge/work.jsonl` in each architecture. Only the service writes it. Importing a ZIP from CloudForge keeps it (`WORK_FILE` in `projectBundle.ts`).
+- **The project graph** has its own icon in the activity bar, and "Open the graph wide" gives it a tab. It shows the Terraform, pages and notes of every architecture with their links. Search it, colour it by kind of service, architecture, part or agent, follow one item in steps, find the way between two items, open it on the canvas or in its file. Three lists: Details, To improve, Work. A point in To improve goes to the AI Studio with one button: it opens the right architecture and fills the message box, and the person sends it.
+  - Extension: `src/projectGraph/projectGraphModel.ts` (all rules, no `vscode`, tested), `index.ts` (the view and the tab). Webview: `studio/src/projectGraph/`. It draws with the page graph (`PageGraph.tsx`), so a repair there helps both. Data: `readProjectGraph` of the service.
+  - The graph beside a page and the one of the documents stay. They answer another question: what is around this page.
+  - To look at it without the app: `node build.ts` in `extensions/cloudforge/studio`, serve `dist` and open `project-graph.html` (`?dark`, `?wide`, or `?real` with an answer of the service saved as `dist/project-graph.json`).
+
+Third part, the same day. Dale sent two pictures of network graphs: go on with the design, look whether another library is better for large graphs.
+
+- **The engine stays our own, rewritten.** `studio/src/documents/graphLayout.ts` moves the dots (flat arrays and a grid) and `graphPainter.ts` draws them (one path for all dots or lines of a colour, nothing outside the window). `PageGraph.tsx` has the camera, mouse and keyboard. The documents graph and the graph beside a page use the same three files. Why no library, with the numbers: decision 42 in docs/cloudforge/agent-and-quiz-studio.md.
+- **The look.** Round dots, larger with more links, lines in the colour of the busier end, a chosen item with its links in red. Pages and notes are rings. Names come with the zoom: architectures, then the busiest item of each part, then the rest. Colours are in `studio/src/projectGraph/itemLooks.ts`; a test checks their contrast on light and dark.
+- **Exploring.** Click a colour below the graph to see only that. Shift and click a second item, or Find the way to, for the shortest way between two (`wayBetween`, which avoids resource groups). Details starts with what most is connected to (`busiest`). Arrow keys, + and -, 0 and Escape work.
+- The service sends up to 20,000 items now, or about 5 MB. Before, it was 4,000.
+- To look at a large one: put a graph as `dist/<name>.json` and open `project-graph.html?real=<name>`.
+
+Fourth part, the same day. Dale sent a Cosmograph picture and a video of a 3D knowledge graph: better controls, a 2D and 3D switch, zoom in closer, titles on and off.
+
+- **2D and 3D are one picture seen by one camera.** `studio/src/documents/graphCamera.ts` places every dot on the screen; 2D is the same camera straight in front of a flat layout. So names, the chosen item, the way between two and the colour filter work in both. No WebGL and no new library: decision 43. 2D is what opens first.
+- **3D is flown through, as in Dale's video.** Shapes are flat, filled and always face the eye, with a sign of their kind inside (`graphGlyphs.ts`). Dale does not want balls or rings. A shape and its name are as large as they are near and slide past the eye; a line stays while one passes its end (`View.line`). The wheel flies to the pointer (`View.flown`), also past what was looked at, but not out at the far side. W, A, S, D, Q and E fly, a drag turns, Shift and drag moves.
+- **Room.** `roomFor` in `graphLayout.ts` keeps items apart: Dale said they were clumped together. What much is connected to gets longer links.
+- **Lights.** Small dots run along the links, from what refers to what it refers to (`GraphPainter.lights`). They have their own canvas, so a graph at rest is not drawn again for them. In 2D only what is chosen or pointed at has them. "Moving lights on links" turns them off, and so does the system's setting for less motion.
+- **Pointing at an item** leaves only its links and shows a card: kind, name, where it is, how much it refers to and is used by, what is open, who changed it last. The card has "Go to code" and "Go to canvas", or "Open page". It waits while the pointer is on its way to it (`reaches` in `PageGraph.tsx`), and after a click it stays.
+- **A click on a block shows it in the code**, marked for a moment. The graph keeps the keyboard, and from a tab the code comes beside it. `blockLines` finds the block by its name, because the file may have changed. A double click goes close and opens nothing. "A click shows the code" in the settings turns it off.
+- **Pages are sheets of paper**, all in one colour, with a sign for their type. The type comes from the folder (`typeAt` in `pageTypes.ts`), so a page of a type outside its folder has the plain sign. The service would have to send the type to do better. Notes on the canvas are squares.
+- **Sections.** "Go into" in Details, a click on an architecture's name, a double click on its ground or a click on the small map goes into it: the rest gets faint and Details takes it apart (`sectionOf` in `projectGraphModel.ts`). Its parts work the same. Escape goes back one step.
+- **Controls** are one panel in both graphs (`graphControls.tsx`): view, titles Off, Main or All and their size, size of dots by links or by what a change reaches (`reaches`), dots, lines, arrows, spacing. Keys: 2, 3, T, +, -, 0, arrows, Escape.
+- Above 6,000 items the smallest dots are squares while the picture moves, and round again when it stops.
+- Not built: words on the lines, such as `subnet_id`. The service would have to send with each link which argument makes it.
+- Not built: a timeline of changes as in Cosmograph. Items have `changed.at`, so it is possible.
+
+Not tried: the Windows app, and a real model that chooses the tools by itself.
+
+What another agent can improve next, most useful first (the list for the service is in its own HANDOFF.md):
+
+1. Run "build 5 projects and document it" with a real model, and look at the tokens and at what stays open at the end.
+2. An agent cannot arrange or annotate the canvas of an architecture that is not open (`cloudforge_live_canvas`). Its drawing is laid out by itself when it is opened. Flow diagrams for made architectures are in their page, not on their canvas.
+3. The findings of Validate and of the review rules are not on the To improve list yet.
+4. A part of the graph cannot be folded into one dot yet. That would help above about 5,000 items, where a whole architecture is a cloud.
+5. The graph itself has no list for a screen reader. Search and the Details list are the way there now.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

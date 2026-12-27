@@ -22,6 +22,9 @@ export const MAX_ZIP_IMPORT_FILES = 256;
 export const MAX_ZIP_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_ZIP_IMPORT_TOTAL_BYTES = 8 * 1024 * 1024;
 
+/** Where an architecture keeps the record of who built what. The service writes and checks it. */
+export const WORK_FILE = '.cloudforge/work.jsonl';
+
 export interface TerraformZipFile {
 	readonly relativePath: string;
 	readonly contents: string;
@@ -33,6 +36,8 @@ export interface TerraformZipArchive {
 	readonly files: readonly TerraformZipFile[];
 	readonly tfvarsFiles: readonly TerraformZipFile[];
 	readonly skippedCount: number;
+	/** The record of who built what, which CloudForge puts into a ZIP it exports. */
+	readonly work?: string;
 }
 
 export type ZipArchiveImportResult =
@@ -279,6 +284,7 @@ export function readTerraformZipArchive(bytes: Uint8Array, fileName: string): Zi
 	const files: TerraformZipFile[] = [];
 	const tfvarsFiles: TerraformZipFile[] = [];
 	let skippedCount = 0;
+	let work: string | undefined;
 	let totalBytes = 0;
 	let hasTerraformConfig = false;
 
@@ -287,6 +293,10 @@ export function readTerraformZipArchive(bytes: Uint8Array, fileName: string): Zi
 		const relativePath = mapPath(rawPath);
 		if (!isSafePath(relativePath)) {
 			throw new BundleReadError('The archive contains an unsafe path.');
+		}
+		if (relativePath === WORK_FILE && data.length <= MAX_ZIP_IMPORT_FILE_BYTES) {
+			work = data.toString('utf8');
+			continue;
 		}
 		if (isForbiddenZipPath(relativePath)) {
 			skippedCount++;
@@ -331,5 +341,6 @@ export function readTerraformZipArchive(bytes: Uint8Array, fileName: string): Zi
 		files,
 		tfvarsFiles,
 		skippedCount,
+		...(work ? { work } : {}),
 	};
 }

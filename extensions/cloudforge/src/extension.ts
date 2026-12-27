@@ -116,6 +116,7 @@ import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './h
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateDocuments, type ProjectDocuments } from './documents';
+import { activateProjectGraph } from './projectGraph';
 import { canvasNotes, fileOn, type CanvasNote } from './documents/canvasPages';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
@@ -8999,17 +9000,30 @@ export function activate(context: ExtensionContext): void {
 		},
 		openCloudTerminal: (targetProvider, intent, overrideCommand) => openGuardedCloudTerminal(targetProvider, intent, overrideCommand),
 	});
+	const revealAddress = async (address: string): Promise<boolean> => {
+		const node = nodeForAddress((provider.getGraph()?.nodes ?? []).map(item => ({ id: item.id, resourceType: item.resourceType ?? null, name: item.name })), address);
+		if (!node) {
+			return false;
+		}
+		await commands.executeCommand('cloudforge.revealNodeInCanvas', node.id);
+		return true;
+	};
+	activateProjectGraph(context, {
+		workspaceId: () => projectControllerRef.current?.current?.workspaceId,
+		openArchitectureId: () => provider.getGraph()?.architectureId,
+		onDidChange: listener => {
+			const parts = [projectChanged.event(listener), provider.onDidChangeGraph(() => listener())];
+			return new Disposable(() => { for (const part of parts) { part.dispose(); } });
+		},
+		callService,
+		openArchitecture: async architectureId => await projectControllerRef.current?.openArchitecture(architectureId) === true,
+		reveal: revealAddress,
+		architectureFolder,
+	});
 	documents = activateDocuments(context, {
 		resources: () => (provider.getGraph()?.nodes ?? []).flatMap(node => node.resourceType ? [{ address: issueAddress({ id: node.id, resourceType: node.resourceType, name: node.name }), label: node.label, type: node.resourceType }] : []),
 		onDidChangeResources: listener => provider.onDidChangeGraph(() => listener()),
-		reveal: async address => {
-			const node = nodeForAddress((provider.getGraph()?.nodes ?? []).map(item => ({ id: item.id, resourceType: item.resourceType ?? null, name: item.name })), address);
-			if (!node) {
-				return false;
-			}
-			await commands.executeCommand('cloudforge.revealNodeInCanvas', node.id);
-			return true;
-		},
+		reveal: revealAddress,
 		projectName: () => projectControllerRef.current?.current?.displayName,
 		architectures: () => ({
 			here: projectControllerRef.current?.current?.architectures.map(item => item.displayName) ?? [],

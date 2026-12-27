@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="2 1 20 20" fill="currentColor">
+  <title>Project Graph</title>
+  <path d="M10.4 8.2 7.3 14M13.6 8.2l3.1 5.8M8.8 16.8h6.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+  <circle cx="12" cy="5.2" r="3.7"/><rect x="2.3" y="13.3" width="7" height="7" rx="1.6"/><rect x="14.7" y="13.3" width="7" height="7" rx="1.6"/>
+</svg>

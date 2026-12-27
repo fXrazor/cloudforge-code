@@ -57,6 +57,11 @@ export function typeOf(id: string): PageType {
 	const name = sentence(id.trim()) || 'Note'; return { id: key || 'note', label: name, plural: name, icon: 'tag', colour: '#6d7c90', folder: '', properties: ['tags'], body: '' };
 }
 
+/** The type of a page by the folder it is in, for who has only its path. */
+export function typeAt(path: string): PageType | undefined {
+	return pageTypes.filter(type => type.folder && `/${path}`.includes(`/${type.folder}/`)).sort((a, b) => b.folder.length - a.folder.length)[0];
+}
+
 /** How a property is shown and edited: by its name when that is known, or else by what it holds. */
 export function definitionOf(key: string, value: PropertyValue | undefined, type = ''): PropertyDefinition {
 	const name = key.toLowerCase(); const known = propertyDefinitions.find(item => item.key === name);

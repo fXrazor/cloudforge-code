@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listenToToolInput, ToolInputFeed, toolInputListener } from '../src/ai/toolInput.ts';
 import { BridgeStream, applyEvent, proposalIn, toolSubject, type Transcript } from '../src/aiStudio/aiStudioModel.ts';
-import { AgentDrafts, DraftReader, partialTexts, readDraft } from '../src/aiStudio/buildDraft.ts';
+import { AgentDrafts, architectureIn, DraftReader, partialTexts, readDraft } from '../src/aiStudio/buildDraft.ts';
 import { parseBase, parsePieces, piecesText } from '../src/aiStudio/library.ts';
 import { chatContext } from '../src/aiStudio/chatContext.ts';
 
@@ -155,4 +155,22 @@ test('several agents write at once, and each design leaves the canvas when its c
 	assert.deepEqual([drafts.end('a'), drafts.end('a'), drafts.shown()?.team], [true, false, ['Heron']]);
 	drafts.end('b');
 	assert.equal(drafts.shown(), undefined);
+});
+
+test('a design for another architecture is not drawn on the open one', () => {
+	const block = '"hcl":"resource \\"a_net\\" \\"main\\" {\\n  note = \\"architecture\\"\\n}\\n"';
+	const nodes = (json: string, open = 'Web shop') => { const reader = new DraftReader(new Set(), new Map(), open); let last; for (const letter of json) { last = reader.add(letter, 'a')?.nodes.map(node => node.address) ?? last; } return { last, away: reader.isAway('a') }; };
+	assert.deepEqual(nodes(`{"architecture":"Bank","title":"x",${block}}`), { last: [], away: true });
+	assert.deepEqual(nodes(`{"architecture":"web SHOP","title":"x",${block}}`), { last: ['a_net.main'], away: false });
+	assert.deepEqual(nodes(`{"title":"x",${block}}`), { last: ['a_net.main'], away: false });
+	// A model that names it last had its design drawn for a moment.
+	assert.deepEqual(nodes(`{"title":"x",${block},"architecture":"Bank"}`), { last: [], away: true });
+	assert.equal(architectureIn('{"architecture":"Ban'), undefined);
+	const drafts = new AgentDrafts(); const known = () => new Set<string>();
+	drafts.write('a', 'Otter', `{"architecture":"Bank",${block}}`, known, new Map(), 'Web shop');
+	assert.equal(drafts.shown(), undefined);
+	drafts.write('b', 'Heron', `{${block}}`, known, new Map(), 'Web shop');
+	assert.deepEqual([drafts.shown()?.team, drafts.shown()?.nodes.length], [['Heron'], 1]);
+	assert.equal(toolSubject({ architecture: 'Bank', title: 'Network' }), 'Bank: Network');
+	assert.equal(toolSubject({ names: ['Shop', 'Bank'] }), 'Shop, Bank');
 });

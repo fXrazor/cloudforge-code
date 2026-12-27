@@ -19,7 +19,7 @@ import {
 	type QuickPickItem,
 	type WorkspaceFolder
 } from 'vscode';
-import { BundleReadError, bundleArchitectureName, readTerraformZipArchive, type ZipArchiveImportResult } from './projectBundle';
+import { BundleReadError, bundleArchitectureName, readTerraformZipArchive, WORK_FILE, type ZipArchiveImportResult } from './projectBundle';
 import { isValidArchitectureName, validateImportSelections, type ImportSelection, type ImportSelectionError } from '../importSelections';
 import { findProjectRootTerraformFiles, findTerraformImportCandidates } from '../terraformDetection';
 import { ensureGit, repositoryRemote } from './git';
@@ -1843,6 +1843,11 @@ export class ProjectController implements Disposable {
 			void window.showWarningMessage(
 				l10n.t('{0} may contain secrets in {1} place(s). See Problems for the files.', trimmedName, findings.length)
 			);
+		}
+		if (parsed.work) {
+			// The design is there without it, only what was done before is not known.
+			const record = Uri.joinPath(folder, ARCHITECTURES_FOLDER, trimmedName, WORK_FILE);
+			await Promise.resolve(workspace.fs.writeFile(record, new TextEncoder().encode(parsed.work))).catch(() => undefined);
 		}
 		const createdId = extractImportedArchitectureId(imported.value, updated, trimmedName);
 		if (createdId) {

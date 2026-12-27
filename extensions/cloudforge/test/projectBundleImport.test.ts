@@ -62,6 +62,14 @@ test('readTerraformZipArchive extracts Brainboard-style ZIP with wrapper folder,
 	);
 	assert.deepEqual(parsed.tfvarsFiles.map(f => f.relativePath), ['prod.tfvars']);
 	assert.equal(parsed.skippedCount, 4);
+	assert.equal(parsed.work, undefined);
+	// The record of who built what comes along with a ZIP from CloudForge. Nothing else in that folder does.
+	const own = readTerraformZipArchive(await writeZip([
+		{ path: 'main.tf', data: enc('resource "aws_vpc" "main" {}\n') },
+		{ path: '.cloudforge/work.jsonl', data: enc('{"title":"Add the hub"}\n') }, { path: '.cloudforge/view.json', data: enc('{}') }
+	]), 'hub.zip');
+	assert.ok(own.kind === 'terraform-zip');
+	assert.deepEqual([own.work, own.files.map(f => f.relativePath), own.skippedCount], ['{"title":"Add the hub"}\n', ['main.tf'], 1]);
 });
 
 test('readTerraformZipArchive recognizes CloudForge project bundles and rejects Zip-Slip or non-Terraform ZIPs', async () => {

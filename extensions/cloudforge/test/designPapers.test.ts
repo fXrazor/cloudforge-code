@@ -10,7 +10,7 @@ import { diagramOf, papersEdits, papersIn, papersWanted, withoutPapers, type Fil
 test('a design comes with papers, a question or a small change does not, and a no counts', () => {
 	const wanted = (texts: readonly string[]) => texts.map(papersWanted);
 	assert.deepEqual(wanted(['Build a private web shop', 'build an app with Azure Document Intelligence', 'create a Cosmos DB for documents']), ['fits', 'fits', 'fits']);
-	assert.deepEqual(wanted(['build a hub and spoke network with a diagram and docs', 'Document this architecture', 'write a runbook for restoring the database', 'add a subnet and update the docs', 'build me a landing zone and document it']), Array(5).fill('asked'));
+	assert.deepEqual(wanted(['build a hub and spoke network with a diagram and docs', 'Document this architecture', 'write a runbook for restoring the database', 'add a subnet and update the docs', 'build me a landing zone and document it', 'build 5 projects and document them']), Array(6).fill('asked'));
 	assert.deepEqual(wanted(['what is a runbook?', 'how do I document this?', 'add a storage account', 'Build a web shop without docs', 'build an app but don\'t write any documentation', 'no diagrams please, build a network']), Array(6).fill(undefined));
 });
 

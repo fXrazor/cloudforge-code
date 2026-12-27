@@ -24,7 +24,7 @@ export type PapersWanted = 'asked' | 'fits';
 const PAPERS = String.raw`(?:docs?|documentation|diagrams?|flow ?charts?|run ?books?|decision records?|adrs?)\b(?! (?:db|database|intelligence|store|storage|service|server|api|app)\b)`;
 const NOT_WANTED = new RegExp(String.raw`\b(?:no|without|skip|leave out|(?:do not|don'?t)\s+(?:write|add|make|draw|create|need|want|include))\s+(?:(?:me|any|the|a|an|extra|more|project)\s+)*(?:\w+\s+(?:or|and)\s+)?(?:any\s+)?${PAPERS}`, 'i');
 const POLITE = String.raw`^\W*(?:(?:hi|hello|hey|please|ok|okay|now|and|then|also)\b[\s,.!]*)*(?:(?:can|could|would|will) you\s+(?:please\s+)?|i(?:'d like| want| need)\s+(?:you )?(?:to\s+)?|let'?s\s+)?(?:please\s+)?`;
-const DOCUMENTED = new RegExp(String.raw`${POLITE}document\s+(?:this|the|my|our|it|everything|what)\b|\b(?:and|then)\s+document\s+(?:it|this|everything|the)\b|\bdocumented\b`, 'i');
+const DOCUMENTED = new RegExp(String.raw`${POLITE}document\s+(?:this|the|my|our|it|them|each|all|everything|what)\b|\b(?:and|then)\s+document\s+(?:it|this|them|these|those|each|all|everything|the)\b|\bdocumented\b`, 'i');
 const ASKED = new RegExp(String.raw`${POLITE}(?:build|create|add|make|draw|generate|give|write|design|set up|deploy|prepare|update|get)\b[\s\S]*?\b${PAPERS}`, 'i');
 
 /** Whether an answer to this message comes with papers. A question, a small change or "without docs" does not. */
@@ -50,7 +50,7 @@ CloudForge makes a project page of each, shows it on the canvas beside the desig
 - type="note": what the design is for in two or three sentences, then exactly one \`\`\`mermaid block, then the choices you made and why, and what the person still has to fill in or check. The block starts with flowchart and shows how it works, such as the way of a request or of the data, with 4 to 12 steps and words on the arrows. Do not draw which resource is in which: the canvas shows that.
 - type="decision": only for a real choice between alternatives with consequences: context, decision, consequences. One page for one decision.
 - type="runbook": only when somebody has to do something by hand, such as a step after the first deployment or a restore: when to use it, numbered steps, how to see that it worked, how to go back.
-Usually one page is enough, never more than three, each under 300 words. Name a resource of the design as [the vault](#azurerm_key_vault.shop), with its address. Say only what follows from the Terraform and the message: no prices, no promises about availability, never a secret. If the project's documents already have such a page, use its exact title, and only when the person wants it changed.]`;
+Usually one page is enough, never more than three, each under 300 words. Name a resource of the design as [the vault](#azurerm_key_vault.shop), with its address. Say only what follows from the Terraform and the message: no prices, no promises about availability, never a secret. If the project's documents already have such a page, use its exact title, and only when the person wants it changed. This form is for the architecture that is open: for one you made with cloudforge_new_architecture, write the page with cloudforge_write_page instead.]`;
 }
 
 /** The start of a page, up to its end or to the end of an answer that is still being written. */

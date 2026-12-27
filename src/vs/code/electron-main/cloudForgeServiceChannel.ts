@@ -65,7 +65,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'previewProjectPackage', 'saveProjectPackage', 'chooseProjectPackage', 'openProjectPackage',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
+	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'readProjectGraph', 'installGit',
 	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
@@ -777,6 +777,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		}
 		case 'summarizeArchitectures': {
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'readProjectGraph': {
+			return hasOnlyKeys(value, ['workspaceId', 'known']) && isOpaqueId(value.workspaceId) && (value.known === undefined || typeof value.known === 'string' && /^[0-9a-f]{16}$/.test(value.known))
+				? { workspaceId: value.workspaceId, ...(value.known !== undefined ? { known: value.known } : {}) } : undefined;
 		}
 		case 'deleteArchitecture': {
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId)
