@@ -16,6 +16,8 @@ import { buildResourceDraft, parseSchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues } from './resourceValues.ts';
 import { defaultRegionFor, placementRegionFor, resourceDefinition, sampleArchitecture as schemaSample } from './fixture.ts';
 import { catalogueIconFor, recordCatalogueIcons } from './catalogue.ts';
+import { boardProblems } from './boardQuality.ts';
+import { draftDrawing } from './buildDraftLayout.ts';
 import type { Architecture } from './model.ts';
 import { explicitResourceReferences, inheritedDependencies, isResourceContainer, visualAncestors } from './resourceHierarchy.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
@@ -1067,9 +1069,32 @@ test('a template resource nested in an existing container sits next to that cont
 	assert.deepEqual(kept.positions.visual, { x: 560, y: 300 });
 	assert.equal(group.positions.visual.x, 500);
 	assert.equal(group.positions.visual.y, 200);
-	const gap = fresh.positions.visual.x - (kept.positions.visual.x + resourceIconSize(kept));
-	assert.ok(gap > 40 && gap < 400, 'nested template resource is ' + gap + 'px from the icon already in the container');
-	assert.ok(Math.abs(fresh.positions.visual.y - kept.positions.visual.y) < 80);
+	// More of the same goes under what is there, in the same column.
+	const gap = fresh.positions.visual.y - (kept.positions.visual.y + resourceIconSize(kept));
+	assert.ok(gap > 40 && gap < 200, 'nested template resource is ' + gap + 'px from the icon already in the container');
+	assert.equal(fresh.positions.visual.x, kept.positions.visual.x);
+});
+
+test('more machines in a subnet stand under the first, each in the column of its kind', () => {
+	const node = (id: string, resourceType: string) => ({ id, kind: 'resource' as const, resourceType, name: id, label: id, hasSource: true });
+	const edge = (fromId: string, toId: string) => ({ fromId, toId, kind: 'reference' as const });
+	const base = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '6'.repeat(64), status: 'complete' as const, diagnostics: [],
+		nodes: [node('rg', 'azurerm_resource_group'), node('net', 'azurerm_virtual_network'), node('app', 'azurerm_subnet'), node('nic', 'azurerm_network_interface'), node('vm', 'azurerm_linux_virtual_machine')],
+		edges: [edge('rg', 'net'), edge('net', 'app'), edge('app', 'nic'), edge('nic', 'vm')],
+	};
+	let now = projectGraphSnapshotToArchitecture(base).architecture; let graph = base;
+	const place = (id: string) => now.resources.find(resource => resource.id === id)!.positions.visual;
+	const first = { nic: place('nic'), vm: place('vm') };
+	for (const at of [2, 3]) {
+		graph = { ...graph, nodes: [...graph.nodes, node(`nic${at}`, 'azurerm_network_interface'), node(`vm${at}`, 'azurerm_linux_virtual_machine')], edges: [...graph.edges, edge('app', `nic${at}`), edge(`nic${at}`, `vm${at}`)] };
+		now = projectGraphSnapshotToArchitecture(graph, { previousArchitecture: now }).architecture;
+	}
+	assert.deepEqual([place('nic2').x, place('nic3').x, place('vm2').x, place('vm3').x], [first.nic.x, first.nic.x, first.vm.x, first.vm.x]);
+	assert.ok(first.vm.y < place('vm2').y && place('vm2').y < place('vm3').y); assert.deepEqual(boardProblems(now), []); assert.deepEqual([place('nic'), place('vm')], [first.nic, first.vm]);
+	// The preview shows it in the same place, with the boxes that grow.
+	const drawing = draftDrawing([{ address: 'azurerm_network_interface.nic4', dependsOn: ['azurerm_subnet.app'] }], now);
+	assert.deepEqual(drawing.grown.map(box => box.address), ['azurerm_resource_group.rg', 'azurerm_virtual_network.net', 'azurerm_subnet.app']);
 });
 
 test('saved visual boxes and parent overrides reload by address after graph ids change', () => {

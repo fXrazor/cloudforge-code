@@ -23,7 +23,7 @@ test('A design that is still being written is drawn with its blocks and lines', 
 });
 
 test('An empty draft draws nothing', () => {
-	assert.deepEqual(draftDrawing([], empty), { boxes: [], lines: [] });
+	assert.deepEqual(draftDrawing([], empty), { boxes: [], grown: [], lines: [] });
 });
 
 test('The design stays clear of the chat, beside it or above it', () => {

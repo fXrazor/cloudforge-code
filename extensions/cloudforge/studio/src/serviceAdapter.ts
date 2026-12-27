@@ -396,10 +396,12 @@ const shared = (a: CanvasBounds, b: CanvasBounds) => Math.max(0, Math.min(a.righ
 
 /**
  * Where a new cluster goes in a box that already holds something. Nothing that is there moves, so the box may only
- * grow over empty canvas: first a free place inside it, beside or below what it holds; then growing to the right or
- * down, whichever covers less of the boxes around it.
+ * grow over empty canvas: more of the same goes under what is there already, in the same columns, so a second machine
+ * stands under the first; then a free place inside it, beside or below what it holds; then growing to the right or down,
+ * whichever covers less of the boxes around it.
  */
-function placeInContainer(architecture: Architecture, container: Resource, size: { readonly width: number; readonly height: number }, preserved: readonly Resource[], byId: ReadonlyMap<string, Resource>): Position {
+function placeInContainer(architecture: Architecture, container: Resource, cluster: NonNullable<ReturnType<typeof arrangeNewCluster>>, preserved: readonly Resource[], byId: ReadonlyMap<string, Resource>): Position {
+	const size = { width: cluster.box.right - cluster.box.left, height: cluster.box.bottom - cluster.box.top };
 	// Measured without the newcomers, which have no place yet.
 	const standing: Architecture = { ...architecture, resources: [...preserved] };
 	const boxOf = (resource: Resource): CanvasBounds => {
@@ -422,10 +424,20 @@ function placeInContainer(architecture: Architecture, container: Resource, size:
 	const beside = { x: content.right + LAYOUT.columnGap, y: Math.max(origin.y, content.top) };
 	const below = { x: Math.max(origin.x, content.left), y: content.bottom + LAYOUT.rowGap };
 	const slots = [beside, ...[origin.y, ...inside.map(area => area.bottom + LAYOUT.rowGap)].sort((a, b) => a - b).flatMap(y => [origin.x, ...inside.map(area => area.right + LAYOUT.rowGap)].sort((a, b) => a - b).map(x => ({ x, y })))];
+	/** Under its own kind, when everything new has its kind here. A column stops before the box gets much taller than wide. */
+	const under = (): Position | undefined => {
+		const kinds = new Map<string, Resource[]>();
+		for (const resource of preserved) { if (visualParentId(resource) === container.id && !isResourceContainer(resource)) { const { type } = resourceDefinition(resource); kinds.set(type, [...kinds.get(type) ?? [], resource]); } }
+		const pairs = cluster.resources.map(resource => ({ resource, like: isResourceContainer(resource) ? undefined : kinds.get(resourceDefinition(resource).type) }));
+		if (!pairs.every(pair => pair.like)) { return undefined; }
+		const [first] = [...pairs].sort((a, b) => a.resource.positions.visual.x - b.resource.positions.visual.x || a.resource.positions.visual.y - b.resource.positions.visual.y);
+		const x = Math.max(own.left, Math.min(...first.like!.map(resource => resource.positions.visual.x)) - (first.resource.positions.visual.x - cluster.box.left));
+		const above = inside.filter(area => area.left < x + size.width && area.right > x);
+		const spot = { x, y: Math.max(origin.y, ...above.map(area => area.bottom + LAYOUT.rowGap)) };
+		const all = union(inside.reduce(union), at(spot));
+		return all.bottom - all.top > Math.max(LAYOUT.foldWidth, (all.right - all.left) * 2) ? undefined : spot;
+	};
 	const slot = slots.find(spot => spot.x >= origin.x && spot.y >= origin.y && fits(spot) && free(spot));
-	if (slot) {
-		return slot;
-	}
 	/** How much this box, grown around the cluster, would newly cover of what stands around it, and so on outwards. */
 	const covers = (spot: Position): number => {
 		let covered = 0;
@@ -445,7 +457,11 @@ function placeInContainer(architecture: Architecture, container: Resource, size:
 		}
 		return covered;
 	};
-	return covers(below) < covers(beside) ? below : beside;
+	const same = under();
+	if (same && covers(same) === 0) {
+		return same;
+	}
+	return slot ?? (covers(below) < covers(beside) ? below : beside);
 }
 
 /**
@@ -498,8 +514,7 @@ export function layoutNewResources(architecture: Architecture, preservedIds: Rea
 		}
 		const cluster = arrangeNewCluster(architecture, members);
 		if (cluster) {
-			const size = { width: cluster.box.right - cluster.box.left, height: cluster.box.bottom - cluster.box.top };
-			placeNewCluster(architecture, cluster, placeInContainer(architecture, container, size, preserved, byId));
+			placeNewCluster(architecture, cluster, placeInContainer(architecture, container, cluster, preserved, byId));
 			// What is placed now is in the way of the next cluster.
 			preserved.push(...members);
 		}

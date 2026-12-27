@@ -9,6 +9,7 @@
 .build-block.is-box { display: flex; align-items: baseline; align-content: start; justify-content: start; gap: 8px; padding: 12px 14px; background: color-mix(in srgb, var(--accent) 4%, transparent); }
 /* Each helper of a team build has its own colour. */
 .build-block[class*=" colour-"] { --accent: var(--agent); }
+.build-block.is-grown { border-width: 1px; background: none; opacity: .7; }
 .build-copies { position: absolute; right: -8px; top: -9px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 999px; background: var(--panel-solid); color: var(--accent); font-size: 11px; font-weight: 650; line-height: 18px; }
 .build-block.is-changed { border-color: #b7791f; }
 .build-block strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
