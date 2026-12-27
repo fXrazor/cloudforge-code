@@ -9722,7 +9722,9 @@ export function activate(context: ExtensionContext): void {
 		}),
 	);
 
-	void runStartupSequence();
+	// The AI and CloudForge Agents start behind everything else. A project that waits for an answer does not hold them up for good.
+	const loaded = runStartupSequence().catch(() => undefined);
+	void Promise.race([loaded, new Promise(resolve => setTimeout(resolve, 30_000))]).then(() => commands.executeCommand('cloudforge.aiStudio.prepare')).catch(() => undefined);
 	void projectFiles.takeOverTextTabs();
 
 	/**

@@ -15,10 +15,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { freemem } from 'node:os';
 import * as path from 'node:path';
 import {
 	Disposable,
-	CancellationTokenSource, ConfigurationTarget, EventEmitter, LanguageModelChatMessage, McpStdioServerDefinition, lm,
+	CancellationTokenSource, ConfigurationTarget, EventEmitter, LanguageModelChatMessage, MarkdownString, McpStdioServerDefinition, lm,
 	StatusBarAlignment,
 	Uri,
 	ViewColumn,
@@ -30,6 +31,7 @@ import {
 	workspace,
 	type Event,
 	type ExtensionContext,
+	type StatusBarItem,
 	type Webview,
 	type WebviewPanel,
 	type WebviewView,
@@ -107,6 +109,7 @@ import { renderComments } from './aiStudioView.ts';
 import { conversationKey, isDocumentTag, parseCanvasTagList, parseCanvasTags, type BuildDraft, type CanvasTag, type ChangeAsks, type StudioRequest, type StudioState } from '../canvas/studioAi.ts';
 import { aiConnections, type AiConnectionAction } from './aiConnections.ts';
 import { claudeAccount, claudeLocation, codexModelId, nativeModels, requestNative, type NativeModel } from './nativeModels.ts';
+import { enoughMemory, readiness, type Readiness } from './readiness.ts';
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
 import { matchesTarget, sameModels, scopeKey, editQueue, type Scope } from './guidedDesign.ts';
 import { escapeHtml } from '../agent/agentModel.ts';
@@ -330,6 +333,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private paused = false;
 	private refreshPending = false;
 	private warmTimer?: NodeJS.Timeout;
+	/** CloudForge has loaded, so the AI may start without being asked for. */
+	private mayStart = false;
+	private readonly readinessChange = new EventEmitter<Readiness>();
+	readonly onDidChangeReadiness = this.readinessChange.event;
+	private lastReadiness = '';
 	private consent?: string;
 	private approvedModel?: string;
 	/** The model that writes the parts of a project, when the person chose another one than the chat's. */
@@ -1695,13 +1703,44 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		void window.showInformationMessage(l10n.t('The AI asks again before it reads an architecture.'));
 	}
 
+	private get inBackground(): boolean { return workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('startInBackground', true); }
+
+	/**
+	 * Called once, when CloudForge has loaded: starts the AI engine and then CloudForge Agents, so that whoever opens them
+	 * does not wait. One after the other, because the agents get the sign-ins that the engine finds. Nothing is shared with
+	 * an agent and nothing is sent to a model. What cannot start here is tried again when the person opens it.
+	 */
+	async prepare(): Promise<void> {
+		if (this.mayStart || this.dead) { return; }
+		this.mayStart = true;
+		if (!this.inBackground || !workspace.isTrusted || !enoughMemory(freemem(), process.platform)) { this.warm(); return; }
+		await this.ensure();
+		if (!this.dead && this.agentStudio.view.state === 'off') { await this.agentStudio.getReady(); }
+	}
+
+	/** The engine and the list of CloudForge Agents follow the open architecture. Agents that the person stopped stay stopped. */
+	private async follow(): Promise<void> {
+		await this.ensure();
+		if (!this.dead && this.inBackground && this.agentStudio.running) { await this.agentStudio.getReady(); }
+	}
+
+	private showReadiness(): void {
+		const now = readiness(this.engine.state, !!this.live, !!this.starting, this.agentStudio.view.state);
+		const text = JSON.stringify(now);
+		if (this.dead || text === this.lastReadiness) { return; }
+		this.lastReadiness = text;
+		this.readinessChange.fire(now);
+	}
+
 	/** Someone who uses the AI on this architecture does not wait for the engine when they ask: it starts with the architecture. */
 	private warm(): void {
 		clearTimeout(this.warmTimer);
 		const chat = this.chat;
 		const stuck = () => ['failed', 'missing', 'recovering'].includes(this.engine.state);
-		if (this.live || this.starting || stuck() || !this.host.getGraph() || !this.allowed()[this.savedUnder]?.length) { return; }
-		this.warmTimer = setTimeout(() => { if (!this.dead && chat === this.chat && !this.live && !this.starting && !stuck()) { void this.ensure(); } }, WARM_START_MS);
+		if (!this.mayStart || this.live || this.starting || stuck()) { return; }
+		const wanted = this.inBackground ? workspace.isTrusted && enoughMemory(freemem(), process.platform) : this.host.getGraph() && this.allowed()[this.savedUnder]?.length;
+		if (!wanted) { return; }
+		this.warmTimer = setTimeout(() => { if (!this.dead && chat === this.chat && !this.live && !this.starting && !stuck()) { void this.follow(); } }, WARM_START_MS);
 	}
 
 	private wantedKey(): string {
@@ -1723,10 +1762,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			const pending = this.start(this.generation).finally(() => {
 				if (this.starting === pending) {
 					this.starting = undefined;
+					this.showReadiness();
 					if (this.refreshPending) { void this.refreshModels(); }
 				}
 			});
 			this.starting = pending;
+			this.showReadiness();
 		}
 		return this.starting;
 	}
@@ -1793,6 +1834,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			const signIns = this.useLocalSignIns(live);
 			await this.loadChoices(live);
 			if (!this.models.length) { await signIns; }
+			// CloudForge Agents may have started before a sign-in was found.
+			void signIns.then(() => this.live === live && this.agentStudio.running ? this.agentStudio.writeEngineConfig() : undefined).catch(() => undefined);
 			await this.resume(live);
 			if (this.live !== live) { return; }
 			this.engine = { state: 'ready' };
@@ -1922,7 +1965,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.decisions = [];
 			// The window goes with the canvas.
 			if (graph && this.agentsPanel && !['missing', 'failed'].includes(this.agentStudio.view.state)) { void this.agentStudio.show().then(() => this.focusAgain()); }
-			if (this.webviews().length || this.live || this.starting) { await this.restart(); }
+			if (this.webviews().length) {
+				await this.restart();
+			} else if (this.live || this.starting) {
+				// Nobody looks at the AI, so the engine follows once the person stays on an architecture.
+				this.generation++;
+				this.starting = undefined;
+				this.engine = { state: 'starting' };
+				await this.stopLive();
+			}
 		}
 		this.warm();
 		this.loadComments();
@@ -3046,6 +3097,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private render(): void {
 		this.renderAgentsWindow();
+		this.showReadiness();
 		const allowed = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
 		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: this.activeModelLabel, helper: this.helper && modelLabel(this.helper), ownAgents: this.ownAgents });
 		// The canvas names the model that answers comments, so it hears when that changes.
@@ -3145,10 +3197,27 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.panel?.dispose();
 		this.agentsPanel?.dispose();
 		void this.bridge?.then(b => b.close()).catch(() => undefined);
+		this.readinessChange.dispose();
 		for (const d of this.disposables) {
 			d.dispose();
 		}
 	}
+}
+
+/** The AI Studio button says when the AI is still starting or could not start. The tooltip says which part, and offers what helps. */
+function showReadiness(status: StatusBarItem, now: Readiness): void {
+	status.text = `${{ busy: '$(loading~spin)', problem: '$(warning)', quiet: '$(chat-sparkle)' }[now.tone]} AI Studio`;
+	const says = { waiting: l10n.t('starts when you open it'), starting: l10n.t('starting'), ready: l10n.t('ready'), failed: l10n.t('did not start'), missing: l10n.t('not installed') };
+	const icon = { waiting: '$(circle-large-outline)', starting: '$(loading~spin)', ready: '$(check)', failed: '$(warning)', missing: '$(dash)' };
+	const tooltip = new MarkdownString(undefined, true);
+	tooltip.isTrusted = { enabledCommands: ['cloudforge.aiStudio.open', 'cloudforge.aiStudio.agents'] };
+	tooltip.appendMarkdown([
+		`${icon[now.ai]} [${l10n.t('AI Studio')}](command:cloudforge.aiStudio.open): ${says[now.ai]}`,
+		`${icon[now.agents]} [${l10n.t('CloudForge Agents')}](command:cloudforge.aiStudio.agents): ${says[now.agents]}`,
+		...(now.tone === 'problem' ? [l10n.t('Open it to see why and to try again.')] : [])
+	].join('\n\n'));
+	status.tooltip = tooltip;
+	status.accessibilityInformation = { label: l10n.t('CloudForge AI Studio: {0}. CloudForge Agents: {1}.', says[now.ai], says[now.agents]), role: 'button' };
 }
 
 /**
@@ -3175,8 +3244,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 	const provider = new AiStudioProvider(context, host);
 	const status = window.createStatusBarItem('cloudforge.aiStudio', StatusBarAlignment.Right, 1000);
 	status.name = l10n.t('CloudForge AI Studio');
-	status.text = '$(chat-sparkle) AI Studio';
-	status.tooltip = l10n.t('Open CloudForge AI Studio (Ctrl+Alt+I)');
+	showReadiness(status, { ai: 'waiting', agents: 'waiting', tone: 'quiet' });
 	status.command = 'cloudforge.aiStudio.open';
 	const showStatus = () => {
 		if (workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('statusBar', true)) {
@@ -3189,6 +3257,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 	return Disposable.from(
 		provider,
 		status,
+		provider.onDidChangeReadiness(now => showReadiness(status, now)),
 		workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('cloudforge.aiStudio.statusBar')) {
 				showStatus();
@@ -3199,6 +3268,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		}),
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
 		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown, draft?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined, draft === true)),
+		commands.registerCommand('cloudforge.aiStudio.prepare', () => provider.prepare()),
 		commands.registerCommand('cloudforge.aiStudio.newChat', () => provider.newChat()),
 		commands.registerCommand('cloudforge.aiStudio.askPage', (ask: unknown, path?: unknown) => provider.askPage(ask, typeof path === 'string' ? path : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.stopPage', (id: unknown) => provider.stopPage(id)),

@@ -5,12 +5,16 @@
 
 // Stands in for Orca's server in agents.test.ts: the same start line, runtime file, local pipe and clean end.
 const { createServer } = require('node:net');
-const { appendFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
 const dir = process.env.ORCA_USER_DATA;
 const endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\cf-agents-${process.pid}` : path.join(dir, 's.sock');
 if (process.env.FAKE_AGENTS_FAIL) { console.error('The port is taken.'); process.exit(3); }
+// One server for each data folder, as Orca has it.
+const lock = path.join(dir, 'lock');
+try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); } catch { console.error('wb [OrcadInstanceLockError]: Another orcad already owns the data root.'); process.exit(1); }
+process.once('exit', () => { rmSync(lock, { force: true }); if (process.platform !== 'win32') { rmSync(endpoint, { force: true }); } });
 writeFileSync(path.join(dir, 'environment.json'), JSON.stringify(process.env));
 const servers = new Map();
 const groups = [];

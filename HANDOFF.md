@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## The AI starts in the background, 27 December 2026
+
+Claude, branch `claude/project-thread-jz3hjv` in cloudforge-code only. Not in an installer. Dale does not want to wait for the agents after switching to them.
+
+- `extension.ts` calls `cloudforge.aiStudio.prepare` after the startup steps, or after 30 seconds. `prepare()` in `aiStudio.ts` starts the engine, then `Agents.getReady()` starts the server and lists the open architecture. Nothing is shared and no chat opens before the window does.
+- Another architecture while nobody looks at the AI: the old engine stops at once, the new one starts when the person stays 1.5 seconds.
+- The AI Studio button in the status bar spins, warns or shows its usual icon, and the tooltip names both parts (`readiness.ts`).
+- `agentsServer.ts`: windows that open together, and a reload while the old server still closes, used to end in a stack trace ("already owns the data root"). Now the later one waits and joins. A window that joined notices when the server is gone and starts its own.
+- Setting `cloudforge.aiStudio.startInBackground` (on). Less than 2 GB free: starts when opened.
+- Decisions 46 and 47 and the times are in docs/cloudforge/agent-and-quiz-studio.md. 38 to 45 belong to #154 and #157.
+
+Checked in the cloud: the extension's tests and its type check, and AI Studio's own code with the real engine and the real server (start, change of architecture, two windows, reload, close). Not tried: the Windows app, a real model. To improve next: the page of CloudForge Agents needs 2 to 3.5 seconds of its own, in the web client of cloudforge-orca. Test checklist: project files `background-start/TEST-CHECKLIST.md`.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

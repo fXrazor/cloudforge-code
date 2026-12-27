@@ -133,6 +133,14 @@ export class Agents {
 		return this.starting;
 	}
 
+	/** Before anyone opens the window: the server runs and lists the open architecture. Nothing is shared with an agent, and no chat is opened. */
+	async getReady(): Promise<void> {
+		const server = await this.start();
+		const architecture = this.host.architecture();
+		// Opening the window tries this again, and says what went wrong.
+		if (server && architecture) { await this.project(server, architecture).catch(() => undefined); }
+	}
+
 	private async launch(): Promise<AgentsServer | undefined> {
 		const { layout, searched } = this.host.locate();
 		this.searched = searched;
@@ -154,7 +162,7 @@ export class Agents {
 			const renewing = setInterval(() => { void this.renewAll().catch(() => undefined); }, LOOK_AGAIN_MS);
 			renewing.unref();
 			void server.closed.then(() => clearInterval(renewing));
-			void server.closed.then(said => { if (this.server === server) { this.ended(said || 'CloudForge Agents stopped by itself.'); } });
+			void server.closed.then(said => { if (this.server === server) { this.ended(said); } });
 			this.generation++;
 			this.startedAt = Date.now();
 			this.set('ready');
@@ -174,18 +182,22 @@ export class Agents {
 		this.host.changed();
 	}
 
-	/** It stopped by itself. One that worked until now is started again; one that keeps stopping is left for the person. */
-	private ended(message: string): void {
-		const again = !!this.server?.owned && Date.now() - this.startedAt >= STARTS_AGAIN_MS;
+	/** It stopped by itself, or with the window that ran it. One that worked until now is started again; one that keeps stopping is left for the person. */
+	private ended(said: string): void {
+		const joined = this.server?.owned === false;
+		const again = joined || Date.now() - this.startedAt >= STARTS_AGAIN_MS;
+		const used = !!this.shown;
 		this.server = undefined;
 		this.forgetLive();
 		this.shown = undefined;
 		this.worktree = undefined;
-		this.set('failed', message);
+		this.set('failed', said || 'CloudForge Agents stopped by itself.');
 		if (!again) { return; }
+		// Nobody had opened it here, so it only gets ready again.
+		if (!used) { void this.getReady(); return; }
 		void this.show().then(() => {
 			if (!this.running || this.message) { return; }
-			this.message = 'CloudForge Agents stopped by itself and was started again. Open a conversation to go on with it, and turn on live editing again if you need it.';
+			this.message = (joined ? 'The CloudForge window that ran the agents was closed, so they were started again here.' : 'CloudForge Agents stopped by itself and was started again.') + ' Open a conversation to go on with it, and turn on live editing again if you need it.';
 			this.host.changed();
 		});
 	}
@@ -475,7 +487,7 @@ export class Agents {
 		this.worktree = undefined;
 		this.set('off');
 		// The window that started it ends it. Until then its agents keep what they were given there.
-		if (!server.owned) { return; }
+		if (!server.owned) { await server.stop(); return; }
 		const { worktrees } = await server.call<{ worktrees: { id: string }[] }>('worktree.list', {}).catch(() => ({ worktrees: [] }));
 		await Promise.all(worktrees.map(w => server.call('terminal.sleep', { worktree: `id:${w.id}` }).catch(() => undefined)));
 		await this.takeAwayAll(server).catch(() => undefined);

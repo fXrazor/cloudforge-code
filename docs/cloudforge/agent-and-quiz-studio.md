@@ -103,6 +103,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 35. **The engine checks a design, not only its arguments.** A provider schema says that an argument is allowed. It does not say that five machines cannot share a network card, that a storage account has no dashes in its name, or that the person asked for five. That knowledge is in the service (`service/src/design/`), so it holds for every agent and every model.
 36. **A mistake is told once.** An agent that sends the same design again means it, and gets a warning with it. Otherwise a rule that is wrong in one case would stop the work for good.
 37. **Agents are told what is hard to read; they do not have to see it.** A model reads coordinates badly. `boardQuality.ts` measures overlaps and gives the edit that fixes them.
+46. **The AI starts behind everything else, before anyone asks.** (38 to 45 are taken by pull requests 154 and 157.) When the startup steps are done, or after 30 seconds, the engine starts and then CloudForge Agents. One after the other: the agents get the sign-ins that the engine finds, and the computer is not busy with both. Getting ready lists the open architecture in CloudForge Agents and does no more. It shares nothing with an agent, opens no chat, loads no local model and sends nothing to a model; those still wait for the person. With less than 2 GB of memory free, in a folder that is not trusted, or with `cloudforge.aiStudio.startInBackground` off, everything starts when it is opened.
+47. **One server for all windows, and any window can take it on.** Windows that open together start it at the same moment. The later ones join the first. A window that joined looks every 5 seconds whether the server is there, and starts its own when the window that ran it was closed. The engine of the Studio chat belongs to one architecture, so each window has its own.
 
 ## The right number, and a design that reads well
 
@@ -237,6 +239,20 @@ What made the difference, in this order:
 Most of the waiting that is left is the model thinking before it writes. The draft shows blocks only once it writes.
 
 Claude Code and Codex as command-line agents are programs of their own and do not have this door. Models through a Claude or ChatGPT account use it, but were not timed.
+
+## Starting in the background, 27 December 2026
+
+Measured in the cloud container (Linux, 4 cores) with the real engine and the real server of CloudForge Agents, in Chromium. One run each. Windows was not measured.
+
+| | Before | With the background start |
+| --- | --- | --- |
+| AI engine with its agents | 1.2 to 1.8 s | ready |
+| Server of CloudForge Agents | 4.5 to 4.8 s | ready |
+| Opening CloudForge Agents, until its page can load | 4.8 s | 0 s |
+| Until the architecture is in its list | 8.6 s | 3.7 s |
+| Until one can type to an agent | 10.8 s | 5.4 s |
+
+What is left is the page itself: 2 to 3.5 seconds of its own work until the list is drawn, in the web client of CloudForge Orca, and then the chat. Memory: the engine about 270 MB, the server and its helpers 450 to 560 MB, and one more engine of about 300 MB once a chat is open there.
 
 ## Checks
 
