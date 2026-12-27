@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { around, busiest, findItems, firstChoice, fromGraphView, graphChoice, openPoints, readProjectGraph, shortName, shownGraph, taskFor, wayBetween } from '../src/projectGraph/projectGraphModel.ts';
+import { around, busiest, findItems, firstChoice, fromGraphView, graphChoice, openPoints, reaches, readProjectGraph, shortName, shownGraph, taskFor, wayBetween } from '../src/projectGraph/projectGraphModel.ts';
 
 const block = (architecture: number, address: string, more = {}) => ({ id: `${architecture}/${address}`, kind: 'block', title: address, address, path: 'main.tf', line: 3, architecture, ...more });
 const sent = {
@@ -62,6 +62,12 @@ test('the way between two items leaves out what everything is in, unless there i
 	assert.deepEqual(wayBetween(graph, 3, 2), [3, 0, 2], 'only the resource group ties them');
 	assert.deepEqual(wayBetween(graph, 2, 0), [2, 0]); assert.equal(wayBetween(graph, 4, 0), undefined);
 	const ids = shownGraph(graph, { ...firstChoice, pages: false }, 2, [6, 5, 1, 2]).nodes.map(node => node.id); assert.deepEqual(ids, ['0', '1', '2', '3', '4', '5', '6'], 'what is on the way is shown, whatever the settings say');
+});
+
+test('the size of a dot can stand for what a change reaches, over all steps', () => {
+	assert.deepEqual(reaches(graph).slice(0, 5), [5, 3, 0, 0, 0]);
+	assert.deepEqual(shownGraph(graph, { ...firstChoice, sizes: 'reach' }).nodes.map(node => node.weight).slice(0, 2), [5, 3]); assert.equal(shownGraph(graph, firstChoice).nodes[0].weight, undefined);
+	assert.deepEqual(graphChoice({ deep: true, names: 2, text: 9, sizes: 'x', push: NaN, turning: 1 }), { ...firstChoice, deep: true, text: 1.8 });
 });
 
 test('the most connected blocks come first, without the resource group', () => {

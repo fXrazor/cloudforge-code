@@ -28,6 +28,14 @@ Third part, the same day. Dale sent two pictures of network graphs: go on with t
 - The service sends up to 20,000 items now, or about 5 MB. Before, it was 4,000.
 - To look at a large one: put a graph as `dist/<name>.json` and open `project-graph.html?real=<name>`.
 
+Fourth part, the same day. Dale sent a Cosmograph picture and a video of a 3D knowledge graph: better controls, a 2D and 3D switch, zoom in closer, titles on and off.
+
+- **2D and 3D are one picture seen by one camera.** `studio/src/documents/graphCamera.ts` places every dot on the screen; 2D is the same camera straight in front of a flat layout. So names, the chosen item, the way between two and the colour filter work in both. `graphLayout.ts` has a `deep` layout, `graphPainter.ts` draws far dots first and fainter. No WebGL and no new library: decision 43. 2D is what opens first.
+- **Closer.** The wheel zooms to the pointer, up to 14 times. A double click goes close to an item. Close up a dot has a sign of its kind (`graphGlyphs.ts`) and a line with its kind and links. Resting on a dot shows a card.
+- **Controls.** Beside the graph: settings, zoom, fit, titles, and in 3D turn slowly. The settings are one panel in both graphs (`graphControls.tsx`): view, titles Off, Main or All and their size, size of dots by links or by what a change reaches (`reaches` in `projectGraphModel.ts`), dots, lines, arrows, spacing. Keys: 2, 3, T, +, -, 0, arrows, Escape. In 3D a drag turns, Shift and drag moves.
+- Above 6,000 items the smallest dots are squares while the picture moves, and round again when it stops.
+- Not built: a timeline of changes as in Cosmograph. Items have `changed.at`, so it is possible.
+
 Not tried: the Windows app, and a real model that chooses the tools by itself.
 
 What another agent can improve next, most useful first (the list for the service is in its own HANDOFF.md):

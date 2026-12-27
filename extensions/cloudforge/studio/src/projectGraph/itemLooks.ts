@@ -9,20 +9,21 @@ import type { Look } from '../documents/graphPainter.ts';
 import { inferLayerFromType, type InfrastructureLayer } from '../providerKnowledge.ts';
 
 const grey = '#8a92a3'; const palette = ['#ea7317', '#0e9f8e', '#3b82f6', '#8b5cf6', '#b7860b', '#3f9b4f', '#0891b2', '#c050d0', '#a0714f', '#6b7fd7'];
-const page: Look = { label: 'Page', colour: '#b7860b', ring: true };
+const page: Look = { label: 'Page', colour: '#b7860b', ring: true, glyph: 'page' };
 const written: Partial<Record<GraphItem['kind'], Look>> = { page, section: page, note: { label: 'Note on the canvas', colour: '#a0714f', ring: true }, text: { label: 'File', colour: grey, ring: true }, value: { label: 'Variable or output', colour: '#7c8a2f' } };
 const services: Record<InfrastructureLayer, Look> = {
-	network: { label: 'Network', colour: '#3b82f6' }, compute: { label: 'Compute', colour: '#ea7317' }, application: { label: 'Apps and messaging', colour: '#dd6b55' }, data: { label: 'Data and storage', colour: '#0e9f8e' },
-	security: { label: 'Security', colour: '#8b5cf6' }, identity: { label: 'Identity', colour: '#c050d0' }, monitoring: { label: 'Monitoring', colour: '#3f9b4f' }, scope: { label: 'Resource group or account', colour: grey }, unknown: { label: 'Other', colour: '#6b7fd7' }
+	network: { label: 'Network', colour: '#3b82f6', glyph: 'network' }, compute: { label: 'Compute', colour: '#ea7317', glyph: 'compute' }, application: { label: 'Apps and messaging', colour: '#dd6b55', glyph: 'app' }, data: { label: 'Data and storage', colour: '#0e9f8e', glyph: 'data' },
+	security: { label: 'Security', colour: '#8b5cf6', glyph: 'security' }, identity: { label: 'Identity', colour: '#c050d0', glyph: 'identity' }, monitoring: { label: 'Monitoring', colour: '#3f9b4f', glyph: 'monitoring' }, scope: { label: 'Resource group or account', colour: grey, glyph: 'group' }, unknown: { label: 'Other', colour: '#6b7fd7' }
 };
 const typeOf = (item: GraphItem) => item.title.replace(/^data\./, '').split('.')[0];
 
 export function itemLooks(graph: ProjectGraph, choice: GraphChoice): (at: number) => Look {
-	const ring = (item: GraphItem) => written[item.kind]?.ring ? { ring: true } : {};
+	// The sign says what kind it is, whatever the colours stand for.
+	const ring = (item: GraphItem) => { const own = written[item.kind]; const glyph = own ? own.glyph : item.title.startsWith('module.') ? 'module' as const : services[inferLayerFromType(typeOf(item))].glyph; return { ...(own?.ring ? { ring: true } : {}), ...(glyph ? { glyph } : {}) }; };
 	if (choice.colours === 'kind' || choice.colours === 'service') {
 		return at => {
-			const item = graph.items[at]; const own = written[item.kind]; if (own) { return own; } if (item.title.startsWith('module.')) { return { label: 'Module', colour: '#0891b2' }; }
-			return choice.colours === 'service' ? services[inferLayerFromType(typeOf(item))] : item.title.startsWith('data.') ? { label: 'Read from the cloud', colour: '#0e9f8e' } : { label: 'Resource', colour: '#3b82f6' };
+			const item = graph.items[at]; const own = written[item.kind]; if (own) { return own; } if (item.title.startsWith('module.')) { return { label: 'Module', colour: '#0891b2', glyph: 'module' }; }
+			return choice.colours === 'service' ? services[inferLayerFromType(typeOf(item))] : item.title.startsWith('data.') ? { label: 'Read from the cloud', colour: '#0e9f8e', ...ring(item) } : { label: 'Resource', colour: '#3b82f6', ...ring(item) };
 		};
 	}
 	if (choice.colours === 'open') {

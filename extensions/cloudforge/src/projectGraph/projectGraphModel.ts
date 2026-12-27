@@ -66,18 +66,28 @@ export function readProjectGraph(value: unknown): ProjectGraph | undefined {
 
 export const colourings = ['service', 'kind', 'architecture', 'part', 'agent', 'open'] as const;
 export type Colouring = typeof colourings[number];
+export const sizings = ['links', 'reach', 'same'] as const;
+/** What the size of a dot stands for. */
+export type Sizing = typeof sizings[number];
+/** From, to and step of everything that is set with a slider. */
+export const choiceRanges = { text: [.8, 1.8, .1], dots: [.5, 2.5, .1], lines: [.5, 4, .25], distance: [40, 200, 5], push: [.2, 3, .1] } as const;
 export interface GraphChoice {
 	/** The id of one architecture, or '' for the whole project. */ readonly architecture: string;
 	readonly colours: Colouring;
 	readonly pages: boolean; readonly values: boolean; readonly notes: boolean; /** Blocks nearly everything refers to, which tie all of a design together. */ readonly shared: boolean;
 	/** Only what is near the item that is chosen, this many steps away. 0 is everything. */ readonly near: number;
+	/** Seen in depth, so that it can be turned around. */ readonly deep: boolean; /** Turns slowly by itself. */ readonly turning: boolean; readonly arrows: boolean;
+	readonly sizes: Sizing; /** 0 is no names, 1 the main ones, 3 all there is room for. */ readonly names: number; /** How large the names are. */ readonly text: number; readonly dots: number; readonly lines: number; /** How long links want to be. */ readonly distance: number; readonly push: number;
 }
-export const firstChoice: GraphChoice = { architecture: '', colours: 'service', pages: true, values: false, notes: true, shared: true, near: 0 };
+export const firstChoice: GraphChoice = { architecture: '', colours: 'service', pages: true, values: false, notes: true, shared: true, near: 0, deep: false, turning: false, arrows: true, sizes: 'links', names: 1, text: 1, dots: 1, lines: 1, distance: 60, push: 1 };
 export function graphChoice(value: unknown): GraphChoice {
-	const held = isRecord(value) ? value : {}; const flag = (key: 'pages' | 'values' | 'notes' | 'shared') => typeof held[key] === 'boolean' ? held[key] : firstChoice[key];
+	const held = isRecord(value) ? value : {}; const flag = (key: 'pages' | 'values' | 'notes' | 'shared' | 'deep' | 'turning' | 'arrows') => typeof held[key] === 'boolean' ? held[key] : firstChoice[key];
+	const slide = (key: keyof typeof choiceRanges) => { const number = held[key]; const [least, most] = choiceRanges[key]; return typeof number === 'number' && Number.isFinite(number) ? Math.min(most, Math.max(least, number)) : firstChoice[key]; };
 	return {
 		architecture: text(held.architecture).slice(0, 200), colours: colourings.includes(held.colours as Colouring) ? held.colours as Colouring : firstChoice.colours, pages: flag('pages'), values: flag('values'), notes: flag('notes'), shared: flag('shared'),
-		near: typeof held.near === 'number' && Number.isInteger(held.near) ? Math.min(4, Math.max(0, held.near)) : 0
+		near: typeof held.near === 'number' && Number.isInteger(held.near) ? Math.min(4, Math.max(0, held.near)) : 0,
+		deep: flag('deep'), turning: flag('turning'), arrows: flag('arrows'), sizes: sizings.includes(held.sizes as Sizing) ? held.sizes as Sizing : firstChoice.sizes, names: [0, 1, 3].includes(held.names as number) ? held.names as number : firstChoice.names,
+		text: slide('text'), dots: slide('dots'), lines: slide('lines'), distance: slide('distance'), push: slide('push')
 	};
 }
 
@@ -148,7 +158,8 @@ export function shownGraph(graph: ProjectGraph, choice: GraphChoice, chosen?: nu
 		const { architecture, group } = graph.items[at]; const centre = architecture === undefined || group === undefined ? undefined : graph.architectures[architecture]?.groups[group]; if (!centre) { return {}; }
 		const key = `${architecture}/${group}`; let part = parts.get(key); if (part === undefined) { part = names.push(shortName({ kind: 'block', title: centre })) - 1; parts.set(key, part); } return { part };
 	};
-	const nodes = order.map((at, place): GraphNode => ({ id: String(at), title: shortName(graph.items[at]), kind: graph.items[at].kind, links: links[place], ...areaOf(at), ...partOf(at) }));
+	const weights = choice.sizes === 'reach' ? reaches(graph) : choice.sizes === 'same' ? graph.items.map(() => 3) : undefined;
+	const nodes = order.map((at, place): GraphNode => ({ id: String(at), title: shortName(graph.items[at]), kind: graph.items[at].kind, links: links[place], ...(weights ? { weight: weights[at] } : {}), ...areaOf(at), ...partOf(at) }));
 	return { nodes, edges: [...edges.values()], ...(areas.length > 1 ? { areas: areas.map(area => graph.architectures[area].name) } : {}), ...(names.length ? { parts: names } : {}) };
 }
 
@@ -162,6 +173,13 @@ export function wayBetween(graph: ProjectGraph, from: number, to: number): numbe
 		if (came.has(to)) { const way = [to]; while (way[0] !== from) { way.unshift(came.get(way[0])!); } return way; }
 	}
 	return undefined;
+}
+
+/** More than this makes no dot larger. */ const FAR_REACH = 110;
+/** How many items a change of each one reaches, over all steps. */
+export function reaches(graph: ProjectGraph): number[] {
+	const usedBy: number[][] = graph.items.map(() => []); for (const [from, to] of graph.edges) { usedBy[to].push(from); } const seen = new Int32Array(graph.items.length).fill(-1);
+	return graph.items.map((_, at) => { const found = [at]; seen[at] = at; for (let next = 0; next < found.length && found.length <= FAR_REACH; next++) { for (const other of usedBy[found[next]]) { if (seen[other] !== at) { seen[other] = at; found.push(other); } } } return Math.min(FAR_REACH, found.length - 1); });
 }
 
 export interface Busy { readonly at: number; readonly links: number }

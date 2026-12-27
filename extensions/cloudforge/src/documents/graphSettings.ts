@@ -14,13 +14,14 @@ export interface GraphSettings {
 	/** The pane shows the whole project in place of the pages around the open one. */ readonly whole: boolean;
 	/** How many links away from the open page. */ readonly depth: number; readonly incoming: boolean; readonly outgoing: boolean; /** Links between the pages around the open one. */ readonly between: boolean;
 	readonly search: string; readonly resources: boolean; readonly tags: boolean; readonly missing: boolean; /** Pages without any link. */ readonly alone: boolean;
-	readonly colours: GraphColours; readonly arrows: boolean; readonly names: number; readonly dots: number; readonly lines: number;
+	readonly colours: GraphColours; readonly arrows: boolean; /** 0 is no names, 1 the main ones, 3 all there is room for. */ readonly names: number; readonly dots: number; readonly lines: number;
+	/** Seen in depth, so that it can be turned around. */ readonly deep: boolean; /** Turns slowly by itself. */ readonly turning: boolean; /** How large the names are. */ readonly text: number;
 	readonly distance: number; readonly push: number; readonly pull: number; readonly middle: number;
 }
 /** From, to and step of everything that is set with a slider. */
-export const graphRanges = { depth: [1, 5, 1], names: [0, 2, .1], dots: [.5, 2.5, .1], lines: [.5, 4, .25], distance: [40, 240, 5], push: [0, 3, .1], pull: [.2, 2.5, .1], middle: [0, 3, .1] } as const satisfies Partial<Record<keyof GraphSettings, readonly [number, number, number]>>;
+export const graphRanges = { depth: [1, 5, 1], names: [0, 3, .1], text: [.8, 1.8, .1], dots: [.5, 2.5, .1], lines: [.5, 4, .25], distance: [40, 240, 5], push: [0, 3, .1], pull: [.2, 2.5, .1], middle: [0, 3, .1] } as const satisfies Partial<Record<keyof GraphSettings, readonly [number, number, number]>>;
 
-const both = { whole: false, depth: 2, incoming: true, outgoing: true, between: true, search: '', resources: true, tags: false, missing: true, alone: true, colours: 'type', arrows: false, names: 1, dots: 1, lines: 1, distance: 85, push: 1, pull: 1, middle: 1 } as const satisfies GraphSettings;
+const both = { whole: false, depth: 2, incoming: true, outgoing: true, between: true, search: '', resources: true, tags: false, missing: true, alone: true, colours: 'type', arrows: false, names: 1, text: 1, deep: false, turning: false, dots: 1, lines: 1, distance: 85, push: 1, pull: 1, middle: 1 } as const satisfies GraphSettings;
 export const graphDefaults: Readonly<Record<GraphKind, GraphSettings>> = { page: both, all: both };
 
 /** Settings from a page or from an earlier version: what is not understood falls back to how the graph starts. */

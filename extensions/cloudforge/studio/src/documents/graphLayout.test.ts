@@ -45,3 +45,7 @@ test('one item far away from all others is no trouble, and nothing becomes not a
 	const start = performance.now(); for (let step = 0; step < 100; step++) { layout.step(1); } assert.ok(performance.now() - start < 2000); assert.ok(layout.x.every(Number.isFinite) && layout.y.every(Number.isFinite)); assert.ok(Math.hypot(layout.x[8] - layout.x[9], layout.y[8] - layout.y[9]) > 1);
 });
 test('what much is connected to is larger, up to a limit', () => { assert.ok(dotSize(0) < dotSize(1) && dotSize(1) < dotSize(20)); assert.equal(dotSize(1000), dotSize(5000)); });
+test('in depth the areas keep apart too, and every direction is used', () => {
+	const nodes = [60, 40, 40, 20].flatMap((count, area) => Array.from({ length: count }, (_, at) => ({ id: `${area}/${at}`, title: '', kind: 'block', links: 1, area }))); const graph: PageGraph = { nodes, edges: [], areas: ['a', 'b', 'c', 'd'] }; const middles = areaMiddles(graph, true); const layout = new GraphLayout(graph, undefined, undefined, true); for (let step = 0; step < 250; step++) { layout.step(.98 ** step); }
+	const home = nodes.filter((node, at) => { const away = middles.map(({ x, y, z }) => Math.hypot(layout.x[at] - x, layout.y[at] - y, layout.z[at] - z)); return away[node.area] === Math.min(...away); }); assert.ok(home.length > nodes.length * .95, `${home.length} of ${nodes.length}`); assert.ok(Math.max(...layout.z) - Math.min(...layout.z) > 150);
+});

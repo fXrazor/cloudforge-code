@@ -8,6 +8,7 @@ import { graphColours, graphDefaults, graphRanges, type GraphColours, type Graph
 import type { PageSummary } from '../../../src/documents/pageLibrary.ts';
 import { typeOf } from '../../../src/documents/pageTypes.ts';
 import { graphGroup, pageGraph, searchPages, type GraphNode } from '../../../src/documents/pageViews.ts';
+import { GraphCheck, GraphSegments, GraphSlide, GraphTitles } from './graphControls.tsx';
 import { changeGraph, post, useShown } from './host.ts';
 import { PageGraph, type Look } from './PageGraph.tsx';
 
@@ -35,7 +36,7 @@ function GraphView({ kind, pages, around, open, dark, label }: { kind: GraphKind
 	const found = useMemo(() => { if (kind === 'all' || !search.trim()) { return pages; } const kept = searchPages(pages, search); const centre = around === undefined ? undefined : byPath.get(around); return centre && !kept.includes(centre) ? [...kept, centre] : kept; }, [kind, pages, search, around, byPath]);
 	const graph = useMemo(() => pageGraph(found, { resources, tags, missing, ...(around === undefined ? { alone } : { around, depth, incoming, outgoing, between }) }), [found, around, depth, incoming, outgoing, between, resources, tags, missing, alone]);
 	const look = useMemo(() => looks(pages, colours), [pages, colours]); const forces = useMemo(() => ({ distance, push, pull, middle }), [distance, push, pull, middle]);
-	return <div className="graph-view"><PageGraph graph={graph} around={around ?? open} look={look} forces={forces} settings={settings} dark={dark} label={label} showing={showing} onSettings={() => setShowing(!showing)} onOpen={(node, beside) => {
+	return <div className="graph-view"><PageGraph graph={graph} around={around ?? open} look={look} forces={forces} settings={settings} dark={dark} label={label} onLooks={next => changeGraph(kind, next)} showing={showing} onSettings={() => setShowing(!showing)} onOpen={(node, beside) => {
 		switch (node.kind) { case 'resource': post({ type: 'resource', address: node.title }); return; case 'missing': post({ type: 'open', name: node.title, beside }); return; case 'tag': post({ type: 'search', query: 'tag:' + node.title }); return; default: if (node.id !== open || beside) { post({ type: 'open', path: node.id, beside }); } }
 	}}/>{!graph.nodes.length && <p className="graph-empty" role="status">Nothing matches the filter.</p>}{showing && <Settings kind={kind} settings={settings} near={around !== undefined} onClose={() => setShowing(false)}/>}</div>;
 }
@@ -43,15 +44,16 @@ function GraphView({ kind, pages, around, open, dark, label }: { kind: GraphKind
 const colourNames: Record<GraphColours, string> = { type: 'Type of page', folder: 'Folder', tag: 'First tag', status: 'Status' };
 function Settings({ kind, settings, near, onClose }: { kind: GraphKind; settings: GraphSettings; near: boolean; onClose: () => void }) {
 	const change = (next: Partial<GraphSettings>) => changeGraph(kind, next);
-	const check = (key: 'incoming' | 'outgoing' | 'between' | 'resources' | 'tags' | 'missing' | 'alone' | 'arrows', label: string): ReactNode => <label className="graph-check"><input type="checkbox" checked={settings[key]} onChange={event => change({ [key]: event.target.checked })}/>{label}</label>;
-	const slide = (key: keyof typeof graphRanges, label: string, shown = (value: number) => Math.round(value * 100) + '%'): ReactNode => { const [min, max, step] = graphRanges[key]; return <label className="graph-slide"><span>{label}<output>{shown(settings[key])}</output></span><input type="range" min={min} max={max} step={step} value={settings[key]} aria-valuetext={shown(settings[key])} onChange={event => change({ [key]: Number(event.target.value) })} onDoubleClick={() => change({ [key]: graphDefaults[kind][key] })}/></label>; };
+	const check = (key: 'incoming' | 'outgoing' | 'between' | 'resources' | 'tags' | 'missing' | 'alone' | 'arrows' | 'turning', label: string): ReactNode => <GraphCheck label={label} checked={settings[key]} onChange={value => change({ [key]: value })}/>;
+	const slide = (key: keyof typeof graphRanges, label: string, shown?: (value: number) => string): ReactNode => <GraphSlide label={label} range={graphRanges[key]} value={settings[key]} first={graphDefaults[kind][key]} shown={shown} onChange={value => change({ [key]: value })}/>;
 	return <aside className="graph-settings" aria-label="Graph settings" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}><header><b>Graph settings</b><button type="button" className="tab-tool" aria-label="Start again" title="Back to how the graph starts" onClick={() => change({ ...graphDefaults[kind], whole: settings.whole })}><RotateCcw size={15}/></button><button type="button" className="tab-tool" aria-label="Close" title="Close" autoFocus onClick={onClose}><X size={16}/></button></header>
 		<div>
+			<section><GraphSegments label="View" options={[['2D', '2D'], ['3D', '3D']]} value={settings.deep ? '3D' : '2D'} onChange={value => change({ deep: value === '3D' })}/>{settings.deep && check('turning', 'Turn slowly')}</section>
 			<section><h2>Show</h2>{kind === 'page' && <><label className="graph-pick"><span>Pages</span><select value={near || !settings.whole ? 'near' : 'whole'} onChange={event => change({ whole: event.target.value === 'whole' })}><option value="near">Around the open page</option><option value="whole">Whole project</option></select></label>
 				<input type="search" aria-label="Only pages that match" placeholder="Filter, or tag:network" title="Words, or a property: status:done, tag:network, type:runbook. Put - in front to leave out." value={settings.search} maxLength={300} onChange={event => change({ search: event.target.value })}/></>}
 				{near && <>{slide('depth', 'Steps from the page', value => String(value))}{check('incoming', 'Links to the page')}{check('outgoing', 'Links from the page')}{check('between', 'Links between the others')}</>}
 				{check('resources', 'Resources')}{check('tags', 'Tags')}{check('missing', 'Pages not written yet')}{!near && check('alone', 'Pages without links')}</section>
-			<section><h2>Look</h2><label className="graph-pick"><span>Colours by</span><select value={settings.colours} onChange={event => change({ colours: event.target.value as GraphColours })}>{graphColours.map(id => <option key={id} value={id}>{colourNames[id]}</option>)}</select></label>{check('arrows', 'Arrows')}{slide('names', 'Names')}{slide('dots', 'Dots')}{slide('lines', 'Lines')}</section>
+			<section><h2>Look</h2><label className="graph-pick"><span>Colours by</span><select value={settings.colours} onChange={event => change({ colours: event.target.value as GraphColours })}>{graphColours.map(id => <option key={id} value={id}>{colourNames[id]}</option>)}</select></label><GraphTitles names={settings.names} onChange={names => change({ names })}/>{slide('text', 'Size of titles')}{slide('dots', 'Dots')}{slide('lines', 'Lines')}{check('arrows', 'Arrows')}</section>
 			<section><h2>Spacing</h2>{slide('distance', 'Length of links', value => Math.round(value / graphDefaults[kind].distance * 100) + '%')}{slide('push', 'Push apart')}{slide('pull', 'Pull of links')}{slide('middle', 'Pull to the middle')}</section>
 		</div></aside>;
 }
