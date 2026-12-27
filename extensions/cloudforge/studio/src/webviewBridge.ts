@@ -975,6 +975,7 @@ export type HostInboundMessage =
 	| { readonly type: 'costBadges'; readonly data: HostCostBadges | null }
 	| import('../../src/canvas/studioAi.ts').StudioState
 	| { readonly type: 'buildDraft'; readonly data: import('../../src/canvas/studioAi.ts').BuildDraft | null }
+	| { readonly type: 'changeAsks'; readonly data: import('../../src/canvas/studioAi.ts').ChangeAsks }
 	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
 	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[]; readonly players: readonly HostCanvasAgentPlayer[] }

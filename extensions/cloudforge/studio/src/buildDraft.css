@@ -15,7 +15,6 @@
 .is-floating .build-bar { margin-top: 62px; }
 .build-bar { display: flex; align-items: center; gap: 10px; max-width: min(620px, 92%); padding: 8px 12px; border: 1px solid var(--accent); border-radius: 12px; background: var(--panel-solid); box-shadow: 0 6px 24px #09092430; color: var(--text); font-size: 13px; }
 .build-bar button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--text); }
-.build-bar button.primary { border-color: transparent; background: var(--accent-solid); color: var(--on-accent, #fff); }
 .build-spin { flex: none; color: var(--accent); animation: build-spin 1s linear infinite; }
 @keyframes build-in { from { opacity: 0; } }
 @keyframes build-spin { to { rotate: 360deg; } }

@@ -1,5 +1,24 @@
 # CloudForge Code OSS handoff
 
+## Studio AI asks before a change, and uses the same sign-ins, 27 December 2026
+
+Claude, branch `claude/project-thread-tcgbya` in cloudforge-code, cloudforge-agent and cloudforge-backend. The three belong together. Not in an installer.
+
+Dale saw no Apply in the Studio while the agent said "press Apply", and the Studio AI answered "Claude Code is not logged in".
+
+Why Apply was missing: the change replaced a Linux VM by a Windows VM, so it took a block out and could not land by itself. For those the desktop only showed a message in the corner of the main window, which goes away. The Studio showed nothing, and a change that waited before a restart was never offered again.
+
+- `studio/src/ChangeAsk.tsx` is a dialogue on the canvas. It names what is taken out and stays until it is answered. Data: message `changeAsks`, from `showAsks()` in `aiStudio.ts`. Without an open canvas the old message comes.
+- In the chat the change is a question. `plainAnswer()` takes a bare yes or no without a model.
+- In CloudForge Agents a yes in the chat works through the new tool `cloudforge_apply_change`: the service sets `applyAskedAt`, and `agentChanges.ts` carries it out.
+- `own` on a proposal says that CloudForge started the agent. It replaces the guess from the agent's name, so Claude Code and Codex in CloudForge Agents land their changes too.
+
+Why the login was asked for: the engine starts Claude Code without user settings, and Dale's sign-in is a gateway in those settings. CloudForge Agents reads them. The engine now takes the connection settings, and only those, from the same file (`own-sign-in.ts` in cloudforge-agent), and uses the Claude account chosen in CloudForge Agents. When an account is not signed in, the chat goes on with another connected model or offers the agent settings.
+
+Checked in the cloud: 865 tests of the extension, 985 of the Studio, type checks of both, the dialogue and the chat in Chromium in light and dark, the service tests under Wine, and the real engine with the real Claude Code and a stand-in gateway in `settings.json` (fails with Dale's message before, answers now). Not tried: the Windows app, a real model, a second Claude account.
+
+Known limits: in CloudForge Agents the desktop cannot check that the yes really came from the person, so only the instructions of the agent and Undo guard that. A separate Codex account chosen there is not followed. The decisions are 33 and 34 in docs/cloudforge/agent-and-quiz-studio.md. Test checklist: project files `studio-ai-apply/TEST-CHECKLIST.md`.
+
 ## Unfinished work, 26 December 2026
 
 Start here when you take over. Look at the state of each pull request again.

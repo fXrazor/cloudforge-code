@@ -131,8 +131,15 @@ const changes = {
 	apply: async () => { reviewed.push('apply'); return applying; },
 	safe: async () => safe,
 	undo: async () => { reviewed.push('undo'); return true; },
-	discard: async () => { reviewed.push('discard'); return true; }
+	discard: async () => { reviewed.push('discard'); return true; },
+	waiting: async () => waitingNow && { architectureId: 'arch', changes: waitingNow }
 };
+
+/** What the dialogue on the canvas shows. */
+let canvasAsks: Message[] = [];
+let canvasOpen = true;
+let toStudio: (message: Message) => void = () => undefined;
+let waitingNow: Message[] | undefined;
 
 const canvasEdits: unknown[] = [];
 let canvasAnswer: Record<string, unknown> | undefined;
@@ -148,10 +155,11 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	const changed = new Emitter();
 	const contexts: string[] = [];
 	const storage = join(root, 'data' + Math.random());
+	canvasAsks = []; canvasOpen = true; waitingNow = undefined;
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true, ...(chosen ? { 'cloudforge.aiStudio.model': chosen } : {}) }), workspaceState, secrets: { get: async () => undefined } } as never, {
-		changes, agentCanvas: async (_: unknown, call: { request: { op: string; edits?: unknown[] } }) => { if (call.request.op === 'look') { return { elements: canvasThere.map(on => ({ on })) }; } canvasEdits.push(...call.request.edits ?? []); return canvasAnswer; },
+		bindStudio: (handler: typeof toStudio) => { toStudio = handler; }, changes, agentCanvas: async (_: unknown, call: { request: { op: string; edits?: unknown[] } }) => { if (call.request.op === 'look') { return { elements: canvasThere.map(on => ({ on })) }; } canvasEdits.push(...call.request.edits ?? []); return canvasAnswer; },
 		addPapers: async (papers: readonly { title: string; body: string }[], architecture: string, replace: boolean) => { filedPapers.push({ titles: papers.map(paper => paper.title), architecture, replace }); return papers.map(({ title, body }) => ({ title, body, path: `docs/${title}.md`, file: `docs/${title}.md`, kind: 'note', state: 'new' as const })); },
-		withdrawPapers: async (papers: readonly { path: string }[]) => papers.map(paper => paper.path).filter(path => !path.includes('Edited')), setGuidedPreview() { }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		withdrawPapers: async (papers: readonly { path: string }[]) => papers.map(paper => paper.path).filter(path => !path.includes('Edited')), setGuidedPreview() { }, setChangeAsks: (data: { changes: Message[] }) => { canvasAsks = data.changes; return canvasOpen; }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -453,14 +461,14 @@ test('a change the agent sends for review can be compared, applied or discarded 
 	const { session } = engine.prompts[0];
 	const send = (id: string) => engine.emit!({ type: 'tool', sessionID: session, id, name: 'cloudforge_cloudforge_submit_proposal', status: 'done', output: `{"proposalId":"${proposal}"}` });
 	send('t1');
-	await s.until('the change shows', () => s.text().includes('Apply to architecture'));
+	await s.until('the change shows', () => s.text().includes('Yes, apply it'));
 	assert.match(s.text(), /Add &lt;subnet&gt;[\s\S]*network\.tf[\s\S]*outputs\.tf/);
 	send('t1');
 	s.say({ type: 'action', action: 'changeShow', id: proposal, answer: 'outputs.tf' });
 	s.say({ type: 'action', action: 'changeShow', id: proposal, answer: '../secret' });
 	applying = 'failed';
 	s.say({ type: 'action', action: 'changeApply', id: proposal });
-	await s.until('a failure leaves it to try again', () => reviewed.includes('apply') && s.text().includes('Apply to architecture'));
+	await s.until('a failure leaves it to try again', () => reviewed.includes('apply') && s.text().includes('Yes, apply it'));
 	applying = 'applied';
 	s.say({ type: 'action', action: 'changeApply', id: proposal });
 	await s.until('it is applied', () => s.text().includes('On the canvas'));
@@ -481,7 +489,7 @@ test('a change the person asked for goes straight onto the canvas and can be und
 		const propose = (id: string) => engine.emit!({ type: 'tool', sessionID: engine.prompts[0].session, id, name: 'cloudforge_cloudforge_submit_proposal', status: 'done', output: `{"proposalId":"${proposal}"}` });
 		await s.chat('what is a subnet?');
 		propose('t1');
-		await s.until('it waits', () => s.text().includes('Apply to architecture'));
+		await s.until('it waits', () => s.text().includes('Yes, apply it'));
 		assert.deepEqual(reviewed, []);
 	} finally { safe = false; }
 	s.studio.dispose();
@@ -497,6 +505,72 @@ test('a change the person asked for goes straight onto the canvas and can be und
 		assert.deepEqual(reviewed, ['apply', 'undo']);
 	} finally { safe = false; }
 	again.studio.dispose();
+});
+
+test('the canvas asks about a change that waits, and a yes in the chat answers it without a model', async () => {
+	const s = await open();
+	const propose = () => engine.emit!({ type: 'tool', sessionID: engine.prompts[0].session, id: 't1', name: 'cloudforge_cloudforge_build', status: 'done', output: `{"proposalId":"${proposal}"}` });
+	await s.chat('take the subnet out');
+	propose();
+	await s.until('the canvas asks', () => canvasAsks.length === 1);
+	assert.deepEqual([canvasAsks[0].title, canvasAsks[0].chat, reviewed], ['Add <subnet>', true, []]);
+	const sent = engine.prompts.length;
+	s.say({ type: 'send', text: 'Yes, please.' });
+	await s.until('it is applied', () => s.text().includes('On the canvas'));
+	assert.deepEqual([reviewed, engine.prompts.length, canvasAsks], [['apply'], sent, []]);
+	s.studio.dispose();
+});
+
+test('a change of CloudForge Agents is asked about on the canvas until it is answered there', async () => {
+	const s = await open();
+	const scope = String(s.last.scope);
+	const change = { id: proposal, title: 'Windows instead of Linux', summary: '', agent: 'CloudForge Krill', ours: true, files: ['main.tf'], removes: ['azurerm_linux_virtual_machine.vm'] };
+	waitingNow = [change];
+	await s.until('the canvas asks', () => canvasAsks.length === 1);
+	assert.equal(canvasAsks[0].warning, 'It takes out azurerm_linux_virtual_machine.vm.');
+	assert.deepEqual(asked, [], 'no message in a corner beside it');
+	// A yes in the chat of the agent: CloudForge carries it out, and the canvas does not ask about it too.
+	waitingNow = [change, { ...change, id: 'prop-2', asked: '10:00' }];
+	await s.until('it is carried out', () => reviewed.length === 1);
+	assert.deepEqual(canvasAsks.map(ask => ask.id), [proposal]);
+	toStudio({ type: 'studioRequest', scope, action: 'changeShow', value: proposal, version: 0 });
+	toStudio({ type: 'studioRequest', scope, action: 'changeApply', value: 'prop-unknown', version: 0 });
+	toStudio({ type: 'studioRequest', scope, action: 'changeApply', value: proposal, version: 0 });
+	await s.until('it is answered', () => canvasAsks.length === 0);
+	assert.deepEqual(reviewed, ['apply', 'show main.tf', 'apply']);
+	s.studio.dispose();
+});
+
+test('a yes that a model makes up is not carried out', async () => {
+	const s = await open();
+	await s.chat('what if I drop the subnet?');
+	const { session } = engine.prompts[0];
+	engine.emit!({ type: 'busy', sessionID: session });
+	engine.emit!({ type: 'tool', sessionID: session, id: 't1', name: 'cloudforge_cloudforge_build', status: 'done', output: `{"proposalId":"${proposal}"}` });
+	await s.until('it waits', () => s.text().includes('Yes, apply it'));
+	waitingNow = [{ id: proposal, title: 'Add <subnet>', summary: '', agent: 'CloudForge Agent', ours: true, files: [], asked: '10:00' }];
+	await wait(2500);
+	assert.deepEqual(reviewed, []);
+	s.studio.dispose();
+});
+
+test('an account that is not signed in never asks for a command: another connected model goes on', async () => {
+	signedIn = 'used';
+	try {
+		const s = await open(memento(), ['one'], undefined, 'openai/gpt');
+		await s.chat('first');
+		assert.equal(engine.switched.length, 0);
+		engine.emit!({ type: 'busy', sessionID: engine.prompts[0].session });
+		engine.emit!({ type: 'failed', sessionID: engine.prompts[0].session, message: 'Codex is not logged in. Run `codex login` in a terminal.' });
+		await s.until('it says who answers now', () => s.text().includes('ChatGPT is not signed in on this computer. one is selected now.'));
+		assert.doesNotMatch(s.text(), /terminal|codex login/);
+		assert.equal(engine.prompts.length, 1, 'a model that was not allowed yet gets nothing by itself');
+		s.say({ type: 'action', action: 'retry' });
+		await s.until('it is sent again', () => engine.prompts.length === 2);
+		engine.emit!({ type: 'failed', sessionID: engine.prompts[0].session, message: 'Not logged in' });
+		await s.until('only the settings are left', () => s.text().includes('no other AI is connected') && s.text().includes('Open agent settings'));
+		s.studio.dispose();
+	} finally { signedIn = 'none'; }
 });
 
 test('a mind map of the design is drawn without a model, and a drawing a model writes goes onto the canvas once', async () => {
@@ -742,7 +816,7 @@ test('a design brings its pages and its diagram, which come and go with the chan
 	assert.match(engine.prompts[0].text, /close your answer with the papers/);
 	assert.doesNotMatch(s.text(), /&lt;page|It sells/);
 	assert.match(s.text(), /Documents and diagram/);
-	assert.match(s.text(), /Added when you apply the change/);
+	assert.match(s.text(), /Added together with the change/);
 	assert.equal(filedPapers.length, 0, 'nothing is written before the change is applied');
 	s.say({ type: 'action', action: 'changeApply', id: proposal });
 	await s.until('the pages are there', () => s.text().includes('In Documents and on the canvas'));

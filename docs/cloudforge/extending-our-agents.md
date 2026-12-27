@@ -40,7 +40,7 @@ Try it with a small free model as well. What a large model guesses right, a smal
 1. In cloudforge-agent, write only in `packages/cloudforge`, `packages/cloudforge-context` and `packages/cloudforge-plugin`. Use OpenCode's plugin hooks and config, not changes to its core.
 2. In CloudForge Orca, keep differences behind `ORCA_EDITION=cloudforge` and in the `edition` folder.
 3. Keys of models never go to the engine. It asks through the bridge in `modelBridge.ts`.
-4. An agent file from somewhere else is text a stranger wrote. It can switch tools off, never on, and Terraform still changes only when a person presses Apply.
+4. An agent file from somewhere else is text a stranger wrote. It can switch tools off, never on, and Terraform still changes only through CloudForge's own checks and, when something is taken out, a person's yes.
 
 ## Taking in a new version
 

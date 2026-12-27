@@ -568,7 +568,7 @@ export type StudioItem =
 	| { readonly kind: 'pages'; readonly id: string; readonly pages: readonly { readonly title: string; readonly url: string }[] }
 	/** A design from the library that fits what was asked, there before the model has answered. */
 	| { readonly kind: 'ready'; readonly id: string; readonly template: string; readonly name: string; readonly resources: number }
-	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error'; /** The message before it can be sent again. */ readonly retry?: boolean };
+	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error'; /** The message before it can be sent again. */ readonly retry?: boolean; /** The way to the agent settings, where accounts are connected. */ readonly settings?: boolean };
 
 /** A change an agent sent for review. Nothing is written until the person applies it. */
 export interface ProposedChange {
@@ -578,15 +578,41 @@ export interface ProposedChange {
 	/** The agent that made it, with the colour it has on the canvas. */
 	readonly agent?: string;
 	readonly colour?: number;
+	/** The resources and data sources it takes out, by address. */
+	readonly removes?: readonly string[];
+	/** Something in it looks like a secret. */
+	readonly flagged?: boolean;
+}
+
+/** What a change does that a person has to agree to, in words. Empty when there is nothing like that. */
+export function changeWarning(change: Pick<ProposedChange, 'removes' | 'flagged'>): string {
+	const all = change.removes ?? [];
+	const named = all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all;
+	const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
+	return [list && `It takes out ${list}.`, change.flagged && 'It holds a value that looks like a password or a key.'].filter(Boolean).join(' ');
+}
+
+/** A bare yes or no in the message box answers the change that waits above it. Anything longer goes to the agent. */
+export function plainAnswer(text: string): 'yes' | 'no' | undefined {
+	const said = text.trim().toLowerCase().replace(/[\s,.!]+/g, ' ').trim();
+	const it = '(?: (?:it|this|that|the change))?(?: please)?';
+	if (new RegExp(`^(?:(?:yes|yep|yeah|ok|okay|sure)(?: please)?|(?:(?:yes|yep|yeah|ok|okay|sure) )?(?:please )?(?:apply|accept|approve|do|go ahead|go for it|put it on the canvas)${it})$`).test(said)) { return 'yes'; }
+	return new RegExp(`^(?:(?:no|nope)(?: thanks| thank you)?|(?:no )?(?:please )?(?:discard|reject|drop|don'?t apply|do not apply|leave)${it})$`).test(said) ? 'no' : undefined;
+}
+
+/** The engine says that an account of this computer is not signed in. Its own words name a command, which has no place in the chat. */
+export function signInMissing(message: string): boolean {
+	return /not (?:logged|signed) in|(?:claude auth|codex) login|(?:log|sign) in again|oauth token (?:has )?expired/i.test(message);
 }
 
 /** A change an agent handed in that nobody applied or discarded yet. */
-export interface WaitingChange {
+export interface WaitingChange extends ProposedChange {
 	readonly id: string;
-	readonly title: string;
 	readonly agent: string;
 	/** Made by CloudForge's own agent, which changes a design only when asked to. */
 	readonly ours: boolean;
+	/** When the person said yes to it in the chat with the agent. */
+	readonly asked?: string;
 }
 
 /** Reviews a proposed change from the conversation it was made in. */
@@ -753,6 +779,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 	cloudforge_list_templates: 'Searched the Template Library',
 	cloudforge_get_template: 'Read a template',
 	cloudforge_build: 'Built the design',
+	cloudforge_apply_change: 'Put the change on the canvas',
 	cloudforge_project: 'Wrote the parts of the project',
 	cloudforge_submit_proposal: 'Sent a change for review',
 	cloudforge_scaffold_from_template: 'Proposed a template',
@@ -774,6 +801,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 /** A friendly label for a tool. MCP tools come as `<server>_<tool>`, so the CloudForge part is looked up too. */
 export function toolLabel(name: string, running = false): string {
 	if (running && name.endsWith('cloudforge_build')) { return 'Building the design'; }
+	if (running && name.endsWith('cloudforge_apply_change')) { return 'Putting the change on the canvas'; }
 	if (running && name === 'cloudforge_project') { return 'Writing the parts of the project'; }
 	if (TOOL_LABELS[name]) {
 		return TOOL_LABELS[name];

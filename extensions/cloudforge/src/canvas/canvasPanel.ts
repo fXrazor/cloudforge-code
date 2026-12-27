@@ -1031,6 +1031,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (this.ready) { this.post({ type: 'buildDraft', data }); }
 	}
 
+	private changeAsks?: import('./studioAi.ts').ChangeAsks;
+	private sentAsks = '';
+
+	/** Changes that wait for the person. Called on every look, so the same ones are sent once. */
+	setChangeAsks(data: import('./studioAi.ts').ChangeAsks): void {
+		this.changeAsks = data;
+		const text = JSON.stringify(data);
+		if (this.ready && text !== this.sentAsks) { this.sentAsks = text; this.post({ type: 'changeAsks', data }); }
+	}
+
 	setGuidedPreview(data: import('./protocol.ts').GuidedPreview | null): void {
 		this.guidedPreview = data;
 		if (this.ready) { this.post({ type: 'guidedPreview', data }); }
@@ -1100,6 +1110,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'costBadges', data: this.costBadges });
 				}
 				if (this.buildDraft) { this.post({ type: 'buildDraft', data: this.buildDraft }); }
+				if (this.changeAsks?.changes.length) { this.post({ type: 'changeAsks', data: this.changeAsks }); }
 				if (this.guidedPreview) { this.post({ type: 'guidedPreview', data: this.guidedPreview }); }
 				if (this.canvasComments !== undefined) {
 					this.post({ type: 'canvasComments', data: this.canvasComments });
@@ -2654,6 +2665,13 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	setBuildDraft(scope: ArchitectureScope, data: import('./studioAi.ts').BuildDraft | null): void {
 		this.tabs.get(this.key(scope))?.panel.setBuildDraft(data);
+	}
+
+	/** False when no canvas of this architecture is open to ask on. */
+	setChangeAsks(data: import('./studioAi.ts').ChangeAsks): boolean {
+		const panel = this.tabs.get(this.key(data))?.panel;
+		panel?.setChangeAsks(data);
+		return !!panel?.isOpen;
 	}
 
 	setGuidedPreview(scope: ArchitectureScope, data: import('./protocol.ts').GuidedPreview | null): void {
