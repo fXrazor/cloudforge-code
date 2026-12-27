@@ -903,6 +903,12 @@
 				"icon": "$(versions)"
 			},
 			{
+				"command": "cloudforge.explainDesign",
+				"title": "%command.explainDesign%",
+				"category": "%displayName%",
+				"icon": "$(question)"
+			},
+			{
 				"command": "cloudforge.explainResource",
 				"title": "%command.explainResource%",
 				"category": "%displayName%",
@@ -2728,6 +2734,11 @@
 					"command": "cloudforge.documents.new",
 					"when": "view == cloudforge.documents",
 					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.explainDesign",
+					"when": "view == cloudforge.documents",
+					"group": "2_explain@1"
 				},
 				{
 					"command": "cloudforge.documents.board",

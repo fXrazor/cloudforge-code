@@ -1594,7 +1594,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift' | 'explainDesign';
 
 export type WebviewToExtensionMessage =
 	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
@@ -2826,6 +2826,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.action !== 'exportPortableBundle'
 				&& value.action !== 'upgradeProvider'
 				&& value.action !== 'openProviderLibrary'
+				&& value.action !== 'explainDesign'
 				&& value.action !== 'openTemplateLibrary'
 				&& value.action !== 'saveAsTemplate'
 				&& value.action !== 'deployArchitecture'

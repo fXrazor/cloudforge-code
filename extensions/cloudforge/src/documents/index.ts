@@ -17,6 +17,7 @@ import { nameOf, newPageText, pageBody, withBody } from './pageModel.ts';
 import { typeOf } from './pageTypes.ts';
 import { Meaning } from './meaning.ts';
 import { PassageFinder, passagesText, type Passage } from './passages.ts';
+import { explanationPage, explanationTitle, withNewBlocks, type DesignStory, type ExplainedFile } from '../learning/plainWords/explainDesign.ts';
 import { PagePanes, type LinkNode } from './pagePanes.ts';
 import { libraryViews, type FromCanvasPages, type LibraryViewId, type ToCanvasPages } from './pageProtocol.ts';
 
@@ -34,6 +35,8 @@ export interface ProjectDocuments {
 	map(): Promise<string>;
 	/** Writes the deployment guide of a template as a runbook. One with this title that is already there stays as it is. Gives the path back. */
 	guide(title: string, service: string, body: string): Promise<{ readonly path: string; readonly written: boolean } | undefined>;
+	/** Writes the page that explains an architecture. When it is there, only the part about the blocks is written again. `kept`: that part was taken out by hand. */
+	explain(architecture: string, files: readonly ExplainedFile[], summary?: string, story?: DesignStory): Promise<{ readonly path: string; readonly state: 'new' | 'changed' | 'kept' } | undefined>;
 	/** Makes the pages the AI wrote for an architecture. One with this title that is there already is only rewritten when `replace` is set. */
 	addPapers(papers: readonly Paper[], architecture: string, replace: boolean): Promise<readonly FiledPaper[]>;
 	/** Takes back pages that were made a moment ago. One that somebody wrote on since then stays. Gives back the paths that are gone. */
@@ -139,6 +142,14 @@ export function activateDocuments(context: ExtensionContext, host: DocumentsHost
 				try { const document = await workspace.openTextDocument(uri); if (document.isDirty || pageBody(document.getText()) !== pageBody(body)) { continue; } await workspace.fs.delete(uri, { useTrash: true }); gone.push(path); } catch { /* Somebody moved it or took it away already. */ }
 			}
 			return gone;
+		},
+		explain: async (architecture, files, summary, story) => {
+			await index.ready; const type = typeOf('explanation'); const title = explanationTitle(architecture);
+			const notes = Object.fromEntries(host.notes().flatMap(note => note.architecture === architecture && note.about ? [[note.about, note.body]] : []));
+			const known = index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase());
+			if (!known) { const path = await actions.create(type, title, { architecture: architectureValue(architecture) }, explanationPage(architecture, files, notes, summary, story)); return path ? { path, state: 'new' } : undefined; }
+			let kept = false; await actions.change(known.path, text => { const body = withNewBlocks(pageBody(text), files, notes); kept = body === undefined; return body === undefined ? text : withBody(text, body); });
+			return { path: known.path, state: kept ? 'kept' : 'changed' };
 		},
 		guide: async (title, service, body) => {
 			await index.ready; const type = typeOf('runbook'); const known = index.pages.find(page => page.type === type.id && page.title.toLowerCase() === title.toLowerCase());

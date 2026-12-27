@@ -13,6 +13,10 @@
 
 The 40 study labs (category `fundamentals`) have their own shelf at the end. Quick starts (Basic), workloads and platforms come first.
 
+## Explained in plain words
+
+Next to the guide is the tab "Explained simply": what each block is, why it is there and whether you need it, without cloud knowledge. The same text becomes a page in the project. How it works and how to add to it: `extensions/cloudforge/src/learning/plainWords/README.md`. A template adds its story in `learning.plain`.
+
 ## Checked against the official pages
 
 All 48 templates that are not labs were compared with these on 24 December 2026. Look here again before changing a version or a size.

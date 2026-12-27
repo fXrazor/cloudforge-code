@@ -44,6 +44,8 @@ export interface Exam { readonly id: string; readonly name: string; readonly url
 
 export interface TemplateLearning {
 	readonly scenario?: string;
+	/** For somebody who does not know the cloud: a comparison from daily life, and what happens step by step. */
+	readonly plain?: { readonly like?: string; readonly steps: readonly string[] };
 	readonly objectives: readonly string[];
 	readonly readiness: Readiness;
 	readonly prerequisites: readonly string[];
@@ -116,8 +118,10 @@ export function parseTemplateLearning(value: unknown): TemplateLearning | undefi
 	const pricingUrl = httpsUrl(costNote?.pricingUrl);
 	const scenario = text(value.scenario);
 	const cleanup = text(value.cleanup);
+	const plain = isRecord(value.plain) ? { like: text(value.plain.like), steps: texts(value.plain.steps, 12) } : undefined;
 	return {
 		...(scenario ? { scenario } : {}),
+		...(plain && (plain.like || plain.steps.length) ? { plain: { ...(plain.like ? { like: plain.like } : {}), steps: plain.steps } } : {}),
 		objectives: texts(value.objectives),
 		readiness: isReadiness(value.readiness) ? value.readiness : 'needs-configuration',
 		prerequisites: texts(value.prerequisites),

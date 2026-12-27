@@ -60,6 +60,7 @@
 	"command.exportMultiTarget": "Export Multi-Target IaC / Markdown Report…",
 	"command.inspectArchitectureReadiness": "Inspect Readiness, Policy & Cost…",
 	"command.diffProviderSchema": "Diff Provider Schema Upgrade…",
+	"command.explainDesign": "Explain This Design in Plain Words",
 	"command.explainResource": "Explain Resource…",
 	"command.revealNodeInCanvas": "Reveal Resource in Canvas",
 	"config.editor.codeLens": "Show inline CloudForge Canvas and resource actions above Terraform blocks.",

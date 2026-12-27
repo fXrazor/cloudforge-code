@@ -3616,6 +3616,9 @@ export function activate(context: ExtensionContext): void {
 				case 'upgradeProvider':
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
+				case 'explainDesign':
+					await commands.executeCommand('cloudforge.explainDesign');
+					return;
 				case 'openProviderLibrary':
 					await commands.executeCommand('cloudforge.openProviderLibrary');
 					return;
@@ -8762,6 +8765,21 @@ export function activate(context: ExtensionContext): void {
 		}
 		return { ok: true as const, architectureId: architecture.architectureId, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
 	};
+	context.subscriptions.push(commands.registerCommand('cloudforge.explainDesign', async () => {
+		const architecture = await readActiveArchitecture();
+		if (!architecture.ok) {
+			void window.showInformationMessage(l10n.t('Open an architecture of this project first. CloudForge then writes a page about it in plain words.'));
+			return;
+		}
+		const page = await documents?.explain(architecture.architectureName, architecture.files);
+		if (!page) {
+			return;
+		}
+		if (page.state === 'kept') {
+			void window.showInformationMessage(l10n.t('The part “The blocks” is not in {0} any more, so the page was left as it is. Delete the page to get a new one.', page.path));
+		}
+		await documents?.open(page.path);
+	}));
 	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string; readonly change?: 'create' | 'update' }[], pasted = false) => {
 		const project = templatesController.current;
 		const graph = provider.getGraph();
@@ -8979,6 +8997,7 @@ export function activate(context: ExtensionContext): void {
 		readCanvasLayout: (architectureId, addresses) => canvas.requestTemplateLayout(architectureId, addresses),
 		seedTemplateLayout: (architectureId, seed) => canvas.seedTemplateLayout(architectureId, seed),
 		organiseImportedFile: (architectureId, fileName) => canvas.organiseImportedFile(architectureId, fileName),
+		explainDesign: async (architecture, files, summary, story) => { await documents?.explain(architecture, files, summary, story); },
 		keepGuide: async ({ title, service, body }) => {
 			const page = await documents?.guide(title, service, body);
 			const open = l10n.t('Open guide');
