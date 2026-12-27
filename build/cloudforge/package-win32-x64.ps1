@@ -14,7 +14,7 @@ param(
     # CloudForge AI Studio engine: cloudforge-agent/packages/cloudforge/dist after `bun run build` and
     # `bun run bundle` (cloudforge-agent.exe, studio/, plugin/, context/). Copied to resources/app/cloudforge-agent.
     [string]$AgentEngineDir = '',
-    # CloudForge Agents window: the folder that `pnpm run build:cloudforge-agents` in CloudForge Orca (fXrazor/orca) prints as "bundle",
+    # CloudForge Agents window: the folder that `pnpm run build:cloudforge-agents` in CloudForge Orca (fXrazor/cloudforge-orca) prints as "bundle",
     # built on Windows x64. Copied to resources/app/cloudforge-agents. Without it the window says it is not installed.
     [string]$AgentStudioDir = ''
 )
