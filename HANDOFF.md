@@ -34,6 +34,16 @@ Dale asked to merge everything and to build a new installer.
 
 The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
 
+### Forms: the region a resource ends up in, 27 December
+
+The live lists (VM sizes and prices, VM images, disk types, AKS and PostgreSQL versions, and the AWS and Google ones) were missing for every resource that takes its region from another one, such as `location = azurerm_resource_group.main.location`. `resource.region` only holds a region typed on the resource itself. Use `resourceRegion(architecture, resource)` (`studio/src/resourceRegion.ts`) wherever a region is needed: it follows references, containers and variables.
+
+- Without a known region the form says so and links to the resource that should have one. Do not take that message away: on 24 December it was, and a missing region then looked like lost features.
+- A value picked from a live list replaces the variable, reference or expression of the field (`pickedValuePatch`). Before, the pick had no effect.
+- "Save paused" names the resource and field that hold the save, with Show field.
+- Checked all form pull requests since 20 December (92, 94, 96, 97, 100, 104, 110, 122, 124) and every merge of the form files: all are in main. One label went back to an older version in merge 78acfbe2 ("Use inherited ..."), and is repaired.
+- Not tried: the Windows app, and a real Azure account.
+
 ### Never tried
 
 Everything since 21 December was tested with unit tests, Chromium, Wine and stand-ins. Still open, most important first:

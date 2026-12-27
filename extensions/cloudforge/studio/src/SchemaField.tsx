@@ -34,13 +34,15 @@ export type FieldResourceReference = {
  * Literal, input, typed resource reference and inherited modes share the same field in both resource editors.
  * The description is never printed under the field: it is in the help icon. Only problems and risks show inline.
  */
-export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, onCreateSensitiveVariable, inheritance, resourceReference, list, path, impact, terraform, hint, alternatives, docsUrl }: {
+export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, onCreateSensitiveVariable, inheritance, resourceReference, list, path, impact, terraform, hint, alternatives, docsUrl, resolvedValue }: {
 	name:string; value:string; definition?:AttrDef; onChange:(value:string)=>void; variables?:VariableDefinition[]; binding?:VariableBinding;
 	onBind?:(variableId?:string,path?:string[])=>void; onManageVariables?:()=>void; onCreateSensitiveVariable?:(name:string)=>void; inheritance?:FieldInheritance; resourceReference?:FieldResourceReference; path?:string; impact?:FieldImpact;
 	terraform?: TerraformFieldValue;
 	/** Other ways to fill the field, such as an existing cloud resource. */
 	alternatives?: ReactNode;
 	docsUrl?: string;
+	/** The value a reference or expression comes to, when it is known: "Australia East" for a resource group's location. */
+	resolvedValue?: string;
 	onUnset?: () => void; list?: FieldList; hint?: { text: string; suggestion?: string; onUse?: (value: string) => void };
 }) {
 	const id = useId(); const reference = inheritance?.reference;
@@ -97,16 +99,16 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 				<VariablePicker onManageVariables={onManageVariables} sensitiveField={isSensitiveProperty(name,definition?.sensitive)} name={name} variables={variables} selectedId={binding?.variableId} selectedPath={binding?.path} definition={definition} onSelect={onBind}/>
 			</div>:null}
 		</div>
-		{terraform ? <TerraformField id={id} labelId={id+'-label'} name={name} definition={definition} terraform={terraform} alternatives={alternatives} docsUrl={docsUrl}/> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
+		{terraform ? <TerraformField id={id} labelId={id+'-label'} name={name} definition={definition} terraform={terraform} alternatives={alternatives} docsUrl={docsUrl} resolvedValue={resolvedValue}/> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
 			<span className="inheritance-label" title={'Inherited from the container · '+reference.expression}><CornerDownRight size={13}/>Inherited</span>
-			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{resourceTitle(reference.source, resourceReference?.architecture ?? { variables })}</strong><span>{reference.attribute}</span></button>
+			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{resourceTitle(reference.source, resourceReference?.architecture ?? { variables })}</strong><span>{resolvedValue ?? reference.attribute}</span></button>
 			<button className="inheritance-override" onClick={fixed}>Use own value</button>
 		</div> : refBinding ? <div className="resource-ref-field" id={id} role="group" aria-labelledby={id+'-label'} aria-describedby={id+'-help'}>
 			<div className="resource-ref-chips">{refBinding.refs.map(entry => {
 				const target = resourceReference?.architecture?.resources.find(item => item.id === entry.resourceId);
 				const expr = target ? resourceAddress(target) + '.' + entry.attribute : 'Missing resource';
 				return <div key={entry.resourceId + ':' + entry.attribute} className="resource-ref-chip">
-					{target ? <button className="inheritance-source" onClick={() => resourceReference?.onReveal?.(target.id)} title={expr}><img src={'./assets/' + resourceDefinition(target).icon} alt="" /><strong>{resourceTitle(target, resourceReference?.architecture)}</strong><span>.{entry.attribute}</span></button> : <span className="resource-ref-missing">Missing resource (.{entry.attribute})</span>}
+					{target ? <button className="inheritance-source" onClick={() => resourceReference?.onReveal?.(target.id)} title={expr}><img src={'./assets/' + resourceDefinition(target).icon} alt="" /><strong>{resourceTitle(target, resourceReference?.architecture)}</strong><span>{resolvedValue ?? '.' + entry.attribute}</span></button> : <span className="resource-ref-missing">Missing resource (.{entry.attribute})</span>}
 					<button className="resource-ref-remove" aria-label={'Remove reference ' + expr} title={refBinding.refs.length > 1 ? 'Remove' : 'Use own value'} onClick={() => { const next = refBinding.refs.filter(item => !(item.resourceId === entry.resourceId && item.attribute === entry.attribute)); if (next.length) { resourceReference?.onSelect(next); } else { fixed(); } }}><X size={12} /></button>
 				</div>;
 			})}</div>
@@ -118,7 +120,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		: definition?.type==='list'||definition?.type==='map'||definition?.type==='json' ? <textarea {...props} rows={2} spellCheck={false}/>
 		: sensitive ? <div className="sensitive-ref-input"><input id={id} type="text" value={sensitiveDisplay} aria-invalid={!!issue} aria-required={!!definition?.required} aria-describedby={id+'-help'} placeholder={'var.'+suggestedVarName} spellCheck={false} onChange={event=>{const next=event.target.value;const trimmed=next.trim();if(!trimmed){setSensitiveDraft(null);onChange('');}else if(isSensitiveExpression(trimmed)){setSensitiveDraft(null);onChange(trimmed);}else{setSensitiveDraft(next);}}}/><button type="button" className="quiet-button" onClick={()=>{setSensitiveDraft(null);if(onCreateSensitiveVariable){onCreateSensitiveVariable(suggestedVarName);}else{onChange('var.'+suggestedVarName);}}} title={onCreateSensitiveVariable?'Creates the sensitive input variable '+suggestedVarName+' and uses it here. The typed text is not kept.':undefined}>{variables.some(variable=>variable.name===suggestedVarName)?'Use':'Create'} sensitive variable (<code>var.{suggestedVarName}</code>)</button></div>
 		: <input {...props} type="text" inputMode={definition?.type==='number'?'decimal':undefined} placeholder={definition?.placeholder}/>}
-		{!reference&&inheritance?.available&&<button className="restore-inheritance" onClick={()=>inheritance.onInherit(true)}>Use inherited {inheritance.available.source.name}.{inheritance.available.attribute}</button>}
+		{!reference&&inheritance?.available&&<button className="restore-inheritance" onClick={()=>inheritance.onInherit(true)}>Use inherited {resourceTitle(inheritance.available.source, resourceReference?.architecture ?? { variables })}.{inheritance.available.attribute}</button>}
 		<div id={id+'-help'} className={issue?'schema-field-error':'sr-only'}>{issue ?? definition?.description}</div>
 		{definition?.riskGuidance && !reference && !terraform && <p className="field-help field-help-risk"><TriangleAlert size={13} aria-hidden="true"/> {definition.riskGuidance}</p>}
 		{impact && <details className="field-impact"><summary><TriangleAlert size={14} aria-hidden="true"/>{impact.kind === 'replacement' ? 'Changing this may replace the resource' : 'Changing this may stop the instance'}</summary><p>{impact.kind === 'replacement' ? 'Review the plan for affected dependencies.' : 'Review allow_stopping_for_update and the instance status first.'}</p>{impact.docsUrl ? <a href={impact.docsUrl} target="_blank" rel="noreferrer">{impact.source}</a> : <small>{impact.source}</small>}</details>}

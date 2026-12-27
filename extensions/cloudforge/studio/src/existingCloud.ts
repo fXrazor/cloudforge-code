@@ -37,8 +37,8 @@ export function existingCloudKinds(resource: Resource, definition: AttrDef | und
 }
 
 /** Rows for the picker: attached disks and resources in another region are shown but marked. */
-export function existingCloudRows(resources: readonly AzureExistingResourceInfo[], kind: ExistingCloudKind, owner: Resource): OfferingRow[] {
-	const region = normalizeAzureLocation(owner.region);
+export function existingCloudRows(resources: readonly AzureExistingResourceInfo[], kind: ExistingCloudKind, ownerRegion: string): OfferingRow[] {
+	const region = normalizeAzureLocation(ownerRegion);
 	const disk = kind.terraformType === 'azurerm_managed_disk';
 	return resources.map(row => {
 		const attachedTo = disk && row.managedBy ? row.managedBy.split('/').pop() : undefined;

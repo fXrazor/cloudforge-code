@@ -10,6 +10,7 @@ import type { Architecture, Resource } from './model.ts';
 import { extraFieldValue, valueText } from './additionalTerraform.ts';
 import { fieldExpression, type FieldTarget } from './fieldBindings.ts';
 import { evaluateCidrExpression } from './networkAddressing.ts';
+import { resourceRegion } from './resourceRegion.ts';
 import { expressionPreview } from './terraformExpression.ts';
 
 export interface SummaryValue {
@@ -23,6 +24,7 @@ export interface SummaryValue {
 export function summaryValue(resource: Resource, target: FieldTarget, architecture: Pick<Architecture, 'resources' | 'variables'> & Architecture): SummaryValue | undefined {
 	const expression = fieldExpression(resource, target, architecture.variables, architecture) ?? valueText(extraFieldValue(resource, target));
 	if (!expression) { return undefined; }
-	const resolved = evaluateCidrExpression(expression, architecture.variables) ?? expressionPreview(expression, architecture.variables);
+	const region = target.kind === 'region' ? resourceRegion(architecture, resource) || undefined : undefined;
+	const resolved = region ?? evaluateCidrExpression(expression, architecture.variables) ?? expressionPreview(expression, architecture.variables);
 	return resolved !== undefined && resolved !== expression ? { expression, resolved } : { expression };
 }
