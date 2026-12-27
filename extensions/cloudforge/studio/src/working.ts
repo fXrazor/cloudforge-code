@@ -12,10 +12,12 @@ const CONTROL = 'button, summary, a[href], [role="button"], [role="menuitem"], [
 export const SHOW_AFTER = 120; export const SHOW_AT_LEAST = 450;
 /** A host that never answers does not leave a control moving for ever. */
 export const GIVE_UP = 180_000;
+/** One turn of a refresh icon, as in controls.css. It turns at once and always ends on a whole turn, also when the files were read in no time. */
+export const TURN = 800;
 
 let pressed: HTMLElement | undefined;
 let last = 0;
-interface Work { shownAt?: number; readonly control?: HTMLElement; readonly timers: ReturnType<typeof setTimeout>[] }
+interface Work { shownAt?: number; readonly turns: boolean; readonly control?: HTMLElement; readonly timers: ReturnType<typeof setTimeout>[] }
 const all = new Map<number, Work>(); const listeners = new Set<() => void>(); let shown = 0;
 
 /** Whether something that was clicked is still being worked on. */
@@ -27,8 +29,9 @@ const inUse = (control: HTMLElement) => [...all.values()].some(work => work.cont
 /** Starts work for the control that is being clicked now. Undefined when nobody clicked: the page did it by itself. */
 export function beginWork(): number | undefined {
 	if (!pressed) { return undefined; }
-	const id = ++last; const work: Work = { control: pressed, timers: [] }; all.set(id, work);
-	work.timers.push(setTimeout(() => { work.shownAt = Date.now(); work.control?.setAttribute('data-working', ''); changed(1); }, SHOW_AFTER), setTimeout(() => finish(id), GIVE_UP));
+	const id = ++last; const turns = !!pressed.querySelector(':scope > :is(.lucide-refresh-cw, .lucide-rotate-cw)'); const work: Work = { control: pressed, turns, timers: [] }; all.set(id, work);
+	const show = () => { work.shownAt = Date.now(); work.control?.setAttribute('data-working', ''); changed(1); }; if (turns) { show(); }
+	work.timers.push(...(turns ? [] : [setTimeout(show, SHOW_AFTER)]), setTimeout(() => finish(id), GIVE_UP));
 	return id;
 }
 function finish(id: number): void {
@@ -38,7 +41,8 @@ function finish(id: number): void {
 }
 export function endWork(id: unknown): void {
 	const work = typeof id === 'number' ? all.get(id) : undefined; if (!work) { return; }
-	const left = work.shownAt === undefined ? 0 : work.shownAt + SHOW_AT_LEAST - Date.now();
+	const lasted = work.shownAt === undefined ? 0 : Date.now() - work.shownAt;
+	const left = work.shownAt === undefined ? 0 : work.turns ? Math.max(1, Math.ceil(lasted / TURN)) * TURN - lasted : SHOW_AT_LEAST - lasted;
 	if (left > 0) { work.timers.push(setTimeout(() => finish(id as number), left)); } else { finish(id as number); }
 }
 /** Work of the page itself, such as drawing a picture for an export. */

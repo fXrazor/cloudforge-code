@@ -1943,6 +1943,14 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .line-bar-icon[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
 /* Floating shell: the canvas fills the window and everything else sits on it */
 .studio.is-floating { position: relative; }
+/* The panels lie on the canvas: what is drawn goes on under and between them, instead of stopping at an edge beside each panel.
+   The canvas keeps its own box, so fitting, stored positions and everything placed on it are as before.
+   React Flow sets its overflow inline, and the pane holds the drawings, so only its clickable area grows. */
+.is-floating > .studio-body { overflow: clip; }
+.is-floating .canvas .react-flow, .is-floating .canvas-grid { overflow: visible !important; }
+/* The keyboard focus frame goes round the window, not down the side of a panel. */
+.is-floating .canvas:focus-visible::after { position: fixed; }
+.is-floating .canvas .react-flow__pane::before { content: ''; position: absolute; inset: 0 -100vw; }
 .is-floating > .cloudlab-topbar { position: absolute; inset: 10px 10px auto; height: auto; padding: 0; gap: 12px; align-items: flex-start; justify-content: space-between; background: none; border: 0; pointer-events: none; }
 .topbar-island { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .is-floating > .cloudlab-topbar > .topbar-island, .is-floating > .cloudlab-topbar > .shell-actions, .is-floating > .cloudlab-topbar > .shell-compact-menu { height: 44px; padding: 0 8px; background: var(--panel-solid); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 2px 10px #14233714; pointer-events: auto; }
@@ -2257,22 +2265,45 @@ button.kanban-about:hover { border-color: var(--accent); background: var(--selec
 .kanban-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .kanban-panel .kanban-pair > button, .kanban-delete { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; }
 .kanban-delete { border-color: color-mix(in srgb, #c0392b 45%, var(--border)); color: light-dark(#c0392b, #ff8a7a); }
-.kanban-colours { display: flex; gap: 8px; } .kanban-colours > button { width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; } .kanban-colours > button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--accent); }
+.kanban-colours { display: flex; align-items: center; gap: 8px; } .kanban-colours > button { width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; } .kanban-colours > button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--accent); }
 
+/* The table form in the side panel, see TableForm.tsx */
+.table-form { display: grid; gap: 14px; font-size: 12px; }
+.table-form label { display: grid; gap: 5px; min-width: 0; }
+.table-form :is(input:not([type="checkbox"], [type="color"]), select, textarea) { width: 100%; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--input); color: var(--text); font: inherit; font-size: 12.5px; }
+.table-form textarea { resize: vertical; } .table-form select { text-overflow: ellipsis; } .table-form [aria-invalid="true"] { border-color: var(--danger); }
+.table-form .quiet-button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.table-pick { display: flex; gap: 8px; } .table-pick > select { flex: 1; }
+.table-problem { margin: 0; color: var(--danger); font-size: 11.5px; }
+.table-columns { display: grid; gap: 8px; } .table-columns > header { display: flex; align-items: center; justify-content: space-between; }
+.table-columns h3 { margin: 0; font-size: 13px; font-weight: 650; } .table-columns h3 > small, .table-fold small { margin-left: 4px; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 500; }
+.table-columns > ul, .table-used { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.table-columns li { border: 1px solid transparent; border-radius: 9px; } .table-columns li[data-open] { border-color: var(--border); background: color-mix(in srgb, var(--hover) 35%, transparent); }
+.table-columns li[data-dragging] { border-color: var(--accent); background: var(--brand-tint); } .table-columns li > .table-problem { padding: 2px 8px 6px 52px; }
+.table-row { display: grid; grid-template-columns: 18px 26px minmax(0, 1fr) minmax(0, 138px) 26px; align-items: center; gap: 4px; padding: 3px; } .table-row[data-values] { grid-template-columns: 18px minmax(0, 1fr) 26px; }
+.table-icon { display: grid; place-items: center; width: 26px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; } .table-icon:hover { background: var(--hover); color: var(--text); }
+.table-grip { width: 18px; cursor: grab; touch-action: none; } .table-key .lucide-key-round { opacity: .35; } .table-key:hover .lucide-key-round, .table-key[aria-pressed="true"] .lucide-key-round { opacity: 1; } .table-key[aria-pressed="true"] { background: var(--brand-tint); color: var(--accent-ink, var(--accent)); }
+.table-more > svg { transition: rotate .14s ease; } .table-more[aria-expanded="true"] > svg { rotate: 90deg; }
+.table-rules { display: grid; gap: 11px; padding: 8px 10px 12px; } .table-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; } .table-pair > :only-child { justify-self: start; }
+.table-points { display: flex; align-items: end; gap: 6px; } .table-points > label { flex: 1; } .table-points > .table-icon { height: 32px; } .table-defaults { margin-top: -4px; } .table-defaults:empty { display: none; }
+.table-fold { padding-top: 10px; border-top: 1px solid var(--border); } .table-fold > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 13px; font-weight: 650; list-style: none; } .table-fold > summary > svg { transition: rotate .14s ease; } .table-fold[open] > summary > svg { rotate: 90deg; }
+.table-fold > div { display: grid; gap: 12px; padding: 10px 0 4px; }
+.table-form label.db-check { display: flex; align-items: center; gap: 7px; } .table-form > .kanban-delete { justify-self: start; }
 /* Database tables, see TableCard.tsx */
+.table-look { display: grid; gap: 8px; font-size: 12px; } .kanban-colours > .strip-custom { display: grid; }
 .db-table { --dot: 11px; position: absolute; inset: 0; display: flex; flex-direction: column; border: 1px solid color-mix(in srgb, var(--table) 35%, var(--border)); border-radius: 10px; background: var(--panel-solid); color: var(--text); box-shadow: 0 1px 5px #1423371a; font-size: 13px; text-align: left; }
 .is-selected > .db-table { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 6px 18px -8px #14233759; }
-.db-head { position: relative; display: flex; flex: none; align-items: center; gap: 7px; box-sizing: border-box; height: 39px; padding: 0 5px 0 11px; border-radius: 9px 9px 0 0; background: var(--table); color: #fff; }
+.db-head { position: relative; display: flex; flex: none; align-items: center; gap: 7px; box-sizing: border-box; height: 39px; padding: 0 5px 0 11px; border-radius: 9px 9px 0 0; background: var(--table); color: var(--table-ink, #fff); }
 .db-table:not(:has(.db-row)) > .db-head { flex: 1; border-radius: 9px; }
 .db-head > svg { flex: none; }
-.db-head > strong { flex: 0 1 auto; min-width: 0; overflow: hidden; color: #fff; font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.db-head > strong { flex: 0 1 auto; min-width: 0; overflow: hidden; color: inherit; font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .db-head > strong.inline-name:hover { box-shadow: 0 0 0 3px #ffffff2e; background: #ffffff2e; }
 .db-head > input { flex: 1; min-width: 0; min-height: 28px; padding: 2px 6px; font-size: 14px; font-weight: 650; }
 .db-tools { display: flex; gap: 1px; margin-left: auto; opacity: 0; transition: opacity .12s; }
 .db-table:hover .db-tools, .is-selected > .db-table .db-tools, .db-tools:focus-within { opacity: 1; }
-.db-tools > button { display: grid; place-items: center; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #fff; }
+.db-tools > button { display: grid; place-items: center; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; }
 .db-tools > button:hover { background: #ffffff33; }
-.db-more { min-height: 0; padding: 1px 7px; border: 0; border-radius: 9px; background: #ffffff33; color: #fff; font-size: 11px; line-height: 16px; }
+.db-more { min-height: 0; padding: 1px 7px; border: 0; border-radius: 9px; background: #ffffff33; color: inherit; font-size: 11px; line-height: 16px; }
 .db-rows { flex: 1; padding-bottom: 5px; }
 .db-row { position: relative; display: flex; align-items: center; gap: 7px; box-sizing: border-box; height: 28px; padding: 0 12px 0 6px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); cursor: pointer; }
 .db-row:first-child { border-top-color: transparent; }

@@ -106,7 +106,7 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 		</div>;
 	}
 	if (item.kind === 'icon') { return <div className="appearance-strip" role="group" aria-label="Icon appearance">{more}</div>; }
-	const convertible = !item.mind && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text');
+	const convertible = !item.mind && !item.table && !item.kanban && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text');
 	const shapeLook = shapeDefaults(item.shape, '#1d2233');
 	const defaultFill = item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeLook.fill : '#eef2ff';
 	const fill = item.fill ?? (item.kind === 'text' || item.kind === 'frame' ? 'transparent' : defaultFill);

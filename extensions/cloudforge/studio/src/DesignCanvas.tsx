@@ -1205,7 +1205,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				nodesDraggable={mode === 'visual' && !hand} nodesConnectable={mode === 'visual'} selectionOnDrag={!hand} selectionMode={SelectionMode.Partial}
 				elevateNodesOnSelect={false}
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
-				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
+				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements={flowNodes.length > 200}
 			>
 				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks} players={mode === 'visual' ? agentPlayers : undefined}/>}{!!agentPlayers?.length && mode === 'visual' && !presenting && !buildDraft?.team && <LiveAgentPlayers architecture={architecture} players={agentPlayers}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
 				{buildDraft && onBuildDraft && mode === 'visual' && !presenting && <BuildDraftView draft={buildDraft} architecture={architecture} onAction={onBuildDraft}/>}

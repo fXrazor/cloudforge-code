@@ -1,6 +1,8 @@
 import { agentOnCanvas, agentRef, type AgentCanvasCall } from './agentCanvas.ts';
 import { KanbanContext, type KanbanHost } from './KanbanBoard.tsx';
-import { noTables, TableContext, tableHost } from './TableCard.tsx';
+import { noTables, TableContext, tableHost } from './tableHost.ts';
+import { tableItem } from './schema.ts';
+import { freeName } from './columnTypes.ts';
 import { SchemaPanel } from './SchemaPanel.tsx';
 import { drawSchemaText, schemaSize } from './schemaDrawing.ts';
 import { schemaKind, type SchemaLanguage } from './schemaText.ts';
@@ -77,7 +79,7 @@ import { ArrowLeft, LoaderCircle, Scan, PanelsTopLeft, PanelRightClose, Code2, L
 import { ElementAppearance } from './ElementAppearance.tsx';
 
 function drawingKindLabel(item: BoardItem): string {
-	return { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
+	return item.table ? 'Table' : item.kanban ? 'Board' : { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
 }
 import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
@@ -3103,7 +3105,22 @@ export function Studio() {
 		};
 	}, [hasBoard, architecture, findings, flow]);
 	const hasTables = architecture.items.some(item => item.table);
-	const tables = useMemo(() => hasTables ? tableHost(architecture, { select: id => setSelectedIds([id]), openText: only => setSchemaOpen({ only }) }) : undefined, [hasTables, architecture.items, architecture.connections]);
+	const [wantedTable, setWantedTable] = useState<{ table: string; column?: string; ask: number }>(); const pickedTable = selectedItem?.table && !selectedItem.canvasLocked ? selectedItem.id : undefined;
+	const formOf = inspectorOpen && !overview && detailTab === 'form' && inspectorCategory === 'resources' ? pickedTable : undefined;
+	/** Opens the table in the side panel, and keeps it in view when that panel comes up over it. */
+	const openTableForm = (id: string, column?: string) => {
+		setSelectedIds([id]); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form'); setWantedTable(now => ({ table: id, column, ask: (now?.ask ?? 0) + 1 }));
+		setTimeout(() => {
+			const canvas = document.querySelector('main.canvas')?.getBoundingClientRect(); const box = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect(); if (!flow || !canvas) { return; }
+			if (!box || box.right < canvas.left || box.bottom < canvas.top || box.top > canvas.bottom || box.left > canvas.right + 700) { showOnCanvas(id); return; }
+			const left = canvas.left + 64; const by = box.right > canvas.right - 12 ? Math.max(canvas.right - 12 - box.right, left - box.left) : box.left < left ? Math.min(left - box.left, Math.max(0, canvas.right - 12 - box.right)) : 0; if (by) { const { x, y, zoom } = flow.getViewport(); void flow.setViewport({ x: x + by, y, zoom }, { duration: 200 }); }
+		}, 60);
+	};
+	// The side panel follows the canvas: a table that is clicked shows its form, unless the panel is on another subject.
+	useEffect(() => { if (pickedTable && inspectorCategory === 'resources' && (detailTab === 'form' || detailTab === 'code')) { setOverview(false); setDetailTab('form'); } }, [pickedTable]);
+	const tables = useMemo(() => hasTables ? tableHost(architecture, { select: id => setSelectedIds([id]), openText: only => setSchemaOpen({ only }), openForm: openTableForm, wanted: wantedTable, formOf, newTable: () => {
+		const names = architectureRef.current.items.flatMap(item => item.table ? [{ name: item.text }] : []); const placed = placeDrawing({ items: [tableItem(freeName('new_table', names), { columns: [{ id: 'id', name: 'id', type: 'integer', pk: true, auto: true }] }, 'table', { x: 0, y: 0 })] }); if (placed) { openTableForm(placed[0]); }
+	} }) : undefined, [hasTables, architecture.items, architecture.connections, wantedTable, formOf, flow]);
 	const mentions = useMemo(() => { const element = docId && (architecture.resources.find(item => item.id === docId) ?? architecture.items.find(item => item.id === docId)); return element ? pageBacklinks(architecture).get(pageRef(element)) ?? [] : []; }, [architecture, docId]);
 	const newPage = (kind: DocKind) => { const placed = placeDrawing({ items: [docCard(kind, 'page', { x: 0, y: 0 }, kind === 'note' ? 'New page' : undefined)] }); return placed ? placed[0] : undefined; };
 	/** Writes one page out of the selection and puts it beside what it came from, which stays as it is. */
@@ -3450,7 +3467,7 @@ export function Studio() {
 						<div className="board-item-inspector">
 							<h2>{drawingKindLabel(selectedItem)}</h2>
 							{selectedItem.canvasLocked ? <p className="muted">This element is locked. Unlock it from the canvas bar or with Ctrl+L to edit it.</p> : <ElementAppearance item={selectedItem} ids={[selectedItem.id]} dispatch={dispatch}/>}
-							<p className="muted">Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</p>
+							{!selectedItem.table && <p className="muted">Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</p>}
 							<button className="delete-button" disabled={selectedItem.canvasLocked} onClick={() => { dispatch({ type: 'deleteItem', id: selectedItem.id }); setSelectedId(''); }}><Trash2 size={13} aria-hidden="true"/>Delete {drawingKindLabel(selectedItem).toLowerCase()}</button>
 						</div>
 					) : <div className="empty-inspector"><h2>Select an element</h2><p>Choose a resource, note, text, shape or frame on the canvas.</p></div>}
