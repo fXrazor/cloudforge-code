@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { getBezierPath, Panel, useReactFlow, ViewportPortal } from '@xyflow/react';
-import { Check, LoaderCircle, Scan, X } from 'lucide-react';
+import { LoaderCircle, Scan } from 'lucide-react';
 import type { BuildDraft } from '../../src/canvas/studioAi.ts';
 import { draftPlayers } from './agentPlayers.ts';
 import { AgentPlayers } from './AgentPlayers.tsx';
@@ -26,7 +26,7 @@ const around = (boxes: readonly { readonly x: number; readonly y: number; readon
  * A design while the AI writes it. Each block shows as soon as it is finished, where the canvas will put it. It is drawn
  * over the canvas and is never part of it, so nothing can be saved or undone by accident before the person applies it.
  */
-export function BuildDraftView({ draft, architecture, onAction }: { draft: BuildDraft; architecture: Architecture; onAction: (action: 'changeApply' | 'changeDiscard') => void }) {
+export function BuildDraftView({ draft, architecture }: { draft: BuildDraft; architecture: Architecture }) {
 	const flow = useReactFlow();
 	const bar = useRef<HTMLDivElement>(null);
 	const { boxes, lines } = useMemo(() => draftDrawing(draft.nodes, architecture), [draft.nodes, architecture]);
@@ -57,7 +57,7 @@ export function BuildDraftView({ draft, architecture, onAction }: { draft: Build
 	const count = draft.nodes.length;
 	const busy = draft.state !== 'ready';
 	const status = draft.state === 'writing' ? count ? `${count} ${count === 1 ? 'block' : 'blocks'} so far` : 'Starting…'
-		: draft.state === 'checking' ? 'Checking it…' : draft.state === 'applying' ? 'Applying…' : `${count} ${count === 1 ? 'block' : 'blocks'}, not applied yet`;
+		: draft.state === 'checking' ? 'Checking it…' : draft.state === 'applying' ? 'Applying…' : `${count} ${count === 1 ? 'block' : 'blocks'}, waiting for your yes`;
 	return <>
 		<ViewportPortal>
 			<svg className="build-lines" aria-hidden="true">{lines.map(({ source, target, from, to }) => <path key={source + '>' + target} d={getBezierPath(floatingAnchors(from, to))[0]}/>)}</svg>
@@ -71,10 +71,6 @@ export function BuildDraftView({ draft, architecture, onAction }: { draft: Build
 			{busy && <LoaderCircle size={16} className="build-spin" aria-hidden="true"/>}
 			<span role="status"><strong>{draft.title || 'Building'}</strong> {status}</span>
 			{!empty && boxes.length > 0 && <button type="button" onClick={show}><Scan size={15}/> Show</button>}
-			{draft.state === 'ready' && <>
-				<button type="button" className="primary" onClick={() => onAction('changeApply')}><Check size={15}/> Apply</button>
-				<button type="button" onClick={() => onAction('changeDiscard')}><X size={15}/> Discard</button>
-			</>}
 		</Panel>
 	</>;
 }

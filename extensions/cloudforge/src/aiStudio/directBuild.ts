@@ -313,7 +313,7 @@ export class DirectLane {
 				const words = chat || landed || /"applied":\s*true/.test(last.text) ? said.said : said.waits;
 				return { request, parts: [{ kind: 'text', text: agent ? `${words}\n\nMade by ${agent}.` : words }] };
 			}
-			const notes = [said && /"built":\s*true/.test(last.text) ? said.then : undefined, landed ? 'CloudForge put this on the canvas already. The user does not have to press Apply.' : undefined].filter(Boolean);
+			const notes = [said && /"built":\s*true/.test(last.text) ? said.then : undefined, landed ? 'CloudForge put this on the canvas already. Nothing is left for the user to press or confirm.' : undefined].filter(Boolean);
 			if (notes.length) { this.added.set(last.callId, `[${notes.join(' ')}]`); }
 		}
 		if (chat) { return { request }; }

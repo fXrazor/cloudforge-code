@@ -71,7 +71,7 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 
 14. **A design is one model call.** Time goes into model turns, not into CloudForge's tools. What the model needs (the brief, fitting library entries) goes with the first message, and `cloudforge_build` takes all blocks at once, merges them, adds the provider setup and checks the result. `cloudforge_submit_proposal` stays for rewriting complete files.
 15. **The library is referenced, not copied out.** Every template, saved architecture and block has a reference: `design:<id>` or `block:<id>/<address>`. The model names it in `use`, and the service puts in the block with what it needs. The model writes only what differs. The index is built in the service when it starts. There is no second process for it, because the service already runs beside the application.
-16. **A draft is a drawing.** The blocks a model is writing are drawn over the canvas and are not part of it. Nothing reaches a file before a person presses Apply.
+16. **A draft is a drawing.** The blocks a model is writing are drawn over the canvas and are not part of it. Nothing reaches a file before the change itself lands or a person says yes to it (decision 33).
 17. **Provider schemas stay in memory** (8 documents, checked by size and time). This saves 20 to 130 ms a call. It is not what made building slow.
 18. **A chat never talks about connections.** Claude Code and Codex sign-ins on the computer are used without asking. The engine reads Codex's file again every few minutes, keeps only the short-lived access token with its other sign-ins, and never uses the refresh token. Everything else about sign-ins, models and faults is on the page Agent settings, and a chat shows one button to it when nothing can answer.
 19. **The canvas changes only on request.** Enter in the canvas bar sends a message. What can be drawn without AI is offered, and drawn on a click.
@@ -98,13 +98,15 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 | A quick model for small edits (v0) | Not needed so far: another VM size takes about 2 seconds with the ordinary model |
 
 32. **A design comes with its papers, written after the build.** The model writes the pages as text at the end of its answer, not through a tool: the resources are on the canvas first, no turn is added, and models that call tools badly can do it too. CloudForge files them only when the change is applied, and Undo takes them back unless somebody changed them.
+33. **An agent asks, it does not point at a button.** A change that takes nothing out lands by itself, with Undo. Any other one is a question: in the chat, where a plain yes or no answers it without a model, and in a dialogue on the canvas that stays until it is answered. In CloudForge Agents a yes makes the agent call `cloudforge_apply_change`. The service only notes that yes, and the desktop carries it out the way its own button does. In the Studio chat the desktop also checks that a message came after the change, so a model cannot make up the yes. In CloudForge Agents it cannot check that; every change can be undone. Agents that a person connected themselves may only suggest.
+34. **One set of sign-ins.** The Studio chat and CloudForge Agents use the accounts of this computer: the same Claude Code sign-in with the connection settings of its `settings.json` (gateway, key, Bedrock, Vertex), and the Claude account chosen in CloudForge Agents (`agents/claude-profiles/selected-host`). Only the settings of the two surfaces differ. The chat never asks for a command: when an account is not signed in it goes on with another connected model, or offers the agent settings. A separate Codex account chosen in CloudForge Agents is not followed yet.
 
 ## From a message to a changed file
 
 1. `aiStudio.ts` picks the agent (Architect unless the person chose another), checks the model and starts the engine with a grant for the open architecture.
 2. The engine asks the model through the bridge (`modelBridge.ts`), which uses the models connected in AI Providers (`src/ai/providerRuntime.ts`).
 3. The first message carries the brief and the library entries that fit. The Architect sends a design with `cloudforge_build`, and the canvas draws each block when its text is complete, in the chat and in CloudForge Agents, whichever provider the model comes from. A request that names a large known design (hub and spoke, landing zone) starts from that design in the library, and the model only adds what is missing. Smaller tools stay for looking something up. When the service refuses it, the answer says what is wrong: the file and line, the setting, or the revision to use.
-4. The chat shows the change with Apply, Compare and Discard. Apply uses the same checks and restore point as Learning Studio, and the agent hears with the next message what became of it.
+4. The chat shows the change and asks about it (decision 33). A yes uses the same checks and restore point as Learning Studio, and the agent hears with the next message what became of it.
 
 ## Trust boundaries
 

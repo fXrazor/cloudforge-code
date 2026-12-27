@@ -1382,6 +1382,7 @@ export type ExtensionToWebviewMessage =
 	| import('./studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'buildDraft'; readonly data: import('./studioAi.ts').BuildDraft | null }
+	| { readonly type: 'changeAsks'; readonly data: import('./studioAi.ts').ChangeAsks }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
 	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks']; readonly players: CanvasAgents['players'] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
@@ -2974,7 +2975,7 @@ function isValidVarFileName(value: unknown): value is string {
 }
 
 /** What the chat on the canvas can ask for. Its page is drawn by the extension, which checks every id again. */
-const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|openDocument|papersOpen|papersAdd|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide|mentions|compactChat)$/;
+const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeLater|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|openDocument|papersOpen|papersAdd|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide|mentions|compactChat)$/;
 
 function isAnswerFields(value: unknown): value is Readonly<Record<string, string | readonly string[]>> {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }

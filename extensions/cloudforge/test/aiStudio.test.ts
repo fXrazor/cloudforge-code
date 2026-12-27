@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import {
-	asksForChange,
+	asksForChange, changeWarning, plainAnswer,
 	asksForDesign,
 	BRIDGE_KEY_ENV,
 	BridgeStream,
@@ -353,4 +353,12 @@ test('the bridge reports how full the model is, and failures the engine can act 
 test('a request to build is told apart from a question about building', () => {
 	for (const text of ['Build me a web shop', 'please create a hub and spoke network', 'Hi, can you design a landing zone?', 'I want you to set up an app with a database', "let's build a data platform"]) { assert.ok(asksForDesign(text), text); }
 	for (const text of ['How do I build a VPN?', 'What is a subnet?', 'Create a quiz about networks', 'Make me a list of regions', 'My build fails', 'Buildings']) { assert.ok(!asksForDesign(text), text); }
+});
+
+test('changes: a bare yes or no is an answer, anything longer goes to the agent', () => {
+	for (const text of ['yes', 'Yes, please.', 'ok go ahead', 'apply it', 'Please apply the change', 'do it!', 'put it on the canvas']) { assert.equal(plainAnswer(text), 'yes', text); }
+	for (const text of ['no', 'No thanks', 'discard it', "don't apply this"]) { assert.equal(plainAnswer(text), 'no', text); }
+	for (const text of ['yes but make it bigger', 'no public IP', 'apply it to the web subnet', 'what does it take out?', '']) { assert.equal(plainAnswer(text), undefined, text); }
+	assert.equal(changeWarning({ removes: ['a.1', 'a.2', 'a.3', 'a.4', 'a.5'] }), 'It takes out a.1, a.2, a.3 and 2 more.');
+	assert.equal(changeWarning({}), '');
 });

@@ -61,12 +61,18 @@ import {
 	engineLayout,
 	modelAdvice,
 	asksForChange,
+	changeWarning,
+	plainAnswer,
+	signInMissing,
+	sourceLabel,
 	asksForDesign,
 	preferredModel,
 	proposalIn,
 	waitingText,
 	type BridgeModel,
 	type ChangeReview,
+	type ProposedChange,
+	type WaitingChange,
 	recoveryDelay,
 	RECOVERY_WINDOW_MS,
 	sessionTitle,
@@ -98,9 +104,9 @@ import { asksForDrawing, designDrawingAsked, DRAWING_GUIDANCE, drawingIn, type D
 import { canvasCommentActions, type AgentCanvasCall, type CanvasAgents, type CanvasAnswer, type CanvasAsk, type CanvasCommentAction, type CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
-import { conversationKey, isDocumentTag, parseCanvasTagList, parseCanvasTags, type BuildDraft, type CanvasTag, type StudioRequest, type StudioState } from '../canvas/studioAi.ts';
+import { conversationKey, isDocumentTag, parseCanvasTagList, parseCanvasTags, type BuildDraft, type CanvasTag, type ChangeAsks, type StudioRequest, type StudioState } from '../canvas/studioAi.ts';
 import { aiConnections, type AiConnectionAction } from './aiConnections.ts';
-import { claudeLocation, codexModelId, nativeModels, requestNative, type NativeModel } from './nativeModels.ts';
+import { claudeAccount, claudeLocation, codexModelId, nativeModels, requestNative, type NativeModel } from './nativeModels.ts';
 import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
 import { matchesTarget, sameModels, scopeKey, editQueue, type Scope } from './guidedDesign.ts';
 import { escapeHtml } from '../agent/agentModel.ts';
@@ -182,6 +188,8 @@ export interface AiStudioHost {
 	setGuidedPreview(scope: Scope, data: GuidedPreview | null): void;
 	/** Draws what an agent is writing over the canvas tab of this architecture, if one is open. */
 	setBuildDraft?(scope: { workspaceId: string; architectureId: string }, data: BuildDraft | null): void;
+	/** Asks about the changes that wait, on the canvas tab of this architecture. False when none is open. */
+	setChangeAsks?(data: ChangeAsks): boolean;
 	callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>>;
 	getGraph(): GraphScope | undefined;
 	/** The graph id of the block selected on the canvas. */
@@ -270,6 +278,8 @@ interface Live {
 	readonly grantId?: string;
 	readonly directory: string;
 	readonly startedAt: number;
+	/** The folder of the Claude account it uses, when it is not the usual one. */
+	readonly claude?: string;
 }
 
 const modelKey = (model: StudioModel) => `${model.providerID}/${model.id}`;
@@ -558,7 +568,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				{ action: 'branch', iconPath: new ThemeIcon('repo-forked'), label: l10n.t('Fork This Chat') },
 				{ action: 'rewind', iconPath: new ThemeIcon('discard'), label: l10n.t('Rewind to an Earlier Message') }
 			] : []),
-			{ action: 'applyDirectly', iconPath: new ThemeIcon(this.appliesDirectly ? 'check' : 'circle-large'), label: l10n.t('Put Changes Straight on the Canvas'), description: this.appliesDirectly ? l10n.t('on') : l10n.t('off, each change waits for Apply') },
+			{ action: 'applyDirectly', iconPath: new ThemeIcon(this.appliesDirectly ? 'check' : 'circle-large'), label: l10n.t('Put Changes Straight on the Canvas'), description: this.appliesDirectly ? l10n.t('on') : l10n.t('off, it asks you about each change') },
 			{ action: 'openInEditor', iconPath: new ThemeIcon('open-preview'), label: l10n.t('Open in an Editor Tab') },
 			{ action: 'detach', iconPath: new ThemeIcon('multiple-windows'), label: l10n.t('Open with the Canvas in Its Own Window') },
 			{ action: 'configureModels', iconPath: new ThemeIcon('settings-gear'), label: l10n.t('Agent Settings') }
@@ -572,7 +582,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private async guidedRequest(prompt: string, signal: AbortSignal, native: NativeModel | null | undefined = this.native): Promise<string> {
 		if (native) {
 			const modelId = native.command === 'codex' ? codexModelId(this.codexModel) : undefined;
-			return requestNative({ ...native, modelId }, prompt, signal);
+			return requestNative({ ...native, modelId }, prompt, signal, claudeAccount(this.dataRoot()));
 		}
 		const model = (native === null || this.choseBridge) && this.selectedModel();
 		const chat = model && model.providerID === BRIDGE_PROVIDER_ID && (await (await this.bridge)?.models())?.chats.get(model.id);
@@ -615,7 +625,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				title: 'CloudForge Agents · Choose a trusted folder for a temporary terminal',
 				placeHolder: 'Filter by path. Only task names and status are sent to CloudForge Agents.'
 			}))?.context,
-			request: (model, prompt, signal) => requestNative({ ...model, modelId: model.command === 'codex' ? codexModelId(this.codexModel) : undefined }, prompt, signal)
+			request: (model, prompt, signal) => requestNative({ ...model, modelId: model.command === 'codex' ? codexModelId(this.codexModel) : undefined }, prompt, signal, claudeAccount(this.dataRoot()))
 		});
 		this.render();
 	}
@@ -1001,14 +1011,65 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const known = this.landings.get(id) ?? (async () => {
 			if (!await changes.safe(id) || await changes.apply(id) !== 'applied') { return false; }
 			const change = await changes.read(id);
-			if (change) {
-				const undo = l10n.t('Undo');
-				void window.showInformationMessage(l10n.t('{0} changed the canvas: {1}', change.agent ?? 'CloudForge', change.title), undo).then(picked => picked === undo ? changes.undo(id) : undefined);
-			}
+			if (change) { this.sayLanded(id, change); }
 			return true;
 		})().catch(() => false);
 		this.landings.set(id, known);
 		return known;
+	}
+
+	private sayLanded(id: string, change: ProposedChange): void {
+		const undo = l10n.t('Undo');
+		void window.showInformationMessage(l10n.t('{0} changed the canvas: {1}', change.agent ?? 'CloudForge', change.title), undo).then(picked => picked === undo ? this.host.changes?.undo(id) : undefined);
+	}
+
+	/** Changes from CloudForge Agents that wait for the person, and what is known about each answer. */
+	private waitingChanges: readonly WaitingChange[] = [];
+	private readonly later = new Set<string>();
+	private readonly answering = new Set<string>();
+	private readonly toasted = new Set<string>();
+	/** The changes of the chat that did not go onto the canvas by themselves. */
+	private readonly chatAsks = new Set<string>();
+	private lookAgain = false;
+
+	/** Asks on the canvas about everything that waits. A message in a corner went away before anyone had read it. */
+	private showAsks(): void {
+		const graph = this.host.getGraph();
+		if (!graph) { return; }
+		const chat = this.transcript.items.flatMap(item => item.kind === 'change' && this.chatAsks.has(item.id) && (item.state === 'waiting' || item.state === 'working') ? [{ ...item.change, id: item.id, chat: true, busy: item.state === 'working' }] : []);
+		const agents = this.waitingChanges.map(change => ({ ...change, colour: this.agentStudio.colourOf(change.agent), chat: undefined, busy: this.answering.has(change.id) }));
+		const changes = [...chat, ...agents].filter(change => !this.later.has(change.id));
+		const asked = this.host.setChangeAsks?.({
+			workspaceId: graph.workspaceId, architectureId: graph.architectureId,
+			changes: changes.map(({ id, title, summary, agent, colour, chat, busy, ...change }) => ({ id, title, summary, agent, colour, warning: changeWarning(change), ...(chat ? { chat } : {}), ...(busy ? { busy } : {}) }))
+		});
+		if (asked) { return; }
+		for (const change of agents) {
+			if (this.toasted.has(change.id)) { continue; }
+			this.toasted.add(change.id);
+			const put = l10n.t('Put on Canvas'), show = l10n.t('Show Change');
+			void window.showInformationMessage(l10n.t('{0} has a change ready: {1}', change.agent, change.title), put, show).then(picked =>
+				picked === put ? this.answerAsk('changeApply', change.id) : picked === show ? this.answerAsk('changeShow', change.id) : undefined);
+		}
+	}
+
+	/** An answer from the dialogue on the canvas. */
+	private async answerAsk(action: string, id: string, file?: unknown): Promise<void> {
+		if (action === 'changeLater') { this.later.add(id); this.showAsks(); return; }
+		if (this.chatAsks.has(id)) { return this.changeAction(action, id, file); }
+		const change = this.waitingChanges.find(change => change.id === id), changes = this.host.changes;
+		if (!change || !changes || this.answering.has(id)) { return; }
+		if (action === 'changeShow') { if (change.files[0]) { await changes.show(id, change.files[0]); } return; }
+		this.answering.add(id);
+		this.showAsks();
+		try {
+			const result = action === 'changeApply' ? await changes.apply(id) : await changes.discard(id) ? 'discarded' : 'failed';
+			if (result !== 'failed') { this.waitingChanges = this.waitingChanges.filter(change => change.id !== id); }
+			if (result === 'applied') { this.sayLanded(id, change); }
+		} finally {
+			this.answering.delete(id);
+			this.showAsks();
+		}
 	}
 
 	/** Changes from agents whose model does not pass CloudForge: nothing else says that they are there. */
@@ -1017,18 +1078,30 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			waiting: async () => this.host.changes?.waiting?.(),
 			inChat: id => this.transcript.items.some(item => item.kind === 'change' ? item.id === id : item.kind === 'tool' && proposalIn(item.name, item.output) === id),
 			land: change => change.ours ? this.land(change.id) : Promise.resolve(false),
-			offer: change => {
-				const put = l10n.t('Put on Canvas'), show = l10n.t('Show Change');
-				void window.showInformationMessage(l10n.t('{0} has a change ready: {1}', change.agent, change.title), put, show).then(picked =>
-					picked === put ? this.host.changes?.apply(change.id) : picked === show ? commands.executeCommand('cloudforge.openLearningStudio', 'proposals') : undefined);
+			offer: changes => {
+				this.waitingChanges = changes;
+				this.showAsks();
+			},
+			// The agent waits for this in its own chat, so it goes on in the same answer.
+			carryOut: async change => {
+				const at = this.transcript.items.findIndex(item => item.kind === 'change' && item.id === change.id);
+				if (at >= 0) {
+					// Only a message after the change can be a yes to it, whatever the model says.
+					if (this.transcript.items.findLastIndex(item => item.kind === 'user') > at) { await this.changeAction('changeApply', change.id, undefined); }
+					return;
+				}
+				if (await this.host.changes?.apply(change.id) === 'applied') { this.sayLanded(change.id, change); }
 			}
 		});
 		let looking = false;
 		const timer = setInterval(() => {
 			// A change of the chat is not in the conversation until its answer is.
-			if (looking || !this.agentStudio.running || this.transcript.busy || this.guide?.busy) { return; }
+			const graph = this.host.getGraph(), busy = this.transcript.busy || !!this.guide?.busy;
+			const due = this.agentStudio.running || (busy ? this.chatAsks.size > 0 : this.waitingChanges.length > 0 || this.lookAgain || !!graph && !incoming.knows(graph.architectureId));
+			if (looking || !graph || !due) { return; }
 			looking = true;
-			void incoming.look().catch(() => undefined).finally(() => { looking = false; });
+			if (!busy) { this.lookAgain = false; }
+			void incoming.look(busy).catch(() => undefined).finally(() => { looking = false; });
 		}, AGENT_CHANGES_MS);
 		timer.unref();
 		return new Disposable(() => clearInterval(timer));
@@ -1219,7 +1292,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return base && {
 			input: { title: base.name, use: base.ref }, then: designNote(base.about),
 			said: l10n.t('{0} is on the canvas, from CloudForge\'s checked library.', base.name),
-			waits: l10n.t('{0} is ready, from CloudForge\'s checked library. Press Apply in CloudForge to put it on the canvas.', base.name)
+			waits: l10n.t('{0} is ready, from CloudForge\'s checked library. Shall I put it on the canvas? Say yes here, or answer on the canvas.', base.name)
 		};
 	}
 
@@ -1258,7 +1331,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		return {
 			input,
 			said: `${l10n.t('{0} is on the canvas, with what it needs from CloudForge\'s checked library.', built.address)} ${more}`,
-			waits: `${l10n.t('{0} is ready, with what it needs from CloudForge\'s checked library. Press Apply in CloudForge to put it on the canvas.', built.address)} ${more}`
+			waits: `${l10n.t('{0} is ready, with what it needs from CloudForge\'s checked library. Shall I put it on the canvas? Say yes here, or answer on the canvas.', built.address)} ${more}`
 		};
 	}
 
@@ -1634,7 +1707,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Starts the engine for the open architecture, or returns the running one. */
 	private ensure(): Promise<Live | undefined> {
 		const renew = this.live && !this.transcript.busy && this.live.grantId && Date.now() - this.live.startedAt > GRANT_RENEW_MS;
-		if (this.live && this.live.key === this.wantedKey() && !renew) {
+		// Another Claude account was chosen in CloudForge Agents.
+		const moved = this.live && !this.transcript.busy && this.live.claude !== claudeAccount(this.dataRoot()).CLAUDE_CONFIG_DIR;
+		if (this.live && this.live.key === this.wantedKey() && !renew && !moved) {
 			return Promise.resolve(this.live);
 		}
 		if (this.dead) { return Promise.resolve(undefined); }
@@ -1653,6 +1728,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private async start(generation: number): Promise<Live | undefined> {
 		await this.stopLive();
 		if (generation !== this.generation) { return; }
+		this.signedOut.clear();
 		const located = locateEngine();
 		if (!located.layout) {
 			this.engine = { state: 'missing', searched: located.searched };
@@ -1664,6 +1740,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.render();
 		const key = this.wantedKey();
 		const graph = key === 'scratch' ? undefined : this.host.getGraph();
+		const account = claudeAccount(this.dataRoot());
 		let grantId: string | undefined;
 		try {
 			const bridge = await this.startBridge();
@@ -1684,7 +1761,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				command: [layout.exe],
 				dataRoot: this.dataRoot(),
 				cwd: directory,
-				base: { ...process.env, ...claudeLocation(), [BRIDGE_KEY_ENV]: bridge.key },
+				base: { ...process.env, ...claudeLocation(), ...account, [BRIDGE_KEY_ENV]: bridge.key },
 				extras: {
 					noTools: !graph,
 					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], helperModel: this.helperNow() } },
@@ -1699,7 +1776,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			}
 			const connection = loaded.Studio.connect(running, directory);
 			const abort = new AbortController();
-			const live: Live = { key, running, connection, abort, grantId, directory, startedAt: Date.now() };
+			const live: Live = { key, running, connection, abort, grantId, directory, startedAt: Date.now(), claude: account.CLAUDE_CONFIG_DIR };
 			this.live = live;
 			this.models = [];
 			// The feed ending at all, with or without an error, means the engine is gone.
@@ -1831,6 +1908,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.consent = undefined;
 			this.queue = [];
 			this.transcript = emptyTranscript;
+			this.waitingChanges = [];
+			this.lookAgain = this.lookAgain || this.chatAsks.size > 0;
+			this.chatAsks.clear();
 			this.approvedModel = undefined;
 			this.focusedComment = undefined;
 			this.decisions = [];
@@ -1861,6 +1941,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.watchQuiet();
 			return;
 		}
+		if (event.type === 'failed' && signInMissing(event.message)) {
+			this.transcript = applyEvent(this.transcript, { type: 'idle', sessionID: event.sessionID });
+			this.endDraft();
+			this.watchQuiet();
+			void this.withoutSignIn();
+			return;
+		}
 		this.transcript = applyEvent(this.transcript, event);
 		if (event.type === 'compacting') { this.compacting = true; }
 		if (event.type === 'compacted' || event.type === 'compactionFailed' || event.type === 'disconnected') { this.compacting = false; }
@@ -1878,6 +1965,29 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			else if (this.refreshPending) { void this.refreshModels(); }
 			else if (this.queue.length && !this.paused) { void this.sendNext(); }
 		}
+	}
+
+	/** Accounts that turned out not to be signed in since the engine started, so that two of them never take turns. */
+	private readonly signedOut = new Set<string>();
+
+	/**
+	 * The account of the chosen model is not signed in on this computer. Connecting one belongs in the agent settings, so
+	 * the chat goes on with another model that is connected. A model the person has not allowed yet still asks first.
+	 */
+	private async withoutSignIn(): Promise<void> {
+		const lost = this.selectedModel();
+		if (lost) { this.signedOut.add(lost.providerID); }
+		const name = lost && sourceLabel(lost.providerID) || lost?.name || l10n.t('This AI');
+		const next = preferredModel(this.models.filter(model => !this.signedOut.has(model.providerID)), this.bridgeModels);
+		if (!next) {
+			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'notice', id: `notice-${this.transcript.items.length}`, text: l10n.t('{0} is not signed in on this computer, and no other AI is connected.', name), tone: 'warning', settings: true }] };
+			this.render();
+			return;
+		}
+		this.model = modelKey(next);
+		const allowed = !this.host.getGraph() || !!this.allowed()[this.savedUnder]?.includes(this.model);
+		this.notice(l10n.t('{0} is not signed in on this computer. {1} is selected now.', name, modelLabel(next)), 'warning', !allowed);
+		if (allowed) { await this.onAction('retry', undefined, undefined); }
 	}
 
 	/** Asks the engine how full the conversation is. */
@@ -2070,6 +2180,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (this.appliesDirectly && asked?.kind === 'user' && asksForChange(asked.text) && await this.host.changes.safe(id).catch(() => false) && turn === this.chatGeneration) {
 			await this.changeAction('changeApply', id, undefined);
 		}
+		if (turn === this.chatGeneration) { this.chatAsks.add(id); this.showAsks(); }
 	}
 
 	/** A change the person asked for goes straight onto the canvas, with Undo, unless they want to look at each one first. */
@@ -2082,6 +2193,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (this.draft?.data.proposalId === id) { this.setDraft(state === 'waiting' || state === 'working' ? { ...this.draft.data, state: state === 'working' ? 'applying' : 'ready' } : undefined); }
 		this.render();
 		this.papersFollow(id, state);
+		if (!this.chatAsks.has(id)) { return; }
+		if (state !== 'waiting' && state !== 'working') { this.chatAsks.delete(id); }
+		this.showAsks();
 	}
 
 	private async changeAction(action: string, id: string, file: unknown): Promise<void> {
@@ -2164,6 +2278,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return;
 		}
 		if (!this.host.getGraph() && await this.makeRoom(text)) { return; }
+		// Yes or no to the change above needs no model.
+		const waiting = this.transcript.items.filter(item => item.kind === 'change' && item.state === 'waiting');
+		const said = waiting.length === 1 && !tags.length ? plainAnswer(text) : undefined;
+		if (said) {
+			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text }] };
+			await this.changeAction(said === 'yes' ? 'changeApply' : 'changeDiscard', waiting[0].id, undefined);
+			return;
+		}
 		const design = this.host.getGraph() && designDrawingAsked(text);
 		if (design) { await this.drawDesign(text, design, tags); return; }
 		if (!this.selectedModel()) { await this.ensure(); }
@@ -2253,7 +2375,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (!current() || live !== this.live) { return; }
 			this.paused = true;
 			this.transcript = { ...this.transcript, busy: false };
-			this.notice(error instanceof Error ? error.message : String(error), 'error', true);
+			const message = error instanceof Error ? error.message : String(error);
+			if (signInMissing(message)) { await this.withoutSignIn(); return; }
+			this.notice(message, 'error', true);
 		}
 	}
 
@@ -2333,8 +2457,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async handleStudio(m: StudioRequest): Promise<void> {
 		if (this.dead || m.scope !== this.chat || m.scope !== conversationKey(this.host.getGraph())) { return; }
-		// The design on the canvas has its own buttons, whether the chat is open there or not.
-		if ((m.action === 'changeApply' || m.action === 'changeDiscard') && this.draft?.data.proposalId === m.value) { return this.changeAction(m.action, m.value, undefined); }
+		// The canvas asks about a change whether the chat is open there or not.
+		if (/^change(?:Apply|Discard|Show|Later)$/.test(m.action)) { return this.answerAsk(m.action, m.value, m.answer); }
 		if (m.action === 'close') { this.canvasOpen = false; this.canvasSelection = ''; this.guide?.selectResource(''); this.render(); return; }
 		if (m.action === 'open' || m.action === 'selection') {
 			this.canvasOpen = true;
@@ -2727,6 +2851,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await env.openExternal(Uri.file(ownAgentsFolder(this.dataRoot())));
 				return;
 			case 'check': {
+				this.signedOut.clear();
 				const live = this.live ?? await this.ensure();
 				if (!live) { return; }
 				// Connecting again makes the engine look at the sign-in again, also after a problem with it.
@@ -2845,6 +2970,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			await this.live.connection.interrupt(this.transcript.sessionID).catch(() => undefined);
 		}
 		this.transcript = emptyTranscript;
+		// What the chat had asked about still waits, and the canvas goes on asking.
+		if (this.chatAsks.size) { this.chatAsks.clear(); this.lookAgain = true; }
 		this.setDraft(undefined);
 		// A new chat is the moment to follow an architecture switch or newly connected models.
 		await this.restartIfStale();

@@ -85,6 +85,24 @@ export interface StudioState {
 	history: readonly { id: string; title: string }[];
 }
 
+/** Changes of agents that wait for the person. The canvas asks about them in a dialogue. */
+export interface ChangeAsks {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly changes: readonly {
+		readonly id: string;
+		readonly title: string;
+		readonly summary: string;
+		readonly agent?: string;
+		readonly colour?: number;
+		/** What it takes out, or what else a person has to know first. */
+		readonly warning: string;
+		/** From the chat, which asks the same while it is open on the canvas. */
+		readonly chat?: boolean;
+		readonly busy?: boolean;
+	}[];
+}
+
 /** A design an agent is writing. It is drawn over the canvas and never enters the canvas, its history or a save. */
 export interface BuildDraft {
 	readonly workspaceId: string;

@@ -144,6 +144,10 @@ export interface ProposalDraft {
 	readonly status: ProposalStatus;
 	readonly createdAt: string;
 	readonly reviewedAt?: string;
+	/** Made by an agent that CloudForge started itself. One that a person connected was promised only to propose. */
+	readonly own?: boolean;
+	/** When the person said yes to it in the chat with its agent. */
+	readonly applyAskedAt?: string;
 }
 
 export interface LearningRecord {
@@ -453,6 +457,7 @@ export function parseProposalDraft(value: unknown): ProposalDraft | undefined {
 		}
 	}
 	const reviewedAt = str(value.reviewedAt, 64);
+	const applyAskedAt = str(value.applyAskedAt, 64);
 	return {
 		proposalId,
 		origin,
@@ -465,6 +470,8 @@ export function parseProposalDraft(value: unknown): ProposalDraft | undefined {
 		findings,
 		status,
 		createdAt,
+		...(value.own === true ? { own: true } : {}),
+		...(applyAskedAt ? { applyAskedAt } : {}),
 		...(reviewedAt ? { reviewedAt } : {})
 	};
 }
