@@ -51,7 +51,7 @@ Written before the first change to the panel. A change that touches a row marked
 | Whole projects in parts | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs`, drawn by `buildDraft.ts` |
 | OpenRouter: models, prices, routing | `src/ai/openRouter.ts` |
 | Agents a person adds | `src/aiStudio/ownAgents.ts`, cloudforge-agent `packages/cloudforge-plugin/own-agents.ts` |
-| CloudForge Orca: the server and interface behind the CloudForge Agents window | fXrazor/orca, `ORCA_EDITION=cloudforge` |
+| CloudForge Orca: the server and interface behind the CloudForge Agents window | fXrazor/cloudforge-orca, `ORCA_EDITION=cloudforge` |
 
 Paths under `src/` without a repository are in `extensions/cloudforge`.
 
@@ -124,6 +124,9 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 53. **Our lists have an age, so a value they do not know is a warning.** A newer provider may take more values. The service calls a wrong number, length, ARN or capital an error and an unknown value or size a warning; a family of machines that the lists do not know is left alone. The form compares versions: with the version we asked, or an older one of the same major version, it is a list to choose from; with a newer one the list only suggests; with another major version it is not used. An agent is told once (36), whatever it is. Refresh the lists when a provider has a new major version, and before a release.
 54. **The saved file is judged in one place.** `readArchitecture` brings the same checks as `DESIGN_CHECK` diagnostics with file and line, so Problems shows what an agent would be told. They never repeat a value of the file, because that reply never holds one; the line shows it. Where the form and the service say something of the same field, Problems keeps the one of the service.
 55. **Secrets are made by the engine, not by an agent, a script or Terraform.** An agent that writes a script does not see its output, but an agent with a terminal can read the file the script wrote. So the engine makes SSH keys and passwords and keeps them sealed; `cloudforge_ssh_key` gives an agent the public half. `tls_private_key` and `random_password` are out: they leave the secret in the state. The ready-made script (`resources/scripts/cloudforge-secrets.*`) is there for people and agents outside CloudForge. It keeps the private key out of the project, and CloudForge types its command only when the file is the one it shipped. Terraform still stores ordinary password arguments in the state; the `_wo` arguments avoid that.
+56. **The engine's own validate has the last word before an agent's change lands.** Of 25 typical mistakes in one Azure design our checks found 11, `tofu validate` 23 and both together all 25. So the service runs it on a temporary copy after its own checks, and the answer holds everything at once, so that one correction is enough. It is told once, like a mistake in the design: only the very same block sent again is taken. An error that was there before is not the agent's, so it is counted and not listed.
+57. **Only providers from CloudForge's own store, never from the project.** An agent starts this without a person, and a `.terraform` folder that came with a project could hold any program. No network, no account, no state. Without an engine or the provider nothing is refused, and the answer says why it was not checked. Not checked at all: architectures with modules, state encryption settings, files that are not `.tf`, or that read a file from outside their folder.
+58. **An agent gets one overview of what it can build with.** `cloudforge_get_guide` starts with the abilities, made from the library as it is: 276 types with a ready block, what is checked, and what only the user can do. `cloudforge_explain_resource` brings a working example and ready blocks for each of them; before, 190 of these types came back without any design knowledge.
 
 ## The right number, and a design that reads well
 
@@ -167,12 +170,19 @@ Which model gets the question or the architecture is shown in the panel's model 
 
 ## Build and package
 
-CloudForge Agents needs a folder with Orca's server and interface. In CloudForge Orca (fXrazor/orca), on Windows x64 with Node 24:
+CloudForge Agents needs a folder with Orca's server and interface. In CloudForge Orca (fXrazor/cloudforge-orca), on Windows x64 with Node 24. On Dale's PC the checkout is `E:\cloudforge-orca`, on the NVMe drive. The old copy `Z:\orca` is not used any more: that drive has errors. Node 24.23.0 is ready in `E:\CFStage\node-v24.23.0-win-x64`; put it first in `PATH`. Run this in one Command Prompt, because the native modules need the compiler that `vcvars64.bat` sets up:
 
-```sh
-pnpm install
+```bat
+call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+set "PATH=E:\CFStage\node-v24.23.0-win-x64;%PATH%"
+cd /d E:\cloudforge-orca
+corepack pnpm install --frozen-lockfile
+corepack pnpm -C mobile install --frozen-lockfile
+corepack pnpm run build:mobile-web
 pnpm run build:cloudforge-agents
 ```
+
+The two `mobile` steps come first: the bundle takes the page they build. The last line has no `corepack`: with it, the pnpm that this script starts is the global one, and it stops with `ERR_PNPM_BAD_PM_VERSION` when that is not the pinned version.
 
 It prints the folder as `bundle`. Pass that to `build/cloudforge/package-win32-x64.ps1` as `-AgentStudioDir`, next to `-AgentEngineDir`. The script checks the target, the files and two SHA-256 values and copies it to `resources/app/cloudforge-agents`, about 320 MB before compression. The bundle carries `orcad/package.json` with `"type": "commonjs"`: the application's own package.json says `module`, and without it the server stops at its first `require`. For a development build, set `cloudforge.aiStudio.agentsPath` to the same folder. Without the folder the tab says that Agent Studio is not installed, and Chat and Quiz work as usual.
 
