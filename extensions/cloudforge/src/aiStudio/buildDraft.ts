@@ -3,10 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { scanTerraformBlocks } from '../templates/hclScan.ts';
+import { readAttributes, scanTerraformBlocks } from '../templates/hclScan.ts';
 
 /** One resource of a design the model is still writing. */
-export interface DraftNode { readonly address: string; readonly dependsOn: readonly string[] }
+export interface DraftNode { readonly address: string; readonly dependsOn: readonly string[]; /** How many it makes, when that is written down and more than one. */ readonly copies?: number }
 /** The helpers of a team build, and which of them writes which block, as the agent that planned it handed them out. */
 export function teamOf(input: unknown): { readonly names: readonly string[]; readonly writer: ReadonlyMap<string, string> } {
 	const parts = (input as { parts?: unknown } | undefined)?.parts;
@@ -68,7 +68,23 @@ export function partialTexts(json: string): Record<string, string> {
 
 const DRAWN = new Set(['resource', 'data', 'module']);
 
-interface Written { readonly address: string; readonly names: readonly string[] }
+interface Written { readonly address: string; readonly names: readonly string[]; readonly copies?: number }
+
+const MACHINE = /^(?:azurerm_(?:linux|windows)_virtual_machine|aws_instance|google_compute_instance)$/;
+
+/** The number the call asks for, by type. The engine writes it into the one block that makes the thing. */
+function wanted(json: string, blocks: readonly Written[]): ReadonlyMap<string, number> {
+	const text = /"quantities"\s*:\s*(?<all>\{[^{}]*\})/.exec(json)?.groups?.all;
+	const out = new Map<string, number>();
+	if (!text) { return out; }
+	let asked: Record<string, unknown>;
+	try { asked = JSON.parse(text) as Record<string, unknown>; } catch { return out; }
+	for (const [what, many] of Object.entries(asked)) {
+		const makes = blocks.filter(({ address }) => { const type = address.split('.')[0]; return type === what || what === 'machine' && MACHINE.test(type); });
+		if (makes.length === 1 && !makes[0].copies && Number.isInteger(many) && (many as number) > 1) { out.set(makes[0].address, many as number); }
+	}
+	return out;
+}
 
 /** The finished blocks in a tool call's input, and those of the library pieces it names, with every address they mention. */
 function readBlocks(json: string, pieces: ReadonlyMap<string, string>): { readonly title: string; readonly blocks: readonly Written[] } {
@@ -83,14 +99,16 @@ function readBlocks(json: string, pieces: ReadonlyMap<string, string>): { readon
 		const address = (block.kind === 'resource' ? block.labels : [block.kind, ...block.labels]).join('.');
 		if (taken.has(address)) { return []; }
 		taken.add(address);
-		return [{ address, names: [...new Set(block.body.match(/\b(?:data\.)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*/g) ?? [])] }];
+		const count = readAttributes(block.body).get('count')?.trim();
+		return [{ address, ...(count && /^\d{1,4}$/.test(count) && Number(count) > 1 ? { copies: Number(count) } : {}), names: [...new Set(block.body.match(/\b(?:data\.)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*/g) ?? [])] }];
 	});
-	return { title: title.trim(), blocks };
+	const many = wanted(json, blocks);
+	return { title: title.trim(), blocks: many.size ? blocks.map(block => many.has(block.address) ? { ...block, copies: many.get(block.address)! } : block) : blocks };
 }
 
 function connect(blocks: readonly Written[], known: ReadonlySet<string>): DraftNode[] {
 	const here = new Set([...known, ...blocks.map(block => block.address)]);
-	return blocks.map(({ address, names }) => ({ address, dependsOn: names.filter(other => other !== address && here.has(other)) }));
+	return blocks.map(({ address, names, copies }) => ({ address, dependsOn: names.filter(other => other !== address && here.has(other)), ...(copies ? { copies } : {}) }));
 }
 
 /** The design in one tool call. `known` are the addresses the architecture already has. */
@@ -119,7 +137,7 @@ export class DraftReader {
 		call.seen = call.json.length;
 		if (!ended) { return undefined; }
 		const { title, blocks } = readBlocks(call.json, this.pieces);
-		if (call.read && blocks.length === call.blocks.length) { return undefined; }
+		if (call.read && blocks.length === call.blocks.length && blocks.every((block, at) => block.copies === call.blocks[at].copies)) { return undefined; }
 		Object.assign(call, { title, blocks, read: true });
 		return this.draft();
 	}

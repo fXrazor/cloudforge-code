@@ -94,7 +94,7 @@ import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type 
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
-import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
+import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents } from './agentsView.ts';
 import { chosenPlace, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
@@ -117,7 +117,7 @@ import { studyLab, type StudyLab } from '../learning/studyLab.ts';
 import { learningText } from '../learning/templateLearning.ts';
 import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
-import { parseBase, piecesText, recall } from './library.ts';
+import { amountsText, parseAmounts, parseBase, piecesText, recall, recallAll } from './library.ts';
 import { chatContext, taggedElements } from './chatContext.ts';
 import { pageAnswerText, pagePrompt, parsePageAsk, type PageAnswer } from './pageAi.ts';
 import { passagesText, type Passage } from '../documents/passages.ts';
@@ -982,16 +982,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Finds what the library has for a message, and shows a design that already is what was asked for. */
 	private async fromLibrary(text: string): Promise<string | undefined> {
 		const turn = this.chatGeneration;
-		const found = await recall(this.host, withCloud(text, this.cloud));
+		const { pieces: found, amounts } = await recallAll(this.host, withCloud(text, this.cloud));
 		if (turn !== this.chatGeneration) { return undefined; }
 		for (const piece of found) { this.pieces.set(piece.ref, piece.hcl); }
 		// One plain resource is built from CloudForge's designs at once. A design somebody made is still worth offering.
-		const ready = asksForDesign(text) ? found.find(piece => piece.fits && !(this.plain(text) && piece.ref.startsWith('design:cloudforge.'))) : undefined;
+		// One with a number in it is built with that number, and a design of the library has one of most things.
+		const ready = asksForDesign(text) && !Object.keys(amounts).length ? found.find(piece => piece.fits && !(this.plain(text) && piece.ref.startsWith('design:cloudforge.'))) : undefined;
 		if (ready && !this.transcript.items.some(item => item.kind === 'ready' && item.template === ready.ref)) {
 			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'ready', id: `ready-${this.transcript.items.length}`, template: ready.ref, name: ready.name, resources: ready.resources }] };
 			this.render();
 		}
-		return piecesText(found);
+		return [amountsText(amounts), piecesText(found)].filter(Boolean).join('\n\n') || undefined;
 	}
 
 	private get cloud(): Cloud | undefined {
@@ -1124,16 +1125,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			draw: async (what, tool) => this.graphFor(tool) ? (await this.draw(what)).said : undefined,
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async (text, reads) => {
-				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, pieces: await recall(this.host, question) })));
+				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, ...await recallAll(this.host, question) })));
+				const facts = (about: string | undefined) => [amountsText(found.amounts), about].filter(Boolean).join('\n\n') || undefined;
 				if (reads && !found.pieces.some(piece => piece.fits)) {
 					const types = namedTypes(text, this.cloud, 8);
 					const blocks = await Promise.all([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])].map(async type => (await recall(this.host, type)).find(piece => piece.ref.includes(`/${type}.`))));
 					const examples = examplesText(blocks.flatMap(piece => piece?.hcl ?? []));
-					if (examples) { return examples; }
+					if (examples) { return facts(examples); }
 				}
 				const exact = named.flatMap(({ question, pieces }) => pieces.filter(piece => piece.ref.includes(`/${question}.`)).slice(0, 1));
-				return piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]);
-			}
+				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]));
+			},
+			amounts: async text => (await recallAll(this.host, text)).amounts
 		});
 	}
 
@@ -1289,8 +1292,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const query = wholeDesignRequest(text, types);
 		const found = query && await this.host.callService<unknown>('recallLibrary', { query: query.slice(0, 6000) });
 		const base = found && found.ok ? parseBase(found.value) : undefined;
+		const quantities = found && found.ok ? parseAmounts(found.value) : {};
 		return base && {
-			input: { title: base.name, use: base.ref }, then: designNote(base.about),
+			input: { title: base.name, use: base.ref, ...(Object.keys(quantities).length ? { quantities } : {}) }, then: designNote(base.about),
 			said: l10n.t('{0} is on the canvas, from CloudForge\'s checked library.', base.name),
 			waits: l10n.t('{0} is ready, from CloudForge\'s checked library. Shall I put it on the canvas? Say yes here, or answer on the canvas.', base.name)
 		};
@@ -1322,16 +1326,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			...(built.fill.length ? [l10n.t('Before you deploy, fill in: {0}.', built.fill.join(', '))] : []),
 			l10n.t('Nothing is deployed.')
 		].join(' ');
-		const input = { title: l10n.t('Add {0}', built.address), hcl: built.hcl };
+		const many = plainAmount(text);
+		const input = { title: l10n.t('Add {0}', built.address), hcl: built.hcl, ...(many > 1 ? { quantities: { [type]: many } } : {}) };
+		const name = many > 1 ? l10n.t('{0} times {1}', many, built.address) : built.address;
 		if (chat) {
 			// The change itself, just above, says if it is on the canvas.
-			const said = `${l10n.t('Built {0}, with what it needs from CloudForge\'s checked library.', built.address)} ${more}`;
+			const said = `${l10n.t('Built {0}, with what it needs from CloudForge\'s checked library.', name)} ${more}`;
 			return { input, said, waits: said };
 		}
 		return {
 			input,
-			said: `${l10n.t('{0} is on the canvas, with what it needs from CloudForge\'s checked library.', built.address)} ${more}`,
-			waits: `${l10n.t('{0} is ready, with what it needs from CloudForge\'s checked library. Shall I put it on the canvas? Say yes here, or answer on the canvas.', built.address)} ${more}`
+			said: `${l10n.t('{0} is on the canvas, with what it needs from CloudForge\'s checked library.', name)} ${more}`,
+			waits: `${l10n.t('{0} is ready, with what it needs from CloudForge\'s checked library. Shall I put it on the canvas? Say yes here, or answer on the canvas.', name)} ${more}`
 		};
 	}
 

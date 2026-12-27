@@ -12,6 +12,7 @@ import { connectionEnds } from './designConnections.ts';
 import { connectionPath, type ElementBox } from './connectionGeometry.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
 import type { Architecture, BoardItem, Position, Resource } from './model.ts';
+import { copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { drawnDimensions, isIconContainer, isResourceContainer, visualAncestors, visualParentId } from './resourceHierarchy.ts';
 
@@ -62,8 +63,8 @@ export function boardProblems(architecture: Architecture): BoardProblem[] {
 		const { x, y } = resource.positions.visual;
 		if (isResourceContainer(resource) && !isIconContainer(resource, 'visual')) { return { x, y, ...drawnDimensions(architecture, resource, 'visual') }; }
 		const icon = resourceIconSize(resource);
-		const width = Math.max(icon, LABEL.width);
-		return { x: x - (width - icon) / 2, y, width, height: icon + LABEL.height };
+		const width = Math.max(icon, LABEL.width); const reach = copiesReach(resource, architecture, icon);
+		return { x: x - (width - icon) / 2, y, width: width + reach.x, height: icon + LABEL.height + reach.y };
 	};
 	const closed = (resource: Resource) => visualAncestors(architecture, resource).some(parent => isIconContainer(parent, 'visual'));
 	const shown = architecture.resources.filter(resource => !closed(resource));

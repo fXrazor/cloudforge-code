@@ -119,7 +119,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -326,6 +326,8 @@ export function Studio() {
 	const liveProjectionRef = useRef<LiveProjectionState>(liveProjection);
 	const liveFileValues = useRef<ReturnType<typeof parseResourceValues>>(undefined);
 	const nativeProjectionBase = useRef<Architecture | null>(null);
+	/** What the last refresh gave a place to, before its values said how many copies it makes. */
+	const justPlaced = useRef<ReadonlySet<string>>(new Set());
 	liveProjectionRef.current = liveProjection;
 	const [foundConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
 	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
@@ -893,6 +895,8 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
+					const standing = new Set(sameArch ? rekey(architectureRef.current)!.resources.map(resource => resource.id) : []);
+					justPlaced.current = new Set([...sameArch ? [...justPlaced.current].map(id => idMap.get(id) ?? id) : [], ...[...projected.unplaced].filter(id => !standing.has(id))]);
 					let rebaseBase = sameArch ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
 					nativeProjectionBase.current = null;
 					if (rebaseBase) {
@@ -1164,7 +1168,9 @@ export function Studio() {
 						break;
 					}
 					const last = lastFileValuesRef.current;
-					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs, liveSchemasRef.current, architectureRef.current.variables);
+					let hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs, liveSchemasRef.current, architectureRef.current.variables);
+					hydrated = makeRoomForCopies(hydrated, base, justPlaced.current, last?.architectureId !== graph.architectureId);
+					justPlaced.current = new Set();
 					lastFileValuesRef.current = { architectureId: graph.architectureId, values: parsed };
 					setScaffoldInventory(parseScaffoldInventory((incoming.values as { scaffold?: unknown } | null)?.scaffold));
 					sourceValuesRef.current = parsed;

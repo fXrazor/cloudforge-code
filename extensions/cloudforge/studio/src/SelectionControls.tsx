@@ -20,14 +20,15 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { HeaderColours } from './TableForm.tsx';
 import { TableContext } from './tableHost.ts';
 import { tableColours } from './schema.ts';
-import { SquarePen, FileCode2, MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack } from 'lucide-react';
+import { SquarePen, FileCode2, MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack, Workflow } from 'lucide-react';
+import { canLayOut } from './layOut.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
 import { selectionUnits } from './selectionGeometry.ts';
 import { resourceTitle } from './resourceNaming.ts';
 
-export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
+export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'layOut' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
 /** The alignment grid, row by row: across then down, each ending with its even spacing. */
 const alignChoices = [
 	['left', 'Align left', AlignStartVertical], ['center', 'Align horizontal centres', AlignCenterVertical], ['right', 'Align right', AlignEndVertical], ['horizontal', 'Equal horizontal gaps', AlignHorizontalDistributeCenter],
@@ -62,6 +63,7 @@ export function selectionActions(architecture: Architecture, ids: string[], hasC
 		{ id: 'saveAsComponent', label: 'Save as component', enabled: !!selected.length, section: 'structure', icon: ComponentIcon },
 		...(canSaveTemplate ? [{ id: 'saveAsTemplate' as const, label: 'Save selection as template…', enabled: architecture.resources.some(resource => ids.includes(resource.id)), section: 'structure' as const, icon: BookmarkPlus }] : []),
 		{ id: 'align-tidy', label: 'Tidy up spacing', enabled: units > 1 && editable, section: 'arrange', icon: LayoutGrid },
+		...(canLayOut(architecture, ids) ? [{ id: 'layOut' as const, label: 'Lay out by connections', enabled: true, section: 'arrange' as const, icon: Workflow }] : []),
 		{ id: 'front', label: 'Bring to front', enabled: editable, shortcut: 'Ctrl+Shift+]', section: 'arrange', icon: BringToFront }, { id: 'forward', label: 'Bring forward', enabled: editable, shortcut: 'Ctrl+]', section: 'arrange', icon: ArrowUpToLine },
 		{ id: 'backward', label: 'Send backward', enabled: editable, shortcut: 'Ctrl+[', section: 'arrange', icon: ArrowDownToLine }, { id: 'back', label: 'Send to back', enabled: editable, shortcut: 'Ctrl+Shift+[', section: 'arrange', icon: SendToBack },
 		{ id: 'fit', label: 'Zoom to selection', enabled: !!selected.length, shortcut: 'Shift+2', section: 'view', icon: Focus },

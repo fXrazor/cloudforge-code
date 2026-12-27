@@ -5,7 +5,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cloudOf, directBuild, DirectLane, examplesText, namedTypes, plainRequest, wholeDesignRequest, withCloud, type DirectCanvas } from '../src/aiStudio/directBuild.ts';
+import { cloudOf, directBuild, DirectLane, examplesText, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type DirectCanvas } from '../src/aiStudio/directBuild.ts';
+import { amountsText, parseAmounts, recallAll } from '../src/aiStudio/library.ts';
 import type { BridgeRequest } from '../src/aiStudio/aiStudioModel.ts';
 
 test('a plain request for one resource names its type, anything more is for the model', () => {
@@ -28,6 +29,24 @@ test('a plain request for one resource names its type, anything more is for the 
 	assert.deepEqual(['a vm', 'a vm on AWS'].map(text => withCloud(text, 'azurerm')), ['a vm azure', 'a vm on AWS']);
 	assert.deepEqual(namedTypes('add two VMs called web behind a network security group', 'azurerm'), ['azurerm_network_security_group', 'azurerm_linux_virtual_machine']);
 	assert.equal(cloudOf(['aws_vpc', 'azurerm_subnet', 'azurerm_key_vault', null]), 'azurerm');
+});
+
+test('a number in a plain request is not lost', () => {
+	for (const [text, type, many] of [
+		['add 5 vms', 'azurerm_linux_virtual_machine', 5], ['build me three linux virtual machines in azure', 'azurerm_linux_virtual_machine', 3], ['add 2 storage accounts please', 'azurerm_storage_account', 2],
+		['create 4 new s3 buckets on aws', 'aws_s3_bucket', 4], ['add 5 x vm', 'azurerm_linux_virtual_machine', 5], ['build a vm', 'azurerm_linux_virtual_machine', 1], ['add an s3 bucket', 'aws_s3_bucket', 1]
+	] as const) { assert.deepEqual([plainRequest(text, 'azurerm'), plainAmount(text)], [type, many], text); }
+	assert.equal(plainRequest('add 500 vms', 'azurerm'), undefined); assert.equal(plainAmount('build a vm and 5 databases with private endpoints?'), 1);
+	assert.deepEqual(parseAmounts({ amounts: { machine: 5, 'no good': 2, subnet: 0, disk: 1.5, vault: '3' } }), { machine: 5 });
+	assert.match(amountsText({ machine: 5 })!, /"quantities": \{"machine":5\}/); assert.equal(amountsText({}), undefined);
+});
+
+test('the numbers in a message go to the engine with what the library has', async () => {
+	const host = { callService: async () => ({ ok: true, value: { designs: [], blocks: [], amounts: { machine: 5 } } }) } as unknown as Parameters<typeof recallAll>[0];
+	assert.deepEqual(await recallAll(host, 'add 5 vms'), { pieces: [], amounts: { machine: 5 } });
+	const lane = new DirectLane({ plan: async () => undefined, land: async () => true, lookup: async () => undefined, draw: async () => undefined, amounts: async () => ({ machine: 5 }) });
+	assert.deepEqual(await lane.ask({ step: 'plan', text: 'add 5 vms behind a load balancer', tool: 'x_cloudforge_build' }), { change: true, facts: undefined, quantities: { machine: 5 } });
+	assert.deepEqual(await lane.ask({ step: 'plan', text: 'how do I add 5 vms?', tool: 'x_cloudforge_build' }), {});
 });
 
 const VM = `resource "azurerm_resource_group" "main" {

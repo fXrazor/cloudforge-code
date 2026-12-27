@@ -29,7 +29,7 @@ const around = (boxes: readonly { readonly x: number; readonly y: number; readon
 export function BuildDraftView({ draft, architecture }: { draft: BuildDraft; architecture: Architecture }) {
 	const flow = useReactFlow();
 	const bar = useRef<HTMLDivElement>(null);
-	const { boxes, lines } = useMemo(() => draftDrawing(draft.nodes, architecture), [draft.nodes, architecture]);
+	const { boxes, grown, lines } = useMemo(() => draftDrawing(draft.nodes, architecture), [draft.nodes, architecture]);
 	const show = () => {
 		const pane = bar.current?.closest('.react-flow')?.getBoundingClientRect();
 		if (!pane || !boxes.length) { return undefined; }
@@ -61,9 +61,10 @@ export function BuildDraftView({ draft, architecture }: { draft: BuildDraft; arc
 	return <>
 		<ViewportPortal>
 			<svg className="build-lines" aria-hidden="true">{lines.map(({ source, target, from, to }) => <path key={source + '>' + target} d={getBezierPath(floatingAnchors(from, to))[0]}/>)}</svg>
-			{boxes.map(box => <div key={box.address} className={'build-block' + (box.container ? ' is-box' : '') + (box.isNew ? '' : ' is-changed') + (colours.get(box.address) === undefined ? '' : ' colour-' + colours.get(box.address))} role="note" aria-label={`${box.isNew ? 'New' : 'Changed'}: ${box.address}`}
+			{grown.map(box => <div key={'grown ' + box.address} className="build-block is-box is-grown" aria-hidden="true" style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.width, height: box.height, zIndex: box.depth }}/>)}
+			{boxes.map(box => <div key={box.address} className={'build-block' + (box.container ? ' is-box' : '') + (box.isNew ? '' : ' is-changed') + (colours.get(box.address) === undefined ? '' : ' colour-' + colours.get(box.address))} role="note" aria-label={`${box.isNew ? 'New' : 'Changed'}: ${box.address}${box.copies ? `, ${box.copies} copies` : ''}`}
 				style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.width, height: box.height, zIndex: box.container ? box.depth : 40 }}>
-				<strong>{box.name}</strong><small>{label(box.type)}</small>
+				<strong>{box.name}</strong><small>{label(box.type)}</small>{box.copies && <span className="build-copies" aria-hidden="true">×{box.copies}</span>}
 			</div>)}
 		</ViewportPortal>
 		{!!players.length && <AgentPlayers players={players} boxOf={address => places.get(address)}/>}

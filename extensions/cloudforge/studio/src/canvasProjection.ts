@@ -18,6 +18,7 @@ import { shapeTextColor } from './shapes.ts';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { closedExtent, drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, resourceById, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
 import { infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
+import { copiesView, sameCopies } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { fieldDefinition, fieldExpression } from './fieldBindings.ts';
@@ -121,6 +122,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			boundName: fieldExpression(resource, { kind: 'name' }, architecture.variables, architecture),
 			boundRegion: fieldExpression(resource, { kind: 'region' }, architecture.variables, architecture),
 			settings, extent: isIconContainer(resource, mode) ? closedExtent(architecture, resource) : undefined,
+			copies: copiesView(resource, architecture, resourceIconSize(resource)),
 			cost: inputs.costs?.get(resource.id),
 			comment: inputs.comments?.get(resource.id),
 			onComment: inputs.onComment,
@@ -129,7 +131,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			id: resource.id, type: 'resource' as const, parentId: parent?.id,
 			style: container ? drawnDimensions(architecture, resource, mode) : mode === 'visual' ? { width: resourceIconSize(resource), height: resourceIconSize(resource), ...onFill(visualParentId(resource) ? undefined : textOn(frameOf.get(resource.id))) } : undefined,
 			position: { x: position.x - parentPosition.x, y: position.y - parentPosition.y },
-			data, ariaLabel: resourceTitle(resource, architecture) + ', ' + resourceDefinition(resource).label,
+			data, ariaLabel: resourceTitle(resource, architecture) + ', ' + resourceDefinition(resource).label + (data.copies ? '. ' + data.copies.title : ''),
 			selected: selected.has(resource.id),
 			draggable: mode === 'visual' && !(resource.canvasLocked || container && visualDescendants(architecture, resource.id).some(child => child.canvasLocked)),
 			connectable: mode === 'visual', deletable: mode === 'visual',
@@ -166,6 +168,7 @@ function sameData(a: CanvasNode, b: CanvasNode): boolean {
 	return x.resource === y.resource && x.mode === y.mode && x.dispatch === y.dispatch && x.onConnections === y.onConnections && x.onReview === y.onReview && x.variables === y.variables
 		&& x.origin.x === y.origin.x && x.origin.y === y.origin.y && x.childCount === y.childCount && x.extent?.x === y.extent?.x && x.extent?.y === y.extent?.y && x.extent?.width === y.extent?.width && x.extent?.height === y.extent?.height && x.incomingCount === y.incomingCount && x.outgoingCount === y.outgoingCount
 		&& x.boundName === y.boundName && x.boundRegion === y.boundRegion && sameArray(x.dependencies, y.dependencies)
+		&& sameCopies(x.copies, y.copies)
 		&& x.cost?.text === y.cost?.text && x.cost?.title === y.cost?.title
 		&& x.comment?.title === y.comment?.title && x.comment?.count === y.comment?.count && x.comment?.severity === y.comment?.severity && x.onComment === y.onComment
 		&& sameArray(x.findings, y.findings, (f, g) => f.id === g.id && f.message === g.message)

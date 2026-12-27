@@ -100,6 +100,25 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 32. **A design comes with its papers, written after the build.** The model writes the pages as text at the end of its answer, not through a tool: the resources are on the canvas first, no turn is added, and models that call tools badly can do it too. CloudForge files them only when the change is applied, and Undo takes them back unless somebody changed them.
 33. **An agent asks, it does not point at a button.** A change that takes nothing out lands by itself, with Undo. Any other one is a question: in the chat, where a plain yes or no answers it without a model, and in a dialogue on the canvas that stays until it is answered. In CloudForge Agents a yes makes the agent call `cloudforge_apply_change`. The service only notes that yes, and the desktop carries it out the way its own button does. In the Studio chat the desktop also checks that a message came after the change, so a model cannot make up the yes. In CloudForge Agents it cannot check that; every change can be undone. Agents that a person connected themselves may only suggest.
 34. **One set of sign-ins.** The Studio chat and CloudForge Agents use the accounts of this computer: the same Claude Code sign-in with the connection settings of its `settings.json` (gateway, key, Bedrock, Vertex), and the Claude account chosen in CloudForge Agents (`agents/claude-profiles/selected-host`). Only the settings of the two surfaces differ. The chat never asks for a command: when an account is not signed in it goes on with another connected model, or offers the agent settings. A separate Codex account chosen in CloudForge Agents is not followed yet.
+35. **The engine checks a design, not only its arguments.** A provider schema says that an argument is allowed. It does not say that five machines cannot share a network card, that a storage account has no dashes in its name, or that the person asked for five. That knowledge is in the service (`service/src/design/`), so it holds for every agent and every model.
+36. **A mistake is told once.** An agent that sends the same design again means it, and gets a warning with it. Otherwise a rule that is wrong in one case would stop the work for good.
+37. **Agents are told what is hard to read; they do not have to see it.** A model reads coordinates badly. `boardQuality.ts` measures overlaps and gives the edit that fixes them.
+
+## The right number, and a design that reads well
+
+| Step | Where |
+| --- | --- |
+| Reads "5 VMs", "three subnets" in a message | `design/amounts.rs`, answered as `amounts` by `recallLibrary` |
+| Sends the numbers with the build call | The chat tells the model (`amountsText` in `library.ts`), the plain way sends them itself (`directBuild.ts`), CloudForge Agents add them when the model forgot (`door.ts`), and the service reads the title when nobody did |
+| Makes one block five | `design/repeat.rs`: `count`, a number in each name, `[count.index]` in what refers to it, and the same for its network card and its associations. When there is no one right way, it changes nothing and the agent hears what is missing |
+| Checks the design | `design/review.rs`: too few, one name for all copies, names the cloud refuses, one network card for several machines, subnets outside their network or on top of each other |
+| Gives advice | The same file: one or two sentences about what usually goes with a new resource. Never a reason to refuse |
+| Tells an agent about one type | `cloudforge_explain_resource`, `design`: from `design/facts.json` |
+| Places and draws it | `copies.ts`, `placeInContainer` in `serviceAdapter.ts`, `layOut.ts` |
+
+To add a resource type to the facts, edit `design/facts.json`: its kind and the words people use, how its name must look, what goes with it. The tests check the file, and hold every design of the library to the rules.
+
+What it was made from: HashiCorp on [count](https://developer.hashicorp.com/terraform/language/meta-arguments/count), Microsoft on [diagrams](https://learn.microsoft.com/en-ca/azure/well-architected/architect-role/design-diagrams), [names](https://docs.azure.cn/en-us/azure-resource-manager/management/resource-name-rules) and [subnets](https://learn.microsoft.com/en-us/azure/networking/design-guide/vnets-subnets), Amazon on [bucket names](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html), Anthropic on [tools for agents](https://anthropic.com/engineering/writing-tools-for-agents), and a [study](https://arxiv.org/html/2512.14792) in which structured knowledge about the configuration raised correct Terraform from 27% to 63%.
 
 ## From a message to a changed file
 

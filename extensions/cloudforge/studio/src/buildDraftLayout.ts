@@ -5,11 +5,11 @@
 
 import type { Architecture } from './model.ts';
 import { guidedProjection, type PreviewBox, type PreviewLine, type ProposedNode } from './guidedProjection.ts';
-import { visualParentId } from './resourceHierarchy.ts';
+import { drawnDimensions, visualParentId } from './resourceHierarchy.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 
-export interface DraftNode { readonly address: string; readonly dependsOn: readonly string[] }
-export interface DraftDrawing { readonly boxes: readonly (PreviewBox & { readonly isNew: boolean })[]; readonly lines: readonly (PreviewLine & { readonly from: PreviewBox; readonly to: PreviewBox })[] }
+export interface DraftNode { readonly address: string; readonly dependsOn: readonly string[]; readonly copies?: number }
+export interface DraftDrawing { readonly boxes: readonly (PreviewBox & { readonly isNew: boolean; readonly copies?: number })[]; /** Boxes on the canvas that get larger to hold what is new. */ readonly grown: readonly PreviewBox[]; readonly lines: readonly (PreviewLine & { readonly from: PreviewBox; readonly to: PreviewBox })[] }
 
 /** Above this, only what the design is connected to counts for the layout, so that it stays quick while it grows. */
 const MANY = 300;
@@ -35,8 +35,15 @@ export function draftDrawing(draft: readonly DraftNode[], current: Architecture)
 	const { boxes, lines } = guidedProjection([...existing, ...fresh], current);
 	const added = new Set(fresh.map(node => node.address));
 	const changed = new Set(draft.filter(node => here.has(node.address)).map(node => node.address));
+	const copies = new Map(draft.flatMap(node => node.copies ? [[node.address, node.copies] as const] : []));
+	const grown = boxes.filter(box => {
+		const now = box.container && here.has(box.address) && current.resources.find(resource => identity.get(resource.id) === box.address); if (!now) { return false; }
+		const size = drawnDimensions(current, now, 'visual'); const at = now.positions.visual;
+		return box.x + box.width > at.x + size.width + 1 || box.y + box.height > at.y + size.height + 1;
+	});
 	return {
-		boxes: boxes.filter(box => added.has(box.address) || changed.has(box.address)).map(box => ({ ...box, isNew: added.has(box.address) })),
+		grown,
+		boxes: boxes.filter(box => added.has(box.address) || changed.has(box.address)).map(box => ({ ...box, isNew: added.has(box.address), ...(copies.has(box.address) ? { copies: copies.get(box.address)! } : {}) })),
 		lines: lines.filter(line => added.has(line.source) || added.has(line.target))
 			.map(line => ({ ...line, from: boxes.find(box => box.address === line.source)!, to: boxes.find(box => box.address === line.target)! }))
 	};
