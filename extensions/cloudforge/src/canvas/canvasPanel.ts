@@ -81,7 +81,8 @@ import {
 	type CanvasAsk,
 	type CanvasCommentAction,
 	type ExtensionToWebviewMessage,
-	type WebviewToExtensionMessage
+	type WebviewToExtensionMessage,
+	type CanvasEditCommand,
 } from './protocol';
 import type { FormSchema } from './schemaForm';
 import type { FromCanvasPages, ToCanvasPages } from '../documents/pageProtocol';
@@ -298,8 +299,11 @@ export interface CanvasPanelHost {
 	onSaveAsNewArchitecture?(files: readonly SaveAllFile[], layout: Record<string, unknown>): Promise<void>;
 	/** Renames the open architecture in its project; resolves with an error message on failure. */
 	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
-	onToggleFocusMode?(active?: boolean): Promise<boolean>;
-	isFocusModeActive?(): boolean;
+	/** Focus mode of the window that shows this editor column. The workbench has the state; `refreshFocusMode` brings news of it. */
+	onSetFocusMode?(column: ViewColumn | undefined, active: boolean): Promise<void>;
+	hasFocusMode?(column: ViewColumn | undefined): boolean;
+	/** Leaves focus mode when it was turned on from the canvas, which hides the tabs. Zen Mode that was turned on otherwise stays. */
+	leaveCanvasFocusMode?(column: ViewColumn | undefined): Promise<void>;
 	/** Called when the Studio webview finishes initializing for the active graph. */
 	onCanvasReady?(graph: CanvasGraphSnapshot): void;
 }
@@ -633,12 +637,24 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.post({ type: 'notice', notice });
 	}
 
-	/** Synchronizes Canvas Focus Mode state into the open canvas topbar. */
-	setFocusMode(active: boolean): void {
+	/** Where the canvas is, also while another tab covers it. */
+	get column(): ViewColumn | undefined {
+		return this.panel?.viewColumn;
+	}
+
+	/** Shows on the Focus button whether the window of this canvas is in focus mode. */
+	refreshFocusMode(): void {
 		if (!this.panel || !this.ready) {
 			return;
 		}
-		this.post({ type: 'focusModeChanged', active });
+		this.post({ type: 'focusModeChanged', active: !!this.host.hasFocusMode?.(this.column) });
+	}
+
+	/** A command of the Edit menu, for what is selected on this canvas. */
+	runEditCommand(command: CanvasEditCommand): void {
+		if (this.panel?.active && this.ready) {
+			this.post({ type: 'editCommand', command });
+		}
 	}
 
 	/** Triggers a validation run inside the Architecture Canvas Webview. */
@@ -866,7 +882,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 			const handled = this.handleMessage(asked ? rest : raw);
 			void (asked ? handled.finally(() => { if (this.panel === panel) { this.post({ type: 'workDone', work }); } }) : handled);
 		});
+		let column = panel.viewColumn;
 		const visibilityListener = panel.onDidChangeViewState(({ webviewPanel }) => {
+			if (webviewPanel.viewColumn !== column) {
+				column = webviewPanel.viewColumn;
+				this.refreshFocusMode();
+			}
 			if (webviewPanel.active) {
 				void commands.executeCommand('setContext', 'cloudforge.studioDirty', this.dirty);
 				void this.ensureActiveScope();
@@ -905,9 +926,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.pendingStartIntent = undefined;
 				if (!this.graph || !this.tab || this.tab.isCurrent(this.graph)) {
 					void this.host.onCancelValidation?.();
-					if (this.host.isFocusModeActive?.()) {
-						void this.host.onToggleFocusMode?.(false);
-					}
+					void this.host.leaveCanvasFocusMode?.(column);
 				}
 				this.tab?.close();
 			}
@@ -1126,7 +1145,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.cloudDrift) {
 					this.post({ type: 'cloudDrift', drift: this.cloudDrift });
 				}
-				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
+				this.refreshFocusMode();
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
 					const fieldPath = this.pendingSelectFieldPath;
@@ -1228,15 +1247,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					await this.host.onRefresh(this.graph.workspaceId, this.graph.architectureId);
 				}
 				return;
-			case 'toggleFocusMode': {
-				if (this.host.onToggleFocusMode) {
-					const active = await this.host.onToggleFocusMode(message.active);
-					if (this.panel && this.ready) {
-						this.post({ type: 'focusModeChanged', active });
-					}
-				}
+			case 'toggleFocusMode':
+				await this.host.onSetFocusMode?.(this.column, message.active ?? !this.host.hasFocusMode?.(this.column));
 				return;
-			}
 			case 'requestValidation': {
 				const graph = this.graph;
 				if (!graph) {
@@ -2340,12 +2353,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (!graph || !this.host.onOpenSourceLocation) {
 					return;
 				}
-				if (this.host.isFocusModeActive?.() && this.host.onToggleFocusMode) {
-					const active = await this.host.onToggleFocusMode(false);
-					if (this.panel && this.ready) {
-						this.post({ type: 'focusModeChanged', active });
-					}
-				}
+				await this.host.leaveCanvasFocusMode?.(this.column);
 				const errorCode = await this.host.onOpenSourceLocation(graph.workspaceId, graph.architectureId, message.sourceRevision, message.fileName, message.line, message.column);
 				if (errorCode === 'STALE_SOURCE') {
 					await this.refreshAfterStaleSource(graph);
@@ -2362,12 +2370,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (!graph) {
 					return;
 				}
-				if (this.host.isFocusModeActive?.() && this.host.onToggleFocusMode) {
-					const active = await this.host.onToggleFocusMode(false);
-					if (this.panel && this.ready) {
-						this.post({ type: 'focusModeChanged', active });
-					}
-				}
+				await this.host.leaveCanvasFocusMode?.(this.column);
 				const errorCode = await this.host.onOpenSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.nodeId);
 				if (errorCode === 'STALE_SOURCE') {
 					await this.refreshAfterStaleSource(graph);
@@ -2871,7 +2874,15 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	selectNode(nodeId: string | null): void { this.active().selectNode(nodeId); }
-	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
+	get column(): ViewColumn | undefined { return this.active().column; }
+	refreshFocusMode(): void {
+		for (const { panel } of this.tabs.values()) { panel.refreshFocusMode(); }
+		this.start.refreshFocusMode();
+	}
+	runEditCommand(command: CanvasEditCommand): void {
+		for (const { panel } of this.tabs.values()) { panel.runEditCommand(command); }
+		this.start.runEditCommand(command);
+	}
 	cancelValidation(): void { this.active().cancelValidation(); }
 	refreshCatalogueTypes(): void {
 		for (const { panel } of this.tabs.values()) { panel.refreshCatalogueTypes(); }

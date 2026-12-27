@@ -1,5 +1,23 @@
 # CloudForge Code OSS handoff
 
+## Focus mode is Zen Mode, and the canvas uses the workbench's own functions, 27 December 2026
+
+Claude, branch `claude/project-thread-mmaqe0`. Not in an installer. Reported by Dale: Zen Mode and the Focus button each kept their own state, so after one of them the other did the opposite of what it showed.
+
+- **One state.** `src/vs/workbench/contrib/cloudForge/electron-browser/cloudForgeCanvas.contribution.ts` is the only place that knows it, read from the layout service. The extension follows through `_cloudforge.focusModeChanged` (`src/canvas/focusState.ts`) and keeps nothing itself. Do not add a flag of your own.
+- Focus from the canvas also hides the tabs and uses the full width. It no longer writes `zenMode.showTabs` and `zenMode.centerLayout` into the workspace settings, where they stayed behind when the window closed in focus mode. It survives a reload.
+- A canvas in a window of its own makes that window full screen, instead of putting the main window in Zen Mode. The state goes by editor column.
+- Opening a source file or closing the canvas leaves focus mode only when it was turned on from the canvas. Zen Mode turned on otherwise stays.
+
+The same kind of fault elsewhere:
+
+- **Edit menu** (Undo, Redo, Copy, Cut, Paste, Select All) did nothing on the canvas. It now does what the shortcut does there (`studio/src/editCommand.ts`), and still edits text when a text box has the focus. Ctrl+Y was on the Redo button's label but did not work.
+- **File > Save** did nothing on the canvas. It is now the same as Ctrl+S there. Save All still leaves the canvas alone, because the Restore Center runs it.
+- **Light and dark**: the canvas saved its look on opening and never followed the workbench again. It follows until its own button makes it different (`studio/src/canvasTheme.ts`), so an own theme for the canvas is still possible.
+- **Page panes**: hiding the last pane of a side closed the wrong side after a pane was dragged by its title. The side is now asked of the workbench.
+
+Checked in the cloud: Studio 1,024 and extension 869 tests (1 skipped), type checks, 2 new workbench tests, and the real workbench in Chromium with a stand-in canvas: Focus, Zen Mode, Esc Esc, centered layout, reload, own window, the menus. The Studio build separately for themes and edit commands. Not run: the Windows app. Dragging a page pane was not tried, only the question to the workbench. With `window.titleBarStyle: native` the Edit menu still goes the old way.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

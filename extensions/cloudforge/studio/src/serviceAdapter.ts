@@ -1501,7 +1501,7 @@ export function buildHostViewState(params: {
 	readonly libraryProvider?: Provider;
 	readonly architecture: Architecture;
 	readonly mode: 'visual' | 'technical';
-	readonly theme: 'light' | 'dark';
+	readonly theme: 'workbench' | 'light' | 'dark';
 	readonly selectedId: string;
 	readonly focusedWorkspaceOpen: boolean;
 	readonly inspectorOpen: boolean;

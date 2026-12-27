@@ -121,6 +121,10 @@ export const canvasCommentActions = ['open', 'resolve', 'ask', 'applied', 'dismi
 export type CanvasCommentAction = typeof canvasCommentActions[number];
 
 export type CanvasViewMode = 'visual' | 'technical';
+export const canvasEditCommands = ['undo', 'redo', 'selectAll', 'copy', 'cut', 'paste'] as const;
+export type CanvasEditCommand = typeof canvasEditCommands[number];
+export const isCanvasEditCommand = (value: unknown): value is CanvasEditCommand => (canvasEditCommands as readonly unknown[]).includes(value);
+
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
 export type CanvasGridMode = 'lines' | 'dots' | 'none';
 export type ArchitectureLayer = 'infrastructure' | 'platforms' | 'applications' | 'security' | 'operations';
@@ -1551,6 +1555,11 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'focusModeChanged';
 		readonly active: boolean;
+	}
+	| {
+		/** Chosen in the Edit menu of the workbench. The page does what the shortcut does there. */
+		readonly type: 'editCommand';
+		readonly command: CanvasEditCommand;
 	}
 	| {
 		/** Ctrl+S / Cmd+S while the Studio has focus: save the canvas changes to the Terraform files. */

@@ -119,6 +119,8 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { catalogueEstimate, createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
+import { chooseTheme, workbenchTheme, type CanvasThemeChoice } from './canvasTheme.ts';
+import { runEditCommand } from './editCommand.ts';
 import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
@@ -190,13 +192,9 @@ interface PendingTemplateLayout {
 
 const TEMPLATE_LAYOUT_WAIT_MS = 30_000;
 
-function detectInitialTheme(isHosted: boolean): 'light' | 'dark' {
-	if (!isHosted || typeof document === 'undefined') {
-		return 'light';
-	}
-	return document.body.classList.contains('vscode-dark') || document.body.classList.contains('vscode-high-contrast')
-		? 'dark'
-		: 'light';
+/** The look of the workbench. In a browser of its own, Studio starts light. */
+function readWorkbenchTheme(isHosted: boolean): 'light' | 'dark' {
+	return isHosted && typeof document !== 'undefined' ? workbenchTheme(document.body.classList) : 'light';
 }
 
 /** Smallest right panel width: the Code, Issues, History and Deploy tabs fit on one row. */
@@ -224,7 +222,16 @@ export function Studio() {
 	const modeRef = useRef(mode); modeRef.current = mode;
 	/** The Technical view shows the changes itself, so their panel stays closed. */
 	const changesShownRef = useRef(false); const changesShown = mode === 'technical' && graphPresentation.overlay === 'plan'; changesShownRef.current = changesShown;
-	const [theme, setTheme] = useState<'light' | 'dark'>(() => detectInitialTheme(hostBridge.isHosted));
+	// The canvas follows the workbench until its own light or dark button makes it different.
+	const [followedTheme, setFollowedTheme] = useState(() => readWorkbenchTheme(hostBridge.isHosted));
+	const [themeChoice, setThemeChoice] = useState<CanvasThemeChoice>('workbench');
+	const theme = themeChoice === 'workbench' ? followedTheme : themeChoice;
+	useEffect(() => {
+		if (!hostBridge.isHosted) { return; }
+		const observer = new MutationObserver(() => setFollowedTheme(readWorkbenchTheme(true)));
+		observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+		return () => observer.disconnect();
+	}, [hostBridge]);
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
 	const selectedId = selectedIds.length === 1 ? selectedIds[0] : '';
 	const setSelectedId = useCallback((id: string) => setSelectedIds(id ? [id] : []), []);
@@ -916,10 +923,8 @@ export function Studio() {
 					if (incoming.viewState?.mode) {
 						setMode(incoming.viewState.mode);
 					}
-					if (incoming.viewState?.theme === 'light' || incoming.viewState?.theme === 'dark') {
-						setTheme(incoming.viewState.theme);
-					} else if (incoming.viewState?.theme === 'workbench') {
-						setTheme(detectInitialTheme(true));
+					if (incoming.viewState?.theme) {
+						setThemeChoice(incoming.viewState.theme === 'workbench' ? 'workbench' : chooseTheme(incoming.viewState.theme, readWorkbenchTheme(true)));
 					}
 					// The host's copy of the view is a moment old: a refresh must not open a closed panel or bring an old view back.
 					if (!sameArch && typeof incoming.viewState?.inspectorOpen === 'boolean') {
@@ -1800,6 +1805,9 @@ export function Studio() {
 				case 'focusModeChanged':
 					setFocusMode(incoming.active);
 					break;
+				case 'editCommand':
+					runEditCommand(incoming.command);
+					break;
 				case 'requestSave':
 					keyboardSaveRef.current();
 					break;
@@ -1864,7 +1872,7 @@ export function Studio() {
 					libraryProvider,
 					architecture,
 					mode,
-					theme,
+					theme: themeChoice,
 					selectedId,
 					focusedWorkspaceOpen: workspaceOpen,
 					inspectorOpen,
@@ -1884,7 +1892,7 @@ export function Studio() {
 		}
 		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
-	}, [hostBridge, hostSnapshot, architecture, mode, theme, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation]);
+	}, [hostBridge, hostSnapshot, architecture, mode, themeChoice, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation]);
 
 	// Panning and zooming change nothing else, so they are saved on their own.
 	const canvasViewMoved = useCallback(() => {
@@ -3350,7 +3358,7 @@ export function Studio() {
 			<VisualTopbar architecture={architecture} exported={exported} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
      libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount - inputsNeeded} inputsNeeded={inputsNeeded} onInputs={() => { setInspectorOpen(true); setInspectorCategory('variables'); setDetailTab('form'); }} onIssues={showIssues} onDeployPanel={showDeploy}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
-     theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
+     theme={theme} onTheme={() => setThemeChoice(chooseTheme(theme === 'light' ? 'dark' : 'light', followedTheme))}
 				onRename={renameArchitecture}
 				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle} onOpenDocument={file => { void file.text().then(receiveDocument); }} onDatabaseText={() => { setDocumentOpen(false); setSchemaOpen({}); }} onImportDrawing={file => { void file.text().then(text => isDrawio(text) ? addDrawio(text) : /\.(?:sql|dbml|mmd)$/i.test(file.name) ? addDrawingText(text) : 'That is not a draw.io file.').then(wrong => { if (wrong) { setMessage(wrong); } }); }}
 				canPresent={canvasShown} onPresent={() => { setDocumentOpen(false); setPresenting(true); }} documentOpen={documentOpen} onDocument={() => { if (mode !== 'visual') { switchMode('visual'); } setDocumentOpen(value => !value); }} onToggleLibrary={() => { setPatternsOpen(false); setLibraryOpen(value => !value); }} onToggleInspector={() => setInspectorOpen(value => !value)}
@@ -3415,7 +3423,7 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined}
 							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
-							agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+							agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={chosen => setThemeChoice(chooseTheme(chosen, followedTheme))} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={canvasViewMoved}
 							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!schemaKind(text) && !isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}

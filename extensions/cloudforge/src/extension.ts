@@ -13,7 +13,6 @@ import {
 	CodeAction,
 	CodeActionKind,
 	commands,
-	ConfigurationTarget,
 	Diagnostic,
 	DiagnosticSeverity,
 	env,
@@ -91,6 +90,7 @@ import {
 import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type WorkspacePresetId } from './project/workspacePresets';
 import { explainResource } from './canvas/advisorRecipes';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
+import { hasFocusMode, parseFocusState } from './canvas/focusState';
 import { CanvasBackupStore } from './canvas/canvasBackup';
 import { registerRevisionTimeline, registerSessionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
 import { ComponentShelf } from './sketches/componentShelf';
@@ -102,7 +102,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDeployContext, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasAzureVmPricesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isCanvasEditCommand, isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDeployContext, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasAzureVmPricesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { AZURE_RETAIL_PRICES_SOURCE, fetchAzureVmPrices, normalizePriceCurrency, parseAzureVmPricesPayload } from './pricing/azureRetailPrices';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
@@ -2870,55 +2870,31 @@ export function activate(context: ExtensionContext): void {
 		return adapted;
 	}
 
-	let focusModeActive = false;
-	let savedZenCenterLayout: { readonly hadWorkspace: boolean; readonly value: unknown } | undefined;
-	let savedZenShowTabs: { readonly hadWorkspace: boolean; readonly value: unknown } | undefined;
+	/** Focus mode is Zen Mode, or a full screen window for a canvas in a window of its own. The workbench keeps the state. */
+	let focusState = parseFocusState(undefined);
 
-	async function setCanvasFocusMode(desired?: boolean): Promise<boolean> {
-		const next = desired === undefined ? !focusModeActive : desired;
-		if (next === focusModeActive) {
-			return focusModeActive;
-		}
-		const zenConfig = workspace.getConfiguration('zenMode');
-		const hasWorkspace = (workspace.workspaceFolders?.length ?? 0) > 0;
-		const target = hasWorkspace ? ConfigurationTarget.Workspace : ConfigurationTarget.Global;
-		if (next) {
-			const centerInspect = zenConfig.inspect<boolean>('centerLayout');
-			const tabsInspect = zenConfig.inspect<string>('showTabs');
-			savedZenCenterLayout = { hadWorkspace: hasWorkspace, value: hasWorkspace ? centerInspect?.workspaceValue : centerInspect?.globalValue };
-			savedZenShowTabs = { hadWorkspace: hasWorkspace, value: hasWorkspace ? tabsInspect?.workspaceValue : tabsInspect?.globalValue };
-			try {
-				// Fire-and-forget: don't block the (slow) Zen transition on settings-file writes.
-				void zenConfig.update('centerLayout', false, target).then(undefined, () => undefined);
-				void zenConfig.update('showTabs', 'none', target).then(undefined, () => undefined);
-			} catch {
-				// Proceed with Zen Mode even if settings are read-only.
-			}
+	function followFocusState(state: unknown): void {
+		focusState = parseFocusState(state);
+		canvas.refreshFocusMode();
+	}
+
+	/** Without a column this is about the main window. */
+	async function setFocusMode(column: number | undefined, active: boolean): Promise<void> {
+		followFocusState(await commands.executeCommand('_cloudforge.setFocusMode', column, active));
+	}
+
+	async function toggleCanvasFocusMode(desired?: boolean): Promise<void> {
+		if (desired ?? !hasFocusMode(focusState, canvas.column)) {
 			const graph = provider.getGraph();
 			canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
-			await commands.executeCommand('workbench.action.toggleZenMode');
-			focusModeActive = true;
-			canvas.setFocusMode(true);
+			await setFocusMode(canvas.column, true);
 		} else {
-			focusModeActive = false;
-			try {
-				await commands.executeCommand('workbench.action.toggleZenMode');
-			} finally {
-				const restoreTarget = savedZenCenterLayout?.hadWorkspace ? ConfigurationTarget.Workspace : ConfigurationTarget.Global;
-				// Fire-and-forget the restore so exiting focus mode isn't blocked on settings writes.
-				if (savedZenCenterLayout !== undefined) {
-					void zenConfig.update('centerLayout', savedZenCenterLayout.value, restoreTarget).then(undefined, () => undefined);
-					savedZenCenterLayout = undefined;
-				}
-				if (savedZenShowTabs !== undefined) {
-					void zenConfig.update('showTabs', savedZenShowTabs.value, restoreTarget).then(undefined, () => undefined);
-					savedZenShowTabs = undefined;
-				}
-			}
-			canvas.setFocusMode(false);
+			await setFocusMode(canvas.column, false);
 		}
-		return focusModeActive;
 	}
+
+	context.subscriptions.push(commands.registerCommand('_cloudforge.focusModeChanged', followFocusState));
+	void commands.executeCommand('_cloudforge.readFocusMode').then(followFocusState, () => undefined);
 
 	/** Reloads the open architecture and rebases the canvas. A history restore does not use this. */
 	async function reloadOpenArchitecture(workspaceId: string, architectureId: string): Promise<ArchitectureGraph | undefined> {
@@ -3709,8 +3685,11 @@ export function activate(context: ExtensionContext): void {
 				canvas.refreshStartScreen(true);
 			}
 		},
-		onToggleFocusMode: setCanvasFocusMode,
-		isFocusModeActive: () => focusModeActive,
+		onSetFocusMode: setFocusMode,
+		hasFocusMode: column => hasFocusMode(focusState, column),
+		leaveCanvasFocusMode: async column => {
+			if (focusState.fromCanvas && hasFocusMode(focusState, column)) { await setFocusMode(undefined, false); }
+		},
 		onCanvasReady(readyGraph) {
 			const active = provider.getGraph();
 			if (active && active.workspaceId === readyGraph.workspaceId && active.architectureId === readyGraph.architectureId) {
@@ -3969,12 +3948,11 @@ export function activate(context: ExtensionContext): void {
 		const preset = findWorkspacePreset(presetId);
 		const graph = provider.getGraph();
 		if (preset.focusMode) {
-			canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
-			await setCanvasFocusMode(true);
+			await toggleCanvasFocusMode(true);
 			return;
 		}
-		if (focusModeActive) {
-			await setCanvasFocusMode(false);
+		if (focusState.zen) {
+			await setFocusMode(undefined, false);
 		}
 		if (preset.hideSecondarySidebar) {
 			await commands.executeCommand('workbench.action.closeAuxiliaryBar').then(undefined, () => undefined);
@@ -4004,18 +3982,11 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	context.subscriptions.push(commands.registerCommand('cloudforge.toggleCanvasFocusMode', () => {
-		return setCanvasFocusMode();
+		return toggleCanvasFocusMode();
 	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.applyWorkspacePreset', (presetId?: unknown) => {
 		return applyWorkspacePreset(presetId);
 	}));
-	context.subscriptions.push({
-		dispose() {
-			if (focusModeActive) {
-				void setCanvasFocusMode(false);
-			}
-		}
-	});
 	// Live reverse sync: saving a Terraform source file in Code OSS refreshes the open CloudForge Canvas.
 	let tfSaveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 	let beforeRefresh: (() => Promise<void>) | undefined;
@@ -4135,6 +4106,11 @@ export function activate(context: ExtensionContext): void {
 			liveProjectionCoordinator.dispose();
 		}
 	});
+	// File > Save and the Edit menu of the workbench, while the canvas is in front.
+	context.subscriptions.push(
+		commands.registerCommand('_cloudforge.canvasSave', () => canvas.requestSave()),
+		commands.registerCommand('_cloudforge.canvasEdit', (command: unknown) => { if (isCanvasEditCommand(command)) { canvas.runEditCommand(command); } }),
+	);
 	// Ctrl+S / Cmd+S in the Studio tab saves canvas changes to the .tf files, the same as its Save button.
 	context.subscriptions.push(commands.registerCommand('cloudforge.saveStudio', async () => {
 		if (!canvas.requestSave()) {
@@ -8556,7 +8532,7 @@ export function activate(context: ExtensionContext): void {
 			const graph = provider.getGraph();
 			canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
 			if (focusMode) {
-				await setCanvasFocusMode(true);
+				await setFocusMode(canvas.column, true);
 			}
 		},
 		async validateArchitecture() {

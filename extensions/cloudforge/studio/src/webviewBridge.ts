@@ -12,6 +12,7 @@
  * preview (`pnpm dev`), `acquireVsCodeApi` is absent and Studio stays in in-memory sample mode.
  */
 
+import type { CanvasEditCommand } from './editCommand.ts';
 import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
 import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
 import type { CloudDriftView, PlannedChange } from '../../src/deploy/cloudDrift.ts';
@@ -1038,6 +1039,8 @@ export type HostInboundMessage =
 	| { readonly type: 'applyTemplateLayout'; readonly architectureId: string; readonly templateName: string; readonly layout: unknown; readonly remaps: Readonly<Record<string, string>>; readonly placement: 'beside' | 'asIs' }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
 	| { readonly type: 'requestSave' }
+	/** Chosen in the Edit menu of the workbench. */
+	| { readonly type: 'editCommand'; readonly command: CanvasEditCommand }
 	| { readonly type: 'architectureRenamed'; readonly ok: boolean; readonly name: string; readonly message?: string }
 	/** A JSON document opened with openJsonGraph was saved in its editor. */
 	| { readonly type: 'jsonDocumentSaved'; readonly nodeId: string; readonly attribute: string; readonly content: string };
