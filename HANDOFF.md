@@ -1,5 +1,50 @@
 # CloudForge Code OSS handoff
 
+## Where everything stands, 27 December 2026, evening
+
+Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
+
+| Repository | Branch | Commit | Pull requests of today, second round |
+| --- | --- | --- | --- |
+| cloudforge-code | `main` | the merge that brought this section | 153 to 160 |
+| cloudforge-backend | `main` | `a770cd2c` | 68 to 72, joined in 73 |
+| cloudforge-agent | `dev` | `af885529` | 30 and 31, joined in 32 |
+| cloudforge-templates | `main` | `fddeb379` | 8 |
+| cloudforge-orca | `main` | `ba85f78e` | none, unchanged |
+
+These belong together. Build an installer from all of them, never from one alone.
+
+| What | Pull requests | Section below |
+| --- | --- | --- |
+| Focus and Zen Mode are one state; the Edit menu, Save and the theme work on the canvas | code 153 | Focus mode is Zen Mode |
+| Project graph, one index for all agents, several architectures by one agent | code 154, backend 68, agent 30 | One index of a project |
+| Session history on the canvas, a larger Restore Center, cleaning up a history | code 155, backend 69 | Session history |
+| Deleted projects are marked, and come back from their history | code 156, backend 70 | Deleted projects |
+| TFLint, checks for every change by an agent, false errors, Modified | code 157, backend 71, agent 31 | TFLint after every change |
+| Skills and tokens in the agent settings, a removal that stayed in the file | code 157, backend 71, agent 31 | Skills and tokens |
+| The AI and CloudForge Agents start in the background | code 158 | The AI starts in the background |
+| Copies of a block get their own room | code 159 | Room for the copies |
+| Every block and template in plain words | code 160, backend 72, templates 8 | Explanations in plain words |
+
+The sections were written on each branch before the merge. Where one says "Merge the backend first" or expects conflicts, that is done.
+
+Settled while joining, so that nobody undoes it:
+
+- The new tools of 154 are in the switches of 157 (`TOOL_GROUPS` in `aiStudio/agentParts.ts`). Looking things up (`cloudforge_explore`) has no switch. A new tool of the service needs a line there.
+- The agents' rules are the list in `packages/cloudforge-plugin/choices.ts` of cloudforge-agent, no longer in `index.ts`.
+- `historyPanel.test.ts` is gone on purpose: 155 replaced that panel.
+- Decisions 46 and 47 of pull request 158 are 50 and 51 now in docs/cloudforge/agent-and-quiz-studio.md.
+
+Checked on the joined code, in the cloud: Studio 1,068 tests, extension 926 (1 skipped), both type checks and the Studio build. Service channel test: 49 pass and 6 need Windows paths, as before. Backend under Wine: only the 9 tests fail that Wine cannot run. Agent: 96 tests. Not run: the Windows app, a real model, the workbench tests in Chromium after the join.
+
+Still open, most useful first:
+
+1. Try the Windows app with all of this. The checklists are in the project's files, one folder for each piece of work.
+2. In progress: CloudForge's own Terraform checks (sizes, option values, names) from the data the clouds publish. TFLint stays an optional extra.
+3. Stories in plain words for the other templates, and a signed catalogue release for the 4 online ones that have one.
+4. Dale decides: in the template `app-gateway-waf-hub` the network rules of the `endpoints` subnet have no effect until `private_endpoint_network_policies` is set.
+5. cloudforge-templates 2, 3 and 4 (Dependabot, GitHub Actions) are left open. They are major versions: read what changed first.
+
 ## Focus mode is Zen Mode, and the canvas uses the workbench's own functions, 27 December 2026
 
 Claude, branch `claude/project-thread-mmaqe0`. Not in an installer. Reported by Dale: Zen Mode and the Focus button each kept their own state, so after one of them the other did the opposite of what it showed.
@@ -100,7 +145,7 @@ Likely small conflicts with #155 and backend #69 in the history files, `controll
 
 ## Skills and tokens in the agent settings, and a removal that stayed in the file, 27 December 2026
 
-Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, in the same open pull requests as the TFLint work below (code 157, backend 71, agent 31). Not merged, not in an installer. Each works alone, but the token savings and the removal need all three. Dale asked what uses the tokens, for switches, a graph and fewer tabs.
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, in the same pull requests as the TFLint work below (code 157, backend 71, agent 31). Merged, not in an installer. Each works alone, but the token savings and the removal need all three. Dale asked what uses the tokens, for switches, a graph and fewer tabs.
 
 - **Bug: "Remove X" said "On the canvas" and the block stayed in the file.** Decision 49. `applyProposalGuarded` in `learningPanel.ts`; `focused_save.rs` in the service. The question before a suggested change on the Learning page now names what is taken out.
 - **Skills and tokens** is a new page in the agent settings: a bar of what a message carries, a switch for each skill and tool, all installed ones always listed. `aiStudio/agentParts.ts`, decisions 46 and 47. The chat's meter has a button to it.
@@ -112,7 +157,7 @@ Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-bac
 
 ## TFLint after every change, false errors and Modified, 27 December 2026
 
-Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Pull requests 153 to 156 were open at the same time; expect small conflicts in this file, `extension.ts`, `App.tsx` and `studio/package.json`.
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged, not in an installer.
 
 - False errors: the form said "Set one of http_listener or listener" for a listener in a `dynamic` block. The canvas does not show such blocks, nor lines the service hides, and the checks took them as missing. `Resource.setInFile` now names what is only in the file (`resourceValues.ts`); it is never written. Data sources were asked for the arguments of the resource, and an ARN of a policy that AWS manages was refused. In the 50 built-in templates 25 errors became 0.
 - A block from a file showed CloudForge's example for an argument the file leaves out, such as the address range 10.20.0.0/16 on a network with an address pool. It shows none now.
@@ -131,7 +176,7 @@ Claude, branch `claude/project-thread-jz3hjv` in cloudforge-code only. Not in an
 - The AI Studio button in the status bar spins, warns or shows its usual icon, and the tooltip names both parts (`readiness.ts`).
 - `agentsServer.ts`: windows that open together, and a reload while the old server still closes, used to end in a stack trace ("already owns the data root"). Now the later one waits and joins. A window that joined notices when the server is gone and starts its own.
 - Setting `cloudforge.aiStudio.startInBackground` (on). Less than 2 GB free: starts when opened.
-- Decisions 46 and 47 and the times are in docs/cloudforge/agent-and-quiz-studio.md. 38 to 45 belong to #154 and #157.
+- Decisions 50 and 51 and the times are in docs/cloudforge/agent-and-quiz-studio.md.
 
 Checked in the cloud: the extension's tests and its type check, and AI Studio's own code with the real engine and the real server (start, change of architecture, two windows, reload, close). Not tried: the Windows app, a real model. To improve next: the page of CloudForge Agents needs 2 to 3.5 seconds of its own, in the web client of cloudforge-orca. Test checklist: project files `background-start/TEST-CHECKLIST.md`.
 
