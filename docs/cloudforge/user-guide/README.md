@@ -52,7 +52,7 @@ The last column is the best source there is now. "Checklist" is a test checklist
 | Every kind of block: name, short explanation, whether you need it | `plainWords(type)`, `plainWordTypes()` |
 | Its official Microsoft, AWS, Google Cloud or Kubernetes page and a sentence from it | `officialPage(type)`, `officialPageTypes()` |
 | Its Terraform page | `terraformPage(type)` |
-| Every template: summary, story, deployment guide | `extensions/cloudforge/resources/templates` and the cloudforge-templates repository |
+| Every template: summary, story, deployment guide | `service/templates/builtin` in cloudforge-backend, and `templates` in cloudforge-templates |
 | Every command and setting, with its text | `contributes` in `extensions/cloudforge/package.json` |
 
 The functions are in [plainWords.ts](../../../extensions/cloudforge/src/learning/plainWords/plainWords.ts). They use no VS Code and no network, so a website build can call them with Node.
