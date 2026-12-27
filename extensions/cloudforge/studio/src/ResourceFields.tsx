@@ -11,7 +11,7 @@ import { schemaKey } from './liveSchema.ts';
  *--------------------------------------------------------------------------------------------*/
 import { FieldIssueMarker } from './FieldIssueMarker.tsx';
 import { listedRegion, regionPatch } from './regionMatch.ts';
-import { regionSource, resourceRegion, type KnownRegion } from './resourceRegion.ts';
+import { regionOwner, regionSource, resourceRegion, suggestedRegion, type KnownRegion } from './resourceRegion.ts';
 import { Code2, ExternalLink, Trash2 } from 'lucide-react';
 import { LiveOfferingPicker, type LiveOfferingPickerProps, type OfferingColumn, type OfferingRow } from './LiveOfferingPicker.tsx';
 import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
@@ -172,13 +172,28 @@ function knownRegion(inventory: LiveInventoryOfferingsProps | undefined, existin
 	};
 }
 
-/** Stands where a live list would be, and says what is needed to show it. */
-function RegionNeeded({ resource, architecture, onRevealResource }: { resource: Resource; architecture?: Architecture; onRevealResource?: (id: string) => void }) {
+/** The region chosen for looking things up, per design and provider. It only filters the lists and is never saved. */
+const lookupRegions = new Map<string, string>();
+
+/** Goes with a live list of a resource that has no region: says why, lets one be chosen to look in, and offers to set it. */
+function LookupRegion({ resource, architecture, region, options, onLookIn, onUse, onRevealResource }: { resource: Resource; architecture?: Architecture; region: string; options: readonly string[]; onLookIn: (region: string) => void; onUse: (owner: Resource, region: string) => void; onRevealResource?: (id: string) => void }) {
 	const source = regionSource(architecture, resource);
+	const owner = regionOwner(architecture, resource);
 	const elsewhere = extraFieldValue(resource, { kind: 'region' }) !== undefined || !!resource.fieldBindings?.[bindingKey({ kind: 'region' })];
-	return <p className="field-help region-needed" role="status">{source
-		? <>The live list needs a region. This one comes from {resourceTitle(source, architecture)}, which has none that is known yet.{onRevealResource && <> <button type="button" className="quiet-button" onClick={() => onRevealResource(source.id)}>Open {resourceTitle(source, architecture)}</button></>}</>
-		: elsewhere ? 'The live list needs a region. The Region field uses a value that is not known yet.' : 'Choose a Region to see what is available there.'}</p>;
+	const chosen = listedRegion(region, options);
+	const why = source ? 'No region yet: it comes from ' + resourceTitle(source, architecture) + ', which has none.' : elsewhere ? 'No region yet: the Region field uses a value that is not known.' : 'No region yet.';
+	return <div className="region-needed">
+		<p className="field-help" role="status">{why} {chosen ? 'The list shows what ' + chosen + ' offers.' : 'Choose where to look.'}</p>
+		<div className="region-needed-actions">
+			<select aria-label="Look in region" value={chosen} onChange={event => onLookIn(event.target.value)}>
+				<option value="" disabled>Look in…</option>
+				{chosen && !options.includes(chosen) && <option value={chosen}>{chosen}</option>}
+				{options.map(option => <option key={option} value={option}>{option}</option>)}
+			</select>
+			{owner && chosen && <button type="button" className="quiet-button" onClick={() => onUse(owner, chosen)}>{owner.id === resource.id ? 'Use as its region' : 'Set on ' + resourceTitle(owner, architecture)}</button>}
+			{source && !owner && onRevealResource && <button type="button" className="quiet-button" onClick={() => onRevealResource(source.id)}>Open {resourceTitle(source, architecture)}</button>}
+		</div>
+	</div>;
 }
 
 function isComputedField(schema: HostFormSchema | undefined, path: string, resource: Resource): boolean {
@@ -249,10 +264,17 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const ownRegion = (regionField && resource.settings[regionField]) || resource.region;
 	const currentRegion = resourceRegion(architecture, resource, knownRegion(liveInventoryOfferings, existingCloud));
 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
+	// Without a region the lists can still be read for a region to look in. That choice never changes the design.
+	const lookupKey = (architecture?.name ?? '') + '\n' + resource.provider;
+	const [, setLookupTurn] = useState(0);
+	const listRegion = currentRegion || lookupRegions.get(lookupKey) || suggestedRegion(architecture, resource.provider);
+	const lookupNote = currentRegion ? undefined : <LookupRegion resource={resource} architecture={architecture} region={listRegion} options={regionOptions} onRevealResource={onRevealResource}
+		onLookIn={region => { lookupRegions.set(lookupKey, region); setLookupTurn(turn => turn + 1); }}
+		onUse={(owner, region) => dispatch({ type: 'update', id: owner.id, patch: regionPatch(owner.settings, regionAttribute(owner), region) })}/>;
 	useSyncExternalStore(subscribeCatalog, catalogRevision);
 	const catalogueLoaded = providerIndexLoaded(resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : 'aws');
 	const vmSkuField = azureVmSkuFieldName(typeName);
-	const vmLocation = isAzureVmType(typeName) ? normalizeAzureLocation(currentRegion) : '';
+	const vmLocation = isAzureVmType(typeName) ? normalizeAzureLocation(listRegion) : '';
 	const vmOfferingState = vmLocation && azureVmOfferings ? azureVmOfferings.byLocation[vmLocation] : undefined;
 	const vmOfferingPayload = vmOfferingState?.data ?? undefined;
 	// A size set with a variable is the variable's value.
@@ -321,14 +343,15 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    }
    return undefined;
   })();
-  // Without a region there is no list. Say so: a list that is silently missing looks like a lost feature.
-  const regionHint = <div key={name} className="vm-size-field-wrap">{fieldNode}<RegionNeeded resource={resource} architecture={architecture} onRevealResource={onRevealResource}/></div>;
+  // A list that is silently missing looks like a lost feature, so without a region the note stands in its place or above it.
+  const regionHint = <div key={name} className="vm-size-field-wrap">{fieldNode}{lookupNote}</div>;
+  const lookupPlace = resource.provider === 'azure' ? normalizeAzureLocation(listRegion) : resource.provider === 'gcp' ? normalizeGcpLocation(listRegion) : normalizeAwsRegion(listRegion);
   const live = (props: Omit<LiveOfferingPickerProps, 'value' | 'onSelect'> & { warning?: string }) => {
    const { warning, ...picker } = props;
-   // Every per-region list is empty until there is a region: say so rather than show no list at all.
    if (picker.location === '') { return regionHint; }
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
+    {picker.location === lookupPlace && lookupNote}
     <LiveOfferingPicker {...picker} value={settledValue(name, display)} onSelect={pick}>
      {warning && <p className="live-sku-warning" role="status">{warning}</p>}
     </LiveOfferingPicker>
@@ -348,6 +371,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const priceProblem = vmPrices && (vmPrices.status === 'unavailable' || vmPrices.status === 'disabled') ? vmPricesNotice(vmPrices, vmOs) : undefined;
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
+    {lookupNote}
     <LiveOfferingPicker noun="VM size" location={vmLocation} loading={!!vmOfferingState?.loading} loaded={!!vmOfferingPayload} problem={problemOf(vmOfferingPayload, vmSizesStatusNotice)} rows={rows} columns={columns} value={settledValue(name, display)} onSelect={pick} onLoad={refresh => azureVmOfferings.onLoad(vmLocation, refresh)} notice={vmPricesNotice(vmPrices, vmOs)}>
      {priceProblem && <p className="field-help">{priceProblem}{vmPrices?.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" aria-busy={!!vmPriceState?.loading || undefined} disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
@@ -355,7 +379,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    </div>;
   }
   if (path === 'kubernetes_version' && typeName === 'azurerm_kubernetes_cluster' && azureAksOfferings) {
-   const aksLocation = normalizeAzureLocation(currentRegion);
+   const aksLocation = normalizeAzureLocation(listRegion);
    const aksState = aksLocation ? azureAksOfferings.byLocation[aksLocation] : undefined;
    const aksPayload = aksState?.data ?? undefined;
    return live({ noun: 'Kubernetes version', location: aksLocation, loading: !!aksState?.loading, loaded: !!aksPayload, problem: problemOf(aksPayload, aksVersionsStatusNotice), loadLabel: 'Load live AKS versions (' + aksLocation + ')', onLoad: refresh => azureAksOfferings.onLoad(aksLocation, refresh), warning: aksVersionPreviewWarning(aksPayload, display),
@@ -363,7 +387,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(aksPayload, (payload: HostAzureAksVersionsPayload) => payload.versions).map(item => ({ value: item.version, badges: item.isPreview ? ['Preview'] : [], cells: { version: item.version, support: [item.isDefault ? 'Default' : '', item.isLts ? 'LTS' : ''].filter(Boolean).join(', ') } })) });
   }
   if (path === 'storage_account_type' && typeName === 'azurerm_managed_disk' && azureDiskOfferings) {
-   const diskLocation = normalizeAzureLocation(currentRegion);
+   const diskLocation = normalizeAzureLocation(listRegion);
    const diskState = diskLocation ? azureDiskOfferings.byLocation[diskLocation] : undefined;
    const diskPayload = diskState?.data ?? undefined;
    return live({ noun: 'Disk SKU', location: diskLocation, loading: !!diskState?.loading, loaded: !!diskPayload, problem: problemOf(diskPayload, diskSkusStatusNotice), loadLabel: 'Load live disk SKUs (' + diskLocation + ')', onLoad: refresh => azureDiskOfferings.onLoad(diskLocation, refresh), warning: diskSkuRestrictionWarning(diskPayload, display),
@@ -371,7 +395,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(diskPayload, (payload: HostAzureDiskSkusPayload) => payload.skus).map(sku => ({ value: sku.name, restricted: sku.restricted, title: sku.restrictionReason, cells: { name: sku.name, tier: sku.tier, zones: sku.zones.join(', ') } })) });
   }
   if (path === 'instance_type' && isAwsEc2InstanceTypeResource(typeName) && awsInstanceTypeOfferings) {
-   const awsRegion = normalizeAwsRegion(currentRegion);
+   const awsRegion = normalizeAwsRegion(listRegion);
    const ec2State = awsRegion ? awsInstanceTypeOfferings.byRegion[awsRegion] : undefined;
    const ec2Payload = ec2State?.data ?? undefined;
    return live({ noun: 'Instance type', location: awsRegion, loading: !!ec2State?.loading, loaded: !!ec2Payload, problem: problemOf(ec2Payload, awsInstanceTypesStatusNotice), loadLabel: 'Load live instance types (' + awsRegion + ')', onLoad: refresh => awsInstanceTypeOfferings.onLoad(awsRegion, refresh),
@@ -379,7 +403,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(ec2Payload, (payload: HostAwsInstanceTypesPayload) => payload.instanceTypes).map(item => ({ value: item.name, cells: { name: item.name, family: item.family, zones: item.zones.length ? item.zones.length + ' AZ' + (item.zones.length === 1 ? '' : 's') : undefined } })) });
   }
   if (path === 'version' && typeName === 'aws_eks_cluster' && awsEksOfferings) {
-   const awsRegion = normalizeAwsRegion(currentRegion);
+   const awsRegion = normalizeAwsRegion(listRegion);
    const eksState = awsRegion ? awsEksOfferings.byRegion[awsRegion] : undefined;
    const eksPayload = eksState?.data ?? undefined;
    return live({ noun: 'Kubernetes version', location: awsRegion, loading: !!eksState?.loading, loaded: !!eksPayload, problem: problemOf(eksPayload, awsEksVersionsStatusNotice), loadLabel: 'Load live EKS versions (' + awsRegion + ')', onLoad: refresh => awsEksOfferings.onLoad(awsRegion, refresh), warning: awsEksVersionSupportWarning(eksPayload, display),
@@ -387,7 +411,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(eksPayload, (payload: HostAwsEksVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: [v.isDefault ? 'Default' : '', v.status === 'EXTENDED_SUPPORT' ? 'Extended' : ''].filter(Boolean), cells: { version: v.version, status: v.status?.replaceAll('_', ' ').toLowerCase(), platform: v.defaultPlatformVersion } })) });
   }
   if (path === 'machine_type' && isGcpComputeInstanceResource(typeName) && gcpMachineTypeOfferings) {
-   const gcpLoc = normalizeGcpLocation(resource.settings.zone || currentRegion);
+   const gcpLoc = normalizeGcpLocation(resource.settings.zone || listRegion);
    const mtState = gcpLoc ? gcpMachineTypeOfferings.byLocation[gcpLoc] : undefined;
    const mtPayload = mtState?.data ?? undefined;
    return live({ noun: 'Machine type', location: gcpLoc, loading: !!mtState?.loading, loaded: !!mtPayload, problem: problemOf(mtPayload, gcpMachineTypesStatusNotice), loadLabel: 'Load live machine types (' + gcpLoc + ')', onLoad: refresh => gcpMachineTypeOfferings.onLoad(gcpLoc, refresh),
@@ -395,7 +419,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(mtPayload, (payload: HostGcpMachineTypesPayload) => payload.machineTypes).map(item => ({ value: item.name, badges: item.isSharedCpu ? ['Shared core'] : [], cells: { name: item.name, cpu: item.guestCpus ? item.guestCpus + ' vCPU' : undefined, memory: item.memoryMb ? +(item.memoryMb / 1024).toFixed(2) + ' GB' : undefined, description: item.description }, sort: { cpu: item.guestCpus, memory: item.memoryMb } })) });
   }
   if (path === 'min_master_version' && typeName === 'google_container_cluster' && gcpGkeOfferings) {
-   const gcpLoc = normalizeGcpLocation(resource.settings.location || currentRegion);
+   const gcpLoc = normalizeGcpLocation(resource.settings.location || listRegion);
    const gkeState = gcpLoc ? gcpGkeOfferings.byLocation[gcpLoc] : undefined;
    const gkePayload = gkeState?.data ?? undefined;
    return live({ noun: 'GKE version', location: gcpLoc, loading: !!gkeState?.loading, loaded: !!gkePayload, problem: problemOf(gkePayload, gcpGkeVersionsStatusNotice), loadLabel: 'Load live GKE versions (' + gcpLoc + ')', onLoad: refresh => gcpGkeOfferings.onLoad(gcpLoc, refresh), warning: gcpGkeRapidWarning(gkePayload, display),
@@ -403,7 +427,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(gkePayload, (payload: HostGcpGkeVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: v.isDefault ? ['Default'] : [], cells: { version: v.version, channel: v.channel } })) });
   }
   if ((path === 'sku_name' || path === 'version') && typeName === 'azurerm_postgresql_flexible_server' && azurePostgresOfferings) {
-   const pgLoc = normalizeAzureLocation(currentRegion);
+   const pgLoc = normalizeAzureLocation(listRegion);
    const pgState = pgLoc ? azurePostgresOfferings.byLocation[pgLoc] : undefined;
    const pgPayload = pgState?.data ?? undefined;
    const common = { location: pgLoc, loading: !!pgState?.loading, loaded: !!pgPayload, problem: problemOf(pgPayload, azurePostgresStatusNotice), loadLabel: 'Load live PostgreSQL SKUs (' + pgLoc + ')', onLoad: (refresh: boolean) => azurePostgresOfferings.onLoad(pgLoc, refresh) };
@@ -414,7 +438,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
      rows: ok(pgPayload, (payload: HostAzurePostgresSkusPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
   }
   if ((path === 'instance_class' || path === 'engine_version') && typeName === 'aws_db_instance' && awsRdsOfferings) {
-   const rdsRegion = normalizeAwsRegion(currentRegion);
+   const rdsRegion = normalizeAwsRegion(listRegion);
    const rdsEngine = normalizeAwsRdsEngine(resource.settings.engine);
    const rdsState = rdsRegion ? awsRdsOfferings.byKey[awsRdsCacheKey(rdsRegion, rdsEngine)] : undefined;
    const rdsPayload = rdsState?.data ?? undefined;
@@ -426,7 +450,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
      rows: ok(rdsPayload, (payload: HostAwsRdsOfferingsPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
   }
   if (path === 'tier' && typeName === 'google_sql_database_instance' && gcpSqlOfferings) {
-   const sqlLoc = normalizeGcpLocation(currentRegion);
+   const sqlLoc = normalizeGcpLocation(listRegion);
    const sqlState = sqlLoc ? gcpSqlOfferings.byLocation[sqlLoc] : undefined;
    const sqlPayload = sqlState?.data ?? undefined;
    return live({ noun: 'Cloud SQL tier', location: sqlLoc, loading: !!sqlState?.loading, loaded: !!sqlPayload, problem: problemOf(sqlPayload, gcpSqlTiersStatusNotice), loadLabel: 'Load live Cloud SQL tiers (' + sqlLoc + ')', onLoad: refresh => gcpSqlOfferings.onLoad(sqlLoc, refresh),
@@ -434,7 +458,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(sqlPayload, (payload: HostGcpSqlTiersPayload) => payload.tiers).map(tier => ({ value: tier.name, cells: { name: tier.name, memory: tier.ramBytes ? +(tier.ramBytes / 1024 ** 3).toFixed(2) + ' GB' : undefined, disk: tier.diskQuotaBytes ? +(tier.diskQuotaBytes / 1024 ** 3).toFixed(0) + ' GB' : undefined }, sort: { memory: tier.ramBytes, disk: tier.diskQuotaBytes } })) });
   }
   if ((path === 'account_replication_type' || path === 'account_tier') && typeName === 'azurerm_storage_account' && azureStorageOfferings) {
-   const stLoc = normalizeAzureLocation(currentRegion);
+   const stLoc = normalizeAzureLocation(listRegion);
    const stState = stLoc ? azureStorageOfferings.byLocation[stLoc] : undefined;
    const stPayload = stState?.data ?? undefined;
    const replication = path === 'account_replication_type';
@@ -451,7 +475,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: [...byValue.values()] });
   }
   if (path === 'availability_zone' && AWS_AZ_RESOURCE_TYPES.has(typeName) && awsAzOfferings) {
-   const azRegion = normalizeAwsRegion(currentRegion);
+   const azRegion = normalizeAwsRegion(listRegion);
    const azState = azRegion ? awsAzOfferings.byRegion[azRegion] : undefined;
    const azPayload = azState?.data ?? undefined;
    return live({ noun: 'Availability zone', location: azRegion, loading: !!azState?.loading, loaded: !!azPayload, problem: problemOf(azPayload, awsAzsStatusNotice), loadLabel: 'Load live AZs (' + azRegion + ')', onLoad: refresh => awsAzOfferings.onLoad(azRegion, refresh), warning: staleRegionWarning,
@@ -459,7 +483,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(azPayload, (payload: HostAwsAvailabilityZonesPayload) => payload.zones).map(z => ({ value: z.zoneName, cells: { name: z.zoneName, id: z.zoneId } })) });
   }
   if (path === 'zone' && GCP_ZONE_RESOURCE_TYPES.has(typeName) && gcpZoneOfferings) {
-   const gzLoc = normalizeGcpLocation(currentRegion);
+   const gzLoc = normalizeGcpLocation(listRegion);
    const gzState = gzLoc ? gcpZoneOfferings.byLocation[gzLoc] : undefined;
    const gzPayload = gzState?.data ?? undefined;
    return live({ noun: 'Zone', location: gzLoc, loading: !!gzState?.loading, loaded: !!gzPayload, problem: problemOf(gzPayload, gcpZonesStatusNotice), loadLabel: 'Load live GCP zones (' + gzLoc + ')', onLoad: refresh => gcpZoneOfferings.onLoad(gzLoc, refresh), warning: staleRegionWarning,
@@ -474,7 +498,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     rows: ok(rgPayload, (payload: HostAzureResourceGroupsPayload) => payload.groups).map(g => ({ value: g.name, cells: { name: g.name, location: g.location, state: g.state } })) });
   }
   if (path === 'vpc_id' && typeName.startsWith('aws_') && liveInventoryOfferings) {
-   const vpcRegion = normalizeAwsRegion(currentRegion);
+   const vpcRegion = normalizeAwsRegion(listRegion);
    const vpcState = vpcRegion ? liveInventoryOfferings.awsVpcsByRegion[vpcRegion] : undefined;
    const vpcPayload = vpcState?.data ?? undefined;
    return live({ noun: 'VPC', location: vpcRegion, loading: !!vpcState?.loading, loaded: !!vpcPayload, problem: problemOf(vpcPayload, awsVpcsNotice), loadLabel: 'Use existing AWS VPC (' + vpcRegion + ')', onLoad: refresh => liveInventoryOfferings.onLoadAwsVpcs(vpcRegion, refresh),
@@ -639,7 +663,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					</div>
 				</details>
 			)}
-			<NestedBlocks region={currentRegion} existingCloud={existingCloud} onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} gcpSqlOfferings={gcpSqlOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
+			<NestedBlocks region={currentRegion} listRegion={listRegion} existingCloud={existingCloud} onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} gcpSqlOfferings={gcpSqlOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
 			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
 			{architecture && <AccessGrants key={'access-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch}/>}
@@ -696,9 +720,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	);
 }
 
-function NestedBlocks({ region, blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, azureVmImageOfferings, gcpSqlOfferings, existingCloud }: {
+function NestedBlocks({ region, listRegion, blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, azureVmImageOfferings, gcpSqlOfferings, existingCloud }: {
 	/** The region the resource ends up in, empty when unknown. */
 	region: string;
+	/** The region the live lists are read for: that one, or the one chosen to look in. */
+	listRegion: string;
 	existingCloud?: ExistingCloudProps;
 	onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void;
 	onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void;
@@ -744,11 +770,11 @@ function NestedBlocks({ region, blocks, definitions, scope, onChange, resource, 
 	const isAzureSubnet = !parentBlockId && resourceDefinition(resource).type === 'azurerm_subnet';
 	const hasDelegation = isAzureSubnet && blocks.some(block => block.type === 'delegation');
 	const isAzureVm = !parentBlockId && isAzureVmType(resourceDefinition(resource).type);
-	const vmImageLocation = isAzureVm ? normalizeAzureLocation(region) : '';
+	const vmImageLocation = isAzureVm ? normalizeAzureLocation(listRegion) : '';
 	const vmImageState = vmImageLocation && azureVmImageOfferings ? azureVmImageOfferings.byLocation[vmImageLocation] : undefined;
 	const vmImagePayload = vmImageState?.data ?? undefined;
 	const isGcpSql = !parentBlockId && resourceDefinition(resource).type === 'google_sql_database_instance';
-	const gcpSqlLocation = isGcpSql ? normalizeGcpLocation(region) : '';
+	const gcpSqlLocation = isGcpSql ? normalizeGcpLocation(listRegion) : '';
 	const gcpSqlState = gcpSqlLocation && gcpSqlOfferings ? gcpSqlOfferings.byLocation[gcpSqlLocation] : undefined;
 	const gcpSqlPayload = gcpSqlState?.data ?? undefined;
 	const multiAz2 = separate && architecture ? planMultiAzSubnets(architecture, resource, 2, plannerPrefix) : [];
@@ -998,7 +1024,7 @@ function NestedBlocks({ region, blocks, definitions, scope, onChange, resource, 
 								? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
 								: <SchemaField key={name} name={name} alternatives={<ExistingCloudResourcePicker key={resource.id} resource={resource} region={region} target={{ kind: 'block', blockId: block.id, name }} definition={fieldDefinition(resource, { kind: 'block', blockId: block.id, name }, liveSchemas)} existing={existingCloud}/>} value={block.values[name] ?? ''} definition={blockAttr} hint={(() => { const quick = quickStartHint(resource, resourceDefinition(resource).type, fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), { kind: 'block', blockId: block.id, name }, block.values[name] ?? ''); return quick ? { ...quick, onUse: (value: string) => update({ ...block, values: { ...block.values, [name]: value } }) } : undefined; })()} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>;
 						})}
-						<NestedBlocks region={region} existingCloud={existingCloud} blocks={block.blocks} definitions={definition?.children ?? []} scope={label} parentBlockId={block.id}
+						<NestedBlocks region={region} listRegion={listRegion} existingCloud={existingCloud} blocks={block.blocks} definitions={definition?.children ?? []} scope={label} parentBlockId={block.id}
 								resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform} onChange={children => update({ ...block, blocks: children })} />
 						<button type="button" className="remove-block code-action" disabled={required} title={removeTitle} onClick={() => onChange(blocks.filter(item => item.id !== block.id))}><Trash2 size={13} aria-hidden="true"/>{required ? label + ' is required' : 'Remove ' + label}</button>
 					</div>

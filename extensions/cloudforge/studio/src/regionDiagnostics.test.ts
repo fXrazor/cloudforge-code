@@ -11,7 +11,7 @@ import { architectureDiagnostics, effectiveLocation, regionMismatchFindings, sec
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Architecture, type Resource } from './model.ts';
 import { bindingKey } from './fieldBindings.ts';
-import { regionSource, resourceRegion } from './resourceRegion.ts';
+import { regionOwner, regionSource, resourceRegion, suggestedRegion } from './resourceRegion.ts';
 import { hydrateResourceValues, parseResourceValues } from './resourceValues.ts';
 import { projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
 import { summaryValue } from './summaryValue.ts';
@@ -338,4 +338,17 @@ test('a value picked from a live list replaces the variable or expression, in on
 	assert.match(terraformCode(history.present, vm), /location\s+= azurerm_resource_group\.main\.location/, 'other expressions stay');
 	history = historyReducer(historyReducer(history, { type: 'undo' }), { type: 'undo' });
 	assert.match(terraformCode(history.present, vm), /size\s+= var\.vm_size/);
+});
+
+test('without a region, the form knows where to look and which resource should get one', () => {
+	const bare = openFiles({ [group]: { attributes: { name: text('rg') } }, [vm]: { attributes: fromGroup } });
+	assert.equal(resourceRegion(bare, find(bare, vm)), '');
+	assert.equal(suggestedRegion(bare, 'azure'), '', 'nothing in the design says where');
+	assert.equal(regionOwner(bare, find(bare, vm))?.id, group, 'set it on the group, not on the VM');
+	assert.equal(suggestedRegion({ ...bare, defaultRegions: { azure: 'UK South' } }, 'azure'), 'UK South');
+	const alone = openFiles({ [vm]: { attributes: { name: text('vm') } }, 'azurerm_resource_group.other': { attributes: { name: text('o'), location: text('westeurope') } } });
+	assert.equal(regionOwner(alone, find(alone, vm))?.id, vm);
+	assert.match(suggestedRegion(alone, 'azure'), /^west ?europe$/i, 'the region the rest of the design shares');
+	const variable = openFiles({ [group]: { attributes: { name: text('rg'), location: code('var.location') } }, [vm]: { attributes: fromGroup } }, { location: undefined });
+	assert.equal(regionOwner(variable, find(variable, vm)), undefined, 'a variable decides, so nothing is overwritten');
 });

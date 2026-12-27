@@ -6,9 +6,10 @@
 // empty for `location = azurerm_resource_group.main.location`. Whatever needs a region (live lists of sizes, images
 // and versions, checks, the globe) asks here instead.
 
-import type { Architecture, Resource } from './model.ts';
+import type { Architecture, Provider, Resource } from './model.ts';
 import { extraFieldValue, valueText } from './additionalTerraform.ts';
 import { bindingKey, boundVariable, regionAttribute, variableBindingExpression, type FieldTarget } from './fieldBindings.ts';
+import { projectRegion } from './fixture.ts';
 import { inheritedReference, referencedResource, resourceById } from './resourceHierarchy.ts';
 import { expressionPreview, variableCurrentValue } from './terraformExpression.ts';
 import { variableValueAt } from './variables.ts';
@@ -68,4 +69,27 @@ export function regionSource(architecture: Architecture | undefined, resource: R
 	if (written !== undefined) { return referencedResource(architecture, written)?.source; }
 	return inheritedReference(architecture, resource, [attribute])?.source
 		?? resourceById(architecture, resource.resourceRefs?.[bindingKey({ kind: 'region' })]?.refs[0]?.resourceId);
+}
+
+/** The resource to set a region on so that this one gets it. Nothing when a variable, an expression or the cloud decides. */
+export function regionOwner(architecture: Architecture | undefined, resource: Resource): Resource | undefined {
+	const seen = new Set<string>();
+	let item: Resource | undefined = resource;
+	while (item && !seen.has(item.id)) {
+		seen.add(item.id);
+		if (item.blockKind === 'data') { return undefined; }
+		const attribute = regionAttribute(item);
+		if (!attribute) { item = architecture && resourceById(architecture, item.parentId); continue; }
+		const source = regionSource(architecture, item);
+		if (source) { item = source; continue; }
+		const keys = [bindingKey({ kind: 'region' }), bindingKey({ kind: 'setting', name: attribute })];
+		const decided = extraFieldValue(item, { kind: 'region' }) !== undefined || keys.some(key => item!.fieldBindings?.[key] || item!.resourceRefs?.[key]);
+		return decided ? undefined : item;
+	}
+	return undefined;
+}
+
+/** Where to look things up for a resource without a region: the design's default, or the one region its resources share. */
+export function suggestedRegion(architecture: Architecture | undefined, provider: Provider): string {
+	return architecture ? architecture.defaultRegions?.[provider] || projectRegion(architecture, provider) : '';
 }

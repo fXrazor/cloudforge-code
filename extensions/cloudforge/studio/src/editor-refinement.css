@@ -1352,3 +1352,9 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .cloud-import-status { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
 .cloud-import-status svg { flex: none; }
 .cloud-import-dialog .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* A live list for a resource without a region: why, where to look, and set it. */
+.studio .region-needed { display: grid; gap: 6px; margin: 4px 0 6px; }
+.studio .inspector .region-needed .field-help, .studio .region-needed .field-help { margin: 0; }
+.studio .region-needed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.studio .region-needed-actions select { flex: 0 1 160px; min-width: 0; height: 28px; }
