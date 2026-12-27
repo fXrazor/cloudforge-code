@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## TFLint after every change, false errors and Modified, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent. Not merged, not in an installer. Pull requests 153 to 156 were open at the same time; expect small conflicts in this file, `extension.ts`, `App.tsx` and `studio/package.json`.
+
+- False errors: the form said "Set one of http_listener or listener" for a listener in a `dynamic` block. The canvas does not show such blocks, nor lines the service hides, and the checks took them as missing. `Resource.setInFile` now names what is only in the file (`resourceValues.ts`); it is never written. Data sources were asked for the arguments of the resource, and an ARN of a policy that AWS manages was refused. In the 50 built-in templates 25 errors became 0.
+- A block from a file showed CloudForge's example for an argument the file leaves out, such as the address range 10.20.0.0/16 on a network with an address pool. It shows none now.
+- Modified compared objects, not content, so an icon that loaded late could switch it on. It now follows what a save would write, as the dot on the tab does (`canvasDiffersFromFiles`). The case Dale saw, right after opening, could not be repeated with the 50 templates.
+- TFLint runs by itself 1.5 seconds after a change (`lintAfterChange` in `extension.ts`, `lint/tflintSetup.ts`), and the command "Set Up TFLint" installs it with winget and fetches the cloud rules. It also finds TFLint outside PATH. Setting: `cloudforge.lint.automatic`. Why and how: decisions 44 and 45 in docs/cloudforge/agent-and-quiz-studio.md.
+- Checked: Studio 1026 tests, extension 870, type checks of both, TFLint itself on a sample. Not tried: Windows, the set-up command (winget, and the rules from GitHub, which this cloud machine cannot reach), a real model.
+- `scripts/hosted-refresh-verify.mjs` stops at `.selection-caption`, which the Studio no longer has. It did so before this work.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.
