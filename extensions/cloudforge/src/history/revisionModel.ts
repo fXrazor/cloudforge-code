@@ -439,6 +439,9 @@ function countOf(count: number, one: string): string {
 	return `${count} ${one}${count === 1 ? '' : 's'}`;
 }
 
+/** The service's own words for a layout change that was recorded without any. */
+export const PLAIN_LAYOUT_LABEL = 'Changed the canvas layout';
+
 /**
  * What a revision did, for people: "Deleted 2 resources: azurerm_a.x, azurerm_b.y" instead of the name of the
  * file that was saved. Names people or agents gave, and imports, keep their own words.

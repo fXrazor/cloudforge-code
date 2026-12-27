@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, env, l10n, Uri, ViewColumn, window, workspace, type ExtensionContext, type WebviewPanel } from 'vscode';
 import { deletedBlocks, mergeReturningLayout, planBringBack, planPutBlock, type BringBackPlan } from './bringBack.ts';
+import { newArchitectureFiles } from './newArchitecture.ts';
 import { buildRestoreCenterHtml } from './restoreCenterPage.ts';
 import { describeFileLines, mapCanvasChange, resourceTrail, storedBlocks, type CanvasMap } from './revisionDetails.ts';
 import { describeHistoryHealth, describeOrigin, describePlan, revisionTitle, summarizeWorkingState, withKnownParents, type ArchitectureHistory, type CleanupChoice, type RestoreScope, type RevisionSummary, type WorkingState } from './revisionModel.ts';
@@ -27,6 +28,8 @@ export interface RestoreCenterPanelHost {
 	applyCanvas(ref: ArchitectureRef, document: string): Promise<void>;
 	/** Re-reads the architecture after files changed. */
 	refreshArchitecture(ref: ArchitectureRef): Promise<void>;
+	/** Asks for a name and makes a new architecture in the project; its name, or undefined when nothing was made. */
+	createArchitecture(from: { readonly suggested: string; readonly prompt: string; readonly label: string; readonly files: readonly { readonly relativePath: string; readonly contents: string }[]; readonly canvas?: string }): Promise<string | undefined>;
 	onHistoryChanged(): void;
 	/** Unsaved editors and canvas, and whether a save is on its way into history (workbench state, no service call). */
 	workingState(ref: ArchitectureRef): WorkingState;
@@ -52,6 +55,7 @@ type Inbound =
 	/** Restores one block: as it was just before, or just after, a revision. */
 	| { type: 'putBlock'; revisionId: string; address: string; side: 'before' | 'after' }
 	| { type: 'export'; revisionId: string }
+	| { type: 'newArchitecture'; revisionId: string }
 	| { type: 'planCleanUp'; what: CleanupChoice[]; beforeMs?: number; request: number }
 	| { type: 'applyCleanUp'; cleanupToken: string }
 	| { type: 'removeRevision'; revisionId: string }
@@ -87,7 +91,7 @@ function parseInbound(value: unknown): Inbound | undefined {
 			return (side('from') || message.from === 'parent') && side('to') ? { type: 'changes', from: message.from as string, to: message.to as string } : undefined;
 		case 'architecture':
 			return typeof message.architectureId === 'string' ? { type: 'architecture', architectureId: message.architectureId } : undefined;
-		case 'select': case 'blocks': case 'export': case 'removeRevision': case 'name': case 'undoRestore': case 'bringBack':
+		case 'select': case 'blocks': case 'export': case 'newArchitecture': case 'removeRevision': case 'name': case 'undoRestore': case 'bringBack':
 			return revision('revisionId') ? { type: message.type, revisionId: message.revisionId as string } : undefined;
 		case 'compare':
 			return side('from') && side('to') ? { type: 'compare', from: message.from as string, to: message.to as string } : undefined;
@@ -326,6 +330,9 @@ export class RestoreCenterPanel {
 			this.pendingCleanUp = false;
 			void panel.webview.postMessage({ type: 'startCleanUp' });
 		}
+		if (await this.service.describeLayouts(ref, result.value.revisions) && token === this.loadToken) {
+			await this.refresh();
+		}
 	}
 
 	/**
@@ -451,6 +458,11 @@ export class RestoreCenterPanel {
 			case 'export':
 				if (ref) {
 					await this.exportRevision(ref, message.revisionId);
+				}
+				return;
+			case 'newArchitecture':
+				if (ref) {
+					await this.newArchitectureFrom(ref, message.revisionId);
 				}
 				return;
 			case 'planCleanUp':
@@ -939,7 +951,7 @@ export class RestoreCenterPanel {
 		if (!picked?.[0]) {
 			return;
 		}
-		const name = `${(this.history?.architectureName ?? 'architecture').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'architecture'} revision ${revision.sequence}`;
+		const name = `${(this.nameOf(ref) ?? 'architecture').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'architecture'} revision ${revision.sequence}`;
 		let folder = Uri.joinPath(picked[0], name);
 		for (let copy = 2; await this.fileExists(folder); copy++) {
 			folder = Uri.joinPath(picked[0], `${name} (${copy})`);
@@ -959,6 +971,41 @@ export class RestoreCenterPanel {
 		}
 	}
 
+	private nameOf(ref: ArchitectureRef): string | undefined {
+		return this.host.project()?.architectures.find(item => item.architectureId === ref.architectureId)?.displayName;
+	}
+
+	/**
+	 * A separate architecture from the files and canvas of a revision, to try something beside the original.
+	 * It gets a history of its own and shares no Terraform state, so neither can change what the other deployed.
+	 */
+	async newArchitectureFrom(ref: ArchitectureRef, revisionId: string): Promise<void> {
+		const [revision, stored, canvas] = [await this.revisionOf(ref, revisionId), await this.filesOf(ref, revisionId), await this.canvasOf(ref, revisionId)];
+		if (!revision || !stored?.size) {
+			void window.showWarningMessage(stored ? l10n.t('This revision holds no Terraform file.') : l10n.t('CloudForge could not read the files of this revision.'));
+			return;
+		}
+		const { files, stateSettingsRemoved, localModules } = newArchitectureFiles(stored);
+		const original = this.nameOf(ref) ?? l10n.t('the original');
+		const from = revision.name ? `"${revision.name}"` : `#${revision.sequence}`;
+		const name = await this.host.createArchitecture({
+			suggested: `${original} ${revision.name ?? revision.sequence}`,
+			prompt: l10n.t('Made from {0} of {1}, with its canvas. {1} stays as it is. Nothing is deployed.', from, original),
+			label: l10n.t('Started from {0} of {1}', from, original),
+			files,
+			...(canvas ? { canvas } : {}),
+		});
+		if (!name) {
+			return;
+		}
+		void window.showInformationMessage([
+			l10n.t('Created {0} from {1}. It has its own history, and nothing is deployed for it.', name, from),
+			l10n.t('Its resources still have the names {0} uses. Change them before you deploy both.', original),
+			...(stateSettingsRemoved.length ? [l10n.t('The state backend setting was left out of {0}, so the two cannot change each other\'s resources.', stateSettingsRemoved.join(', '))] : []),
+			...(localModules.length ? [l10n.t('History does not keep local modules. Copy these from {0}: {1}.', original, localModules.join(', '))] : []),
+		].join(' '));
+	}
+
 	private async applyCleanUp(ref: ArchitectureRef, cleanupToken: string): Promise<void> {
 		const result = await this.service.applyCleanup(ref, cleanupToken);
 		if (!result.ok) {
@@ -973,7 +1020,7 @@ export class RestoreCenterPanel {
 	}
 
 	/** Takes one revision out of history for good. The design and the other revisions stay. */
-	private async removeRevision(ref: ArchitectureRef, revisionId: string): Promise<void> {
+	async removeRevision(ref: ArchitectureRef, revisionId: string): Promise<void> {
 		const revision = await this.revisionOf(ref, revisionId);
 		const plan = await this.service.planCleanup(ref, { revisionIds: [revisionId] });
 		if (!plan.ok || !revision) {
@@ -1016,11 +1063,15 @@ export class RestoreCenterPanel {
 	}
 
 	async nameRevision(ref: ArchitectureRef, revisionId: string): Promise<void> {
-		const revision = this.history?.revisions.find(item => item.id === revisionId);
+		const revision = await this.revisionOf(ref, revisionId);
+		if (!revision) {
+			void window.showWarningMessage(l10n.t('That revision is no longer available.'));
+			return;
+		}
 		const name = await window.showInputBox({
 			title: l10n.t('Name this revision'),
 			prompt: l10n.t('Named snapshots are kept when older history is cleaned up. Leave empty to remove the name.'),
-			value: revision?.name ?? '',
+			value: revision.name ?? '',
 			validateInput: value => value.length > 80 ? l10n.t('Use 80 characters or fewer.') : undefined,
 		});
 		if (name === undefined) {

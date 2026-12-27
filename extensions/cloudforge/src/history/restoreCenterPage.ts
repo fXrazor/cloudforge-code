@@ -1237,6 +1237,7 @@ function fillInspector() {
 		el('button', { type: 'button', class: 'action secondary', onclick: () => setPicking(true), text: 'Compare with…', title: 'Then click another revision in the graph (or Shift+click it)' }),
 		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'name', revisionId: r.id }), text: r.name ? 'Rename snapshot' : 'Name as snapshot', title: 'Give this revision a name so it is easy to find and is never cleaned up' }),
 		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'export', revisionId: r.id }), text: 'Save a copy…', title: 'Write the Terraform files of this revision to a folder you choose. Your design stays as it is' }),
+		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'newArchitecture', revisionId: r.id }), text: 'New architecture from this…', title: 'Make a separate architecture in this project from these files and this canvas. The original stays as it is' }),
 		isHead || r.name || r.kind === 'snapshot' ? null : el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'removeRevision', revisionId: r.id }), text: 'Remove…', title: 'Take only this revision out of the history' }),
 	]);
 	inspector.append(actions);

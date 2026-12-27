@@ -15,7 +15,7 @@ This guide explains how CloudForge keeps your work safe and how to go back to an
 | --- | --- | --- |
 | **History** tab in the canvas side panel | This session only: every canvas step since you opened the canvas, what each one changed, and your snapshots. | Step back through canvas edits, keep a moment, see what a step changed. |
 | **Restore Center** (clock icon in the activity bar, or Ctrl+Alt+H / Cmd+Alt+H) | The full revision graph for one architecture, with the details of the selected one. | Find a revision, see what changed, compare, restore, clean up. |
-| **History Explorer** (side bar under the clock icon) | Revisions grouped by day: Today, Yesterday, Last 7 days, Older. | Quick look and quick jump into the Restore Center. |
+| **History Explorer** (side bar under the clock icon) | Your design now, snapshots, checkpoints, restores and all revisions by day. Click one to see its canvas, files, resources and what differs from now. | Look something up, go back, or start a new architecture from it, without leaving the canvas. |
 | **Timeline** (bottom of the Explorer side bar) | For a `.tf` file: the revisions that changed it. With the canvas focused: *Canvas steps (this session)* and the architecture's revisions. | Open a file's changes, or jump to a canvas step without opening the History tab. |
 | **Status bar** (bottom left, clock icon) | *Unsaved*, *Adding to history* or *In history* for the open architecture. | See at a glance whether your work is safe. Click it to open the Restore Center. |
 
@@ -77,6 +77,15 @@ If CloudForge or the computer closes with unsaved canvas edits, the next time yo
 - **Right, Below, Hide details** choose where the details are, so the graph can have the whole window.
 - **Keyboard:** arrow keys, Page Up/Down, Home and End move through revisions; Enter moves to the inspector.
 
+### In the side bar
+
+Click a snapshot, checkpoint, restore or revision. Its details open under it: a drawing of the canvas, the files with their added and removed lines, changed settings with the old and new value, and what differs from your design now. The buttons go back to it, compare it, open it in the graph, start a new architecture from it, name it, save a copy or remove it. Click a file to see its lines side by side.
+
+- Double-click a row to open it in the graph.
+- **Edits, AI, Snapshots, Restores, Layout** show one kind of change. The search box finds names, files and resources.
+- A layout change says what it did, such as "Moved 3 resources". Changing only how the canvas is shown, such as a folded group, a hidden layer or another view of the Technical Graph, makes no revision.
+- Click a resource under *Recently modified resources* to see every change to it in the graph.
+
 ### See what a revision did
 
 Select a revision. The inspector shows its name, who or what made it and when, and one sentence on what restoring it would do.
@@ -88,6 +97,7 @@ Select a revision. The inspector shows its name, who or what made it and when, a
 - **Changed resources** lists every value before and after. **Undo** puts one resource back to how it was before this change, **Restore** uses the version of this revision, **Bring back** returns a deleted one. Every other edit stays.
 - **Canvas** draws what moved, what is new and what is gone. *Since then* compares that canvas with the one of now.
 - **Everything in this revision** lists all resources, variables, outputs and modules stored in it, says which differ from now, and restores a single one.
+- **New architecture from this…** makes a separate architecture in the same project from the files and canvas of the revision. See *Try something beside your design* below.
 - **Save a copy…** writes the Terraform files of the revision to a folder you choose. Your design stays as it is.
 - **Revision information** (folded) holds the technical facts: kind, operation, parent and id.
 
@@ -111,6 +121,21 @@ Later changes stay in the list, so you can go forward again. Edits saved togethe
 4. Click **Restore**. CloudForge first saves a checkpoint of where you are now, then writes the files and layout.
 
 To restore a single file quickly, use **Restore** on that file's row. The plan opens with only that file chosen.
+
+### Snapshots, trying things and Git
+
+**Going back to a snapshot makes it your design again.** Edit on from there and that is your main design. What you had is the checkpoint above it, and everything stays in history.
+
+**Try something beside your design:** choose **New architecture from this…** on a snapshot or any other revision, in the side bar or in the graph, and give it a name. You get a second architecture in the same project with those files and that canvas. The original stays as it is.
+
+- The new one has its own history, and nothing is deployed for it. Set its variables again, because values and `.tfvars` files are not part of history.
+- Its resources still have the same names in Azure, AWS or Google. Change them before you deploy both, or the cloud refuses the second.
+- A setting that says where Terraform keeps its state (`backend` or `cloud`) is left out, so the two can never change each other's resources.
+- Local modules, such as `./modules/network`, are not in history. CloudForge names the ones to copy.
+
+**Which one is the main one?** The one you deploy from. If the original is already deployed and you want the new design there, go back to the snapshot in the original and make the edits there. Deploying the copy builds a second set of resources.
+
+**When to use Git:** for real branches, merging the work of two people, reviews, and a copy that is not on this computer. History in CloudForge is for going back and comparing on this computer. They work side by side.
 
 ### Undo a restore
 

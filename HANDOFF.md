@@ -8,9 +8,10 @@ Dale: the canvas had a session undo and saved history in one panel, which is con
 
 - Canvas: `studio/src/SessionHistory.tsx`, `sessionChanges.ts`, `stepLabels.ts`. Removed: `HistoryPanel`, `SessionSteps`, `StudioRestoreDialog`, `historyGraph`, `historyPanelRows` and their messages in `canvas/protocol.ts` and `canvasPanel.ts`. The Studio keeps one message, `openRestoreCenter`.
 - Restore Center: `src/history/revisionDetails.ts` (lines, canvas map, stored blocks, trail of a resource), `planPutBlock` in `bringBack.ts`, new messages in `restoreCenterPanel.ts`, the page in `restoreCenterPage.ts`, command `cloudforge.restoreCenter.cleanUp`.
+- Side bar: `src/history/historyExplorerPage.ts` (new, the page) and `historyExplorer.ts`. A row opens its details under itself. Layout changes say what they did, and changes to only the view no longer make a revision. New architecture from a revision: `src/history/newArchitecture.ts`. The story is section 11.20 of restore-center.md.
 - Service methods `planHistoryCleanup` and `applyHistoryCleanup` go through `cloudForgeService.contribution.ts`, `cloudForgeService.ts` and `cloudForgeServiceChannel.ts`. An older service answers that it does not know them; the rest keeps working.
-- Checks (cloud): Studio 1,019 and extension 877 tests pass, both type checks are clean, the service channel test has the same 6 Windows-path failures as before, and both panels were driven in Chromium in light and dark with a made-up history. Not run: the Windows app, a real history, a full Code OSS compile.
-- Limits: the trail of a resource covers the loaded pages, a renamed block has no single restore, and there is no clean-up for a whole project at once.
+- Checks (cloud): Studio 1,019 and extension 890 tests pass, both type checks are clean, the service channel test has the same 6 Windows-path failures as before, and the canvas history, the Restore Center and the side bar were driven in Chromium in light and dark with a made-up history. Not run: the Windows app, a real history, a full Code OSS compile.
+- Limits: the trail of a resource covers the loaded pages, a renamed block has no single restore, there is no clean-up for a whole project at once, and an edited copy cannot be put back over the original in one step.
 - Next: run the checklist in the project files, `history-redesign/TEST-CHECKLIST.md`, in the Windows app.
 
 ## Merged on 27 December 2026

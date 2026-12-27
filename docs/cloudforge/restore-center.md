@@ -332,3 +332,18 @@ Dale: the canvas had a session undo list and saved history in one panel, which i
 Where the ideas come from: keep-the-last-per-day and the dry run from [restic forget](https://restic.readthedocs.io/en/stable/060_forget.html), restoring one piece from [JetBrains Local History](https://www.jetbrains.com/help/rust/local-history.html), and graph exploration from the [GitKraken commit graph](https://gitkraken.com/features/commit-graph).
 
 Not done: a clean-up over all architectures of a project at once, a schedule for clean-ups, and restoring a single argument of a block.
+
+### 11.20 The side bar shows the details, layout changes say what they did, a new architecture from a revision (27 December 2026)
+
+Dale's side bar listed 266 revisions, and almost all of them said only "Changed the canvas layout".
+
+- **Why there were so many:** the canvas document in history also holds how the canvas is looked at (`graph` lens and layout, `collapsedGroups`, `hiddenLayers`) and bookkeeping (`addresses`, `layoutOrigin`). Any difference made a revision.
+- **Now:** `describeLayoutChange` (`revisionDetails.ts`) puts the difference into words and says whether the design changed. `ChangeRecorder` keeps the canvas it sent last (`recorded`). When only the view differs, it sends that one again for a layout or outside change, so the service sees nothing new. The next real change stores the view. Places in the Technical Graph and its pins do count as design.
+- **Changes already in history:** `RevisionService.describeLayouts` reads the canvases of changes that only have the service's own words, 40 at a time, and `history()` puts the words in. Nothing stored is rewritten. The words last until the window closes.
+- **Side bar** (`historyExplorerPage.ts`, pure and tested; `historyExplorer.ts` is the vscode part): a row opens under itself. The card has the canvas as a drawing, files with line counts, changed settings, and how the design differs now. The canvas and the comparison are read when the row opens. The buttons call the same functions as the graph. Runs of three or more layout changes fold, and there are filters. The page is drawn again after every save, so what is open, the filter and the scroll place are kept in the webview state.
+- **New architecture from this…** (`newArchitecture.ts`, `newArchitectureFrom` in the panel, `createArchitectureFromRevision` in the project controller): a separate folder in the same project with the files and canvas of a revision. `backend` and `cloud` settings are left out, because two architectures on one Terraform state would change and destroy each other's resources. Local modules are not in history, so the message names the ones to copy.
+- **Not a second Git:** history stays one line (decision 2). Trying something beside the design is a new architecture. Real branches, merges and sharing are Git's.
+
+`importArchitectureFiles` answered with only the new architecture, while the desktop expects the whole project, so adding a Terraform ZIP archive ended in a service error after the folder was made. It now answers like `createArchitecture`, with `createdArchitectureId`. The new action needs that service.
+
+Not done: putting an edited copy back over the original in one step.

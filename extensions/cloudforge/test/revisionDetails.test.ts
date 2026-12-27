@@ -6,9 +6,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planPutBlock } from '../src/history/bringBack.ts';
-import { describeFileLines, mapCanvasChange, resourceTrail, storedBlocks } from '../src/history/revisionDetails.ts';
+import { describeFileLines, describeLayoutChange, mapCanvasChange, resourceTrail, storedBlocks } from '../src/history/revisionDetails.ts';
 import { parseCleanupPlan, parseRevisionSummary, withKnownParents, type RevisionSummary } from '../src/history/revisionModel.ts';
-import { RevisionService } from '../src/history/revisionService.ts';
+import { ChangeRecorder, RevisionService } from '../src/history/revisionService.ts';
 
 const id = (n: number) => n.toString(16).padStart(32, '0');
 const revision = (n: number, more: Record<string, unknown> = {}): RevisionSummary => parseRevisionSummary({ id: id(n), sequence: n, createdMs: n, label: `Change ${n}`, ...(n > 1 ? { parentId: id(n - 1) } : {}), ...more })!;
@@ -130,4 +130,73 @@ test('a clean-up asks with the local day and says it plainly when the history ch
 	const outcome = await service.applyCleanup(ref, token);
 	assert.ok(!outcome.ok && /clean-up/.test(outcome.message));
 	assert.equal(parseCleanupPlan({ cleanupToken: 'hist-1' }), undefined);
+});
+
+const canvasOf = (places: Record<string, [number, number]>, more: Record<string, unknown> = {}) => JSON.stringify({
+	nodePositions: { visual: Object.fromEntries(Object.entries(places).map(([name, [x, y]], index) => [`r${index}`, { x, y }])) },
+	addresses: Object.fromEntries(Object.keys(places).map((name, index) => [`r${index}`, name])),
+	...more,
+});
+
+test('a layout change says what it did', () => {
+	const base = { 'azurerm_a.one': [0, 0], 'azurerm_a.two': [200, 0], 'azurerm_a.three': [400, 0], 'azurerm_a.four': [600, 0] } as Record<string, [number, number]>;
+	const say = (places: Record<string, [number, number]>, more = {}, before = {}) => describeLayoutChange(canvasOf(base, before), canvasOf(places, more));
+	assert.equal(say({ ...base, 'azurerm_a.one': [50, 0] }).label, 'Moved azurerm_a.one');
+	assert.equal(say({ 'azurerm_a.one': [1, 9], 'azurerm_a.two': [220, 0], 'azurerm_a.three': [440, 0], 'azurerm_a.four': [600, 0] }).label, 'Moved 3 resources: azurerm_a.one, azurerm_a.two and 1 more');
+	assert.equal(say({ ...base, 'azurerm_b.new': [0, 300] }).label, 'Placed azurerm_b.new');
+	assert.deepEqual(say({ ...base, 'azurerm_a.one': [50, 0] }, { board: { items: [{ id: 'i' }], connections: [] }, frames: [{ id: 'f' }] }), {
+		label: 'Moved azurerm_a.one and 2 other changes', description: 'Moved azurerm_a.one. Added 1 frame. Added 1 drawing', design: true,
+	});
+	// An element that is not in the Terraform yet has only a generated id.
+	assert.equal(describeLayoutChange('{"nodePositions":{"visual":{}}}', '{"nodePositions":{"visual":{"draft-81f":{"x":0,"y":0}}}}').label, 'Placed 1 resource');
+	const network = (x: number) => JSON.stringify({ nodePositions: { visual: { n: { x, y: 0 }, s: { x: x + 20, y: 20 } } }, addresses: { n: 'azurerm_virtual_network.hub', s: 'azurerm_subnet.apps' }, appearance: { n: { containerSize: { width: 600, height: 400 } } } });
+	assert.equal(describeLayoutChange(network(0), network(70)).label, 'Moved azurerm_virtual_network.hub with 1 resource in it');
+});
+
+test('another way to look at the canvas is not a change to the design', () => {
+	const places = { 'azurerm_a.one': [0, 0] } as Record<string, [number, number]>;
+	const view = describeLayoutChange(canvasOf(places, { graph: { lens: 'all', pins: {} }, hiddenLayers: [] }), canvasOf(places, { graph: { lens: 'network', pins: {} }, hiddenLayers: ['security'], collapsedGroups: ['g'] }));
+	assert.deepEqual(view, { label: 'Changed how the canvas is shown, nothing moved', design: false });
+	assert.equal(describeLayoutChange(canvasOf(places), canvasOf(places)).design, false);
+	// A resource placed by hand in the Technical Graph is work someone did.
+	assert.equal(describeLayoutChange(canvasOf(places, { graph: { pins: {} } }), canvasOf(places, { graph: { pins: { a: { x: 1, y: 2 } } } })).design, true);
+});
+
+test('the recorder names a layout change and sends the canvas history has when only the view differs', async () => {
+	const sent: Record<string, unknown>[] = [];
+	const service = new RevisionService(async (_method, params) => {
+		sent.push(params);
+		return { ok: true as const, value: { recorded: true, revision: { id: 'a'.repeat(32), sequence: 1, createdMs: 1, label: 'x', origin: 'user', operation: 'layout', kind: 'revision' } } as never };
+	}, () => 500);
+	const recorder = new ChangeRecorder(service, { writeDelayMs: 1, layoutDelayMs: 1, recordLayout: () => true });
+	const ref = { workspaceId: 'w', architectureId: 'a' };
+	const first = canvasOf({ 'azurerm_a.one': [0, 0] }), moved = canvasOf({ 'azurerm_a.one': [90, 0] }), folded = canvasOf({ 'azurerm_a.one': [90, 0] }, { collapsedGroups: ['g'] });
+	recorder.rememberCanvas(ref, first);
+	recorder.noteLayout(ref, moved);
+	await recorder.flushAll();
+	assert.deepEqual([sent[0].label, sent[0].canvas], ['Moved azurerm_a.one', moved]);
+	recorder.noteLayout(ref, folded);
+	await recorder.flushAll();
+	assert.equal(sent[1].canvas, moved, 'the service sees nothing new and records nothing');
+	await recorder.recordNow(ref, { origin: 'user', operation: 'save', label: 'Saved' });
+	assert.equal(sent[2].canvas, folded, 'the next real change takes the view along');
+});
+
+test('layout changes recorded without words get them from their canvases, reading each canvas once', async () => {
+	const id = (n: number) => n.toString(16).padStart(32, '0');
+	const read: string[] = [];
+	const service = new RevisionService(async (method, params) => {
+		if (method === 'readHistoryCanvas') {
+			read.push(params.revisionId as string);
+			return { ok: true as const, value: { document: canvasOf({ 'azurerm_a.one': [Number.parseInt(params.revisionId as string, 16) * 10, 0] }) } as never };
+		}
+		const layout = (n: number) => ({ id: id(n), sequence: n, ...(n > 1 ? { parentId: id(n - 1) } : {}), createdMs: n, label: 'Changed the canvas layout', origin: 'user', operation: 'layout', kind: 'revision', layoutOnly: true, canvas: {}, changes: [], resources: [], subsystems: ['canvas'] });
+		return { ok: true as const, value: { workspaceId: 'w', architectureId: 'a', historyId: id(9), architectureName: 'A', selected: true, headRevisionId: id(3), total: 3, revisions: [layout(3), layout(2), layout(1)], truncated: false, pendingChanges: [], corruptRecords: 0, storageBytes: 1 } as never };
+	}, () => 500);
+	const ref = { workspaceId: 'w', architectureId: 'a' };
+	const labels = async () => { const history = await service.history(ref); assert.ok(history.ok); return history.value.revisions; };
+	assert.equal(await service.describeLayouts(ref, await labels()), true);
+	assert.deepEqual((await labels()).map(item => item.label), ['Moved azurerm_a.one', 'Moved azurerm_a.one', 'Changed the canvas layout']);
+	assert.deepEqual(read, [id(3), id(2), id(1)]);
+	assert.equal(await service.describeLayouts(ref, await labels()), false, 'asked again, there is nothing left to read');
 });

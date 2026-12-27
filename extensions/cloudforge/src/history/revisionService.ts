@@ -13,6 +13,7 @@ import {
 	parseRevisionComparison,
 	parseRevisionDetail,
 	parseRevisionSummary,
+	PLAIN_LAYOUT_LABEL,
 	withKnownParents,
 	type ArchitectureHistory,
 	type CleanupChoice,
@@ -26,6 +27,7 @@ import {
 	type RevisionSummary,
 	type Subsystem,
 } from './revisionModel.ts';
+import { describeLayoutChange, type LayoutWords } from './revisionDetails.ts';
 
 export type ServiceCall = <T>(method: string, params: Record<string, unknown>) => Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string; readonly message?: string } }>;
 
@@ -68,6 +70,9 @@ function fail<T>(code: string, message?: string): Result<T> {
 export class RevisionService {
 	private readonly call: ServiceCall;
 	private readonly maxRevisions: () => number;
+	/** Words for layout changes that were recorded without any, by revision id; undefined when they cannot be read. */
+	private readonly layoutWords = new Map<string, LayoutWords | undefined>();
+	private describing: Promise<boolean> | undefined;
 
 	constructor(call: ServiceCall, maxRevisions: () => number) {
 		this.call = call;
@@ -90,8 +95,44 @@ export class RevisionService {
 	history(ref: ArchitectureRef, limit = 400, beforeSequence?: number): Promise<Result<ArchitectureHistory>> {
 		return this.request('getArchitectureHistory', { ...idsOf(ref), limit, ...(beforeSequence !== undefined ? { beforeSequence } : {}) }, value => {
 			const history = parseArchitectureHistory(value);
-			return history && { ...history, revisions: withKnownParents(history.revisions, !history.truncated) };
+			return history && { ...history, revisions: withKnownParents(history.revisions, !history.truncated).map(revision => this.withLayoutWords(revision)) };
 		});
+	}
+
+	private withLayoutWords(revision: RevisionSummary): RevisionSummary {
+		const words = revision.layoutOnly && revision.label === PLAIN_LAYOUT_LABEL ? this.layoutWords.get(revision.id) : undefined;
+		return words ? { ...revision, label: words.label, ...(words.description && !revision.description ? { description: words.description } : {}) } : revision;
+	}
+
+	/**
+	 * Works out what the layout changes that only say "Changed the canvas layout" did, from the canvases
+	 * stored with them. Up to `limit` a call, newest first; true when there are new words to show, so
+	 * the caller reads the history again and asks for the next ones.
+	 */
+	describeLayouts(ref: ArchitectureRef, revisions: readonly RevisionSummary[], limit = 40): Promise<boolean> {
+		return this.describing ??= this.readLayoutWords(ref, revisions, limit).finally(() => { this.describing = undefined; });
+	}
+
+	private async readLayoutWords(ref: ArchitectureRef, revisions: readonly RevisionSummary[], limit: number): Promise<boolean> {
+		const wanted = revisions.filter(item => item.layoutOnly && item.label === PLAIN_LAYOUT_LABEL && !!item.parentId && !this.layoutWords.has(item.id)).slice(0, limit);
+		let found = false;
+		// In a run of layout changes the older canvas of one is the newer canvas of the next.
+		let last: { readonly id: string; readonly document: string | undefined } | undefined;
+		const canvas = async (id: string) => {
+			if (last?.id !== id) {
+				const read = await this.readCanvas(ref, id);
+				last = { id, document: read.ok ? read.value ?? undefined : undefined };
+			}
+			return last.document;
+		};
+		for (const revision of wanted) {
+			const after = await canvas(revision.id);
+			const before = await canvas(revision.parentId!);
+			const words = after && before ? describeLayoutChange(before, after) : undefined;
+			this.layoutWords.set(revision.id, words);
+			found ||= !!words;
+		}
+		return found;
 	}
 
 	revision(ref: ArchitectureRef, revisionId: string): Promise<Result<RevisionDetail>> {
@@ -238,6 +279,8 @@ export class ChangeRecorder {
 	private readonly pending = new Map<string, Pending>();
 	private readonly inFlight = new Map<string, Promise<RevisionSummary | undefined>>();
 	private readonly canvas = new Map<string, string>();
+	/** The canvas history already has, to say what a layout change did and to leave out what is no change. */
+	private readonly recorded = new Map<string, string>();
 	private readonly listeners = new Set<(ref: ArchitectureRef, revision: RevisionSummary) => void>();
 	private readonly pendingListeners = new Set<(ref: ArchitectureRef) => void>();
 	private readonly autoUntil = new Map<string, number>();
@@ -289,6 +332,7 @@ export class ChangeRecorder {
 	rememberCanvas(ref: ArchitectureRef, document: string | undefined): void {
 		if (document) {
 			this.canvas.set(key(ref), document);
+			this.recorded.set(key(ref), document);
 		}
 	}
 
@@ -409,11 +453,22 @@ export class ChangeRecorder {
 	}
 
 	async recordNow(ref: ArchitectureRef, intent: RecordIntent): Promise<RevisionSummary | undefined> {
-		let result = await this.service.record(ref, intent, this.canvas.get(key(ref)));
+		let canvas = this.canvas.get(key(ref));
+		const recorded = this.recorded.get(key(ref));
+		if (canvas && recorded && (intent.operation === 'layout' || intent.operation === 'external')) {
+			const words = describeLayoutChange(recorded, canvas);
+			if (!words.design) {
+				// Another graph lens or a folded group is not a change to the design. The next real change stores it.
+				canvas = recorded;
+			} else if (intent.operation === 'layout' && !intent.label) {
+				intent = { ...intent, label: words.label, ...(words.description ? { description: words.description } : {}) };
+			}
+		}
+		let result = await this.service.record(ref, intent, canvas);
 		// Another window holds the history for a moment: wait and try again rather than drop the save.
 		for (let attempt = 1; !result.ok && result.code === 'HISTORY_BUSY' && attempt <= 3; attempt++) {
 			await new Promise(resolve => setTimeout(resolve, 500 * attempt));
-			result = await this.service.record(ref, intent, this.canvas.get(key(ref)));
+			result = await this.service.record(ref, intent, canvas);
 		}
 		if (!result.ok) {
 			// History must never block a save; say once that this change was not recorded.
@@ -421,6 +476,9 @@ export class ChangeRecorder {
 				this.options.onError?.(result.message);
 			}
 			return undefined;
+		}
+		if (canvas) {
+			this.recorded.set(key(ref), canvas);
 		}
 		if (result.value.recorded) {
 			for (const listener of this.listeners) {

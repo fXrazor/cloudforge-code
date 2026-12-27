@@ -7920,6 +7920,14 @@ export function activate(context: ExtensionContext): void {
 				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
 			}
 		},
+		createArchitecture: async from => projectControllerRef.current?.createArchitectureFromRevision(from.suggested, from.prompt, from.files, async (created, name) => {
+			if (from.canvas) {
+				changeRecorder.rememberCanvas(created, from.canvas);
+				await canvas.restoreLayout(created, name, JSON.parse(from.canvas) as Record<string, unknown>);
+			}
+			// Its history starts here; opening it joins this first revision instead of making one of its own.
+			changeRecorder.noteWrite(created, { origin: 'import', operation: 'architecture-create', authoring: 'generated', label: from.label, subsystems: ['files'] });
+		}),
 		onHistoryChanged: () => explorer.refresh(),
 	});
 	const explorer = activateHistoryExplorer(context, revisionService, {
@@ -7928,7 +7936,20 @@ export function activate(context: ExtensionContext): void {
 		graphArchitectureId: () => restorePanel.currentArchitectureId,
 		selectedRevisionId: () => restorePanel.selectedRevisionId,
 		workingState,
-		openGraph: (architectureId, revisionId) => restorePanel.open(architectureId, revisionId),
+		openGraph: (architectureId, revisionId, query) => restorePanel.open(architectureId, revisionId, false, query),
+		openDiff: (ref, revisionId, fileName) => restorePanel.openDiff(ref, revisionId, fileName, 'parent'),
+		act: async (action, ref, revisionId) => {
+			switch (action) {
+				case 'restore': return restorePanel.open(ref.architectureId, revisionId, true);
+				case 'compareNow': return restorePanel.openChanges(ref, revisionId, 'working');
+				case 'changes': return restorePanel.openChanges(ref, 'parent', revisionId);
+				case 'bringBack': return restorePanel.bringBack(ref, revisionId);
+				case 'newArchitecture': return restorePanel.newArchitectureFrom(ref, revisionId);
+				case 'name': return restorePanel.nameRevision(ref, revisionId);
+				case 'export': return restorePanel.exportRevision(ref, revisionId);
+				case 'remove': return restorePanel.removeRevision(ref, revisionId);
+			}
+		},
 		createSnapshot: architectureId => {
 			const project = historyProject();
 			if (project) {

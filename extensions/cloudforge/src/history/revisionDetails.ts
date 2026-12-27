@@ -210,9 +210,9 @@ interface Placed {
 }
 
 /** Every placed resource by address, so an element id that was numbered again still matches itself. */
-function placed(document: Json): Map<string, Placed> {
+function placed(document: Json, view: 'visual' | 'technical' = 'visual'): Map<string, Placed> {
 	const views = isRecord(document.nodePositions) ? document.nodePositions : {};
-	const positions = isRecord(views.visual) ? views.visual : Object.values(views).find(isRecord) ?? {};
+	const positions = isRecord(views[view]) ? views[view] : view === 'visual' ? Object.values(views).find(isRecord) ?? {} : {};
 	const addresses = isRecord(document.addresses) ? document.addresses : {};
 	const appearance = isRecord(document.appearance) ? document.appearance : {};
 	const result = new Map<string, Placed>();
@@ -255,6 +255,116 @@ export function mapCanvasChange(before: string | undefined, after: string | unde
 		return x === undefined || y === undefined || !width || !height ? [] : [{ title: String((frame as Json).title ?? '').slice(0, 80), x, y, width, height }];
 	});
 	return { boxes, frames, drawingsChanged: drawings(old) !== drawings(now) };
+}
+
+export interface LayoutWords {
+	/** One short line for a list, such as "Moved 3 resources: a, b and 1 more". */
+	readonly label: string;
+	/** Every kind of change, when there is more than one. */
+	readonly description?: string;
+	/** False when only the view differs (a graph lens, a folded group, a hidden layer) or nothing at all. */
+	readonly design: boolean;
+}
+
+const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
+
+function listNames(names: readonly string[], one: string): string {
+	// An element without an address only has a generated id, which says nothing to a person.
+	const readable = names.filter(name => /^[\w-]+\.[\w.\-[\]"]+$/.test(name));
+	if (!readable.length) {
+		return plural(names.length, one);
+	}
+	if (names.length === 1) {
+		return readable[0];
+	}
+	const rest = names.length - Math.min(2, readable.length);
+	return `${plural(names.length, one)}: ${readable.slice(0, 2).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}`;
+}
+
+/** The container everything else that moved sits in, when all of it moved by the same distance. */
+function movedTogether(moved: readonly CanvasMapBox[]): CanvasMapBox | undefined {
+	const outer = moved.filter(box => box.container).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+	const by = (box: CanvasMapBox) => `${box.x - box.fromX!} ${box.y - box.fromY!}`;
+	return outer && moved.length > 1 && moved.every(box => by(box) === by(outer)
+		&& box.x >= outer.x && box.y >= outer.y && box.x <= outer.x + outer.width && box.y <= outer.y + outer.height) ? outer : undefined;
+}
+
+/** Added, removed and changed entries of a list whose entries have ids. */
+function listChanges(before: unknown, after: unknown): { added: number; removed: number; changed: number } {
+	const byId = (value: unknown) => new Map((Array.isArray(value) ? value : []).map((item, index) => [isRecord(item) && typeof item.id === 'string' ? item.id : String(index), stableStringify(item)]));
+	const old = byId(before), now = byId(after);
+	return {
+		added: [...now.keys()].filter(id => !old.has(id)).length,
+		removed: [...old.keys()].filter(id => !now.has(id)).length,
+		changed: [...now].filter(([id, text]) => old.has(id) && old.get(id) !== text).length,
+	};
+}
+
+/** What one layout change did, in words. */
+export function describeLayoutChange(before: string | undefined, after: string | undefined): LayoutWords {
+	const old = read(before), now = read(after);
+	const { boxes } = mapCanvasChange(before, after);
+	const of = (state: CanvasMapBox['state']) => boxes.filter(box => box.state === state);
+	const parts: string[] = [];
+	const names = (list: readonly CanvasMapBox[]) => listNames(list.map(box => box.name), 'resource');
+	const [moved, resized, restyled, added, removed] = (['moved', 'resized', 'restyled', 'added', 'removed'] as const).map(of);
+	const together = movedTogether(moved);
+	if (added.length) {
+		parts.push(`Placed ${names(added)}`);
+	}
+	if (removed.length) {
+		parts.push(`Took ${names(removed)} off the canvas`);
+	}
+	if (together) {
+		parts.push(`Moved ${names([together])} with ${plural(moved.length - 1, 'resource')} in it`);
+	} else if (moved.length >= 6 && moved.length >= boxes.length * .8) {
+		parts.push(`Rearranged the canvas: ${plural(moved.length, 'resource')} moved`);
+	} else if (moved.length) {
+		parts.push(`Moved ${names(moved)}`);
+	}
+	if (resized.length) {
+		parts.push(`Resized ${names(resized)}`);
+	}
+	if (restyled.length) {
+		parts.push(`Changed the look or notes of ${names(restyled)}`);
+	}
+	const oldBoard = isRecord(old.board) ? old.board : {}, board = isRecord(now.board) ? now.board : {};
+	for (const [one, left, right] of [
+		['frame', old.frames, now.frames],
+		['note', old.annotations, now.annotations],
+		['drawing', oldBoard.items, board.items],
+		['line', oldBoard.connections, board.connections],
+		['group', oldBoard.groups, board.groups],
+		['saved view', oldBoard.views, board.views],
+	] as const) {
+		const count = listChanges(left, right);
+		for (const [word, amount] of [['Added', count.added], ['Removed', count.removed], ['Changed', count.changed]] as const) {
+			if (amount) {
+				parts.push(`${word} ${plural(amount, one)}`);
+			}
+		}
+	}
+	if (stableStringify(oldBoard.dependencyStyles ?? {}) !== stableStringify(board.dependencyStyles ?? {})) {
+		parts.push('Changed the look of the dependency lines');
+	}
+	if (stableStringify(oldBoard.layerOrder ?? []) !== stableStringify(board.layerOrder ?? [])) {
+		parts.push('Changed what is in front');
+	}
+	const technical = placed(old, 'technical'), pins = (document: Json) => isRecord(document.graph) ? stableStringify(document.graph.pins ?? {}) : '{}';
+	const rearranged = [...placed(now, 'technical')].filter(([name, box]) => {
+		const from = technical.get(name);
+		return !!from && (from.x !== box.x || from.y !== box.y);
+	}).length;
+	if (rearranged || pins(old) !== pins(now)) {
+		parts.push(rearranged ? `Moved ${plural(rearranged, 'resource')} in the Technical Graph` : 'Moved resources in the Technical Graph');
+	}
+	if (parts.length) {
+		const [first, ...rest] = parts;
+		const more = rest.length ? ` and ${plural(rest.length, 'other change')}` : '';
+		return { label: `${first.slice(0, 158 - more.length)}${more}`, design: true, ...(rest.length ? { description: parts.join('. ').slice(0, 600) } : {}) };
+	}
+	const view = ['graph', 'collapsedGroups', 'hiddenLayers'].some(key => stableStringify(old[key] ?? null) !== stableStringify(now[key] ?? null));
+	return { label: view ? 'Changed how the canvas is shown, nothing moved' : 'Saved the canvas again, nothing moved', design: false };
 }
 
 export interface StoredBlock {
