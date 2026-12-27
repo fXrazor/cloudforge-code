@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Open: the engine's own validate for agents, 27 December 2026, late evening
+
+Claude, branch `claude/project-thread-w3iepi` in cloudforge-backend, cloudforge-agent and here. Dale approved this as the first stage of the plan in the project thread about Pulumi and Terraform SDKs. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decisions 56 to 58 in docs/cloudforge/agent-and-quiz-studio.md. Merge backend and agent together.
+
+Good to know for the desktop: the check uses only providers from the provider store, which "Get Ready" and the Providers view fill. "Initialize & Download Providers" puts them in the project and does not fill the store, so an architecture that was only set up that way is not checked. Letting that command fill the store too is the next step here.
+
 ## Where everything stands, 27 December 2026, evening
 
 Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
