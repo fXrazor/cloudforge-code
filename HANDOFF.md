@@ -135,6 +135,19 @@ Claude, branch `claude/project-thread-jz3hjv` in cloudforge-code only. Not in an
 
 Checked in the cloud: the extension's tests and its type check, and AI Studio's own code with the real engine and the real server (start, change of architecture, two windows, reload, close). Not tried: the Windows app, a real model. To improve next: the page of CloudForge Agents needs 2 to 3.5 seconds of its own, in the web client of cloudforge-orca. Test checklist: project files `background-start/TEST-CHECKLIST.md`.
 
+## Room for the copies of a block, 27 December 2026
+
+Claude, branch `claude/project-thread-9htdkr`, not in an installer. Reported by Dale from the template "app-gateway-waf-hub": the two copies of `app-https-only` lay on `allow-https-from-gateway`.
+
+Cause: since 151 every copy of a block with `count` or `for_each` is drawn, but a template's `layout.json` has one place per block, with rows 120 apart. A canvas saved before 151 has the same fault.
+
+- `studio/src/roomForCopies.ts` moves whole rows down and whole columns right, inside a box first and then around it. It does nothing where no copy lies on anything.
+- It runs when a template is laid out, and when the values arrive on a canvas nobody has arranged (`layoutOrigin: 'template'`). A template added to an existing design moves only its own blocks, and that design keeps its own `layoutOrigin`.
+- A canvas a person arranged is not moved. There "Make room for copies" is in the right-click menu under Arrange, only while copies lie on something. Undo takes it back.
+- A data source that `layout.json` leaves out now takes a free place in its box. Before, it could stretch a resource group over its neighbours.
+- `scripts/template-layout.ts` now counts copies too: 107 problems in the 78 templates before, 3 after. The 3 are empty subnets without a size in `hub-spoke-private-dns` and `vpc-service-controls` and have nothing to do with copies.
+- Checked in the cloud: 1,024 Studio tests, type check, and the template in Chromium with a stand-in host (values before and after the layout, both kinds of saved canvas, the menu). Not run: the Windows app.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

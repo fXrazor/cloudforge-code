@@ -6,6 +6,7 @@ import { cardFromNote, editKanban, withKanban, type KanbanEdit } from './kanban.
 import { editTable, parseRelation, relate, relationHeads, tableColours, tableItem, tableWidth, type Relation, type RelationEnd, type TableEdit } from './schema.ts';
 import { mergeSchema, tidyTables } from './schemaDrawing.ts';
 import { layOut } from './layOut.ts';
+import { makeRoomForDrawnCopies } from './roomForCopies.ts';
 import type { Schema } from './schemaText.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import { relinked } from './pageLinks.ts';
@@ -81,6 +82,8 @@ export type CanvasCommand =
 	| { kind: 'tidyTables'; ids: readonly string[] }
 	/** Lays resources out by what uses what: the contents of one container, or several elements among themselves. */
 	| { kind: 'layOut'; ids: readonly string[] }
+	/** Moves what the copies of repeating blocks lie on. */
+	| { kind: 'makeRoom' }
 	/** Put a new shape in the middle of a line, which becomes two lines. */
 	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
 	/** Write, replace or (without `doc`) remove the page of one element, or retitle a drawing. */
@@ -705,6 +708,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 		}
 		case 'schema': return mergeSchema(architecture, command.schema, command);
 		case 'layOut': return layOut(architecture, command.ids);
+		case 'makeRoom': return makeRoomForDrawnCopies(architecture);
 		case 'tidyTables': {
 			const positions = tidyTables(architecture, command.ids); if (!Object.keys(positions).length) { return architecture; } const moved = applyCanvasCommand(architecture, { kind: 'move', mode: 'visual', positions, fit: false });
 			// Bends were made for the old places.
