@@ -8,7 +8,7 @@ import { Bold, Italic, Underline } from 'lucide-react';
 import type { Action, BoardItem } from './model.ts';
 import type { TextAppearance } from './canvasOperations.ts';
 import { shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
-import { TableAppearance } from './TableCard.tsx';
+import { TableForm } from './TableForm.tsx';
 import { inkDefaults } from './ink.ts';
 import { ContextPopover } from './ContextPopover.tsx';
 import { IconLibraryBrowser } from './IconLibrary.tsx';
@@ -43,7 +43,7 @@ function FontSelect({ value = 'sans', onChange }: { value?: BoardItem['fontFamil
 export function ElementAppearance({ item, ids, dispatch, extrasOnly = false }: { item: BoardItem; ids: string[]; dispatch: Dispatch<Action>; extrasOnly?: boolean }) {
 	const style = (patch: Partial<TextAppearance>) => dispatch({ type:'canvas',command:{kind:'style',ids,patch} });
 	const single = ids.length === 1;
-	if (item.table && single) { return <TableAppearance item={item} dispatch={dispatch}/>; }
+	if (item.table && single) { return <TableForm key={item.id} item={item} dispatch={dispatch}/>; }
 	const dimensions = single && (['width', 'height'] as const).map(dimension => {
 		const minimum = item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : dimension === 'width' ? 140 : 80;
 		return <label key={dimension}>{dimension === 'width' ? 'Width' : 'Height'}<input aria-label={'Element ' + dimension} type="number" min={minimum} max={4000} value={Math.round(item[dimension])} onChange={event => {

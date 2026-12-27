@@ -60,6 +60,17 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## A form for database tables in the side panel, 27 December 2026
+
+Dale asked for a form editor for the columns of a diagram, with the options of WanderD and Supabase, from our own components. WanderD is closed source: only its ideas were used, no code.
+
+- **Form.** `TableForm.tsx` takes the place of the table settings in the side panel. On top: which table (with the number of columns) and New table. Then the name and a row for each column: grip to drag (or Alt+Up and Alt+Down), key, name, type. The arrow unfolds a column: primary key, not null, unique, auto number, array, default with the usual values for its type, points at, what happens on delete and on key change, note, duplicate, delete. Below: used by, indexes, header colour, what the table shows, note, show as SQL or DBML. A list of values has only names, notes and order.
+- **One set of fields.** `ColumnName`, `ColumnType` and `ColumnRules` also make the small panel beside a column on the canvas. The old options panel of a table (`TablePanel`) is gone.
+- **Opening.** The pencil on a table and on the bar opens the form (`openTableForm` in `App.tsx`), and moves the canvas when the panel would lie over the table. With the form open, a click on a column unfolds it there, otherwise the small panel opens. Clicking another table shows that table, but Issues, History and Deploy stay as they are.
+- **Writing.** Text is written on Enter or on leaving the field, so it is one undo step; Escape takes it back. Everything goes through the same `table`, `relate` and `relation` commands as before, so the canvas, the form, SQL and DBML stay the same thing. A name that is used twice is marked, not refused.
+- **Where.** `tableHost.ts` (what a table knows of the others, and how to open its form), `columnTypes.ts` with its test (types, default values, free names).
+- **Not checked:** Windows, the whole app. **Not built:** checks, computed columns, and changing a live database.
+
 ## Tables keep their shape, canvas under the panels, refresh turns, 27 December 2026
 
 Claude, branch `claude/project-thread-pvnjhu` of cloudforge-code, with new text for two canvas abilities in cloudforge-agent on a branch with the same name. Either can be merged first. Not in an installer.

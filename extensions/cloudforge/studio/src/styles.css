@@ -2267,6 +2267,28 @@ button.kanban-about:hover { border-color: var(--accent); background: var(--selec
 .kanban-delete { border-color: color-mix(in srgb, #c0392b 45%, var(--border)); color: light-dark(#c0392b, #ff8a7a); }
 .kanban-colours { display: flex; align-items: center; gap: 8px; } .kanban-colours > button { width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; } .kanban-colours > button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 4px var(--accent); }
 
+/* The table form in the side panel, see TableForm.tsx */
+.table-form { display: grid; gap: 14px; font-size: 12px; }
+.table-form label { display: grid; gap: 5px; min-width: 0; }
+.table-form :is(input:not([type="checkbox"], [type="color"]), select, textarea) { width: 100%; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--input); color: var(--text); font: inherit; font-size: 12.5px; }
+.table-form textarea { resize: vertical; } .table-form select { text-overflow: ellipsis; } .table-form [aria-invalid="true"] { border-color: var(--danger); }
+.table-form .quiet-button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.table-pick { display: flex; gap: 8px; } .table-pick > select { flex: 1; }
+.table-problem { margin: 0; color: var(--danger); font-size: 11.5px; }
+.table-columns { display: grid; gap: 8px; } .table-columns > header { display: flex; align-items: center; justify-content: space-between; }
+.table-columns h3 { margin: 0; font-size: 13px; font-weight: 650; } .table-columns h3 > small, .table-fold small { margin-left: 4px; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 500; }
+.table-columns > ul, .table-used { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.table-columns li { border: 1px solid transparent; border-radius: 9px; } .table-columns li[data-open] { border-color: var(--border); background: color-mix(in srgb, var(--hover) 35%, transparent); }
+.table-columns li[data-dragging] { border-color: var(--accent); background: var(--brand-tint); } .table-columns li > .table-problem { padding: 2px 8px 6px 52px; }
+.table-row { display: grid; grid-template-columns: 18px 26px minmax(0, 1fr) minmax(0, 138px) 26px; align-items: center; gap: 4px; padding: 3px; } .table-row[data-values] { grid-template-columns: 18px minmax(0, 1fr) 26px; }
+.table-icon { display: grid; place-items: center; width: 26px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; } .table-icon:hover { background: var(--hover); color: var(--text); }
+.table-grip { width: 18px; cursor: grab; touch-action: none; } .table-key .lucide-key-round { opacity: .35; } .table-key:hover .lucide-key-round, .table-key[aria-pressed="true"] .lucide-key-round { opacity: 1; } .table-key[aria-pressed="true"] { background: var(--brand-tint); color: var(--accent-ink, var(--accent)); }
+.table-more > svg { transition: rotate .14s ease; } .table-more[aria-expanded="true"] > svg { rotate: 90deg; }
+.table-rules { display: grid; gap: 11px; padding: 8px 10px 12px; } .table-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; } .table-pair > :only-child { justify-self: start; }
+.table-points { display: flex; align-items: end; gap: 6px; } .table-points > label { flex: 1; } .table-points > .table-icon { height: 32px; } .table-defaults { margin-top: -4px; } .table-defaults:empty { display: none; }
+.table-fold { padding-top: 10px; border-top: 1px solid var(--border); } .table-fold > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 13px; font-weight: 650; list-style: none; } .table-fold > summary > svg { transition: rotate .14s ease; } .table-fold[open] > summary > svg { rotate: 90deg; }
+.table-fold > div { display: grid; gap: 12px; padding: 10px 0 4px; }
+.table-form label.db-check { display: flex; align-items: center; gap: 7px; } .table-form > .kanban-delete { justify-self: start; }
 /* Database tables, see TableCard.tsx */
 .table-look { display: grid; gap: 8px; font-size: 12px; } .kanban-colours > .strip-custom { display: grid; }
 .db-table { --dot: 11px; position: absolute; inset: 0; display: flex; flex-direction: column; border: 1px solid color-mix(in srgb, var(--table) 35%, var(--border)); border-radius: 10px; background: var(--panel-solid); color: var(--text); box-shadow: 0 1px 5px #1423371a; font-size: 13px; text-align: left; }
