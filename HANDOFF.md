@@ -14,6 +14,8 @@ Start here when you take over: Claude, Codex, Antigravity or a person. Everythin
 
 These belong together. Build an installer from all of them, never from one alone.
 
+On Dale's PC all of them are on E:. cloudforge-orca is in `E:\cloudforge-orca` since 27 December. `Z:\orca` is the old copy on the drive with errors: do not build there. The repository was called fXrazor/orca before. How to build its bundle: "Build and package" in docs/cloudforge/agent-and-quiz-studio.md.
+
 | What | Pull requests | Section below |
 | --- | --- | --- |
 | Focus and Zen Mode are one state; the Edit menu, Save and the theme work on the canvas | code 153 | Focus mode is Zen Mode |
@@ -346,7 +348,6 @@ Each area has a checklist in the project's files (folders named after the work, 
 - OpenCode's free models in CloudForge. They are off on purpose (`OPENCODE_DISABLE_FREE_MODELS`, `provider.use opencode` denied), because prompts with the design go to OpenCode's own service. They worked in a test copy with both rules lifted.
 - Live sharing between people. It needs a hosted service and accounts.
 - The next feature after the cloud import. Ideas on the list: a timer that cleans up labs, who changed a resource, agents that can read what the account already has.
-- The Orca repository's new name, `cloudforge-orca`. Only Dale can rename it.
 - The checks of cloudforge-agent wait for runners that we do not have, so they never run. They could move to GitHub's own runners.
 - Before an installer goes to other people: the Agents bundle holds Anthropic's Claude Agent SDK, which is not open source. Check its terms.
 
@@ -688,7 +689,7 @@ Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backen
 
 ## Whole projects, OpenRouter, own agents, CloudForge Orca, 24 December 2026
 
-Claude, branch `claude/project-thread-w3qze1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/orca, documentation only there). Not in an installer. Code, agent and backend belong together. Background: docs/cloudforge/extending-our-agents.md (how to extend both forks) and agent-and-quiz-studio.md, decisions 24 to 30.
+Claude, branch `claude/project-thread-w3qze1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/cloudforge-orca, documentation only there). Not in an installer. Code, agent and backend belong together. Background: docs/cloudforge/extending-our-agents.md (how to extend both forks) and agent-and-quiz-studio.md, decisions 24 to 30.
 
 - Dale: our OpenCode and Orca must stay easy to build on, OpenRouter's models and useful agents belong in, and an agent asked for it builds a project from start to finish, fast.
 - `cloudforge_project` (agent, `cloudforge-plugin/project.ts`) starts one Builder per part at the same time. The service keeps parts and joins them (`live/parts.rs`). After a mistake only the wrong blocks are sent again.
@@ -767,7 +768,7 @@ Not checked: Windows, the packaged app, real agents working together with this v
 
 ## CloudForge Agents window: no strip, the workbench's theme, 24 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/cloudforge-orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.
 
 - Dale: the strip at the top goes, and the window must open in the theme of the workbench, not white first.
 - The strip (architecture, agents, changes, Undo, Live editing, Stop) is gone from `agentsView.ts`. The window title names the architecture and says when live editing is on. Live editing is a button in the tab row. Restore Center and Stop All Agents (or Disconnect, when another CloudForge window owns the server) are in the row's "…" menu. The commands are `cloudforge.aiStudio.agents*`, their conditions the context keys set in `renderAgentsWindow`.
@@ -790,7 +791,7 @@ Not checked: Windows, a real Codex or Claude account, a Codex that keeps its sig
 
 ## Three AI surfaces and fast building, 24 December 2026
 
-Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/orca). Merged 24 December, 14:57 (code 123, agent 17, backend 53, orca 3), not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/cloudforge-orca). Merged 24 December, 14:57 (code 123, agent 17, backend 53, orca 3), not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
 
 - Building took four model calls before a change could be applied. It takes one now: `cloudforge_build` in the service. Measured with a stand-in model: 22.0 s before, 13.6 s when the model writes everything, 2.8 s when it uses the library.
 - The library (templates, saved architectures, their blocks) is kept in memory by the service, and every entry has a reference the model can use in a build. AI Studio sends the fitting ones with the first message.
@@ -806,13 +807,13 @@ Not checked: Windows, the packaged application, moving the Agents panel into its
 Merged and on GitHub, not in an installer. Where an entry of 24 December below says "not merged", this one is right.
 
 - cloudforge-code `main` a3eae90d: pull requests 115 (deployment and validation screens), 116 (project file), 117 (panes beside a page), 118 (AI Studio and agents), and the canvas and form fixes of `claude/project-thread-dun4ng`.
-- cloudforge-backend `main` bacd0eeb (50), cloudforge-agent `dev` b79790d0 (14, then the commit that keeps a user's own `~/.agents` skills out of the engine), fXrazor/orca `main` c0644e0f (2). An installer needs all four repositories together.
+- cloudforge-backend `main` bacd0eeb (50), cloudforge-agent `dev` b79790d0 (14, then the commit that keeps a user's own `~/.agents` skills out of the engine), fXrazor/cloudforge-orca `main` c0644e0f (2). An installer needs all four repositories together.
 - Checked on the merged code: the extension's type check, its AI Studio, agent, quiz and project file tests, and one change from the chat through **Apply to architecture** with the real engine and the real service (Wine), up to the written `.tf` file. The model's answers in that run were a script.
 - Still not checked: the Windows app, Claude or ChatGPT signed in.
 
 ## AI Studio and agents work again, 24 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/orca). Merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/cloudforge-orca). Merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
 
 What was wrong in the installed app of 23 December, each found in its logs or reproduced:
 
@@ -869,7 +870,7 @@ Claude, branch `claude/project-thread-3fbrv8`, off main a6de407a. Not merged, no
 
 ## Everything merged, 23 December 2026, 20:15
 
-Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.
+Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/cloudforge-orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.
 
 ## Changes made in the cloud (drift check), 23 December 2026
 
@@ -962,7 +963,7 @@ Claude, branch `claude/project-thread-c6nssm` here and in cloudforge-backend. Me
 
 ## Agents tab and Quiz tab in AI Studio (Phase II), 23 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/orca. Merged on 23 December (backend 48, agent 13, orca 1, code 114), not installed.
+Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/cloudforge-orca. Merged on 23 December (backend 48, agent 13, orca 1, code 114), not installed.
 
 Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided design stays, what is extended and what is replaced (Dale: "overwrite what needs to be overwritten but keep what is needed"), where everything is, the decisions, the trust boundaries, limits and measurements. The service methods are in docs/protocol/cloudforge-service-v1.md in the backend.
 
@@ -971,7 +972,7 @@ Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided
 - **Quiz tab**: question banks from PDF, text, Markdown, CSV and JSON; guided study, practice and exam; hints, answers checked against official pages, the chat as tutor beside the question, a practice architecture for questions about what can be connected with what; progress for each certification and domain.
 - **CloudForge Superpower** (`cloudforge_superpower` in cloudforge-context): picks one of seven workflows and gives the model one step at a time.
 - The desktop's allow-lists refused `searchKnowledge`, `listAzureExistingResources` and `deleteArchitecture`, so the documentation lookup, "use an existing resource" and deleting an architecture failed without a message. Fixed here. PR 113 changes the same lists; keep both sides when they meet.
-- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in CloudForge Orca (fXrazor/orca) and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
+- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in CloudForge Orca (fXrazor/cloudforge-orca) and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
 - Open pull requests that touch the same lines: 112 (`DesignCanvas.tsx`, the test list in studio/package.json) and 113 (`cloudForgeService.ts`, its channel and its contribution).
 - Checks: extension type check and 666 tests, Studio type check and 834 tests, service 547 tests under Wine (9 fail only there, as before), context package 52, plugin 6, Orca's own `check:changed`. Seen in Chromium with the real service, server and agent engine, and stand-ins for VS Code.
 - Desktop core: the tests of the service channel ran on Linux, 43 pass and 6 fail on Windows paths, the same 6 as on main. The core type check was not run.

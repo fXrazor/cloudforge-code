@@ -25,7 +25,7 @@ AI Studio has two programs of its own, each built in its own repository and pass
 | Parameter | Built with | Goes to |
 | --- | --- | --- |
 | `-AgentEngineDir` | `bun run build` and `bun run bundle` in `packages/cloudforge` of cloudforge-agent, folder `dist` | `resources/app/cloudforge-agent` |
-| `-AgentStudioDir` | `pnpm run build:cloudforge-agents` in the Orca fork, on Windows | `resources/app/cloudforge-agents` |
+| `-AgentStudioDir` | `pnpm run build:cloudforge-agents` in cloudforge-orca (`E:\cloudforge-orca`), on Windows, after the steps in [Build and package](../../docs/cloudforge/agent-and-quiz-studio.md#build-and-package) | `resources/app/cloudforge-agents` |
 
 Before Inno runs, `checkAiStudio.ts` starts both from the staged application: the Architect has to read a small architecture with CloudForge's tools and answer (a stand-in model on this computer replies), and the Agents tab's server has to serve its page. Packaging stops when either does not. Run the same check on an installed copy with `node build/cloudforge/checkAiStudio.ts "$env:LOCALAPPDATA\Programs\CloudForge\resources\app" --require engine,agents`.
 

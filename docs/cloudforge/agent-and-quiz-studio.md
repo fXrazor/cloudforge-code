@@ -51,7 +51,7 @@ Written before the first change to the panel. A change that touches a row marked
 | Whole projects in parts | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs`, drawn by `buildDraft.ts` |
 | OpenRouter: models, prices, routing | `src/ai/openRouter.ts` |
 | Agents a person adds | `src/aiStudio/ownAgents.ts`, cloudforge-agent `packages/cloudforge-plugin/own-agents.ts` |
-| CloudForge Orca: the server and interface behind the CloudForge Agents window | fXrazor/orca, `ORCA_EDITION=cloudforge` |
+| CloudForge Orca: the server and interface behind the CloudForge Agents window | fXrazor/cloudforge-orca, `ORCA_EDITION=cloudforge` |
 
 Paths under `src/` without a repository are in `extensions/cloudforge`.
 
@@ -167,12 +167,19 @@ Which model gets the question or the architecture is shown in the panel's model 
 
 ## Build and package
 
-CloudForge Agents needs a folder with Orca's server and interface. In CloudForge Orca (fXrazor/orca), on Windows x64 with Node 24:
+CloudForge Agents needs a folder with Orca's server and interface. In CloudForge Orca (fXrazor/cloudforge-orca), on Windows x64 with Node 24. On Dale's PC the checkout is `E:\cloudforge-orca`, on the NVMe drive. The old copy `Z:\orca` is not used any more: that drive has errors. Node 24.23.0 is ready in `E:\CFStage\node-v24.23.0-win-x64`; put it first in `PATH`. Run this in one Command Prompt, because the native modules need the compiler that `vcvars64.bat` sets up:
 
-```sh
-pnpm install
-pnpm run build:cloudforge-agents
+```bat
+call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+set "PATH=E:\CFStage\node-v24.23.0-win-x64;%PATH%"
+cd /d E:\cloudforge-orca
+corepack pnpm install --frozen-lockfile
+corepack pnpm -C mobile install --frozen-lockfile
+corepack pnpm run build:mobile-web
+corepack pnpm run build:cloudforge-agents
 ```
+
+The two `mobile` steps come first: the bundle takes the page they build.
 
 It prints the folder as `bundle`. Pass that to `build/cloudforge/package-win32-x64.ps1` as `-AgentStudioDir`, next to `-AgentEngineDir`. The script checks the target, the files and two SHA-256 values and copies it to `resources/app/cloudforge-agents`, about 320 MB before compression. The bundle carries `orcad/package.json` with `"type": "commonjs"`: the application's own package.json says `module`, and without it the server stops at its first `require`. For a development build, set `cloudforge.aiStudio.agentsPath` to the same folder. Without the folder the tab says that Agent Studio is not installed, and Chat and Quiz work as usual.
 

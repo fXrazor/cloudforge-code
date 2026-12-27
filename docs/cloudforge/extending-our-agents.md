@@ -5,7 +5,7 @@ CloudForge owns two forks. Both stay close to the original project, so that new 
 | | Ours | Original | What it does in CloudForge |
 | --- | --- | --- | --- |
 | CloudForge Agent | fXrazor/cloudforge-agent, branch `dev` | OpenCode, `anomalyco/opencode` `dev` | The engine behind the AI chat, the canvas AI and "CloudForge Agent" in the agents window |
-| CloudForge Orca | fXrazor/orca, branch `main` (to be renamed fXrazor/cloudforge-orca; GitHub forwards the old address) | Orca, `stablyai/orca` `main` | The window with several agents beside each other |
+| CloudForge Orca | fXrazor/cloudforge-orca, branch `main` | Orca, `stablyai/orca` `main` | The window with several agents beside each other |
 
 People who use CloudForge see "CloudForge Agents", never the name Orca. Licence notices keep the original names. Inside the code the names `orca`, `orcad` and `ORCA_EDITION` stay: changing them would make every merge from the original a conflict.
 
