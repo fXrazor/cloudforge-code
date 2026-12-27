@@ -103,6 +103,7 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 35. **The engine checks a design, not only its arguments.** A provider schema says that an argument is allowed. It does not say that five machines cannot share a network card, that a storage account has no dashes in its name, or that the person asked for five. That knowledge is in the service (`service/src/design/`), so it holds for every agent and every model.
 36. **A mistake is told once.** An agent that sends the same design again means it, and gets a warning with it. Otherwise a rule that is wrong in one case would stop the work for good.
 37. **Agents are told what is hard to read; they do not have to see it.** A model reads coordinates badly. `boardQuality.ts` measures overlaps and gives the edit that fixes them.
+38. **The index of a project is made by the service, not written by agents.** An index that agents keep up can be forgotten or wrong. `service/src/project_index` makes it from the files, the pages, the proposals and the live edits, so it is right for every agent, also after an edit by hand. Agents write one thing that cannot be read from files: why, as a page that names the blocks by address.
 
 ## The right number, and a design that reads well
 

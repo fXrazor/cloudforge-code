@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## One index of a project for all agents, 27 December 2026
+
+Claude, branch `claude/project-thread-1gclim` in cloudforge-backend (merge first), cloudforge-agent and cloudforge-code. The three belong together. Not in an installer.
+
+Dale wants an agent that builds and documents a design to leave an index, so that the next agent goes on from there and spends little on looking things up.
+
+- Every agent has the tool `cloudforge_explore` now: Studio chat, CloudForge Agents (Orca), Claude Code and Codex, because all of them use the service's tools. One question returns the Terraform and the pages themselves, what they are connected to, and what a change reaches. The `version` in the answer goes straight into `cloudforge_live_edit`.
+- Without a question it is a map: the resources by file, the pages, which agent built what, what waits for a yes, and what is open or has no page yet. The instructions tell an agent to start with it when it takes over work.
+- The service makes it from the files (`service/src/project_index` in cloudforge-backend), so nobody has to keep it up. It is kept outside the project, follows an architecture through rename, delete and restore, and goes when the architecture is deleted for good.
+- In this repository only the name of the tool in the chat is new (`TOOL_LABELS` in `aiStudioModel.ts`), and decision 38 in docs/cloudforge/agent-and-quiz-studio.md.
+
+Not tried: the Windows app, and a real model that chooses the tool by itself.
+
+Open: who built what is kept on this computer, so it does not travel with a project to another one. An agent works on one architecture and cannot make a new one, so "build five projects" needs the person to make five architectures first.
+
 ## Merged on 27 December 2026
 
 Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.

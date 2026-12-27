@@ -761,6 +761,7 @@ export function answerPermission(transcript: Transcript, id: string, answer: 'on
 }
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
+	cloudforge_explore: 'Looked it up in the project',
 	cloudforge_brief: 'Read the architecture brief',
 	cloudforge_search: 'Searched the architecture',
 	cloudforge_node: 'Read a block',

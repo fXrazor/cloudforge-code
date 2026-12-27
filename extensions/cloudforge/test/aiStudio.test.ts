@@ -211,6 +211,7 @@ test('a model on this computer is offered what the chat needs, and a coding agen
 test('tool labels read as plain English, MCP prefixes included', () => {
 	assert.equal(toolLabel('cloudforge_search'), 'Searched the architecture');
 	assert.equal(toolLabel('cloudforge_cloudforge_submit_proposal'), 'Sent a change for review');
+	assert.equal(toolLabel('cloudforge_cloudforge_explore'), 'Looked it up in the project');
 	assert.equal(toolLabel('cloudforge_preview_provider_upgrade'), 'Preview provider upgrade');
 	assert.equal(toolSubject({ query: 'hub network\nmore' }), 'hub network');
 	assert.equal(toolSubject('x'), undefined);
