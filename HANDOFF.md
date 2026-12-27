@@ -47,7 +47,7 @@ Still open, most useful first:
 
 ## CloudForge's own Terraform checks, 27 December 2026
 
-Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, new pull requests after 157, 71 and 31. Not merged, not in an installer. They also work apart. Dale chose "Build ours, keep TFLint optional". Why and how: decisions 52 to 54 in docs/cloudforge/agent-and-quiz-studio.md.
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, pull requests code 163, backend 74 and agent 33. Not merged, not in an installer. They also work apart. Dale chose "Build ours, keep TFLint optional". Why and how: decisions 52 to 54 in docs/cloudforge/agent-and-quiz-studio.md.
 
 - `studio/src/providerValues.data.ts` is made by `service/scripts/accepted_values.py` in cloudforge-backend (`--studio`). Do not edit it. `providerRules.ts` joins it with the older learnt rules; per argument the new one wins. `rulesForVersion` decides what counts for the version an architecture uses.
 - The forms got the lists as dropdowns, and limits of numbers and lengths of texts. With the live schema they had no lists at all before, except quick-start ones.
