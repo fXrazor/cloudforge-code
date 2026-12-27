@@ -60,6 +60,27 @@ Each area has a checklist in the project's files (folders named after the work, 
 - draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
 - Do not add prices for each resource to the canvas again. Dale had them removed.
 
+## The right number of things, well laid out, 27 December 2026
+
+Claude, branch `claude/project-thread-cr7a5p` in cloudforge-code, cloudforge-agent and cloudforge-backend. The three belong together; the service goes first. Not in an installer.
+
+Dale asked for 5 virtual machines and saw 1. Three causes, all fixed:
+
+1. The agent wrote `count = 5` and the canvas drew such a block as one icon. Now it draws every copy with its own name, and a tag ×5 (`copies.ts`; `hclValue.ts` works the number out, also from a variable). More than 12 copies are shown as 12 and the tag. A number that is only known after a plan, or comes from a local, shows ×n.
+2. CloudForge dropped the number before a design was built: the library has one machine in its design, and nobody compared. `cloudforge_build` now takes `quantities`, makes one block that many times with its network cards, and holds a design back once when there are fewer than asked.
+3. The agent edited main.tf itself and said that the board was not updated. Agents in the Agents window only read the short text of the MCP server. It now says first: use CloudForge's tools, and leave `.cloudforge/canvas.json` alone, because Studio keeps it.
+
+What is new for layout:
+
+- `placeInContainer` in `serviceAdapter.ts`: more of the same goes under what is there, in the same columns. Nothing that stands moves, as before.
+- `layOut.ts`: "Lay out by connections" under Arrange in the right-click menu, and `lay_out` for agents. For one box it arranges what is in it and moves the neighbours aside; for several elements it arranges those. Only when somebody asks: a saved canvas is never rearranged by itself.
+- `boardQuality.ts` measures what is hard to read. Agents get it as `layout` with op look, and after an edit that made something worse, each with the edit that fixes it (`agentCanvas.ts`).
+- The preview of a design shows ×5 and the boxes that will grow.
+
+The service has a new part, `service/src/design/`: facts of 120 resource types that the provider schemas do not have (name rules, what goes with it, one for each), and checks for names, shared network cards and overlapping subnets. How it works: "The right number, and a design that reads well" in docs/cloudforge/agent-and-quiz-studio.md.
+
+Tested: Studio 996, extension 860, agent plugin and context 70, service tests under Wine, Chromium with stand-in messages. 190 designs with one part made three times were validated by OpenTofu with the real providers. Not tried: Windows, the whole app, a real model. Pull requests 146 to 150 were open at the same time; expect small conflicts in this file, `canvas-abilities.json` and `aiStudio.ts`.
+
 ## Database diagrams, feedback on clicks and the bar in pages, 26 December 2026
 
 Claude, branch `claude/project-thread-sqguli`, the same pull requests as the two sections below. Not in an installer.
