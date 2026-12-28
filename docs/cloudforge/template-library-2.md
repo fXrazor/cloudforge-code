@@ -98,7 +98,7 @@ cloudforge-service: knowledge/ route -> cache -> client ── Microsoft Learn, 
 | Claim | Check |
 | --- | --- |
 | Containers give the right references for every provider | `studio/src/containerRules.test.ts`, `containerFollow.test.ts` |
-| All 88 templates are valid and fit the canvas | Rust `templates::` tests; `studio/scripts/template-layout.ts` |
+| All 92 templates are valid and fit the canvas | Rust `templates::` tests; `studio/scripts/template-layout.ts` |
 | Documentation goes to the right source, private words stay here, a failing source is left alone | Rust `knowledge::` tests |
 | Chats survive saves, crashes and model changes; exam questions get pages and next steps | `test/aiStudioSession.test.ts` with a stand-in engine |
 | Deployment guides | `test/templateGuide.test.ts` |
