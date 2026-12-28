@@ -46,7 +46,7 @@ Written before the first change to the panel. A change that touches a row marked
 | Agent marks on the canvas | `src/canvas/protocol.ts` (`CanvasAgents`), `studio/src/AgentMarks.tsx` |
 | The index of a project, open points, groups, the record of the work | service `src/project_index/`, `src/work_journal.rs` |
 | Several architectures by one agent | service `src/own_projects.rs`, `src/mcp_grants.rs`; `architectureIn` in `src/aiStudio/buildDraft.ts` keeps them off the open canvas |
-| The project graph in the activity bar | `src/projectGraph/`, `studio/src/projectGraph/`, drawn by `studio/src/documents/PageGraph.tsx`; service `src/project_index/picture.rs` |
+| The project graph in the activity bar | `src/projectGraph/` (errors and warnings: `checks.ts`), `studio/src/projectGraph/`, drawn by `studio/src/documents/PageGraph.tsx`; service `src/project_index/picture.rs` |
 | CloudForge Superpower | cloudforge-agent `packages/cloudforge-context/src/superpower.ts`, `packages/cloudforge-plugin/skills/` |
 | Whole projects in parts | cloudforge-agent `packages/cloudforge-plugin/project.ts`, service `src/live/parts.rs`, drawn by `buildDraft.ts` |
 | OpenRouter: models, prices, routing | `src/ai/openRouter.ts` |
@@ -131,6 +131,7 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 61. **Every type of the providers comes with the engine.** 4,452 resources and 1,613 data sources of azurerm, aws, google, kubernetes and azuread, with their inputs, what can be read from them, a sentence about each and an example. An agent gets an answer without a provider being installed and without the internet. There is one entry for a type and not one for each input: the agent first finds the type, then asks for its details, and a long type comes with its blocks closed and is opened by name. So the largest one, whose raw schema is 1.9 MB, is answered in about 16 KB. `cloudforge_recall` lists them as `alsoAvailable`, after our own designs, because those are checked. A provider version of the project that differs from ours wins; our words are added to it.
 62. **No outside service decides what an agent finds.** Dale asked about Jev by TypeSafe AI. It is a hosted service that chooses between answers and holds no library, so ours would still be needed, and each message would go to another company first. It can put a list of finds in a better order. That may be tried as a choice for the user when real use shows that the order is the problem.
 63. **What CloudForge can build and what a project has are two sources, with a link between them.** The first is the same for everybody and changes with a release, the second is read afresh for each question. In one store an agent could take "this exists" for "you have this". So they stay apart, and an answer from the first names the blocks of those types that the open architecture already has (`alreadyInArchitecture`).
+64. **The graph shows errors and warnings of the whole project, and says what was not checked.** The Problems view only knows the architecture that is open. So the engine checks the files of each one when the graph is read, with the same code as for the open one, and keeps the result until the files change. No errors and not checked are two answers, never one.
 
 ## The right number, and a design that reads well
 

@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Open: errors and warnings in the project graph, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend, after the search by meaning below. Merge the backend first. With an older engine only the open architecture has errors and warnings, and the list says which ones were not checked.
+
+- Two buttons in the picture, errors and warnings. Each leaves only those blocks clear, names them and goes to them. An error is a red disc with a cross, a warning an amber triangle, so the colour is never the only difference. "Errors and warnings" is also a choice under "Colours by".
+- A list "Issues" with, for each: show it in the graph, its form (open architecture only), its line in the code, and give it to an agent. The same signs are in the card, the details, the search and beside each architecture and part.
+- `src/projectGraph/checks.ts` has all the rules, without `vscode`: `placeChecks` joins what the engine found in the files (`checks` in `readProjectGraph`) with the Problems view (OpenTofu, TFLint, the canvas), each once, and finds the block by address or line. `studio/src/documents/graphPainter.ts` draws the signs (`marks`).
+- "Refers to something that is not there" moved from To improve to the errors.
+- Fixed on the way: in a narrow side bar the buttons lay on the name of the first architecture.
+
+Not tried: the Windows app. More than 400 signs in view are drawn small and without a cross, to stay quick.
+
 ## Open: search by meaning in the library, 28 December 2026
 
 Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.

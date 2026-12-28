@@ -11,15 +11,18 @@ import type { GraphLayout } from './graphLayout.ts';
 
 /** How a dot looks, and what its colour stands for. */
 export interface Look { readonly label: string; readonly colour: string; /** A square and not a disc, so that it does not depend on the colour alone. */ readonly square?: boolean; /** A sheet of paper with a folded corner: a page or a file. */ readonly sheet?: boolean; /** The sign inside it when it is large. */ readonly glyph?: Glyph }
+/** What is wrong with an item. It has a sign of its own at its corner, a disc with a cross or a triangle, so that the two can be told apart without their colours. */
+export type Mark = 'error' | 'warning';
+export const markColours: Readonly<Record<Mark, string>> = { error: '#e5301c', warning: '#c98300' };
 export interface Paint { readonly text: string; readonly muted: string; readonly back: string; /** The chosen item, its links and a way between two items. */ readonly chosen: string }
 export interface Scene {
 	readonly graph: PageGraph; readonly layout: GraphLayout; readonly looks: readonly Look[]; readonly near: readonly ReadonlySet<number>[];
-	/** The dot the pointer is on, or -1. */ readonly over: number; /** The chosen dot, or -1. */ readonly chosen: number; /** The dots from one item to another. */ readonly way?: readonly number[]; /** Only what has this label stands out. */ readonly only?: string; /** Only these stand out: one section of the graph. */ readonly within?: ReadonlySet<number>; /** From 0 to 1 while what stands out comes up. */ readonly shine?: number;
+	/** The dot the pointer is on, or -1. */ readonly over: number; /** The chosen dot, or -1. */ readonly chosen: number; /** The dots from one item to another. */ readonly way?: readonly number[]; /** Only what has this label stands out. */ readonly only?: string; /** Only these stand out: one section of the graph. */ readonly within?: ReadonlySet<number>; /** What is wrong with each dot, by its place. */ readonly marks?: ReadonlyMap<number, Mark>; /** What is in `within` was picked one by one, so each has its name. */ readonly picked?: boolean; /** From 0 to 1 while what stands out comes up. */ readonly shine?: number;
 	readonly arrows: boolean; /** 0 is no names, 1 the main ones, and from ALL_NAMES on every one there is room for. */ readonly names: number; /** How large the names are. */ readonly text: number; readonly dots: number; readonly lines: number; readonly dark: boolean; /** While it moves nobody sees the shape of a small dot, so very many are drawn more simply. */ readonly moving?: boolean;
 }
 export const ALL_NAMES = 3;
 
-const LINES_IN_ONE = 400; const NAMES = 320; const FAINT = .13; const GLYPHS = 260; /** How many steps there are from near to far. */ const LAYERS = 12; /** The most small lights at the same time, and how far one gets in a second. */ const LIGHTS = 700; const LIGHT_PACE = 75;
+const LINES_IN_ONE = 400; const NAMES = 320; const FAINT = .13; const GLYPHS = 260; /** More errors and warnings than this in view have small signs. */ const SIGNS = 400; /** How many steps there are from near to far. */ const LAYERS = 12; /** The most small lights at the same time, and how far one gets in a second. */ const LIGHTS = 700; const LIGHT_PACE = 75;
 
 const channels = (colour: string) => [1, 3, 5].map(at => Number.parseInt(colour.slice(at, at + 2), 16));
 const tones = new Map<string, string>();
@@ -180,6 +183,7 @@ export class GraphPainter {
 		if (way?.length && over < 0) { crown(way[0], paint.chosen); crown(way.at(-1)!, paint.chosen); } else if (chosen >= 0) { context.globalAlpha = lit && !lit.has(chosen) ? .5 : 1; crown(chosen, paint.chosen); context.globalAlpha = 1; }
 		if (over >= 0 && over !== chosen) { crown(over, tone(looks[over].colour, dark)); }
 
+		if (scene.marks?.size) { this.marks(context, scene, view, paint, { areas, parts, several, lit, big, clear }); }
 		this.names(context, scene, view, paint, { areas, parts, several, lit, big, clear });
 	}
 
@@ -199,6 +203,29 @@ export class GraphPainter {
 			if (!spots.length) { continue; } context.fillStyle = colour; context.globalAlpha = strength; context.beginPath(); for (const [x, y, size] of spots) { context.moveTo(x + size, y); context.arc(x, y, size, 0, Math.PI * 2); } context.fill();
 		}
 		context.globalAlpha = 1;
+	}
+
+	/** The signs of errors and warnings. They keep their full colour and a size that can be seen when the dots are small, and errors lie on top. */
+	private marks(context: CanvasRenderingContext2D, { marks, over, chosen }: Scene, { x, y, zoom, depth, wide, high }: View, paint: Paint, { lit, big, clear }: Seen): void {
+		const seen = new Map<Mark, { cx: number; cy: number; size: number; alpha: number }[]>([['warning', []], ['error', []]]);
+		for (const [at, mark] of marks!) {
+			if (!zoom[at] || x[at] < -20 || y[at] < -20 || x[at] > wide + 20 || y[at] > high + 20) { continue; } const radius = at === over || at === chosen ? Math.max(4, big(at)) : big(at);
+			seen.get(mark)!.push({ cx: x[at] + radius * .74, cy: y[at] - radius * .74, size: Math.min(11, Math.max(5, radius * .5)), alpha: lit && !lit.has(at) ? .3 : Math.max(.5, clear(depth[at])) });
+		}
+		context.lineCap = context.lineJoin = 'round';
+		const shape = (mark: Mark, cx: number, cy: number, size: number) => { if (mark === 'error') { context.moveTo(cx + size, cy); context.arc(cx, cy, size, 0, Math.PI * 2); } else { context.moveTo(cx, cy - size * 1.12); context.lineTo(cx + size * 1.12, cy + size * .82); context.lineTo(cx - size * 1.12, cy + size * .82); context.closePath(); } };
+		const many = seen.get('warning')!.length + seen.get('error')!.length > SIGNS;
+		for (const [mark, all] of seen) {
+			// Among very many they are small and have no cross, so that they can be drawn in one go. Their shape still tells them apart.
+			if (many) { for (const faint of [true, false]) { const own = all.filter(({ alpha }) => alpha < .4 === faint); if (!own.length) { continue; } context.globalAlpha = faint ? .3 : 1; context.beginPath(); for (const { cx, cy, size } of own) { shape(mark, cx, cy, Math.min(size, 4)); } context.strokeStyle = paint.back; context.lineWidth = 1.5; context.stroke(); context.fillStyle = markColours[mark]; context.fill(); } continue; }
+			for (const { cx, cy, size, alpha } of all) {
+				context.globalAlpha = alpha; context.beginPath(); shape(mark, cx, cy, size);
+				context.strokeStyle = paint.back; context.lineWidth = 3; context.stroke(); context.fillStyle = markColours[mark]; context.fill();
+				context.strokeStyle = mark === 'error' ? '#fff' : '#1b1300'; context.lineWidth = Math.max(1.3, size * .24); context.beginPath();
+				if (mark === 'error') { const arm = size * .36; context.moveTo(cx - arm, cy - arm); context.lineTo(cx + arm, cy + arm); context.moveTo(cx + arm, cy - arm); context.lineTo(cx - arm, cy + arm); } else { context.moveTo(cx, cy - size * .42); context.lineTo(cx, cy + size * .14); context.moveTo(cx, cy + size * .5); context.lineTo(cx, cy + size * .51); } context.stroke();
+			}
+		}
+		context.globalAlpha = 1; context.lineCap = 'butt'; context.lineJoin = 'miter';
 	}
 
 	private names(context: CanvasRenderingContext2D, scene: Scene, view: View, paint: Paint, { areas, parts, several, lit, big, clear }: Seen): void {
@@ -233,7 +260,7 @@ export class GraphPainter {
 		/** A part has the name of its busiest dot. It shows as soon as the part has some room on the screen. */
 		const isCentre = (at: number) => { const { part, title } = graph.nodes[at]; return part !== undefined && graph.parts![part] === title && parts[part].count > 3 && parts[part].size * zoom[at] > 46; };
 		// Beside a dot that is looked at, every name is worth reading, as long as there are not too many.
-		const dim = all ? 0 : .5; const isNear = !!lit && scene.only === undefined && (!scene.within || over >= 0) && lit.size <= 80;
+		const dim = all ? 0 : .5; const isNear = !!lit && scene.only === undefined && (!scene.within || !!scene.picked || over >= 0) && lit.size <= 80;
 		for (let at = 0; at < graph.nodes.length; at++) {
 			if (first.includes(at) || lit && !lit.has(at) || !zoom[at] || !lit && clear(depth[at]) < dim) { continue; } if (x[at] < -40 || y[at] < -20 || x[at] > wide + 40 || y[at] > high + 20) { continue; }
 			// The size on the screen decides, so the busiest come first and the others follow when you zoom in.
