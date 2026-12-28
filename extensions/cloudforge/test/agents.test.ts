@@ -155,7 +155,8 @@ test('agents: start, share, live editing and stop leave nothing behind', async (
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=first');
 		assert.equal(await b.agents.address(), 'http://127.0.0.1:4100/web-index.html#pairing=again');
 		assert.ok(b.sent().some(([method, p]) => method === 'settings.mutateAgentLaunch' && p.choice === 'ask'), 'agents ask before they act');
-		assert.ok(b.sent().some(([, p]) => p.type === 'availability' && p.agent === 'opencode' && p.enabled === false), 'a separately installed OpenCode is not offered: its chats would leave CloudForge');
+		assert.ok(b.sent().some(([, p]) => p.agent === 'opencode' && p.name === 'OPENCODE_DB'), 'chats with an installed OpenCode stay out of its own list');
+		assert.ok(!b.sent().some(([, p]) => p.type === 'availability'), 'and it stays on offer');
 		assert.ok(b.sent().some(([method, p]) => method === 'worktree.activate' && p.worktree === 'id:tree'));
 		assert.deepEqual([await b.agents.chosenFolder('tree'), await b.agents.chosenFolder('other')], [undefined, 'C:\\other']);
 

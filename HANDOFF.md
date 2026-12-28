@@ -35,7 +35,7 @@ Branch `claude/project-thread-7l0z7m`, open. Merge it together with the branch o
 - **How much the model thinks** is a choice next to the model, for models that have levels. It is kept for each model.
 - **Models and agents** (`src/aiStudio/chatPickers.ts`) open as a short list above the message box, with a search. Favourites (the star) come first, then the last five models used. Agents say what they are for. The dialog with prices and connections stays behind "All models", with the same favourites.
 - **Send now.** Ctrl+Enter, or the button on a waiting message, gives it to an agent that is at work. The agent reads it before its next step.
-- **A separately installed OpenCode is off in CloudForge Agents** (decision 72). Dale found chats about an architecture in the official OpenCode app. They were held with that program, which CloudForge Agents offered beside its own agent.
+- **An installed OpenCode keeps its CloudForge chats in a file of their own** (decision 72). Dale found chats about an architecture in the official OpenCode app. It stays on offer in CloudForge Agents, like Codex, because Dale wants to connect to the programs on the computer.
 - **An older engine still works**: without `context` the page has no numbers, without `levels` there is no choice.
 - **Checked:** both type checks, 951 extension tests (2 skipped), the Studio build, and the engine bundle on Linux. The page in Chromium, with sample numbers, in dark, light, wide and 260 px. Not tried: Windows, a real model, the canvas menu in a running app.
 - **Possible next:** one list with the chats of all projects. Now it holds those of the open architecture.
