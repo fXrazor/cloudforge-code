@@ -49,6 +49,7 @@ import { blockArrowBox, lineToolStyle, type LineTool } from './lineTools.ts';
 import { CanvasGrid } from './CanvasGrid.tsx';
 import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
 import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
+import { isReducedMotion } from './blockAdded.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { AgentMarks } from './AgentMarks.tsx';
@@ -169,7 +170,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	buildDraft, canvasComments, agentMarks, agentPlayers, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture: saved, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	buildDraft, canvasComments, agentMarks, agentPlayers, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture: saved, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate, addedPulse, onAddProblem
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -220,6 +221,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onPlaceDrawing: (text: string, at: Position) => boolean;
 	/** Opens the library's diagrams. */
 	onDiagrams?: () => void;
+	/** Newly added element ids to highlight with a calm entrance and fading outline (no node re-renders). */
+	addedPulse?: { readonly ids: readonly string[]; readonly token: number };
+	/** Called when a block could not be added on the canvas (shown in the same status place). */
+	onAddProblem?: (reason: string) => void;
 }) {
 	const dispatch = useCallback((action: Action) => {
 		// A line someone draws is as thick as the last one they set.
@@ -408,7 +413,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const canvas = live.current.flow; const node = canvas?.getInternalNode(id); const area = bounds.current; if (!canvas || !node || !area) { return; }
 		const { x, y, zoom } = canvas.getViewport(); const { x: left, y: top } = node.internals.positionAbsolute; const width = node.measured.width ?? 120; const height = node.measured.height ?? 40; const edge = 70;
 		const dx = Math.max(edge - (left * zoom + x), Math.min(0, area.clientWidth - edge - ((left + width) * zoom + x))); const dy = Math.max(edge - (top * zoom + y), Math.min(0, area.clientHeight - edge - ((top + height) * zoom + y)));
-		if (dx || dy) { void canvas.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 160 }); }
+		if (dx || dy) { void canvas.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: isReducedMotion() ? 0 : 160 }); }
 	})); }, []);
 	/** Add a mind-map node and start typing in it, as in Miro. */
 	const onMindAdd = useCallback((of: string, as: MindPlace, side?: 'left' | 'right') => {
@@ -447,6 +452,26 @@ export const DesignCanvas = memo(function DesignCanvas({
 		// The next change starts from where things belong, not from halfway.
 		return () => { if (frame) { cancelAnimationFrame(frame); setNodes(current => current.map(put(glide.ms))); } };
 	}, [displayNodes, setNodes, addresses]);
+	// Highlight newly added blocks directly on their DOM nodes so 2,000-block diagrams pay zero React re-renders.
+	useEffect(() => {
+		if (!addedPulse?.ids.length || isReducedMotion()) { return undefined; }
+		const root = bounds.current;
+		if (!root) { return undefined; }
+		const marked: HTMLElement[] = [];
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const frame = requestAnimationFrame(() => {
+			for (const id of addedPulse.ids) {
+				const element = root.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+				if (!element) { continue; }
+				element.classList.remove('is-just-added');
+				void element.offsetWidth;
+				element.classList.add('is-just-added');
+				marked.push(element);
+			}
+			timer = setTimeout(() => { for (const element of marked) { element.classList.remove('is-just-added'); } }, 2050);
+		});
+		return () => { cancelAnimationFrame(frame); if (timer) { clearTimeout(timer); } for (const element of marked) { element.classList.remove('is-just-added'); } };
+	}, [addedPulse]);
 	// Only the drop-target container gets a new object; every other node keeps its identity, so React Flow
 	// does not rebuild 1,000 internal nodes on each drag step.
 	const flowNodes = useMemo(() => {
@@ -635,13 +660,14 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const maxX = clientWidth - canvasFitInsets.right - (pair.x + pair.width) * viewport.zoom;
 		const minY = canvasFitInsets.top - pair.y * viewport.zoom;
 		const maxY = clientHeight - canvasFitInsets.bottom - (pair.y + pair.height) * viewport.zoom;
+		const duration = isReducedMotion() ? 0 : 180;
 		if (minX > maxX || minY > maxY) {
-			void flow.setViewport(getViewportForBounds(pair, clientWidth, clientHeight, 0.1, viewport.zoom, canvasFitPadding), { duration: 180 });
+			void flow.setViewport(getViewportForBounds(pair, clientWidth, clientHeight, 0.1, viewport.zoom, canvasFitPadding), { duration });
 			return;
 		}
 		const x = Math.max(minX, Math.min(maxX, viewport.x));
 		const y = Math.max(minY, Math.min(maxY, viewport.y));
-		if (x !== viewport.x || y !== viewport.y) { void flow.setViewport({ x, y, zoom: viewport.zoom }, { duration: 180 }); }
+		if (x !== viewport.x || y !== viewport.y) { void flow.setViewport({ x, y, zoom: viewport.zoom }, { duration }); }
 	}
 
 	/** A new sticky note or text box opens straight into typing, as in Miro. */
@@ -1052,7 +1078,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}}
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
 			onDrop={event => {
-				event.preventDefault(); if (mode !== 'visual') { return; }
+				event.preventDefault(); if (mode !== 'visual') { onAddProblem?.('Switch to Architecture to add blocks.'); return; }
     const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio|html?|sql|dbml|mmd)$/i.test(entry.name));
     if (file && flow) { const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }); void file.text().then(text => onPlaceDrawing(text, point)); return; }
     const ready = event.dataTransfer.getData('application/x-cloudforge-ready');
