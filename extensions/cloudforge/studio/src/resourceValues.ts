@@ -15,7 +15,7 @@ import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 import { bindingKey, fieldPath, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { hasNameArgument } from './resourceNaming.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
@@ -544,7 +544,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		if (resource.kind !== 'module') {
 			const resourceType = resourceDefinition(resource).type;
 			const liveSchema = resourceType ? liveSchemas?.[schemaKey(resourceType, resource.blockKind)] : undefined;
-			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : resource.blockKind === 'data' ? undefined : getDef(resourceType)?.attributes;
+			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : (resource.blockKind === 'data' ? getDataDef(resourceType) : getDef(resourceType))?.attributes;
 			if (definitions) {
 				const existingBindings = bindings.get(resource.id) ?? [];
 				const setInFile: string[] = [];

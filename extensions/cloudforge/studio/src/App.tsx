@@ -851,7 +851,7 @@ export function Studio() {
 	}, [history.present, pendingLayoutTick, flow]);
 	// Provider definitions are metadata. Loading them never enters semantic project history.
 	const providerMetadataRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
-	const catalogueTypes = [...new Set(architecture.resources.filter(resource => resource.kind !== 'module').map(resource => resourceDefinition(resource).type))].sort().join(',');
+	const catalogueTypes = [...new Set(architecture.resources.filter(resource => resource.kind !== 'module').map(resource => (resource.blockKind === 'data' ? 'data.' : '') + resourceDefinition(resource).type))].sort().join(',');
 	useEffect(() => { void ensureTypes(catalogueTypes.split(',').filter(Boolean)); }, [catalogueTypes]);
 	useEffect(() => {
 		const graph = hostGraphRef.current, base = hostBaselineRef.current, values = sourceValuesRef.current;
@@ -2949,7 +2949,7 @@ export function Studio() {
   if (modeRef.current !== 'visual') { setErrorNotice('Switch to Architecture to add resources.'); return; }
   // Load the provider-schema form first so the resource starts with its required blocks.
   const target = hostGraphRef.current;
-  void ensureTypes([entry.type]).catch(() => undefined).then(() => {
+  void ensureTypes([(entry.blockKind === 'data' ? 'data.' : '') + entry.type]).catch(() => undefined).then(() => {
   if (target?.workspaceId !== hostGraphRef.current?.workspaceId || target?.architectureId !== hostGraphRef.current?.architectureId) { return; }
   const id = crypto.randomUUID();
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();

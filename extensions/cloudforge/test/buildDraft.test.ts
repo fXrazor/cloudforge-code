@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { listenToToolInput, ToolInputFeed, toolInputListener } from '../src/ai/toolInput.ts';
 import { BridgeStream, applyEvent, proposalIn, toolSubject, type Transcript } from '../src/aiStudio/aiStudioModel.ts';
 import { AgentDrafts, architectureIn, DraftReader, partialTexts, readDraft } from '../src/aiStudio/buildDraft.ts';
-import { parseBase, parsePieces, piecesText } from '../src/aiStudio/library.ts';
+import { othersText, parseBase, parseOthers, parsePieces, piecesText } from '../src/aiStudio/library.ts';
 import { chatContext } from '../src/aiStudio/chatContext.ts';
 
 const HCL = `resource "azurerm_resource_group" "app" {
@@ -96,6 +96,27 @@ test('the library is offered by reference, and a strange answer is left out', ()
 	const large = parsePieces({ designs: [{ ref: 'design:hub', name: 'Hub', summary: 'Large.', hcl: '', resources: [...Array(20).keys()].flatMap(i => [`azurerm_subnet.s${i}`, `azurerm_subnet_route_table_association.s${i}`]) }] });
 	assert.match(piecesText(large)!, /Has 40 resources, such as azurerm_subnet\.s0, (?:azurerm_subnet\.s\d+, ){10}azurerm_subnet\.s11\. cloudforge_recall/);
 	assert.deepEqual([parsePieces(undefined), piecesText([]), parseBase(undefined), parseBase({ base: null }), parseBase({ base: { ref: 'design:hub', name: 'Hub', summary: 'One.', resources: ['a.b'], hcl: '' } })?.about], [[], undefined, undefined, undefined, 'Hub. One. Has: a.b.']);
+});
+
+test('what only the providers have is offered with what can be read from it', () => {
+	const one = { type: 'azurerm_iothub', resource: true, what: 'Manages an IotHub', outdated: false, reads: ['hostname', 'id'] };
+	const others = parseOthers({ alsoAvailable: [one, { ...one, outdated: true }, { ...one, type: 'bad type' }, null, { type: 'aws_ip_ranges', resource: false }] });
+	assert.deepEqual(others, ['azurerm_iothub: Manages an IotHub Gives hostname, id.', 'data source aws_ip_ranges: ']);
+	assert.match(othersText(others)!, /cloudforge_explain_resource[^\n]*\n- azurerm_iothub/);
+	assert.deepEqual([parseOthers(undefined), othersText([])], [[], undefined]);
+});
+
+test('only pinned external module suggestions reach the model', () => {
+	const typeName = 'terraform-aws-modules/vpc/aws@6.9.0';
+	const others = parseOthers({ externalModules: [
+		{ external: true, typeName, summary: 'untrusted text' },
+		{ external: true, typeName: 'terraform-aws-modules/vpc/aws@latest' },
+		{ typeName }
+	] });
+	assert.equal(others.length, 1);
+	assert.ok(others[0].includes(typeName));
+	assert.match(others[0], /External module.*cannot add.*skips engine checks/);
+	assert.doesNotMatch(others[0], /untrusted text/);
 });
 
 test('a tool call reaches the engine in pieces and is not sent twice', () => {

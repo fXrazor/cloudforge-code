@@ -2,13 +2,45 @@
 
 ## Clearer block-add feedback and calm animation, 28 December 2026
 
-Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
+Antigravity, branch `fXrazor/block-add-feedback`, [PR #175](https://github.com/fXrazor/cloudforge-code/pull/175) (merged into `main`, no installer built). Studio only, under `extensions/cloudforge/studio`.
 
 - **Calm entrance and fading outline.** Newly added blocks enter with a 200 ms movement (`cf-pop`) and a soft violet outline (`cf-added-outline`) that fades over 2 seconds (`styles.css`). The class `.is-just-added` is toggled directly on the matching `.react-flow__node` DOM elements (`DesignCanvas.tsx`), targeting their inner child so React Flow's translate transform is never touched and 2,000-block diagrams incur zero extra node re-renders.
 - **Short confirmation message with Undo, and errors in the same place.** `studio/src/blockAdded.ts` detects genuinely new blocks (matching by both id and Terraform address so PR 137 host rekeys never trigger a false add, and skipping Undo/Redo/history jumps) and writes plain-word messages such as `"Subnet added to Virtual network main"` or `"6 blocks added"`, with an **Undo** button right in `.studio-action-status` (`App.tsx`). Any block that cannot be added shows why in the exact same banner with `role="alert"`.
 - **No jumping canvas.** Uses `showPart` (`fitCanvas.ts`, PR 137): stays completely still when the new block landed in view, and pans minimally when it landed out of view. Replaced unconditional `fitView`/`fitBounds` calls in `addTemplate`, `insertComponent`, `placeDrawing` and `agentCall`.
 - **Screen reader and reduce motion.** A persistent `aria-live="polite"` region announces every confirmation, errors use `role="alert"`, and `prefers-reduced-motion: reduce` disables all animations and passes `duration: 0` to viewport pans (`isReducedMotion()`).
-- **Checks:** Studio `pnpm check`, `pnpm test` (1,082 / 1,082 pass including `blockAdded.test.ts`, `canvasStaysPut.test.ts`, `graphPerformance.test.ts`), `pnpm build`, `scripts/bench-large-diagrams.ts` before/after at 126 and 2,016 resources (no regression: `design canvas nodes` ~38–48 ms at 2,016 resources), and Chromium dark, light, batch-add, Undo, error and reduced-motion checks with screenshots. Not run: the packaged Windows app.
+- **Checks (joined with PR #173 and `main`):** Studio `pnpm check`, `pnpm test` (1,085 / 1,085 pass including `blockAdded.test.ts`, `formControls.test.ts`, `canvasStaysPut.test.ts`, `graphPerformance.test.ts`), `pnpm build`, `scripts/bench-large-diagrams.ts` before/after at 126 and 2,016 resources (no regression: `design canvas nodes` ~38–48 ms at 2,016 resources), and Chromium dark, light, batch-add, Undo, error and reduced-motion checks with screenshots. Not run: the packaged Windows app.
+
+## Every form checked on screen, plus Kubernetes, Entra ID and data sources, 28 December 2026
+
+Antigravity, branch `fXrazor/improve-form-validation-block`, [PR #173](https://github.com/fXrazor/cloudforge-code/pull/173) (merged into `main`, no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
+
+What was fixed, in order of how many people meet it:
+- **Numbers now take only numbers** (all 11,730+ number inputs in `SchemaField.tsx`, `LiteralFields.tsx`, `ListEntries.tsx` changed from `type="text"` to `type="number" step="any"`). Also fixed `sensitiveNames.ts` so 45 numeric settings containing "password" or "token" (such as `minimum_password_length`, `max_tokens`, `access_token_validity`) are no longer blocked as secrets.
+- **`${` and `%{` in text, lists and maps keep their exact value** from form to Terraform and back (`cloudlab-core/hcl.ts`: fixed the JS `$$` replacement bug in `quote` and added `%%{` unescaping).
+- **Data sources now have real forms and keep their settings in Terraform.** Fixed a bug in `cloudlab-core/terraform.ts` where `dataArgs: []` caused every data source to write an empty block, fixed `ResourceFields.tsx` hiding `name` on blocks where `hasNameArgument` is false, and bundled signed schemas for all 1,613 data sources (`azurerm` 399, `aws` 690, `google` 476, `kubernetes` 27, `azuread` 21) in `assets/provider-forms/<provider>/data-sources.json`.
+- **Secrets stay hidden everywhere.** Checked `sensitive` before collection editors in `SchemaField.tsx` (fixing 23 sensitive map/list fields), masked typed plaintext drafts with `type="password"`, propagated sensitivity inside `LiteralFields.tsx`, and typed generated sensitive variables as `map(string)` or `list(string)` when appropriate.
+- **Three-state yes/no and required markers.** Yes/no toggles now show `Not set` / `Yes` / `No` with distinct styling for `Not set`, nested blocks delete the key on `Not set` so nothing is written to Terraform, and all 2,428 required yes/no, list and map inputs now carry `aria-required="true"` (reached by the "Required X/Y" jump button).
+- **Kubernetes and Entra ID forms bundled.** Added `assets/provider-forms/kubernetes` (v3.6.0, 81 resources, 27 data sources) and `assets/provider-forms/azuread` (v3.10.0, 58 resources, 21 data sources) from HashiCorp-signed schemas and official docs, wired into `catalog/index.ts`, `providerCatalogue.ts`, `providerFormShards.ts` and `AccessGrants.tsx`.
+- **Help text filled strictly from official HashiCorp docs.** Fixed `provider-schema-definition.ts` dropping documented attribute descriptions and filled 60,745 missing descriptions (`azurerm` 6,485, `aws` 47,997, `google` 6,263) from the tagged provider repos (`v5.16.0`, `v6.75.0`, `v8.12.0`). Never invented a sentence: ~37,200 remaining gaps in AWS are nested QuickSight `definition` fields that AWS's Terraform docs link out to API docs instead of documenting.
+- **Repeatable schema check and full rendered-form test.** Extended `studio/scripts/compare-provider-coverage.mjs --schemas <dir>` to verify all 4,452 resources and 1,613 data sources (158,358 inputs, 58,706 outputs: 0 mismatches). Added `studio/src/formControls.test.ts` to render all 6,065 forms and verify round-trips.
+
+Checks: Studio `pnpm check`, `pnpm test` (1,082 tests), `pnpm build`, and `compare-provider-coverage.mjs --offline --schemas`. Not run: the packaged Windows app.
+
+## External module suggestions, 28 December 2026
+
+Codex owns integration on codex/module-library. Desktop E:/CF-Code-modules, base 6433d59184a, source 05d5ce676ca, [draft 172](https://github.com/fXrazor/cloudforge-code/pull/172) stacked on 171. Backend E:/CF-Backend-modules, base aea2a14, source ae87866, [draft 81](https://github.com/fXrazor/cloudforge-backend/pull/81) stacked on 80. Agent E:/CF-agent-modules, dev 87328a58dd, workflow guide 871db661e4, [draft 39](https://github.com/fXrazor/cloudforge-agent/pull/39).
+
+AI Studio library.ts takes at most two external suggestions, only with pinned versions, and never treats them as build references. buildDraft.test.ts passed all 12 tests on Node 24.23.0. Decisions 64 and 65 in agent-and-quiz-studio.md. The backend owns collection, recall, detail lookup, form help and all guardrails. The optional externalModules field keeps protocol v1 compatible. The engine skips architectures containing modules. Agent insertion remains blocked.
+
+Next, review the three drafts together and try a module question in a signed-in desktop agent. No full desktop build, installer, cloud deployment or merge.
+
+## Open: search by meaning in the library, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.
+
+**Every type of the providers, same day** (decisions 61 and 62): the engine now knows 6,065 resources and data sources with inputs, outputs and an example. The AI Studio chat gets up to four of them with a message, in `aiStudio/library.ts` (`parseOthers`, `othersText`), when no design of the library already fits. Left to do: ready-made modules (`vector-search/PROMPT-1-ENGINE-CATALOGUE.md` in the project files), and using the engine's sentences for the 94,261 inputs whose form has no help text.
+
+Checked on the way: the captured forms of azurerm 5.16.0, aws 6.75.0 and google 8.12.0 hold all 133,215 inputs and 11,776 outputs of the providers' own schemas, with the right kind, required mark and secret mark. Not checked: how each one looks and behaves on screen. 94,261 inputs have no help text, 86,904 of them in aws. The prompt for that work and for the feedback when a block is added is in the project files (`vector-search/PROMPT-2-DESKTOP-FORMS.md`).
 
 ## Where everything stands, 27 December 2026, evening
 
