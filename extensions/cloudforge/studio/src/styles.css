@@ -2029,6 +2029,24 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .doc-file.is-gone { padding: 10px; border: 1px solid var(--border); border-radius: 8px; } .doc-file.is-gone > p { display: block; flex-basis: 100%; line-height: 1.45; } .doc-read { flex: 1; min-height: 0; overflow: auto; padding: 14px; border-top: 1px solid var(--border); }
 .doc-starters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); } .doc-starters > button { min-height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 99px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; } .doc-starters > button:hover { border-color: var(--accent); }
 .document-view { position: absolute; inset: 64px 12px 12px; z-index: 15; display: grid; grid-template-columns: 240px minmax(0, 1fr); overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-solid); color: var(--text); box-shadow: 0 8px 28px #14233726; }
+/* Narrow window only: Export drops under the CloudForge bar so the title and the checks can use the width. A wide window keeps both bars on one line. */
+@media (max-width: 1200px) and (min-width: 581px) {
+.is-floating > .cloudlab-topbar { flex-wrap: wrap; }
+.is-floating > .cloudlab-topbar > .topbar-island { flex: 1 1 100%; max-width: 100%; }
+.is-floating > .cloudlab-topbar > .shell-actions { width: max-content; max-width: 100%; margin-left: auto; }
+.is-floating .architecture-name { flex: 1 1 auto; min-width: 0; }
+.is-floating .architecture-name > input { width: 100%; min-width: 0; }
+.is-floating .shell-count, .is-floating .shell-preview, .is-floating .shell-diagnostics { flex: none; }
+.is-floating .studio-body .resource-sidebar, .is-floating .studio-body .inspector { margin-top: 120px; }
+.is-floating .canvas-options, .is-floating .canvas-tools, .is-floating .canvas-tools.library-opener, .is-floating.technical .library-opener ~ * .tg-rail, .is-floating .canvas-toolbar, .is-floating .doc-panel, .is-floating .document-view { top: 120px; }
+.is-floating .canvas-tools { max-height: calc(100% - 136px); }
+.is-floating .library-opener ~ * .canvas-tools { top: 172px; max-height: calc(100% - 188px); }
+.is-floating .sketch-bar { top: 164px; }
+.is-floating .agent-players { margin-top: 168px; }
+.is-floating .build-bar { margin-top: 118px; }
+.is-floating .studio-assistant.is-side { margin-top: 120px; }
+.is-floating .agent-news { top: 168px; }
+}
 .document-view > nav { padding: 18px 12px; overflow-y: auto; border-right: 1px solid var(--border); background: var(--canvas); } .document-view > nav h2 { margin: 0 8px 8px; font-size: 13px; font-weight: 650; } .document-view > nav ul { margin: 0; padding: 0; list-style: none; } .document-view > nav ul ul { padding-left: 12px; }
 .document-view > nav button { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; text-align: left; cursor: pointer; } .document-view > nav button.is-section { color: var(--text); font-weight: 600; } .document-view > nav button:hover { background: var(--hover); } .document-view > nav i { flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; }
 .document-pages { display: flex; flex-direction: column; min-height: 0; min-width: 0; } .document-tools { display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--border); font-size: 12px; } .document-tools > label { display: flex; align-items: center; gap: 6px; } .document-tools input { width: auto; min-height: 0; margin: 0; }
