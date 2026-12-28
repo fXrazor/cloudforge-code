@@ -43,7 +43,7 @@ test('a number in a plain request is not lost', () => {
 
 test('the numbers in a message go to the engine with what the library has', async () => {
 	const host = { callService: async () => ({ ok: true, value: { designs: [], blocks: [], amounts: { machine: 5 } } }) } as unknown as Parameters<typeof recallAll>[0];
-	assert.deepEqual(await recallAll(host, 'add 5 vms'), { pieces: [], amounts: { machine: 5 } });
+	assert.deepEqual(await recallAll(host, 'add 5 vms'), { pieces: [], others: [], amounts: { machine: 5 } });
 	const lane = new DirectLane({ plan: async () => undefined, land: async () => true, lookup: async () => undefined, draw: async () => undefined, amounts: async () => ({ machine: 5 }) });
 	assert.deepEqual(await lane.ask({ step: 'plan', text: 'add 5 vms behind a load balancer', tool: 'x_cloudforge_build' }), { change: true, facts: undefined, quantities: { machine: 5 } });
 	assert.deepEqual(await lane.ask({ step: 'plan', text: 'how do I add 5 vms?', tool: 'x_cloudforge_build' }), {});
