@@ -26,6 +26,18 @@ Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 s
 
 Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
 
+## What fills the chat, earlier chats and how much a model thinks, 28 December 2026
+
+Branch `claude/project-thread-7l0z7m`, open. Merge it together with the branch of the same name in cloudforge-agent, the engine first. Dale asked for the options of the newest OpenCode app in the workbench chat. Reasons: decisions 68 to 71.
+
+- **Context page** (`src/aiStudio/contextView.ts`). A click on the ring under the message box, then "See what fills it". It shows how full the chat is, a map of the parts, what each call of the model added, and every part in tokens. It sits beside the conversation from 760 px, and over it in the side bar. The switches stay on the page "Skills and tokens" of 27 December.
+- **Earlier chats** have a list with a search and days, instead of an input box and a quick pick. A chat made with a Claude or ChatGPT sign-in opens again: before, only chats with CloudForge's own models did. When its model is gone, the chat opens and goes on with the chosen one.
+- **How much the model thinks** is a choice next to the model, for models that have levels. It is kept for each model.
+- **Send now.** Ctrl+Enter, or the button on a waiting message, gives it to an agent that is at work. The agent reads it before its next step.
+- **An older engine still works**: without `context` the page has no numbers, without `levels` there is no choice.
+- **Checked:** both type checks, 951 extension tests (2 skipped), the Studio build, and the engine bundle on Linux. The page in Chromium, with sample numbers, in dark, light, wide and 260 px. Not tried: Windows, a real model, the canvas menu in a running app.
+- **Possible next:** one list with the chats of all projects. Now it holds those of the open architecture.
+
 ## Clearer block-add feedback and calm animation, 28 December 2026
 
 Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
