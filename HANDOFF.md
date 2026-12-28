@@ -26,6 +26,16 @@ Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 s
 
 Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
 
+The Studio top bar keeps its height. On a wide window the Export bar stays on the right. On a window 1200 pixels wide or narrower it drops under the CloudForge bar.
+
+## Export bar drops under on a narrow window, 28 December 2026
+
+The taller top bar was taken back out. On a wide window the Export bar stays on the right, on the same line as the CloudForge bar.
+
+When the window is 1200 pixels wide or narrower, and still wide enough to show the icon bar (above 580 pixels), the Export bar moves onto the line underneath and stays on the right. The CloudForge bar then uses the full width, so a long architecture name and the warning and issue pills are not squeezed. The panels move down only in that range, so they are not covered by the second line. Below 580 pixels the compact menu is unchanged.
+
+Studio only, `extensions/cloudforge/studio/src/styles.css`. Not opened in the running app. No installer.
+
 ## Clearer block-add feedback and calm animation, 28 December 2026
 
 Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
