@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Every form checked on screen, plus Kubernetes, Entra ID and data sources, 28 December 2026
+
+Antigravity, branch `fXrazor/improve-form-validation-block`, [PR #173](https://github.com/fXrazor/cloudforge-code/pull/173) (merged into `main`, no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
+
+What was fixed, in order of how many people meet it:
+- **Numbers now take only numbers** (all 11,730+ number inputs in `SchemaField.tsx`, `LiteralFields.tsx`, `ListEntries.tsx` changed from `type="text"` to `type="number" step="any"`). Also fixed `sensitiveNames.ts` so 45 numeric settings containing "password" or "token" (such as `minimum_password_length`, `max_tokens`, `access_token_validity`) are no longer blocked as secrets.
+- **`${` and `%{` in text, lists and maps keep their exact value** from form to Terraform and back (`cloudlab-core/hcl.ts`: fixed the JS `$$` replacement bug in `quote` and added `%%{` unescaping).
+- **Data sources now have real forms and keep their settings in Terraform.** Fixed a bug in `cloudlab-core/terraform.ts` where `dataArgs: []` caused every data source to write an empty block, fixed `ResourceFields.tsx` hiding `name` on blocks where `hasNameArgument` is false, and bundled signed schemas for all 1,613 data sources (`azurerm` 399, `aws` 690, `google` 476, `kubernetes` 27, `azuread` 21) in `assets/provider-forms/<provider>/data-sources.json`.
+- **Secrets stay hidden everywhere.** Checked `sensitive` before collection editors in `SchemaField.tsx` (fixing 23 sensitive map/list fields), masked typed plaintext drafts with `type="password"`, propagated sensitivity inside `LiteralFields.tsx`, and typed generated sensitive variables as `map(string)` or `list(string)` when appropriate.
+- **Three-state yes/no and required markers.** Yes/no toggles now show `Not set` / `Yes` / `No` with distinct styling for `Not set`, nested blocks delete the key on `Not set` so nothing is written to Terraform, and all 2,428 required yes/no, list and map inputs now carry `aria-required="true"` (reached by the "Required X/Y" jump button).
+- **Kubernetes and Entra ID forms bundled.** Added `assets/provider-forms/kubernetes` (v3.6.0, 81 resources, 27 data sources) and `assets/provider-forms/azuread` (v3.10.0, 58 resources, 21 data sources) from HashiCorp-signed schemas and official docs, wired into `catalog/index.ts`, `providerCatalogue.ts`, `providerFormShards.ts` and `AccessGrants.tsx`.
+- **Help text filled strictly from official HashiCorp docs.** Fixed `provider-schema-definition.ts` dropping documented attribute descriptions and filled 60,745 missing descriptions (`azurerm` 6,485, `aws` 47,997, `google` 6,263) from the tagged provider repos (`v5.16.0`, `v6.75.0`, `v8.12.0`). Never invented a sentence: ~37,200 remaining gaps in AWS are nested QuickSight `definition` fields that AWS's Terraform docs link out to API docs instead of documenting.
+- **Repeatable schema check and full rendered-form test.** Extended `studio/scripts/compare-provider-coverage.mjs --schemas <dir>` to verify all 4,452 resources and 1,613 data sources (158,358 inputs, 58,706 outputs: 0 mismatches). Added `studio/src/formControls.test.ts` to render all 6,065 forms and verify round-trips.
+
+Checks: Studio `pnpm check`, `pnpm test` (1,082 tests), `pnpm build`, and `compare-provider-coverage.mjs --offline --schemas`. Not run: the packaged Windows app.
+
 ## External module suggestions, 28 December 2026
 
 Codex owns integration on codex/module-library. Desktop E:/CF-Code-modules, base 6433d59184a, source 05d5ce676ca, [draft 172](https://github.com/fXrazor/cloudforge-code/pull/172) stacked on 171. Backend E:/CF-Backend-modules, base aea2a14, source ae87866, [draft 81](https://github.com/fXrazor/cloudforge-backend/pull/81) stacked on 80. Agent E:/CF-agent-modules, dev 87328a58dd, workflow guide 871db661e4, [draft 39](https://github.com/fXrazor/cloudforge-agent/pull/39).

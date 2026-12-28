@@ -7,7 +7,7 @@ import { schemaKey } from './liveSchema.ts';
 import { isSensitiveExpression, isSensitiveProperty } from './variables.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition, providerRegions } from './fixture.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { collectRefs, emptyProject, isExpr, isRef, type ArchNode, type Project, type Value } from './cloudlab-core/model.ts';
 import { generate, nodeBlock } from './cloudlab-core/terraform.ts';
 import { blockToConfig, parseHcl, type HclBlock } from './cloudlab-core/hcl.ts';
@@ -116,7 +116,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 	if (releases.size === 1) { project.providerVersions.azuread = '= ' + [...releases][0]; }
 	const bindings = new Map<string, Binding[]>();
 	for (const resource of selected ? [selected] : architecture.resources) {
-		const node = projectionNode(resource); const def = getDef(node.type); const list: Binding[] = [];
+		const node = projectionNode(resource); const def = resource.blockKind === 'data' ? getDataDef(node.type) ?? getDef(node.type) : getDef(node.type); const list: Binding[] = [];
 		const liveSchema = node.type ? liveSchemas?.[schemaKey(node.type, resource.blockKind)] : undefined;
 		const liveAttrs = liveSchema ? liveSchemaDefinitionTree(liveSchema, def?.attributes) : undefined;
 		const resolve = (target: FieldTarget, fallback: Value, attr?: Pick<AttrDef, 'type'>): Value => {
