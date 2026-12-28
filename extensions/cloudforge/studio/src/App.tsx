@@ -139,6 +139,7 @@ import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { ComponentLibrary } from './ComponentLibrary.tsx';
 import { clearSpot, componentBounds, componentBoxes, componentName, makeComponent, parseComponent, placeComponent, readLocalComponents, writeLocalComponents, type Component } from './components.ts';
 import { fitArchitecture, showPart } from './fitCanvas.ts';
+import { addedSummary, detectAddedIds } from './blockAdded.ts';
 import { slideFrameSize } from './slideFrames.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
@@ -207,7 +208,12 @@ export function Studio() {
 	const pageNews = useRef<(news: Extract<ToCanvasPages, { type: 'canvasPageKept' | 'canvasPagePicked' | 'canvasNote' }>) => void>(undefined);
 	const pageAsks = useMemo(() => pageAsker(ask => hostBridge.post({ type: 'pageAsk', ask }), id => hostBridge.post({ type: 'pageStop', id })), [hostBridge]);
 	useEffect(warmCodeEditor, []);
-	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
+	const lastHistoryOpRef = useRef<string>('');
+	const [history, rawDispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
+	const dispatch = useCallback((action: Action) => {
+		lastHistoryOpRef.current = action.type;
+		rawDispatch(action);
+	}, []);
 	// The browser version keeps the drawing over a reload; an emptied canvas brings the sample back.
 	useEffect(() => {
 		if (hostBridge.isHosted || !history.past.length) { return; }
@@ -262,7 +268,24 @@ export function Studio() {
  const [inspectorCategory, setInspectorCategory] = useState<'resources' | 'variables' | 'outputs'>('resources');
  const [detailsWidth, setDetailsWidth] = useState(INSPECTOR_MIN_WIDTH);
 	const [pendingField,setPendingField]=useState<Diagnostic>();
-	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : loadStartCanvasDraft() ? 'Your drawing from last time' : 'Sample architecture loaded');
+	type ActionNotice = { readonly text: string; readonly tone: 'info' | 'added' | 'error'; readonly canUndo?: boolean; readonly id: number };
+	const noticeSeq = useRef(0);
+	const [notice, setNotice] = useState<ActionNotice | null>(() => {
+		const initial = hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : loadStartCanvasDraft() ? 'Your drawing from last time' : 'Sample architecture loaded';
+		return { text: initial, tone: 'info', id: ++noticeSeq.current };
+	});
+	const [noticePinned, setNoticePinned] = useState(false);
+	const [srMessage, setSrMessage] = useState('');
+	const setMessage = useCallback((text: string, options?: { tone?: 'info' | 'added' | 'error'; canUndo?: boolean }) => {
+		if (!text) { setNotice(null); return; }
+		const id = ++noticeSeq.current;
+		setNotice({ text, tone: options?.tone ?? 'info', canUndo: options?.canUndo, id });
+		setSrMessage(text);
+	}, []);
+	const setErrorNotice = useCallback((text: string) => setMessage(text, { tone: 'error' }), [setMessage]);
+	const [addedPulse, setAddedPulse] = useState<{ readonly ids: readonly string[]; readonly token: number }>();
+	const pulseSeq = useRef(0);
+	const pendingAddActorRef = useRef<string | undefined>(undefined);
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [assistant, setAssistant] = useState<import('../../src/canvas/studioAi.ts').StudioState>();
 	const [assistantStart, setAssistantStart] = useState('');
@@ -658,7 +681,11 @@ export function Studio() {
 	/** The canvas a save-all preview was built from, so a no-op result can clear that canvas only. */
 	const saveAllCheckedRef = useRef<Architecture | null>(null);
 	const hostArchitectureIdRef = useRef<string | null>(null);
-	useEffect(()=>{if(!message){return;}const timer=setTimeout(()=>setMessage(''),5000);return()=>clearTimeout(timer);},[message]);
+	useEffect(() => {
+		if (!notice || noticePinned) { return undefined; }
+		const timer = setTimeout(() => setNotice(null), 5000);
+		return () => clearTimeout(timer);
+	}, [notice, noticePinned]);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	// The latest view-state send that has not gone out yet (see the view-state effect).
@@ -684,6 +711,32 @@ export function Studio() {
 	const shownDesign = useMemo(() => architectureInView(architecture, activeView), [architecture, activeView]);
 	const exported = useMemo(() => activeView ? { ...shownDesign, name: architecture.name + ' ' + activeView.name } : architecture, [architecture, shownDesign, activeView]);
 	const openView = useCallback((id: string) => { setViewId(id); requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18, maxZoom: 1.2 }); })); }, [flow]);
+	// Unified block-add feedback across every add path (library, Quick add, drag & drop, + handles, paste, templates, agents):
+	// one calm animation + 2 s outline, one plain-word message with Undo, and pan only when the block landed out of view.
+	const prevAddedState = useRef<{ arch: Architecture; past: number; future: number; archId: string; drawing: boolean }>({
+		arch: architecture, past: history.past.length, future: history.future.length, archId: hostSnapshot?.architectureId ?? '', drawing,
+	});
+	useEffect(() => {
+		const prev = prevAddedState.current;
+		const archId = hostSnapshot?.architectureId ?? '';
+		prevAddedState.current = { arch: architecture, past: history.past.length, future: history.future.length, archId, drawing };
+		const actor = pendingAddActorRef.current;
+		pendingAddActorRef.current = undefined;
+		const op = lastHistoryOpRef.current;
+		lastHistoryOpRef.current = '';
+		if (prev.arch === architecture || prev.archId !== archId || prev.drawing !== drawing) { return; }
+		// Never treat Undo, Redo or history jumps as a fresh add.
+		if (op === 'undo' || op === 'redo' || op === 'jumpTo' || op === 'reset' || history.past.length < prev.past) { return; }
+		const added = detectAddedIds(prev.arch, architecture);
+		if (!added.length) { return; }
+		setAddedPulse({ ids: added, token: ++pulseSeq.current });
+		const summary = addedSummary(architecture, added, actor);
+		if (summary) { setMessage(summary, { tone: 'added', canUndo: history.past.length > prev.past }); }
+		if (modeRef.current === 'visual') {
+			const ids = new Set(added);
+			requestAnimationFrame(() => requestAnimationFrame(() => showPart(flow, architecture, ids)));
+		}
+	}, [architecture, history.past.length, history.future.length, hostSnapshot?.architectureId, drawing, flow, setMessage]);
 	const knownElements = useRef<ReadonlySet<string>>(new Set());
 	useLayoutEffect(() => {
 		const known = knownElements.current; const ids = canvasElements(architecture).map(item => item.id); knownElements.current = new Set(ids);
@@ -2906,7 +2959,7 @@ export function Studio() {
 
 	const resourceCount = architecture.resources.length;
 	const addResource = useCallback((kind: ResourceKind, provider: Provider, position?: Position, parentId?:string) => {
-		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+		if (modeRef.current !== 'visual') { setErrorNotice('Switch to Architecture to add resources.'); return; }
 		const id = crypto.randomUUID();
 		const definition = resourceDefinition({ kind, provider });
 		const placed = position ?? {
@@ -2920,15 +2973,14 @@ export function Studio() {
 			blocks: [],
 			positions: { visual: placed, technical: placed }
 		};
-		const placement=visualResourcePlacement(architecture,resource,parentId); if(!placement.ok){setMessage(placement.reason);return;} resource.parentId=placement.parentId; if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}
+		const placement=visualResourcePlacement(architecture,resource,parentId); if(!placement.ok){setErrorNotice(placement.reason);return;} resource.parentId=placement.parentId; if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}
 		dispatch({type:'add',resource});
 		setSelectedId(id);
 		setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
-		setMessage('Added ' + definition.label + ' to the shared draft');
-	}, [resourceCount,architecture,cloudRegions,hostSnapshot]);
+	}, [resourceCount,architecture,cloudRegions,hostSnapshot,setErrorNotice]);
 
  const addCatalogueResource = useCallback((entry: CatalogueEntry, provider: Provider, position?: Position, parentId?:string, initialSettings?: Record<string,string>, initialName?: string, initialResourceRefs?: Resource['resourceRefs'], initialFieldBindings?: Resource['fieldBindings'], afterAdd?: { onAdded: (id: string) => void; keepSelection?: boolean }) => {
-  if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+  if (modeRef.current !== 'visual') { setErrorNotice('Switch to Architecture to add resources.'); return; }
   // Load the provider-schema form first so the resource starts with its required blocks.
   const target = hostGraphRef.current;
   void ensureTypes([(entry.blockKind === 'data' ? 'data.' : '') + entry.type]).catch(() => undefined).then(() => {
@@ -2937,13 +2989,13 @@ export function Studio() {
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
   const resource = catalogueResource(architecture, { id, entry, provider, position: placed, parentId, name: initialName, settings: initialSettings, resourceRefs: initialResourceRefs, fieldBindings: initialFieldBindings, hosted: !!hostSnapshot, regions: cloudRegions[provider === 'gcp' ? 'google' : provider], schemas: liveSchemasRef.current });
-  if ('problem' in resource) { setMessage(resource.problem); return; }
+  if ('problem' in resource) { setErrorNotice(resource.problem); return; }
   dispatch({ type: 'add', resource });
   afterAdd?.onAdded(id);
   if (afterAdd?.keepSelection) { return; }
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
   });
- },[flow,architecture,cloudRegions,hostSnapshot]);
+ },[flow,architecture,cloudRegions,hostSnapshot,setErrorNotice]);
 
  /** An existing cloud resource chosen in a form becomes a data source (added once) that the field references. */
  const chooseExistingCloudResource = useCallback((ownerId: string, target: FieldTarget, terraformType: string, row: AzureExistingResourceInfo, attribute: string) => {
@@ -3018,13 +3070,13 @@ export function Studio() {
   }).catch(()=>setMessage('Check the pattern provider definitions and try again.'));
  }
  function addTemplate(kind:'network'|'platform'|'workflow') {
-  if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a template.'); return; }
+  if (modeRef.current !== 'visual') { setErrorNotice('Switch to Architecture to add a template.'); return; }
   if(kind==='workflow'){
    const rect=document.querySelector('.canvas')?.getBoundingClientRect();
    const centre=flow&&rect?flow.screenToFlowPosition({x:rect.x+rect.width/2,y:rect.y+rect.height/2}):{x:200,y:200};
    const pattern=workflowTemplate({x:centre.x-500,y:centre.y-100},crypto.randomUUID());
    dispatch({type:'insert',architecture:pattern});setSelectedIds(pattern.items.map(item=>item.id));
-   requestAnimationFrame(()=>requestAnimationFrame(()=>{void flow?.fitView({nodes:pattern.items.map(item=>({id:item.id})),padding:0.18,maxZoom:1});}));return;
+   return;
   }
   const pattern=sampleArchitecture();
   const wanted=kind==='network' ? ['network','subnet'] : ['cluster','storage','monitor'];
@@ -3033,7 +3085,6 @@ export function Studio() {
   const resources=pattern.resources.filter(resource=>wanted.includes(resource.id)).map(resource=>({...resource,id:ids.get(resource.id)!,parentId:resource.parentId&&wanted.includes(resource.parentId)?ids.get(resource.parentId):undefined,name:resource.name+'-'+suffix,positions:{visual:{x:resource.positions.visual.x,y:resource.positions.visual.y+1300},technical:{x:resource.positions.technical.x,y:resource.positions.technical.y+1300}}}));
   dispatch({type:'insert',architecture:{name:pattern.name,resources,items:[],connections:pattern.connections.filter(edge=>wanted.includes(endpointElementId(edge.source)??'')&&wanted.includes(endpointElementId(edge.target)??'')).map(edge=>({...edge,id:crypto.randomUUID(),source:remapEndpoint(edge.source,Object.fromEntries(ids),0)!,target:remapEndpoint(edge.target,Object.fromEntries(ids),0)!}))}});
   setSelectedId(resources[0].id); setOverview(true); setInspectorOpen(true);
-  void flow?.fitView({nodes:resources.map(resource=>({id:resource.id})),padding:0.2});
  }
 
 	/** Policy JSON opens beside the canvas in JSON Crack; saving that file updates the argument. */
@@ -3065,24 +3116,22 @@ export function Studio() {
 	}, [hostBridge, openComponents, changeLocalComponents]);
 	const insertComponent = (id: string, position?: Position) => {
 		const component = components.find(item => item.id === id);
-		if (!component || modeRef.current !== 'visual') { if (component) { setMessage('Switch to Architecture to add a component.'); } return; }
+		if (!component || modeRef.current !== 'visual') { if (component) { setErrorNotice('Switch to Architecture to add a component.'); } return; }
 		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect();
 		const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
 		const at = position ?? (middle && clearSpot(component.architecture, architectureRef.current, middle));
 		if (!at) { return; }
 		const { ids, command } = placeComponent(component.architecture, architectureRef.current, at, () => crypto.randomUUID());
 		dispatch({ type: 'canvas', command }); setSelectedIds(ids);
-		if (!position && at !== middle) { const { width, height } = componentBounds(component.architecture); const wide = Math.max(width * 1.8, 900); const tall = Math.max(height * 1.8, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 300 }); }
 	};
 
 	/** Puts a ready-made drawing in the middle of the view, or at a point. */
 	const placeDrawing = (drawing: Partial<Pick<Architecture, 'items' | 'connections' | 'terraform'>>, position?: Position) => {
-		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
+		if (modeRef.current !== 'visual') { setErrorNotice('Switch to Architecture to add a drawing.'); return undefined; }
 		const part: Architecture = { ...architectureRef.current, resources: [], variables: [], outputs: undefined, groups: [], layerOrder: undefined, dependencyStyles: undefined, views: undefined, items: drawing.items ?? [], connections: drawing.connections ?? [], terraform: drawing.terraform };
 		const pane = document.querySelector('.canvas-shell .react-flow')?.getBoundingClientRect(); const middle = flow?.screenToFlowPosition(pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
 		const at = position ?? (middle && clearSpot(part, architectureRef.current, middle)); if (!at) { return undefined; }
 		const { ids, command } = placeComponent(part, architectureRef.current, at, () => crypto.randomUUID()); dispatch({ type: 'canvas', command }); setSelectedIds(ids);
-		const { width, height } = componentBounds(part); if (!position || width > 700 || height > 500) { const wide = Math.max(width * 1.3, 900); const tall = Math.max(height * 1.3, 560); void flow?.fitBounds({ x: at.x - wide / 2, y: at.y - tall / 2, width: wide, height: tall }, { duration: 240 }); }
 		return ids;
 	};
 	/** Draws a draw.io file. Returns what is wrong with it, or nothing when it was added. */
@@ -3282,10 +3331,10 @@ export function Studio() {
 			return;
 		}
 		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds);
-		if (result.architecture) { dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}. Ctrl+Z takes it back.`); }
+		if (result.architecture) { pendingAddActorRef.current = call.agent; dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}.`, { canUndo: true }); }
 		if (result.touched?.length) { const design = result.architecture ?? architectureRef.current; const at = result.touched.map(id => agentRef(design, id)); setAgentDrew(drew => ({ ...drew, [call.agent]: { at, since: knownPlayers.find(player => player.agent === call.agent)?.at.join() ?? '' } })); }
-		// The person asked for this drawing, so they want to see it.
-		if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); fitArchitecture(flow, { ...result.architecture, resources: [], items: result.architecture.items.filter(item => shown.has(item.id)) }); }
+		// The person asked for this drawing, so bring it into view without jumping when it is already visible.
+		if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); showPart(flow, result.architecture, shown); }
 		answer(result.answer);
 	};
 	// The changes of a large design need the whole width, so the side panels step aside and come back afterwards.
@@ -3336,8 +3385,8 @@ export function Studio() {
 	const addLanes = (direction: 'rows' | 'columns') => { const at = { x: 0, y: 0 }; placeDrawing({ items: [{ id: 'lanes', kind: 'frame', text: 'Swimlanes', ...newSwimlanes(direction), positions: { visual: at, technical: at }, members: [] }] }); };
 
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string, slide?: boolean) => {
-		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
-		if (kind === 'icon' && !isLibraryIconPath(icon)) { return undefined; }
+		if (modeRef.current !== 'visual') { setErrorNotice('Switch to Architecture to add a drawing.'); return undefined; }
+		if (kind === 'icon' && !isLibraryIconPath(icon)) { setErrorNotice('That icon cannot be added to the canvas.'); return undefined; }
 		const id = crypto.randomUUID();
 		// Notes, text and shapes start empty like Miro; the canvas opens the text editor on notes and text.
 		const text = { frame: 'New section', note: '', text: '', shape: '', ink: '', icon: '' }[kind];
@@ -3378,7 +3427,7 @@ export function Studio() {
 		setMessage('Exported sample architecture JSON');
 	}
 
-	const statusText = message;
+	const statusText = notice?.text ?? '';
 	// Per-resource prices are not shown in the inspector (Dale, 14 Dec).
 	const selectedEstimate: ReturnType<typeof catalogueEstimate> | undefined = undefined;
 	const saveRows = hostBridge.isHosted && hostSnapshot ? autoSaveFeedback(autoCodeSave, autoSaveOutcome?.scopeKey === autoSaveScopeKey(hostSnapshot) ? autoSaveOutcome : undefined, {
@@ -3484,12 +3533,13 @@ export function Studio() {
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || canvasDirty, changes: enginePlanReport.resourceChanges } : undefined}
 							changes={graphChanges} /> :
 						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
+							addedPulse={addedPulse} onAddProblem={setErrorNotice}
 							agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={chosen => setThemeChoice(chooseTheme(chosen, followedTheme))} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={canvasViewMoved}
-							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!schemaKind(text) && !isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setMessage(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
+							onDiagrams={openDiagrams} onPlaceDrawing={(text, at) => { if (canSketchTerraform && looksLikeTerraform(text)) { void addSketchTerraform(text); return true; } if (canAddTerraform && looksLikeTerraform(text)) { void addTerraform(text); return true; } if (isPackedDocument(text)) { setReceived(text); return true; } if (!schemaKind(text) && !isDrawio(text) && !isMermaid(text) && !/^\s*(?:<\?xml|<!DOCTYPE|<!--|<svg\b)/i.test(text)) { return false; } void Promise.resolve(addDrawingText(text, at)).then(wrong => { if (wrong) { setErrorNotice(wrong); } }); return true; }} onSaveComponent={saveComponent} onMakePage={makePage} onOpenComponents={openComponents} onPlaceComponent={insertComponent} onOpenShapes={openShapes} penSettings={pen} onPenSettings={changePen} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
-        void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
+        void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } else { setErrorNotice(type + ' is not in the provider catalogue.'); } }).catch(() => setErrorNotice('Unable to load the provider catalogue.'));
        }} />}</Suspense>
 						{hostBridge.isHosted && assistantScope
 							? assistantOpen ? !presenting && <StudioAssistant key={assistantScope} tags={chatTags} offered={chatOffered} onTag={(ids, on) => on ? tagInChat(ids, false) : setChatIds(now => now.filter(id => !ids.includes(id)))} onShowTag={showInChat} elements={() => askable(architecture, [...architecture.resources, ...architecture.items].map(item => item.id)).map(id => ({ id, tag: canvasTag(architecture, id) }))} ask={chatAsk} onAsked={() => setChatAsk(undefined)} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}
@@ -3589,7 +3639,12 @@ export function Studio() {
 				</div>
 			)}
 			{!workspaceOpen && saveFeedback}
-			{statusText && <div className="studio-action-status" role="status">{statusText.endsWith('…') && <LoaderCircle size={13} className="spin" aria-hidden="true"/>}{statusText}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
+			<div className="sr-only" aria-live="polite" aria-atomic="true">{srMessage}</div>
+			{notice && <div key={notice.id} className={'studio-action-status' + (notice.tone === 'added' ? ' is-added' : notice.tone === 'error' ? ' is-error' : '') + (notice.canUndo && history.past.length ? ' has-action' : '')} role={notice.tone === 'error' ? 'alert' : 'status'} onMouseEnter={() => setNoticePinned(true)} onMouseLeave={() => setNoticePinned(false)} onFocus={() => setNoticePinned(true)} onBlur={() => setNoticePinned(false)}>
+				{statusText.endsWith('…') ? <LoaderCircle size={13} className="spin" aria-hidden="true"/> : (notice.tone === 'added' || notice.tone === 'error') && <span className="studio-status-dot" aria-hidden="true"/>}
+				<span>{statusText}</span>
+				{notice.canUndo && history.past.length > 0 && <button type="button" className="studio-status-undo" onClick={() => { dispatch({ type: 'undo' }); setNotice(null); setNoticePinned(false); }}>Undo</button>}
+			</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
 			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
 			{workspaceResource && <ResourceWorkspace onOpenTerraform={hostSnapshot ? fileName => hostBridge.post({ type: 'openSourceLocation', fileName, sourceRevision: hostSnapshot.sourceRevision }) : undefined} saveFeedback={saveFeedback} formDispatch={dispatchLiveCanvasEdit} open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={hostBridge.isHosted ? { byLocation: azureVmSizesByLocation, onLoad: requestAzureVmSizes, pricesByLocation: azureVmPricesByLocation, onLoadPrices: requestAzureVmPrices } : undefined} azureAksOfferings={hostBridge.isHosted ? { byLocation: azureAksVersionsByLocation, onLoad: requestAzureAksVersions } : undefined} azureDiskOfferings={hostBridge.isHosted ? { byLocation: azureDiskSkusByLocation, onLoad: requestAzureDiskSkus } : undefined} azureVmImageOfferings={hostBridge.isHosted ? { byLocation: azureVmImagesByLocation, onLoad: requestAzureVmImages } : undefined} awsInstanceTypeOfferings={hostBridge.isHosted ? { byRegion: awsInstanceTypesByRegion, onLoad: requestAwsInstanceTypes } : undefined} awsEksOfferings={hostBridge.isHosted ? { byRegion: awsEksVersionsByRegion, onLoad: requestAwsEksVersions } : undefined} gcpMachineTypeOfferings={hostBridge.isHosted ? { byLocation: gcpMachineTypesByLocation, onLoad: requestGcpMachineTypes } : undefined} gcpGkeOfferings={hostBridge.isHosted ? { byLocation: gcpGkeVersionsByLocation, onLoad: requestGcpGkeVersions } : undefined} azurePostgresOfferings={hostBridge.isHosted ? { byLocation: azurePostgresSkusByLocation, onLoad: requestAzurePostgresSkus } : undefined} awsRdsOfferings={hostBridge.isHosted ? { byKey: awsRdsOfferingsByKey, onLoad: requestAwsRdsOfferings } : undefined} gcpSqlOfferings={hostBridge.isHosted ? { byLocation: gcpSqlTiersByLocation, onLoad: requestGcpSqlTiers } : undefined} azureStorageOfferings={hostBridge.isHosted ? { byLocation: azureStorageSkusByLocation, onLoad: requestAzureStorageSkus } : undefined} awsAzOfferings={hostBridge.isHosted ? { byRegion: awsAzsByRegion, onLoad: requestAwsAvailabilityZones } : undefined} gcpZoneOfferings={hostBridge.isHosted ? { byLocation: gcpZonesByLocation, onLoad: requestGcpZones } : undefined} liveInventoryOfferings={hostBridge.isHosted ? { azureResourceGroups: azureResourceGroupsState, onLoadAzureResourceGroups: requestAzureResourceGroups, awsVpcsByRegion, onLoadAwsVpcs: requestAwsVpcs, gcpNetworks: gcpNetworksState, onLoadGcpNetworks: requestGcpNetworks } : undefined} existingCloud={hostBridge.isHosted ? { byType: azureExistingByType, onLoad: requestAzureExistingResources, onUse: chooseExistingCloudResource } : undefined} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
 			{cloudImport && hostSnapshot && <CloudImportDialog key={hostSnapshot.architectureId} open={cloudImport.open} start={cloudImport.start} turn={cloudImport.turn} architectureName={architecture.name} awsRegion={defaultRegionFor(architecture, 'aws')} awsRegions={hostCloudRegions.aws?.regions.map(region => region.name) ?? providerRegions.aws} lists={cloudLists} dirty={canvasDirty} onLoad={loadCloudList} onLink={openDeployCloudAccounts} onRead={readFromCloud} onAdd={addFromCloud} onDeploy={showDeploy} onReady={() => setCloudImport(current => current && { ...current, open: true })} onClose={() => setCloudImport(current => current && { ...current, open: false })} />}

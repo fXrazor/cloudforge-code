@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { componentBounds } from './components.ts';
+import { isReducedMotion } from './blockAdded.ts';
 import type { Architecture } from './model.ts';
 
 /** Fit inside the floating chrome: tool rail (left), View options (top) and zoom controls (bottom). */
@@ -49,5 +50,5 @@ export function showPart(flow: { getViewport(): { x: number; y: number; zoom: nu
 	const pane = document.querySelector('main.canvas .react-flow')?.getBoundingClientRect();
 	if (!flow || !pane || !part.resources.length && !part.items.length) { return; }
 	const to = viewToShow(componentBounds(part), flow.getViewport(), pane);
-	if (to) { void flow.setViewport(to, { duration: 260 }); }
+	if (to) { void flow.setViewport(to, { duration: isReducedMotion() ? 0 : 220 }); }
 }

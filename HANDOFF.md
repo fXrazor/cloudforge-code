@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Clearer block-add feedback and calm animation, 28 December 2026
+
+Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
+
+- **Calm entrance and fading outline.** Newly added blocks enter with a 200 ms movement (`cf-pop`) and a soft violet outline (`cf-added-outline`) that fades over 2 seconds (`styles.css`). The class `.is-just-added` is toggled directly on the matching `.react-flow__node` DOM elements (`DesignCanvas.tsx`), targeting their inner child so React Flow's translate transform is never touched and 2,000-block diagrams incur zero extra node re-renders.
+- **Short confirmation message with Undo, and errors in the same place.** `studio/src/blockAdded.ts` detects genuinely new blocks (matching by both id and Terraform address so PR 137 host rekeys never trigger a false add, and skipping Undo/Redo/history jumps) and writes plain-word messages such as `"Subnet added to Virtual network main"` or `"6 blocks added"`, with an **Undo** button right in `.studio-action-status` (`App.tsx`). Any block that cannot be added shows why in the exact same banner with `role="alert"`.
+- **No jumping canvas.** Uses `showPart` (`fitCanvas.ts`, PR 137): stays completely still when the new block landed in view, and pans minimally when it landed out of view. Replaced unconditional `fitView`/`fitBounds` calls in `addTemplate`, `insertComponent`, `placeDrawing` and `agentCall`.
+- **Screen reader and reduce motion.** A persistent `aria-live="polite"` region announces every confirmation, errors use `role="alert"`, and `prefers-reduced-motion: reduce` disables all animations and passes `duration: 0` to viewport pans (`isReducedMotion()`).
+- **Checks:** Studio `pnpm check`, `pnpm test` (1,082 / 1,082 pass including `blockAdded.test.ts`, `canvasStaysPut.test.ts`, `graphPerformance.test.ts`), `pnpm build`, `scripts/bench-large-diagrams.ts` before/after at 126 and 2,016 resources (no regression: `design canvas nodes` ~38–48 ms at 2,016 resources), and Chromium dark, light, batch-add, Undo, error and reduced-motion checks with screenshots. Not run: the packaged Windows app.
+
 ## Every form checked on screen, plus Kubernetes, Entra ID and data sources, 28 December 2026
 
 Antigravity, branch `fXrazor/improve-form-validation-block`, draft pull request (not merged, no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.

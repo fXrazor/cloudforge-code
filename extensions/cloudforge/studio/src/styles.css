@@ -1326,7 +1326,14 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 @media (max-width: 1400px) { .cloudlab-topbar .shell-preview { display: none; } }
 @media (max-width: 1120px) { .cloudlab-topbar .shell-diagnostics { display: none; } }
 @media (prefers-reduced-motion: reduce) { .infrastructure-dependency .react-flow__edge-path { animation: none !important; } }
-.studio-action-status { display: flex; align-items: center; gap: 8px; position: fixed; bottom: 78px; left: 50%; transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 50px); padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 2px 10px #24283d10; color: var(--muted); font-size: 11px; pointer-events: none; }
+.studio-action-status { display: flex; align-items: center; gap: 10px; position: fixed; bottom: 78px; left: 50%; transform: translateX(-50%); z-index: 30; max-width: calc(100vw - 50px); padding: 8px 14px; background: var(--panel-solid, var(--surface)); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px -10px #00000044; color: var(--text); font-size: 12px; font-weight: 500; pointer-events: none; animation: cf-rise .18s cubic-bezier(.2, .8, .3, 1); }
+.studio-action-status.has-action { pointer-events: auto; }
+.studio-action-status.is-added { border-color: color-mix(in srgb, var(--accent) 48%, var(--border)); }
+.studio-action-status.is-error { border-color: color-mix(in srgb, var(--danger, #e05252) 58%, var(--border)); color: var(--text); }
+.studio-status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--accent); }
+.studio-action-status.is-error .studio-status-dot { background: var(--danger, #e05252); }
+.studio-status-undo { margin-left: 2px; padding: 3px 10px; min-height: 24px; border-radius: 6px; border: 1px solid var(--brand-line, color-mix(in srgb, var(--accent) 40%, transparent)); background: var(--brand-tint, color-mix(in srgb, var(--accent) 14%, transparent)); color: var(--accent-ink, var(--accent)); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; pointer-events: auto; }
+.studio-status-undo:hover { background: var(--brand-tint-hover, color-mix(in srgb, var(--accent) 22%, transparent)); }
 .bool-toggle { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; }
 .bool-toggle button { min-height: 28px; border: 0; border-radius: 4px; padding: 4px 8px; font: inherit; font-size: 12px; color: var(--muted); background: transparent; cursor: pointer; }
 .bool-toggle button:hover { color: var(--text); }
@@ -1722,6 +1729,20 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 @keyframes cf-pop { from { opacity: 0; scale: .96; } to { opacity: 1; scale: 1; } }
 @keyframes cf-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes cf-rise { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+@keyframes cf-added-outline {
+	0% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 68%, transparent), 0 0 0 9px color-mix(in srgb, var(--accent) 18%, transparent); }
+	30% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent), 0 0 0 7px color-mix(in srgb, var(--accent) 12%, transparent); }
+	100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent), 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+/* Newly added blocks enter with a calm 200 ms pop and a soft violet outline that fades over 2 s.
+ * Applied to the inner element rather than .react-flow__node so React Flow's translate transform is never touched. */
+.react-flow__node.is-just-added > .resource-node,
+.react-flow__node.is-just-added > .resource-container,
+.react-flow__node.is-just-added > .resource-icon-container,
+.react-flow__node.is-just-added > .board-item {
+	border-radius: 12px;
+	animation: cf-pop .2s cubic-bezier(.2, .8, .3, 1), cf-added-outline 2s ease-out;
+}
 .studio button, .studio summary, .studio select, .studio [role="button"], .studio [role="option"], .studio [role="menuitem"], .studio .res-pick, .studio .resource-tiles button,
 .canvas button, .canvas summary, .canvas select, .canvas [role="option"], .canvas-context-item {
 	transition: background-color .14s ease, color .14s ease, border-color .14s ease, box-shadow .16s ease, opacity .14s ease, scale .12s cubic-bezier(.2, .8, .3, 1);
