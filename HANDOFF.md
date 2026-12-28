@@ -28,7 +28,9 @@ Test first on Windows: type a password and choose each of the two ways, edit a f
 
 ## What fills the chat, earlier chats and how much a model thinks, 28 December 2026
 
-Branch `claude/project-thread-7l0z7m`, open. Merge it together with the branch of the same name in cloudforge-agent, the engine first. Dale asked for the options of the newest OpenCode app in the workbench chat. Reasons: decisions 68 to 72.
+Branch `claude/project-thread-7l0z7m`, open. Merge it together with the branch of the same name in cloudforge-agent, the engine first. Dale asked for the options of the newest OpenCode app in the workbench chat. Reasons: decisions 68 to 73.
+
+**One agent or several** (decision 73, Dale's word): the chat is one agent, everything with several agents belongs in CloudForge Agents. The table for it is in `AGENTS.md`, and our agents are told which of the two places they are in. Orca is at its newest version on the branch of the same name in cloudforge-orca. Merge that one too, and build an installer from all of them together. Checked on Linux with a stand-in model: the server starts, this app's calls and the design run work, and one agent started another that got its task. Not tried: Windows, a real model.
 
 - **Context page** (`src/aiStudio/contextView.ts`). A click on the ring under the message box, then "See what fills it". It shows how full the chat is, a map of the parts, what each call of the model added, and every part in tokens. It sits beside the conversation from 760 px, and over it in the side bar. The switches stay on the page "Skills and tokens" of 27 December.
 - **Earlier chats** have a list with a search and days, instead of an input box and a quick pick. A chat made with a Claude or ChatGPT sign-in opens again: before, only chats with CloudForge's own models did. When its model is gone, the chat opens and goes on with the chosen one.

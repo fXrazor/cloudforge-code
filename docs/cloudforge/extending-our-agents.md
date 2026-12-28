@@ -9,6 +9,10 @@ CloudForge owns two forks. Both stay close to the original project, so that new 
 
 People who use CloudForge see "CloudForge Agents", never the name Orca. Licence notices keep the original names. Inside the code the names `orca`, `orcad` and `ORCA_EDITION` stay: changing them would make every merge from the original a conflict.
 
+## Which fork a feature belongs in
+
+One agent at work is CloudForge Agent, in the chat. Several agents beside each other, one leading others, Codex or Claude Code taking part: that is CloudForge Orca, in the CloudForge Agents window, with what Orca has for it. Do not build a second orchestrator in the chat (decision 73).
+
 ## What to change where
 
 | I want to | Change | Needs a build of the engine? |
@@ -67,6 +71,8 @@ git fetch upstream main && git merge upstream/main
 pnpm install && pnpm tc:web
 pnpm run build:cloudforge-agents
 ```
+
+Last taken in: 28 December 2026, `e299b6c6f8`. The conflicts were in four files that hold a line of ours: the terminal projection, `i18n.ts`, the agent catalogue and `web/main.tsx`. Afterwards start the bundle and let one agent start another (`orca orchestration worker-start --environment local --spec "Say hello" --worktree current --agent opencode2` in a terminal of the window), because the build does not show whether the engine and Orca still understand each other.
 
 Merge, never rebase: other threads and people have these branches. An installer needs matching versions of all four repositories.
 
