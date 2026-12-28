@@ -15,6 +15,7 @@ import { MAX_CANVAS_TAGS, mentionAt, mentionsFor } from '../canvas/studioAi.ts';
 import { TABS_CSS } from './agentsView.ts';
 import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
 import { ASIDE_CSS, ASIDE_SCRIPT } from './contextView.ts';
+import { CHOICES_CSS, CHOICES_HTML, CHOICES_SCRIPT } from './chatPickers.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { changeWarning, toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
 
@@ -358,7 +359,7 @@ textarea { width: 100%; font: inherit; color: var(--vscode-input-foreground); ba
 .pick:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 select.pick { appearance: none; flex: 0 1 auto; }
 select.pick option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
-#modelName { overflow: hidden; text-overflow: ellipsis; }
+#modelName, #agentName { overflow: hidden; text-overflow: ellipsis; }
 .pick svg { width: 10px; height: 10px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
 a { color: var(--vscode-textLink-foreground); }
 .tabs .icon-btn, .box .icon-btn { width: 28px; height: 28px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
@@ -397,7 +398,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
-${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}${ASIDE_CSS}</style>
+${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style>
 </head>
 <body>
 <div class="tabs" role="tablist" aria-label="AI Studio">
@@ -418,11 +419,12 @@ ${STUDY_HTML}
 	<div id="header"></div>
 	<div class="box">
 		<div id="mentions" class="mentions" role="listbox" aria-label="Pages, notes and resources" hidden></div>
+		${CHOICES_HTML}
 		<div id="added" class="added" role="group" aria-label="Added to the message" hidden></div>
 		<textarea id="input" aria-autocomplete="list" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
 		<div class="row">
-			<select id="agent" class="pick" aria-label="Agent" title="Agent"></select>
-			<button id="model" class="pick" data-action="chooseModel" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+			<button id="agent" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose an agent"><span id="agentName">Agent</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+			<button id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<select id="level" class="pick" aria-label="How much the model thinks" title="How much the model thinks before it answers" hidden></select>
 			<span class="grow"></span>
 			<details id="meter" class="meter" hidden><summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="meterRing" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg><span id="meterText"></span></summary><div><p id="meterAbout"></p><button data-action="showContext">See what fills it</button><button data-action="compactChat">Sum up now</button><button data-action="new">Start a new chat</button></div></details>
@@ -444,6 +446,7 @@ ${STUDY_HTML}
 	const model = document.getElementById('model');
 	const level = document.getElementById('level');
 	let shownHeader;
+	let agentNow = '', hasModels = false;
 	let busy = false, guiding = false, chat, targetState = {}, canSend = false;
 	/** Replaces only the parts that changed, so selected text, open details, what was typed and scrolling survive. */
 	function pane(place) {
@@ -570,7 +573,7 @@ ${STUDY_SCRIPT}
 	input.addEventListener('input', () => remember({ draft: input.value, chat }));
 	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(e.ctrlKey || e.metaKey); } });
 	level.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'level', id: level.value }));
-	agent.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'agent', id: agent.value }));
+${CHOICES_SCRIPT}
 	document.body.addEventListener('click', e => {
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
 		if (!target) { return; }
@@ -643,7 +646,9 @@ ${STUDY_SCRIPT}
 			if (commentsOpen !== undefined && !comments.querySelector('.focused')) { comments.open = commentsOpen; }
 			comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
 		}
-		fill(agent, m.agents, m.agentId, 'No agents');
+		const agentIs = m.agents.find(item => item.value === m.agentId) || m.agents[0]; agentNow = agentIs ? agentIs.value : ''; hasModels = !!m.models.length;
+		document.getElementById('agentName').textContent = agentIs ? agentIs.label : 'No agents'; agent.title = agentIs && agentIs.title || 'Choose an agent';
+		if (busy || guiding) { closeChoices(); }
 		document.getElementById('modelName').textContent = (m.models.find(item => item.value === m.modelKey) || { label: m.models.length ? 'Choose a model' : 'Connect a model' }).label;
 		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow) { thread.scrollTop = thread.scrollHeight; }
 	});

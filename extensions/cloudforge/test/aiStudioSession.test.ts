@@ -176,6 +176,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	let last: Message = {};
 	const parts = new Map<string, string>();
 	const quiz = new Map<string, string>();
+	let listed: { name: string; rows: { value: string }[] }[] = [];
 	const aside = new Map<string, string>(); let asidePage = '';
 	const given: string[] = [];
 	provider.resolveWebviewView({ onDidDispose: () => new Disposable(() => undefined), webview: {
@@ -184,6 +185,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 			if (message.type === 'prefill') { given.push(String(message.text)); }
 			// As the page does: opening a tab is said back.
 			if (message.type === 'tab') { post({ type: 'tab', text: message.tab }); }
+			if (message.type === 'choices') { listed = message.groups as typeof listed; }
 			if (message.type !== 'render') { return; }
 			last = message;
 			const take = (into: Map<string, string>, { order, changed }: { order: string[]; changed: Record<string, string> }) => {
@@ -203,6 +205,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	return {
 		studio, storage, text, quizText, beside: () => [...aside.values()].join('\n'), say, until, given, contexts, workspaceState,
 		get last() { return last; },
+		listed: () => listed.map(group => `${group.name}: ${group.rows.map(row => row.value).join(' ')}`),
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
 		show() { shown = true; changed.fire(); },
 		empty() { graph = { ...graph, architectureId: 'empty', nodes: [] }; changed.fire(); },
@@ -989,5 +992,22 @@ test('a message can go to the agent while it works, and comes back to the queue 
 	await s.until('it is back', () => s.text().includes('first in the queue again'));
 	assert.match(s.text(), /data-action="sendNow"/);
 	engine.refuses = false;
+	s.studio.dispose();
+});
+
+test('the lists of models and agents keep favourites and what was used last', async () => {
+	const s = await open();
+	s.say({ type: 'choices', text: 'model' });
+	await s.until('the models are there', () => s.listed().length > 0);
+	s.say({ type: 'favourite', text: 'model', value: 'cloudforge/test-two' });
+	await s.until('it is a favourite', () => s.listed()[0] === 'Favourites: cloudforge/test-two');
+	s.say({ type: 'favourite', text: 'model', value: 'not/there' });
+	s.say({ type: 'model', key: 'cloudforge/test-one' });
+	s.say({ type: 'choices', text: 'model' });
+	await s.until('the other is recent', () => s.listed()[1] === 'Recent: cloudforge/test-one');
+	assert.equal(s.listed().length, 2);
+	s.say({ type: 'favourite', text: 'agent', value: 'teach' });
+	await s.until('an agent can be one too', () => s.listed()[0] === 'Favourites: teach');
+	assert.equal(s.listed()[1], 'Agents: architect build');
 	s.studio.dispose();
 });

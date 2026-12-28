@@ -95,6 +95,7 @@ import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { levelName, renderChats, renderContext, type Chat, type ContextUse } from './contextView.ts';
+import { choiceGroups, withFavourite, withRecent, type Choice, type ChoiceGroup } from './chatPickers.ts';
 import { choicesFile, installedSkills, readChoices, withSwitch, writeChoices, type AgentParts, type AgentSwitch, type Breakdown, type Measured } from './agentParts.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
@@ -145,6 +146,9 @@ const WAITING_LASTS_MS = 15 * 60 * 1000;
 const HELPER_KEY = 'cloudforge.aiStudio.helperModel';
 /** How much each model is told to think. */
 const LEVELS_KEY = 'cloudforge.aiStudio.levels';
+/** What the person starred, and the models used last. */
+const FAVOURITES_KEY = { model: 'cloudforge.aiStudio.favouriteModels', agent: 'cloudforge.aiStudio.favouriteAgents' } as const;
+const RECENT_KEY = 'cloudforge.aiStudio.recentModels';
 const MEASURED_KEY = 'cloudforge.aiStudio.lastMeasured';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
@@ -516,14 +520,31 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const picked = new Promise<string | undefined>(resolve => {
 			panel.onDidDispose(() => { if (this.modelPanel === panel) { this.modelPanel = undefined; } resolve(undefined); });
 			panel.webview.onDidReceiveMessage((message: { readonly type?: unknown; readonly value?: unknown }) => {
+				if (message?.type === 'favourite') {
+					if (models.some(item => item.value === message.value)) { void this.star('model', String(message.value)); }
+					return;
+				}
 				const offered = message?.type === 'model' ? models : message?.type === 'action' ? actions : [];
 				resolve(offered.find(item => item.value === message.value)?.value);
 				panel.dispose();
 			});
 		});
-		panel.webview.html = buildModelPicker(randomBytes(16).toString('base64'), panel.webview.cspSource, title, models, current, actions);
+		panel.webview.html = buildModelPicker(randomBytes(16).toString('base64'), panel.webview.cspSource, title, models, current, actions, this.favourites('model'), this.recentModels());
 		await commands.executeCommand('_cloudforge.moveToDialog');
 		return picked;
+	}
+
+	private favourites(kind: keyof typeof FAVOURITES_KEY): readonly string[] { return this.context.globalState.get<string[]>(FAVOURITES_KEY[kind]) ?? []; }
+	private recentModels(): readonly string[] { return this.context.globalState.get<string[]>(RECENT_KEY) ?? []; }
+	private async star(kind: keyof typeof FAVOURITES_KEY, value: string): Promise<void> { await this.context.globalState.update(FAVOURITES_KEY[kind], withFavourite(this.favourites(kind), value)); }
+
+	/** What the lists above the message box offer. */
+	private choices(kind: keyof typeof FAVOURITES_KEY): ChoiceGroup[] {
+		if (kind === 'agent') { return choiceGroups(this.agents.map(agent => ({ value: agent.id, name: agent.name, about: agent.description, group: l10n.t('Agents') })), this.favourites('agent')); }
+		return choiceGroups(this.models.map((model): Choice => {
+			const { value, name, source, maker, price, local, tools } = this.describeModel(model);
+			return { value, name, group: source, about: maker, tag: tools === false ? l10n.t('Chat only') : price === 'Free' ? l10n.t('Free') : local ? l10n.t('On this computer') : undefined };
+		}), this.favourites('model'), this.recentModels());
 	}
 
 	private describeNative(model: NativeModel): PickerModel {
@@ -591,6 +612,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.startGuide(this.guide.saveBrief());
 		}
 		void this.context.globalState.update(MODEL_STATE_KEY, this.model);
+		void this.context.globalState.update(RECENT_KEY, withRecent(this.recentModels(), this.model));
 		void this.loadModel();
 		// The conversation goes on with the new model. With an architecture open, the next message asks first.
 		this.render();
@@ -2702,6 +2724,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return this.study.open();
 		}
 		if (agents.type === 'mentions' && from) { void from.postMessage({ type: 'mentions', items: await this.mentions(true) }); return; }
+		if ((agents.type === 'choices' || agents.type === 'favourite') && from && (agents.text === 'model' || agents.text === 'agent')) {
+			const kind = agents.text; const { value } = message as { value?: unknown };
+			if (agents.type === 'favourite') {
+				if (!(kind === 'agent' ? this.agents.some(agent => agent.id === value) : this.models.some(model => modelKey(model) === value))) { return; }
+				await this.star(kind, String(value));
+			}
+			void from.postMessage({ type: 'choices', kind, groups: this.choices(kind) });
+			return;
+		}
 		if (agents.type === 'place' && from) { return this.goTo((message as { value?: unknown }).value, 'chat', from); }
 		if (agents.type === 'action' && typeof agents.action === 'string' && agents.action.startsWith('agents')) { return this.agentsAction(agents.action); }
 		if (agents.type === 'action' && typeof agents.action === 'string' && /^(study|quiz)/.test(agents.action)) { return this.studyAction(agents.action, message as Record<string, unknown>, from); }
