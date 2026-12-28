@@ -19,7 +19,7 @@ const providerIds: Record<Resource['provider'], ProviderId> = { azure: 'azurerm'
  * one (Brainboard draws these as labelled links; Terraform needs a resource for each).
  */
 export function ResourceLinks({ resource, architecture, onReveal, onCreateAssociation }: { resource: Resource; architecture: Architecture; onReveal?: (id: string) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void }) {
-	const revision = useSyncExternalStore(subscribeCatalog, catalogRevision);
+	const revision = useSyncExternalStore(subscribeCatalog, catalogRevision, catalogRevision);
 	const type = resourceDefinition(resource).type;
 	const provider = providerIds[resource.provider];
 	const [open, setOpen] = useState(false);

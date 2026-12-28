@@ -4,7 +4,7 @@ import { schemaKey } from './liveSchema.ts';
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
 import { bindingKey, bindingTarget, fieldDefinition, fieldTargetPath, resourceRefBindingIssue, variableBindingIssue, hasRefBinding } from './fieldBindings.ts';
 import { inheritedReference } from './resourceHierarchy.ts';
@@ -48,16 +48,17 @@ export function requiredBlockInstances(definitions: readonly BlockDefinition[], 
 /** Merge live version-matched Rust FormSchema, curated metadata, and imported primitive descriptors. */
 export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap): AttrDef[] {
 	const typeName = resourceDefinition(resource).type;
-	const curated = resource.blockKind === 'data' ? [] : getDef(typeName)?.attributes.filter(field => field.type !== 'block' && !field.readOnly) ?? [];
+	const dataDef = resource.blockKind === 'data' ? getDataDef(typeName) : undefined;
+	const curated = (resource.blockKind === 'data' ? dataDef : getDef(typeName))?.attributes.filter(field => field.type !== 'block' && !field.readOnly) ?? [];
 	const live = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const base = live ? liveSchemaAttributes(live, curated) : curated;
 	const fields = new Map(base.map(field => [field.name, field]));
 	// Provider catalogue fields fill the gaps; a required one is kept even beside a curated definition (Form Build Terraform).
-	for (const field of live ? [] : getDef(typeName)?.schemaVersion ? (resource.catalogue?.fields ?? []).filter(item => item.required) : resource.catalogue?.fields ?? []) {
+	for (const field of live ? [] : (resource.blockKind === 'data' ? dataDef : getDef(typeName))?.schemaVersion ? (resource.catalogue?.fields ?? []).filter(item => item.required) : resource.catalogue?.fields ?? []) {
 		if (!fields.has(field.name)) { fields.set(field.name, { ...field, description: field.description ?? '' }); }
 	}
-	// The catalogue describes the resource. A data source of that type looks something up, and needs other arguments.
-	return resource.blockKind === 'data' && !live ? [...fields.values()].map(field => ({ ...field, required: false })) : [...fields.values()];
+	// The catalogue describes the resource. A data source without its own schema cannot reuse resource required flags.
+	return resource.blockKind === 'data' && !live && !dataDef ? [...fields.values()].map(field => ({ ...field, required: false })) : [...fields.values()];
 }
 
 /** Local shape checks only. Expressions and provider constraints require Terraform. */
@@ -121,7 +122,7 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 /** Prefer live version-matched Rust FormSchema when connected; fall back to curated bundled definitions. */
 export function additionalBlocks(resource: Resource, liveSchemas?: LiveSchemaMap): BlockDefinition[] {
 	const typeName = resourceDefinition(resource).type;
-	const schema = resource.blockKind === 'data' ? undefined : getDef(typeName);
+	const schema = resource.blockKind === 'data' ? getDataDef(typeName) : getDef(typeName);
 	const live = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	if (live) {
 		return liveSchemaBlocks(live, schema?.attributes ?? []).filter(block => !(block.type === 'default_node_pool' && Object.hasOwn(resource.settings, 'Node count')));

@@ -167,7 +167,7 @@
 				"vpn.json": "8a31542b5190b5219cda89fd896708ccd7fc6d61eed677de5d497e0147fa4686",
 				"workloads.json": "f3a6b4c9ed37962d31de120161c5230f7b887f0f4605cd7112caf4d2d30066b7"
 			},
-			"resourcesSha256": "2e1d0a012cfcec8a433e4ca5ffbd9dfe916435c1706bdf7e0ff7d6237d08aaab",
+			"resourcesSha256": "81c5e871e2fd87edc7f57f6f7b4644d56d223005b38d01c039f614de630fcfa7",
 			"indexSha256": "ed8dcda5a62964a776e40d90f0c839bdde6638a3ccd66978ad539f45d580d8ea",
 			"paletteSha256": "3dea14d1d447c5228ba36ff46faad9718d39b3c75b4a6ee395ebc7e555d627a1",
 			"documentationAudit": [
@@ -239062,7 +239062,9 @@
 						]
 					}
 				}
-			]
+			],
+			"dataSources": 399,
+			"dataSourcesSha256": "a5f9784572e7b97927e7e00b6b4f94eedf38aad4d764fbf372034fc4826728a1"
 		},
 		"aws": {
 			"declaredVersion": "6.73.1",
@@ -239359,7 +239361,7 @@
 				"workspaces.json": "9a49c610d7a521dead014564b57def42061102b29f576ad1ee4c492a594661eb",
 				"x-ray.json": "9d611d9ee0aba052f3677a10912065f2677b056e36949ddc6a4f7794ce5be1ce"
 			},
-			"resourcesSha256": "757be4672f15c02016cf0edc2bd724619a5e4f5b5172f3cd5570ddd2ccbb58fb",
+			"resourcesSha256": "a7d84931c9a1231f570cdc083e862da703c63d5ce10c5a8060ec919d94006372",
 			"indexSha256": "731b9289ed6c5e3c808835e53cec02ee2a8b64adca99dbb5bc3dcb4513484c0e",
 			"paletteSha256": "9c18c6fa4e423dc7f4d5374824891291677194d794d4acf9a482a2f81a7f6a9e",
 			"documentationAudit": [
@@ -599089,7 +599091,9 @@
 						]
 					}
 				}
-			]
+			],
+			"dataSources": 690,
+			"dataSourcesSha256": "6338c5dccc56f3f5d94cc0e1a11b50c43b50b31b8f1cbf02ef457498273f3294"
 		},
 		"gcp": {
 			"declaredVersion": "8.10.0",
@@ -599307,7 +599311,7 @@
 				"workflows.json": "8452f2bff453ac8ba07911ab8cd84ec62209bcfcbd905e04788995becd178da3",
 				"workload-identity-api.json": "5ee66821acba5d0ad9cb8b9669ae328c31d0c1a6a8bd00e2d7f86732cac142aa"
 			},
-			"resourcesSha256": "94867105208fc4a9e911813d1d5178d8f8281d836f08c3a6a57fb52aea972739",
+			"resourcesSha256": "9075aa3f90e06fc4704777ee3da29e18a4205df5c5036515a32316b19efe7382",
 			"indexSha256": "8834cce5f462f53f4590ffbcd316272aeb517a3c554dd49d5ec55b98dac9f5f0",
 			"paletteSha256": "421e787f4481d69263cb35e7fa3a77e7410c98b15ccc13e31a809b7e94274c4c",
 			"documentationAudit": [
@@ -948571,7 +948575,915 @@
 						]
 					}
 				}
-			]
+			],
+			"dataSources": 476,
+			"dataSourcesSha256": "1aacfb47ea95723faacfb38e5cf16876be2b27eb01e8bb258e2d555ce2de50a6"
+		},
+		"kubernetes": {
+			"declaredVersion": "3.6.0",
+			"documentationRevision": "v3.6.0",
+			"declaredVersionTagAvailable": true,
+			"schemaCapture": {
+				"engine": {
+					"name": "terraform",
+					"version": "1.15.8",
+					"sha256": "6eb0a1cb89344c97ccf2928ddc2d7a6cb71a1837b7ecccfd5991466b6d751e03"
+				},
+				"provider": "registry.terraform.io/hashicorp/kubernetes",
+				"version": "3.6.0",
+				"registryUrl": "https://registry.terraform.io/v1/providers/hashicorp/kubernetes/3.6.0",
+				"registrySource": "https://github.com/hashicorp/terraform-provider-kubernetes",
+				"recordedAt": "2026-12-28T17:08:21.373Z",
+				"schemaSha256": "d177476cbc5f0cccdd746c0144bea8722f477691091ebd8cc74f76e204f0c042",
+				"lockSha256": "2842c291203d59486c71ab01223512d1e7dbc4fd25a9c6792f816306e52c7b12",
+				"initLogSha256": "689507d5ff2d275bf36b57299d7bd7775cbe3c769440ccb8c5f7028c82e739b6",
+				"signedByHashiCorp": true,
+				"resources": 81,
+				"dataSources": 27,
+				"commands": [
+					"version -json",
+					"init -backend=false -input=false -no-color",
+					"providers schema -json"
+				]
+			},
+			"resourcesWithCapturedSchema": 81,
+			"resources": 81,
+			"resourcesSha256": "6fa1cba5df3bcf5c12893d120980ee0b02346ccc39a92044bc9a562dabf40eb9",
+			"indexSha256": "b6d2015a73fc67df3bcb00874082c3cf9e807570ccc0a864b29e8fbea7ff4a81",
+			"evidence": [
+				{
+					"type": "kubernetes_annotations",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_api_service",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_api_service_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_certificate_signing_request",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_certificate_signing_request_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_cluster_role",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_cluster_role_binding",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_cluster_role_binding_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_cluster_role_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_config_map",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_config_map_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_config_map_v1_data",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_cron_job",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_cron_job_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_csi_driver",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_csi_driver_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_daemon_set_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_daemonset",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_default_service_account",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_default_service_account_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_deployment",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_deployment_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_endpoint_slice_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_endpoints",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_endpoints_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_env",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_horizontal_pod_autoscaler",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_horizontal_pod_autoscaler_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_horizontal_pod_autoscaler_v2",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_horizontal_pod_autoscaler_v2beta2",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_ingress",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_ingress_class",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_ingress_class_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_ingress_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_job",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_job_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_labels",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_limit_range",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_limit_range_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_manifest",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_mutating_webhook_configuration",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_mutating_webhook_configuration_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_namespace",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_namespace_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_network_policy",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_network_policy_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_node_taint",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_persistent_volume",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_persistent_volume_claim",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_persistent_volume_claim_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_persistent_volume_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_pod",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_pod_disruption_budget",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_pod_disruption_budget_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_pod_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_priority_class",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_priority_class_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_replication_controller",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_replication_controller_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_resource_quota",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_resource_quota_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_role",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_role_binding",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_role_binding_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_role_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_runtime_class_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_secret",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_secret_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_secret_v1_data",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_service",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_service_account",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_service_account_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_service_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_stateful_set",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_stateful_set_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_storage_class",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_storage_class_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_token_request_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_validating_admission_policy_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_validating_webhook_configuration",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "kubernetes_validating_webhook_configuration_v1",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				}
+			],
+			"dataSources": 27,
+			"dataSourcesSha256": "8c57eaa977a0b82f4a5a7a6e4d3a2f8f5018fa654886358d3c52dc4d79a12dff"
+		},
+		"azuread": {
+			"declaredVersion": "3.10.0",
+			"documentationRevision": "v3.10.0",
+			"declaredVersionTagAvailable": true,
+			"schemaCapture": {
+				"engine": {
+					"name": "terraform",
+					"version": "1.15.8",
+					"sha256": "6eb0a1cb89344c97ccf2928ddc2d7a6cb71a1837b7ecccfd5991466b6d751e03"
+				},
+				"provider": "registry.terraform.io/hashicorp/azuread",
+				"version": "3.10.0",
+				"registryUrl": "https://registry.terraform.io/v1/providers/hashicorp/azuread/3.10.0",
+				"registrySource": "https://github.com/hashicorp/terraform-provider-azuread",
+				"recordedAt": "2026-12-28T17:08:23.061Z",
+				"schemaSha256": "45db80717a5bf60751e6573b159bd35b38a565c5b0c980f483ba2c2e32d17915",
+				"lockSha256": "7b6d78e1f17b85a813501d61ae5a8131e7afa5ed013b6df97470a1817b307b2c",
+				"initLogSha256": "cf2a6919a00edb1250d3424f556a9114999746e1413e145614b7624685ff6f4d",
+				"signedByHashiCorp": true,
+				"resources": 58,
+				"dataSources": 21,
+				"commands": [
+					"version -json",
+					"init -backend=false -input=false -no-color",
+					"providers schema -json"
+				]
+			},
+			"resourcesWithCapturedSchema": 58,
+			"resources": 58,
+			"resourcesSha256": "d86b2b1091b38360ae632a868a6758f1968a04d6b8ff85a75d56e7149cf1781a",
+			"indexSha256": "709099c486168519fc01cb210f0d64f67b7220a6b70f017a497681e11d689510",
+			"evidence": [
+				{
+					"type": "azuread_access_package",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_access_package_assignment_policy",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_access_package_catalog",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_access_package_catalog_role_assignment",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_access_package_resource_catalog_association",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_access_package_resource_package_association",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_administrative_unit",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_administrative_unit_member",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_administrative_unit_role_member",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_app_role_assignment",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_api_access",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_app_role",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_certificate",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_fallback_public_client",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_federated_identity_credential",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_flexible_federated_identity_credential",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_from_template",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_identifier_uri",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_known_clients",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_optional_claims",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_owner",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_password",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_permission_scope",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_pre_authorized",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_redirect_uris",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_application_registration",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_authentication_strength_policy",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_authentication_strength_policy_fido2_combination_configuration",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_authentication_strength_policy_x509_combination_configuration",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_claims_mapping_policy",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_conditional_access_policy",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_custom_directory_role",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_directory_role",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_directory_role_assignment",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_directory_role_eligibility_schedule_request",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_directory_role_member",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_group",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_group_license",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_group_member",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_group_role_management_policy",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_group_without_members",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_invitation",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_named_location",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_privileged_access_group_assignment_schedule",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_privileged_access_group_eligibility_schedule",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_service_principal",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_service_principal_certificate",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_service_principal_claims_mapping_policy_assignment",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_service_principal_delegated_permission_grant",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_service_principal_password",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_service_principal_token_signing_certificate",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_synchronization_job",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_synchronization_job_provision_on_demand",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_synchronization_secret",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_user",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_user_flow_attribute",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				},
+				{
+					"type": "azuread_user_license",
+					"editablePaths": 0,
+					"blocks": 0,
+					"document": null
+				}
+			],
+			"dataSources": 21,
+			"dataSourcesSha256": "44dbffc1cfded2caa374ac6aa92fa378bcdbd67d02f6ad669ecd08e45e13af63"
 		}
 	}
 }
