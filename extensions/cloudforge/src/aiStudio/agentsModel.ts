@@ -193,6 +193,9 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 		{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: AGENT } },
 		{ method: 'settings.update', params: { botsEnabled: false } }
 	],
+	// The OpenCode a person installed keeps its chats in its own folder, so what is said there about an architecture shows up in
+	// that program, next to all their other work. CloudForge Agent is the same engine with a folder of its own.
+	'own-engine': [{ method: 'settings.mutateAgentLaunch', params: { type: 'availability', agent: 'opencode', enabled: false } }],
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
 
