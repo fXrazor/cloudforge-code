@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Agents build without looking things up first, 28 December 2026
+
+Claude, branch `claude/project-thread-ku8ok5` in cloudforge-backend, cloudforge-agent and here (documentation only). Dale reported that an agent took very long because it looked up what CloudForge can do. Cause and fix: decision 59 in docs/cloudforge/agent-and-quiz-studio.md, details at the top of HANDOFF.md in cloudforge-backend. Merge the backend and the agent together. It needs a new installer.
+
+Left open in the earlier work on the agents, most useful first:
+
+1. Measure the agents with real models. Every speed number since 25 December comes from a stand-in model or none. Claude Code and Codex in CloudForge Agents never had the help that CloudForge gives its own agent before a message (`door.ts`).
+2. "Initialize & Download Providers" does not fill the provider store, so designs set up that way are not checked by the engine.
+3. Architectures with modules are not checked by the engine.
+4. 190 types in the library have an example but no written design advice.
+5. From the plan about Pulumi, not approved yet: a plan on request, remote state, `tofu test`.
+6. A first-start page for people without an AI account. Offered on 27 December, not answered.
+
 ## Where everything stands, 27 December 2026, evening
 
 Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
