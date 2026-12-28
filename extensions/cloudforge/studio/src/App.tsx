@@ -28,7 +28,7 @@ import { VariablePanel } from './VariablePanel.tsx';
 import { INPUT_NEEDS_VALUE, inputFindings, inputOfFinding, isInputFinding } from './inputFindings.ts';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { requestAddCloudImport, requestAddTerraform, requestCloudImport, type AddedTerraform } from './inputFiles.ts';
-import { exportableArchitecture } from './variables.ts';
+import { exportableArchitecture, withoutPlainSecrets } from './variables.ts';
 import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
 import { storedShapeLook } from './shapeLook.ts';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
@@ -121,7 +121,7 @@ import { makeRoomForDrawnCopies } from './roomForCopies.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
 import { chooseTheme, workbenchTheme, type CanvasThemeChoice } from './canvasTheme.ts';
 import { runEditCommand } from './editCommand.ts';
-import { buildDraftSavePayload, buildHostViewState, canvasDiffersFromFiles, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, drawsMoreCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, canvasDiffersFromFiles, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, drawsMoreCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, withoutRemovals, withUnsavedRemovals, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -129,7 +129,7 @@ import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { acknowledgeSaved, openConflicts, refreshConflicts, withUndecided, type SourceFieldConflict } from './sourceConflicts.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
-import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, pauseAutoSave, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
+import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, noteAutoSaveFailed, noteAutoSaveReconnected, errorsFromEdit, findingKey, AUTO_SAVE_RETRIES, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
 import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAction } from './nextStepGuidance.ts';
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
@@ -614,6 +614,9 @@ export function Studio() {
 	}, []);
 	const [autoSaveOutcome, setAutoSaveOutcome] = useState<AutoSaveOutcome & { readonly scopeKey?: string; readonly blocker?: Diagnostic }>();
 	const autoSavePreviewArchitecture = useRef<Architecture | undefined>(undefined);
+	/** Files whose live save leaves deletions out, for the person to review. */
+	const autoSaveRemovals = useRef(new Set<string>());
+	const autoSaveRetries = useRef(0);
 	const saveHoldReported = useRef(false);
 	const reportSaveHoldRef = useRef(() => undefined);
 	reportSaveHoldRef.current = () => {
@@ -889,6 +892,14 @@ export function Studio() {
 							updateAutoCodeSave(resetQueue);
 							setSaving(false);
 						}
+					} else {
+						const from = autoSaveScopeKey(hostGraphRef.current), to = autoSaveScopeKey(incoming.graph)!;
+						const moved = noteAutoSaveReconnected(autoCodeSaveRef.current, from, to);
+						if (moved !== autoCodeSaveRef.current) {
+							updateAutoCodeSave(moved);
+							setSaving(false);
+						}
+						if (liveEditBatch.current?.scopeKey === from) { liveEditBatch.current!.scopeKey = to; }
 					}
 					hostArchitectureIdRef.current = incoming.graph.architectureId;
 					// Project from what the files said last time, not from the canvas: unsaved canvas edits
@@ -1590,10 +1601,7 @@ export function Studio() {
 							break;
 						}
 						if (!incoming.result.ok) {
-							const fileName = autoCodeSaveRef.current.active.request.fileName;
-							updateAutoCodeSave(pauseAutoSave(autoCodeSaveRef.current));
-							setSaving(false);
-							setAutoSaveOutcome({ fileName, state: 'error', scopeKey: activeScope, detail: incoming.result.error.message });
+							failAutoSaveRef.current(incoming.result.error);
 							break;
 						}
 						if (isAutoSaveSuperseded(autoCodeSaveRef.current)) {
@@ -1611,6 +1619,14 @@ export function Studio() {
 						if (blockReason) {
 							updateAutoCodeSave(noteAutoSaveSuperseded(suspendAutoSavePreview(autoCodeSaveRef.current)));
 							setSaving(false);
+							break;
+						}
+						if (autoSaveRemovals.current.has(incoming.result.preview.fileName) && !incoming.result.preview.addedLines && !incoming.result.preview.removedLines) {
+							// Only the deletion is left, and that is the person's to confirm.
+							updateAutoCodeSave(noteAutoSaveFailed(autoCodeSaveRef.current));
+							setSaving(false);
+							setAutoSaveOutcome({ fileName: incoming.result.preview.fileName, state: 'error', scopeKey: activeScope, detail: 'What you deleted is still in the file. Review the draft to remove it.' });
+							startAutoCodeSaveRef.current();
 							break;
 						}
 						updateAutoCodeSave(noteAutoSavePreviewReady(autoCodeSaveRef.current));
@@ -1635,13 +1651,16 @@ export function Studio() {
 							break;
 						}
 						if (incoming.result.ok && activeReq && autoSavePreviewArchitecture.current) {
-							savedFilesRef.current = { state: autoSavePreviewArchitecture.current, files: new Set([incoming.result.applied.fileName]) };
+							const savedFile = incoming.result.applied.fileName;
+							const removalsLeft = autoSaveRemovals.current.has(savedFile);
+							const savedState = autoSavePreviewArchitecture.current;
+							savedFilesRef.current = { state: removalsLeft && hostBaselineRef.current ? withUnsavedRemovals(savedState, hostBaselineRef.current, savedFile) : savedState, files: new Set([savedFile]) };
+							autoSaveRetries.current = 0;
 							// Q03 / TF-04: wait for the acknowledged disk revision (or a later refresh if skipped) before draining.
 							updateAutoCodeSave(noteAutoSaveApplied(autoCodeSaveRef.current, incoming.result.applied.newSourceRevision, hostGraphRef.current?.sourceRevision));
-							setAutoSaveOutcome({ fileName: incoming.result.applied.fileName, state: 'saved', scopeKey: activeReq.scopeKey });
+							setAutoSaveOutcome({ fileName: savedFile, state: 'saved', scopeKey: activeReq.scopeKey, ...(removalsLeft ? { review: true, detail: 'What you deleted is still in the file. Review the draft to remove it.' } : {}) });
 						} else {
-							updateAutoCodeSave(pauseAutoSave(autoCodeSaveRef.current));
-							if (activeReq) setAutoSaveOutcome({ fileName: activeReq.fileName, state: 'error', scopeKey: activeReq.scopeKey, detail: incoming.result.ok ? 'The editor changed during save. Review the Terraform draft.' : incoming.result.error.message });
+							failAutoSaveRef.current(incoming.result.ok ? { code: 'STALE_SOURCE', message: 'The editor changed during save. Review the Terraform draft.' } : incoming.result.error);
 						}
 						break;
 					}
@@ -2133,7 +2152,7 @@ export function Studio() {
 		hostBridge.post({ type: 'requestDraftSavePreview', ...payload });
 	}, [hostBridge, architecture, selectedId, hostSnapshot, hostBaseline]);
 
-	const liveEditBatch = useRef<{ before: Architecture; scopeKey: string; timer?: ReturnType<typeof setTimeout> } | null>(null);
+	const liveEditBatch = useRef<{ before: Architecture; errors: ReadonlySet<string>; scopeKey: string; timer?: ReturnType<typeof setTimeout> } | null>(null);
 	const cancelLiveEditBatch = useCallback(() => {
 		if (liveEditBatch.current?.timer) { clearTimeout(liveEditBatch.current.timer); }
 		liveEditBatch.current = null;
@@ -2162,10 +2181,9 @@ export function Studio() {
 			const draft = request.architecture ?? current;
 			const edit = declarations && hostBaseline ? variableTerraformEdits(hostBaseline, draft, declarations).get(request.fileName) : undefined;
 			const resourcesUseFile = projectSourceFiles(draft).includes(request.fileName) || !!hostBaseline && projectSourceFiles(hostBaseline).includes(request.fileName);
-			const variablesOnly = (edit || request.variableFile) && (!resourcesUseFile || !!hostBaseline && (
-				terraformCode(draft, undefined, request.fileName) === terraformCode(hostBaseline, undefined, request.fileName)
-				|| formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && draft.resources.some(item => item.id === issue.resourceId && resourceSourceFile(item) === request.fileName))
-			));
+			// Leave the resources out only when they did not change: after this save the whole file counts as saved.
+			const variablesOnly = (edit || request.variableFile) && (!resourcesUseFile || !!hostBaseline
+				&& terraformCode(draft, undefined, request.fileName) === terraformCode(hostBaseline, undefined, request.fileName));
 			const normal = variablesOnly ? { fileName: request.fileName, contents: '', baseContents: '', removeAddresses: [], renames: [] }
 				: buildDraftSavePayload(draft, request.fileName, request.resourceId, hostSnapshot, hostBaseline);
 			payload = edit ? { ...normal, focusedOnly: true, contents: [normal.contents, ...edit.contents].filter(Boolean).join('\n\n'), baseContents: [normal.baseContents, ...edit.base].filter(Boolean).join('\n\n'), removeAddresses: [...normal.removeAddresses, ...edit.removeAddresses] } : normal;
@@ -2173,12 +2191,27 @@ export function Studio() {
 		}, request => (!request.variableFile || !!declarations) && !shouldBlockAutoSaveApply({ ...blockedFiles, fileName: request.fileName }));
 		if (!payload || !next.active) { return; }
 		autoSavePreviewArchitecture.current = next.active.request.architecture ?? current;
+		// A deletion waits for the person's review. The other edits of the file do not wait with it.
+		if (payload.removeAddresses.length) { autoSaveRemovals.current.add(payload.fileName); payload = withoutRemovals(payload); }
+		else { autoSaveRemovals.current.delete(payload.fileName); }
 		updateAutoCodeSave(next);
 		setSaving(true);
-		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents, focusedOnly: payload.focusedOnly });
+		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents, allowSecrets: payload.allowSecrets, focusedOnly: payload.focusedOnly });
 	}, [hostBridge, hostSnapshot, hostBaseline, saveDialogOpen, saveAllOpen, updateAutoCodeSave]);
 	const startAutoCodeSaveRef = useRef<() => void>(() => undefined);
 	startAutoCodeSaveRef.current = startAutoCodeSave;
+	const failAutoSaveRef = useRef((_error: { readonly code: string; readonly message: string }) => undefined as void);
+	failAutoSaveRef.current = error => {
+		const request = autoCodeSaveRef.current.active?.request;
+		// The files changed while the save was on its way. The canvas takes them in and the same edit is saved again.
+		const retry = error.code === 'STALE_SOURCE' && autoSaveRetries.current < AUTO_SAVE_RETRIES;
+		autoSaveRetries.current = retry ? autoSaveRetries.current + 1 : 0;
+		updateAutoCodeSave(noteAutoSaveFailed(autoCodeSaveRef.current, retry));
+		setSaving(false);
+		if (request && !retry) { setAutoSaveOutcome({ fileName: request.fileName, state: 'error', scopeKey: request.scopeKey, detail: error.message }); }
+		// The refreshed files have to reach the canvas first.
+		if (retry) { setTimeout(() => startAutoCodeSaveRef.current(), 300); } else { startAutoCodeSaveRef.current(); }
+	};
 	const autoApplyCode = useCallback((nextArchitecture: Architecture, fileName: string, resourceId?: string) => {
 		// Q02 / TF-01: coalesce per file and bind to the originating workspace/architecture scope.
 		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
@@ -2196,17 +2229,18 @@ export function Studio() {
 		reportSaveHoldRef.current();
 	}, [hostSnapshot?.sourceRevision, startAutoCodeSave, updateAutoCodeSave]);
 
-	// These hold back a save. An input to declare or fill in is no reason to: its declaration may be the very thing to save.
+	// Errors an edit brings in hold it back until the person has seen them. An input to declare or fill in is no reason to: its declaration may be the very thing to save.
 	const formFindings = useRef(findings);
 	formFindings.current = findings.filter(item => !isInputFinding(item));
 	const dispatchLiveCanvasEdit = useCallback((action: Action) => {
 		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
 		if (hostBridge.isHosted && scopeKey) {
-			const batch = liveEditBatch.current?.scopeKey === scopeKey ? liveEditBatch.current : { before: architectureRef.current, scopeKey };
+			const batch = liveEditBatch.current?.scopeKey === scopeKey ? liveEditBatch.current : { before: architectureRef.current, errors: new Set(formFindings.current.filter(issue => issue.source === 'local' && issue.severity === 'error').map(findingKey)), scopeKey };
 			cancelLiveEditBatch();
 			liveEditBatch.current = batch;
 			batch.timer = setTimeout(() => {
 				liveEditBatch.current = null;
+				const scopeKey = batch.scopeKey;
 				if (scopeKey !== autoSaveScopeKey(hostGraphRef.current) || !hostBaselineRef.current) { return; }
 				const current = architectureRef.current;
 				const declarations = sourceValuesRef.current?.variables;
@@ -2215,11 +2249,11 @@ export function Studio() {
 				for (const fileName of files) {
 					if (!editedVariables?.has(fileName) && terraformCode(current, undefined, fileName) === terraformCode(batch.before, undefined, fileName)) { continue; }
 					const ids = new Set(current.resources.filter(item => resourceSourceFile(item) === fileName).map(item => item.id));
-					const blockers = editedVariables?.has(fileName) ? [] : formFindings.current.filter(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId));
+					const blockers = editedVariables?.has(fileName) ? [] : errorsFromEdit(formFindings.current.filter(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId)), batch.errors);
 					if (blockers.length) {
 						// Name the field: the error is often in another resource of the same file than the one being edited.
 						const owner = current.resources.find(item => item.id === blockers[0].resourceId);
-						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, blocker: blockers[0], detail: `Your edit is kept in the canvas draft. To resume, fix ${owner ? resourceTitle(owner, current) + ': ' : ''}${blockers[0].message}${blockers.length > 1 ? ` (and ${blockers.length - 1} more)` : ''}` });
+						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, blocker: blockers[0], detail: `This edit is not in the file yet, because of ${owner ? resourceTitle(owner, current) + ': ' : ''}${blockers[0].message}${blockers.length > 1 ? ` (and ${blockers.length - 1} more)` : ''}` });
 						continue;
 					}
 					const variableFile = editedVariables?.has(fileName) || autoCodeSaveRef.current.pending.some(request => request.fileName === fileName && request.variableFile);
@@ -2241,7 +2275,7 @@ export function Studio() {
 		setSavePreview(null);
 		setSaveError(null);
 		setSaving(true);
-		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
+		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents, allowSecrets: payload.allowSecrets });
 	}, [hostBridge, architecture, selectedId, hostSnapshot, hostBaseline]);
 
 	const refreshDraftSavePreview = useCallback(() => {
@@ -2253,7 +2287,7 @@ export function Studio() {
 		setSavePreview(null);
 		setSaveError(null);
 		setSaving(true);
-		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
+		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents, allowSecrets: payload.allowSecrets });
 	}, [hostBridge, architecture, saveFileName, selectedId, hostSnapshot, hostBaseline]);
 
 	const applyHostDraftSave = useCallback(() => {
@@ -2522,13 +2556,13 @@ export function Studio() {
 	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
 
 	// Keep unsaved canvas edits as a local backup (VS Code keeps unsaved editors the same way), so a
-	// crash or a closed tab does not lose them. Only what Save All would write is kept; a clean canvas clears it.
+	// crash or a closed tab does not lose them. A secret typed into a field is left out. Only what Save All would write is kept; a clean canvas clears it.
 	useEffect(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
 		const timer = setTimeout(() => {
-			const files = planSaveAllBatch(changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables), []).batchFiles;
+			const files = planSaveAllBatch(changedFilePayloads(withoutPlainSecrets(architecture), hostSnapshot, hostBaseline && withoutPlainSecrets(hostBaseline), sourceValuesRef.current?.variables), []).batchFiles;
 			const signature = files.length ? JSON.stringify(files) : '';
 			if (signature === backupSentRef.current) {
 				return;
@@ -3353,6 +3387,13 @@ export function Studio() {
 		invalidFiles: liveProjection.invalidFiles.map(entry => entry.relativePath),
 		reviewing: saveDialogOpen || saveAllOpen,
 	}) : [];
+	const saveAnyway = (fileName: string) => {
+		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
+		if (!scopeKey) { return; }
+		setAutoSaveOutcome(undefined);
+		updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { fileName, scopeKey }));
+		startAutoCodeSave();
+	};
 	const saveFeedback = saveRows.length > 0 && <ul className="studio-live-save" aria-label="Terraform live save" aria-live="polite">
 		{saveRows.map(row => <li key={row.fileName}>
 			<strong>{row.state === 'saved' ? 'Saved to Terraform' : row.state === 'saving' ? 'Saving' : row.state === 'waiting' ? 'Waiting for' : 'Save paused'} <span>{row.fileName}</span></strong>
@@ -3360,7 +3401,8 @@ export function Studio() {
 			{row.reason === 'conflicts' && <button type="button" className="quiet-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>}
 			{hostSnapshot && (row.reason === 'dirty-buffer' || row.reason === 'invalid-buffer') && <button type="button" className="quiet-button" onClick={() => hostBridge.post({ type: 'openSourceLocation', fileName: row.fileName, sourceRevision: hostSnapshot.sourceRevision })}>Open editor file</button>}
 			{row.state === 'error' && autoSaveOutcome?.blocker && autoSaveOutcome.fileName === row.fileName && <button type="button" className="quiet-button" onClick={() => revealIssue(autoSaveOutcome.blocker!)}>Show field</button>}
-			{row.state === 'error' && <button type="button" className="quiet-button" onClick={() => openDraftSave(row.fileName)}>Review draft</button>}
+			{row.state === 'error' && autoSaveOutcome?.blocker && autoSaveOutcome.fileName === row.fileName && <button type="button" className="quiet-button" title="Writes the edit as it is. The problem stays in Issues" onClick={() => saveAnyway(row.fileName)}>Save anyway</button>}
+			{(row.state === 'error' || row.review) && <button type="button" className="quiet-button" onClick={() => openDraftSave(row.fileName)}>Review draft</button>}
 			{(row.state === 'saved' || row.state === 'error') && <button type="button" className="quiet-button" onClick={() => setAutoSaveOutcome(undefined)}>Dismiss</button>}
 		</li>)}
 	</ul>;

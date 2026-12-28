@@ -235,7 +235,10 @@ test('Studio input requests reject paths, unreviewed writes and secret bytes fro
 	assert.deepEqual(parseWebviewMessage(request), request);
 	assert.equal(parseWebviewMessage({ ...request, file: '../other.tfvars' }), undefined);
 	assert.equal(parseWebviewMessage({ ...request, action: 'set', value: 'north' }), undefined);
-	assert.equal(parseWebviewMessage({ ...request, action: 'store', value: 'forbidden' }), undefined);
+	// A value typed in a field may come along to be sealed. Nothing else can carry one.
+	assert.deepEqual(parseWebviewMessage({ ...request, action: 'store', value: 'typed in the form' }), { ...request, action: 'store', value: 'typed in the form' });
+	for (const value of ['', ' ', 'a\0b', 'x'.repeat(1801), 24, { value: 'x' }]) { assert.equal(parseWebviewMessage({ ...request, action: 'store', value }), undefined); }
+	for (const action of ['forget', 'inventory', 'copy']) { assert.equal(parseWebviewMessage({ ...request, action, value: 'forbidden' }), undefined); }
 	assert.ok(parseWebviewMessage({ ...request, action: 'set', value: false, revision: 'missing' }));
 	const many = { ...request, file: 'prod.tfvars', action: 'setMany', revision: 'missing', values: { region: 'north', replicas: 3 } };
 	assert.deepEqual(parseWebviewMessage(many), many);
@@ -262,4 +265,12 @@ test('pasted Terraform crosses the webview boundary only with a revision and a b
 	const request = { type: 'addTerraform', requestId: '1234', sourceRevision: 'a'.repeat(64), text: 'resource "a" "b" {}' };
 	assert.deepEqual(parseWebviewMessage({ ...request, files: ['main.tf'] }), request);
 	for (const wrong of [{ text: ' ' }, { text: 'x'.repeat(200_001) }, { text: 1 }, { sourceRevision: 'old' }, { requestId: '../1' }]) { assert.equal(parseWebviewMessage({ ...request, ...wrong }), undefined); }
+});
+
+test('a save says which file may hold a secret, and only a plain yes counts', () => {
+	const file = { fileName: 'main.tf', contents: '' };
+	const allowed = (message: unknown) => { const parsed = parseWebviewMessage(message); return parsed?.type === 'requestDraftSavePreview' ? parsed.allowSecrets : parsed?.type === 'requestSaveAllPreview' ? parsed.files.map(item => item.allowSecrets) : 'refused'; };
+	assert.equal(allowed({ type: 'requestDraftSavePreview', ...file, allowSecrets: true }), true);
+	assert.equal(allowed({ type: 'requestDraftSavePreview', ...file, allowSecrets: 'yes' }), undefined);
+	assert.deepEqual(allowed({ type: 'requestSaveAllPreview', files: [{ ...file, allowSecrets: true }, { ...file, fileName: 'other.tf' }] }), [true, undefined]);
 });

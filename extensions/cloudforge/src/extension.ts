@@ -3146,7 +3146,7 @@ export function activate(context: ExtensionContext): void {
 			return { handled: true };
 		},
 		onCancelValidation: cancelServiceValidation,
-		async onPreviewDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, removeAddresses, renames, baseContents, focusedOnly) {
+		async onPreviewDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, removeAddresses, renames, baseContents, focusedOnly, allowSecrets) {
 			const dirtyError = dirtyBufferSaveError(workspaceId, architectureId, [fileName]);
 			if (dirtyError) {
 				return { ok: false, error: dirtyError };
@@ -3159,10 +3159,11 @@ export function activate(context: ExtensionContext): void {
 				...(removeAddresses?.length ? { removeAddresses: [...removeAddresses] } : {}),
 				...(renames?.length ? { renames: renames.map(({ from, to }) => ({ from, to })) } : {}),
 				...(baseContents !== undefined ? { baseContents } : {}),
+				...(allowSecrets ? { allowSecrets } : {}),
 			}));
 			let result = focused.result;
 			if (!focusedOnly && !result.ok && (result.error.code === 'UNSUPPORTED_FORMAT' || result.error.code === 'INVALID_PARAMS')) {
-				result = await callService<unknown>('previewDraftSave', { ...focused.target, expectedSourceRevision, fileName, contents });
+				result = await callService<unknown>('previewDraftSave', { ...focused.target, expectedSourceRevision, fileName, contents, ...(allowSecrets ? { allowSecrets } : {}) });
 			}
 			if (!result.ok) {
 				return { ok: false, error: draftSaveErrorMessage(result.error.code) };
@@ -3190,7 +3191,7 @@ export function activate(context: ExtensionContext): void {
 				: callService<unknown>('applyDraftSave', { ...target, expectedSourceRevision, fileName, contents, previewToken }));
 			const result = call.result;
 			if (!result.ok) {
-				return { ok: false, error: draftSaveErrorMessage(result.error.code) };
+				return { ok: false, error: draftSaveErrorMessage(result.error.code, true) };
 			}
 			const applied = parseDraftSaveApply(result.value);
 			if (!applied) {
@@ -3231,6 +3232,7 @@ export function activate(context: ExtensionContext): void {
 					...(file.removeAddresses?.length ? { removeAddresses: [...file.removeAddresses] } : {}),
 					...(file.renames?.length ? { renames: file.renames.map(({ from, to }) => ({ from, to })) } : {}),
 					...(file.baseContents !== undefined ? { baseContents: file.baseContents } : {}),
+					...(file.allowSecrets ? { allowSecrets: true } : {}),
 				})),
 			}));
 			const result = call.result;
@@ -3284,7 +3286,7 @@ export function activate(context: ExtensionContext): void {
 			const call = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('applyFocusedSaveBatch', { ...target, expectedSourceRevision, previewToken }));
 			const result = call.result;
 			if (!result.ok) {
-				return { ok: false, error: draftSaveErrorMessage(result.error.code) };
+				return { ok: false, error: draftSaveErrorMessage(result.error.code, true) };
 			}
 			const applied = parseSaveAllApply(result.value);
 			if (!applied) {
@@ -3359,7 +3361,8 @@ export function activate(context: ExtensionContext): void {
 			}
 			const environment = environmentOfVarFile(file);
 			if (action === 'store') {
-				value = await askSecret(environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.'));
+				// Typed in the form already: storing it is what the person pressed.
+				value ||= await askSecret(environment ? l10n.t('Protect {0} for {1}', name, environment) : l10n.t('Protect {0} for this architecture', name), l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.'));
 				if (!value) { return { error: l10n.t('No change made.') }; }
 			} else if (action === 'generate') {
 				const inventory = await callProject('studioInput', { architectureId, expectedSourceRevision: sourceRevision, action: 'inventory', name, ...(file ? { file } : {}) });

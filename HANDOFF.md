@@ -1,5 +1,25 @@
 # CloudForge Code OSS handoff
 
+## Form edits that did not save, and your own password, 28 December 2026
+
+Claude, branch `claude/project-thread-ebxeii`, paired with the branch of the same name in cloudforge-backend. Merge the engine first: it has to know `allowSecrets`. Not in an installer. Decision 61 in docs/cloudforge/agent-and-quiz-studio.md.
+
+Dale typed a password and it could not be saved, and then saw that other form edits were not saved either. These were separate faults in the live save of the Studio:
+
+| What went wrong | Now |
+| --- | --- |
+| One error on any resource of a file stopped every form edit of that file, and a rename made an old error look new | Only an error that the edit itself brings in holds it, with **Save anyway** (`errorsFromEdit`, `findingKey`) |
+| A variable was saved while the resource edits of the same file were left out, and those counted as saved | They are saved together |
+| A name typed while a save was refreshing lost letters and became a "source conflict", which stopped all later saves | The refresh keeps the name the file had until the values arrive (`createResourceFromNode` in `serviceAdapter.ts`) |
+| A save that came too late, or a reconnect of the engine, dropped the queued edits | It is tried again, up to 3 times, and the queue goes along |
+| A deleted resource paused every later save, and came back on the canvas after the next one | Only the deletion waits for **Review draft** (`withoutRemovals`, `withUnsavedRemovals`, `RETURNING_RESOURCE_FIELDS`) |
+| A password in a file made the engine refuse every save of that file | It refuses only a new one that nobody chose |
+| Kubernetes size and count had two sets of fields after a save, and one of them was never written | One set |
+
+The password field: typed text can be stored sealed or written in the file, `Resource.plainSecrets` holds that choice. Once the file has it, the form forgets the text and says "Set in the file, hidden here". An empty password field no longer asks for a variable that nobody made. `$${` in a text keeps its second `$` on the way back to the file.
+
+Tested: the unit tests of Studio and of the extension, and the real Studio in Chromium against the real engine under Wine. Not tested: the packaged app on Windows.
+
 ## Where everything stands, 27 December 2026, evening
 
 Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.

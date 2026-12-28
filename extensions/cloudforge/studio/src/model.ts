@@ -86,6 +86,8 @@ export interface Resource {
 	 * the file sets is not called missing; it is never written to a file.
 	 */
 	setInFile?: readonly string[];
+	/** Secret fields whose typed value the person chose to write in the `.tf` file as it is. Keys as in `bindingKey`. */
+	plainSecrets?: readonly string[];
 	/** Terraform meta-arguments: count, for_each, depends_on and lifecycle. */
 	meta?: ResourceMeta;
 	positions: Record<DesignMode, Position>;

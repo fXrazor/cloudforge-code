@@ -155,8 +155,8 @@ export function noteAutoSaveScopeChanged<T extends AutoSaveRequestBase>(state: A
 
 export type AutoSaveApplyBlockReason = 'conflicts' | 'dirty-buffer' | 'invalid-buffer';
 
-export type AutoSaveOutcome = { readonly fileName: string; readonly state: 'saved' | 'error'; readonly detail?: string };
-export type AutoSaveFeedback = { readonly fileName: string; readonly state: 'saving' | 'waiting' | 'saved' | 'error'; readonly detail?: string; readonly reason?: AutoSaveApplyBlockReason };
+export type AutoSaveOutcome = { readonly fileName: string; readonly state: 'saved' | 'error'; readonly detail?: string; /** Something of this file waits for the person's review. */ readonly review?: boolean };
+export type AutoSaveFeedback = { readonly fileName: string; readonly state: 'saving' | 'waiting' | 'saved' | 'error'; readonly detail?: string; readonly review?: boolean; readonly reason?: AutoSaveApplyBlockReason };
 
 export function autoSaveFeedback<T extends AutoSaveRequestBase>(queue: AutoSaveQueueState<T>, outcome: AutoSaveOutcome | undefined, conditions: Omit<Parameters<typeof shouldBlockAutoSaveApply>[0], 'fileName'> & { readonly reviewing: boolean }): AutoSaveFeedback[] {
 	const rows = new Map<string, AutoSaveFeedback>();
@@ -200,7 +200,35 @@ export function shouldBlockAutoSaveApply(params: {
 	return null;
 }
 
-/** Pause Auto-save on error: drop the in-flight write and any queued drafts. */
-export function pauseAutoSave<T extends AutoSaveRequestBase>(_state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
-	return createAutoSaveQueueState<T>();
+/**
+ * A save failed. The other files stay queued: an error about one file says nothing about them.
+ * `retry` queues the same file again, for a save that only came too late (the files changed meanwhile).
+ */
+export function noteAutoSaveFailed<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, retry = false): AutoSaveQueueState<T> {
+	const pending = retry && state.active && !isAutoSaveSuperseded(state) ? [state.active.request, ...state.pending] : state.pending;
+	return { ...createAutoSaveQueueState<T>(), pending };
+}
+
+/** How often a save that came too late is tried again before the person hears about it. */
+export const AUTO_SAVE_RETRIES = 3;
+
+/** The service reconnected to the same architecture under new ids. Its queued edits go on under those. */
+export function noteAutoSaveReconnected<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, from: string | undefined, to: string): AutoSaveQueueState<T> {
+	if (!from || from === to || (!state.active && !state.pending.length)) {
+		return state;
+	}
+	const { pending } = state.phase === 'preview' || state.phase === 'apply' ? noteAutoSaveFailed(state, true) : state;
+	return { ...createAutoSaveQueueState<T>(), pending: pending.map(request => request.scopeKey === from ? { ...request, scopeKey: to } : request) };
+}
+
+type HoldingFinding = { readonly resourceId: string; readonly path?: string; readonly code?: string; readonly message: string };
+/** One error of one field. Not its text: that can name another resource, so a rename would make an old error look new. */
+export const findingKey = (finding: HoldingFinding): string => finding.resourceId + '\n' + (finding.path || finding.code || finding.message);
+
+/**
+ * The errors that hold a live save: only those the edit itself brought in. One that was there before the edit
+ * is about something else, and holding the file for it would stop every later edit of that file.
+ */
+export function errorsFromEdit<T extends HoldingFinding>(errors: readonly T[], before: ReadonlySet<string>): T[] {
+	return errors.filter(error => !before.has(findingKey(error)));
 }

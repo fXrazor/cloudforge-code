@@ -273,7 +273,7 @@ export function resourceFromTerraform(resource: Resource, block: HclBlock, basel
 				continue;
 			}
 			if (!definition) { throw new Error('This meta-argument needs its typed form definition before applying a literal value.'); }
-			if (isSensitiveProperty(name, definition.sensitive) && typeof value === 'string' && value !== '') { throw new Error('Use a sensitive variable for ' + fullPath + '; literal secrets are not applied from this editor.'); }
+			if (isSensitiveProperty(name, definition.sensitive) && typeof value === 'string' && value !== '' && !resource.plainSecrets?.includes(binding)) { throw new Error('Type the value of ' + fullPath + ' in its field in the form. There you choose whether it is stored sealed or written in the file.'); }
 			const valid = definition.type === 'json' ? true : definition.type === 'string' ? typeof value === 'string' : definition.type === 'number' ? typeof value === 'number' && Number.isFinite(value) : definition.type === 'bool' ? typeof value === 'boolean' : definition.type === 'list' ? Array.isArray(value) : definition.type === 'map' ? value !== null && typeof value === 'object' && !Array.isArray(value) : false;
 			if (!valid) { throw new Error(fullPath + ' needs a ' + definition.type + ' value.'); }
 			const issue = literalIssue(value, definition.literalShape, fullPath);

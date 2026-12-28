@@ -6,6 +6,9 @@ import { parseVariableInput } from './variableInputs.ts';
 import { hclValue, isSensitiveProperty, type VariableDefinition, type VariableValue } from './variables.ts';
 import type { HostGraphSnapshot, StudioHostBridge } from './webviewBridge.ts';
 
+/** A value on its way to Windows Credential Manager. It is dropped once it is stored. */
+export interface Seal { readonly scope: string; readonly name: string; readonly value: string; readonly state: 'waiting' | 'storing' | 'stored' | 'failed'; readonly error?: string }
+
 export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, /** The environment in use: secrets and the review belong to it. */ environmentFile?: string) {
 	const scope = graph ? graph.workspaceId + '/' + graph.architectureId : '';
 	const [snapshot, setSnapshot] = useState<{ scope: string; inventory: InputReply }>();
@@ -26,7 +29,22 @@ export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapsh
 		window.addEventListener('focus', ask);
 		return () => window.removeEventListener('focus', ask);
 	}, [known]);
-	return graph ? { inventory, request, environmentFile, refresh: () => setGeneration(n => n + 1), scope } : null;
+	// A value typed in a field waits here until its variable is in the .tf file, also when another resource is opened meanwhile.
+	const [seals, setSeals] = useState<readonly Seal[]>([]);
+	const change = useCallback((seal: Seal, patch: Partial<Seal>) => setSeals(all => all.map(item => item === seal ? { ...item, ...patch } : item)), []);
+	const next = seals.find(item => item.state === 'waiting' && item.scope === scope && inventory.review?.rows?.some(row => row.name === item.name));
+	useEffect(() => {
+		if (!next) { return; }
+		const storing: Seal = { ...next, state: 'storing' };
+		setSeals(all => all.map(item => item === next ? storing : item));
+		void request({ action: 'store', name: next.name, value: next.value, ...(environmentFile ? { file: environmentFile } : {}) }).then(reply => {
+			change(storing, reply.error ? { state: 'failed', error: reply.error } : { state: 'stored', value: '' });
+			if (!reply.error) { setGeneration(n => n + 1); }
+		});
+	}, [next, request, environmentFile, change]);
+	const seal = useCallback((name: string, value: string) => setSeals(all => [...all.filter(item => item.name !== name || item.scope !== scope), { scope, name, value, state: 'waiting' }]), [scope]);
+	const retrySeal = useCallback((name: string) => setSeals(all => all.map(item => item.name === name && item.scope === scope ? { ...item, state: 'waiting' } : item)), [scope]);
+	return graph ? { inventory, request, environmentFile, refresh: () => setGeneration(n => n + 1), scope, seal, retrySeal, sealOf: (name: string) => seals.find(item => item.name === name && item.scope === scope) } : null;
 }
 
 /** Secrets belong to the environment in use, not to the file a public value goes to. */
