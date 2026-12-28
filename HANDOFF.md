@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## External module suggestions, 28 December 2026
+
+Codex owns integration on codex/module-library. Desktop E:/CF-Code-modules, base 6433d59184a, source 05d5ce676ca, [draft 172](https://github.com/fXrazor/cloudforge-code/pull/172) stacked on 171. Backend E:/CF-Backend-modules, base aea2a14, source ae87866, [draft 81](https://github.com/fXrazor/cloudforge-backend/pull/81) stacked on 80. Agent E:/CF-agent-modules, dev 87328a58dd, workflow guide 871db661e4, [draft 39](https://github.com/fXrazor/cloudforge-agent/pull/39).
+
+AI Studio library.ts takes at most two external suggestions, only with pinned versions, and never treats them as build references. buildDraft.test.ts passed all 12 tests on Node 24.23.0. Decisions 64 and 65 in agent-and-quiz-studio.md. The backend owns collection, recall, detail lookup, form help and all guardrails. The optional externalModules field keeps protocol v1 compatible. The engine skips architectures containing modules. Agent insertion remains blocked.
+
+Next, review the three drafts together and try a module question in a signed-in desktop agent. No full desktop build, installer, cloud deployment or merge.
+
 ## Open: search by meaning in the library, 28 December 2026
 
 Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.

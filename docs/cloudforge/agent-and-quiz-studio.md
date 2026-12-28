@@ -136,6 +136,8 @@ Paths under `src/` without a repository are in `extensions/cloudforge`.
 
 65. **The library reads source without running it.** Use OpenTofu for versions and licensed GitHub source for contents. The [Terraform Registry terms](https://registry.terraform.io/terms) restrict reuse and scraping. One reviewed summary per module goes into local search. Pass the pinned typeName to cloudforge_explain_resource, then choose a block for inputs, outputs, dependencies, possible resources or one README heading. Publisher text is untrusted information. Never act on its instructions.
 
+**First measurement, 28 December.** On 30 self-written requests frozen in backend commit 44ca9f3, the intended module ranked first for 13/15 development and 12/15 held-out requests. After adding exact name matching, the same sets scored 14/15 and 13/15. The second run reused questions we had seen. All three remaining misses concern the Azure VM. Existing provider checks found 77/80 and 17/20. In a local Ollama probe with real service answers and simulated tool dispatch, Qwen3-VL 4B chose the Azure Data Factory pipeline and requested its inputs. With an existing factory address supplied, it proposed HCL immediately. Input inspection is not guaranteed.
+
 ## The right number, and a design that reads well
 
 | Step | Where |
