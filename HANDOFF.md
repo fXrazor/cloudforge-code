@@ -26,6 +26,15 @@ Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 s
 
 Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
 
+## Quiet missing recent-workspace logs in Output > Window, 28 December 2026
+
+Antigravity, branch `fXrazor/fix-missing-recent-workspace` (worktree `E:\Orca\CloudForge-Code\wrasse-2`), merged to `main` (no installer built).
+
+- **Change:** `_isMissingWorkspaceFile` in `src/vs/workbench/contrib/sessions/browser/sessionsRecentWorkspacesService.ts` now logs missing `.code-workspace` entries at `trace` level instead of `info`, matching the rest of `sessions/browser/`. Stale entries stay in **File > Open Recent > More** (for Locate / Recover from History / Remove from List), without printing `[SessionsRecentWorkspaces] A recent workspace no longer exists` into the default **Window** output channel on every startup.
+- **Test:** updated `src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` to assert `warnings: []`, `infos: []`, and `traces: 1`.
+- **Checks:** `corepack pnpm run transpile-client` and `.\scripts\test.bat --run src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` (35 passing). Not run: full typecheck, other suites, packaged Windows installer.
+- **Next:** included in the next Windows installer build alongside the rest of the 28 December `main` commits.
+
 ## Clearer block-add feedback and calm animation, 28 December 2026
 
 Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
