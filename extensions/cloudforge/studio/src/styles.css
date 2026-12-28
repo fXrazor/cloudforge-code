@@ -713,7 +713,26 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .finding-button { text-align: left; width: 100%; color: var(--text); border-top: 0; border-right: 0; border-bottom: 0; margin-top: 8px; }
 .draft-data { font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap; }
 .resource-palette { width: min(480px, 90vw); padding: 24px; }
-.module-import { width: min(520px, 94vw); padding: 24px; }
+.module-import { width: min(540px, 94vw); max-height: 85vh; padding: 22px; overflow: auto; overflow-wrap: anywhere; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; }
+.module-import::backdrop { background: #10101b70; }
+.module-form pre { white-space: pre-wrap; font-size: 11px; }
+.module-card { display: grid; gap: 5px; width: 100%; text-align: left; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: inherit; cursor: pointer; font-size: 12px; line-height: 1.45; }
+.module-card:hover, .module-card:focus-visible { border-color: var(--accent); background: var(--hover); }
+.module-card small, .module-input small { opacity: .8; font-size: 11px; }
+.module-notice { padding: 12px; border-left: 3px solid #8b5cf6; background: color-mix(in srgb, #8b5cf6 10%, transparent); line-height: 1.55; }
+.module-add { padding: 10px; border: 0; border-radius: 6px; background: #6d28d9; color: white; font-weight: 600; cursor: pointer; }
+.module-fields, .module-input { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 12px 0; font-size: 12px; overflow-wrap: anywhere; }
+.module-input { border-top: 1px solid var(--border); margin-top: 8px; }
+.module-input p { white-space: pre-line; line-height: 1.5; }
+.module-input textarea, .module-fields input, .module-input select, .module-form input { width: 100%; min-width: 0; padding: 7px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 5px; }
+.module-input textarea { resize: vertical; }
+.module-actions, .quick-modules { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.quick-modules { padding: 5px 10px; }
+.quick-modules button { font-size: 11px; color: inherit; background: var(--hover); border: 0; border-radius: 4px; padding: 4px 6px; cursor: pointer; }
+.quick-modules button:first-child { border-left: 2px solid #8b5cf6; }
+.module-contents ul { max-height: 200px; overflow: auto; padding-left: 18px; font-size: 11px; line-height: 1.6; }
+.module-contents summary, .module-fields summary { cursor: pointer; }
+.module-fields summary { padding: 5px 0; }
 .module-import > header > button { border: 0; background: transparent; }
 .module-form { display: grid; gap: 20px; margin-top: 24px; }
 .module-form > label { display: grid; gap: 8px; font-size: 12px; }

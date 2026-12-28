@@ -15,6 +15,8 @@ import { regionOwner, regionSource, resourceRegion, suggestedRegion, type KnownR
 import { Code2, ExternalLink, Trash2 } from 'lucide-react';
 import { LiveOfferingPicker, type LiveOfferingPickerProps, type OfferingColumn, type OfferingRow } from './LiveOfferingPicker.tsx';
 import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
+import { ModuleFields } from './ModuleFields.tsx';
+import { moduleFor, moduleOutputs } from './readyModules.ts';
 import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -249,6 +251,8 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 	const key = bindingKey(target);
 	const canBind = !!architecture && canBindField(resource, target);
 	const extra = extraFieldValue(resource,target);
+	const allowRef = definition && (definition.refTypes?.length || architecture?.resources.some(item => moduleFor(item)));
+	const candidates = allowRef && canBind ? eligibleReferenceTargets(architecture, resource, definition, liveSchemas) : [];
 	const credential = resource.blockKind === 'data' ? undefined : credentialField(resourceDefinition(resource).type, path.join('.'));
 	const sensitiveVarType: VariableDefinition['type'] = definition?.type === 'map' ? 'map(string)' : definition?.type === 'list' ? 'list(string)' : 'string';
 	const others = (resource.plainSecrets ?? []).filter(item => item !== key);
@@ -259,7 +263,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 		inFile: !!resource.setInFile?.includes(key),
 		onWrite: (value: string) => dispatch({ type: 'update', id: resource.id, patch: { plainSecrets: [...others, key], ...withValue(resource, target, value) } }),
 	};
-	return {path:path.join('.'),...(credential?{credential}:{}),keyName:terraformIdentifier(resource),owner:resource.id,plainSecret,docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:sensitiveVarType,description:'Sensitive value for '+resourceTitle(resource, architecture)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});if(own&&!isSensitiveExpression(own)&&(target.kind==='setting'||target.kind==='block')){dispatch({type:'update',id:resource.id,patch:{plainSecrets:others.length?others:undefined,...withValue(resource,target,'')}});}dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
+	return {path:path.join('.'),...(credential?{credential}:{}),keyName:terraformIdentifier(resource),owner:resource.id,plainSecret,docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:sensitiveVarType,description:'Sensitive value for '+resourceTitle(resource, architecture)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});if(own&&!isSensitiveExpression(own)&&(target.kind==='setting'||target.kind==='block')){dispatch({type:'update',id:resource.id,patch:{plainSecrets:others.length?others:undefined,...withValue(resource,target,'')}});}dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates,issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:allowRef?{binding:resource.resourceRefs?.[key],candidates,architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
 		...(extra!==undefined?{terraform:{expression:terraformValueText(extra),onConfigure:onConfigureTerraform?()=>onConfigureTerraform(path.at(-1)):undefined,
 			onUnlink:()=>{const next=withoutExtraFieldValue(resource,target);if(next!==undefined){dispatch({type:'update',id:resource.id,patch:{terraformExtras:next??undefined}});}},
 			architecture,onRevealResource,onManageVariables,
@@ -544,6 +548,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
  }
 
 	const poolFields = resource.kind === 'cluster' ? ['Node count', 'VM size'] : [];
+	const ready = moduleFor(resource);
 	const primaryName = hasNameArgument(resource);
 	// The name has its own field at the top of the form when the resource has a Terraform `name` argument.
 	const settings = Object.entries(resource.settings).filter(([name]) => name !== 'name' || !primaryName || !!resource.fieldBindings?.[bindingKey({ kind: 'setting', name })]);
@@ -570,7 +575,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				<label className="display-name">Display name<input value={resource.label ?? ''} placeholder={cloudName(resource, architecture?.variables)} maxLength={200} aria-describedby={resource.id + '-display-help'} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value || undefined } })} />
 					<small id={resource.id + '-display-help'}>Shown on the canvas only. You can change it at any time, it never changes the resource.</small></label>
 			</div>
-			{(() => {
+			{ready && architecture ? <ModuleFields key={resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : (() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
 				const tierOf = (name: string): FormTier => primaryParameters[typeName]?.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')) ? 'essential' : classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
 				const defOf = (name: string) => fieldDefinition(resource, { kind: 'setting', name }, liveSchemas);
@@ -635,7 +640,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				</details>}
 				</>;
 			})()}
-			{resource.kind === 'module' && moduleInspection && (
+			{resource.kind === 'module' && !ready && moduleInspection && (
 				<details className="form-section module-inspection-section" open>
 					<summary>Child module interface<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Rust Stage 7'}</span></summary>
 					<div className="form-section-body">
@@ -696,10 +701,10 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
 			{architecture && <AccessGrants key={'access-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch}/>}
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
-			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
+			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={ready ? moduleOutputs(resource) : moduleInspection?.inspection?.outputs} />}
 			<MetaArguments key={resource.id} resource={resource} architecture={architecture} dispatch={dispatch} providerConfigs={providerConfigs} onConfigureTerraform={onConfigureTerraform} fieldNames={[...new Set([...properties.map(field => field.name), ...resource.blocks.map(block => block.type)])].filter(name => !['name', 'id'].includes(name))} />
 			{(resource.catalogue || liveSchema) && <details className="form-section advanced-properties"><summary>Advanced properties<span className="schema-type">{liveSchema ? liveSchema.providerSource + ' ' + liveSchema.providerVersion : 'Optional additions'}</span></summary><div className="form-section-body"><label className="add-provider-property">Add property<select aria-label="Add provider property" value="" onChange={event=>{const field=properties.find(field=>field.name===event.target.value);if(field) {dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[field.name]:field.default===undefined?'':typeof field.default==='string'?field.default:JSON.stringify(field.default)}}});}}}><option value="">Choose an optional property…</option>{properties.filter(field=>!field.required&&!isHandledAtTop(field.name)&&!paths.has(field.name)).map(field=><option key={field.name} value={field.name} title={field.description}>{fieldLabel(field.name)} ({field.name})</option>)}</select></label></div></details>}
-   <p className="form-coverage">{liveSchema ? (liveSchema.selection?.lockedVersionVerified ? "Architecture lock matched · " : "Imported schema · ") + liveSchema.providerSource + " " + liveSchema.providerVersion : formEvidence?.schemaCapture ? "Captured provider schema · " + formEvidence.schemaCapture.provider + " " + formEvidence.schemaCapture.version : "Schema details unavailable for this resource."}</p>
+   {!ready && <p className="form-coverage">{liveSchema ? (liveSchema.selection?.lockedVersionVerified ? "Architecture lock matched · " : "Imported schema · ") + liveSchema.providerSource + " " + liveSchema.providerVersion : formEvidence?.schemaCapture ? "Captured provider schema · " + formEvidence.schemaCapture.provider + " " + formEvidence.schemaCapture.version : "Schema details unavailable for this resource."}</p>}
 			{onConfigureTerraform && <details className="form-section additional-configuration" open={additional.length > 0}>
 				<summary>Additional configuration{additional.length > 0 && <span className="schema-type">Configured in Terraform</span>}</summary>
 				<div className="form-section-body">
@@ -735,7 +740,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			</details>
    {!liveSchema && formEvidence && <details className="form-coverage form-coverage-gaps"><summary>{formEvidence.unmappedArgumentNames.length || !formEvidence.argumentSectionRecognized ? 'Documentation differences from captured schema' : 'Documentation source and version'}</summary><p>{formEvidence.matchesDeclaredVersionTag ? 'Documentation matches the declared catalogue version.' : 'Documentation version applicability is unverified. Import the matching provider schema before relying on these fields.'}</p>{formEvidence.url && <a href={formEvidence.url} target="_blank" rel="noreferrer">Open recorded provider documentation</a>}{formEvidence.unmappedArgumentNames.length > 0 && <ul>{formEvidence.unmappedArgumentNames.map(name => <li key={name}><code>{name}</code> · absent from this captured provider schema</li>)}</ul>}</details>}
    {liveSchema?.coverage && (coverageGaps.length === 0
-    ? <p className="form-coverage">No reported editable paths need a code-only editor · {liveSchema.coverage.paths} schema paths{liveSchema.coverage.readOnly ? ', ' + liveSchema.coverage.readOnly + ' read-only outputs' : ''}.</p>
+    ? {!ready && <p className="form-coverage">No reported editable paths need a code-only editor · {liveSchema.coverage.paths} schema paths{liveSchema.coverage.readOnly ? ', ' + liveSchema.coverage.readOnly + ' read-only outputs' : ''}.</p>}
     : <details className="form-coverage form-coverage-gaps"><summary>Schema details unavailable for {coverageGaps.length} {coverageGaps.length === 1 ? 'path' : 'paths'}</summary><p>Import the matching provider schema to establish the field types and nesting. These paths are not verified as code-only configuration.</p><ul>{coverageGaps.map(gap => <li key={gap.path}><code>{gap.path}</code> {gap.reason}</li>)}</ul></details>)}
 			<details className="form-section">
 				<summary>Presentation</summary>

@@ -65,6 +65,7 @@ import { lineCrossings } from './lineJumps.ts';
 import { ShapeMenu } from './ShapeMenu.tsx';
 import { BuildDraftView } from './BuildDraftView.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
+import type { ModuleRequest } from './ModuleImport.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
 import { quickAddDefaultProvider, rememberQuickAdd, type QuickAddChoice } from './quickAdd.ts';
 import {
@@ -170,7 +171,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	buildDraft, canvasComments, agentMarks, agentPlayers, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture: saved, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate, addedPulse, onAddProblem
+	onModule, buildDraft, canvasComments, agentMarks, agentPlayers, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture: saved, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate, addedPulse, onAddProblem
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -195,6 +196,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onMakePage: (ids: string[]) => void;
 	onSaveComponent: (ids: string[]) => void; onOpenComponents: () => void; onPlaceComponent: (id: string, position: { x: number; y: number }) => void;
 	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string, slide?: boolean) => string | undefined;
+	onModule?: (request: ModuleRequest) => void;
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
  onAddCatalogue: (type:string, provider:Provider, position:Position, parentId?: string) => void;
 	/** Pen preset lives in App so it survives the Configuration view unmounting this canvas. */
@@ -1299,7 +1301,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 					if (inside.length) { setPen(false); setSelectedConnectionId(''); onSelectionChange(expandGroups(architecture, inside)); }
 				}}/>}
 			{creatingConnection ? <ConnectionCreate architecture={architecture} selectedId={connectionSourceId} dispatch={dispatch} onClose={() => { setCreatingConnection(false); bounds.current?.querySelector<HTMLButtonElement>('[aria-label="Connect elements"]')?.focus(); }}/> : null}
-			{quickAdd && <QuickAdd at={quickAdd} containerName={architecture.resources.find(item => item.id === quickAdd.containerId)?.name} defaultProvider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onPick={pickQuickAdd} onClose={() => { setQuickAdd(undefined); bounds.current?.focus({ preventScroll: true }); }} />}
+			{quickAdd && <QuickAdd onModule={onModule ? request => { onModule({ ...request, position: quickAdd.point }); setQuickAdd(undefined); } : undefined} at={quickAdd} containerName={architecture.resources.find(item => item.id === quickAdd.containerId)?.name} defaultProvider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onPick={pickQuickAdd} onClose={() => { setQuickAdd(undefined); bounds.current?.focus({ preventScroll: true }); }} />}
 			{findOpen && <div className="canvas-find-bar nodrag nopan" role="search" aria-label="Find on canvas">
 				<Search size={14} aria-hidden="true" />
 				<input ref={findInput} aria-label="Find on canvas" placeholder="Find resource, note, shape or frame…" value={findQuery}

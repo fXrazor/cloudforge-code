@@ -78,7 +78,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		else { setSensitiveDraft(text); }
 	};
 	const createVariable = onCreateSensitiveVariable && (() => { setSensitiveDraft(null); onCreateSensitiveVariable(suggestedVarName); });
-	const canReference = !!resourceReference && !!definition?.refTypes?.length && !sensitive && (!definition.refInferred || resourceReference.candidates.length > 0 || !!resourceReference.binding?.refs.length);
+	const canReference = !!resourceReference && !!definition && (!!definition.refTypes?.length || !!resourceReference.candidates.length || !!refBinding) && !sensitive && (!definition.refInferred || resourceReference.candidates.length > 0 || !!resourceReference.binding?.refs.length);
 	// Heading picker writes refs only; for mixed lists preserve value/variable entries via the list editor's onChange.
 	const headingRefSelect = (refs?: ResourceRefEntry[]) => {
 		if (list && definition?.type === 'list' && list.binding?.items?.length) {

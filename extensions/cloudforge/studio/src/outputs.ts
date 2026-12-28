@@ -10,6 +10,7 @@ import { schemaKey } from './liveSchema.ts';
 // and the outputs are written as `output` blocks in the file that already holds them (else
 // outputs.tf). Pure: no React or host access.
 
+import { moduleOutputs } from './readyModules.ts';
 import type { Architecture, OutputDefinition, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
@@ -146,7 +147,7 @@ export interface ExportedAttribute {
 
 /** What a resource exports: `id`, the provider's computed attributes, then its arguments. */
 export function exportedAttributes(resource: Resource, liveSchemas?: LiveSchemaMap): ExportedAttribute[] {
-	if (resource.kind === 'module') { return []; }
+	if (resource.kind === 'module') { return moduleOutputs(resource); }
 	const type = resourceDefinition(resource).type;
 	const live = liveSchemas?.[schemaKey(type, resource.blockKind)];
 	const def = resource.blockKind === 'data' ? getDataDef(type) ?? getDef(type) : getDef(type);

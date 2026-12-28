@@ -1451,6 +1451,7 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
+	| { readonly type: 'readyModuleMatches'; readonly query: string; readonly matches: string[] }
 	| {
 		readonly type: 'moduleInspection';
 		readonly modulePath: readonly string[];
@@ -1628,6 +1629,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'searchReadyModules'; readonly query: string }
 	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
@@ -2583,6 +2585,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'requestModule', modulePath };
 		}
+		case 'searchReadyModules':
+			return typeof value.query === 'string' && value.query.length <= 300 && Object.keys(value).length === 2
+				? { type: 'searchReadyModules', query: value.query } : undefined;
 		case 'requestLiveRegions':
 			return (value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google') && Object.keys(value).length === 2
 				? { type: 'requestLiveRegions', provider: value.provider } : undefined;

@@ -186,6 +186,7 @@ export interface CanvasPanelHost {
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
 	onLoadLiveRegions?(workspaceId: string, provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
+	onSearchReadyModules?(query: string): Promise<string[]>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
 	/** Public Azure list prices for VM sizes in a region. Needs no sign-in or workspace. */
 	onLoadAzureVmPrices?(location: string, refresh?: boolean): Promise<CanvasAzureVmPricesPayload>;
@@ -1472,6 +1473,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'searchReadyModules':
+				this.post({ type: 'readyModuleMatches', query: message.query, matches: await this.host.onSearchReadyModules?.(message.query) ?? [] });
+				return;
 			case 'requestLiveRegions':
 				await this.refreshRegions(message.provider);
 				return;
