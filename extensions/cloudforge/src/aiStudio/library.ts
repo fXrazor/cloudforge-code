@@ -74,13 +74,18 @@ export function parseAmounts(value: unknown): Amounts {
 
 /** Reads from `recallLibrary` what the providers have beside the library: a line for each type, with what can be read from it. */
 export function parseOthers(value: unknown): string[] {
+	const modules = records((value as { externalModules?: unknown } | undefined)?.externalModules)
+		.filter(item => item.external === true && typeof item.typeName === 'string'
+			&& /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+@\d+\.\d+\.\d+$/i.test(item.typeName))
+		.slice(0, 2)
+		.map(item => `External module ${item.typeName}. Suggest only with this exact version and label it external. Agents cannot add it. CloudForge skips engine checks for architectures with modules. Use this typeName with cloudforge_explain_resource for details.`);
 	return records((value as { alsoAvailable?: unknown } | undefined)?.alsoAvailable)
 		.filter(item => typeof item.type === 'string' && /^[a-z0-9_]{3,128}$/.test(item.type) && item.outdated !== true)
 		.slice(0, MAX_OTHERS)
 		.map(item => {
 			const reads = strings(item.reads).slice(0, MAX_READS);
 			return `${item.resource === true ? '' : 'data source '}${item.type}: ${typeof item.what === 'string' ? item.what : ''}${reads.length ? ` Gives ${reads.join(', ')}.` : ''}`;
-		});
+		}).concat(modules);
 }
 
 /** What the library has for a message, the numbers in it, and what the providers have beside it. */
@@ -106,7 +111,7 @@ export function amountsText(amounts: Amounts): string | undefined {
 
 /** Types that are not in the library. They have no block to use, so the model looks at one before it writes it. */
 export function othersText(others: readonly string[]): string | undefined {
-	return others.length ? `Not in the library, but the providers have it. Ask cloudforge_explain_resource for the inputs before you write one. Ignore these when the message asks for something else:\n${others.map(other => `- ${other}`).join('\n')}` : undefined;
+	return others.length ? `Other matches. cloudforge_explain_resource gives provider inputs and external module details. Ignore these when the message asks for something else:\n${others.map(other => `- ${other}`).join('\n')}` : undefined;
 }
 
 /** What the model is told. References only: the text itself would cost it more time than writing it saves. */
