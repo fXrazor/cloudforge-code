@@ -7,7 +7,7 @@ import test from 'node:test';
 import type { PageGraph } from '../../../src/documents/pageViews.ts';
 import { straight, View, type Camera } from './graphCamera.ts';
 import { GraphLayout } from './graphLayout.ts';
-import { GraphPainter, litDots, tone, type Scene } from './graphPainter.ts';
+import { GraphPainter, litDots, markColours, tone, type Scene } from './graphPainter.ts';
 
 const nodes = ['Hub', 'One', 'Two', 'Far'].map((title, at) => ({ id: String(at), title, kind: at === 3 ? 'page' : 'block', links: at ? 1 : 3 })); const graph: PageGraph = { nodes, edges: [[1, 0, false], [2, 0, false], [3, 0, false]] };
 const looks = nodes.map(({ kind }) => kind === 'page' ? { label: 'Page', colour: '#b7860b', square: true } : { label: 'Network', colour: '#3b82f6' }); const near = [new Set([1, 2, 3]), new Set([0]), new Set([0]), new Set([0])];
@@ -58,4 +58,11 @@ test('the ground and the name of an area can be found on the screen', () => {
 	const own: PageGraph = { nodes: nodes.map((node, at) => ({ ...node, area: at % 2 })), edges: [], areas: ['Shop', 'Bank'] }; const layout = new GraphLayout(own); const view = new View().look({ x: layout.x[0], y: layout.y[0], z: 0, zoom: 1, ...straight }, 800, 600); view.project(layout);
 	const state: Record<string, unknown> = { measureText: () => ({ width: 200 }) }; const context = new Proxy(state, { get: (_, name: string) => name in state ? state[name] : () => undefined, set: (_, name: string, value) => { state[name] = value; return true; } }) as unknown as CanvasRenderingContext2D; const painter = new GraphPainter(); painter.paint(context, scene({ graph: own, layout }), view, 1, { text: '#fff', muted: '#999', back: '#000', chosen: '#ff3d71' });
 	assert.equal(painter.areaAt(400, 300), -1); assert.equal(painter.areaAt(400, 300, true), 0); assert.equal(painter.areas.length, 2);
+});
+test('an error and a warning have signs of their own at the corner, and a very large graph draws them in one go', () => {
+	const signs = (more: Partial<Scene>) => paint({ arrows: false, names: 0, ...more }).filter(call => call.name === 'fill' && (call.fill === markColours.error || call.fill === markColours.warning)); const marks = new Map([[1, 'error'], [2, 'warning']] as const);
+	assert.deepEqual(signs({ marks }).map(call => [call.fill, call.alpha]), [[markColours.warning, 1], [markColours.error, 1]], 'errors on top');
+	assert.deepEqual(signs({ marks, within: new Set([1]), picked: true }).map(call => call.alpha), [.3, 1]); assert.equal(signs({}).length, 0);
+	const many = Array.from({ length: 900 }, (_, at) => ({ id: String(at), title: `N${at}`, kind: 'block', links: 0 })); const large: PageGraph = { nodes: many, edges: [] };
+	assert.equal(paint({ graph: large, layout: new GraphLayout(large), looks: many.map(() => looks[0]), near: many.map(() => new Set<number>()), names: 0, marks: new Map(many.map((_, at) => [at, at % 2 ? 'error' : 'warning'])) }, { zoom: .1 }).filter(call => call.name === 'fill' && call.fill === markColours.error).length, 1);
 });

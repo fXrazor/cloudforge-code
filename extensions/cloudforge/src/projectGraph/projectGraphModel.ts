@@ -8,11 +8,12 @@
 // Here is what the view shows of it. No VS Code and no page code, so that both sides and the tests can use it.
 
 import type { GraphEdge, GraphNode, PageGraph } from '../documents/pageViews.ts';
+import { levels, readChecks, type Check, type Level } from './checks.ts';
 
 export type ItemKind = 'block' | 'value' | 'page' | 'section' | 'note' | 'text';
 export interface Change { readonly at: string; readonly who: string; readonly what: string }
 export interface GraphItem {
-	readonly id: string; readonly kind: ItemKind; readonly title: string; readonly path: string; readonly line: number;
+	readonly id: string; readonly kind: ItemKind; readonly title: string; readonly path: string; readonly line: number; /** The last line of a Terraform block. */ readonly end?: number;
 	/** Its place in `architectures`. A page of the project has none. */ readonly architecture?: number;
 	/** The address of a Terraform block. */ readonly address?: string;
 	/** The part of the design it is in, by its place in `groups` of the architecture. */ readonly group?: number;
@@ -25,6 +26,7 @@ export interface Point { readonly kind: PointKind; readonly text: string; readon
 export interface GraphArchitecture {
 	readonly architectureId: string; readonly name: string; /** It could not be read now. */ readonly unavailable: boolean;
 	/** The parts of the design, each by the address of its busiest block. */ readonly groups: readonly string[];
+	/** What is wrong in its files. Nothing when they could not be checked. */ readonly checks?: readonly Check[];
 	readonly points: readonly Point[]; /** Newest first. */ readonly done: readonly string[]; readonly atWork: readonly string[];
 }
 export interface ProjectGraph {
@@ -46,7 +48,7 @@ export function readProjectGraph(value: unknown): ProjectGraph | undefined {
 		if (!isRecord(node) || typeof node.id !== 'string' || !itemKinds.includes(text(node.kind))) { return undefined; }
 		const changed = isRecord(node.changed) ? { at: text(node.changed.at), who: text(node.changed.who), what: text(node.changed.what) } : undefined;
 		items.push({
-			id: node.id, kind: node.kind as ItemKind, title: text(node.title) || node.id, path: text(node.path), line: typeof node.line === 'number' ? node.line : 1,
+			id: node.id, kind: node.kind as ItemKind, title: text(node.title) || node.id, path: text(node.path), line: typeof node.line === 'number' ? node.line : 1, ...(typeof node.end === 'number' ? { end: node.end } : {}),
 			...(typeof node.architecture === 'number' ? { architecture: node.architecture } : {}), ...(typeof node.address === 'string' ? { address: node.address } : {}),
 			...(typeof node.group === 'number' ? { group: node.group } : {}), ...(node.shared === true ? { shared: true } : {}), ...(changed ? { changed } : {})
 		});
@@ -56,7 +58,7 @@ export function readProjectGraph(value: unknown): ProjectGraph | undefined {
 		stamp: value.stamp, items, leftOut: typeof value.leftOut === 'number' ? value.leftOut : 0,
 		edges: value.edges.flatMap(edge => Array.isArray(edge) && isPlace(edge[0]) && isPlace(edge[1]) ? [[edge[0], edge[1]] as const] : []),
 		architectures: value.architectures.filter(isRecord).map(item => ({
-			architectureId: text(item.architectureId), name: text(item.name), unavailable: item.unavailable === true, groups: texts(item.groups), done: texts(item.done), atWork: texts(item.atWork),
+			...(Array.isArray(item.checks) ? { checks: readChecks(item.checks, text(item.architectureId)) } : {}), architectureId: text(item.architectureId), name: text(item.name), unavailable: item.unavailable === true, groups: texts(item.groups), done: texts(item.done), atWork: texts(item.atWork),
 			points: (Array.isArray(item.points) ? item.points : []).filter(isRecord).flatMap(point => pointKinds.includes(point.kind as PointKind) ? [{ kind: point.kind as PointKind, text: text(point.text), about: Array.isArray(point.about) ? point.about.filter(isPlace) : [] }] : [])
 		}))
 	};
@@ -64,7 +66,7 @@ export function readProjectGraph(value: unknown): ProjectGraph | undefined {
 
 // ----- what is shown
 
-export const colourings = ['service', 'kind', 'architecture', 'part', 'agent', 'open'] as const;
+export const colourings = ['service', 'kind', 'architecture', 'part', 'agent', 'open', 'checks'] as const;
 export type Colouring = typeof colourings[number];
 export const sizings = ['links', 'reach', 'same'] as const;
 /** What the size of a dot stands for. */
@@ -275,6 +277,7 @@ const escaped = (value: string): string => value.replace(/[^\w-]/g, '\\$&');
 export type ToGraphView =
 	| { readonly type: 'graph'; readonly graph: ProjectGraph; /** The architecture that is open. */ readonly open?: string }
 	| { readonly type: 'none' | 'failed' | 'reading' }
+	/** The errors and warnings the desktop shows now. */ | { readonly type: 'checks'; readonly checks: readonly Check[] }
 	| { readonly type: 'choice'; readonly choice: GraphChoice };
 export type FromGraphView =
 	| { readonly type: 'ready' } | { readonly type: 'refresh' } | { readonly type: 'wide' }
@@ -283,14 +286,19 @@ export type FromGraphView =
 	/** Shows a block in the code beside the graph, which keeps the keyboard. */ | { readonly type: 'follow'; readonly id: string }
 	| { readonly type: 'architecture'; readonly architectureId: string }
 	/** Puts open points in the message box of the AI. */ | { readonly type: 'give'; readonly architectureId: string; readonly kind?: PointKind; /** One point of this kind, by its text. */ readonly text?: string }
+	/** Shows an error or a warning in the code, or in the form of its block. */ | { readonly type: 'check'; readonly id: string; readonly form: boolean }
+	/** Puts errors and warnings in the message box of the AI: one, all of a level, or all. */ | { readonly type: 'fix'; readonly architectureId: string; readonly level?: Level; readonly id?: string }
 	| { readonly type: 'ask'; readonly id: string };
 
+const MAX_CHECK_ID = 5_000;
 export function fromGraphView(raw: unknown): FromGraphView | undefined {
 	if (!isRecord(raw)) { return undefined; } const id = text(raw.id); const architectureId = text(raw.architectureId);
 	switch (raw.type) {
 		case 'ready': case 'refresh': case 'wide': return { type: raw.type };
 		case 'choice': return { type: 'choice', choice: graphChoice(raw.choice) };
 		case 'show': case 'file': case 'follow': case 'ask': return id && id.length <= 1000 ? { type: raw.type, id } : undefined;
+		case 'check': return id && id.length <= MAX_CHECK_ID ? { type: 'check', id, form: raw.form === true } : undefined;
+		case 'fix': return architectureId ? { type: 'fix', architectureId, ...(levels.includes(raw.level as Level) ? { level: raw.level as Level } : {}), ...(id && id.length <= MAX_CHECK_ID ? { id } : {}) } : undefined;
 		case 'architecture': return architectureId ? { type: 'architecture', architectureId } : undefined;
 		case 'give': return architectureId && (raw.kind === undefined || pointKinds.includes(raw.kind as PointKind)) ? { type: 'give', architectureId, ...(raw.kind ? { kind: raw.kind as PointKind } : {}), ...(typeof raw.text === 'string' ? { text: raw.text.slice(0, 2000) } : {}) } : undefined;
 		default: return undefined;

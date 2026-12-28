@@ -1,5 +1,25 @@
 # CloudForge Code OSS handoff
 
+## Open: errors and warnings in the project graph, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend, after the search by meaning below. Merge the backend first. With an older engine only the open architecture has errors and warnings, and the list says which ones were not checked.
+
+- Two buttons in the picture, errors and warnings. Each leaves only those blocks clear, names them and goes to them. An error is a red disc with a cross, a warning an amber triangle, so the colour is never the only difference. "Errors and warnings" is also a choice under "Colours by".
+- A list "Issues" with, for each: show it in the graph, its form (open architecture only), its line in the code, and give it to an agent. The same signs are in the card, the details, the search and beside each architecture and part.
+- `src/projectGraph/checks.ts` has all the rules, without `vscode`: `placeChecks` joins what the engine found in the files (`checks` in `readProjectGraph`) with the Problems view (OpenTofu, TFLint, the canvas), each once, and finds the block by address or line. `studio/src/documents/graphPainter.ts` draws the signs (`marks`).
+- "Refers to something that is not there" moved from To improve to the errors.
+- Fixed on the way: in a narrow side bar the buttons lay on the name of the first architecture.
+
+Not tried: the Windows app. More than 400 signs in view are drawn small and without a cross, to stay quick.
+
+## Open: search by meaning in the library, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.
+
+**Every type of the providers, same day** (decisions 61 and 62): the engine now knows 6,065 resources and data sources with inputs, outputs and an example. The AI Studio chat gets up to four of them with a message, in `aiStudio/library.ts` (`parseOthers`, `othersText`), when no design of the library already fits. Left to do: ready-made modules (`vector-search/PROMPT-1-ENGINE-CATALOGUE.md` in the project files), and using the engine's sentences for the 94,261 inputs whose form has no help text.
+
+Checked on the way: the captured forms of azurerm 5.16.0, aws 6.75.0 and google 8.12.0 hold all 133,215 inputs and 11,776 outputs of the providers' own schemas, with the right kind, required mark and secret mark. Not checked: how each one looks and behaves on screen. 94,261 inputs have no help text, 86,904 of them in aws. The prompt for that work and for the feedback when a block is added is in the project files (`vector-search/PROMPT-2-DESKTOP-FORMS.md`).
+
 ## Agents build without looking things up first, 28 December 2026
 
 Claude, branch `claude/project-thread-ku8ok5` in cloudforge-backend, cloudforge-agent and here (documentation only). Dale reported that an agent took very long because it looked up what CloudForge can do. Cause and fix: decision 59 in docs/cloudforge/agent-and-quiz-studio.md, details at the top of HANDOFF.md in cloudforge-backend. Merge the backend and the agent together. It needs a new installer.
