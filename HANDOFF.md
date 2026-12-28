@@ -2,7 +2,9 @@
 
 ## Open: search by meaning in the library, 28 December 2026
 
-Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. The desktop needs no change: the messages between them are the same.
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.
+
+**Every type of the providers, same day** (decisions 61 and 62): the engine now knows 6,065 resources and data sources with inputs, outputs and an example. The AI Studio chat gets up to four of them with a message, in `aiStudio/library.ts` (`parseOthers`, `othersText`), when no design of the library already fits. Left to do: ready-made modules (`vector-search/PROMPT-1-ENGINE-CATALOGUE.md` in the project files), and using the engine's sentences for the 94,261 inputs whose form has no help text.
 
 Checked on the way: the captured forms of azurerm 5.16.0, aws 6.75.0 and google 8.12.0 hold all 133,215 inputs and 11,776 outputs of the providers' own schemas, with the right kind, required mark and secret mark. Not checked: how each one looks and behaves on screen. 94,261 inputs have no help text, 86,904 of them in aws. The prompt for that work and for the feedback when a block is added is in the project files (`vector-search/PROMPT-2-DESKTOP-FORMS.md`).
 

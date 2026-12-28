@@ -18,6 +18,8 @@ export interface Piece {
 
 const MAX_DESIGNS = 2;
 const MAX_BLOCKS = 4;
+const MAX_OTHERS = 4;
+const MAX_READS = 6;
 /** The library is in the service's memory and answers in milliseconds. A service that is busy never holds up a message. */
 const WAIT_MS = 800;
 
@@ -70,10 +72,26 @@ export function parseAmounts(value: unknown): Amounts {
 	return amounts && typeof amounts === 'object' ? Object.fromEntries(Object.entries(amounts).filter(([what, many]) => /^[a-z0-9_]{2,100}$/.test(what) && Number.isInteger(many) && many > 0 && many <= 100)) : {};
 }
 
-/** What the library has for a message, and the numbers in it. */
-export async function recallAll(host: Pick<AiStudioHost, 'callService'>, question: string, wait = WAIT_MS): Promise<{ readonly pieces: Piece[]; readonly amounts: Amounts }> {
-	const nothing = { pieces: [], amounts: {} };
-	const asked = host.callService<unknown>('recallLibrary', { query: question.slice(0, 6000) }).then(found => found.ok ? { pieces: parsePieces(found.value), amounts: parseAmounts(found.value) } : nothing, () => nothing);
+/** Reads from `recallLibrary` what the providers have beside the library: a line for each type, with what can be read from it. */
+export function parseOthers(value: unknown): string[] {
+	return records((value as { alsoAvailable?: unknown } | undefined)?.alsoAvailable)
+		.filter(item => typeof item.type === 'string' && /^[a-z0-9_]{3,128}$/.test(item.type) && item.outdated !== true)
+		.slice(0, MAX_OTHERS)
+		.map(item => {
+			const reads = strings(item.reads).slice(0, MAX_READS);
+			return `${item.resource === true ? '' : 'data source '}${item.type}: ${typeof item.what === 'string' ? item.what : ''}${reads.length ? ` Gives ${reads.join(', ')}.` : ''}`;
+		});
+}
+
+/** What the library has for a message, the numbers in it, and what the providers have beside it. */
+export async function recallAll(host: Pick<AiStudioHost, 'callService'>, question: string, wait = WAIT_MS): Promise<{ readonly pieces: Piece[]; readonly amounts: Amounts; readonly others: string[] }> {
+	const nothing = { pieces: [], amounts: {}, others: [] };
+	const asked = host.callService<unknown>('recallLibrary', { query: question.slice(0, 6000) }).then(found => {
+		if (!found.ok) { return nothing; }
+		const pieces = parsePieces(found.value);
+		// A checked design that already is what was asked for needs nothing beside it.
+		return { pieces, amounts: parseAmounts(found.value), others: pieces.some(piece => piece.fits) ? [] : parseOthers(found.value) };
+	}, () => nothing);
 	return Promise.race([asked, new Promise<typeof nothing>(resolve => setTimeout(() => resolve(nothing), wait))]);
 }
 
@@ -84,6 +102,11 @@ export async function recall(host: Pick<AiStudioHost, 'callService'>, question: 
 /** The numbers in a message, for the model. A design of the library has one of most things, so it has to say how many. */
 export function amountsText(amounts: Amounts): string | undefined {
 	return Object.keys(amounts).length ? `The message asks for a number of things. Send "quantities": ${JSON.stringify(amounts)} with cloudforge_build: CloudForge then makes that many, each with its own network card, and checks that none is missing. Correct the numbers when you read the message differently.` : undefined;
+}
+
+/** Types that are not in the library. They have no block to use, so the model looks at one before it writes it. */
+export function othersText(others: readonly string[]): string | undefined {
+	return others.length ? `Not in the library, but the providers have it. Ask cloudforge_explain_resource for the inputs before you write one. Ignore these when the message asks for something else:\n${others.map(other => `- ${other}`).join('\n')}` : undefined;
 }
 
 /** What the model is told. References only: the text itself would cost it more time than writing it saves. */
