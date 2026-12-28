@@ -93,7 +93,7 @@ function tokenize(src: string): Tok[] {
       if (!mm) throw new HclError("Unterminated heredoc", lineOf(src, s));
       const body = rest.slice(0, mm.index);
       i = bodyStart + mm.index + mm[0].length;
-      out.push({ t: "heredoc", v: body.replace(/\r?\n$/, ""), s, e: i, raw: body.includes("${") });
+      out.push({ t: "heredoc", v: body.replace(/\r?\n$/, ""), s, e: i, raw: /(?:^|[^$])\$\{|(?:^|[^%])%\{/.test(body) });
     } else if (/[0-9]/.test(c)) {
       const s = i;
       while (i < src.length && /[0-9.eE+-]/.test(src[i]!) && !(src[i] === "." && !/[0-9]/.test(src[i + 1] ?? ""))) {
@@ -125,7 +125,8 @@ function unescape(lit: string) {
   return lit
     .slice(1, -1)
     .replace(/\\(["\\nrt])/g, (_, ch: string) => ({ n: "\n", r: "\r", t: "\t" })[ch] ?? ch)
-    .replace(/\$\$\{/g, "${");
+    // "$${" stays as it is: without the second "$" it would be written back as the start of an expression.
+    .replace(/%%\{/g, "%{");
 }
 
 export function parseHcl(src: string): HclFile {
@@ -312,6 +313,35 @@ export function parseHcl(src: string): HclFile {
 
 type Expr = { $expr: string };
 
+/** `src` without the top-level blocks at these addresses (`type.name`, `data.type.name`, `module.name`, `variable.name`). */
+export function withoutBlocks(src: string, addresses: ReadonlySet<string>): string {
+  const toks = tokenize(src);
+  let out = "";
+  let kept = 0;
+  let depth = 0;
+  let header: Tok[] = [];
+  let removing = false;
+  for (const tok of toks) {
+    if (tok.t === "p" && tok.v === "{") {
+      if (depth++ === 0) {
+        const [type, ...labels] = header.map((part) => (part.t === "str" ? unescape(part.v) : part.v));
+        removing = addresses.has((type === "resource" ? labels : [type, ...labels]).join("."));
+        if (removing) out += src.slice(kept, header[0]!.s);
+      }
+    } else if (tok.t === "p" && tok.v === "}") {
+      if (--depth === 0) {
+        if (removing) kept = tok.e;
+        removing = false;
+        header = [];
+      }
+    } else if (depth === 0) {
+      if (tok.t === "nl") header = [];
+      else header.push(tok);
+    }
+  }
+  return out + src.slice(kept);
+}
+
 /** Turn nested blocks into config values: one block → object, repeated → array. */
 export function blockToConfig(b: HclBlock, repeatNames: Set<string> = new Set()): Record<string, Value> {
   const out: Record<string, Value> = { ...b.attrs };
@@ -334,8 +364,7 @@ export function quote(s: string) {
     .replace(/\n/g, "\\n")
     .replace(/\r/g, "\\r")
     .replace(/\t/g, "\\t")
-    .replace(/\$\{/g, "$${")
-    .replace(/%\{/g, "%%{")}"`;
+    .replace(/%\{/g, () => "%%{")}"`;
 }
 
 export const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;

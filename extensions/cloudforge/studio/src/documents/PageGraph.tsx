@@ -9,7 +9,7 @@ import type { GraphNode, PageGraph as Graph } from '../../../src/documents/pageV
 import { askew, between, EYE, ease, shortest, steepest, straight, View, wholeGraph, type Camera, type Morph, type Point } from './graphCamera.ts';
 import { GraphLayout, type Forces } from './graphLayout.ts';
 import { drawMap, mapAt } from './graphMap.ts';
-import { ALL_NAMES, GraphPainter, tone, type Look, type Scene } from './graphPainter.ts';
+import { ALL_NAMES, GraphPainter, tone, type Look, type Mark, type Scene } from './graphPainter.ts';
 
 export type { Look } from './graphPainter.ts';
 type Looks = Pick<GraphSettings, 'arrows' | 'names' | 'text' | 'dots' | 'lines' | 'deep' | 'turning' | 'flow'>;
@@ -18,7 +18,8 @@ interface Props {
 	/** The items from one to another, by id. */ readonly way?: readonly string[];
 	readonly look: (node: GraphNode) => Look; readonly forces: Forces; readonly settings: Looks; readonly onLooks: (next: Partial<Looks>) => void;
 	readonly dark: boolean; readonly label: string; readonly showing: boolean; readonly onSettings: () => void; readonly onOpen: (node: GraphNode, beside: boolean) => void;
-	/** Shift and a click, which asks for the way from the chosen item to this one. */ readonly onWay?: (node: GraphNode) => void; /** Escape, or a click on nothing. */ readonly onNothing?: () => void; /** One section of the graph, by the ids of its items: the picture goes there and the rest is faint. */ readonly within?: { readonly ids: readonly string[]; readonly area?: number }; /** A click on the name of an area, or on the map. */ readonly onArea?: (area: number) => void; /** More about an item, for the card beside it. */ readonly about?: (node: GraphNode) => ReactNode;
+	/** Shift and a click, which asks for the way from the chosen item to this one. */ readonly onWay?: (node: GraphNode) => void; /** Escape, or a click on nothing. */ readonly onNothing?: () => void; /** One section of the graph, by the ids of its items: the picture goes there and the rest is faint. */ readonly within?: { readonly ids: readonly string[]; readonly area?: number; /** The items were picked one by one, for this reason. The picture only goes there again for another reason. */ readonly picked?: string };
+	/** What is wrong with an item. */ readonly mark?: (node: GraphNode) => Mark | undefined; /** A click on the name of an area, or on the map. */ readonly onArea?: (area: number) => void; /** More about an item, for the card beside it. */ readonly about?: (node: GraphNode) => ReactNode;
 	/** What can be done with an item, as buttons on its card. The card of the chosen item then stays. */ readonly actions?: (node: GraphNode) => ReactNode;
 }
 
@@ -29,7 +30,7 @@ const titles = [{ names: 0, said: 'off' }, { names: 1, said: 'the main ones' }, 
 interface Flight { readonly from: Camera; readonly to: Camera; readonly start: number; readonly time: number }
 
 /** Items as dots and links as lines, flat or in depth. Drag to move or turn, scroll to zoom, click to choose. */
-export function PageGraph({ graph, around, centre, way, look, forces, settings, onLooks, dark, label, showing, onSettings, onOpen, onWay, onNothing, within, onArea, about, actions }: Props) {
+export function PageGraph({ graph, around, centre, way, look, forces, settings, onLooks, dark, label, showing, onSettings, onOpen, onWay, onNothing, within, mark, onArea, about, actions }: Props) {
 	const canvas = useRef<HTMLCanvasElement>(null); const flow = useRef<HTMLCanvasElement>(null); const map = useRef<HTMLCanvasElement>(null); const list = useRef<HTMLUListElement>(null); const card = useRef<HTMLDivElement>(null); const layout = useRef<GraphLayout>(undefined); const painter = useRef<GraphPainter>(undefined); painter.current ??= new GraphPainter(); const view = useRef<View>(undefined); view.current ??= new View();
 	/** Until somebody moves the picture, it keeps everything in view. */ const moved = useRef(false); const camera = useRef<Camera>({ x: 0, y: 0, z: 0, zoom: 1, ...(settings.deep ? askew : straight) }); const flight = useRef<Flight>(undefined); const morph = useRef<Omit<Morph, 'part'> & { readonly start: number }>(undefined);
 	/** What the wheel still has to give, so that it is one movement and not many steps. */ const glide = useRef({ by: 0, x: 0, y: 0 }); /** Keys that are held down to fly. */ const keys = useRef(new Set<string>()); const speed = useRef({ x: 0, y: 0, z: 0 }); const shine = useRef(0); const [overArea, setOverArea] = useState(-1); const [hint, setHint] = useState(false);
@@ -37,6 +38,7 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 	/** The pointer on its way to the card, whose buttons it may want. */ const reach = useRef<{ since: number; away: number; timer?: ReturnType<typeof setTimeout> }>({ since: 0, away: Infinity }); /** The chosen item whose card stays, until the card is closed or something else is chosen. */ const [pinned, setPinned] = useState<string>(); const carded = over >= 0 ? over : actions && pinned !== undefined && pinned === around && !way ? graph.nodes.findIndex(node => node.id === pinned) : -1;
 	useEffect(() => () => clearTimeout(reach.current.timer), []);
 	const near = useMemo(() => { const out = graph.nodes.map(() => new Set<number>()); for (const [a, b] of graph.edges) { out[a].add(b); out[b].add(a); } return out; }, [graph]); const looks = useMemo(() => graph.nodes.map(look), [graph, look]);
+	const marks = useMemo(() => new Map(mark ? graph.nodes.flatMap((node, at) => { const own = mark(node); return own ? [[at, own] as const] : []; }) : []), [graph, mark]);
 	const legend = useMemo(() => { const counts = new Map<string, { look: Look; count: number }>(); for (const item of looks) { const held = counts.get(item.label); if (held) { held.count++; } else { counts.set(item.label, { look: item, count: 1 }); } } return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 12); }, [looks]);
 	// A colour that is not in the picture any more would leave all of it faint.
 	const shownOnly = legend.some(item => item.look.label === only) ? only : undefined;
@@ -44,7 +46,7 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 	/** Where the camera has to be to show everything, with room for the names, the buttons on the right and the colours below. */
 	const whole = (from: Pick<Camera, 'turn' | 'tilt'> = camera.current): Camera | undefined => {
 		const element = canvas.current; const at = layout.current; if (!element?.clientWidth || !at) { return undefined; } const { clientWidth: wide, clientHeight: high } = element;
-		return wholeGraph(at, wide, high, { side: Math.min(48, wide * .13), right: wide > 220 ? 30 : 0, above: Math.min(graph.areas?.length ? 40 : 22, high * .13), below: Math.min(high * .35, (list.current?.offsetHeight ?? 40) + 32) }, from, [FAR, 1.5]);
+		return wholeGraph(at, wide, high, { side: Math.min(48, wide * .13), right: wide > 220 ? 30 : 0, above: Math.min(graph.areas?.length ? 40 : 22, high * .13) + (mark && wide < 420 && high >= 230 ? Math.min(64, high * .18) : 0), below: Math.min(high * .35, (list.current?.offsetHeight ?? 40) + 32) }, from, [FAR, 1.5]);
 	};
 	const fit = () => { const to = whole(); if (to) { camera.current = to; moved.current = false; } };
 	/** A short move, so that the eye can follow it. */
@@ -73,7 +75,7 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 
 	useEffect(() => {
 		const element = canvas.current!; const context = element.getContext('2d')!; let frame = 0; let idle = 0; let lastLight = 0; let watched = document.hasFocus(); let alive = true; const inside = within ? new Set(placesOf(within.ids)) : undefined; let last = 0; const seen = view.current!;
-		const scene = (moving: boolean): Scene => { const at = layout.current!; return { graph, layout: at, looks, near, over, chosen: around === undefined ? -1 : at.placeOf(around), ...(way ? { way: way.map(id => at.placeOf(id)).filter(place => place >= 0) } : {}), ...(shownOnly === undefined ? {} : { only: shownOnly }), ...(inside ? { within: inside } : {}), shine: Math.min(1, (performance.now() - shine.current) / SHINE_MS), arrows, names, text, dots, lines, dark, moving }; };
+		const scene = (moving: boolean): Scene => { const at = layout.current!; return { graph, layout: at, looks, near, over, chosen: around === undefined ? -1 : at.placeOf(around), ...(way ? { way: way.map(id => at.placeOf(id)).filter(place => place >= 0) } : {}), ...(shownOnly === undefined ? {} : { only: shownOnly }), ...(inside ? { within: inside, picked: within?.picked !== undefined } : {}), marks, shine: Math.min(1, (performance.now() - shine.current) / SHINE_MS), arrows, names, text, dots, lines, dark, moving }; };
 		const paint = (now: number) => {
 			frame = 0; const at = layout.current; if (!alive || !at || at.graph !== graph) { return; } const ratio = devicePixelRatio || 1; const wide = element.clientWidth; const high = element.clientHeight; if (!wide || !high) { return; }
 			if (element.width !== Math.round(wide * ratio) || element.height !== Math.round(high * ratio)) { element.width = Math.round(wide * ratio); element.height = Math.round(high * ratio); }
@@ -127,12 +129,12 @@ export function PageGraph({ graph, around, centre, way, look, forces, settings, 
 		// Also over the card and the buttons.
 		const ground = element.parentElement!; ground.addEventListener('wheel', wheel, { passive: false }); const attend = () => { watched = document.hasFocus(); if (watched) { draw.current(); } else { keys.current.clear(); } }; window.addEventListener('focus', attend); window.addEventListener('blur', attend);
 		return () => { window.removeEventListener('focus', attend); window.removeEventListener('blur', attend); cancelAnimationFrame(idle); alive = false; clearTimeout(calm.current); cancelAnimationFrame(frame); watch.disconnect(); ground.removeEventListener('wheel', wheel); };
-	}, [graph, over, carded, dark, around, way, near, looks, shownOnly, forces, arrows, names, text, dots, lines, deep, turning, flowing, within, overArea]);
+	}, [graph, over, carded, dark, around, way, near, looks, shownOnly, forces, arrows, names, text, dots, lines, deep, turning, flowing, within, marks, overArea]);
 	useEffect(() => { const at = centre ? layout.current?.placeOf(centre.id) ?? -1 : -1; if (at >= 0) { const now = aim(); fly({ ...now, ...placeOf(at), zoom: Math.max(1, now.zoom) }); } }, [centre]);
 	const placesOf = (ids: readonly string[]) => ids.map(id => layout.current?.placeOf(id) ?? -1).filter(place => place >= 0);
 	// All of a way has to be in view, and all of a section.
 	useEffect(() => { if (way?.length) { flyTo(placesOf(way), 1.3); } }, [way]);
-	const wasWithin = useRef(false); useEffect(() => { shine.current = performance.now(); if (within) { flyTo(placesOf(within.ids), 1.6); } else if (wasWithin.current) { showAll(); } wasWithin.current = !!within; }, [within]);
+	const wasWithin = useRef(false); useEffect(() => { shine.current = performance.now(); if (within) { flyTo(placesOf(within.ids), 1.6); } else if (wasWithin.current) { showAll(); } wasWithin.current = !!within; }, [within?.picked ?? within]);
 	useEffect(() => { if (!deep) { setHint(false); return; } setHint(true); const timer = setTimeout(() => setHint(false), HINT_MS); return () => clearTimeout(timer); }, [deep]);
 
 	/** The dot under the pointer. Of several, the one in front. */

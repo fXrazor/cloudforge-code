@@ -21,7 +21,7 @@ import { addressFindings, addressRanges, parentNetwork } from './networkAddressi
 import { providerFormFindings } from './providerFormRules.ts';
 import { retiredMessage } from './providerRules.ts';
 import { ID_IN_NAME_FIELD, idInNameFields } from './referenceRepairs.ts';
-import { isSensitiveExpression, isSensitiveProperty, type VariableValue } from './variables.ts';
+import { isPlainSecret, isSensitiveExpression, isSensitiveProperty, type VariableValue } from './variables.ts';
 import { resourceTitle } from './resourceNaming.ts';
 
 /** One place a diagnostic points at: a resource and, when known, the inspector field path. */
@@ -517,6 +517,7 @@ export function securityPostureFindings(architecture: Architecture): SecurityPos
 			if (/_wo_version$/i.test(key) || !isSensitiveProperty(key)) { continue; }
 			if (isSettingBound(resource, key)) { continue; }
 			if (typeof value !== 'string' || !value.trim() || isSecretReferenceExpression(value)) { continue; }
+			if (isPlainSecret(resource, bindingKey({ kind: 'setting', name: key }), value)) { continue; }
 			const path = fieldTargetPath(resource, { kind: 'setting', name: key }).join('.');
 			out.push({
 				code: 'CF-SEC-002',

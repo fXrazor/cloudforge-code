@@ -13,7 +13,7 @@ import { schemaKey } from './liveSchema.ts';
 import type { Architecture, OutputDefinition, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
-import { getDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef } from './cloudlab-core/catalog/index.ts';
 import { liveSchemaOutputs, type LiveSchemaMap } from './liveSchema.ts';
 import { isSensitiveProperty } from './variables.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
@@ -149,7 +149,7 @@ export function exportedAttributes(resource: Resource, liveSchemas?: LiveSchemaM
 	if (resource.kind === 'module') { return []; }
 	const type = resourceDefinition(resource).type;
 	const live = liveSchemas?.[schemaKey(type, resource.blockKind)];
-	const def = getDef(type);
+	const def = resource.blockKind === 'data' ? getDataDef(type) ?? getDef(type) : getDef(type);
 	// Arguments the configuration sets; anything else a resource exports is known after apply.
 	const argumentNames = new Set<string>([
 		...(live?.attributes ?? []).filter(attribute => attribute.access !== 'computedOnly').map(attribute => attribute.name),

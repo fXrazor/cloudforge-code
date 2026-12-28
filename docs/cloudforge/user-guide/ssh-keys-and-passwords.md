@@ -24,6 +24,17 @@ CloudForge makes Ed25519 keys, and RSA 4096 where a cloud asks for RSA. For a Wi
 
 Every environment has its own password. In **Variables**, the same buttons are beside **Set secret**, with a longer password of 32 characters.
 
+## Use your own password
+
+Type it in the password field. It is not saved until you choose how to keep it:
+
+| Choice | What happens |
+| --- | --- |
+| **Store it sealed** | CloudForge creates a sensitive variable and keeps your password in Windows Credential Manager. The `.tf` file has only the name of the variable. This is the safe choice. |
+| **Write it in the file** | Your password goes into the `.tf` file as you typed it. Anyone who can open the file or its Git history can read it. |
+
+A field with a password in the file says **Set in the file, hidden here**. Type a new one to replace it, or choose **Use sensitive variable** to move away from it. Sharing or exporting a project as plain files is refused while a password is in a file.
+
 ## See all keys and secrets
 
 Open **Cloud Accounts** and look at **Project Secrets**. You can copy a public key, save a private key, copy or replace a secret, and delete one. A deleted key cannot be brought back.

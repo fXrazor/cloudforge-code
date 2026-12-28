@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { withInferredReferenceTypes } from './referenceInference.ts';
 import { key, parseHcl, quote, type HclBlock } from './cloudlab-core/hcl.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
@@ -242,7 +242,8 @@ export function attributeSyntaxAsBlocks(source: HclBlock, definitions: readonly 
 
 /** New literal fields/blocks go into forms; only expressions/unknown schema structure stay sparse. */
 export function resourceFromTerraform(resource: Resource, block: HclBlock, baseline: HclBlock, schema?: HostFormSchema, architecture?: Architecture): Resource {
-	const attributes = schema ? liveSchemaDefinitionTree(schema, getDef(block.labels[0])?.attributes) : getDef(block.labels[0])?.attributes ?? [];
+	const baseAttrs = (resource.blockKind === 'data' ? getDataDef(block.labels[0]) : getDef(block.labels[0]))?.attributes;
+	const attributes = schema ? liveSchemaDefinitionTree(schema, baseAttrs) : baseAttrs ?? [];
 	const next: Resource = { ...resource, settings: { ...resource.settings }, blocks: [], fieldBindings: { ...resource.fieldBindings }, resourceRefs: { ...resource.resourceRefs } };
 	const before = baseline;
 	const convert = (source: HclBlock, definitions: readonly AttrDef[], previous: readonly ResourceBlock[], old: HclBlock | undefined, prefix: string, blockId?: string): { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } => {
@@ -273,7 +274,7 @@ export function resourceFromTerraform(resource: Resource, block: HclBlock, basel
 				continue;
 			}
 			if (!definition) { throw new Error('This meta-argument needs its typed form definition before applying a literal value.'); }
-			if (isSensitiveProperty(name, definition.sensitive) && typeof value === 'string' && value !== '') { throw new Error('Use a sensitive variable for ' + fullPath + '; literal secrets are not applied from this editor.'); }
+			if (isSensitiveProperty(name, definition.sensitive) && typeof value === 'string' && value !== '' && !resource.plainSecrets?.includes(binding)) { throw new Error('Type the value of ' + fullPath + ' in its field in the form. There you choose whether it is stored sealed or written in the file.'); }
 			const valid = definition.type === 'json' ? true : definition.type === 'string' ? typeof value === 'string' : definition.type === 'number' ? typeof value === 'number' && Number.isFinite(value) : definition.type === 'bool' ? typeof value === 'boolean' : definition.type === 'list' ? Array.isArray(value) : definition.type === 'map' ? value !== null && typeof value === 'object' && !Array.isArray(value) : false;
 			if (!valid) { throw new Error(fullPath + ' needs a ' + definition.type + ' value.'); }
 			const issue = literalIssue(value, definition.literalShape, fullPath);

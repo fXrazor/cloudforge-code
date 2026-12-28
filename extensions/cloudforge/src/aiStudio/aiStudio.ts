@@ -122,7 +122,7 @@ import { studyLab, type StudyLab } from '../learning/studyLab.ts';
 import { learningText } from '../learning/templateLearning.ts';
 import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
-import { amountsText, parseAmounts, parseBase, piecesText, recall, recallAll } from './library.ts';
+import { amountsText, othersText, parseAmounts, parseBase, piecesText, recall, recallAll } from './library.ts';
 import { chatContext, taggedElements } from './chatContext.ts';
 import { pageAnswerText, pagePrompt, parsePageAsk, type PageAnswer } from './pageAi.ts';
 import { passagesText, type Passage } from '../documents/passages.ts';
@@ -1020,7 +1020,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Finds what the library has for a message, and shows a design that already is what was asked for. */
 	private async fromLibrary(text: string): Promise<string | undefined> {
 		const turn = this.chatGeneration;
-		const { pieces: found, amounts } = await recallAll(this.host, withCloud(text, this.cloud));
+		const { pieces: found, amounts, others } = await recallAll(this.host, withCloud(text, this.cloud));
 		if (turn !== this.chatGeneration) { return undefined; }
 		for (const piece of found) { this.pieces.set(piece.ref, piece.hcl); }
 		// One plain resource is built from CloudForge's designs at once. A design somebody made is still worth offering.
@@ -1030,7 +1030,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'ready', id: `ready-${this.transcript.items.length}`, template: ready.ref, name: ready.name, resources: ready.resources }] };
 			this.render();
 		}
-		return [amountsText(amounts), piecesText(found, !asksForChange(text))].filter(Boolean).join('\n\n') || undefined;
+		return [amountsText(amounts), piecesText(found, !asksForChange(text)), othersText(others)].filter(Boolean).join('\n\n') || undefined;
 	}
 
 	private get cloud(): Cloud | undefined {
@@ -1164,7 +1164,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async (text, reads) => {
 				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, ...await recallAll(this.host, question) })));
-				const facts = (about: string | undefined) => [amountsText(found.amounts), about].filter(Boolean).join('\n\n') || undefined;
+				const facts = (...about: (string | undefined)[]) => [amountsText(found.amounts), ...about].filter(Boolean).join('\n\n') || undefined;
 				if (reads && !found.pieces.some(piece => piece.fits)) {
 					const types = namedTypes(text, this.cloud, 8);
 					const blocks = await Promise.all([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])].map(async type => (await recall(this.host, type)).find(piece => piece.ref.includes(`/${type}.`))));
@@ -1172,7 +1172,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 					if (examples) { return facts(examples); }
 				}
 				const exact = named.flatMap(({ question, pieces }) => pieces.filter(piece => piece.ref.includes(`/${question}.`)).slice(0, 1));
-				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]));
+				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(exact.length ? [] : found.others));
 			},
 			amounts: async text => (await recallAll(this.host, text)).amounts
 		});

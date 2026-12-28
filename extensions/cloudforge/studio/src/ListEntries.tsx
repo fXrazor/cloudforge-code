@@ -17,9 +17,9 @@ const optionKey = (variableId: string, path?: string[]) => JSON.stringify([varia
  * One list field edited entry by entry. Each entry is a typed value, a variable or a resource reference,
  * so a VM can list several NICs and a subnet can mix a fixed range with a variable one.
  */
-export function ListEntries({ id, labelId, name, entries, element, variables, candidates, onChange, onUnset }: {
+export function ListEntries({ id, labelId, name, entries, element, variables, candidates, onChange, onUnset, required }: {
 	id: string; labelId: string; name: string; entries: ListEntry[]; element: Pick<AttrDef, 'type'>;
-	variables: VariableDefinition[]; candidates: ResourceRefCandidate[]; onChange: (entries: ListEntry[]) => void; onUnset?: () => void;
+	variables: VariableDefinition[]; candidates: ResourceRefCandidate[]; onChange: (entries: ListEntry[]) => void; onUnset?: () => void; required?: boolean;
 }) {
 	const label = fieldLabel(name);
 	const options = entryVariables(variables, element);
@@ -30,7 +30,7 @@ export function ListEntries({ id, labelId, name, entries, element, variables, ca
 	const unused = candidates.find(candidate => !listed(candidate) && !candidate.inUseBy);
 	const firstRef = (): ListEntry | undefined => unused && { kind: 'ref', resourceId: unused.resource.id, attribute: unused.attribute };
 	const switchKind = (index: number, kind: ListEntry['kind']) => { const next = kind === 'value' ? { kind: 'value' as const, value: '' } : kind === 'variable' ? firstVariable() : firstRef(); if (next) { set(index, next); } };
-	return <div id={id} role="group" aria-labelledby={labelId} className="list-entries literal-control">
+	return <div id={id} role="group" aria-labelledby={labelId} aria-required={required || undefined} className="list-entries literal-control">
 		{entries.length === 0 && <p className="list-entries-empty">No entries yet.</p>}
 		{entries.map((entry, index) => <div key={index} className={'list-entry is-' + entry.kind}>
 			<select className="list-entry-kind" aria-label={label + ' entry ' + (index + 1) + ' type'} title="Entry type" value={entry.kind} onChange={event => switchKind(index, event.target.value as ListEntry['kind'])}>
@@ -39,7 +39,7 @@ export function ListEntries({ id, labelId, name, entries, element, variables, ca
 				<option value="ref" disabled={!unused}>Reference</option>
 			</select>
 			<span className="list-entry-icon" aria-hidden="true">{entry.kind === 'value' ? <Type size={13}/> : entry.kind === 'variable' ? <Variable size={13}/> : <Link2 size={13}/>}</span>
-			{entry.kind === 'value' ? <input aria-label={label + ' entry ' + (index + 1)} inputMode={element.type === 'number' ? 'decimal' : undefined} value={entry.value} placeholder={'Entry ' + (index + 1)} onChange={event => set(index, { kind: 'value', value: event.target.value })}/>
+			{entry.kind === 'value' ? <input aria-label={label + ' entry ' + (index + 1)} type={element.type === 'number' ? 'number' : 'text'} step={element.type === 'number' ? 'any' : undefined} inputMode={element.type === 'number' ? 'decimal' : undefined} value={entry.value} placeholder={'Entry ' + (index + 1)} onChange={event => set(index, { kind: 'value', value: event.target.value })}/>
 				: entry.kind === 'variable' ? <select aria-label={label + ' entry ' + (index + 1) + ' variable'} value={optionKey(entry.variableId, entry.path)} onChange={event => { const choice = options.find(option => optionKey(option.variable.id, option.path) === event.target.value); if (choice) { set(index, { kind: 'variable', variableId: choice.variable.id, ...(choice.path ? { path: choice.path } : {}) }); } }}>
 					{!options.some(option => optionKey(option.variable.id, option.path) === optionKey(entry.variableId, entry.path)) && <option value={optionKey(entry.variableId, entry.path)}>Missing variable</option>}
 					{options.map(option => <option key={optionKey(option.variable.id, option.path)} value={optionKey(option.variable.id, option.path)}>var.{option.label}</option>)}

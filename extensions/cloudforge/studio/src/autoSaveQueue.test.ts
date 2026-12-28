@@ -17,7 +17,10 @@ import {
 	noteAutoSaveRevisionObserved,
 	noteAutoSaveScopeChanged,
 	noteAutoSaveSuperseded,
-	pauseAutoSave,
+	noteAutoSaveFailed,
+	noteAutoSaveReconnected,
+	errorsFromEdit,
+	findingKey,
 	shouldBlockAutoSaveApply,
 	suspendAutoSavePreview,
 	type AutoSaveRequestBase,
@@ -154,15 +157,32 @@ test('revision observed is a no-op outside the refresh phase', () => {
 	assert.equal(noteAutoSaveRevisionObserved(state, 'rev-x'), state);
 });
 
-test('pauseAutoSave drops the in-flight write and queued drafts', () => {
-	let state = createAutoSaveQueueState<Req>();
-	state = enqueueAutoSave(state, req('A.tf'));
-	state = enqueueAutoSave(state, req('B.tf'));
-	state = beginAutoSave(state, contents);
-	const paused = pauseAutoSave(state);
-	assert.equal(paused.phase, 'idle');
-	assert.equal(paused.active, null);
-	assert.deepEqual(paused.pending, []);
+test('a failed save keeps the other files queued, and queues its own file again only for a retry', () => {
+	let state = enqueueAutoSave(createAutoSaveQueueState<AutoSaveRequestBase>(), { fileName: 'a.tf' });
+	state = enqueueAutoSave(state, { fileName: 'b.tf' });
+	state = beginAutoSave(state, () => 'a');
+	const names = (queue: typeof state) => [queue.phase, queue.active, ...queue.pending.map(request => request.fileName)];
+	assert.deepEqual(names(noteAutoSaveFailed(state)), ['idle', null, 'b.tf']);
+	assert.deepEqual(names(noteAutoSaveFailed(state, true)), ['idle', null, 'a.tf', 'b.tf']);
+	assert.deepEqual(names(noteAutoSaveFailed(enqueueAutoSave(state, { fileName: 'a.tf' }), true)), ['idle', null, 'b.tf', 'a.tf'], 'a newer edit of the file takes its place');
+});
+
+test('a reconnect to the same architecture keeps its edits queued under the new ids', () => {
+	let state = enqueueAutoSave(createAutoSaveQueueState<AutoSaveRequestBase>(), { fileName: 'a.tf', scopeKey: 'old|a' });
+	state = beginAutoSave(enqueueAutoSave(state, { fileName: 'b.tf', scopeKey: 'old|a' }), () => 'a');
+	const moved = noteAutoSaveReconnected(state, 'old|a', 'new|a');
+	assert.equal(moved.phase, 'idle');
+	assert.deepEqual(moved.pending, [{ fileName: 'a.tf', scopeKey: 'new|a' }, { fileName: 'b.tf', scopeKey: 'new|a' }]);
+	assert.equal(noteAutoSaveReconnected(state, 'new|a', 'new|a'), state);
+});
+
+test('only an error that the edit brought in holds a save', () => {
+	const old = { resourceId: 'vm2', path: 'admin_password', message: 'Required value' };
+	const own = { resourceId: 'vm1', path: 'disk_size_gb', message: 'Enter a finite number' };
+	assert.deepEqual(errorsFromEdit([old, own], new Set([findingKey(old)])), [own]);
+	assert.deepEqual(errorsFromEdit([old], new Set([findingKey(old)])), []);
+	const renamed = { ...old, message: 'The same error with the new name in it.' };
+	assert.deepEqual(errorsFromEdit([renamed], new Set([findingKey(old)])), [], 'a rename does not make an old error new');
 });
 
 test('Restricted invalidates an outstanding preview even if Auto resumes before the reply', () => {

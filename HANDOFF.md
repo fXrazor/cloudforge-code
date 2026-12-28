@@ -1,8 +1,121 @@
 # CloudForge Code OSS handoff
 
-## Where everything stands, 27 December 2026, evening
+## Where everything stands, 28 December 2026, evening
 
-Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. Everything open at 17:30 is merged, except the OpenCode work, which has its own thread and is not in here. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+
+| Repository | Branch | Pull requests of today |
+| --- | --- | --- |
+| cloudforge-code | `main` | 170 to 175 |
+| cloudforge-backend | `main` | 79 to 82 |
+| cloudforge-agent | `dev` | 38, 39 |
+| cloudforge-templates | `main`, `f65c8eb7` | none |
+| cloudforge-orca | `main`, `ba85f78e` | none |
+
+These belong together. Build an installer from all of them, never from one alone: the desktop sends `allowSecrets`, which an older engine refuses.
+
+The sections of 28 December below were written on their own branches. Where one says "draft", "open", "not merged" or "merge the backend first", that is done.
+
+Settled while joining, so that nobody undoes it:
+
+- **`${` in a form starts an expression, and `$${` is the plain text.** 173 wrote every `${` as plain text, which would have broken a name like `app-${var.environment}` and the ready values that hold `${jsonencode(...)}` or `${file(...)}`. 174 kept the expression, and that rule stays. `%{` is always plain text, as in 173. The engine gives plain text without its second `$`; `formLiteral` in `resourceValues.ts` puts it back, or the next save would turn it into an expression. The policy editor reads `$${aws:username}` as the policy's own variable.
+- **A typed secret is hidden while it is typed (173) and can be stored sealed or written in the file (174).** A secret list or map has only the sealed way, through a variable of its own type.
+- Decision numbers: 65 and 66 are the outside modules, 67 is the form edits and the own password.
+
+Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 skipped), both type checks and the Studio build. Agent plugin 18 tests. Backend: see its HANDOFF.md. In Chromium, with the sample design: adding a block, the message with Undo, and a password that is typed. Not run: the Windows app, a real model, the two ways to keep a password after the join.
+
+Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
+
+## Clearer block-add feedback and calm animation, 28 December 2026
+
+Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
+
+- **Calm entrance and fading outline.** Newly added blocks enter with a 200 ms movement (`cf-pop`) and a soft violet outline (`cf-added-outline`) that fades over 2 seconds (`styles.css`). The class `.is-just-added` is toggled directly on the matching `.react-flow__node` DOM elements (`DesignCanvas.tsx`), targeting their inner child so React Flow's translate transform is never touched and 2,000-block diagrams incur zero extra node re-renders.
+- **Short confirmation message with Undo, and errors in the same place.** `studio/src/blockAdded.ts` detects genuinely new blocks (matching by both id and Terraform address so PR 137 host rekeys never trigger a false add, and skipping Undo/Redo/history jumps) and writes plain-word messages such as `"Subnet added to Virtual network main"` or `"6 blocks added"`, with an **Undo** button right in `.studio-action-status` (`App.tsx`). Any block that cannot be added shows why in the exact same banner with `role="alert"`.
+- **No jumping canvas.** Uses `showPart` (`fitCanvas.ts`, PR 137): stays completely still when the new block landed in view, and pans minimally when it landed out of view. Replaced unconditional `fitView`/`fitBounds` calls in `addTemplate`, `insertComponent`, `placeDrawing` and `agentCall`.
+- **Screen reader and reduce motion.** A persistent `aria-live="polite"` region announces every confirmation, errors use `role="alert"`, and `prefers-reduced-motion: reduce` disables all animations and passes `duration: 0` to viewport pans (`isReducedMotion()`).
+- **Checks:** Studio `pnpm check`, `pnpm test` (1,082 / 1,082 pass including `blockAdded.test.ts`, `canvasStaysPut.test.ts`, `graphPerformance.test.ts`), `pnpm build`, `scripts/bench-large-diagrams.ts` before/after at 126 and 2,016 resources (no regression: `design canvas nodes` ~38–48 ms at 2,016 resources), and Chromium dark, light, batch-add, Undo, error and reduced-motion checks with screenshots. Not run: the packaged Windows app.
+
+## Every form checked on screen, plus Kubernetes, Entra ID and data sources, 28 December 2026
+
+Antigravity, branch `fXrazor/improve-form-validation-block`, pull request 173 (no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
+
+What was fixed, in order of how many people meet it:
+- **Numbers now take only numbers** (all 11,730+ number inputs in `SchemaField.tsx`, `LiteralFields.tsx`, `ListEntries.tsx` changed from `type="text"` to `type="number" step="any"`). Also fixed `sensitiveNames.ts` so 45 numeric settings containing "password" or "token" (such as `minimum_password_length`, `max_tokens`, `access_token_validity`) are no longer blocked as secrets.
+- **`${` and `%{` in text, lists and maps keep their exact value** from form to Terraform and back (`cloudlab-core/hcl.ts`). Since the join `${` starts an expression and `$${` is the plain text, see the top.
+- **Data sources now have real forms and keep their settings in Terraform.** Fixed a bug in `cloudlab-core/terraform.ts` where `dataArgs: []` caused every data source to write an empty block, fixed `ResourceFields.tsx` hiding `name` on blocks where `hasNameArgument` is false, and bundled signed schemas for all 1,613 data sources (`azurerm` 399, `aws` 690, `google` 476, `kubernetes` 27, `azuread` 21) in `assets/provider-forms/<provider>/data-sources.json`.
+- **Secrets stay hidden everywhere.** Checked `sensitive` before collection editors in `SchemaField.tsx` (fixing 23 sensitive map/list fields), masked typed plaintext drafts with `type="password"`, propagated sensitivity inside `LiteralFields.tsx`, and typed generated sensitive variables as `map(string)` or `list(string)` when appropriate.
+- **Three-state yes/no and required markers.** Yes/no toggles now show `Not set` / `Yes` / `No` with distinct styling for `Not set`, nested blocks delete the key on `Not set` so nothing is written to Terraform, and all 2,428 required yes/no, list and map inputs now carry `aria-required="true"` (reached by the "Required X/Y" jump button).
+- **Kubernetes and Entra ID forms bundled.** Added `assets/provider-forms/kubernetes` (v3.6.0, 81 resources, 27 data sources) and `assets/provider-forms/azuread` (v3.10.0, 58 resources, 21 data sources) from HashiCorp-signed schemas and official docs, wired into `catalog/index.ts`, `providerCatalogue.ts`, `providerFormShards.ts` and `AccessGrants.tsx`.
+- **Help text filled strictly from official HashiCorp docs.** Fixed `provider-schema-definition.ts` dropping documented attribute descriptions and filled 60,745 missing descriptions (`azurerm` 6,485, `aws` 47,997, `google` 6,263) from the tagged provider repos (`v5.16.0`, `v6.75.0`, `v8.12.0`). Never invented a sentence: ~37,200 remaining gaps in AWS are nested QuickSight `definition` fields that AWS's Terraform docs link out to API docs instead of documenting.
+- **Repeatable schema check and full rendered-form test.** Extended `studio/scripts/compare-provider-coverage.mjs --schemas <dir>` to verify all 4,452 resources and 1,613 data sources (158,358 inputs, 58,706 outputs: 0 mismatches). Added `studio/src/formControls.test.ts` to render all 6,065 forms and verify round-trips.
+
+Checks: Studio `pnpm check`, `pnpm test` (1,082 tests), `pnpm build`, and `compare-provider-coverage.mjs --offline --schemas`. Not run: the packaged Windows app.
+
+## Form edits that did not save, and your own password, 28 December 2026
+
+Claude, branch `claude/project-thread-ebxeii`, paired with the branch of the same name in cloudforge-backend. Merge the engine first: it has to know `allowSecrets`. Not in an installer. Decision 67 in docs/cloudforge/agent-and-quiz-studio.md.
+
+Dale typed a password and it could not be saved, and then saw that other form edits were not saved either. These were separate faults in the live save of the Studio:
+
+| What went wrong | Now |
+| --- | --- |
+| One error on any resource of a file stopped every form edit of that file, and a rename made an old error look new | Only an error that the edit itself brings in holds it, with **Save anyway** (`errorsFromEdit`, `findingKey`) |
+| A variable was saved while the resource edits of the same file were left out, and those counted as saved | They are saved together |
+| A name typed while a save was refreshing lost letters and became a "source conflict", which stopped all later saves | The refresh keeps the name the file had until the values arrive (`createResourceFromNode` in `serviceAdapter.ts`) |
+| A save that came too late, or a reconnect of the engine, dropped the queued edits | It is tried again, up to 3 times, and the queue goes along |
+| A deleted resource paused every later save, and came back on the canvas after the next one | Only the deletion waits for **Review draft** (`withoutRemovals`, `withUnsavedRemovals`, `RETURNING_RESOURCE_FIELDS`) |
+| A password in a file made the engine refuse every save of that file | It refuses only a new one that nobody chose |
+| Kubernetes size and count had two sets of fields after a save, and one of them was never written | One set |
+
+The password field: typed text can be stored sealed or written in the file, `Resource.plainSecrets` holds that choice. Once the file has it, the form forgets the text and says "Set in the file, hidden here". An empty password field no longer asks for a variable that nobody made. `$${` in a text keeps its second `$` on the way back to the file.
+
+Tested: the unit tests of Studio and of the extension, and the real Studio in Chromium against the real engine under Wine. Not tested: the packaged app on Windows.
+
+## External module suggestions, 28 December 2026
+
+Codex owns integration on codex/module-library. Desktop E:/CF-Code-modules, base 6433d59184a, source 05d5ce676ca, [draft 172](https://github.com/fXrazor/cloudforge-code/pull/172) stacked on 171. Backend E:/CF-Backend-modules, base aea2a14, source ae87866, [draft 81](https://github.com/fXrazor/cloudforge-backend/pull/81) stacked on 80. Agent E:/CF-agent-modules, dev 87328a58dd, workflow guide 871db661e4, [draft 39](https://github.com/fXrazor/cloudforge-agent/pull/39).
+
+AI Studio library.ts takes at most two external suggestions, only with pinned versions, and never treats them as build references. buildDraft.test.ts passed all 12 tests on Node 24.23.0. Decisions 65 and 66 in agent-and-quiz-studio.md. The backend owns collection, recall, detail lookup, form help and all guardrails. The optional externalModules field keeps protocol v1 compatible. The engine skips architectures containing modules. Agent insertion remains blocked.
+
+Next, review the three drafts together and try a module question in a signed-in desktop agent. No full desktop build, installer, cloud deployment or merge.
+
+## Open: errors and warnings in the project graph, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend, after the search by meaning below. Merge the backend first. With an older engine only the open architecture has errors and warnings, and the list says which ones were not checked.
+
+- Two buttons in the picture, errors and warnings. Each leaves only those blocks clear, names them and goes to them. An error is a red disc with a cross, a warning an amber triangle, so the colour is never the only difference. "Errors and warnings" is also a choice under "Colours by".
+- A list "Issues" with, for each: show it in the graph, its form (open architecture only), its line in the code, and give it to an agent. The same signs are in the card, the details, the search and beside each architecture and part.
+- `src/projectGraph/checks.ts` has all the rules, without `vscode`: `placeChecks` joins what the engine found in the files (`checks` in `readProjectGraph`) with the Problems view (OpenTofu, TFLint, the canvas), each once, and finds the block by address or line. `studio/src/documents/graphPainter.ts` draws the signs (`marks`).
+- "Refers to something that is not there" moved from To improve to the errors.
+- Fixed on the way: in a narrow side bar the buttons lay on the name of the first architecture.
+
+Not tried: the Windows app. More than 400 signs in view are drawn small and without a cross, to stay quick.
+
+## Open: search by meaning in the library, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.
+
+**Every type of the providers, same day** (decisions 61 and 62): the engine now knows 6,065 resources and data sources with inputs, outputs and an example. The AI Studio chat gets up to four of them with a message, in `aiStudio/library.ts` (`parseOthers`, `othersText`), when no design of the library already fits. Left to do: ready-made modules (`vector-search/PROMPT-1-ENGINE-CATALOGUE.md` in the project files), and using the engine's sentences for the 94,261 inputs whose form has no help text.
+
+Checked on the way: the captured forms of azurerm 5.16.0, aws 6.75.0 and google 8.12.0 hold all 133,215 inputs and 11,776 outputs of the providers' own schemas, with the right kind, required mark and secret mark. Not checked: how each one looks and behaves on screen. 94,261 inputs have no help text, 86,904 of them in aws. The prompt for that work and for the feedback when a block is added is in the project files (`vector-search/PROMPT-2-DESKTOP-FORMS.md`).
+
+## Agents build without looking things up first, 28 December 2026
+
+Claude, branch `claude/project-thread-ku8ok5` in cloudforge-backend, cloudforge-agent and here (documentation only). Dale reported that an agent took very long because it looked up what CloudForge can do. Cause and fix: decision 59 in docs/cloudforge/agent-and-quiz-studio.md, details at the top of HANDOFF.md in cloudforge-backend. Merge the backend and the agent together. It needs a new installer.
+
+Left open in the earlier work on the agents, most useful first:
+
+1. Measure the agents with real models. Every speed number since 25 December comes from a stand-in model or none. Claude Code and Codex in CloudForge Agents never had the help that CloudForge gives its own agent before a message (`door.ts`).
+2. "Initialize & Download Providers" does not fill the provider store, so designs set up that way are not checked by the engine.
+3. Architectures with modules are not checked by the engine.
+4. 190 types in the library have an example but no written design advice.
+5. From the plan about Pulumi, not approved yet: a plan on request, remote state, `tofu test`.
+6. A first-start page for people without an AI account. Offered on 27 December, not answered.
+
+## Where everything stood, 27 December 2026, evening
+
+Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
 
 | Repository | Branch | Commit | Pull requests of today, after 10:00 |
 | --- | --- | --- | --- |

@@ -1,5 +1,5 @@
 // Architecture model → Terraform/OpenTofu project files, and Terraform files → architecture model.
-import { findAttr, getDef, getModule, providers, type AttrDef, type ProviderId, type ResourceDef } from "./catalog/index.ts";
+import { findAttr, getDataDef, getDef, getModule, providers, type AttrDef, type ProviderId, type ResourceDef } from "./catalog/index.ts";
 import { alignBlock, blockToConfig, key, parseHcl, quote, type HclBlock } from "./hcl.ts";
 import {
   address,
@@ -170,14 +170,15 @@ export function nodeBlock(p: Project, n: ArchNode, ctx?: Ctx): string {
   }
   if (!n.type) return "";
   if (n.kind === "data") {
+    const dataDef = getDataDef(n.type) ?? def;
     lines.push(`data "${n.type}" "${n.name}" {`, ...head);
-    const keep = n.type.startsWith("azuread_") ? Object.keys(n.config) : def?.dataArgs ?? Object.keys(n.config);
+    const keep = n.type.startsWith("azuread_") ? Object.keys(n.config) : (dataDef?.dataArgs?.length ? dataDef.dataArgs : Object.keys(n.config));
     const cfg: Record<string, Value> = {};
     for (const k of keep) {
       const v = getPath(n.config, k);
       if (v !== undefined) cfg[k] = v;
     }
-    lines.push(...bodyLines(c, { ...n, optional: keep }, cfg, def?.attributes, "  ", "", false));
+    lines.push(...bodyLines(c, { ...n, optional: keep }, cfg, dataDef?.attributes, "  ", "", false));
   } else {
     lines.push(`resource "${n.type}" "${n.name}" {`, ...head);
     lines.push(...bodyLines(c, n, n.config, def?.attributes, "  ", "", true));
