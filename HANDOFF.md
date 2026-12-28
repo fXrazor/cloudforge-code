@@ -1,5 +1,31 @@
 # CloudForge Code OSS handoff
 
+## Where everything stands, 28 December 2026, evening
+
+Start here when you take over: Claude, Codex, Antigravity or a person. Everything open at 17:30 is merged, except the OpenCode work, which has its own thread and is not in here. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+
+| Repository | Branch | Pull requests of today |
+| --- | --- | --- |
+| cloudforge-code | `main` | 170 to 175 |
+| cloudforge-backend | `main` | 79 to 82 |
+| cloudforge-agent | `dev` | 38, 39 |
+| cloudforge-templates | `main`, `f65c8eb7` | none |
+| cloudforge-orca | `main`, `ba85f78e` | none |
+
+These belong together. Build an installer from all of them, never from one alone: the desktop sends `allowSecrets`, which an older engine refuses.
+
+The sections of 28 December below were written on their own branches. Where one says "draft", "open", "not merged" or "merge the backend first", that is done.
+
+Settled while joining, so that nobody undoes it:
+
+- **`${` in a form starts an expression, and `$${` is the plain text.** 173 wrote every `${` as plain text, which would have broken a name like `app-${var.environment}` and the ready values that hold `${jsonencode(...)}` or `${file(...)}`. 174 kept the expression, and that rule stays. `%{` is always plain text, as in 173. The engine gives plain text without its second `$`; `formLiteral` in `resourceValues.ts` puts it back, or the next save would turn it into an expression. The policy editor reads `$${aws:username}` as the policy's own variable.
+- **A typed secret is hidden while it is typed (173) and can be stored sealed or written in the file (174).** A secret list or map has only the sealed way, through a variable of its own type.
+- Decision numbers: 65 and 66 are the outside modules, 67 is the form edits and the own password.
+
+Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 skipped), both type checks and the Studio build. Agent plugin 18 tests. Backend: see its HANDOFF.md. Not run: the Windows app, a real model, the joined forms in a browser.
+
+Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
+
 ## Clearer block-add feedback and calm animation, 28 December 2026
 
 Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
@@ -16,7 +42,7 @@ Antigravity, branch `fXrazor/improve-form-validation-block`, draft pull request 
 
 What was fixed, in order of how many people meet it:
 - **Numbers now take only numbers** (all 11,730+ number inputs in `SchemaField.tsx`, `LiteralFields.tsx`, `ListEntries.tsx` changed from `type="text"` to `type="number" step="any"`). Also fixed `sensitiveNames.ts` so 45 numeric settings containing "password" or "token" (such as `minimum_password_length`, `max_tokens`, `access_token_validity`) are no longer blocked as secrets.
-- **`${` and `%{` in text, lists and maps keep their exact value** from form to Terraform and back (`cloudlab-core/hcl.ts`: fixed the JS `$$` replacement bug in `quote` and added `%%{` unescaping).
+- **`${` and `%{` in text, lists and maps keep their exact value** from form to Terraform and back (`cloudlab-core/hcl.ts`). Since the join `${` starts an expression and `$${` is the plain text, see the top.
 - **Data sources now have real forms and keep their settings in Terraform.** Fixed a bug in `cloudlab-core/terraform.ts` where `dataArgs: []` caused every data source to write an empty block, fixed `ResourceFields.tsx` hiding `name` on blocks where `hasNameArgument` is false, and bundled signed schemas for all 1,613 data sources (`azurerm` 399, `aws` 690, `google` 476, `kubernetes` 27, `azuread` 21) in `assets/provider-forms/<provider>/data-sources.json`.
 - **Secrets stay hidden everywhere.** Checked `sensitive` before collection editors in `SchemaField.tsx` (fixing 23 sensitive map/list fields), masked typed plaintext drafts with `type="password"`, propagated sensitivity inside `LiteralFields.tsx`, and typed generated sensitive variables as `map(string)` or `list(string)` when appropriate.
 - **Three-state yes/no and required markers.** Yes/no toggles now show `Not set` / `Yes` / `No` with distinct styling for `Not set`, nested blocks delete the key on `Not set` so nothing is written to Terraform, and all 2,428 required yes/no, list and map inputs now carry `aria-required="true"` (reached by the "Required X/Y" jump button).
@@ -87,9 +113,9 @@ Left open in the earlier work on the agents, most useful first:
 5. From the plan about Pulumi, not approved yet: a plan on request, remote state, `tofu test`.
 6. A first-start page for people without an AI account. Offered on 27 December, not answered.
 
-## Where everything stands, 27 December 2026, evening
+## Where everything stood, 27 December 2026, evening
 
-Start here when you take over: Claude, Codex, Antigravity or a person. Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
+Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
 
 | Repository | Branch | Commit | Pull requests of today, after 10:00 |
 | --- | --- | --- | --- |
