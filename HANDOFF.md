@@ -22,7 +22,7 @@ Settled while joining, so that nobody undoes it:
 - **A typed secret is hidden while it is typed (173) and can be stored sealed or written in the file (174).** A secret list or map has only the sealed way, through a variable of its own type.
 - Decision numbers: 65 and 66 are the outside modules, 67 is the form edits and the own password.
 
-Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 skipped), both type checks and the Studio build. Agent plugin 18 tests. Backend: see its HANDOFF.md. Not run: the Windows app, a real model, the joined forms in a browser.
+Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 skipped), both type checks and the Studio build. Agent plugin 18 tests. Backend: see its HANDOFF.md. In Chromium, with the sample design: adding a block, the message with Undo, and a password that is typed. Not run: the Windows app, a real model, the two ways to keep a password after the join.
 
 Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
 
