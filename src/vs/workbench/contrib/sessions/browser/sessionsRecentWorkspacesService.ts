@@ -710,7 +710,7 @@ export class SessionsRecentWorkspacesService extends Disposable implements ISess
 		const key = this.uriIdentityService.extUri.getComparisonKey(recent.workspace.configPath);
 		if (!this._missingWorkspaceFiles.has(key)) {
 			this._missingWorkspaceFiles.add(key);
-			this.logService.info(`[SessionsRecentWorkspaces] A recent workspace no longer exists: ${recent.workspace.configPath.toString(true)}`);
+			this.logService.trace(`[SessionsRecentWorkspaces] A recent workspace no longer exists: ${recent.workspace.configPath.toString(true)}`);
 		}
 		return true;
 	}
