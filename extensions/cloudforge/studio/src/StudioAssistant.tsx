@@ -187,7 +187,7 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 				{state && <button className="sa-model" title="Choose a model, or connect OpenRouter and others" disabled={state.busy} onClick={() => send('chooseModel')}>
 					<span>{state.models.find(m => m.value === state.modelKey)?.label ?? (state.models.length ? 'Choose a model' : 'Connect a model')}</span><ChevronDown size={13} aria-hidden="true"/>
 				</button>}
-				{state?.context && <ChatMeter fill={state.context} busy={state.busy} compact={() => send('compactChat')} fresh={() => send('new')}/>}
+				{state?.context && <ChatMeter fill={state.context} busy={state.busy} show={() => send('showContext')} compact={() => send('compactChat')} fresh={() => send('new')}/>}
 				{state?.busy ? <button aria-label="Stop" title="Stop" onClick={() => send('stop')}><Square size={15}/></button> :
 					<button className="primary" aria-label="Send" title="Send (Enter)" disabled={!draft.trim() || tooLong} onClick={submit}><ArrowUp size={17}/></button>}
 			</div>

@@ -94,6 +94,7 @@ import { AgentChanges } from './agentChanges.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
+import { levelName, renderChats, renderContext, type Chat, type ContextUse } from './contextView.ts';
 import { choicesFile, installedSkills, readChoices, withSwitch, writeChoices, type AgentParts, type AgentSwitch, type Breakdown, type Measured } from './agentParts.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
@@ -142,6 +143,8 @@ const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
 const WAITING_KEY = 'cloudforge.aiStudio.waitingRequest';
 const WAITING_LASTS_MS = 15 * 60 * 1000;
 const HELPER_KEY = 'cloudforge.aiStudio.helperModel';
+/** How much each model is told to think. */
+const LEVELS_KEY = 'cloudforge.aiStudio.levels';
 const MEASURED_KEY = 'cloudforge.aiStudio.lastMeasured';
 const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const SESSIONS_KEY = 'cloudforge.aiStudio.sessions';
@@ -238,17 +241,23 @@ export interface AiStudioHost {
 }
 
 // The parts of the bundled engine module (cloudforge-agent-studio.cjs) used here.
-interface StudioModel { readonly providerID: string; readonly id: string; readonly name: string }
+interface StudioModel {
+	readonly providerID: string; readonly id: string; readonly name: string;
+	/** How much it can be told to think, and what the person chose. */
+	readonly levels?: readonly string[]; readonly level?: string;
+}
 interface StudioAgent { readonly id: string; readonly name: string; readonly description?: string }
 interface Running { readonly url: string; readonly headers: Readonly<Record<string, string>>; stop(): Promise<void> }
 interface Connection {
-	history?(search?: string): Promise<{id: string; title: string}[]>;
-	read?(sessionID: string): Promise<{items: Transcript['items']; agent?: string; model?: {id: string; providerID: string}}>;
+	history?(search?: string): Promise<(Pick<Chat, 'id' | 'title'> & Partial<Chat>)[]>;
+	/** `elsewhere`: another engine works on it, such as the one of CloudForge Agents, which keeps its chats in the same place. */
+	read?(sessionID: string): Promise<{items: Transcript['items']; agent?: string; model?: {id: string; providerID: string; variant?: string}; elsewhere?: boolean}>;
 	branch?(sessionID: string, before?: string): Promise<{id: string}>;
 	agents(): Promise<StudioAgent[]>;
 	models(): Promise<{ readonly models: StudioModel[]; readonly default?: StudioModel }>;
 	create(input: { agent?: string; model?: StudioModel; title?: string }): Promise<{ id: string }>;
-	prompt(sessionID: string, text: string): Promise<void>;
+	/** `now`: an agent that is at work reads it before its next step. */
+	prompt(sessionID: string, text: string, now?: boolean): Promise<void>;
 	switchAgent(sessionID: string, agent: string): Promise<void>;
 	switchModel(sessionID: string, model: StudioModel): Promise<void>;
 	interrupt(sessionID: string): Promise<void>;
@@ -258,6 +267,8 @@ interface Connection {
 	/** What one message consists of (engine 27 Dec and later). */
 	breakdown?(sessionID: string): Promise<Breakdown>;
 	compact?(sessionID: string): Promise<void>;
+	/** Everything that fills one chat. */
+	context?(sessionID: string): Promise<ContextUse>;
 	// Questions from the agent (engine 24 Dec and later; an older one never reports them).
 	answer?(sessionID: string, questionID: string, answer: QuestionAnswer): Promise<void>;
 	skip?(sessionID: string, questionID: string): Promise<void>;
@@ -290,6 +301,8 @@ interface Live {
 }
 
 const modelKey = (model: StudioModel) => `${model.providerID}/${model.id}`;
+/** What a session was told to use: the model, and how much it thinks. */
+const sessionKey = (model: StudioModel) => `${modelKey(model)}#${model.level ?? ''}`;
 
 function locateEngine(): { layout?: EngineLayout; searched: string[] } {
 	const setting = workspace.getConfiguration('cloudforge.aiStudio').get<string>('enginePath');
@@ -371,6 +384,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private readonly drawn = new WeakMap<StudioItem, string>();
 	private readonly study: StudyFlow;
 	private readonly sentStudy = new WeakMap<Webview, Map<string, string>>();
+	private readonly sentAside = new WeakMap<Webview, { readonly page: string; readonly parts: ReadonlyMap<string, string> }>();
+	/** The page beside the conversation. */
+	private aside?: 'context' | 'chats';
+	private contextUse?: { readonly sessionID: string; readonly use: ContextUse };
+	private measuringContext = false;
+	private measureAgain = false;
+	private chats?: readonly Chat[];
+	private chatsOf?: string;
+	private chatSearch = '';
+	private sentNow = 0;
 	/** What the tutor was last told about the question on screen, so the same text is not sent with every message. */
 	private told?: { readonly sessionID?: string; readonly context: string };
 	private readonly agentStudio: Agents;
@@ -2034,6 +2057,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		// What was sent with an earlier message is only in the summary now, so the next message brings it again.
 		if (event.type === 'compacted') { this.grounded = undefined; this.mapped = undefined; this.told = undefined; }
 		if (event.type === 'idle' || event.type === 'failed' || event.type === 'compacted') { void this.measure(); }
+		if (event.type === 'idle' || event.type === 'failed' || event.type === 'compacted' || event.type === 'tool') { void this.measureContext(); }
 		this.watchQuiet();
 		if (event.type === 'tool') { this.wrote(event.id); }
 		if (event.type === 'idle' || event.type === 'failed' || event.type === 'disconnected') { this.endDraft(); this.takePapers(); }
@@ -2082,6 +2106,48 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		await this.context.globalState.update(MEASURED_KEY, { ...measured, off, model: this.activeModelLabel } satisfies Measured);
 		await this.readParts();
 	}
+	/** Fills the page about the chat, while it is open. One question at a time, and once more when something happened meanwhile. */
+	private async measureContext(): Promise<void> {
+		if (this.measuringContext) { this.measureAgain = true; return; }
+		this.measuringContext = true;
+		try {
+			do {
+				this.measureAgain = false;
+				const { sessionID } = this.transcript; const live = this.live;
+				if (this.aside !== 'context' || !sessionID || !live?.connection.context) { return; }
+				const use = await live.connection.context(sessionID).catch(() => undefined);
+				if (use && live === this.live && sessionID === this.transcript.sessionID) { this.contextUse = { sessionID, use }; this.scheduleRender(); }
+			} while (this.measureAgain);
+		} finally { this.measuringContext = false; }
+	}
+
+	private async openAside(page: 'context' | 'chats'): Promise<void> {
+		this.aside = page;
+		if (page === 'chats') { this.chats = undefined; return this.findChats(''); }
+		this.render();
+		await this.measureContext();
+	}
+
+	private async findChats(search: string): Promise<void> {
+		const wanted = this.chatSearch = search.trim().slice(0, 200);
+		const scope = this.chatsOf = this.chat;
+		this.render();
+		const rows = await (await this.ensure())?.connection.history?.(wanted || undefined).catch(() => undefined);
+		if (this.aside !== 'chats' || wanted !== this.chatSearch || scope !== this.chat) { return; }
+		this.chats = (rows ?? []).map(row => ({ updated: 0, elsewhere: false, ...row }));
+		this.render();
+	}
+
+	private asideParts(): ThreadPart[] | undefined {
+		// The list belongs to one architecture.
+		if (this.aside === 'chats' && this.chatsOf !== this.chat) { this.aside = undefined; }
+		if (this.guide || !this.aside) { return undefined; }
+		const { sessionID, busy } = this.transcript;
+		if (this.aside === 'chats') { return renderChats(this.chats, { search: this.chatSearch, current: sessionID, busy, architecture: this.host.architectureName() }); }
+		const model = this.selectedModel();
+		return renderContext(this.contextUse?.sessionID === sessionID ? this.contextUse?.use : undefined, { busy, working: this.compacting, model: model && modelLabel(model), measuring: !!sessionID && !!this.live?.connection.context });
+	}
+
 	private get fill() { return this.guide || this.usage?.sessionID !== this.transcript.sessionID ? undefined : chatFill(this.usage, this.compacting); }
 	/** What "@" offers: the documents, and in the side panel the resources of the design too. */
 	private async mentions(resources: boolean): Promise<readonly CanvasTag[]> {
@@ -2255,7 +2321,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private selectedModel(): StudioModel | undefined {
-		return this.models.find(m => modelKey(m) === this.model);
+		const model = this.models.find(m => modelKey(m) === this.model);
+		const level = model?.levels?.length ? this.context.globalState.get<Record<string, string>>(LEVELS_KEY)?.[modelKey(model)] : undefined;
+		return model && level && model.levels?.includes(level) ? { ...model, level } : model;
+	}
+
+	/** Remembers how much a model thinks. The next message tells the session. */
+	private async useLevel(model: StudioModel, level: string | undefined): Promise<void> {
+		if (level && !model.levels?.includes(level)) { return; }
+		const { [modelKey(model)]: _before, ...others } = this.context.globalState.get<Record<string, string>>(LEVELS_KEY) ?? {};
+		await this.context.globalState.update(LEVELS_KEY, level ? { ...others, [modelKey(model)]: level } : others);
+		this.render();
 	}
 
 	private notice(text: string, tone: 'info' | 'warning' | 'error' = 'info', retry = false): void {
@@ -2351,6 +2427,24 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (Date.now() - waiting.at < WAITING_LASTS_MS) { await this.reveal(waiting.text, true); }
 	}
 
+	/** Hands a waiting message to the agent while it works. The agent reads it before its next step. */
+	private async sendNow(index: number): Promise<void> {
+		const { sessionID, busy } = this.transcript; const live = this.live; const next = this.queue[index];
+		if (!next || !busy || !sessionID || !live || this.compacting) { return; }
+		this.queue = this.queue.filter(item => item !== next);
+		const item: StudioItem = { kind: 'user', id: `user-now-${++this.sentNow}`, text: next.text, ...(next.tags.length ? { tags: next.tags } : {}) };
+		this.transcript = { ...this.transcript, items: [...this.transcript.items, item] };
+		this.render();
+		try {
+			await live.connection.prompt(sessionID, attach(next.text, [taggedElements(next.tags, this.host.getGraph())]), true);
+		} catch {
+			if (live !== this.live || sessionID !== this.transcript.sessionID) { return; }
+			this.transcript = { ...this.transcript, items: this.transcript.items.filter(other => other.id !== item.id) };
+			this.queue = [next, ...this.queue];
+			this.notice(l10n.t('The agent did not get your message. It is first in the queue again.'), 'warning');
+		}
+	}
+
 	private async sendNext(): Promise<void> {
 		const next = this.queue.shift();
 		if (next) { await this.send(next.text, next.tags); }
@@ -2440,10 +2534,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				this.transcript = { ...this.transcript, sessionID };
 				this.rememberSession(sessionID, sessionTitle(text));
 				this.render();
-			} else if (this.sessionModel !== modelKey(model)) {
+			} else if (this.sessionModel !== sessionKey(model)) {
 				await live.connection.switchModel(sessionID, model);
 			}
-			this.sessionModel = modelKey(model);
+			this.sessionModel = sessionKey(model);
 			this.told = context ? { sessionID, context } : undefined;
 			const [found, about, pieces, passages, map] = await Promise.all([
 				this.officialPages(text, studying && !again ? this.study.lookup : undefined),
@@ -2576,6 +2670,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (m.value.trim()) { await this.send(m.value.trim(), m.tags); }
 		} else if (m.action === 'model' || m.action === 'send' || m.action === 'stop') {
 			await this.onMessage({ ...target, type: m.action, key: m.value, text: m.value });
+		} else if (!this.guide && (m.action === 'history' || m.action === 'showContext')) {
+			// Both have their place beside the conversation, which the canvas has no room for.
+			await this.show();
+			await this.openAside(m.action === 'history' ? 'chats' : 'context');
 		} else if (m.action === 'openSide') {
 			await this.reveal();
 		} else if (m.action.startsWith('quiz')) {
@@ -2616,7 +2714,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		switch (m.type) {
 			case 'ready':
-				for (const webview of this.webviews()) { this.sent.delete(webview); this.sentStudy.delete(webview); }
+				for (const webview of this.webviews()) { this.sent.delete(webview); this.sentStudy.delete(webview); this.sentAside.delete(webview); }
 				this.render();
 				if (this.firstTab && from && from === this.panel?.webview) {
 					void from.postMessage({ type: 'tab', tab: this.firstTab });
@@ -2625,7 +2723,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			case 'send':
 				if (typeof m.text === 'string' && m.text.trim()) {
+					const waiting = this.queue.length;
 					await this.send(m.text.trim(), parseCanvasTags((message as { tags?: unknown }).tags ?? []) ?? []);
+					if ((message as { now?: unknown }).now === true && this.queue.length > waiting) { await this.sendNow(this.queue.length - 1); }
 				}
 				return;
 			case 'stop':
@@ -2650,6 +2750,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'model':
 				this.useModel(m.key);
 				return;
+			case 'level': {
+				const model = this.selectedModel();
+				if (model && typeof m.id === 'string' && !this.transcript.busy) { await this.useLevel(model, m.id || undefined); }
+				return;
+			}
 			case 'action':
 				return this.onAction(String(m.action), typeof m.id === 'string' ? m.id : undefined, m.answer, m.fields);
 		}
@@ -2671,7 +2776,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
-	private async browse(action: 'history' | 'branch' | 'rewind' | 'continue'): Promise<void> {
+	private async browse(action: 'open' | 'branch' | 'rewind' | 'continue', chosen?: string): Promise<void> {
 		if (this.transcript.busy || this.guide) { return; }
 		const scope = this.chat;
 		if (this.host.getGraph() && this.consent !== scope && !this.allowed()[this.savedUnder]?.length) {
@@ -2688,21 +2793,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const original = this.transcript;
 		const valid = () => live === this.live && scope === this.chat && this.transcript === original && !this.guide;
 		try {
-			let session = action === 'continue' ? this.lastSession?.id : original.sessionID;
-			if (action === 'history') {
-				const search = await window.showInputBox({title:'Search this project’s conversations', placeHolder:'Enter a search or press Enter for recent conversations'});
-				if (search === undefined || !valid()) { return; }
-				const rows = await connection.history(search.trim() || undefined);
-				if (!valid()) { return; }
-				if (!rows.length) { this.notice('No matching conversations.'); return; }
-				session = (await window.showQuickPick(rows.map(row => ({label:row.title, id:row.id})), {title:'Resume conversation'}))?.id;
-			}
+			let session = action === 'open' ? chosen : action === 'continue' ? this.lastSession?.id : original.sessionID;
 			if (!session || !valid()) { return; }
 			let restored = await connection.read(session);
 			if (!valid()) { return; }
-			if (!restored.model || restored.model.providerID !== BRIDGE_PROVIDER_ID || !this.models.some(m => m.id === restored.model?.id)) {
-				this.notice('Reconnect the original model to continue this conversation.', 'warning');
-				return;
+			// Two engines on one chat would both answer, and neither would know what the other did.
+			const copied = !!restored.elsewhere && (action === 'open' || action === 'continue');
+			if (copied) {
+				session = (await connection.branch(session)).id;
+				restored = await connection.read(session);
 			}
 			if (action === 'branch' || action === 'rewind') {
 				let before: string | undefined;
@@ -2715,14 +2814,19 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				session = (await connection.branch(session, before)).id;
 				restored = await connection.read(session);
 			}
-			if (!valid() || !restored.model || restored.model.providerID !== BRIDGE_PROVIDER_ID || !this.models.some(m => m.id === restored.model?.id)) { return; }
+			if (!valid()) { return; }
 			this.approvedModel = undefined;
-			this.model = modelKey({ ...restored.model, name: '' });
+			// When its model is gone, the chat can still be read, and goes on with the model that is chosen now.
+			const used = restored.model && this.models.find(m => modelKey(m) === modelKey({ ...restored.model!, name: '' }));
+			if (used) { this.model = modelKey(used); }
 			this.agentId = restored.agent;
 			this.queue = [];
 			this.paused = false;
 			this.transcript = {sessionID: session, items: restored.items.map(item => item.kind === 'user' ? { ...item, text: withoutAttached(item.text) } : item.kind === 'assistant' ? { ...item, text: withoutPapers(item.text, false) } : item), busy: false};
-			this.sessionModel = this.model;
+			this.sessionModel = used && sessionKey({ ...used, level: restored.model?.variant });
+			this.aside = undefined;
+			if (copied) { this.notice(l10n.t('An agent is still working on this chat somewhere else, so this is a copy. What you write here does not reach that agent.')); }
+			if (!used) { this.notice(l10n.t('The model of this chat is not connected. Your next message goes to the model that is chosen now.')); }
 			this.rememberSession(session, sessionTitle(restored.items.find(item => item.kind === 'user')?.text ?? ''));
 			void this.measure();
 			this.render();
@@ -2813,7 +2917,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'restoreCenter':
 				await commands.executeCommand('cloudforge.restoreCenter.open');
 				return;
-			case 'history':
+			case 'history': return this.aside === 'chats' ? this.onAction('closeAside', undefined, undefined) : this.openAside('chats');
+			case 'showContext': return this.openAside('context');
+			case 'closeAside': this.aside = undefined; this.render(); return;
+			case 'searchChats': return this.aside === 'chats' ? this.findChats(id ?? '') : undefined;
+			case 'openChat': return id && this.chats?.some(chat => chat.id === id) ? this.browse('open', id) : undefined;
+			case 'sendNow': return this.sendNow(Number(id));
 			case 'continue':
 			case 'branch':
 			case 'rewind':
@@ -3063,6 +3172,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	async newChat(): Promise<void> {
 		this.chatGeneration++;
+		this.aside = undefined;
 		this.guide?.clear();
 		this.guide = undefined;
 		this.queue = [];
@@ -3155,7 +3265,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const architecture = graph ? { name: this.host.architectureName() ?? graph.architectureId, blocks: graph.nodes.length, problems: graph.diagnostics.length } : undefined;
 		const state = renderEngineState(this.engine, this.models.length > 0);
 		const comments = architecture && !state ? renderComments(this.comments.filter(c => !c.resolved), this.focusedComment) : '';
-		const queue = this.queue.map(({ text }, i) => '<div class="note">' + escapeHtml(text) + ' <button data-action="up" data-id="' + i + '">Move up</button> <button data-action="remove" data-id="' + i + '">Remove</button></div>').join('');
+		const queue = this.queue.map(({ text }, i) => '<div class="note">' + escapeHtml(text) + (this.transcript.busy && !this.compacting ? ' <button data-action="sendNow" data-id="' + i + '" title="The agent reads it before its next step">Send now</button>' : '') + ' <button data-action="up" data-id="' + i + '">Move up</button> <button data-action="remove" data-id="' + i + '">Remove</button></div>').join('');
 		this.guide?.selectResource(this.canvasSelection);
 		const items = this.transcript.items;
 		const parts: ThreadPart[] = [];
@@ -3180,6 +3290,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			}
 			add('queue', queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : '');
 		}
+		const chosen = this.selectedModel();
 		const message = {
 			type: 'render',
 			busy: this.guide?.busy ?? this.transcript.busy,
@@ -3195,8 +3306,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			agentId: this.agentId,
 			models: this.offered(),
 			modelKey: this.activeModelKey,
+			levels: chosen?.levels?.length ? [{ value: '', label: l10n.t('Usual thinking') }, ...chosen.levels.map(level => ({ value: level, label: levelName(level) }))] : [],
+			level: chosen?.level ?? '',
 			context: this.fill
 		};
+		const aside = this.asideParts();
 		if (graph && this.canvasOpen) {
 			// The canvas shows the conversation of the side panel. Only the first page differs.
 			const conversation = parts.map(part => part.key === 'empty' ? { key: part.key, html: renderCanvasEmpty(items.length === 0 ? this.lastSession?.title : undefined, graph.nodes.length === 0) } : part);
@@ -3219,7 +3333,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				this.sentStudy.set(webview, delta.next);
 				study = { order: delta.order, changed: delta.changed, tutor: page.tutor, examining: page.examining, seconds: page.seconds };
 			}
-			void webview.postMessage({ ...message, order, changed, study });
+			const before = this.sentAside.get(webview);
+			const beside = aside && threadDelta(before?.page === this.aside ? before!.parts : new Map(), aside);
+			if (beside) { this.sentAside.set(webview, { page: this.aside!, parts: beside.next }); } else { this.sentAside.delete(webview); }
+			void webview.postMessage({ ...message, order, changed, study, aside: beside && { page: this.aside, order: beside.order, changed: beside.changed } });
 		}
 	}
 
