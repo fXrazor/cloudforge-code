@@ -5,9 +5,10 @@
 // The colours of the project graph. Each one can be told apart on a light and on a dark page (3:1 or more on both), and
 // none is close to the red of the chosen item. Pages and files are sheets of paper and notes are squares, so that a colour never says it alone.
 import { shortName, type GraphChoice, type GraphItem, type ProjectGraph } from '../../../src/projectGraph/projectGraphModel.ts';
+import type { Checks } from '../../../src/projectGraph/checks.ts';
 import { typeAt } from '../../../src/documents/pageTypes.ts';
 import type { Glyph } from '../documents/graphGlyphs.ts';
-import type { Look } from '../documents/graphPainter.ts';
+import { markColours, type Look } from '../documents/graphPainter.ts';
 import { inferLayerFromType, type InfrastructureLayer } from '../providerKnowledge.ts';
 
 const grey = '#8a92a3'; const palette = ['#ea7317', '#0e9f8e', '#3b82f6', '#8b5cf6', '#b7860b', '#3f9b4f', '#0891b2', '#c050d0', '#a0714f', '#6b7fd7'];
@@ -23,7 +24,7 @@ const services: Record<InfrastructureLayer, Look> = {
 const writtenLook = (item: GraphItem) => item.kind === 'page' || item.kind === 'section' ? pageLook(item) : written[item.kind];
 const typeOf = (item: GraphItem) => item.title.replace(/^data\./, '').split('.')[0];
 
-export function itemLooks(graph: ProjectGraph, choice: GraphChoice): (at: number) => Look {
+export function itemLooks(graph: ProjectGraph, choice: GraphChoice, checks?: Checks): (at: number) => Look {
 	// The sign says what kind it is, whatever the colours stand for.
 	const shape = (item: GraphItem) => { const own = writtenLook(item); const glyph = own ? own.glyph : item.title.startsWith('module.') ? 'module' as const : services[inferLayerFromType(typeOf(item))].glyph; return { ...(own?.square ? { square: true } : {}), ...(own?.sheet ? { sheet: true } : {}), ...(glyph ? { glyph } : {}) }; };
 	if (choice.colours === 'kind' || choice.colours === 'service') {
@@ -35,6 +36,10 @@ export function itemLooks(graph: ProjectGraph, choice: GraphChoice): (at: number
 	if (choice.colours === 'open') {
 		const about = new Set(graph.architectures.flatMap(item => item.points).filter(point => point.kind !== 'turnedDown').flatMap(point => point.about));
 		return at => about.has(at) ? { label: 'Something is open', colour: '#ea7317', ...shape(graph.items[at]) } : { label: 'Nothing open', colour: grey, ...shape(graph.items[at]) };
+	}
+	if (choice.colours === 'checks') {
+		const names = { error: 'Has an error', warning: 'Has a warning' }; const unchecked = new Set(checks?.unchecked);
+		return at => { const item = graph.items[at]; const level = checks?.worst.get(at); return level ? { label: names[level], colour: markColours[level], ...shape(item) } : { label: item.architecture !== undefined && unchecked.has(item.architecture) ? 'Not checked' : 'Nothing found', colour: item.architecture !== undefined && unchecked.has(item.architecture) ? '#6b7fd7' : grey, ...shape(item) }; };
 	}
 	const label = (item: GraphItem): string | undefined => {
 		const own = item.architecture === undefined ? undefined : graph.architectures[item.architecture];

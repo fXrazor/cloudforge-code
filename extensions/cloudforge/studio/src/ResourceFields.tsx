@@ -30,7 +30,7 @@ import { MetaArguments } from './MetaArguments.tsx';
 import { ResourceOutputs } from './ResourceOutputs.tsx';
 import { ResourceLinks } from './ResourceLinks.tsx';
 import type { AssociationOption } from './resourceLinks.ts';
-import { bindingKey, canBindField, eligibleReferenceTargets, hasRefBinding, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
+import { findResourceBlock, bindingKey, canBindField, eligibleReferenceTargets, hasRefBinding, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
 import { cloudName, hasNameArgument, namePatch, resourceTitle } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
 import { addressHint, addressRanges, AZURE_SUBNET_DELEGATIONS, blockHints, buildDelegationBlock, formatUtilizationLabel, inlineSubnetsToConvert, ipv4Range, ipv6Range, networkAddressPlan, nextFreeRange, planMultiAzSubnets, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
@@ -59,7 +59,7 @@ import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { classifyFieldTier, groupFieldsByTier, isConnectionField, requiredProgress, sectionOpenState, type FormTier } from './formTiers.ts';
 import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, pickedValuePatch, terraformValueText, withExtraFieldValue, withoutExtraFieldValue } from './additionalTerraform.ts';
-import { isSensitiveExpression, isSensitiveProperty, type VariableDefinition } from './variables.ts';
+import { isPlainSecret, isSensitiveExpression, isSensitiveProperty, type VariableDefinition } from './variables.ts';
 
 // Visibility only: leave optional capacity unset until the user supplies a value.
 const primaryParameters: Readonly<Record<string, readonly string[]>> = {
@@ -232,6 +232,15 @@ function quickStartFills(resource: Resource, block: ResourceBlock, fields: reado
 	return fields.flatMap(name => { const target: FieldTarget = { kind: 'block', blockId: block.id, name }; const quick = quickStartHint(resource, typeName, fieldTargetPath(resource, target).join('.'), target, block.values[name] ?? ''); return quick ? [[name, quick.suggestion] as [string, string]] : []; });
 }
 
+/** The patch that gives one setting or block field a new value. */
+function withValue(resource: Resource, target: Extract<FieldTarget, { kind: 'setting' | 'block' }>, value: string): Partial<Resource> {
+	if (target.kind === 'setting') { return { settings: { ...resource.settings, [target.name]: value } }; }
+	const blocks = structuredClone(resource.blocks);
+	const block = findResourceBlock(blocks, target.blockId);
+	if (block) { block.values[target.name] = value; }
+	return { blocks };
+}
+
 function fieldState(resource:Resource,architecture:Architecture|undefined,target:FieldTarget,dispatch:Dispatch<Action>,onManageVariables?:()=>void,onRevealResource?:(id:string)=>void,liveSchemas?:LiveSchemaMap,onConfigureTerraform?:(query?:string)=>void) {
 	const path = fieldTargetPath(resource,target);
 	const blockId = target.kind === 'block' ? target.blockId : undefined;
@@ -242,7 +251,15 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 	const extra = extraFieldValue(resource,target);
 	const credential = resource.blockKind === 'data' ? undefined : credentialField(resourceDefinition(resource).type, path.join('.'));
 	const sensitiveVarType: VariableDefinition['type'] = definition?.type === 'map' ? 'map(string)' : definition?.type === 'list' ? 'list(string)' : 'string';
-	return {path:path.join('.'),...(credential?{credential,keyName:terraformIdentifier(resource)}:{}),docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:sensitiveVarType,description:'Sensitive value for '+resourceTitle(resource, architecture)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
+	const others = (resource.plainSecrets ?? []).filter(item => item !== key);
+	const own = target.kind === 'block' ? findResourceBlock(resource.blocks, target.blockId)?.values[target.name] : target.kind === 'setting' ? resource.settings[target.name] : undefined;
+	// A secret list or map has no text of its own to write: it goes through a variable of its type.
+	const plainSecret = target.kind !== 'setting' && target.kind !== 'block' || sensitiveVarType !== 'string' ? undefined : {
+		accepted: !!own && isPlainSecret(resource, key, own),
+		inFile: !!resource.setInFile?.includes(key),
+		onWrite: (value: string) => dispatch({ type: 'update', id: resource.id, patch: { plainSecrets: [...others, key], ...withValue(resource, target, value) } }),
+	};
+	return {path:path.join('.'),...(credential?{credential}:{}),keyName:terraformIdentifier(resource),owner:resource.id,plainSecret,docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:sensitiveVarType,description:'Sensitive value for '+resourceTitle(resource, architecture)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});if(own&&!isSensitiveExpression(own)&&(target.kind==='setting'||target.kind==='block')){dispatch({type:'update',id:resource.id,patch:{plainSecrets:others.length?others:undefined,...withValue(resource,target,'')}});}dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
 		...(extra!==undefined?{terraform:{expression:terraformValueText(extra),onConfigure:onConfigureTerraform?()=>onConfigureTerraform(path.at(-1)):undefined,
 			onUnlink:()=>{const next=withoutExtraFieldValue(resource,target);if(next!==undefined){dispatch({type:'update',id:resource.id,patch:{terraformExtras:next??undefined}});}},
 			architecture,onRevealResource,onManageVariables,

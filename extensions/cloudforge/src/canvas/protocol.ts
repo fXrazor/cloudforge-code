@@ -261,6 +261,8 @@ export interface SaveAllFile {
 	readonly removeAddresses?: readonly string[];
 	readonly renames?: readonly { readonly from: string; readonly to: string }[];
 	readonly baseContents?: string;
+	/** The person chose to write a secret in this file as it is. */
+	readonly allowSecrets?: true;
 }
 
 export interface SaveAllPreviewFile {
@@ -1618,7 +1620,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'canvasChecks'; readonly findings: readonly CanvasCheckFinding[] }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
-	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true }
+	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true; readonly allowSecrets?: true }
 	/** `auto`: written by Studio Auto mode, so history groups a typing session into one revision. */
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
@@ -2386,8 +2388,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 					? { ...base, action, value: value.value, ...(file ? { file } : {}) } : undefined;
 			}
 			if (action === 'store' || action === 'forget' || action === 'inventory' || action === 'copy') {
-				if (value.value !== undefined || file !== undefined && (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))) { return undefined; }
-				return { ...base, action, ...(file ? { file } : {}) };
+				// The person can type a secret in a field and have it sealed. Without a value the host asks for it.
+				const typed = action === 'store' && value.value !== undefined;
+				if (typed ? typeof value.value !== 'string' || !value.value.trim() || value.value.length > 1800 || value.value.includes('\0') : value.value !== undefined) { return undefined; }
+				if (file !== undefined && (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))) { return undefined; }
+				return { ...base, action, ...(file ? { file } : {}), ...(typed ? { value: value.value } : {}) };
 			}
 			if (action === 'claimState') { return typeof file === 'string' && /^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file) && value.value === undefined ? { ...base, action, file } : undefined; }
 			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
@@ -2482,6 +2487,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return {
 					type: 'requestDraftSavePreview', fileName: value.fileName, contents: value.contents,
 					...(value.focusedOnly === true ? { focusedOnly: true } : {}),
+					...(value.allowSecrets === true ? { allowSecrets: true } : {}),
 					...(typeof base === 'string' ? { baseContents: base } : {}),
 					...(Array.isArray(remove) && remove.length ? { removeAddresses: [...remove as string[]] } : {}),
 					...(Array.isArray(renames) && renames.length ? { renames: (renames as { from: string; to: string }[]).map(({ from, to }) => ({ from, to })) } : {}),
@@ -2526,6 +2532,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 					...(parsed.baseContents !== undefined ? { baseContents: parsed.baseContents } : {}),
 					...(parsed.removeAddresses ? { removeAddresses: parsed.removeAddresses } : {}),
 					...(parsed.renames ? { renames: parsed.renames } : {}),
+					...(parsed.allowSecrets ? { allowSecrets: true as const } : {}),
 				});
 			}
 			if (total > MAX_SAVE_ALL_CHARS) {

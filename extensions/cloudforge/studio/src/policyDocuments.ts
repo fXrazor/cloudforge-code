@@ -156,7 +156,8 @@ function parseText(text: string): PolicyRead {
 	// A form value can hold an interpolation such as a catalogue default: "${jsonencode({...})}".
 	const interpolation = /^\$\{([\s\S]*)\}$/.exec(text.trim());
 	if (interpolation && !text.trim().startsWith('${"')) { return readExpression(interpolation[1]); }
-	try { return { state: 'json', value: JSON.parse(text) as Json, origin: 'literal' }; }
+	// A form holds the plain text `${aws:username}` as `$${aws:username}`. Writing the policy adds the second "$" again.
+	try { return { state: 'json', value: JSON.parse(text.replace(/\$\$\{([^{}]*)\}/g, (all, inner: string) => iamVariable(inner.trim()) ? '${' + inner + '}' : all)) as Json, origin: 'literal' }; }
 	catch (error) { return { state: 'invalid', text, error: error instanceof Error ? error.message : 'Not valid JSON' }; }
 }
 

@@ -4,13 +4,13 @@ import { schemaKey } from './liveSchema.ts';
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { isSensitiveExpression, isSensitiveProperty } from './variables.ts';
+import { isPlainSecret, isSensitiveExpression, isSensitiveProperty } from './variables.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition, providerRegions } from './fixture.ts';
 import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { collectRefs, emptyProject, isExpr, isRef, type ArchNode, type Project, type Value } from './cloudlab-core/model.ts';
 import { generate, nodeBlock } from './cloudlab-core/terraform.ts';
-import { blockToConfig, parseHcl, type HclBlock } from './cloudlab-core/hcl.ts';
+import { blockToConfig, parseHcl, quote, type HclBlock } from './cloudlab-core/hcl.ts';
 import { bindingKey, boundVariable, variableBindingExpression, regionAttribute, fieldAliases as aliases, type FieldTarget, listEntryExpression } from './fieldBindings.ts';
 import { inheritedReferences, resourceAncestors, resourceById } from './resourceHierarchy.ts';
 import { attributeSyntaxAsBlocks, includeAdditionalTerraform, resourceFromTerraform } from './additionalTerraform.ts';
@@ -72,6 +72,16 @@ function valueFor(text: string, attr?: Pick<AttrDef, 'type'>): Value {
 	return text;
 }
 
+/**
+ * A secret is written as a reference. Typed text is only written when the person chose that for the field, and
+ * then as text: `${` in a password is not the start of an expression. Any other text becomes the variable `input`.
+ */
+function secretFor(resource: Resource, target: FieldTarget, text: string, input: string): Value {
+	if (!text.trim()) { return ''; }
+	if (isSensitiveExpression(text)) { return { $expr: text.trim() }; }
+	return isPlainSecret(resource, bindingKey(target), text) ? { $expr: quote(text.replace(/\$\{/g, () => '$${')) } : { $expr: 'var.' + input };
+}
+
 /** `prevent_destroy = false` and `create_before_destroy = false` are Terraform's defaults: the form writes nothing. */
 function withoutDefaultLifecycle(block: HclBlock): HclBlock {
 	const blocks = block.blocks.flatMap(child => {
@@ -104,6 +114,16 @@ function projectionNode(resource: Resource): ArchNode {
 		name: resource.terraformName ?? identifier(resource.name), label: resource.name, x: resource.positions.visual.x, y: resource.positions.visual.y,
 		w: 112, h: 92, config: {}, optional: [], file: resourceSourceFile(resource), extra: metaExtra(resource.meta), outputs: [], hiddenRefs: [],
 	};
+}
+
+/** Whether a file of the design holds a secret that the person chose to write there. */
+export function acceptsSecrets(architecture: Architecture, fileName: string): boolean {
+	return architecture.resources.some(resource => {
+		if (!resource.plainSecrets?.length || resourceSourceFile(resource) !== fileName) { return false; }
+		const typed = (values: Record<string, string>, target: (name: string) => FieldTarget) => Object.entries(values).some(([name, text]) => isPlainSecret(resource, bindingKey(target(name)), text) && !isSensitiveExpression(text));
+		const inBlocks = (blocks: ResourceBlock[]): boolean => blocks.some(block => typed(block.values, name => ({ kind: 'block', blockId: block.id, name })) || inBlocks(block.blocks));
+		return typed(resource.settings, name => ({ kind: 'setting', name })) || inBlocks(resource.blocks);
+	});
 }
 
 /** Compute the legacy generator's input; never keep a second editable Project store. */
@@ -149,8 +169,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 				const liveAttr = liveAttrs ? attribute(liveAttrs, path) : undefined;
 				const attr = liveAttr ?? attribute(def?.attributes, path) ?? resource.catalogue?.fields.find(field => field.name === key);
 				const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive);
-				const sensitiveFallback = isSensitiveExpression(text) ? { $expr: text.trim() } : { $expr: 'var.' + node.name + '_' + path.join('_') };
-				const resolved = resolve({ kind: 'setting', name: key }, sensitive ? sensitiveFallback : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type });
+				const resolved = resolve({ kind: 'setting', name: key }, sensitive ? secretFor(resource, { kind: 'setting', name: key }, text, node.name + '_' + path.join('_')) : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type });
 				// A blank field is unset, not "": Terraform rejects empty names, IDs and SKUs (Form Build Terraform).
 				if (resolved === '') { continue; }
 				set(node.config, path, resolved);
@@ -161,7 +180,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 					const entries = items.filter(block => block.type === type); const repeat = attribute(def?.attributes, [...prefix, type])?.repeat ?? entries.length > 1;
 					const values = entries.map((block, index) => {
 						const path = [...prefix, type, ...(repeat ? [String(index)] : [])]; const value: Record<string, Value> = {};
-						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const liveAttr = liveAttrs ? attribute(liveAttrs, [...path, field]) : undefined; const attr = liveAttr ?? attribute(def?.attributes, [...path, field]); const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive); const sensitiveFallback = isSensitiveExpression(text) ? { $expr: text.trim() } : { $expr: 'var.' + node.name + '_' + [...path, field].join('_') }; value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, sensitive ? sensitiveFallback : valueFor(text, attr), attr); if (value[field] === '') { delete value[field]; continue; } list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
+						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const liveAttr = liveAttrs ? attribute(liveAttrs, [...path, field]) : undefined; const attr = liveAttr ?? attribute(def?.attributes, [...path, field]); const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive); value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, sensitive ? secretFor(resource, { kind: 'block', blockId: block.id, name: key }, text, node.name + '_' + [...path, field].join('_')) : valueFor(text, attr), attr); if (value[field] === '') { delete value[field]; continue; } list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
 						blocks(block.blocks, value, path); return value;
 					}); config[type] = repeat ? values : values[0];
 				}

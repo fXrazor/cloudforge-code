@@ -19,6 +19,7 @@
 import { parseDoc } from './elementDocs.ts';
 import { nodeAddress, resourceAddresses } from './resourceIdentity.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
+import { withoutBlocks } from './cloudlab-core/hcl.ts';
 import { catalogueIconFor } from './catalogue.ts';
 import { coreIcon } from './coreIcons.ts';
 import type { Architecture, DesignConnection, Position, Provider, Resource, ResourceBlock, ResourceKind } from './model.ts';
@@ -33,8 +34,9 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { rebaseSnapshot } from './historyRebase.ts';
 import { containerRules } from './containerRules.ts';
 import { drawnDimensions, fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
-import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
+import { acceptsSecrets, projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { undeclaredInputs } from './inputFindings.ts';
 import { variableTerraformEdits } from './projectFiles.ts';
 import type { FileVariable } from './resourceValues.ts';
 import { restoreBoard, serializeBoard } from './boardState.ts';
@@ -263,7 +265,9 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(isData ? { blockKind: 'data' as const } : {}),
 		...(catalogue ? { catalogue } : {}),
 		provider,
-		name: node.name,
+		// The graph only knows the Terraform name. The `name` argument follows with the values, and what the file said last
+		// stands until then: without it, a name that is being typed would look changed on both sides.
+		name: preserved?.terraformName === node.name ? preserved.name : node.name,
 		terraformName: node.name,
 		...(node.sourceFile ? { sourceFile: node.sourceFile } : preserved?.sourceFile ? { sourceFile: preserved.sourceFile } : {}),
 		...(node.sourceLine !== undefined ? { sourceLine: node.sourceLine } : preserved?.sourceLine !== undefined ? { sourceLine: preserved.sourceLine } : {}),
@@ -272,6 +276,8 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		settings: oneSettingPerArgument({ ...defaultSettings, ...preservedSettings }),
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
+		...(preserved?.setInFile ? { setInFile: [...preserved.setInFile] } : {}),
+		...(preserved?.plainSecrets ? { plainSecrets: [...preserved.plainSecrets] } : {}),
 		...(preserved?.meta ? { meta: structuredClone(preserved.meta) } : {}),
 		...(preserved?.fieldBindings ? { fieldBindings: structuredClone(preserved.fieldBindings) } : {}),
 		...(preserved?.resourceRefs ? { resourceRefs: structuredClone(preserved.resourceRefs) } : {}),
@@ -1076,6 +1082,10 @@ export function projectHostDiagnostics(
 	validationRun?: HostValidationRun | null,
 	engineValidateReport?: HostEngineValidateReport | null
 ): HostDiagnostic[] {
+	// Findings about files that have changed since are history. They stay out until the check runs again.
+	const current = <T>(report: T | null | undefined, revision: string | undefined) => !snapshot || !revision || revision === snapshot.sourceRevision ? report : undefined;
+	validationRun = current(validationRun, validationRun?.capturedRevision);
+	engineValidateReport = current(engineValidateReport, engineValidateReport?.sourceRevision);
 	const out: HostDiagnostic[] = [];
 	const fallbackResourceId = architecture.resources[0]?.id ?? '';
 
@@ -1117,7 +1127,13 @@ export function projectHostDiagnostics(
 	}
 
 	if (engineValidateReport) {
+		// Studio checks the inputs itself, once for each variable. The engine names one for every place that uses it.
+		const undeclared = new Set(engineValidateReport.diagnostics.length ? undeclaredInputs(architecture) : []);
 		engineValidateReport.diagnostics.forEach((diag, index) => {
+			const input = /^Reference to undeclared input variable/i.test(diag.summary) ? /variable (?:with the name )?"([^"]+)"/.exec(diag.detail ?? '')?.[1] : undefined;
+			if (input && undeclared.has(input)) {
+				return;
+			}
 			const location = diag.filename ? `${diag.filename}${diag.line ? ':' + diag.line : ''}` : undefined;
 			out.push({
 				id: `cli:${engineValidateReport.engine}:${index}:${diag.summary}`,
@@ -1247,7 +1263,7 @@ export function buildDraftSavePayload(
 	selectedResourceId?: string,
 	snapshot?: HostGraphSnapshot | null,
 	baseline?: Architecture | null
-): { readonly fileName: string; readonly contents: string; readonly baseContents?: string } & SourceChanges {
+): { readonly fileName: string; readonly contents: string; readonly baseContents?: string; /** The person chose to write a secret in this file. */ readonly allowSecrets?: true } & SourceChanges {
 	const safeName = fileName && /^[A-Za-z0-9._-]+\.tf$/i.test(fileName) && !fileName.startsWith('.')
 		? fileName
 		: defaultTargetTfFile(architecture, selectedResourceId);
@@ -1266,6 +1282,7 @@ export function buildDraftSavePayload(
 	return {
 		fileName: safeName,
 		contents,
+		...(acceptsSecrets(architecture, safeName) ? { allowSecrets: true as const } : {}),
 		...withOutputRenames(sourceChanges(architecture, snapshot, safeName), architecture, baseline, safeName),
 		// What the canvas generated for this file when it loaded it: the service then applies only
 		// what changed since, so canvas defaults never overwrite values in the file.
@@ -1325,6 +1342,25 @@ export function adoptSavedFiles(baseline: Architecture, saved: Architecture, fil
 	return { ...baseline, resources };
 }
 
+/**
+ * What a live save wrote when it left deletions for the person to review: the deleted resources are still in
+ * the file, so the next baseline keeps them and the canvas goes on showing them as deleted and not saved.
+ */
+export function withUnsavedRemovals(saved: Architecture, baseline: Architecture, fileName: string): Architecture {
+	const known = new Set(saved.resources.map(resource => resource.id));
+	const removed = baseline.resources.filter(resource => !known.has(resource.id) && resourceSourceFile(resource) === fileName);
+	return removed.length ? { ...saved, resources: [...saved.resources, ...removed] } : saved;
+}
+
+/**
+ * A save that leaves the deletions out: they wait for the person's review. The text the canvas loaded must not have
+ * those blocks either, or the service sees that the draft misses them and still takes it as a deletion.
+ */
+export function withoutRemovals<T extends DraftSavePayload>(payload: T): T {
+	if (!payload.removeAddresses.length) { return payload; }
+	return { ...payload, removeAddresses: [], ...(payload.baseContents ? { baseContents: withoutBlocks(payload.baseContents, new Set(payload.removeAddresses)) } : {}) };
+}
+
 export type DraftSavePayload = ReturnType<typeof buildDraftSavePayload>;
 
 /**
@@ -1351,6 +1387,7 @@ export interface SaveAllBatchEntry {
 	readonly removeAddresses?: readonly string[];
 	readonly renames?: readonly { readonly from: string; readonly to: string }[];
 	readonly baseContents?: string;
+	readonly allowSecrets?: true;
 }
 
 export function changedFilePayloads(
@@ -1376,12 +1413,14 @@ export function changedFilePayloads(
 		if (!edit && contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
 			continue;
 		}
+		const allowed = acceptsSecrets(architecture, fileName) ? { allowSecrets: true as const } : {};
 		payloads.push(edit ? {
+			...allowed,
 			fileName, renames: changes.renames,
 			contents: [contents, ...edit.contents].filter(Boolean).join('\n\n'),
 			baseContents: [baseContents, ...edit.base].filter(Boolean).join('\n\n'),
 			removeAddresses: [...changes.removeAddresses, ...edit.removeAddresses]
-		} : { fileName, contents, ...changes, baseContents });
+		} : { ...allowed, fileName, contents, ...changes, baseContents });
 	}
 	return payloads;
 }
@@ -1415,6 +1454,7 @@ export function planSaveAllBatch(
 		...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
 		...(payload.renames.length ? { renames: payload.renames } : {}),
 		...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
+		...(payload.allowSecrets ? { allowSecrets: true as const } : {}),
 	}));
 	for (const addition of additions) {
 		const index = files.findIndex(file => file.fileName.toLowerCase() === addition.fileName.toLowerCase());

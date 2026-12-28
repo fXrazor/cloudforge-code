@@ -208,6 +208,8 @@ test('round-trip form -> Terraform -> reopen preserves every input kind includin
 	const type = 'azurerm_linux_virtual_machine_scale_set';
 	const base = { ...makeResource(type, 'azurerm'), terraformName: 'example' };
 
+	// The service gives plain text without the second "$" of "$${".
+	const asTheServiceReads = (value: unknown): unknown => value === undefined ? value : JSON.parse(JSON.stringify(value).replace(/\$\$\{/g, () => '${'));
 	const roundTrip = (settings: Record<string, string>, expectedForm: Record<string, string | undefined>, expectedParsed: Record<string, unknown>) => {
 		const res: Resource = { ...base, settings: { sku: 'Standard_D2s_v3', ...settings } };
 		const arch = { name: 'T', resources: [res], items: [], connections: [] };
@@ -220,7 +222,7 @@ test('round-trip form -> Terraform -> reopen preserves every input kind includin
 		// Simulate reopening from file via hydrateResourceValues
 		const fileAttrs: Record<string, { kind: 'literal'; value: unknown }> = {};
 		for (const [k, v] of Object.entries(block.attrs)) {
-			fileAttrs[k] = { kind: 'literal', value: v };
+			fileAttrs[k] = { kind: 'literal', value: asTheServiceReads(v) };
 		}
 		const emptyRes: Resource = { ...base, settings: { sku: 'Standard_D2s_v3' } };
 		const graph = {
@@ -244,7 +246,9 @@ test('round-trip form -> Terraform -> reopen preserves every input kind includin
 	roundTrip({ admin_username: 'say "hello" and \'hi\'' }, { admin_username: 'say "hello" and \'hi\'' }, { admin_username: 'say "hello" and \'hi\'' });
 	roundTrip({ admin_username: 'C:\\Users\\dale\\file\\' }, { admin_username: 'C:\\Users\\dale\\file\\' }, { admin_username: 'C:\\Users\\dale\\file\\' });
 	roundTrip({ admin_username: 'line1\nline2\nline3' }, { admin_username: 'line1\nline2\nline3' }, { admin_username: 'line1\nline2\nline3' });
-	roundTrip({ admin_username: '${var.literal}' }, { admin_username: '${var.literal}' }, { admin_username: '${var.literal}' });
+	// "${" in a form starts an expression, as in a name like "app-${var.environment}". "$${" is the plain text.
+	roundTrip({ admin_username: '${var.reference}' }, {}, { admin_username: { $expr: 'var.reference' } });
+	roundTrip({ admin_username: 'app-${var.reference}' }, {}, { admin_username: { $expr: '"app-${var.reference}"' } });
 	roundTrip({ admin_username: '$${double}' }, { admin_username: '$${double}' }, { admin_username: '$${double}' });
 	roundTrip({ admin_username: '%{if true}yes%{endif}' }, { admin_username: '%{if true}yes%{endif}' }, { admin_username: '%{if true}yes%{endif}' });
 	roundTrip({ admin_username: '0' }, { admin_username: '0' }, { admin_username: '0' });
@@ -260,12 +264,12 @@ test('round-trip form -> Terraform -> reopen preserves every input kind includin
 	roundTrip({}, { overprovision: '' }, { overprovision: undefined });
 
 	// List & Map with quotes, line breaks, empty values, and ${
-	const specialList = JSON.stringify(['a"b', 'line1\nline2', '${x}']);
-	roundTrip({ zones: specialList }, { zones: specialList }, { zones: ['a"b', 'line1\nline2', '${x}'] });
+	const specialList = JSON.stringify(['a"b', 'line1\nline2', '$${x}']);
+	roundTrip({ zones: specialList }, { zones: specialList }, { zones: ['a"b', 'line1\nline2', '$${x}'] });
 	roundTrip({ zones: '[]' }, { zones: '[]' }, { zones: [] });
 
-	const specialMap = JSON.stringify({ env: 'prod', empty: '', quote: 'a"b', nl: 'x\ny', interp: '${foo}' });
-	roundTrip({ tags: specialMap }, { tags: specialMap }, { tags: { env: 'prod', empty: '', quote: 'a"b', nl: 'x\ny', interp: '${foo}' } });
+	const specialMap = JSON.stringify({ env: 'prod', empty: '', quote: 'a"b', nl: 'x\ny', interp: '$${foo}' });
+	roundTrip({ tags: specialMap }, { tags: specialMap }, { tags: { env: 'prod', empty: '', quote: 'a"b', nl: 'x\ny', interp: '$${foo}' } });
 	roundTrip({ tags: '{}' }, { tags: '{}' }, { tags: {} });
 
 	// Data source round-trip: must write its arguments and never drop them to an empty block

@@ -36,7 +36,7 @@ const NAMES: Record<string, string> = {
 	settings: 'Settings', value: 'Value', type: 'Type', description: 'Description',
 };
 /** Bookkeeping that follows from another change and says nothing by itself. */
-const QUIET = new Set(['id', 'positions', 'settings', 'fieldBindings', 'resourceRefs', 'catalogue', 'sourceLine', 'hasSource', 'inheritanceOverrides', 'origin']);
+const QUIET = new Set(['id', 'positions', 'settings', 'fieldBindings', 'resourceRefs', 'catalogue', 'sourceLine', 'hasSource', 'plainSecrets', 'setInFile', 'inheritanceOverrides', 'origin']);
 
 const same = (left: unknown, right: unknown): boolean => left === right || JSON.stringify(left) === JSON.stringify(right);
 const plain = (key: string): string => NAMES[key] ?? key.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase());
