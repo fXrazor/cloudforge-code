@@ -30,6 +30,8 @@ The Studio top bar keeps its height. On a wide window the Export bar stays on th
 
 ## Export bar drops under on a narrow window, 28 December 2026
 
+Pull request 179. Merged. No installer.
+
 The taller top bar was taken back out. On a wide window the Export bar stays on the right, on the same line as the CloudForge bar.
 
 When the window is 1200 pixels wide or narrower, and still wide enough to show the icon bar (above 580 pixels), the Export bar moves onto the line underneath and stays on the right. The CloudForge bar then uses the full width, so a long architecture name and the warning and issue pills are not squeezed. The panels move down only in that range, so they are not covered by the second line. Below 580 pixels the compact menu is unchanged.
