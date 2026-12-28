@@ -38,7 +38,7 @@ Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged
 
 ## Every form checked on screen, plus Kubernetes, Entra ID and data sources, 28 December 2026
 
-Antigravity, branch `fXrazor/improve-form-validation-block`, draft pull request (not merged, no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
+Antigravity, branch `fXrazor/improve-form-validation-block`, pull request 173 (no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
 
 What was fixed, in order of how many people meet it:
 - **Numbers now take only numbers** (all 11,730+ number inputs in `SchemaField.tsx`, `LiteralFields.tsx`, `ListEntries.tsx` changed from `type="text"` to `type="number" step="any"`). Also fixed `sensitiveNames.ts` so 45 numeric settings containing "password" or "token" (such as `minimum_password_length`, `max_tokens`, `access_token_validity`) are no longer blocked as secrets.
