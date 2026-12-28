@@ -26,6 +26,27 @@ Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 s
 
 Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
 
+The Studio top bar keeps its height. On a wide window the Export bar stays on the right. On a window 1200 pixels wide or narrower it drops under the CloudForge bar.
+
+## Export bar drops under on a narrow window, 28 December 2026
+
+Pull request 179. Merged. No installer.
+
+The taller top bar was taken back out. On a wide window the Export bar stays on the right, on the same line as the CloudForge bar.
+
+When the window is 1200 pixels wide or narrower, and still wide enough to show the icon bar (above 580 pixels), the Export bar moves onto the line underneath and stays on the right. The CloudForge bar then uses the full width, so a long architecture name and the warning and issue pills are not squeezed. The panels move down only in that range, so they are not covered by the second line. Below 580 pixels the compact menu is unchanged.
+
+Studio only, `extensions/cloudforge/studio/src/styles.css`. Not opened in the running app. No installer.
+
+## Quiet missing recent-workspace logs in Output > Window, 28 December 2026
+
+Antigravity, branch `fXrazor/fix-missing-recent-workspace` (worktree `E:\Orca\CloudForge-Code\wrasse-2`), merged to `main` (no installer built).
+
+- **Change:** `_isMissingWorkspaceFile` in `src/vs/workbench/contrib/sessions/browser/sessionsRecentWorkspacesService.ts` now logs missing `.code-workspace` entries at `trace` level instead of `info`, matching the rest of `sessions/browser/`. Stale entries stay in **File > Open Recent > More** (for Locate / Recover from History / Remove from List), without printing `[SessionsRecentWorkspaces] A recent workspace no longer exists` into the default **Window** output channel on every startup.
+- **Test:** updated `src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` to assert `warnings: []`, `infos: []`, and `traces: 1`.
+- **Checks:** `corepack pnpm run transpile-client` and `.\scripts\test.bat --run src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` (35 passing). Not run: full typecheck, other suites, packaged Windows installer.
+- **Next:** included in the next Windows installer build alongside the rest of the 28 December `main` commits.
+
 ## What fills the chat, earlier chats and how much a model thinks, 28 December 2026
 
 Branch `claude/project-thread-7l0z7m`, open. Merge it together with the branch of the same name in cloudforge-agent, the engine first. Dale asked for the options of the newest OpenCode app in the workbench chat. Reasons: decisions 68 to 73.

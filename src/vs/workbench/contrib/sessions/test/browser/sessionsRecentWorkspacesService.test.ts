@@ -54,6 +54,7 @@ suite('SessionsRecentWorkspacesService', () => {
 		const removed: URI[][] = [];
 		const warnings: string[] = [];
 		const infos: string[] = [];
+		const traces: string[] = [];
 		let recents = initialRecents;
 		let lookup = initialLookup;
 		let fileProviderAvailable = true;
@@ -72,7 +73,7 @@ suite('SessionsRecentWorkspacesService', () => {
 			getProvider: <T extends ISessionsProvider>(id: string) => providers.find(provider => provider.id === id) as T | undefined,
 			getProviders: () => [...providers],
 		}));
-		instantiationService.stub(ILogService, upcastPartial<ILogService>({ warn: message => warnings.push(message), info: message => infos.push(message) }));
+		instantiationService.stub(ILogService, upcastPartial<ILogService>({ warn: message => warnings.push(message), info: message => infos.push(message), trace: message => traces.push(message) }));
 		instantiationService.stub(IFileService, upcastPartial<IFileService>({
 			onDidChangeFileSystemProviderRegistrations: fileProvidersChanged.event,
 			hasProvider: () => fileProviderAvailable,
@@ -100,7 +101,7 @@ suite('SessionsRecentWorkspacesService', () => {
 		}));
 		const service = disposables.add(instantiationService.createInstance(SessionsRecentWorkspacesService));
 		return {
-			service, storage, reads, removed, warnings, infos, changed, fileProvidersChanged, watched, unwatched,
+			service, storage, reads, removed, warnings, infos, traces, changed, fileProvidersChanged, watched, unwatched,
 			changeFile: (uri: URI) => fileChanges.fire(upcastPartial<FileChangesEvent>({ affects: (resource: URI) => extUri.isEqual(resource, uri) })),
 			ready: () => waitForState(service.historyLoadState, state => state !== 'loading'),
 			refresh(entries = recents) {
@@ -491,9 +492,9 @@ suite('SessionsRecentWorkspacesService', () => {
 		harness.refresh();
 		await harness.ready();
 		assert.deepStrictEqual({
-			entries: snapshot(harness.service), state: harness.service.historyLoadState.get(), warnings: harness.warnings, infos: harness.infos.length, reads: harness.reads.length, removed: harness.removed,
+			entries: snapshot(harness.service), state: harness.service.historyLoadState.get(), warnings: harness.warnings, infos: harness.infos, traces: harness.traces.length, reads: harness.reads.length, removed: harness.removed,
 		}, {
-			entries: [{ uri: firstFolder.toString(), source: 'vscode', checked: false }], state: 'loaded', warnings: [], infos: 1, reads: 2, removed: [],
+			entries: [{ uri: firstFolder.toString(), source: 'vscode', checked: false }], state: 'loaded', warnings: [], infos: [], traces: 1, reads: 2, removed: [],
 		});
 	});
 
