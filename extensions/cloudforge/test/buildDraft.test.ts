@@ -106,6 +106,19 @@ test('what only the providers have is offered with what can be read from it', ()
 	assert.deepEqual([parseOthers(undefined), othersText([])], [[], undefined]);
 });
 
+test('only pinned external module suggestions reach the model', () => {
+	const typeName = 'terraform-aws-modules/vpc/aws@6.9.0';
+	const others = parseOthers({ externalModules: [
+		{ external: true, typeName, summary: 'untrusted text' },
+		{ external: true, typeName: 'terraform-aws-modules/vpc/aws@latest' },
+		{ typeName }
+	] });
+	assert.equal(others.length, 1);
+	assert.ok(others[0].includes(typeName));
+	assert.match(others[0], /External module.*cannot add.*skips engine checks/);
+	assert.doesNotMatch(others[0], /untrusted text/);
+});
+
 test('a tool call reaches the engine in pieces and is not sent twice', () => {
 	const pieces: string[] = [];
 	const stream = new BridgeStream('id', 'm', 1);
