@@ -22,6 +22,8 @@ Pages move and sentences change. `node src/learning/plainWords/checkOfficialPage
 
 An update rewrites only "The blocks" on the page. The rest belongs to the person who wrote it.
 
+The engine uses the same words to find blocks by what they do. After a change here, run `python service/scripts/meaning.py words <this checkout>` in cloudforge-backend, and then the command it names.
+
 ## How to write
 
 - Everyday words, short sentences. If a cloud word is needed, say what it means.

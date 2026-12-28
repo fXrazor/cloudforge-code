@@ -2,7 +2,7 @@
 
 ## Every form checked on screen, plus Kubernetes, Entra ID and data sources, 28 December 2026
 
-Antigravity, branch `fXrazor/improve-form-validation-block`, draft pull request (not merged, no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
+Antigravity, branch `fXrazor/improve-form-validation-block`, [PR #173](https://github.com/fXrazor/cloudforge-code/pull/173) (merged into `main`, no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
 
 What was fixed, in order of how many people meet it:
 - **Numbers now take only numbers** (all 11,730+ number inputs in `SchemaField.tsx`, `LiteralFields.tsx`, `ListEntries.tsx` changed from `type="text"` to `type="number" step="any"`). Also fixed `sensitiveNames.ts` so 45 numeric settings containing "password" or "token" (such as `minimum_password_length`, `max_tokens`, `access_token_validity`) are no longer blocked as secrets.
@@ -15,6 +15,22 @@ What was fixed, in order of how many people meet it:
 - **Repeatable schema check and full rendered-form test.** Extended `studio/scripts/compare-provider-coverage.mjs --schemas <dir>` to verify all 4,452 resources and 1,613 data sources (158,358 inputs, 58,706 outputs: 0 mismatches). Added `studio/src/formControls.test.ts` to render all 6,065 forms and verify round-trips.
 
 Checks: Studio `pnpm check`, `pnpm test` (1,082 tests), `pnpm build`, and `compare-provider-coverage.mjs --offline --schemas`. Not run: the packaged Windows app.
+
+## External module suggestions, 28 December 2026
+
+Codex owns integration on codex/module-library. Desktop E:/CF-Code-modules, base 6433d59184a, source 05d5ce676ca, [draft 172](https://github.com/fXrazor/cloudforge-code/pull/172) stacked on 171. Backend E:/CF-Backend-modules, base aea2a14, source ae87866, [draft 81](https://github.com/fXrazor/cloudforge-backend/pull/81) stacked on 80. Agent E:/CF-agent-modules, dev 87328a58dd, workflow guide 871db661e4, [draft 39](https://github.com/fXrazor/cloudforge-agent/pull/39).
+
+AI Studio library.ts takes at most two external suggestions, only with pinned versions, and never treats them as build references. buildDraft.test.ts passed all 12 tests on Node 24.23.0. Decisions 64 and 65 in agent-and-quiz-studio.md. The backend owns collection, recall, detail lookup, form help and all guardrails. The optional externalModules field keeps protocol v1 compatible. The engine skips architectures containing modules. Agent insertion remains blocked.
+
+Next, review the three drafts together and try a module question in a signed-in desktop agent. No full desktop build, installer, cloud deployment or merge.
+
+## Open: search by meaning in the library, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.
+
+**Every type of the providers, same day** (decisions 61 and 62): the engine now knows 6,065 resources and data sources with inputs, outputs and an example. The AI Studio chat gets up to four of them with a message, in `aiStudio/library.ts` (`parseOthers`, `othersText`), when no design of the library already fits. Left to do: ready-made modules (`vector-search/PROMPT-1-ENGINE-CATALOGUE.md` in the project files), and using the engine's sentences for the 94,261 inputs whose form has no help text.
+
+Checked on the way: the captured forms of azurerm 5.16.0, aws 6.75.0 and google 8.12.0 hold all 133,215 inputs and 11,776 outputs of the providers' own schemas, with the right kind, required mark and secret mark. Not checked: how each one looks and behaves on screen. 94,261 inputs have no help text, 86,904 of them in aws. The prompt for that work and for the feedback when a block is added is in the project files (`vector-search/PROMPT-2-DESKTOP-FORMS.md`).
 
 ## Where everything stands, 27 December 2026, evening
 
