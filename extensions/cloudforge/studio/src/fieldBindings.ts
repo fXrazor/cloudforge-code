@@ -9,7 +9,7 @@ import { withInferredReferenceTypes } from './referenceInference.ts';
 import { exclusiveReferenceHolder } from './exclusiveReferences.ts';
 import { isExpr, type Value } from './cloudlab-core/model.ts';
 import { isObjectValue, isSensitiveProperty, variableValueAt, type VariableDefinition } from './variables.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
 import { inheritedReference, inheritedReferences, resourceAddress } from './resourceHierarchy.ts';
 import { liveSchemaDefinitionTree, liveSchemaOutputs, type LiveSchemaMap } from './liveSchema.ts';
@@ -70,7 +70,8 @@ export function findResourceBlock(blocks: ResourceBlock[], id: string): Resource
 }
 
 export function regionAttribute(resource: Resource): 'location' | 'region' | undefined {
-	const fields = getDef(resourceDefinition(resource).type)?.attributes ?? resource.catalogue?.fields ?? [];
+	const def = resource.blockKind === 'data' ? getDataDef(resourceDefinition(resource).type) : getDef(resourceDefinition(resource).type);
+	const fields = def?.attributes ?? resource.catalogue?.fields ?? [];
 	const writable = (name: string) => fields.some(field => field.name === name && !(field as { readOnly?: boolean }).readOnly);
 	return writable('location') ? 'location' : writable('region') ? 'region' : undefined;
 }
@@ -85,13 +86,14 @@ export function acceptsAzureRegionInput(resource: Resource): boolean {
 export function canBindField(resource: Resource, target: FieldTarget): boolean {
 	if (resource.kind === 'module') { return false; }
 	if (target.kind === 'region') { return !!regionAttribute(resource); }
-	if (target.kind === 'name') { const fields = getDef(resourceDefinition(resource).type)?.attributes ?? resource.catalogue?.fields; return !fields || fields.some(field=>field.name==='name'); }
+	const def = resource.blockKind === 'data' ? getDataDef(resourceDefinition(resource).type) : getDef(resourceDefinition(resource).type);
+	if (target.kind === 'name') { const fields = def?.attributes ?? resource.catalogue?.fields; return !fields || fields.some(field=>field.name==='name'); }
 	return target.kind === 'setting' ? Object.hasOwn(resource.settings,target.name) || !!fieldDefinition(resource,target) : !!findResourceBlock(resource.blocks,target.blockId);
 }
 
 export function fieldDefinition(resource: Resource, target: FieldTarget, liveSchemas?: LiveSchemaMap): AttrDef | undefined {
 	const typeName = resourceDefinition(resource).type;
-	const curatedAttrs = getDef(typeName)?.attributes ?? [];
+	const curatedAttrs = (resource.blockKind === 'data' ? getDataDef(typeName) : getDef(typeName))?.attributes ?? [];
 	const live = liveSchemas?.[schemaKey(typeName,resource.blockKind)];
 	const attrs: AttrDef[] = live
 		? liveSchemaDefinitionTree(live, curatedAttrs)

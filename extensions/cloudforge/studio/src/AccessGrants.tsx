@@ -49,7 +49,7 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 		if (!request || !role || problem) { return; }
 		setBusy(true);
 		const kind = grantType(role, targetType);
-		void (kind.startsWith('azuread_') ? Promise.resolve() : ensureTypes([kind])).catch(() => undefined).then(() => {
+		void ensureTypes([kind]).catch(() => undefined).then(() => {
 			const result = grantAccess(architecture, request, entryType => directoryResourceEntry(entryType) ?? catalogueReady(resource.provider)?.entries.find(entry => entry.type === entryType && entry.blockKind !== 'data'));
 			setBusy(false);
 			if (typeof result === 'string') { setStatus(result); return; }

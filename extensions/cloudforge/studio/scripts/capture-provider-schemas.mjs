@@ -11,8 +11,9 @@ import { spawnSync } from 'node:child_process';
 const args = process.argv.slice(2);
 const engine = args[args.indexOf('--engine') + 1];
 const providers = args.flatMap((value, index) => value === '--provider' ? [args[index + 1]] : []);
-if (!engine || !path.isAbsolute(engine) || !providers.length || providers.some(value => !/^(aws|google|azurerm)@\d+\.\d+\.\d+$/.test(value))) { throw new Error('Usage: node scripts/capture-provider-schemas.mjs --engine <absolute terraform executable> --provider aws@6.73.0 [--provider google@8.10.0]'); }
-const root = path.resolve(import.meta.dirname, '../output/provider-schema-capture');
+if (!engine || !path.isAbsolute(engine) || !providers.length || providers.some(value => !/^(aws|google|azurerm|azuread|kubernetes)@\d+\.\d+\.\d+$/.test(value))) { throw new Error('Usage: node scripts/capture-provider-schemas.mjs --engine <absolute terraform executable> --provider aws@6.75.0 [--provider kubernetes@3.6.0] [--out <dir>]'); }
+const outFlag = args.indexOf('--out');
+const root = outFlag >= 0 && args[outFlag + 1] ? path.resolve(args[outFlag + 1]) : path.resolve(import.meta.dirname, '../output/provider-schema-capture');
 fs.mkdirSync(root, { recursive: true });
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const cliConfig = path.join(root, 'terraform.rc');

@@ -15,7 +15,7 @@ import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 import { bindingKey, fieldPath, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { hasNameArgument } from './resourceNaming.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
@@ -290,6 +290,16 @@ function valueAt(values: { attributes: Readonly<Record<string, FileValue>>; bloc
 }
 
 /** Canvas text for a file literal, keeping `original` when it already means the same value. */
+/**
+ * Text of the file as a form holds it. In a form `${` starts an expression, and `$${` is the plain text. The service
+ * gives the plain text without its second "$", and saving it like that would turn it into an expression.
+ */
+function formLiteral(value: unknown): unknown {
+	if (typeof value === 'string') { return value.replace(/(?<!\$)\$\{/g, () => '$${'); }
+	if (Array.isArray(value)) { return value.map(formLiteral); }
+	return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, formLiteral(item)])) : value;
+}
+
 function textFor(value: unknown, original: string): string | undefined {
 	if (value === null || value === undefined) {
 		return undefined;
@@ -548,7 +558,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		if (resource.kind !== 'module') {
 			const resourceType = resourceDefinition(resource).type;
 			const liveSchema = resourceType ? liveSchemas?.[schemaKey(resourceType, resource.blockKind)] : undefined;
-			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : resource.blockKind === 'data' ? undefined : getDef(resourceType)?.attributes;
+			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : (resource.blockKind === 'data' ? getDataDef(resourceType) : getDef(resourceType))?.attributes;
 			if (definitions) {
 				const existingBindings = bindings.get(resource.id) ?? [];
 				const setInFile: string[] = [];
@@ -605,7 +615,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 						} else if (field.kind === 'literal') {
 							clearBinding();
 							delete result.extras.attrs[definition.name];
-							const text = textFor(field.value, blockId ? previous.find(block => block.id === blockId)?.values[key] ?? '' : next.settings[key] ?? '');
+							const text = textFor(formLiteral(field.value), blockId ? previous.find(block => block.id === blockId)?.values[key] ?? '' : next.settings[key] ?? '');
 							if (text !== undefined) {
 								if (!blockId && definition.name === 'name') { next.name = text; }
 								else if (!blockId && ['location', 'region'].includes(definition.name)) { if (!next.region || regionCode(next.region) !== regionCode(text)) { next.region = providerRegions[resource.provider].find(item => regionCode(item) === regionCode(text)) ?? text; } }

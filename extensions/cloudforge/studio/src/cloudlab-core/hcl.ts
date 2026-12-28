@@ -93,7 +93,7 @@ function tokenize(src: string): Tok[] {
       if (!mm) throw new HclError("Unterminated heredoc", lineOf(src, s));
       const body = rest.slice(0, mm.index);
       i = bodyStart + mm.index + mm[0].length;
-      out.push({ t: "heredoc", v: body.replace(/\r?\n$/, ""), s, e: i, raw: body.includes("${") });
+      out.push({ t: "heredoc", v: body.replace(/\r?\n$/, ""), s, e: i, raw: /(?:^|[^$])\$\{|(?:^|[^%])%\{/.test(body) });
     } else if (/[0-9]/.test(c)) {
       const s = i;
       while (i < src.length && /[0-9.eE+-]/.test(src[i]!) && !(src[i] === "." && !/[0-9]/.test(src[i + 1] ?? ""))) {
@@ -124,8 +124,9 @@ function tokenize(src: string): Tok[] {
 function unescape(lit: string) {
   return lit
     .slice(1, -1)
+    .replace(/\\(["\\nrt])/g, (_, ch: string) => ({ n: "\n", r: "\r", t: "\t" })[ch] ?? ch)
     // "$${" stays as it is: without the second "$" it would be written back as the start of an expression.
-    .replace(/\\(["\\nrt])/g, (_, ch: string) => ({ n: "\n", r: "\r", t: "\t" })[ch] ?? ch);
+    .replace(/%%\{/g, "%{");
 }
 
 export function parseHcl(src: string): HclFile {
@@ -363,7 +364,7 @@ export function quote(s: string) {
     .replace(/\n/g, "\\n")
     .replace(/\r/g, "\\r")
     .replace(/\t/g, "\\t")
-    .replace(/(?<!%)%\{/g, "%%{")}"`;
+    .replace(/%\{/g, () => "%%{")}"`;
 }
 
 export const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;

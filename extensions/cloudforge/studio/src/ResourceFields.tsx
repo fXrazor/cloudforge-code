@@ -54,7 +54,7 @@ import { awsVpcsNotice, azureResourceGroupsNotice, gcpNetworksNotice } from './i
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
 import { summaryValue } from './summaryValue.ts';
-import { catalogRevision, getDef, indexedVersion, providerIndexLoaded, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
+import { catalogRevision, getDataDef, getDef, indexedVersion, providerIndexLoaded, subscribeCatalog, type ProviderId } from './cloudlab-core/catalog/index.ts';
 import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { classifyFieldTier, groupFieldsByTier, isConnectionField, requiredProgress, sectionOpenState, type FormTier } from './formTiers.ts';
@@ -199,7 +199,8 @@ function LookupRegion({ resource, architecture, region, options, onLookIn, onUse
 
 function isComputedField(schema: HostFormSchema | undefined, path: string, resource: Resource): boolean {
 	if (!schema) {
-		let fields = getDef(resourceDefinition(resource).type)?.attributes, attribute;
+		const type = resourceDefinition(resource).type;
+		let fields = (resource.blockKind === 'data' ? getDataDef(type) : getDef(type))?.attributes, attribute;
 		for (const segment of path.split('.').filter(part => !/^\d+$/.test(part))) { attribute = fields?.find(field => field.name === segment); fields = attribute?.children; }
 		return attribute?.readOnly === true;
 	}
@@ -249,14 +250,16 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 	const canBind = !!architecture && canBindField(resource, target);
 	const extra = extraFieldValue(resource,target);
 	const credential = resource.blockKind === 'data' ? undefined : credentialField(resourceDefinition(resource).type, path.join('.'));
+	const sensitiveVarType: VariableDefinition['type'] = definition?.type === 'map' ? 'map(string)' : definition?.type === 'list' ? 'list(string)' : 'string';
 	const others = (resource.plainSecrets ?? []).filter(item => item !== key);
 	const own = target.kind === 'block' ? findResourceBlock(resource.blocks, target.blockId)?.values[target.name] : target.kind === 'setting' ? resource.settings[target.name] : undefined;
-	const plainSecret = target.kind !== 'setting' && target.kind !== 'block' ? undefined : {
+	// A secret list or map has no text of its own to write: it goes through a variable of its type.
+	const plainSecret = target.kind !== 'setting' && target.kind !== 'block' || sensitiveVarType !== 'string' ? undefined : {
 		accepted: !!own && isPlainSecret(resource, key, own),
 		inFile: !!resource.setInFile?.includes(key),
 		onWrite: (value: string) => dispatch({ type: 'update', id: resource.id, patch: { plainSecrets: [...others, key], ...withValue(resource, target, value) } }),
 	};
-	return {path:path.join('.'),...(credential?{credential}:{}),keyName:terraformIdentifier(resource),owner:resource.id,plainSecret,docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:'string',description:'Sensitive value for '+resourceTitle(resource, architecture)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});if(own&&!isSensitiveExpression(own)&&(target.kind==='setting'||target.kind==='block')){dispatch({type:'update',id:resource.id,patch:{plainSecrets:others.length?others:undefined,...withValue(resource,target,'')}});}dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
+	return {path:path.join('.'),...(credential?{credential}:{}),keyName:terraformIdentifier(resource),owner:resource.id,plainSecret,docsUrl:terraformDocsUrl(resourceDefinition(resource).type, resource.blockKind === 'data' ? 'data-sources' : 'resources'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),onCreateSensitiveVariable:(name:string)=>{const existing=(architecture.variables??[]).find(variable=>variable.name===name);const variable:VariableDefinition=existing?{...existing,sensitive:true,defaultValue:undefined,value:undefined}:{id:crypto.randomUUID(),name,type:sensitiveVarType,description:'Sensitive value for '+resourceTitle(resource, architecture)+' '+path.join('.')+'. Set it in a .tfvars file or TF_VAR_'+name+'; it is never stored in the .tf files.',sensitive:true};dispatch({type:'saveVariable',variable});if(own&&!isSensitiveExpression(own)&&(target.kind==='setting'||target.kind==='block')){dispatch({type:'update',id:resource.id,patch:{plainSecrets:others.length?others:undefined,...withValue(resource,target,'')}});}dispatch({type:'bindVariable',id:resource.id,target,variableId:variable.id});},list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
 		...(extra!==undefined?{terraform:{expression:terraformValueText(extra),onConfigure:onConfigureTerraform?()=>onConfigureTerraform(path.at(-1)):undefined,
 			onUnlink:()=>{const next=withoutExtraFieldValue(resource,target);if(next!==undefined){dispatch({type:'update',id:resource.id,patch:{terraformExtras:next??undefined}});}},
 			architecture,onRevealResource,onManageVariables,
@@ -274,8 +277,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const properties = editableFields(resource, liveSchemas);
-	const documented = getDef(typeName);
-	const formEvidence = providerFormEvidence(typeName);
+	const documented = resource.blockKind === 'data' ? getDataDef(typeName) : getDef(typeName);
+	const formEvidence = providerFormEvidence(typeName, resource.blockKind);
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
 	const regionField = regionAttribute(resource);
 	// What the Region field holds itself. The lists below need the region the resource ends up in, which is often its resource group's.
@@ -289,8 +292,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const lookupNote = currentRegion ? undefined : <LookupRegion resource={resource} architecture={architecture} region={listRegion} options={regionOptions} onRevealResource={onRevealResource}
 		onLookIn={region => { lookupRegions.set(lookupKey, region); setLookupTurn(turn => turn + 1); }}
 		onUse={(owner, region) => dispatch({ type: 'update', id: owner.id, patch: regionPatch(owner.settings, regionAttribute(owner), region) })}/>;
-	useSyncExternalStore(subscribeCatalog, catalogRevision);
-	const catalogueLoaded = providerIndexLoaded(resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : 'aws');
+	useSyncExternalStore(subscribeCatalog, catalogRevision, catalogRevision);
+	const schemaProvider: ProviderId = typeName.startsWith('azuread_') ? 'azuread' : typeName.startsWith('kubernetes_') ? 'kubernetes' : resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : 'aws';
+	const catalogueLoaded = providerIndexLoaded(schemaProvider) || (resource.blockKind === 'data' && !!documented);
 	const vmSkuField = azureVmSkuFieldName(typeName);
 	const vmLocation = isAzureVmType(typeName) ? normalizeAzureLocation(listRegion) : '';
 	const vmOfferingState = vmLocation && azureVmOfferings ? azureVmOfferings.byLocation[vmLocation] : undefined;
@@ -540,11 +544,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
  }
 
 	const poolFields = resource.kind === 'cluster' ? ['Node count', 'VM size'] : [];
-	// The name has its own field at the top of the form.
-	const settings = Object.entries(resource.settings).filter(([name]) => name !== 'name' || !hasNameArgument(resource) || !!resource.fieldBindings?.[bindingKey({ kind: 'setting', name })]);
+	const primaryName = hasNameArgument(resource);
+	// The name has its own field at the top of the form when the resource has a Terraform `name` argument.
+	const settings = Object.entries(resource.settings).filter(([name]) => name !== 'name' || !primaryName || !!resource.fieldBindings?.[bindingKey({ kind: 'setting', name })]);
 	const paths = new Set(settings.map(([name])=>fieldTargetPath(resource,{kind:'setting',name}).join('.')));
+	const isHandledAtTop = (propName: string) => (propName === 'name' && primaryName) || propName === regionField;
 	for (const property of properties) {
-		if (['name', 'location', 'region'].includes(property.name) || paths.has(property.name)) { continue; }
+		if (isHandledAtTop(property.name) || paths.has(property.name)) { continue; }
 		const configured = !property.readOnly && extraFieldValue(resource, { kind: 'setting', name: property.name }) !== undefined;
 		if (property.required || primaryParameters[typeName]?.includes(property.name) || configured) {
 			settings.push([property.name, '']);
@@ -552,7 +558,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 		}
 	}
 	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
-	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
+	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!isHandledAtTop(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
 	const fixedName = hasSource && !hasNameArgument(resource) && cloudName(resource, architecture?.variables) === terraformIdentifier(resource) ? terraformIdentifier(resource) : undefined;
 	// Only what the form does not show as a field of its own.
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path) && !paths.has(item.path) && item.path !== 'name' && item.path !== regionField);
@@ -580,12 +586,16 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				<details className="form-section" open>
 					<summary>Basics{progress.total > 0 && <button type="button" className={'required-progress' + (progress.done === progress.total ? ' is-complete' : '')} aria-label={progress.done === progress.total ? 'All required fields are filled' : 'Go to the next required field (' + progress.done + ' of ' + progress.total + ' filled)'} disabled={progress.done === progress.total} onClick={event => {
 							event.preventDefault();
-							const control = Array.from(event.currentTarget.closest('.resource-fields')!.querySelectorAll<HTMLInputElement>('[aria-required="true"]')).find(input => !input.value.trim());
+							const control = Array.from(event.currentTarget.closest('.resource-fields')!.querySelectorAll<HTMLElement>('[aria-required="true"]')).find(element => {
+								if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) { return !element.value.trim(); }
+								if (element.getAttribute('role') === 'radiogroup') { return !!element.querySelector('[data-state="unset"][aria-checked="true"]'); }
+								return !!element.querySelector('.list-entries-empty') || (element.classList.contains('literal-control') && !element.querySelector('.literal-entry, .literal-member input:not([value=""]), .literal-member select'));
+							});
 							if (control) {
 								for (let parent = control.parentElement; parent; parent = parent.parentElement) {
 									if (parent instanceof HTMLDetailsElement) { parent.open = true; }
 								}
-								control.focus();
+								(control.matches('input,select,textarea,button') ? control : control.querySelector<HTMLElement>('button,input,select,textarea') ?? control).focus();
 							}
 						}}><span className="required-progress-track" aria-hidden="true"><span style={{ width: Math.round(progress.done / progress.total * 100) + '%' }}/></span>{progress.done === progress.total ? 'Required done' : 'Required ' + progress.done + '/' + progress.total}</button>}</summary>
 					<div className="form-section-body">
@@ -688,7 +698,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
 			<MetaArguments key={resource.id} resource={resource} architecture={architecture} dispatch={dispatch} providerConfigs={providerConfigs} onConfigureTerraform={onConfigureTerraform} fieldNames={[...new Set([...properties.map(field => field.name), ...resource.blocks.map(block => block.type)])].filter(name => !['name', 'id'].includes(name))} />
-			{(resource.catalogue || liveSchema) && <details className="form-section advanced-properties"><summary>Advanced properties<span className="schema-type">{liveSchema ? liveSchema.providerSource + ' ' + liveSchema.providerVersion : 'Optional additions'}</span></summary><div className="form-section-body"><label className="add-provider-property">Add property<select aria-label="Add provider property" value="" onChange={event=>{const field=properties.find(field=>field.name===event.target.value);if(field) {dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[field.name]:field.default===undefined?'':typeof field.default==='string'?field.default:JSON.stringify(field.default)}}});}}}><option value="">Choose an optional property…</option>{properties.filter(field=>!field.required&&!['name','location','region'].includes(field.name)&&!paths.has(field.name)).map(field=><option key={field.name} value={field.name} title={field.description}>{fieldLabel(field.name)} ({field.name})</option>)}</select></label></div></details>}
+			{(resource.catalogue || liveSchema) && <details className="form-section advanced-properties"><summary>Advanced properties<span className="schema-type">{liveSchema ? liveSchema.providerSource + ' ' + liveSchema.providerVersion : 'Optional additions'}</span></summary><div className="form-section-body"><label className="add-provider-property">Add property<select aria-label="Add provider property" value="" onChange={event=>{const field=properties.find(field=>field.name===event.target.value);if(field) {dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[field.name]:field.default===undefined?'':typeof field.default==='string'?field.default:JSON.stringify(field.default)}}});}}}><option value="">Choose an optional property…</option>{properties.filter(field=>!field.required&&!isHandledAtTop(field.name)&&!paths.has(field.name)).map(field=><option key={field.name} value={field.name} title={field.description}>{fieldLabel(field.name)} ({field.name})</option>)}</select></label></div></details>}
    <p className="form-coverage">{liveSchema ? (liveSchema.selection?.lockedVersionVerified ? "Architecture lock matched · " : "Imported schema · ") + liveSchema.providerSource + " " + liveSchema.providerVersion : formEvidence?.schemaCapture ? "Captured provider schema · " + formEvidence.schemaCapture.provider + " " + formEvidence.schemaCapture.version : "Schema details unavailable for this resource."}</p>
 			{onConfigureTerraform && <details className="form-section additional-configuration" open={additional.length > 0}>
 				<summary>Additional configuration{additional.length > 0 && <span className="schema-type">Configured in Terraform</span>}</summary>
@@ -1040,7 +1050,7 @@ function NestedBlocks({ region, listRegion, blocks, definitions, scope, onChange
 							const blockSensitive = isSensitiveProperty(blockAttr?.name ?? name, blockAttr?.sensitive) || isSensitiveProperty(name, blockAttr?.sensitive);
 							return isComputedField(liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
 								? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
-								: <SchemaField key={name} name={name} alternatives={<ExistingCloudResourcePicker key={resource.id} resource={resource} region={region} target={{ kind: 'block', blockId: block.id, name }} definition={fieldDefinition(resource, { kind: 'block', blockId: block.id, name }, liveSchemas)} existing={existingCloud}/>} value={block.values[name] ?? ''} definition={blockAttr} hint={(() => { const quick = quickStartHint(resource, resourceDefinition(resource).type, fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), { kind: 'block', blockId: block.id, name }, block.values[name] ?? ''); return quick ? { ...quick, onUse: (value: string) => update({ ...block, values: { ...block.values, [name]: value } }) } : undefined; })()} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>;
+								: <SchemaField key={name} name={name} alternatives={<ExistingCloudResourcePicker key={resource.id} resource={resource} region={region} target={{ kind: 'block', blockId: block.id, name }} definition={fieldDefinition(resource, { kind: 'block', blockId: block.id, name }, liveSchemas)} existing={existingCloud}/>} value={block.values[name] ?? ''} definition={blockAttr} hint={(() => { const quick = quickStartHint(resource, resourceDefinition(resource).type, fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), { kind: 'block', blockId: block.id, name }, block.values[name] ?? ''); return quick ? { ...quick, onUse: (value: string) => update({ ...block, values: { ...block.values, [name]: value } }) } : undefined; })()} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } if (!value.trim() && blockAttr?.type !== 'string') { const values = { ...block.values }; delete values[name]; update({ ...block, values }); return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>;
 						})}
 						<NestedBlocks region={region} listRegion={listRegion} existingCloud={existingCloud} blocks={block.blocks} definitions={definition?.children ?? []} scope={label} parentBlockId={block.id}
 								resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform} onChange={children => update({ ...block, blocks: children })} />

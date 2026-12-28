@@ -31,7 +31,7 @@ test('the bundled providers split into service files that hold the same definiti
 	try {
 		await cp(path.join(assets, 'provider-forms'), path.join(out, 'provider-forms'), { recursive: true });
 		await shardProviderForms(out);
-		for (const provider of ['azurerm', 'aws', 'google']) {
+		for (const provider of ['azurerm', 'aws', 'google', 'azuread', 'kubernetes']) {
 			const folder = path.join(out, 'provider-forms', provider);
 			await assert.rejects(stat(path.join(folder, 'resources.json')));
 			const original = JSON.parse(await readFile(path.join(assets, 'provider-forms', provider, 'resources.json'), 'utf8')) as { resources: { type: string }[] };
