@@ -111,10 +111,11 @@ export function IssuesPanel({ architecture, findings, onReveal, onFix, host, gui
 	const visibleCount = visibleGroups.reduce((sum, group) => sum + group.items.length, 0);
 	const hostBusy = !!(host?.validating || host?.planning || host?.initializingOffline);
 	const engineName = host?.availableEngine ? engineLabel(host.availableEngine) : undefined;
+	const older = (revision?: string) => revision && host?.sourceRevision && revision !== host.sourceRevision ? ' The files have changed since then, so check again.' : '';
 	const summary = host?.engineReport
-		? `${engineLabel(host.engineReport.engine)} ${host.engineReport.engineVersion} checked the files and ${host.engineReport.valid ? 'found no errors' : 'found problems'}. It took ${secondsText(host.engineReport.durationMs)}.`
+		? `${engineLabel(host.engineReport.engine)} ${host.engineReport.engineVersion} checked the files and ${host.engineReport.valid ? 'found no errors' : 'found problems'}. It took ${secondsText(host.engineReport.durationMs)}.${older(host.engineReport.sourceRevision)}`
 		: host?.validationRun
-			? `The project check ended: ${host.validationRun.outcome.replaceAll('_', ' ')} (${host.validationRun.coverage.replaceAll('_', ' ')} coverage).`
+			? `The project check ended: ${host.validationRun.outcome.replaceAll('_', ' ')} (${host.validationRun.coverage.replaceAll('_', ' ')} coverage).${older(host.validationRun.capturedRevision)}`
 			: undefined;
 	return <section className="issues-panel validation-panel"><h2>Issues</h2>{(host?.engineReport || host?.validationRun) && <p className="field-help">{summary}</p>}
 		{host?.isHosted && <div className="issues-host-actions">
@@ -136,7 +137,7 @@ export function IssuesPanel({ architecture, findings, onReveal, onFix, host, gui
 				</button>
 			</div>
 		)}
-		{!visibleCount && <p className="issues-clear"><CircleCheck size={16}/>{severityFilter === 'error' ? 'No errors found.' : severityFilter === 'warning' ? 'No warnings found.' : host?.engineReport?.valid ? `No problems in the design, and ${engineLabel(host.engineReport.engine)} accepts the files.` : 'No problems found so far.'}</p>}
+		{!visibleCount && <p className="issues-clear"><CircleCheck size={16}/>{severityFilter === 'error' ? 'No errors found.' : severityFilter === 'warning' ? 'No warnings found.' : host?.engineReport?.valid && !older(host.engineReport.sourceRevision) ? `No problems in the design, and ${engineLabel(host.engineReport.engine)} accepts the files.` : 'No problems found so far.'}</p>}
 		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{byResource(group.items, resourceNameById).map(bucket=><div key={bucket.resourceId || 'architecture'} className="issues-resource" role="group" aria-label={bucket.name + ': ' + bucket.items.length + ' ' + (group.severity === 'error' ? 'error' : 'warning') + (bucket.items.length === 1 ? '' : 's')}><h4 title={bucket.name}><span><Breakable text={bucket.name}/></span><span className="issues-resource-count">{bucket.items.length}</span></h4>{bucket.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} onFix={onFix} host={host}/>)}</div>)}</div>:null)}
 	</section>;
 }

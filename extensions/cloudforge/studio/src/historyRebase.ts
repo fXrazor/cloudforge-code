@@ -70,12 +70,17 @@ export function remember<K extends object, V>(compute: (key: K) => V): (key: K) 
  * Merges the entries of any number of snapshots with the same refresh. What the refresh changed is
  * worked out once, and an entry that many undo steps share is merged once.
  * `keepDeleted` decides about an entry that the refresh removed: what it returns stays.
+ * `fields` are what the files say about an entry. One that was deleted on the canvas, and is still in the files until
+ * that deletion is saved, only comes back when one of these changed: a save above it moves its line number too.
  */
-function keyedMerger<T extends { id: string }>(base: readonly T[] | undefined, incoming: readonly T[] | undefined, mergeEntry?: (snapshot: T, base: T, incoming: T) => T, keepDeleted?: (snapshot: T, base: T) => T | undefined): (snapshot: readonly T[] | undefined) => T[] {
+function keyedMerger<T extends { id: string }>(base: readonly T[] | undefined, incoming: readonly T[] | undefined, mergeEntry?: (snapshot: T, base: T, incoming: T) => T, keepDeleted?: (snapshot: T, base: T) => T | undefined, fields?: readonly (keyof T)[]): (snapshot: readonly T[] | undefined) => T[] {
 	const baseById = new Map((base ?? []).map(entry => [entry.id, entry]));
 	const incomingById = new Map((incoming ?? []).map(entry => [entry.id, entry]));
 	const changed = new Set([...baseById.keys(), ...incomingById.keys()].filter(id => !same(baseById.get(id), incomingById.get(id))));
-	const arrivals = (incoming ?? []).filter(entry => changed.has(entry.id));
+	const arrivals = (incoming ?? []).filter(entry => {
+		const before = baseById.get(entry.id);
+		return changed.has(entry.id) && !(before && fields && !changedIn(fields, entry, before));
+	});
 	const arrived = remember((entry: T) => structuredClone(entry));
 	const mergeOne = remember((entry: T): T | undefined => {
 		const replacement = incomingById.get(entry.id);
@@ -146,6 +151,8 @@ const RESOURCE_NESTED = new Set(['settings', 'fieldBindings']);
 
 /** What a save writes. Places, sizes and colours are no reason to keep something that was deleted. */
 const SAVED_RESOURCE_FIELDS = ['name', 'terraformName', 'region', 'parentId', 'settings', 'fieldBindings', 'resourceRefs', 'blocks', 'meta', 'terraformExtras'] as const satisfies readonly (keyof Resource)[];
+/** The name is left out: a refresh first brings the Terraform name, and the `name` argument follows with the values. */
+const RETURNING_RESOURCE_FIELDS = SAVED_RESOURCE_FIELDS.filter(field => field !== 'name');
 export const SAVED_VARIABLE_FIELDS = ['name', 'type', 'typeConstraint', 'description', 'sensitive', 'defaultValue', 'nullable', 'ephemeral', 'validations'] as const satisfies readonly (keyof VariableDefinition)[];
 export const SAVED_OUTPUT_FIELDS = ['name', 'value', 'description', 'sensitive'] as const satisfies readonly (keyof OutputDefinition)[];
 
@@ -366,12 +373,13 @@ function snapshotRebaser(base: Architecture, incoming: Architecture, options?: R
 		(mine, before, after) => sameResourceType(mine, after) && sameResourceType(before, after)
 			? mergeRecord(mine, before, after, RESOURCE_NESTED, preserveConflicts)
 			: structuredClone(after),
-		preserveConflicts ? keptResource : undefined
+		preserveConflicts ? keptResource : undefined,
+		preserveConflicts ? RETURNING_RESOURCE_FIELDS : undefined
 	);
 	const mergeItems = keyedMerger(alignedBase.items, incoming.items, mergeFields);
 	const mergeConnections = keyedMerger(alignedBase.connections, incoming.connections, mergeFields);
-	const mergeVariables = keyedMerger(alignedBase.variables, incoming.variables, mergeFields, preserveConflicts ? keptNamed<VariableDefinition>(SAVED_VARIABLE_FIELDS, incoming.variables) : undefined);
-	const mergeOutputs = keyedMerger(alignedBase.outputs, incoming.outputs, mergeFields, preserveConflicts ? keptNamed<OutputDefinition>(SAVED_OUTPUT_FIELDS, incoming.outputs) : undefined);
+	const mergeVariables = keyedMerger(alignedBase.variables, incoming.variables, mergeFields, preserveConflicts ? keptNamed<VariableDefinition>(SAVED_VARIABLE_FIELDS, incoming.variables) : undefined, preserveConflicts ? SAVED_VARIABLE_FIELDS : undefined);
+	const mergeOutputs = keyedMerger(alignedBase.outputs, incoming.outputs, mergeFields, preserveConflicts ? keptNamed<OutputDefinition>(SAVED_OUTPUT_FIELDS, incoming.outputs) : undefined, preserveConflicts ? SAVED_OUTPUT_FIELDS : undefined);
 	const mergeGroups = keyedMerger(alignedBase.groups, incoming.groups);
 	return snapshot => {
 		const alignedSnapshot = align(snapshot);

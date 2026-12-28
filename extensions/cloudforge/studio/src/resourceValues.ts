@@ -20,7 +20,7 @@ import { hasNameArgument } from './resourceNaming.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
 import { hasTerraformExtras, pruneTerraformExtras, PROVIDER_REFERENCE, type TerraformExtraBody } from './additionalTerraform.ts';
-import { variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
+import { isPlainSecret, isSensitiveExpression, variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
 import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
 import { layoutNewResources } from './serviceAdapter.ts';
 import { fitResourceContainers, resourceById } from './resourceHierarchy.ts';
@@ -421,12 +421,16 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		// Attributes the files set last time and no longer set were deleted in code: forget them.
 		const before = address ? previousByAddress.get(address) : undefined;
 		if (before && resource.kind !== 'module') {
+			// A name that is gone from the file, or is an expression now, leaves the Terraform name.
+			if (before.attributes.name?.kind === 'literal' && file.attributes.name?.kind !== 'literal' && next.terraformName && next.name !== next.terraformName) { next.name = next.terraformName; touched = true; }
 			for (const attribute of Object.keys(before.attributes)) {
 				if (Object.hasOwn(file.attributes, attribute) || attribute === 'name' || attribute === 'location' || attribute === 'region') {
 					continue;
 				}
 				const key = (bindings.get(resource.id) ?? []).find(binding => binding.target === 'setting' && binding.path.length === 1 && binding.path[0] === attribute)?.key ?? attribute;
 				const id = bindingKey({ kind: 'setting', name: key });
+				// A field that was emptied on the canvas stays in the form, ready for its next value.
+				if (next.settings[key] === '' && !next.fieldBindings?.[id] && !next.resourceRefs?.[id]) { continue; }
 				if (next.settings[key] !== undefined) { delete next.settings[key]; touched = true; }
 				if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; touched = true; }
 				if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; touched = true; }
@@ -554,9 +558,18 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 					setInFile.push(...hidden.map(name => bindingKey(blockId ? { kind: 'block', blockId, name } : { kind: 'setting', name })));
 					for (const definition of fields.filter(field => field.type !== 'block' && !field.readOnly).map(field => withInferredReferenceTypes(resourceDefinition(resource).type, field)!)) {
 						const field = source.attributes[definition.name];
-						if (!field || field.kind === 'redacted') { continue; }
+						if (!field) { continue; }
 						const key = !blockId ? existingBindings.find(binding => binding.path.length === 1 && binding.path[0] === definition.name && binding.target === 'setting')?.key ?? definition.name : definition.name;
 						const target: FieldTarget = blockId ? { kind: 'block', blockId, name: definition.name } : definition.name === 'name' ? { kind: 'name' } : ['location', 'region'].includes(definition.name) ? { kind: 'region' } : { kind: 'setting', name: key };
+						if (field.kind === 'redacted') {
+							// The file holds the secret now. Studio lets go of the typed text, so that a later save
+							// never writes it over a secret that was changed in the file.
+							const id = bindingKey(target);
+							const held = target.kind === 'block' ? previous.find(block => block.id === blockId)?.values[key] : target.kind === 'setting' ? next.settings[key] : undefined;
+							if (held && isPlainSecret(resource, id, held) && !isSensitiveExpression(held)) { result.values[key] = ''; }
+							if (!setInFile.includes(id)) { setInFile.push(id); }
+							continue;
+						}
 						const clearBinding = () => { const id = bindingKey(target); if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; } if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; } };
 						// The file sets this field with an expression, so a value the canvas held for it (a palette
 						// default such as 10.20.1.0/24) is not what Terraform uses. Blank it, or the canvas shows,
@@ -632,6 +645,16 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 				};
 				const transferred = transfer(file, definitions, next.blocks, next.terraformExtras);
 				next.settings = { ...next.settings, ...transferred.values }; next.blocks = transferred.blocks;
+				// A new cluster starts with the size and count of its node pool as fields of their own. Once the file has
+				// the pool as a block, those fields would show beside it, and an edit in them would never be written.
+				for (const key of Object.keys(next.settings)) {
+					const path = fieldPath(key);
+					if (path.length === 1 || !next.blocks.some(block => block.type === path[0])) { continue; }
+					const id = bindingKey({ kind: 'setting', name: key });
+					delete next.settings[key];
+					if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; }
+					if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; }
+				}
 				next.terraformExtras = pruneTerraformExtras({ ...next, terraformExtras: transferred.extras }, next.blocks);
 				if (!hasTerraformExtras(next.terraformExtras)) { delete next.terraformExtras; }
 				if (setInFile.length) { next.setInFile = setInFile; } else { delete next.setInFile; }

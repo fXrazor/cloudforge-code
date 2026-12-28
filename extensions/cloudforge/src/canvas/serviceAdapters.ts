@@ -1107,7 +1107,11 @@ export function parseSaveAllApply(value: unknown): SaveAllApplyResult | undefine
 }
 
 /** Message for a failed canvas save. SCOPE_DENIED means the canvas holds ids the service no longer grants. */
-export function draftSaveErrorMessage(code: string): DraftSaveError {
+/** `applying`: the preview was accepted, so the file name is right. What is left to refuse is a secret nobody chose to write. */
+export function draftSaveErrorMessage(code: string, applying = false): DraftSaveError {
+	if (applying && code === 'INVALID_PARAMS') {
+		return { code, message: 'Nothing was saved, because a password or key would be written in the file as plain text. Choose how to keep it in its field in the form.' };
+	}
 	switch (code) {
 		case 'SCOPE_DENIED':
 			return {

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
-import { Copy, KeyRound, Save } from 'lucide-react';
+import { Copy, FileCode2, KeyRound, LockKeyhole, Save, TriangleAlert } from 'lucide-react';
 import type { SshKeyAlgorithm } from '../../src/credentialsModel.ts';
 import { InputContext } from './StudioInputs.tsx';
 import { environmentName } from './environments.ts';
@@ -13,6 +13,40 @@ export function CredentialTools({ credential, ...rest }: { credential: Credentia
 	if (!inputs) { return null; }
 	if (credential.kind === 'password') { return <PasswordTools {...rest}/>; }
 	return rest.bound ? null : <SshKeyTools {...rest} credential={credential}/>;
+}
+
+/** The longest value that Windows Credential Manager keeps for one variable. */
+const MAX_SEALED = 1800;
+
+/**
+ * What happens with a secret that was typed into a field. CloudForge advises to seal it, and the person decides:
+ * writing it in the file is a choice with a risk, not something that is refused.
+ */
+export function TypedSecret({ value, written, variableName, onCreateVariable, onWrite }: {
+	/** The text to keep. */ value: string; /** It is in the file as typed already. */ written: boolean; variableName: string; onCreateVariable?: () => void; onWrite?: () => void }) {
+	const inputs = useContext(InputContext);
+	if (!inputs) { return written ? null : <p className="field-help">Not saved yet. Save this design to a project first. There you can store the value sealed or write it in the file.</p>; }
+	const seal = onCreateVariable && value.length <= MAX_SEALED && !value.includes('\0') && <button type="button" className="quiet-button" title={'Creates the sensitive variable ' + variableName + ' for this field and keeps the value in Windows Credential Manager. The file only holds the name of the variable.'} onClick={() => { inputs.seal(variableName, value); onCreateVariable(); }}><LockKeyhole size={13} aria-hidden="true"/> {written ? 'Store it sealed instead' : 'Store it sealed'}</button>;
+	if (written) { return <div className="credential-tools"><span className="field-help">Written in the file as you typed it.</span>{seal}</div>; }
+	return <div className="credential-tools" role="group" aria-label="How to keep this value">
+		<span className="field-help" role="status">Not saved yet. Choose how to keep it.</span>
+		<div className="deploy-value-actions">
+			{seal}
+			{onWrite && <button type="button" className="quiet-button is-plain" title="Writes the value in the .tf file as you typed it. Sharing or exporting the project as plain files is refused while a password is in a file." onClick={onWrite}><FileCode2 size={13} aria-hidden="true"/> Write it in the file</button>}
+		</div>
+		{onWrite && <span className="field-help field-help-risk"><TriangleAlert size={13} aria-hidden="true"/> In the file, anyone who can open it or its Git history can read it.</span>}
+	</div>;
+}
+
+/** Where a typed value is on its way to being sealed. */
+export function SealStatus({ name }: { name: string }) {
+	const inputs = useContext(InputContext);
+	const seal = inputs?.sealOf(name);
+	if (!inputs || !seal) { return null; }
+	return <div className="credential-tools">
+		<span role="status" className={'field-help' + (seal.state === 'failed' ? ' field-help-risk' : '')}>{seal.state === 'waiting' ? 'Your value is stored as soon as var.' + name + ' is in the .tf file.' : seal.state === 'storing' ? 'Storing your value…' : seal.state === 'stored' ? 'Your value is stored in Windows Credential Manager.' : 'Your value is not stored yet. ' + seal.error}</span>
+		{seal.state === 'failed' && <button type="button" className="quiet-button" onClick={() => inputs.retrySeal(name)}>Try again</button>}
+	</div>;
 }
 
 /** Has the service make a key pair and gives back the public half. */
@@ -60,7 +94,7 @@ function SshKeyTools({ credential, keyName, value, onChange }: { credential: Ext
 }
 
 function PasswordTools({ variable, variableName, onCreateVariable, bound, value }: { variable?: VariableDefinition; variableName: string; onCreateVariable?: () => void; bound: boolean; value: string }) {
-	const { inventory, request, environmentFile, refresh } = useContext(InputContext)!;
+	const { inventory, request, environmentFile, refresh, sealOf } = useContext(InputContext)!;
 	/** The variable a password was asked for, while its declaration is on its way to the .tf file. */
 	const [wanted, setWanted] = useState<string>();
 	const [busy, setBusy] = useState(false);
@@ -92,7 +126,8 @@ function PasswordTools({ variable, variableName, onCreateVariable, bound, value 
 		return <div className="credential-tools"><button type="button" className="quiet-button" title={'Creates the sensitive variable ' + variableName + ' and stores a password for it. The password is never shown.'} onClick={() => { setWanted(variableName); onCreateVariable(); }}><KeyRound size={13} aria-hidden="true"/> Generate password</button></div>;
 	}
 	if (inProject && !stored) { return <p className="field-help">The password is kept in Project Secrets, in Cloud Accounts.</p>; }
-	if (!canStore) { return null; }
+	const sealing = sealOf(name)?.state;
+	if (!canStore || sealing && sealing !== 'stored') { return null; }
 	const pending = !declared;
 	return <div className="credential-tools">
 		<div className="deploy-value-actions">
