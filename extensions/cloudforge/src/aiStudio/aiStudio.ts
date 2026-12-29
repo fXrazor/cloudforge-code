@@ -659,6 +659,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		void this.context.globalState.update(MODEL_STATE_KEY, this.model);
 		void this.context.globalState.update(RECENT_KEY, withRecent(this.recentModels(), this.model));
+		if (this.agentStudio.running) { void this.agentStudio.writeEngineConfig().catch(() => undefined); }
 		void this.loadModel();
 		// The conversation goes on with the new model. With an architecture open, the next message asks first.
 		this.render();
@@ -746,7 +747,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			engine: () => {
 				const { layout } = locateEngine();
 				const rules = layout && (createRequire(layout.studio)(layout.studio) as EngineModule).Engine.config?.();
-				return layout && rules ? { exe: layout.exe, plugin: layout.plugin, rules } : undefined;
+				return layout && rules ? { exe: layout.exe, plugin: layout.plugin, rules, env: claudeLocation() } : undefined;
 			},
 			architecture: () => {
 				const graph = this.host.getGraph();
@@ -1240,7 +1241,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(exact.length ? [] : found.others));
 			},
 			amounts: async text => (await recallAll(this.host, text)).amounts
-		});
+		}, path.join(this.dataRoot(), 'agents-setup', 'bridge-port'));
 	}
 
 	/** Draws beside the design on the open canvas, as one step that Ctrl+Z takes back. */
@@ -3396,6 +3397,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await mkdir(ownAgentsFolder(this.dataRoot()), { recursive: true });
 				await env.openExternal(Uri.file(ownAgentsFolder(this.dataRoot())));
 				return;
+			case 'openAgents':
+				await this.openAgents();
+				return;
 			case 'check': {
 				this.signedOut.clear();
 				const live = this.live ?? await this.ensure();
@@ -3404,6 +3408,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				if (this.accounts.find(a => a.id === 'claude')?.problem) { await live.connection.connectClaude?.().catch(() => undefined); }
 				await this.useLocalSignIns(live);
 				await this.loadChoices(live, 1);
+				if (this.agentStudio.running) {
+					void this.agentStudio.writeEngineConfig().catch(() => undefined);
+					void this.agentStudio.refreshDetected();
+				}
 				this.render();
 			}
 		}
@@ -3493,6 +3501,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			}
 			await new Promise(resolve => setTimeout(resolve, 500));
 		}
+		if (this.agentStudio.running) { void this.agentStudio.writeEngineConfig().catch(() => undefined); }
 		this.render();
 	}
 
@@ -3592,7 +3601,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.renderAgentsWindow();
 		this.showReadiness();
 		const allowed = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
-		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: this.activeModelLabel, helper: this.helper && modelLabel(this.helper), ownAgents: this.ownAgents, parts: this.parts });
+		const chatModel = this.selectedModel();
+		aiConnections.update({
+			engine: this.engine,
+			accounts: this.accounts,
+			subscriptions: allowed,
+			model: chatModel ? modelLabel(chatModel) : this.activeModelLabel,
+			helper: this.helper && modelLabel(this.helper),
+			ownAgents: this.ownAgents,
+			parts: this.parts,
+			agentsState: this.agentStudio.view.state,
+			detectedAgents: this.agentStudio.detectedAgents
+		});
 		// The canvas names the model that answers comments, so it hears when that changes.
 		if (!this.dead && this.commentModel !== this.activeModelLabel && this.host.getGraph()) { this.loadComments(); return; }
 		const webviews = this.webviews();

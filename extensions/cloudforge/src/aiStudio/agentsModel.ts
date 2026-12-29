@@ -160,8 +160,9 @@ export interface RpcCall { readonly method: string; readonly params: Record<stri
 const AGENT = 'opencode2';
 
 /** What CloudForge Agent needs each time the server starts: its command, and folders apart from any other OpenCode. */
-export function agentCalls(link: string, configFile: string, dataRoot: string): RpcCall[] {
+export function agentCalls(link: string, configFile: string, dataRoot: string, extraEnv: Readonly<Record<string, string>> = {}): RpcCall[] {
 	const environment: Record<string, string> = {
+		...extraEnv,
 		// The chat's sign-ins and conversations are here too. Orca writes a status plugin into the config folder, so that one is apart.
 		XDG_DATA_HOME: path.join(dataRoot, 'data'),
 		XDG_CACHE_HOME: path.join(dataRoot, 'cache'),
@@ -206,6 +207,41 @@ export function agentInFront(worktree: string, tabs: readonly { readonly id: str
 	const agent = agents.findLast(tab => tab.type === 'agent-session') ?? agents.at(-1);
 	return agent ? { method: 'session.tabs.activate', params: { worktree, tabId: agent.id } }
 		: { method: 'agent.launch', params: { agent: AGENT, target: { kind: 'existing', worktree }, surface: 'chat', presentation: 'focused' } };
+}
+
+const EXTERNAL_AGENT_NAMES: Readonly<Record<string, string>> = {
+	claude: 'Claude Code',
+	codex: 'Codex',
+	opencode: 'OpenCode',
+	antigravity: 'Antigravity',
+	gemini: 'Gemini',
+	copilot: 'GitHub Copilot',
+	cursor: 'Cursor',
+	grok: 'Grok',
+	aider: 'Aider',
+	goose: 'Goose',
+	cline: 'Cline',
+	kiro: 'Kiro',
+	devin: 'Devin',
+	kimi: 'Kimi',
+	amp: 'Amp',
+	pi: 'Pi',
+	omp: 'OMP'
+};
+
+/** External CLI agents reported by CloudForge Agents, excluding CloudForge's bundled engine and Claude launch modes. */
+export function externalAgentLabels(raw: unknown): string[] {
+	if (!Array.isArray(raw)) { return []; }
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== 'string' || !item || item === AGENT || item === 'claude-agent-teams') { continue; }
+		const label = EXTERNAL_AGENT_NAMES[item] ?? item;
+		if (seen.has(label)) { continue; }
+		seen.add(label);
+		out.push(label);
+	}
+	return out;
 }
 
 // ---------------------------------------------------------------------------------------------

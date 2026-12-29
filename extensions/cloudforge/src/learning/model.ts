@@ -1046,14 +1046,27 @@ export function renderAiConnections(state: AiConnections): string {
 			: row(`<strong>${name}</strong> ${badge('Not connected', '#6B7280')}`, 'Found by itself when you are signed in to it on this computer.', signIn);
 	}).join('');
 	const ready = state.model ? `The chat uses <strong>${escapeHtml(state.model)}</strong>.` : engine.state === 'starting' ? 'The AI is starting.' : engine.state === 'off' ? 'The AI starts when you open a chat.' : 'No model is connected yet.';
+	const agentsBadge = state.agentsState === 'ready'
+		? badge('Ready', '#16A34A')
+		: state.agentsState === 'starting'
+			? badge('Starting', '#D97706')
+			: state.agentsState === 'missing'
+				? badge('Not installed', '#DC2626')
+				: state.agentsState === 'failed'
+					? badge('Stopped', '#DC2626')
+					: badge('Ready when opened', '#6B7280');
+	const agentsDetail = state.detectedAgents?.length
+		? `Run CloudForge Agent alongside ${state.detectedAgents.map(escapeHtml).join(', ')} on the same architecture backend. External agent programs keep their own sign-in in the CloudForge Agents window.`
+		: 'Run several agents side by side (CloudForge Agent plus Claude Code, Codex, OpenCode or other CLIs installed on this computer). They all share this architecture&#39;s CloudForge backend.';
 	return `<section class="entry">
-		<div class="entry-head"><div><h3>Sign-ins on this computer</h3><div class="meta">${ready} CloudForge finds Claude Code and Codex by itself and never changes their sign-in.</div></div></div>
+		<div class="entry-head"><div><h3>Sign-ins on this computer</h3><div class="meta">${ready} Models connected on this page power Workbench AI, Canvas AI (Ask AI), and CloudForge Agent in the Agents window. CloudForge finds Claude Code and Codex by itself and never changes their sign-in.</div></div></div>
 		${problem}
 		${state.subscriptions ? signIns : row('<strong>Subscriptions are off</strong>', 'The setting <code>cloudforge.aiStudio.subscriptions</code> keeps CloudForge from using them.', button('openSettings', 'Open settings'))}
 		<div class="row-actions">${button('check', 'Check again')}${button('restart', 'Restart the AI')}</div>
 	</section>
 	<section class="entry">
 		<h3>Agents</h3>
+		${row(`<strong>CloudForge Agents (multi-agent window)</strong> ${agentsBadge}`, agentsDetail, button('openAgents', 'Open CloudForge Agents'))}
 		${row('<strong>Model for the other agents</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. It writes the parts of a whole project and works for the agents that take a part of the work. They work at the same time, so a faster model helps here.`, button('helperModel', 'Change'))}
 		${row('<strong>Your own agents</strong>', `${state.ownAgents?.length ? `${state.ownAgents.map(escapeHtml).join(', ')}.` : 'None yet.'} Each one is a Markdown file with instructions.`, button('addAgent', 'Add an agent') + button('agentsFolder', 'Open the folder'))}
 	</section>`;

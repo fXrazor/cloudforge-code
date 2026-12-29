@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { AgentParts } from './agentParts.ts';
+import type { AgentsState } from './agentsModel.ts';
 import type { StudioAccount } from './aiStudioModel.ts';
 import type { EngineStatus } from './aiStudioView.ts';
 
@@ -21,6 +22,10 @@ export interface AiConnections {
 	readonly ownAgents?: readonly string[];
 	/** The skills and tools, which of them are off, and what a message costs. */
 	readonly parts?: AgentParts;
+	/** Current state of the CloudForge Agents (multi-agent) server. */
+	readonly agentsState?: AgentsState;
+	/** External agent CLI programs detected on this computer by CloudForge Agents. */
+	readonly detectedAgents?: readonly string[];
 }
 
 let current: AiConnections = { engine: { state: 'off' }, accounts: [], subscriptions: true };
@@ -40,5 +45,5 @@ export const aiConnections = {
 };
 
 /** The buttons of the agent settings that AI Studio carries out. */
-export const AI_CONNECTION_ACTIONS = ['check', 'claudeLogin', 'signInChatGPT', 'restart', 'copyProblem', 'openSettings', 'helperModel', 'addAgent', 'agentsFolder'] as const;
+export const AI_CONNECTION_ACTIONS = ['check', 'claudeLogin', 'signInChatGPT', 'restart', 'copyProblem', 'openSettings', 'helperModel', 'addAgent', 'agentsFolder', 'openAgents'] as const;
 export type AiConnectionAction = typeof AI_CONNECTION_ACTIONS[number];

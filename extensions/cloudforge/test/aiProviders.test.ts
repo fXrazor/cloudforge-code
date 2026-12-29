@@ -282,25 +282,26 @@ test('OpenRouter models come with their own limits and prices, and only those th
 	const now = Date.parse('2026-12-24');
 	const models = parseOpenRouterModels({ data: [
 		entry('a/big'), entry('a/words', { supported_parameters: ['temperature'] }), entry('a/picture', { architecture: { output_modalities: ['image'] } }),
-		entry('a/old', { expiration_date: '2026-12-01' }), entry('a/router', { pricing: { prompt: '-1', completion: '-1' } }), entry('a/small', { context_length: 8000 }),
+		entry('a/old', { expiration_date: '2026-12-01' }), entry('a/router', { pricing: { prompt: '-1', completion: '-1' } }), entry('openrouter/auto', { pricing: { prompt: '-1', completion: '-1' }, supported_parameters: [] }), entry('a/small', { context_length: 8000 }),
 		entry('b/free:free', { pricing: { prompt: '0', completion: '0' }, top_provider: null, context_length: 40000 }), entry('bad id'), null
 	] }, now);
 	assert.deepEqual(models, [
 		{ id: 'a/big', name: 'A/BIG', maxInputTokens: 168000, maxOutputTokens: 32000, inputPrice: 3, outputPrice: 15 },
+		{ id: 'openrouter/auto', name: 'OPENROUTER/AUTO', maxInputTokens: 168000, maxOutputTokens: 32000, inputPrice: -1000000, outputPrice: -1000000 },
 		{ id: 'b/free:free', name: 'B/FREE:FREE', maxInputTokens: 23616, maxOutputTokens: 16384, inputPrice: 0, outputPrice: 0 }
 	]);
-	assert.deepEqual(models.map(priceText), ['$3 in, $15 out per million tokens', 'Free']);
+	assert.deepEqual(models.map(priceText), ['$3 in, $15 out per million tokens', 'Auto (varies by model)', 'Free']);
 	assert.equal(priceText({ ...models[0], inputPrice: 0.075, outputPrice: 0.3 }), '$0.075 in, $0.3 out per million tokens');
 	assert.deepEqual([parseOpenRouterModels(undefined), parseOpenRouterModels({ data: 'x' })], [[], []]);
 });
 
-test('the best few OpenRouter models of each maker are offered until the person chooses', () => {
+test('all OpenRouter models (paid, free, and Auto Router) are offered until the person chooses a subset', () => {
 	const model = (id: string, price = 1) => ({ id, name: id, maxInputTokens: 100000, maxOutputTokens: 8000, inputPrice: price, outputPrice: price });
-	const all = [model('a/1'), model('a/2'), model('a/3'), model('b/1', 0), model('c/1')];
-	assert.deepEqual(offeredModels(all, [], true).map(m => m.id), ['a/1', 'a/2', 'c/1']);
-	assert.deepEqual(offeredModels(all, [], false).map(m => m.id), ['a/1', 'a/2', 'b/1', 'c/1']);
+	const all = [model('a/1'), model('a/2'), model('a/3'), model('b/1', 0), model('openrouter/auto', -1), model('c/1')];
+	assert.deepEqual(offeredModels(all, [], true).map(m => m.id), ['openrouter/auto', 'a/1', 'a/2', 'a/3', 'b/1', 'c/1']);
+	assert.deepEqual(offeredModels(all, [], false).map(m => m.id), ['openrouter/auto', 'a/1', 'a/2', 'a/3', 'b/1', 'c/1']);
 	assert.deepEqual(offeredModels(all, ['b/1', 'a/3', 'gone/1'], true).map(m => m.id), ['a/3', 'b/1']);
-	assert.equal(offeredModels(all, ['gone/1'], true).length, 3);
+	assert.equal(offeredModels(all, ['gone/1'], true).length, 6);
 });
 
 test('a request to OpenRouter says how to choose the provider, and nothing about the person', () => {
