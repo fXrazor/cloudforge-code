@@ -51,6 +51,9 @@ test('sanitizes provider configs and custom models while rejecting unsafe endpoi
 	assert.ok(AI_PROVIDER_PRESETS.some(p => p.id === 'ollama' && p.authKind === 'none'));
 	assert.ok(AI_PROVIDER_PRESETS.some(p => p.id === 'lmstudio' && p.authKind === 'none'));
 	assert.ok(AI_PROVIDER_PRESETS.some(p => p.id === 'github-models' && p.authKind === 'githubOAuth'));
+	assert.ok(AI_PROVIDER_PRESETS.some(p => p.id === 'vercel-ai-gateway' && p.popular === true));
+	assert.ok(AI_PROVIDER_PRESETS.some(p => p.id === 'xai' && p.popular === false));
+	assert.ok(AI_PROVIDER_PRESETS.some(p => p.id === 'groq' && p.popular === false));
 
 	const providers = sanitizeProvidersConfig([
 		{ id: 'vllm-local', name: 'Local vLLM', baseUrl: 'http://127.0.0.1:8000/v1', apiFormat: 'openai', authKind: 'none' },

@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Agent settings: Sign-in providers (Google AI Ultra, GitHub Copilot, OpenCode), Popular/More providers, and Preferences screen, 29 December 2026
+
+Antigravity, branch `fXrazor/agent-workspace-providers-and-settings` (on `2655126b3a4`), draft pull request paired with [cloudforge-agent draft PR #44](https://github.com/fXrazor/cloudforge-agent/pull/44) (`fXrazor/more-signin-providers`, `56c0023d`, not merged, no installer built). Extension only, under `extensions/cloudforge/src/ai/`, `src/aiStudio/`, and `src/learning/`.
+
+- **Sign-in & subscription providers (`aiStudioModel.ts`, `aiConnections.ts`, `aiStudio.ts`, paired with `cloudforge-agent` `packages/cloudforge/src/studio.ts`):** Exposed the three OAuth sign-in providers already built into the OpenCode v2 engine alongside Claude Code and Codex (ChatGPT): **Google AI Ultra plan** (`google-ai-plan`, Gemini Helium / Hydrogen / Neon / Carbon), **GitHub Copilot** (`github-copilot`, GitHub.com and GitHub Enterprise device flow), and **OpenCode** (`opencode`, Zen / Go device flow), plus one-click **Disconnect** for OAuth accounts. All calls are guarded so older engines fail cleanly with an update message.
+- **Refined Providers & sign-ins screen (`ai/model.ts`, `ai/providerRuntime.ts`, `learning/model.ts`):**
+  - Added a **Connected providers** summary card at the top showing active sign-in accounts, API-key providers, and local runtimes in one place.
+  - Added **Vercel AI Gateway** to **Popular providers** and added a violet **"Show more providers"** disclosure with 7 popular OpenAI-compatible cloud providers (**xAI (Grok)**, **Groq**, **Mistral AI**, **DeepSeek**, **Together AI**, **Fireworks AI**, **Cerebras**) backed by encrypted OS SecretStorage.
+- **New Preferences screen in Agent settings (`learning/model.ts`, `learningPanel.ts`):** Added a **Preferences** tab under `Agents` with accessible toggle switches and selectors for 13 existing `cloudforge.aiStudio.*` and `cloudforge.ai.*` settings (direct canvas apply, auto-accept safe permissions, follow-up queue/steer behavior, project document context, generated design docs, notifications, status bar / title bar buttons, subscription sign-ins, background engine warm-up, local Ollama/LM Studio discovery, OpenRouter routing and zero-data-retention privacy), live-synced with VS Code configuration.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors) and full extension suite `extensions/cloudforge/test/*.test.ts`. Paired `cloudforge-agent` verified with `bun test test/studio.test.ts` (3 pass, including live engine check for all 5 sign-in accounts). Not run: packaged Windows app, live browser OAuth sign-in against Google/GitHub/OpenCode, or `cloudforge-agent` binary bundle build.
+
 ## Agent settings status, CloudForge Agents bridge, and surface clarity, 29 December 2026
 
 Antigravity, branch `fXrazor/fix-agent-bridge-and-status` (on `862f9eb4447`), [draft PR #187](https://github.com/fXrazor/cloudforge-code/pull/187) paired with [cloudforge-orca draft PR #10](https://github.com/fXrazor/cloudforge-orca/pull/10) (`fXrazor/cloudforge-edition-opencode2-fixes`, `35acd218f16`, not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/` and `src/learning/model.ts`.

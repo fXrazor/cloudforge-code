@@ -302,15 +302,17 @@ interface Connection {
 	answer?(sessionID: string, questionID: string, answer: QuestionAnswer): Promise<void>;
 	skip?(sessionID: string, questionID: string): Promise<void>;
 	events(listener: (event: StudioEvent) => void, signal: AbortSignal): Promise<void>;
-	// Subscriptions (engine 16 Dec and later; older engines lack them, so every call is guarded).
+	// Subscriptions & OAuth sign-ins (older engines lack the newer generic methods, so every call is guarded).
 	accounts?(): Promise<StudioAccount[]>;
 	connectClaude?(): Promise<void>;
 	/** Connects Claude Code and Codex when this computer is already signed in to them. */
 	connectLocal?(): Promise<StudioAccount['id'][]>;
+	signIn?(id: Exclude<StudioAccount['id'], 'claude'>, answer?: Readonly<Record<string, string>>): Promise<{ attemptID: string; url: string; instructions: string; mode: 'auto' | 'code'; expires: number }>;
 	signInChatGPT?(): Promise<{ attemptID: string; url: string; instructions: string; mode: 'auto' | 'code'; expires: number }>;
-	signInStatus?(attemptID: string): Promise<{ status: string; message?: string }>;
-	completeSignIn?(attemptID: string, code?: string): Promise<void>;
-	cancelSignIn?(attemptID: string): Promise<void>;
+	signInStatus?(attemptID: string, id?: Exclude<StudioAccount['id'], 'claude'>): Promise<{ status: string; message?: string }>;
+	completeSignIn?(attemptID: string, code?: string, id?: Exclude<StudioAccount['id'], 'claude'>): Promise<void>;
+	cancelSignIn?(attemptID: string, id?: Exclude<StudioAccount['id'], 'claude'>): Promise<void>;
+	disconnectAccount?(id: StudioAccount['id']): Promise<boolean>;
 }
 interface EngineModule {
 	readonly Engine: { start(input: Record<string, unknown>): Promise<Running>; config?(): Record<string, unknown> };
@@ -3387,7 +3389,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	async connectionAction(action: AiConnectionAction): Promise<void> {
 		switch (action) {
 			case 'claudeLogin': return this.claudeLogin();
-			case 'signInChatGPT': return this.signInChatGPT();
+			case 'signInChatGPT': return this.signInAccount('chatgpt');
+			case 'signInGoogle': return this.signInAccount('google');
+			case 'signInCopilot': return this.signInAccount('copilot');
+			case 'signInOpenCode': return this.signInAccount('opencode');
+			case 'disconnectChatGPT': return this.disconnectAccount('chatgpt');
+			case 'disconnectGoogle': return this.disconnectAccount('google');
+			case 'disconnectCopilot': return this.disconnectAccount('copilot');
+			case 'disconnectOpenCode': return this.disconnectAccount('opencode');
 			case 'restart':
 			case 'copyProblem':
 			case 'openSettings': return this.onAction(action, undefined, undefined);
@@ -3449,43 +3458,95 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	/** Sign in with ChatGPT in the browser. The engine keeps the token; CloudForge never sees it. */
 	async signInChatGPT(): Promise<void> {
+		return this.signInAccount('chatgpt');
+	}
+
+	/** Starts an OAuth browser or device-code sign-in for ChatGPT, Google AI Ultra, GitHub Copilot, or OpenCode. */
+	async signInAccount(id: Exclude<StudioAccount['id'], 'claude'>): Promise<void> {
+		const names: Readonly<Record<Exclude<StudioAccount['id'], 'claude'>, string>> = {
+			chatgpt: 'ChatGPT',
+			google: 'Google AI Ultra plan',
+			copilot: 'GitHub Copilot',
+			opencode: 'OpenCode'
+		};
+		const label = names[id];
 		const live = await this.ensure();
 		const connection = live?.connection;
-		if (!live || !connection?.signInChatGPT || !connection.signInStatus || !connection.completeSignIn) {
-			this.notice(l10n.t('This AI engine is too old for subscriptions. Update CloudForge.'), 'warning');
+		const canStart = id === 'chatgpt' ? !!(connection?.signIn || connection?.signInChatGPT) : !!connection?.signIn;
+		if (!live || !canStart || !connection?.signInStatus || !connection.completeSignIn) {
+			this.notice(l10n.t('This AI engine needs an update to sign in with {0}. Update CloudForge.', label), 'warning');
 			return;
 		}
+		let answer: Record<string, string> | undefined;
+		if (id === 'copilot') {
+			const picked = await window.showQuickPick([
+				{ label: 'GitHub.com', description: l10n.t('Public'), value: 'github.com' },
+				{ label: 'GitHub Enterprise', description: l10n.t('Data residency or self-hosted'), value: 'enterprise' }
+			], { title: l10n.t('Sign in with GitHub Copilot') });
+			if (!picked) { return; }
+			if (picked.value === 'enterprise') {
+				const enterpriseUrl = await window.showInputBox({
+					title: l10n.t('GitHub Enterprise URL or domain'),
+					prompt: l10n.t('Enter your GitHub Enterprise domain, such as company.ghe.com'),
+					ignoreFocusOut: true
+				});
+				if (!enterpriseUrl?.trim()) { return; }
+				answer = { deploymentType: 'enterprise', enterpriseUrl: enterpriseUrl.trim() };
+			} else {
+				answer = { deploymentType: 'github.com' };
+			}
+		}
 		try {
-			const attempt = await connection.signInChatGPT();
+			const attempt = connection.signIn ? await connection.signIn(id, answer) : await connection.signInChatGPT!();
 			await env.openExternal(Uri.parse(attempt.url));
 			if (attempt.mode === 'code') {
-				const code = await window.showInputBox({ title: l10n.t('Sign in with ChatGPT'), prompt: attempt.instructions, ignoreFocusOut: true });
+				const code = await window.showInputBox({ title: l10n.t('Sign in with {0}', label), prompt: attempt.instructions, ignoreFocusOut: true });
 				if (!code?.trim()) {
-					await connection.cancelSignIn?.(attempt.attemptID);
+					await connection.cancelSignIn?.(attempt.attemptID, id);
 					return;
 				}
-				await connection.completeSignIn(attempt.attemptID, code.trim());
+				await connection.completeSignIn(attempt.attemptID, code.trim(), id);
 			} else {
-				const result = await window.withProgress({ location: ProgressLocation.Notification, title: l10n.t('Waiting for ChatGPT sign-in in your browser…'), cancellable: true }, async (_progress, token) => {
+				const title = attempt.instructions
+					? l10n.t('Waiting for {0} sign-in: {1}', label, attempt.instructions)
+					: l10n.t('Waiting for {0} sign-in in your browser…', label);
+				const result = await window.withProgress({ location: ProgressLocation.Notification, title, cancellable: true }, async (_progress, token) => {
 					while (Date.now() < attempt.expires && !token.isCancellationRequested) {
-						const status = await connection.signInStatus!(attempt.attemptID);
+						const status = await connection.signInStatus!(attempt.attemptID, id);
 						if (status.status !== 'pending') {
 							return status;
 						}
 						await new Promise(resolve => setTimeout(resolve, 1500));
 					}
-					await connection.cancelSignIn?.(attempt.attemptID);
+					await connection.cancelSignIn?.(attempt.attemptID, id);
 					return { status: token.isCancellationRequested ? 'cancelled' : 'expired' };
 				});
 				if (result.status !== 'complete') {
 					if (result.status !== 'cancelled') {
-						this.notice(l10n.t('ChatGPT sign-in did not finish: {0}', 'message' in result && result.message ? result.message : result.status), 'warning');
+						this.notice(l10n.t('{0} sign-in did not finish: {1}', label, 'message' in result && result.message ? result.message : result.status), 'warning');
 					}
 					return;
 				}
 			}
-			await this.waitForAccount(live, 'chatgpt');
-			this.notice(l10n.t('Signed in with ChatGPT. Pick a ChatGPT model in the model list.'));
+			await this.waitForAccount(live, id);
+			this.notice(l10n.t('Signed in with {0}. Pick a {0} model in the model list.', label));
+		} catch (error) {
+			this.notice(error instanceof Error ? error.message : String(error), 'error');
+		}
+	}
+
+	/** Removes an engine-managed OAuth account and refreshes the model list. */
+	async disconnectAccount(id: Exclude<StudioAccount['id'], 'claude'>): Promise<void> {
+		const live = this.live ?? await this.ensure();
+		if (!live?.connection.disconnectAccount) {
+			this.notice(l10n.t('This AI engine needs an update to disconnect accounts here. Update CloudForge.'), 'warning');
+			return;
+		}
+		try {
+			await live.connection.disconnectAccount(id);
+			await this.loadChoices(live, 1);
+			if (this.agentStudio.running) { void this.agentStudio.writeEngineConfig().catch(() => undefined); }
+			this.render();
 		} catch (error) {
 			this.notice(error instanceof Error ? error.message : String(error), 'error');
 		}
