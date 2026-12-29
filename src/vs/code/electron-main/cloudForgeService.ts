@@ -16,7 +16,8 @@ const maxHeaderBytes = 4 * 1024;
 // Matches the service limit: up to an 8 MiB ZIP import payload fits after JSON escaping.
 const maxRequestBytes = 12 * 1024 * 1024;
 const maxResponseBytes = 8 * 1024 * 1024;
-const initializeTimeoutMs = 5000;
+// Right after Windows starts, or while an antivirus reads the new program, the first answer can take much longer than usual.
+const initializeTimeoutMs = 30_000;
 const requestTimeoutMs = 30000;
 const shutdownTimeoutMs = 1500;
 const maxPendingRequests = 64;
@@ -411,6 +412,11 @@ export class CloudForgeServiceProcess {
 		private readonly spawnProcess: SpawnServiceProcess = spawn,
 		private readonly extraArgs: readonly string[] = []
 	) { }
+
+	/** It did not start, or it stopped by itself. It never comes back: a new one has to be made. */
+	get ended(): boolean {
+		return this.stopping;
+	}
 
 	start(): Promise<void> {
 		return this.startPromise ??= this.startCore();

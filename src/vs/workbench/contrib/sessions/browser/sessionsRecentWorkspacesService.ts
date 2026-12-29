@@ -12,6 +12,7 @@ import { Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposa
 import { IObservable, observableValue } from '../../../../base/common/observable.js';
 import { isDefined, isObject } from '../../../../base/common/types.js';
 import { URI, UriComponents } from '../../../../base/common/uri.js';
+import { DriveProbe } from '../../../../platform/files/common/driveProbe.js';
 import { FileOperationResult, IFileService, toFileOperationResult } from '../../../../platform/files/common/files.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
@@ -205,6 +206,8 @@ export class SessionsRecentWorkspacesService extends Disposable implements ISess
 	private readonly _workspaceFile: SessionWorkspaceFile;
 	/** The workspace files of VS Code's history that are gone, by comparison key, to log each of them once. */
 	private readonly _missingWorkspaceFiles = new Set<string>();
+	/** Asks each drive for one file first, so that a drive that hangs does not take every thread that reads files. */
+	private readonly _drives = new DriveProbe();
 
 	constructor(
 		@IStorageService private readonly storageService: IStorageService,
@@ -748,6 +751,9 @@ export class SessionsRecentWorkspacesService extends Disposable implements ISess
 		const configPath = recent.workspace.configPath;
 		if (!this.fileService.hasProvider(configPath)) {
 			throw new Error('No file system provider for the recent workspace file');
+		}
+		if (!await raceCancellationError(this._drives.answers(this.fileService, configPath, WORKSPACE_FILE_TIMEOUT_MS), token)) {
+			throw new Error('The drive of the recent workspace file does not answer');
 		}
 		const content = await raceCancellationError(this.fileService.readFile(configPath, { limits: { size: MAX_WORKSPACE_FILE_SIZE } }, token), token);
 		const parsed = this._workspaceFile.parse(content.value.toString(), configPath, { remoteAuthority: recent.remoteAuthority });

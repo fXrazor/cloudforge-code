@@ -110,6 +110,8 @@ flakySuite('BackupMainService', () => {
 	const fooFile = URI.file(platform.isWindows ? 'C:\\foo' : '/foo');
 	const barFile = URI.file(platform.isWindows ? 'C:\\bar' : '/bar');
 
+	const unanswered = new Set<string>();
+
 	let service: BackupMainService & {
 		toBackupPath(arg: URI | string): string;
 		testGetFolderHash(folder: IFolderBackupInfo): string;
@@ -141,6 +143,10 @@ flakySuite('BackupMainService', () => {
 				super(environmentService, configService, new LogService(new ConsoleMainLogger()), stateMainService);
 
 				this.backupHome = backupHome;
+			}
+
+			protected override async askAtStart(resource: URI): Promise<{ readonly value: boolean } | undefined> {
+				return unanswered.has(resource.toString()) ? undefined : super.askAtStart(resource);
 			}
 
 			toBackupPath(arg: URI | string): string {
@@ -211,6 +217,26 @@ flakySuite('BackupMainService', () => {
 		await service.initialize();
 		assert.strictEqual(service.testGetFolderBackups().length, 0);
 		assert.strictEqual(service.getEmptyWindowBackups().length, 1);
+	});
+
+	test('service keeps the backups of a folder and a workspace whose drive does not answer', async () => {
+		const workspace = toWorkspaceBackupInfo(fooFile.fsPath);
+		for (const backupPath of [service.toBackupPath(barFile), service.toBackupPath(workspace.workspace.id)]) {
+			fs.mkdirSync(path.join(backupPath, Schemas.file), { recursive: true });
+			fs.writeFileSync(path.join(backupPath, Schemas.file, 'backup.txt'), '');
+		}
+		service.registerFolderBackup(toFolderBackupInfo(barFile));
+		service.registerWorkspaceBackup(workspace);
+		unanswered.add(barFile.toString()).add(workspace.workspace.configPath.toString());
+		try {
+			await service.initialize();
+		} finally {
+			unanswered.clear();
+		}
+		assertEqualFolderInfos(service.testGetFolderBackups(), [toFolderBackupInfo(barFile)]);
+		assert.deepStrictEqual(service.testGetWorkspaceBackups().map(info => info.workspace.id), [workspace.workspace.id]);
+		assert.strictEqual(service.getEmptyWindowBackups().length, 0);
+		assert.ok(fs.existsSync(path.join(service.toBackupPath(barFile), Schemas.file, 'backup.txt')));
 	});
 
 	test('service ignores abandoned temporary backups on startup', async () => {

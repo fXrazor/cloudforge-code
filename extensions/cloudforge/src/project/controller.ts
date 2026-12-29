@@ -78,6 +78,8 @@ const IGNORED_ROOT_TERRAFORM_KEY = 'cloudforge.ignoredRootTerraform';
 const LAST_ARCHITECTURE_NAME_KEY = 'cloudforge.lastArchitectureName';
 const PENDING_CLONE_KEY = 'cloudforge.pendingClone';
 const PENDING_CLONE_LIFETIME_MS = 15 * 60 * 1000;
+/** Longer than the pause the desktop keeps between two starts of the service. */
+const SERVICE_RETRY_MS = 2_500;
 const NEXT_PLACE_KEY = 'cloudforge.nextPlace';
 /** A project this window just created; the reopened window gives it a first blank architecture. */
 const PENDING_NEW_PROJECT_KEY = 'cloudforge.pendingNewProject';
@@ -308,7 +310,15 @@ export class ProjectController implements Disposable {
 		await commands.executeCommand(next.from === 'agents' ? 'cloudforge.aiStudio.agents' : 'cloudforge.aiStudio.open');
 	}
 
+	/** Why the last connect found no project, when that was a failure and not a window without a project. */
+	private connectProblem: string | undefined;
+
+	get problem(): string | undefined {
+		return this.connectProblem;
+	}
+
 	private async doConnect(): Promise<void> {
+		this.connectProblem = undefined;
 		if (this.deletingProject) {
 			return;
 		}
@@ -324,6 +334,11 @@ export class ProjectController implements Disposable {
 			return;
 		}
 		let result = await callProjectService('openProject', {});
+		if (!result.ok && result.code === 'SERVICE_UNAVAILABLE') {
+			// The desktop starts a service that ended again, but not at once. One more try covers a slow start of the computer.
+			await new Promise(resolve => setTimeout(resolve, SERVICE_RETRY_MS));
+			result = await callProjectService('openProject', {});
+		}
 		if (!result.ok && result.code === 'CONSENT_REQUIRED') {
 			if (this.consentDeclined) {
 				this.setProject(undefined);
@@ -347,7 +362,12 @@ export class ProjectController implements Disposable {
 			// Stay quiet when the window is not a project, or when the broker does not offer the
 			// Stage 2 methods yet (it answers INVALID_PARAMS for methods it does not know).
 			if (result.code !== 'UNSUPPORTED_FORMAT' && result.code !== 'INVALID_STATE' && result.code !== 'INVALID_PARAMS') {
-				showProjectError(result.code);
+				this.connectProblem = projectErrorMessage(result.code);
+				if (result.code === 'SERVICE_UNAVAILABLE') {
+					void this.offerToConnectAgain();
+				} else {
+					showProjectError(result.code);
+				}
 			}
 			return;
 		}
@@ -382,6 +402,13 @@ export class ProjectController implements Disposable {
 		await this.offerImports();
 		if (project.architectures.length === 0) {
 			await this.offerAdoptRootTerraform(folder, project);
+		}
+	}
+
+	private async offerToConnectAgain(): Promise<void> {
+		const again = l10n.t('Try Again');
+		if (await window.showErrorMessage(l10n.t('The CloudForge service did not start, so this project could not be opened.'), again) === again) {
+			await this.connect();
 		}
 	}
 

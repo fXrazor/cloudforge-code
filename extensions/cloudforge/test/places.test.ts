@@ -56,3 +56,19 @@ test('places: a folder leads to its architecture, also in a project opened befor
 	assert.deepEqual(placeNear('/b/architectures/Core', places), { place: { kind: 'project', target: '/b/bank.code-workspace', architecture: 'Core' }, architecture: 'Core', project: 'Bank' });
 	assert.equal(placeNear('/tmp/gone', places), undefined);
 });
+
+test('a drive that hangs is asked for one project only, and the others are still listed', async () => {
+	const root = join(tmpdir(), 'cf-places-drives');
+	const place = (folder: string) => ({ target: folder, name: folder, architectures: [] });
+	const asked: string[] = [];
+	let answer = () => { };
+	const hangs = (folder: string) => { asked.push(folder); return new Promise<ReturnType<typeof place>>(resolve => { answer = () => resolve(place(folder)); }); };
+	assert.deepEqual(await recentProjects([join(root, 'a'), join(root, 'b'), join(root, 'c')], undefined, hangs, 20), []);
+	assert.deepEqual(asked, [join(root, 'a')]);
+	// Asked again while the first read still hangs: nothing more is read from that drive.
+	assert.deepEqual(await recentProjects([join(root, 'b')], undefined, hangs, 20), []);
+	assert.equal(asked.length, 1);
+	answer();
+	await new Promise(resolve => setTimeout(resolve, 5));
+	assert.deepEqual(await recentProjects([join(root, 'b')], undefined, async folder => place(folder), 1000), [place(join(root, 'b'))]);
+});

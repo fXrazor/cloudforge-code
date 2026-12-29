@@ -72,9 +72,10 @@ export class StartupSequence {
 
 	/**
 	 * Runs one step. The task's result becomes the step's detail; returning `{ skipped }` marks it
-	 * skipped. A thrown error marks it failed and never stops the steps after it.
+	 * skipped. A thrown error marks it failed and never stops the steps after it. Nor does a step that takes longer than
+	 * `limit.ms`: it is marked failed with `limit.message` and goes on by itself.
 	 */
-	async run(id: string, task: () => Promise<string | { readonly skipped: string } | undefined>): Promise<StartupStepState> {
+	async run(id: string, task: () => Promise<string | { readonly skipped: string } | undefined>, limit?: { readonly ms: number; readonly message: string }): Promise<StartupStepState> {
 		const item = this.items.find(step => step.id === id);
 		if (!item || item.state !== 'pending') {
 			return item?.state ?? 'failed';
@@ -83,7 +84,10 @@ export class StartupSequence {
 		item.startedAt = this.now();
 		this.emit();
 		try {
-			const outcome = await task();
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const outcome = await (limit
+				? Promise.race([task(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(limit.message)), limit.ms); })]).finally(() => clearTimeout(timer))
+				: task());
 			if (outcome && typeof outcome === 'object') {
 				item.state = 'skipped';
 				item.detail = outcome.skipped;

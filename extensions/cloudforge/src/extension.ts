@@ -9826,12 +9826,15 @@ export function activate(context: ExtensionContext): void {
 			}
 			const project = controller.current;
 			if (!project) {
+				if (controller.problem) {
+					throw new Error(controller.problem);
+				}
 				return { skipped: l10n.t('no CloudForge project in this window') };
 			}
 			return provider.getGraph()
 				? l10n.t('{0} open, {1} architectures', currentArchitectureName, project.architectures.length)
 				: l10n.t('{0} architectures, none open', project.architectures.length);
-		});
+		}, { ms: 90_000, message: l10n.t('still not ready after 90 seconds, it goes on in the background') });
 		if (!workspace.getConfiguration('cloudforge').get<boolean>('startup.preload', true)) {
 			sequence.skip('schemas', l10n.t('turned off in settings'));
 			sequence.skip('providers', l10n.t('turned off in settings'));
@@ -9844,7 +9847,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			await loadCatalogueTypes();
 			return l10n.t('{0} schemas', snapshots.length);
-		});
+		}, { ms: 60_000, message: l10n.t('still not ready after 60 seconds, it goes on in the background') });
 		await sequence.run('providers', async () => {
 			if (!provider.getGraph()) {
 				return { skipped: l10n.t('no architecture open') };
@@ -9857,6 +9860,6 @@ export function activate(context: ExtensionContext): void {
 			return model.attentionCount
 				? l10n.t('{0} of {1} need attention', model.attentionCount, model.project.length)
 				: l10n.t('{0} ready', model.project.length);
-		});
+		}, { ms: 60_000, message: l10n.t('still not ready after 60 seconds, it goes on in the background') });
 	}
 }
