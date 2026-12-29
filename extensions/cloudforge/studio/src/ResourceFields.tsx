@@ -575,7 +575,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				<label className="display-name">Display name<input value={resource.label ?? ''} placeholder={cloudName(resource, architecture?.variables)} maxLength={200} aria-describedby={resource.id + '-display-help'} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value || undefined } })} />
 					<small id={resource.id + '-display-help'}>Shown on the canvas only. You can change it at any time, it never changes the resource.</small></label>
 			</div>
-			{ready && architecture ? <ModuleFields key={resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : (() => {
+			{ready && architecture ? <ModuleFields key={'module-' + resource.id} item={ready} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas}/> : (() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
 				const tierOf = (name: string): FormTier => primaryParameters[typeName]?.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')) ? 'essential' : classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
 				const defOf = (name: string) => fieldDefinition(resource, { kind: 'setting', name }, liveSchemas);
