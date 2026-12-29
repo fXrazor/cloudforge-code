@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { sampleArchitecture } from './fixture.ts';
+import { createHistory, historyReducer, type Resource } from './model.ts';
+import { customSource, inputKey, moduleFor, moduleMatches, moduleOutputs, readyModules } from './readyModules.ts';
+import { bindingKey, eligibleReferenceTargets, fieldDefinition } from './fieldBindings.ts';
+import { hydrateResourceValues } from './resourceValues.ts';
+import type { HostGraphSnapshot } from './webviewBridge.ts';
+import { buildDraftSavePayload } from './serviceAdapter.ts';
+import { terraformCode } from './terraformProjection.ts';
+import { resourceFormIssues } from './formDefinition.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
+
+const base = sampleArchitecture();
+const aws = readyModules.find(item => item.provider === 'aws')!;
+const resource: Resource = {
+	id: 'net', name: 'network', terraformName: 'network', provider: 'aws', kind: 'module', region: '',
+	settings: { Source: aws.address, Version: aws.version, 'Source type': 'Registry' },
+	positions: { visual: { x: 20, y: 60 }, technical: { x: 20, y: 60 } }, blocks: [], sourceFile: 'main.tf'
+};
+const added = historyReducer(createHistory({ ...base, resources: [], connections: [] }), { type: 'add', resource });
+
+test('the catalogue pins every module and matches agent hits without trusting arbitrary suggestions', () => {
+	assert.equal(readyModules.length, 3);
+	for (const item of readyModules) {
+		assert.match(item.version, /^\d+\.\d+\.\d+$/);
+		assert.ok(item.terms && item.license && item.resources.length && Object.keys(item.outputs).length);
+		assert.equal(moduleMatches('some meaning', [item.typeName])[0], item);
+		assert.equal(moduleMatches(item.address, [])[0], item);
+	}
+	assert.deepEqual(moduleMatches('unrelated', ['x/y/z@latest']), []);
+	assert.equal(customSource('Git', 'git::https://example.com/foo.git', 'main'), undefined);
+	assert.equal(customSource('Git', 'git::https://example.com/foo.git', 'a'.repeat(40)), 'git::https://example.com/foo.git?ref=' + 'a'.repeat(40));
+	assert.equal(customSource('Local', './modules/app', ''), './modules/app');
+	assert.equal(customSource('Local', './bad"\n}', ''), undefined);
+});
+
+test('save, rehydrate from files and undo distinguish false, true and absent', () => {
+	assert.doesNotMatch(terraformCode(added.present), /enable_nat_gateway/);
+	const settings = { ...resource.settings, [inputKey('enable_nat_gateway')]: 'false', [inputKey('private_subnets')]: '["10.0.0.0/24"]', [inputKey('name')]: '"demo"' };
+	const changed = historyReducer(added, { type: 'update', id: 'net', patch: { settings } });
+	const saved = buildDraftSavePayload(changed.present, 'main.tf', 'net', undefined, added.present);
+	assert.match(saved.contents, /module "network" \{/);
+	assert.match(saved.contents, /source\s*=\s*"terraform-aws-modules\/vpc\/aws"/);
+	assert.match(saved.contents, /version\s*=\s*"6\.9\.0"/);
+	assert.match(saved.contents, /enable_nat_gateway\s*=\s*false/);
+	assert.match(saved.contents, /private_subnets\s*=\s*\["10.0.0.0\/24"\]/);
+	const snapshot = { nodes: [{ id: 'net', kind: 'module', name: 'network' }] } as unknown as HostGraphSnapshot;
+	const reopened = hydrateResourceValues({ ...added.present, resources: [{ ...resource, provider: 'azure', settings: {} }] }, snapshot, [{
+		address: 'module.network', file: 'main.tf', blocks: [], attributes: Object.fromEntries(Object.entries({
+			source: aws.address, version: aws.version, enable_nat_gateway: false, private_subnets: ['10.0.0.0/24'], name: 'demo'
+		}).map(([key, value]) => [key, { kind: 'literal' as const, value }]))
+	}]);
+	assert.equal(moduleFor(reopened.resources[0]), aws);
+	assert.equal(reopened.resources[0].provider, 'aws');
+	assert.equal(terraformCode(reopened), saved.contents);
+	const enabled = historyReducer(changed, { type: 'update', id: 'net', patch: { settings: { ...settings, [inputKey('enable_nat_gateway')]: 'true' } } });
+	assert.match(terraformCode(enabled.present), /enable_nat_gateway\s*=\s*true/);
+	assert.equal(terraformCode(historyReducer(enabled, { type: 'undo' }).present), saved.contents);
+	assert.doesNotMatch(terraformCode(historyReducer(changed, { type: 'undo' }).present), /enable_nat_gateway/);
+	assert.equal(historyReducer(added, { type: 'undo' }).present.resources.length, 0);
+});
+
+test('references go both directions and prevent a cycle', () => {
+	const vm = base.resources.find(r => r.name === 'vm-application')!;
+	const target = { kind: 'setting' as const, name: 'Size' };
+	const definition = fieldDefinition(vm, target);
+	const full = { ...base, resources: [...base.resources, resource] };
+	assert.ok(moduleOutputs(resource).some(output => output.name === 'vpc_id'));
+	assert.ok(eligibleReferenceTargets(full, vm, definition).some(c => c.expression === 'module.network.vpc_id'));
+	const linked = historyReducer(createHistory(full), { type: 'bindResourceRef', id: vm.id, target, refs: [{ resourceId: 'net', attribute: 'vpc_id' }] });
+	assert.match(terraformCode(linked.present, vm.id), /module\.network\.vpc_id/);
+	const reverse = { ...resource, resourceRefs: { [bindingKey({ kind: 'setting', name: inputKey('name') })]: { refs: [{ resourceId: vm.id, attribute: 'name' }] } } };
+	const other = { ...base, resources: [...base.resources, reverse] };
+	assert.ok(terraformCode(other, 'net').includes(resourceIdentity(vm) + '.name'));
+	assert.deepEqual(resourceFormIssues(reverse, [], other), []);
+	assert.ok(!eligibleReferenceTargets(other, vm, definition).some(c => c.resource.id === 'net'));
+});

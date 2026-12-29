@@ -45,6 +45,7 @@ export const fieldPath = (name: string) => (fieldAliases[name] ?? name.toLowerCa
 export function fieldTargetPath(resource: Resource, target: FieldTarget): string[] {
 	if (target.kind==='name') { return ['name']; }
 	if (target.kind==='region') { return [regionAttribute(resource)??'location']; }
+	if (resource.kind === 'module' && target.kind === 'setting' && target.name.startsWith('input:')) { return [target.name.slice(6)]; }
 	if (target.kind==='setting') { return resource.catalogue?[target.name]:fieldPath(target.name); }
 	const visit = (blocks: ResourceBlock[], prefix: string[]): string[]|undefined => {
 		for (const block of blocks) { const path = [...prefix,block.type]; if (block.id===target.blockId) { return [...path,...fieldPath(target.name)]; } const found = visit(block.blocks,path); if (found) { return found; } }
