@@ -16,6 +16,7 @@ import {
 	CancellationTokenSource,
 	LanguageModelChatMessage,
 	LanguageModelChatMessageRole,
+	LanguageModelDataPart,
 	LanguageModelTextPart,
 	LanguageModelThinkingPart,
 	LanguageModelToolCallPart,
@@ -85,7 +86,10 @@ export function toChatMessages(messages: readonly BridgeMessage[], ownModel = fa
 		}
 		flush();
 		if (message.role === 'user') {
-			out.push(LanguageModelChatMessage.User(message.text));
+			out.push(LanguageModelChatMessage.User(message.pictures?.length ? [
+				...message.pictures.map(picture => LanguageModelDataPart.image(Buffer.from(picture.data, 'base64'), picture.mime)),
+				...(message.text ? [new LanguageModelTextPart(message.text)] : [])
+			] : message.text));
 		} else {
 			const parts: (LanguageModelTextPart | LanguageModelToolCallPart)[] = [];
 			if (message.text) {
@@ -136,7 +140,7 @@ async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string,
 		const facts = chat.vendor === 'cloudforge' ? modelFacts.get(chat.id) : undefined;
 		models.push({
 			key, name: chat.vendor === 'cloudforge' ? chat.name : `${chat.name} (${chat.vendor})`, maxInputTokens: chat.maxInputTokens, maxOutputTokens: facts?.maxOutputTokens ?? 16384,
-			...(facts ? { ...(facts.local ? { localId: chat.id } : {}), local: facts.local, tools: facts.toolCalling, ...(facts.sizeBytes ? { sizeBytes: facts.sizeBytes } : {}), source: facts.source, modelId: facts.modelId, ...(facts.price ? { price: facts.price } : {}) } : { source: chat.vendor })
+			...(facts ? { ...(facts.local ? { localId: chat.id } : {}), local: facts.local, tools: facts.toolCalling, pictures: facts.pictures, ...(facts.sizeBytes ? { sizeBytes: facts.sizeBytes } : {}), source: facts.source, modelId: facts.modelId, ...(facts.price ? { price: facts.price } : {}) } : { source: chat.vendor })
 		});
 	}
 	return { models, chats };
@@ -207,7 +211,9 @@ export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean
 				}
 			};
 			// Whatever goes wrong on the short way, the model can still answer.
-			const taken = await direct?.take(request, fromChat).catch(() => undefined);
+			// It works from the words alone, so a message with a picture always goes to the model.
+			const pictured = request.messages.some(message => message.role === 'user' && !!message.pictures?.length);
+			const taken = (pictured ? undefined : await direct?.take(request, fromChat).catch(() => undefined));
 			const asked = taken?.request ?? request;
 			if (taken?.parts) {
 				if (stream) {

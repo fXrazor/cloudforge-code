@@ -166,6 +166,7 @@ test('the short way builds, lands the change once and closes without a model', a
 	const request = (messages: BridgeRequest['messages'], tools = [TOOL]): BridgeRequest => ({ model: 'm', stream: true, messages, tools: tools.map(name => ({ name, description: '', inputSchema: {} })) });
 	const user = { role: 'user', text: 'build an azure vm' } as const;
 
+	assert.equal((await lane.take(request([{ role: 'user', text: '<side-thread>\nOnly look.\n</side-thread>' }, user]), true)).parts, undefined, 'a side question builds nothing');
 	const first = await lane.take(request([user]), false);
 	const call = first.parts?.[0];
 	assert.ok(call?.kind === 'toolCall');

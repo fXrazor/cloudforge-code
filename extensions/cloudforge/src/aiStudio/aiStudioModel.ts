@@ -9,6 +9,7 @@
 //  - the transcript the panel draws from engine events.
 
 import * as path from 'node:path';
+import { PICTURE_TOKENS, type ChatPicture } from '../ai/model.ts';
 import type { ToolInputPiece } from '../ai/toolInput.ts';
 import type { CanvasTag, ChatFill } from '../canvas/studioAi.ts';
 import type { FiledPaper, Paper } from './designPapers.ts';
@@ -179,6 +180,8 @@ export interface BridgeModel {
 	readonly local?: boolean;
 	/** False for a model that cannot use tools: it can answer, but it cannot read or change the architecture. */
 	readonly tools?: boolean;
+	/** It can look at pictures. */
+	readonly pictures?: boolean;
 	readonly sizeBytes?: number;
 	readonly source?: string;
 	/** The provider's own id, which starts with the maker on OpenRouter. */
@@ -293,7 +296,7 @@ export function bridgeProviderConfig(baseURL: string, models: readonly BridgeMod
 			settings: { baseURL },
 			models: Object.fromEntries(models.map(model => [model.key, {
 				name: model.name,
-				capabilities: { tools: model.tools !== false, input: ['text'], output: ['text'] },
+				capabilities: { tools: model.tools !== false, input: model.pictures ? ['text', 'image'] : ['text'], output: ['text'] },
 				limit: { context: Math.max(model.maxInputTokens, 4096), output: Math.max(model.maxOutputTokens, 1024) }
 			}]))
 		}
@@ -318,9 +321,25 @@ export function localTools<T extends { readonly name: string }>(tools: readonly 
 	return tools.filter(tool => !HEAVY_TOOL.test(tool.name) && (live || !LIVE_TOOL.test(tool.name)));
 }
 
+/** The kinds of picture that every provider reads. */
+const PICTURE = /^data:(?<mime>image\/(?:png|jpeg|gif|webp));base64,(?<data>[A-Za-z0-9+/]+=*)$/;
+
+/** A picture that goes along with a message, as a `data:` address. */
+export interface MessagePicture { readonly uri: string; readonly name?: string }
+
+export const MAX_PICTURES = 4;
+/** The page makes pictures smaller before it sends them. This only stops what did not come from there. */
+const MAX_PICTURE_CHARS = 8_000_000;
+
+/** What the page sent, when it is what the page sends. */
+export function parsePictures(value: unknown): MessagePicture[] {
+	return (Array.isArray(value) ? value : []).slice(0, MAX_PICTURES).flatMap(item => isRecord(item) && typeof item.uri === 'string' && item.uri.length <= MAX_PICTURE_CHARS && PICTURE.test(item.uri)
+		? [{ uri: item.uri, ...(text(item.name, 200) ? { name: text(item.name, 200) } : {}) }] : []);
+}
+
 export type BridgeMessage =
 	| { readonly role: 'system'; readonly text: string }
-	| { readonly role: 'user'; readonly text: string }
+	| { readonly role: 'user'; readonly text: string; readonly pictures?: readonly ChatPicture[] }
 	| { readonly role: 'assistant'; readonly text: string; readonly toolCalls: readonly { readonly id: string; readonly name: string; readonly input: unknown }[] }
 	| { readonly role: 'tool'; readonly callId: string; readonly text: string };
 
@@ -339,6 +358,15 @@ function contentText(content: unknown): string {
 		return content.map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('');
 	}
 	return '';
+}
+
+/** The pictures of a message. They come inside the request; an address is never fetched. */
+function contentPictures(content: unknown): ChatPicture[] {
+	return (Array.isArray(content) ? content : []).flatMap(part => {
+		const url = isRecord(part) && isRecord(part.image_url) ? part.image_url.url : undefined;
+		const found = typeof url === 'string' ? PICTURE.exec(url)?.groups : undefined;
+		return found ? [{ mime: found.mime, data: found.data }] : [];
+	});
 }
 
 function parseArguments(raw: unknown): unknown {
@@ -367,7 +395,8 @@ export function parseBridgeRequest(body: unknown): BridgeRequest | string {
 		if (message.role === 'system' || message.role === 'developer') {
 			messages.push({ role: 'system', text: content });
 		} else if (message.role === 'user') {
-			messages.push({ role: 'user', text: content });
+			const pictures = contentPictures(message.content);
+			messages.push({ role: 'user', text: content, ...(pictures.length ? { pictures } : {}) });
 		} else if (message.role === 'assistant') {
 			const toolCalls = (Array.isArray(message.tool_calls) ? message.tool_calls : []).flatMap(call => {
 				if (!isRecord(call) || typeof call.id !== 'string' || !isRecord(call.function) || typeof call.function.name !== 'string') {
@@ -405,7 +434,8 @@ export interface BridgeUsage { readonly prompt_tokens: number; readonly completi
  */
 export function bridgeUsage(request: BridgeRequest, parts: readonly BridgePart[]): BridgeUsage {
 	const tokens = (value: unknown) => Math.ceil((typeof value === 'string' ? value : JSON.stringify(value) ?? '').length / 3.5);
-	const prompt_tokens = tokens(request.messages) + (request.tools.length ? tokens(request.tools) : 0);
+	const pictures = request.messages.reduce((sum, message) => sum + (message.role === 'user' && message.pictures?.length || 0), 0);
+	const prompt_tokens = tokens(request.messages.map(message => ({ ...message, pictures: undefined }))) + pictures * PICTURE_TOKENS + (request.tools.length ? tokens(request.tools) : 0);
 	const completion_tokens = parts.reduce((sum, part) => sum + tokens(part.kind === 'toolCall' ? [part.name, part.input] : part.text), 0);
 	return { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
 }
@@ -527,7 +557,7 @@ export type StudioEvent =
 	/** A piece of a tool's input, while the model writes it. */
 	| { readonly type: 'toolInput'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name: string; readonly delta: string }
 	/** `askedBy` is the session of a helper agent this chat started. The answer goes to that session. */
-	| { readonly type: 'permission'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string }
+	| { readonly type: 'permission'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** Only a person may answer it, also when the rest is approved by itself. */ readonly required?: boolean }
 	| { readonly type: 'question'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly questions: readonly AgentQuestion[] }
 	| { readonly type: 'answered'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly skipped: boolean }
 	| { readonly type: 'disconnected'; readonly message: string };
@@ -551,8 +581,8 @@ export function chatFill(usage: { readonly used: number; readonly limit: number;
 }
 
 export type StudioItem =
-	| { readonly kind: 'user'; readonly id: string; readonly text: string; /** The elements of the canvas it is about. */ readonly tags?: readonly CanvasTag[] }
-	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
+	| { readonly kind: 'user'; readonly id: string; readonly text: string; /** The elements of the canvas it is about. */ readonly tags?: readonly CanvasTag[]; readonly pictures?: readonly MessagePicture[] }
+	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string; /** When it began to think, and for how long it did, in milliseconds. */ readonly began?: number; readonly thought?: number }
 	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** How far it is, while it runs. */ readonly note?: string }
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
 	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
@@ -623,7 +653,8 @@ export interface ChangeReview {
 	/** `outdated` when the architecture changed after the agent wrote it. */
 	apply(id: string): Promise<'applied' | 'outdated' | 'failed'>;
 	/** Safe without asking first: nothing is removed, nothing was flagged, and no unsaved work is in the way. */
-	safe(id: string): Promise<boolean>;
+	/** `removals`: a change that takes blocks out is fine too. */
+	safe(id: string, removals?: boolean): Promise<boolean>;
 	/** Puts the architecture back as it was before `apply`. With later changes on top, the Restore Center shows what would go. */
 	undo(id: string): Promise<boolean>;
 	discard(id: string): Promise<boolean>;
@@ -671,7 +702,7 @@ function settled(items: readonly StudioItem[]): readonly StudioItem[] {
 }
 
 /** Folds one engine event into the transcript of the session on screen. Events for other sessions are ignored. */
-export function applyEvent(transcript: Transcript, event: StudioEvent): Transcript {
+export function applyEvent(transcript: Transcript, event: StudioEvent, now = Date.now()): Transcript {
 	if (event.type === 'disconnected') {
 		return { ...transcript, busy: false, items: [...settled(transcript.items), { kind: 'notice', id: `notice-${transcript.items.length}`, text: `The AI engine stopped: ${event.message}`, tone: 'error', retry: transcript.busy }] };
 	}
@@ -697,7 +728,7 @@ export function applyEvent(transcript: Transcript, event: StudioEvent): Transcri
 				...transcript,
 				items: upsert(transcript.items, event.messageID, 'assistant', previous => {
 					const base = previous?.kind === 'assistant' ? previous : { kind: 'assistant' as const, id: event.messageID, text: '', reasoning: '' };
-					return event.type === 'text' ? { ...base, text: base.text + event.delta } : { ...base, reasoning: base.reasoning + event.delta };
+					return event.type === 'text' ? { ...base, text: base.text + event.delta } : { ...base, reasoning: base.reasoning + event.delta, began: base.began ?? now, thought: now - (base.began ?? now) };
 				})
 			};
 		case 'tool':
@@ -758,6 +789,57 @@ export function answerQuestion(transcript: Transcript, id: string, answer: Quest
 
 export function answerPermission(transcript: Transcript, id: string, answer: 'once' | 'always' | 'reject'): Transcript {
 	return { ...transcript, items: transcript.items.map(item => item.kind === 'permission' && item.id === id ? { ...item, answer } : item) };
+}
+
+/** Several finished steps in a row, which the panel shows as one line that opens. */
+export interface StepsItem { readonly kind: 'steps'; readonly id: string; readonly steps: readonly StudioItem[] }
+
+const FEW_STEPS = 3;
+
+/**
+ * Puts finished steps in a row together, with the thinking between them. What still runs stays on its own, and so does
+ * everything the person reads or answers.
+ */
+export function groupSteps(items: readonly StudioItem[], silent: (text: string) => boolean = text => !text.trim()): (StudioItem | StepsItem)[] {
+	const out: (StudioItem | StepsItem)[] = [];
+	let run: StudioItem[] = [];
+	const end = () => {
+		// Thinking after the last step belongs to what comes next.
+		const last = run.map(item => item.kind).lastIndexOf('tool');
+		const steps = run.slice(0, last + 1);
+		if (steps.filter(item => item.kind === 'tool').length >= FEW_STEPS) { out.push({ kind: 'steps', id: steps[0].id, steps }, ...run.slice(last + 1)); } else { out.push(...run); }
+		run = [];
+	};
+	for (const item of items) {
+		if (item.kind === 'tool' && item.status !== 'running' || item.kind === 'assistant' && silent(item.text) && item.reasoning.trim()) { run.push(item); } else { end(); out.push(item); }
+	}
+	end();
+	return out;
+}
+
+/** What a row of steps did, in one line: "Searched the architecture 3 times, read a block". */
+export function stepsText(steps: readonly StudioItem[]): string {
+	const counts = new Map<string, number>();
+	for (const step of steps) { if (step.kind === 'tool') { const label = toolLabel(step.name); counts.set(label, (counts.get(label) ?? 0) + 1); } }
+	const all = [...counts].map(([label, count], index) => (index ? label.charAt(0).toLowerCase() + label.slice(1) : label) + (count > 1 ? ` ${count} times` : ''));
+	const shown = all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all;
+	return shown.join(', ');
+}
+
+/** "Thought for 26 s". */
+export function thoughtText(thought: number | undefined): string {
+	const seconds = Math.round((thought ?? 0) / 1000);
+	return seconds < 1 ? 'Thinking' : seconds < 60 ? `Thought for ${seconds} s` : `Thought for ${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** The conversation as a Markdown page: what was said, and which steps were taken. */
+export function chatMarkdown(title: string, items: readonly StudioItem[]): string {
+	const parts = groupSteps(items).flatMap(item => item.kind === 'user' ? [`## You\n\n${item.text.trim()}${item.pictures?.length ? `\n\n_${item.pictures.length === 1 ? 'With a picture' : `With ${item.pictures.length} pictures`}_` : ''}`]
+		: item.kind === 'assistant' && item.text.trim() ? [`## CloudForge AI\n\n${item.text.trim()}`]
+			: item.kind === 'steps' ? [`_${stepsText(item.steps)}_`]
+				: item.kind === 'tool' ? [`_${toolLabel(item.name)}${toolSubject(item.input) ? `: ${toolSubject(item.input)}` : ''}_`]
+					: item.kind === 'change' ? [`_Change: ${item.change.title} (${item.state === 'applied' ? 'on the canvas' : item.state})_`] : []);
+	return `# ${title}\n\n${parts.join('\n\n')}\n`;
 }
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {

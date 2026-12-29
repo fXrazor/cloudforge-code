@@ -106,6 +106,17 @@
 .sa-thread .notice { margin:6px 0; padding:6px 9px; border-radius:8px; background:var(--input); }
 .sa-thread .notice.error { border:1px solid #c0392b; } .sa-thread .notice.warning { border:1px solid #b7791f; }
 .sa-thread .muted { color:var(--muted); } .sa-thread .small { font-size:12px; }
+.sa-thread .steps,.sa-thread .reasoning { color:var(--muted); font-size:12px; }
+.sa-thread .steps>summary,.sa-thread .reasoning>summary { width:fit-content; max-width:100%; list-style:none; }
+.sa-thread .steps>summary::after,.sa-thread .reasoning>summary::after { content:'›'; display:inline-block; margin-left:6px; }
+.sa-thread .steps[open]>summary::after,.sa-thread .reasoning[open]>summary::after { rotate:90deg; }
+.sa-thread .steps>div,.sa-thread .reasoning>div { margin:4px 0 0 2px; padding-left:10px; border-left:1px solid var(--border); }
+.sa-thread .msg-tools { height:22px; opacity:.55; } .sa-thread .msg-tools:hover,.sa-thread .msg-tools:focus-within { opacity:1; }
+.sa-thread .msg-tools button { display:grid; place-items:center; width:22px; height:22px; min-height:0; margin:0; padding:0; border:0; background:none; }
+.sa-thread .msg-tools svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linejoin:round; }
+.sa-thread table { display:block; max-width:100%; overflow-x:auto; border-collapse:collapse; font-size:12px; } .sa-thread th,.sa-thread td { padding:4px 7px; border:1px solid var(--border); text-align:left; vertical-align:top; }
+.sa-thread .queue .note { display:flex; align-items:center; gap:4px; padding:3px 4px 3px 8px; border:1px dashed var(--border); border-radius:8px; } .sa-thread .queue .note>span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sa-thread .queue button { margin:0; min-height:0; padding:2px 6px; border:0; background:none; font-size:12px; }
 @keyframes sa-spin { to { rotate:360deg; } }
 @media (prefers-reduced-motion:reduce) { .sa-thread .spin { animation:none; } }
 

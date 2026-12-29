@@ -30,7 +30,8 @@ const MOST_PLACES = 20;
 /** Long enough for a slow start, too short to surprise anyone later. */
 const NEXT_PLACE_MS = 5 * 60 * 1000;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const folderOf = (target: string) => target.toLowerCase().endsWith('.code-workspace') ? dirname(target) : target;
+/** The folder of a project, from its workspace file or the folder itself. */
+export const folderOf = (target: string) => target.toLowerCase().endsWith('.code-workspace') ? dirname(target) : target;
 
 /** The CloudForge projects among recently opened folders and workspace files, latest first, without the open one. Looks only in those folders. */
 export async function recentProjects(recent: readonly string[], open: string | undefined): Promise<ProjectPlace[]> {

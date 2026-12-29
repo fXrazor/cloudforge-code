@@ -22,15 +22,22 @@ for (const file of ['cloudforge-agent', 'cloudforge-agent.exe', 'plugin/index.js
 writeFileSync(join(dist, 'studio', 'cloudforge-agent-studio.cjs'), 'module.exports = globalThis.__engine;');
 
 type Message = Record<string, unknown>;
-interface Fake { chats: Message[] & { title: string }[]; context?: unknown; levels?: string[]; refuses?: boolean; starts: number; prompts: { session: string; text: string; now?: boolean }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean; folder?: string; options?: Message; agents: string[]; replies: unknown[][]; /** What the engine lists on the next polls, before its plugins have loaded. */ loading: { id: string; name: string }[][] }
+interface Fake { chats: (Message & { title: string })[]; context?: unknown; levels?: string[]; refuses?: boolean; starts: number; prompts: { session: string; text: string; now?: boolean; pictures?: unknown[] }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean; folder?: string; options?: Message; agents: string[]; replies: unknown[][]; /** What the engine lists on the next polls, before its plugins have loaded. */ loading: { id: string; name: string }[][] }
 const engine: Fake = { starts: 0, prompts: [], sessions: new Map(), switched: [], keepsSessions: true, agents: [], replies: [], loading: [], chats: [] };
 let bridgeModels: string[] = ['one', 'two'];
 let answers: (string | undefined)[] = [];
 /** What the person picks from a list or writes in a box. */
 let pick: string | undefined;
+let warned: string | undefined;
+let copied = '';
+let seesPictures = false;
+let inView = true;
+let places: unknown;
+const opened: unknown[] = [];
 let saved: (document: unknown) => void = () => undefined;
 const drawings: ({ title: string; nodes: { address: string }[]; state: string } | null)[] = [];
 const asked: string[] = [];
+let settings: Record<string, unknown> = {};
 /** A Codex sign-in on this computer: not there, there, or taken into use. */
 let restorer: { deserializeWebviewPanel: (panel: unknown) => Promise<void> } | undefined;
 /** How many times the engine still lists its models without CloudForge's own, as it does right after it starts. */
@@ -43,14 +50,16 @@ let signedIn: 'none' | 'found' | 'used' = 'none';
 		supportsContextLease: true,
 		connect: () => ({
 			agents: async () => engine.loading.shift() ?? [{ id: 'architect', name: 'Architect' }, { id: 'teach', name: 'Teach' }, { id: 'build', name: 'Build' }],
-			models: async () => ({ models: [...(late-- > 0 ? [] : bridgeModels).map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id, ...(engine.levels ? { levels: engine.levels } : {}) })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
+			models: async () => ({ models: [...(late-- > 0 ? [] : bridgeModels).map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id, pictures: seesPictures, ...(engine.levels ? { levels: engine.levels } : {}) })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
 			accounts: async () => [{ id: 'chatgpt', providerID: 'openai', name: 'ChatGPT (Codex)', connected: signedIn === 'used' }],
 			connectLocal: async () => { if (signedIn !== 'found') { return []; } signedIn = 'used'; return ['chatgpt']; },
 			create: async ({ agent }: { agent: string }) => { engine.agents.push(agent); const id = `s${engine.sessions.size + 1}`; engine.sessions.set(id, id); return { id }; },
 			read: async (id: string) => { const kept = engine.chats.find(chat => chat.id === id); if (kept) { return kept; } if (!engine.sessions.has(id)) { throw new Error('gone'); } return { items: [] }; },
-			history: async (search?: string) => engine.chats.filter(chat => chat.title.includes(search ?? '')), branch: async (id: string) => { engine.chats.push({ ...engine.chats.find(chat => chat.id === id)!, id: id + '-copy', elsewhere: false }); return { id: id + '-copy' }; },
+			history: async (search?: string, everywhere?: boolean) => engine.chats.filter(chat => chat.title.includes(search ?? '') && (everywhere || !(chat as Message).directory)), rename: async (id: string, title: string) => { engine.chats = engine.chats.map(chat => chat.id === id ? { ...chat, title } : chat); }, remove: async (id: string) => { engine.chats = engine.chats.filter(chat => chat.id !== id); }, branch: async (id: string) => { engine.chats.push({ ...engine.chats.find(chat => chat.id === id)!, id: id + '-copy', elsewhere: false }); return { id: id + '-copy' }; },
 			context: async () => engine.context,
-			prompt: async (session: string, text: string, now?: boolean) => { if (now && engine.refuses) { throw new Error('no'); } engine.prompts.push({ session, text, ...(now ? { now } : {}) }); engine.emit?.({ type: 'busy', sessionID: session }); },
+			aside: async (session: string, text: string) => { engine.emit?.({ type: 'busy', sessionID: 'side' }); await wait(5); engine.emit?.({ type: 'text', sessionID: 'side', messageID: 'sm', delta: 'The gateway ' }); await wait(5); engine.prompts.push({ session: `beside ${session}`, text }); return { id: 'side' }; },
+			asides: async () => [{ id: 'side', title: 'What does it do?', updated: 5 }, { id: 'old', title: 'An earlier one', updated: 1 }],
+			prompt: async (session: string, text: string, now?: boolean, pictures: unknown[] = []) => { if (now && engine.refuses) { throw new Error('no'); } engine.prompts.push({ session, text, ...(now ? { now } : {}), ...(pictures.length ? { pictures } : {}) }); engine.emit?.({ type: 'busy', sessionID: session }); },
 			switchModel: async (_: string, model: { id: string; level?: string }) => { engine.switched.push(model.level ? `${model.id} ${model.level}` : model.id); },
 			switchAgent: async () => undefined, interrupt: async () => undefined, reply: async (session: string, id: string, decision: string) => { engine.replies.push([session, id, decision]); },
 			answer: async (session: string, id: string, answer: unknown) => { engine.replies.push([session, id, answer]); }, skip: async (session: string, id: string) => { engine.replies.push([session, id, 'skip']); },
@@ -71,11 +80,11 @@ let provider: { resolveWebviewView(view: unknown): void };
 (globalThis as Record<string, unknown>).__vscode = {
 	Disposable, EventEmitter: Emitter, MarkdownString: class { value = ''; appendMarkdown(text: string) { this.value += text; } }, ThemeIcon: class { }, ViewColumn: { Beside: -2, Active: -1 }, StatusBarAlignment: { Right: 2 }, ProgressLocation: {}, ConfigurationTarget: { Global: 1 }, QuickPickItemKind: { Separator: -1 },
 	CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: () => new Disposable(() => undefined) }; cancel() { } dispose() { } },
-	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
+	LanguageModelChatMessage: { User: (text: string) => text }, LanguageModelChatMessageRole: { User: 1, Assistant: 2, System: 3 }, LanguageModelTextPart: class { }, LanguageModelDataPart: class { }, LanguageModelThinkingPart: class { }, LanguageModelToolCallPart: class { }, LanguageModelToolResultPart: class { }, McpStdioServerDefinition: class { },
 	Uri: { parse: (text: string) => ({ fsPath: text.startsWith('file:') ? fileURLToPath(text) : text }), file: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
-	env: { appRoot: root, clipboard: { writeText: async () => undefined } },
+	env: { appRoot: root, clipboard: { writeText: async (text: string) => { copied = text; } } },
 	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000, sendRequest: async ([prompt]: string[]) => ({ text: [writer(prompt)] }) })), onDidChangeChatModels: chatModels.event },
-	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : key === 'startInBackground' ? background : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
+	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : key === 'startInBackground' ? background : key in settings ? settings[key] : fallback, update: async (key: string, value: unknown) => { settings[key] = value; } }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
 	window: {
 		onDidChangeWindowState: () => ({ dispose: () => undefined }),
 		showQuickPick: async (items: { label: string }[]) => items.find(item => item.label === pick),
@@ -83,7 +92,7 @@ let provider: { resolveWebviewView(view: unknown): void };
 		createStatusBarItem: () => status = { text: '', show() { }, hide() { }, dispose() { } },
 		registerWebviewViewProvider: (_: string, value: typeof provider) => { provider = value; return new Disposable(() => undefined); },
 		showInformationMessage: async (text: string) => { asked.push(text); return answers.length ? answers.shift() : 'Allow architecture chat'; },
-		showWarningMessage: async () => undefined,
+		showWarningMessage: async (text: string) => { asked.push(text); return warned; }, setStatusBarMessage: () => undefined,
 		registerWebviewPanelSerializer: (_: string, value: typeof restorer) => { restorer = value; return new Disposable(() => undefined); },
 		createWebviewPanel: (type: string) => {
 			const panel = { type, revealed: 0, html: '', sent: [] as Message[], say: (_: Message) => { }, close: () => { }, reveal() { this.revealed++; }, dispose() { this.close(); }, onDidDispose(fn: () => void) { this.close = fn; return new Disposable(() => undefined); }, webview: {} as Record<string, unknown> };
@@ -128,11 +137,13 @@ const proposal = `prop-${'a'.repeat(32)}`;
 const reviewed: string[] = [];
 let applying: 'applied' | 'outdated' | 'failed' = 'applied';
 let safe = false;
+/** The change only takes blocks out. */
+let removes = false;
 const changes = {
 	read: async (id: string) => id === proposal ? { title: 'Add <subnet>', summary: 'Adds one subnet.', files: ['network.tf', 'outputs.tf'] } : undefined,
 	show: async (id: string, file: string) => { reviewed.push(`show ${file}`); },
 	apply: async () => { reviewed.push('apply'); return applying; },
-	safe: async () => safe,
+	safe: async (_: string, removals?: boolean) => safe || !!removals && removes,
 	undo: async () => { reviewed.push('undo'); return true; },
 	discard: async () => { reviewed.push('discard'); return true; },
 	waiting: async () => waitingNow && { architectureId: 'arch', changes: waitingNow }
@@ -161,6 +172,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	canvasAsks = []; canvasOpen = true; waitingNow = undefined;
 	const studio = activateAiStudio({ globalStorageUri: { fsPath: storage }, globalState: memento({ 'cloudforge.aiStudio.onboarded': true, ...(chosen ? { 'cloudforge.aiStudio.model': chosen } : {}) }), workspaceState, secrets: { get: async () => undefined } } as never, {
 		bindStudio: (handler: typeof toStudio) => { toStudio = handler; }, changes, agentCanvas: async (_: unknown, call: { request: { op: string; edits?: unknown[] } }) => { if (call.request.op === 'look') { return { elements: canvasThere.map(on => ({ on })) }; } canvasEdits.push(...call.request.edits ?? []); return canvasAnswer; },
+		...(places ? { places: (known => () => known)(places as never) } : {}), openPlace: async (place: unknown) => { opened.push(place); },
 		addPapers: async (papers: readonly { title: string; body: string }[], architecture: string, replace: boolean) => { filedPapers.push({ titles: papers.map(paper => paper.title), architecture, replace }); return papers.map(({ title, body }) => ({ title, body, path: `docs/${title}.md`, file: `docs/${title}.md`, kind: 'note', state: 'new' as const })); },
 		withdrawPapers: async (papers: readonly { path: string }[]) => papers.map(paper => paper.path).filter(path => !path.includes('Edited')), setGuidedPreview() { }, setChangeAsks: (data: { changes: Message[] }) => { canvasAsks = data.changes; return canvasOpen; }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
@@ -177,9 +189,9 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	const parts = new Map<string, string>();
 	const quiz = new Map<string, string>();
 	let listed: { name: string; rows: { value: string }[] }[] = [];
-	const aside = new Map<string, string>(); let asidePage = '';
+	const aside = new Map<string, string>(); const list = new Map<string, string>();
 	const given: string[] = [];
-	provider.resolveWebviewView({ onDidDispose: () => new Disposable(() => undefined), webview: {
+	provider.resolveWebviewView({ get visible() { return inView; }, onDidDispose: () => new Disposable(() => undefined), webview: {
 		cspSource: 'x', onDidReceiveMessage: (fn: typeof post) => { post = fn; return new Disposable(() => undefined); },
 		postMessage: async (message: Message) => {
 			if (message.type === 'prefill') { given.push(String(message.text)); }
@@ -193,7 +205,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 				for (const [key, html] of Object.entries(changed)) { into.set(key, html); }
 			};
 			take(parts, message as never);
-			if (message.aside) { const beside = message.aside as { page: string; order: string[]; changed: Record<string, string> }; if (asidePage !== beside.page) { aside.clear(); asidePage = beside.page; } take(aside, beside); } else { aside.clear(); asidePage = ''; }
+			take(aside, (message.aside ?? { order: [], changed: {} }) as never); take(list, (message.list ?? { order: [], changed: {} }) as never);
 			if (message.study) { take(quiz, message.study as never); }
 		}
 	} });
@@ -203,7 +215,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	const quizText = () => [...quiz.values()].join('\n');
 	await until('the engine is ready', () => last.canSend === true);
 	return {
-		studio, storage, text, quizText, beside: () => [...aside.values()].join('\n'), say, until, given, contexts, workspaceState,
+		studio, storage, text, quizText, beside: () => [...aside.values()].join('\n'), list: () => [...list.values()].join('\n'), say, until, given, contexts, workspaceState,
 		get last() { return last; },
 		listed: () => listed.map(group => `${group.name}: ${group.rows.map(row => row.value).join(' ')}`),
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
@@ -913,20 +925,20 @@ test('earlier chats are listed and searched beside the chat, and one that an age
 	answers = ['Continue'];
 	engine.chats = [kept('network'), kept('running', { elsewhere: true }), kept('gone', { model: { id: 'test-nine', providerID: 'cloudforge' } })];
 	s.say({ type: 'action', action: 'history' });
-	await s.until('they are listed', () => s.beside().includes('data-id="running"'));
+	await s.until('they are listed', () => s.list().includes('data-id="running"'));
 	s.say({ type: 'action', action: 'searchChats', id: 'net' });
-	await s.until('only one is left', () => s.beside().includes('data-id="network"') && !s.beside().includes('data-id="running"'));
+	await s.until('only one is left', () => s.list().includes('data-id="network"') && !s.list().includes('data-id="running"'));
 	s.say({ type: 'action', action: 'openChat', id: 'network' });
 	await s.until('it is open', () => s.last.sessionId === 'network' && s.text().includes('Question of network'));
-	assert.equal(s.beside(), '', 'the list closes');
+	assert.match(s.list(), /data-id="network" aria-current="true"/, 'the list stays beside the chat');
 	s.say({ type: 'action', action: 'openChat', id: 'gone' });
-	s.say({ type: 'action', action: 'history' });
-	await s.until('they are listed again', () => s.beside().includes('data-id="running"'));
-	assert.equal(s.last.sessionId, 'network', 'nothing opens from a closed list');
+	s.say({ type: 'action', action: 'searchChats', id: '' });
+	await s.until('they are listed again', () => s.list().includes('data-id="running"'));
+	assert.equal(s.last.sessionId, 'network', 'only what is listed opens');
 	s.say({ type: 'action', action: 'openChat', id: 'running' });
 	await s.until('the copy is open', () => s.last.sessionId === 'running-copy' && s.text().includes('this is a copy'));
 	s.say({ type: 'action', action: 'history' });
-	await s.until('they are listed once more', () => s.beside().includes('data-id="gone"'));
+	await s.until('they are listed once more', () => s.list().includes('data-id="gone"'));
 	s.say({ type: 'action', action: 'openChat', id: 'gone' });
 	await s.until('it can be read without its model', () => s.last.sessionId === 'gone' && s.text().includes('Question of gone') && s.text().includes('is not connected'));
 	engine.switched = [];
@@ -941,7 +953,7 @@ test('a chat made with a signed-in subscription can be opened again', async () =
 	answers = ['Continue'];
 	engine.chats = [kept('subscribed', { model: { id: 'gpt', providerID: 'openai' } })];
 	s.say({ type: 'action', action: 'history' });
-	await s.until('it is listed', () => s.beside().includes('data-id="subscribed"'));
+	await s.until('it is listed', () => s.list().includes('data-id="subscribed"'));
 	s.say({ type: 'action', action: 'openChat', id: 'subscribed' });
 	await s.until('it is open', () => s.last.sessionId === 'subscribed');
 	assert.equal(s.last.modelKey, 'openai/gpt');
@@ -1009,5 +1021,123 @@ test('the lists of models and agents keep favourites and what was used last', as
 	s.say({ type: 'favourite', text: 'agent', value: 'teach' });
 	await s.until('an agent can be one too', () => s.listed()[0] === 'Favourites: teach');
 	assert.equal(s.listed()[1], 'Agents: architect build');
+	s.studio.dispose();
+});
+
+test('the list shows the chats of all projects, marks what is new, renames and deletes', async () => {
+	places = { project: { name: 'Work', folder: '/w', architectures: [{ id: 'hub', name: 'Hub', available: true }] }, others: [{ target: '/b/bank.code-workspace', name: 'Bank', architectures: ['Core'] }] };
+	const s = await open();
+	answers = ['Continue'];
+	const later = Date.now() + 60_000;
+	engine.chats = [kept('mine'), kept('hub', { directory: '/w/architectures/Hub', updated: later }), kept('core', { directory: '/b/architectures/Core' }), kept('lost', { directory: '/tmp/gone' })];
+	s.say({ type: 'action', action: 'history' });
+	await s.until('only this architecture', () => s.list().includes('data-id="mine"') && !s.list().includes('data-id="hub"'));
+	s.say({ type: 'action', action: 'chatsEverywhere' });
+	await s.until('all projects', () => s.list().includes('Bank / Core') && s.list().includes('>Hub<'));
+	assert.doesNotMatch(s.list(), /data-id="lost"/);
+	assert.equal(s.list().match(/class="dot new"/g)?.length, 1);
+	s.say({ type: 'action', action: 'openChat', id: 'core' });
+	await s.until('its project opens', () => opened.length === 1);
+	assert.deepEqual(opened, [{ kind: 'project', target: '/b/bank.code-workspace', architecture: 'Core' }]);
+	pick = 'Better name';
+	s.say({ type: 'action', action: 'renameChat', id: 'mine' });
+	await s.until('it has the new name', () => s.list().includes('Better name'));
+	pick = undefined;
+	s.say({ type: 'action', action: 'openChat', id: 'mine' });
+	await s.until('it is open', () => s.last.sessionId === 'mine');
+	s.say({ type: 'action', action: 'deleteChat', id: 'mine' });
+	await wait(30);
+	assert.ok(engine.chats.some(chat => chat.id === 'mine'), 'not without a yes');
+	warned = 'Delete';
+	s.say({ type: 'action', action: 'deleteChat', id: 'mine' });
+	await s.until('it is gone', () => !s.last.sessionId && !s.list().includes('data-id="mine"'));
+	warned = undefined; places = undefined; s.studio.dispose(); engine.chats = [];
+});
+
+test('a picture goes along with a message only to a model that can look at it', async () => {
+	const picture = { uri: 'data:image/png;base64,AAAA', name: 'sketch.png' };
+	const s = await open();
+	s.say({ type: 'send', text: 'build this', pictures: [picture] });
+	await s.until('it says why not', () => s.text().includes('cannot look at pictures'));
+	assert.deepEqual([engine.prompts.length, s.given.at(-1)], [0, 'build this']);
+	s.studio.dispose();
+	seesPictures = true;
+	const t = await open();
+	t.say({ type: 'send', text: 'build this', pictures: [picture, { uri: 'file:///etc/passwd' }] });
+	await t.until('it is sent', () => engine.prompts.length === 1);
+	assert.deepEqual(engine.prompts[0].pictures, [picture]);
+	assert.match(t.text(), /<img src="data:image\/png;base64,AAAA"/);
+	t.studio.dispose(); seesPictures = false;
+});
+
+test('a hidden chat says once that the answer is there, and an answer can be copied', async () => {
+	const s = await open();
+	await s.chat('first');
+	assert.ok(!asked.some(text => text.includes('has answered')));
+	inView = false;
+	await s.chat('second');
+	assert.equal(asked.filter(text => text === 'The AI has answered: first').length, 1);
+	inView = true;
+	s.say({ type: 'action', action: 'copyAnswer', id: /data-action="copyAnswer" data-id="([^"]+)"/.exec(s.text())![1] });
+	await s.until('it is copied', () => copied === 'Answer to first');
+	s.say({ type: 'action', action: 'copyChat' });
+	await s.until('the whole chat too', () => copied.startsWith('# first\n\n## You\n\nfirst') && copied.includes('Answer to second'));
+	s.studio.dispose();
+});
+
+test('a side question is answered beside the chat, and only a person passes something on to the agent', async () => {
+	const s = await open();
+	s.say({ type: 'action', action: 'sideOpen' });
+	await s.until('it says that a chat is needed', () => s.text().includes('belongs to a chat'));
+	await s.chat('first');
+	const { session } = engine.prompts.at(-1)!;
+	engine.emit!({ type: 'busy', sessionID: session });
+	settings = { autoApprove: true };
+	s.say({ type: 'send', text: '/btw What does it do?' });
+	await s.until('the answer that began before the copy had a name is there', () => s.beside().includes('The gateway') && s.beside().includes('Earlier side questions (1)'));
+	assert.deepEqual(engine.prompts.at(-1), { session: `beside ${session}`, text: 'What does it do?' });
+	assert.ok(!s.text().includes('What does it do?') && s.last.busy, 'the chat goes on');
+	engine.emit!({ type: 'permission', sessionID: 'side', id: 'web', action: 'webfetch', resources: ['x'] });
+	await s.until('the look-up is allowed by itself', () => engine.replies.length === 1);
+	engine.emit!({ type: 'permission', sessionID: 'side', id: 'pass', action: 'handoff', resources: ['*'], message: 'Add <a subnet>', required: true });
+	await s.until('it asks before it passes something on', () => s.beside().includes('Add &lt;a subnet&gt;'));
+	await wait(30);
+	assert.deepEqual(engine.replies, [['side', 'web', 'once']]);
+	s.say({ type: 'action', action: 'permission', id: 'pass', answer: 'once' });
+	await s.until('the chat says so', () => s.text().includes('passed this on to the agent: Add'));
+	assert.deepEqual(engine.replies.at(-1), ['side', 'pass', 'once']);
+	engine.emit!({ type: 'idle', sessionID: 'side' });
+	s.say({ type: 'action', action: 'sideAsk', fields: { question: 'And why?' } });
+	await s.until('the next one goes to the same side question', () => engine.prompts.at(-1)!.session === 'side');
+	s.say({ type: 'action', action: 'new' });
+	await s.until('a new chat has none', () => s.beside() === '');
+	settings = {};
+	s.studio.dispose();
+});
+
+test('approving by itself is switched on by a person, allows tools and lands a change that takes blocks out', async () => {
+	const s = await open(); warned = undefined;
+	await s.chat('look around');
+	const { session } = engine.prompts.at(-1)!;
+	const change = () => engine.emit!({ type: 'tool', sessionID: session, id: 't1', name: 'cloudforge_cloudforge_submit_proposal', status: 'done', output: `Stored ${proposal}` });
+	engine.emit!({ type: 'busy', sessionID: session });
+	engine.emit!({ type: 'permission', sessionID: session, id: 'p1', action: 'webfetch', resources: ['x'] });
+	s.say({ type: 'action', action: 'autoApprove' });
+	await s.until('it asks first', () => asked.some(text => text.includes('without asking you')));
+	await wait(20);
+	assert.deepEqual([settings, engine.replies], [{}, []], 'no is no');
+	warned = 'Approve by Itself';
+	s.say({ type: 'action', action: 'autoApprove' });
+	await s.until('what waited is allowed', () => engine.replies.length === 1);
+	assert.equal(s.last.approves, true);
+	engine.emit!({ type: 'permission', sessionID: session, askedBy: 'helper', id: 'p2', action: 'shell', resources: ['ls'] });
+	await s.until('and what comes next', () => engine.replies.length === 2);
+	assert.deepEqual(engine.replies, [[session, 'p1', 'once'], ['helper', 'p2', 'once']]);
+	removes = true; change();
+	await s.until('the change is on the canvas', () => reviewed.includes('apply'));
+	await s.until('with undo', () => s.text().includes('data-action="changeUndo"'));
+	s.say({ type: 'action', action: 'autoApprove' });
+	await s.until('off needs no question', () => settings.autoApprove === false);
+	removes = false; settings = {}; warned = undefined;
 	s.studio.dispose();
 });

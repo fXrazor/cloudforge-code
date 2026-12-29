@@ -19,6 +19,7 @@ import {
 	EventEmitter,
 	l10n,
 	LanguageModelChatMessageRole,
+	LanguageModelDataPart,
 	LanguageModelTextPart,
 	LanguageModelThinkingPart,
 	LanguageModelToolCallPart,
@@ -73,6 +74,7 @@ import {
 	type AiProviderView,
 	type CustomModelEntry,
 	type DiscoveredModel,
+	type ChatPicture,
 	type NormalizedChatMessage,
 	type NormalizedToolDef,
 	type OllamaDetails
@@ -98,6 +100,7 @@ interface ResolvedModelTarget {
 	readonly maxInputTokens: number;
 	readonly maxOutputTokens: number;
 	readonly toolCalling: boolean;
+	readonly pictures?: boolean;
 	readonly sizeBytes?: number;
 	readonly price?: string;
 }
@@ -132,10 +135,13 @@ function normalizeMessages(messages: readonly LanguageModelChatRequestMessage[])
 	for (const msg of messages) {
 		const role = msg.role === LanguageModelChatMessageRole.Assistant ? 'assistant' : msg.role === LanguageModelChatMessageRole.System ? 'system' : 'user';
 		const textChunks: string[] = [];
+		const pictures: ChatPicture[] = [];
 		const toolCalls: { id: string; name: string; argumentsJson: string }[] = [];
 		for (const part of msg.content) {
 			if (part instanceof LanguageModelTextPart) {
 				textChunks.push(part.value);
+			} else if (part instanceof LanguageModelDataPart && part.mimeType.startsWith('image/')) {
+				pictures.push({ mime: part.mimeType, data: Buffer.from(part.data).toString('base64') });
 			} else if (part instanceof LanguageModelToolCallPart) {
 				toolCalls.push({
 					id: part.callId,
@@ -149,11 +155,12 @@ function normalizeMessages(messages: readonly LanguageModelChatRequestMessage[])
 				out.push({ role: 'tool', toolCallId: part.callId, text: resultText });
 			}
 		}
-		if (textChunks.length > 0 || toolCalls.length > 0) {
+		if (textChunks.length > 0 || toolCalls.length > 0 || pictures.length > 0) {
 			out.push({
 				role,
 				text: textChunks.join('\n'),
-				...(toolCalls.length > 0 ? { toolCalls } : {})
+				...(toolCalls.length > 0 ? { toolCalls } : {}),
+				...(pictures.length > 0 ? { pictures } : {})
 			});
 		}
 	}
@@ -637,7 +644,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 				tooltip: `${target.displayName} (${target.baseUrl})`,
 				maxInputTokens: target.maxInputTokens,
 				maxOutputTokens: target.maxOutputTokens,
-				capabilities: { toolCalling: target.toolCalling }
+				capabilities: { toolCalling: target.toolCalling, imageInput: !!target.pictures }
 			});
 		};
 
@@ -659,6 +666,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 					maxInputTokens: m.maxInputTokens,
 					maxOutputTokens: m.maxOutputTokens,
 					toolCalling: m.toolCalling,
+					pictures: m.pictures,
 					sizeBytes: m.sizeBytes
 				}, l10n.t('Local'));
 			}
@@ -688,6 +696,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 					maxInputTokens: m.maxInputTokens,
 					maxOutputTokens: m.maxOutputTokens,
 					toolCalling: routed || m.toolCalling,
+					pictures: m.pictures,
 					...(routed ? { price: priceText(m) } : {})
 				}, routed ? priceText(m) : provider.name);
 			}
@@ -721,7 +730,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		modelFacts.clear();
 		for (const target of targets.values()) {
 			modelFacts.set(target.fullId, {
-				local: isLoopbackEndpoint(target.baseUrl), toolCalling: target.toolCalling, maxOutputTokens: target.maxOutputTokens, sizeBytes: target.sizeBytes,
+				local: isLoopbackEndpoint(target.baseUrl), toolCalling: target.toolCalling, pictures: target.pictures, maxOutputTokens: target.maxOutputTokens, sizeBytes: target.sizeBytes,
 				source: providerMap.get(target.providerId)?.name ?? target.providerId, modelId: target.modelId, ...(target.price ? { price: target.price } : {})
 			});
 		}

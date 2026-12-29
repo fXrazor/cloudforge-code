@@ -14,6 +14,8 @@ export interface OpenRouterModel {
 	/** US dollars for a million tokens it reads and writes. */
 	readonly inputPrice: number;
 	readonly outputPrice: number;
+	/** It can look at pictures. */
+	readonly pictures?: boolean;
 }
 
 /** `balanced` puts slow providers last, `fastest` and `cheapest` always take the first one of that order. */
@@ -60,7 +62,7 @@ export function parseOpenRouterModels(payload: unknown, now = Date.now()): OpenR
 			|| !Number.isFinite(context) || context < LEAST_CONTEXT || !(inputPrice >= 0) || !(outputPrice >= 0) || ends <= now) { return []; }
 		const most = typeof top.max_completion_tokens === 'number' && top.max_completion_tokens > 0 ? top.max_completion_tokens : 16_384;
 		const maxOutputTokens = Math.min(most, MOST_OUTPUT, Math.floor(context / 2));
-		return [{ id, name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 100) : id, maxInputTokens: context - maxOutputTokens, maxOutputTokens, inputPrice, outputPrice }];
+		return [{ id, name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 100) : id, maxInputTokens: context - maxOutputTokens, maxOutputTokens, inputPrice, outputPrice, ...(texts(record(entry.architecture).input_modalities).includes('image') ? { pictures: true } : {}) }];
 	});
 }
 

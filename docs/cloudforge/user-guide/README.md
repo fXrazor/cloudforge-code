@@ -20,6 +20,7 @@ Written for people who use CloudForge. The hub can take them as they are.
 | Deploying | [Check a plan before you deploy it](check-before-deploying.md) |
 | Deploying | [See what a deployment changes](deployment-changes.md) |
 | History | [Saving, history and restore](restore-center.md) |
+| AI | [The chat](the-chat.md) |
 | Access | [SSH keys and passwords](ssh-keys-and-passwords.md) |
 | Access | [Identity & Access in Studio](../identity-and-access.md) and its [role reference](../identity-role-reference.md) |
 
@@ -40,7 +41,7 @@ The last column is the best source there is now. "Checklist" is a test checklist
 | Templates | Template Library | [template-library-2.md](../template-library-2.md), checklist `template-library-3` |
 | Learning | What a block is, "Explain this design" | [Dictionary README](../../../extensions/cloudforge/src/learning/plainWords/README.md), checklist `plain-words` |
 | Learning | Quizzes, labs and exam questions | [agent-and-quiz-studio.md](../agent-and-quiz-studio.md), checklist `quiz-agent-studio` |
-| AI | AI Studio, Studio AI and CloudForge Agents | [agent-and-quiz-studio.md](../agent-and-quiz-studio.md), checklists `ai-three-surfaces`, `studio-ai-apply` |
+| AI | Agent settings, Studio AI and CloudForge Agents | [agent-and-quiz-studio.md](../agent-and-quiz-studio.md), checklists `ai-three-surfaces`, `studio-ai-apply` |
 | AI | The project graph | Checklist `project-index` |
 | Cloud | Link a cloud account | Checklist `studio-fixes-7z870h` |
 | Deploying | First deployment, run history | Checklists `first-deploy`, `run-history` |

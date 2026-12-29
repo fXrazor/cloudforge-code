@@ -33,6 +33,10 @@ export interface Chat {
 	readonly updated: number;
 	/** An agent works on it in CloudForge Agents or in another window. */
 	readonly elsewhere: boolean;
+	/** Something happened in it since the person last looked. */
+	readonly unread?: boolean;
+	/** The architecture it is about, when that is not the open one. */
+	readonly where?: string;
 }
 
 interface Kind { readonly id: string; readonly name: string; readonly about: string; /** Goes along with every message. */ readonly setup?: boolean }
@@ -146,11 +150,11 @@ function ledger(title: string, rows: readonly UseRow[], total: number): string {
 	return `<section><div class="head"><h3>${title}</h3><span class="muted small">${short(rows.reduce((sum, row) => sum + row.tokens, 0))}</span></div><div class="ledger">${[...rows].sort((a, b) => b.tokens - a.tokens).map(row => `<details id="context-${row.id}"><summary>${line(row)}</summary><p class="muted small">${escapeHtml(row.about)}</p>${row.items.length ? `<ul>${row.items.slice(0, 12).map(item => `<li><span title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span><b>${short(item.tokens)}</b></li>`).join('')}</ul>` : ''}</details>`).join('')}</div></section>`;
 }
 
-const bar = (title: string) => `<div class="aside-bar"><strong>${title}</strong><button type="button" class="icon-btn" data-action="closeAside" title="Back to the chat" aria-label="Close ${title}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>`;
+export const asideBar = (title: string, more = '', close = 'closeAside') => `<div class="aside-bar"><strong>${title}</strong>${more}<button type="button" class="icon-btn" data-action="${close}" title="Back to the chat" aria-label="Close ${title}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>`;
 
 /** What fills the chat. `model` is the name the person chose it by. */
 export function renderContext(use: ContextUse | undefined, state: { readonly busy: boolean; readonly working: boolean; readonly model?: string; readonly measuring: boolean }): ThreadPart[] {
-	const parts: ThreadPart[] = [{ key: 'bar', html: bar('Context') }];
+	const parts: ThreadPart[] = [{ key: 'bar', html: asideBar('Context') }];
 	const { rows, total } = use ? useRows(use) : { rows: [], total: 0 };
 	if (!use || !total) {
 		return [...parts, { key: 'none', html: `<p class="muted">${state.measuring ? '<span class="spin" aria-hidden="true"></span> Measuring this chat…' : 'Nothing is measured yet. After the first answer you see here what the model reads with each message, and what fills up the chat.'}</p>` }];
@@ -184,17 +188,26 @@ export function chatDays(chats: readonly Chat[], now: number): { readonly name: 
 	return ['Today', 'Yesterday', 'Last 7 days', 'Older'].map(day => ({ name: day, chats: sorted.filter(chat => name(chat.updated) === day) })).filter(day => day.chats.length);
 }
 
-/** Earlier chats about this architecture. `chats` is undefined while the engine looks them up. */
-export function renderChats(chats: readonly Chat[] | undefined, state: { readonly search: string; readonly current?: string; readonly busy: boolean; readonly architecture?: string }, now = Date.now()): ThreadPart[] {
+const PENCIL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 13 .6-3L10.5 3l2.5 2.5L6 12.4z"/></svg>';
+const BIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.6 9h5.8l.6-9M7 7v4M9 7v4"/></svg>';
+
+/** The chats of this architecture, or of all projects. `chats` is undefined while the engine looks them up. */
+export function renderChats(chats: readonly Chat[] | undefined, state: { readonly search: string; readonly current?: string; readonly busy: boolean; readonly architecture?: string; readonly everywhere?: boolean }, now = Date.now()): ThreadPart[] {
 	const when = (at: number) => new Date(at).toLocaleString('en-GB', now - at < 7 * DAY ? { weekday: now - at < DAY ? undefined : 'short', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' });
-	const row = (chat: Chat) => `<button type="button" class="chat" data-action="openChat" data-id="${escapeHtml(chat.id)}"${chat.id === state.current ? ' aria-current="true"' : ''}${state.busy ? ' disabled' : ''} title="${escapeHtml(chat.title)}"><span class="what">${escapeHtml(chat.title)}</span>${chat.elsewhere ? '<span class="pill" title="An agent works on it. Opening it here makes a copy.">In use</span>' : ''}<span class="muted small">${escapeHtml(when(chat.updated))}</span></button>`;
+	const row = (chat: Chat) => {
+		const id = escapeHtml(chat.id); const current = chat.id === state.current;
+		const tools = chat.where ? '' : `<span class="chat-tools"><button type="button" class="icon-btn" data-action="renameChat" data-id="${id}" title="Rename" aria-label="Rename ${escapeHtml(chat.title)}">${PENCIL}</button><button type="button" class="icon-btn" data-action="deleteChat" data-id="${id}"${chat.elsewhere || current && state.busy ? ' disabled' : ''} title="Delete" aria-label="Delete ${escapeHtml(chat.title)}">${BIN}</button></span>`;
+		return `<div class="chat-row${current ? ' now' : ''}"><button type="button" class="chat" data-action="openChat" data-id="${id}"${current ? ' aria-current="true"' : ''}${state.busy ? ' disabled' : ''} title="${escapeHtml(chat.where ? `${chat.title}\n${chat.where}` : chat.title)}"><i class="dot${chat.unread ? ' new' : ''}"${chat.unread ? ' role="img" aria-label="New"' : ''}></i><span class="what">${escapeHtml(chat.title)}${chat.where ? `<span class="where muted small">${escapeHtml(chat.where)}</span>` : ''}</span>${chat.elsewhere ? '<span class="pill" title="An agent works on it. Opening it here makes a copy.">In use</span>' : ''}<span class="when muted small">${escapeHtml(when(chat.updated))}</span></button>${tools}</div>`;
+	};
+	const scope = (everywhere: boolean, label: string) => `<button type="button" data-action="${everywhere ? 'chatsEverywhere' : 'chatsHere'}" aria-pressed="${!!state.everywhere === everywhere}">${label}</button>`;
 	return [
-		{ key: 'bar', html: bar('Chats') },
+		{ key: 'bar', html: asideBar('Chats', '', 'closeChats') },
 		// Never drawn again, so that what is typed stays.
 		{ key: 'find', html: '<input id="chat-search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" spellcheck="false">' },
+		...(state.architecture ? [{ key: 'scope', html: `<div class="modes" role="group" aria-label="Which chats">${scope(false, 'This architecture')}${scope(true, 'All projects')}</div>` }] : []),
 		...(chats === undefined ? [{ key: 'none', html: '<p class="muted"><span class="spin" aria-hidden="true"></span> Looking up your chats…</p>' }]
 			: chats.length ? chatDays(chats, now).map(day => ({ key: 'day:' + day.name, html: `<section><h3>${day.name}</h3>${day.chats.map(row).join('')}</section>` }))
-				: [{ key: 'none', html: `<p class="muted">${state.search ? 'No chat matches that.' : `No chats yet${state.architecture ? ` about ${escapeHtml(state.architecture)}` : ''}.`}</p>` }])
+				: [{ key: 'none', html: `<p class="muted">${state.search ? 'No chat matches that.' : `No chats yet${state.architecture && !state.everywhere ? ` about ${escapeHtml(state.architecture)}` : ''}.`}</p>` }])
 	];
 }
 
@@ -207,16 +220,22 @@ export function levelName(level: string): string {
 /** Colours in an order that passes for colour blindness, on light and on dark. */
 export const ASIDE_CSS = `
 .middle { flex: 1; min-height: 0; display: flex; }
+#list { min-width: 0; overflow-y: auto; padding: 0 10px 12px; }
+.on-study #list { display: none; }
+@media (min-width: 760px) { #list { flex: 0 0 264px; border-right: 1px solid var(--vscode-panel-border, transparent); } }
+@media (min-width: 760px) and (max-width: 1119px) { #chat:has(.middle.with-aside) #list { display: none; } }
+@media (max-width: 759px) { #list { flex: 1; } body:not(.on-study) .with-list .talk { display: none; } }
 .middle #thread { min-width: 0; }
 #aside { --use-tools: #338ced; --use-rules: #e76624; --use-skills: #00a888; --use-talk: #d28e05; --use-results: #e24d8b; --use-files: #0aac23; --use-summary: #9887ef; --use-thinking: #eb6263; --use-other: #8a8a8a; flex: 1; min-width: 0; overflow-y: auto; padding: 0 12px 12px; container-type: inline-size; }
 .vscode-light #aside, .vscode-high-contrast-light #aside { --use-tools: #257de0; --use-rules: #f47230; --use-skills: #00b894; --use-talk: #f2a600; --use-results: #ee7fac; --use-files: #008a17; --use-summary: #6a4ce2; --use-thinking: #ec4647; }
 ${['tools', 'rules', 'skills', 'talk', 'results', 'files', 'summary', 'thinking', 'other'].map(id => `#aside .use-${id} { --use: var(--use-${id}); background: var(--use); }`).join('\n')}
-@media (max-width: 759px) { .middle.with-aside #thread { display: none; } }
+@media (max-width: 759px) { .middle.with-aside #thread, .talk:has(.side-ask) .composer { display: none; } }
 @media (min-width: 760px) { #aside { flex: 0 0 min(46%, 640px); border-left: 1px solid var(--vscode-panel-border, transparent); } }
-.aside-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; padding: 6px 8px 6px 12px; background: var(--vscode-sideBar-background); }
+.aside-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; margin: 0 -12px; padding: 6px 8px 6px 12px; background: var(--vscode-sideBar-background); }
+.aside-bar strong { flex: 1; }
 .aside-bar .icon-btn { flex: none; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; }
-#aside section { margin-top: 16px; }
-#aside h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--vscode-descriptionForeground); }
+#aside section, #list section { margin-top: 16px; }
+#aside h3, #list h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--vscode-descriptionForeground); }
 #aside .small { margin-top: 6px !important; }
 .head { display: flex; align-items: baseline; justify-content: space-between; }
 .head .small { margin: 0 !important; }
@@ -251,18 +270,37 @@ ${['tools', 'rules', 'skills', 'talk', 'results', 'files', 'summary', 'thinking'
 .ledger li { display: flex; justify-content: space-between; gap: 8px; padding: 1px 0; } .ledger li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ledger li b { font-weight: normal; }
 #chat-search { width: 100%; padding: 6px 9px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 8px; }
 #chat-search:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: 0; }
-button.chat { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; background: transparent; text-align: left; }
-button.chat:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { background: var(--vscode-list-hoverBackground); }
-button.chat[aria-current=true] { background: color-mix(in srgb, var(--violet) 18%, transparent); }
-.chat .what, .ledger .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #aside .chat .small { margin: 0 !important; white-space: nowrap; }
+.chat-row { position: relative; border-radius: 6px; }
+.chat-row:hover, .chat-row:focus-within { background: var(--vscode-list-hoverBackground); }
+.chat-row.now { background: color-mix(in srgb, var(--violet) 18%, transparent); }
+button.chat { width: 100%; display: flex; align-items: center; gap: 7px; padding: 6px 8px 6px 4px; border: 0; background: transparent; text-align: left; }
+button.chat:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { background: transparent; }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; } .dot.new { background: var(--violet); }
+.chat .where { display: block; overflow: hidden; text-overflow: ellipsis; }
+.chat-tools { position: absolute; top: 0; right: 4px; bottom: 0; display: flex; align-items: center; opacity: 0; }
+.chat-row:hover .chat-tools, .chat-row:focus-within .chat-tools { opacity: 1; }
+.chat-row:hover:has(.chat-tools) .when, .chat-row:focus-within:has(.chat-tools) .when { visibility: hidden; }
+.chat-tools .icon-btn { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; }
+.chat-tools .icon-btn:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); } .chat-tools .icon-btn svg { width: 14px; height: 14px; }
+#list .modes { margin-top: 8px; }
+.chat .what, .ledger .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #list .chat .small { margin: 0 !important; white-space: nowrap; }
 .note button { margin-right: 4px; }
+#aside:has(.side-ask) { display: flex; flex-direction: column; gap: 10px; padding-bottom: 0; }
+.part:has(> .side-ask) { position: sticky; bottom: 0; margin-top: auto; padding: 6px 0 10px; background: var(--vscode-sideBar-background); }
+.side-ask { display: flex; align-items: flex-end; gap: 4px; padding: 8px; border: 1px solid color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 12px; background: var(--vscode-input-background); }
+.side-ask:focus-within { border-color: var(--violet); }
+.side-ask textarea { flex: 1; min-width: 0; min-height: 20px; max-height: 30vh; padding: 2px 4px; border: 0; outline: none; background: transparent; resize: none; field-sizing: content; }
+.side-ask .icon-btn, .side-ask .icon-btn:hover:not(:disabled) { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--violet); color: #fff; }
 `;
 
-/** Runs in the page. `drawAside` gets the parts, or nothing when the page is closed. */
+/** Runs in the page. `drawAside` and `drawChats` get the parts, or nothing when the page is closed. */
 export const ASIDE_SCRIPT = `
-	const middle = document.querySelector('.middle'), aside = document.getElementById('aside');
-	const drawParts = pane(() => aside);
+	const middle = document.querySelector('.middle'), aside = document.getElementById('aside'), list = document.getElementById('list');
+	const drawParts = pane(() => aside), drawRows = pane(() => list);
+	const roomy = matchMedia('(min-width: 760px)');
 	let chartMode = (vscode.getState() || {}).chart || 'added', looking;
+	// Two places can show the chat. A narrow one shows the list only when it was opened there, else it would cover the conversation.
+	let listHere = false, listOpen = false;
 	function size(root) {
 		// The page's policy refuses style attributes, so sizes come as data.
 		for (const node of root.querySelectorAll('[data-grow]')) { node.style.flexGrow = node.dataset.grow; }
@@ -272,27 +310,52 @@ export const ASIDE_SCRIPT = `
 		for (const node of root.querySelectorAll('.plot')) { node.hidden = node.dataset.mode !== chartMode; }
 	}
 	function drawAside(m) {
-		const was = aside.hidden ? '' : aside.dataset.page;
+		const was = !aside.hidden;
 		aside.hidden = !m; middle.classList.toggle('with-aside', !!m);
-		if (!m) { if (was) { drawParts([], {}); aside.dataset.page = ''; input.focus(); } return; }
-		if (was !== m.page) { drawParts([], {}); }
-		const open = new Set([...aside.querySelectorAll('details[open]')].map(node => node.id));
+		if (!m) { if (was) { drawParts([], {}); input.focus(); } return; }
+		const asking = aside.querySelector('#side-ask'), below = aside.scrollHeight - aside.scrollTop - aside.clientHeight < 40;
+		const open = new Set([...aside.querySelectorAll('details[id][open]')].map(node => node.id));
 		drawParts(m.order, m.changed);
-		for (const node of aside.querySelectorAll('details')) { node.open = open.has(node.id); }
+		for (const node of aside.querySelectorAll('details[id]')) { node.open = open.has(node.id); }
 		size(aside);
-		aside.dataset.page = m.page; aside.setAttribute('aria-label', m.page === 'chats' ? 'Chats' : 'Context');
-		if (was !== m.page) { aside.scrollTop = 0; const first = aside.querySelector('input') || aside.querySelector('.aside-bar button'); if (first) { first.focus({ preventScroll: true }); } }
+		const ask = aside.querySelector('#side-ask');
+		aside.setAttribute('aria-label', ask ? 'Side question' : 'Context');
+		if (ask && !asking) { ask.focus({ preventScroll: true }); }
+		if (ask && (below || !asking)) { aside.scrollTop = aside.scrollHeight; }
+		if (!was && !ask) { aside.scrollTop = 0; aside.querySelector('.aside-bar button').focus({ preventScroll: true }); }
 	}
+	function placeList() {
+		const was = !list.hidden;
+		list.hidden = !(listOpen && (roomy.matches || listHere));
+		document.getElementById('chat').classList.toggle('with-list', !list.hidden);
+		document.getElementById('history').setAttribute('aria-pressed', String(!list.hidden));
+		if (!list.hidden && !was && listHere) { list.scrollTop = 0; const find = list.querySelector('#chat-search'); if (find) { find.focus({ preventScroll: true }); } }
+		if (list.hidden && was && listHere) { input.focus(); }
+	}
+	function drawChats(m) {
+		drawRows(m ? m.order : [], m ? m.changed : {});
+		if (listOpen !== !!m) { listOpen = !!m; if (roomy.matches) { remember({ list: listOpen }); } placeList(); if (!m) { listHere = false; } }
+	}
+	/** Opens the list here, or closes it when it shows here. */
+	function toggleList() {
+		if (!list.hidden) { vscode.postMessage({ ...targetState, type: 'action', action: 'closeChats' }); return; }
+		listHere = true;
+		if (listOpen) { placeList(); } else { vscode.postMessage({ ...targetState, type: 'action', action: 'history' }); }
+	}
+	/** A narrow place goes back to the conversation once a chat is chosen. */
+	function leaveList() { if (!roomy.matches && listHere) { listHere = false; placeList(); } }
+	roomy.addEventListener('change', placeList);
 	aside.addEventListener('click', e => {
 		const chart = e.target.closest('[data-chart]'), tile = e.target.closest('[data-show]');
 		if (chart) { chartMode = chart.dataset.chart; remember({ chart: chartMode }); size(aside); }
 		if (tile) { const row = document.getElementById('context-' + tile.dataset.show); if (row) { row.open = true; row.scrollIntoView({ block: 'nearest' }); row.querySelector('summary').focus({ preventScroll: true }); } }
 	});
 	aside.addEventListener('mouseover', e => { const bar = e.target.closest('.bar'), says = aside.querySelector('.says'); if (says) { says.textContent = bar ? bar.dataset.says : says.dataset.usual; } });
-	aside.addEventListener('input', e => { if (e.target.id !== 'chat-search') { return; } clearTimeout(looking); const id = e.target.value; looking = setTimeout(() => vscode.postMessage({ ...targetState, type: 'action', action: 'searchChats', id }), 200); });
-	aside.addEventListener('keydown', e => {
-		if (e.key === 'Escape') { e.preventDefault(); vscode.postMessage({ ...targetState, type: 'action', action: 'closeAside' }); return; }
-		const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!step || aside.dataset.page !== 'chats') { return; }
-		const rows = [aside.querySelector('#chat-search'), ...aside.querySelectorAll('button.chat:not(:disabled)')]; const next = rows[rows.indexOf(document.activeElement) + step]; if (next) { e.preventDefault(); next.focus(); }
+	aside.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.id === 'side-ask') { e.preventDefault(); aside.querySelector('[data-action=sideAsk]').click(); return; } if (e.key === 'Escape') { e.preventDefault(); vscode.postMessage({ ...targetState, type: 'action', action: 'closeAside' }); } });
+	list.addEventListener('input', e => { if (e.target.id !== 'chat-search') { return; } clearTimeout(looking); const id = e.target.value; looking = setTimeout(() => vscode.postMessage({ ...targetState, type: 'action', action: 'searchChats', id }), 200); });
+	list.addEventListener('keydown', e => {
+		if (e.key === 'Escape') { e.preventDefault(); toggleList(); return; }
+		const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!step) { return; }
+		const rows = [list.querySelector('#chat-search'), ...list.querySelectorAll('button.chat:not(:disabled)')]; const next = rows[rows.indexOf(document.activeElement) + step]; if (next) { e.preventDefault(); next.focus(); }
 	});
 `;

@@ -6,7 +6,7 @@
 // The list of projects with their architectures, in CloudForge Agents and in the AI chat. Pure, tested with `node --test`.
 
 import { escapeHtml } from '../agent/agentModel.ts';
-import type { ProjectPlace } from '../project/places.ts';
+import { folderOf, type ProjectPlace } from '../project/places.ts';
 
 /** Everything the person can go to. */
 export interface Places {
@@ -63,6 +63,20 @@ export function placeOfFolder(folder: string, { project }: Places): Place | unde
 	const plain = (value: string) => value.replaceAll('\\', '/').toLowerCase();
 	const found = project?.folder && project.architectures.find(a => a.available && plain(folder) === plain(`${project.folder}/architectures/${a.name}`));
 	return found ? { kind: 'architecture', id: found.id } : undefined;
+}
+
+/** The architecture that keeps its files in this folder, in the open project or in one opened before, with what it is called. */
+export function placeNear(folder: string, places: Places): { readonly place: Place; readonly architecture: string; readonly project: string } | undefined {
+	const here = placeOfFolder(folder, places);
+	if (here?.kind === 'architecture') {
+		return { place: here, architecture: places.project!.architectures.find(a => a.id === here.id)!.name, project: places.project!.name };
+	}
+	const plain = (value: string) => value.replaceAll('\\', '/').toLowerCase();
+	for (const other of places.others) {
+		const architecture = other.architectures.find(name => plain(folder) === plain(`${folderOf(other.target)}/architectures/${name}`));
+		if (architecture) { return { place: { kind: 'project', target: other.target, architecture }, architecture, project: other.name }; }
+	}
+	return undefined;
 }
 
 export const PLACES_CSS = `
