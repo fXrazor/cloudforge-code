@@ -15,6 +15,8 @@ import { inheritedReference, inheritedReferences, resourceAddress } from './reso
 import { liveSchemaDefinitionTree, liveSchemaOutputs, type LiveSchemaMap } from './liveSchema.ts';
 import { resourceTitle } from './resourceNaming.ts';
 
+import { moduleOutputs } from './readyModules.ts';
+
 export type FieldTarget = { kind: 'name' } | { kind: 'region' } | { kind: 'setting'; name: string } | { kind: 'block'; blockId: string; name: string };
 /** `path` picks one attribute of an object variable: { variableId, path: ['dns', 'enabled'] } writes var.NAME.dns.enabled. */
 export type VariableBinding = { variableId: string; path?: string[] };
@@ -43,6 +45,7 @@ export const fieldPath = (name: string) => (fieldAliases[name] ?? name.toLowerCa
 export function fieldTargetPath(resource: Resource, target: FieldTarget): string[] {
 	if (target.kind==='name') { return ['name']; }
 	if (target.kind==='region') { return [regionAttribute(resource)??'location']; }
+	if (resource.kind === 'module' && target.kind === 'setting' && target.name.startsWith('input:')) { return [target.name.slice(6)]; }
 	if (target.kind==='setting') { return resource.catalogue?[target.name]:fieldPath(target.name); }
 	const visit = (blocks: ResourceBlock[], prefix: string[]): string[]|undefined => {
 		for (const block of blocks) { const path = [...prefix,block.type]; if (block.id===target.blockId) { return [...path,...fieldPath(target.name)]; } const found = visit(block.blocks,path); if (found) { return found; } }
@@ -160,7 +163,7 @@ export function fieldExpression(resource: Resource, target: FieldTarget, variabl
 }
 
 /** Adding a dependency on any downstream resource would close a reference cycle. */
-function cyclicReferenceTargets(architecture: Architecture, consumerId: string): ReadonlySet<string> {
+export function cyclicReferenceTargets(architecture: Architecture, consumerId: string): ReadonlySet<string> {
 	const dependents = new Map<string, string[]>();
 	const addDependency = (upstream: string, consumer: string) => {
 		const list = dependents.get(upstream);
@@ -189,15 +192,15 @@ export function wouldCreateReferenceCycle(architecture: Architecture, consumerId
 }
 
 export function eligibleReferenceTargets(architecture: Architecture, resource: Resource, definition?: AttrDef, liveSchemas?: LiveSchemaMap): ResourceRefCandidate[] {
-	if (!definition?.refTypes?.length || isSensitiveProperty(definition.name, definition.sensitive)) { return []; }
+	if (!definition || isSensitiveProperty(definition.name, definition.sensitive)) { return []; }
 	const mapping = identityPort(resourceDefinition(resource).type,definition.name);
 	const output = (target:Resource) => mapping?.attributes[resourceDefinition(target).type] ?? definition.refAttr ?? 'id';
 	let cyclic: ReadonlySet<string> | undefined;
-	return architecture.resources
+	const candidates: ResourceRefCandidate[] = architecture.resources
 		.filter(candidate => {
 			if (candidate.id === resource.id || candidate.kind === 'module' || candidate.provider !== resource.provider) { return false; }
 			const candidateType = resourceDefinition(candidate).type;
-			if (!definition.refTypes!.includes(candidateType)) { return false; }
+			if (!definition.refTypes?.includes(candidateType)) { return false; }
 			const pinned = liveSchemas?.[schemaKey(candidateType,candidate.blockKind)];
 			if (mapping && pinned && !liveSchemaOutputs(pinned).includes(output(candidate).split(/[.[]/)[0])) { return false; }
 			if (!mapping && !referenceableAttribute(candidateType, output(candidate), definition, liveSchemas)) { return false; }
@@ -214,6 +217,15 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
 				...(inUseBy ? { inUseBy } : {}),
 			};
 		});
+	for (const candidate of architecture.resources) {
+		if (candidate.kind !== 'module' || candidate.meta?.count || candidate.meta?.forEach) { continue; }
+		cyclic ??= cyclicReferenceTargets(architecture, resource.id);
+		if (cyclic.has(candidate.id)) { continue; }
+		for (const output of moduleOutputs(candidate)) {
+			if (!output.sensitive) { candidates.push({ resource: candidate, attribute: output.name, expression: resourceAddress(candidate) + '.' + output.name }); }
+		}
+	}
+	return candidates;
 }
 
 /**
@@ -226,7 +238,7 @@ function referenceableAttribute(type: string, attribute: string, definition: Att
 }
 
 export function acceptsResourceRefs(architecture: Architecture, resource: Resource, refs: readonly ResourceRefEntry[], definition?: AttrDef): boolean {
-	if (!definition?.refTypes?.length || isSensitiveProperty(definition.name, definition.sensitive)) { return false; }
+	if (!definition || isSensitiveProperty(definition.name, definition.sensitive)) { return false; }
 	if (definition.type !== 'list' && refs.length > 1) { return false; }
 	const eligible = eligibleReferenceTargets(architecture, resource, definition);
 	const seen = new Set<string>();
@@ -261,7 +273,7 @@ export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined,
 		}
 	}
 	if (!binding || !binding.refs.length) { return undefined; }
-	if (!definition?.refTypes?.length || isSensitiveProperty(definition.name, definition.sensitive)) {
+	if (!definition || isSensitiveProperty(definition.name, definition.sensitive)) {
 		return 'This field does not support typed resource references.';
 	}
 	if (definition.type !== 'list' && binding.refs.length > 1) {
@@ -273,7 +285,11 @@ export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined,
 		if (!target) { return 'The referenced resource is missing. Choose another resource or switch to a fixed value.'; }
 		if (target.id === resource.id) { return 'A resource cannot reference itself.'; }
 		const targetType = resourceDefinition(target).type;
-		if (!definition.refTypes.includes(targetType) || target.provider !== resource.provider) {
+		if (target.kind === 'module') {
+			if (!moduleOutputs(target).some(output => output.name === entry.attribute && !output.sensitive)) { return 'This module does not export that value.'; }
+			continue;
+		}
+		if (!definition.refTypes?.includes(targetType) || target.provider !== resource.provider) {
 			return 'The referenced resource type does not match this field.';
 		}
 		const mapping = identityPort(resourceDefinition(resource).type,definition.name);

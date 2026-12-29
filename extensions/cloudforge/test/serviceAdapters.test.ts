@@ -352,6 +352,13 @@ test('dependency reports accept the service engine name for a new OpenTofu proje
 	assert.equal(parseDependencyReport({ ...reply, engine: 'other' }), undefined);
 });
 
+test('module search accepts bounded requests with no extra webview fields', () => {
+	const request = { type: 'searchReadyModules', query: 'network' };
+	assert.deepEqual(parseWebviewMessage(request), request);
+	assert.equal(parseWebviewMessage({ ...request, query: 'x'.repeat(301) }), undefined);
+	assert.equal(parseWebviewMessage({ ...request, source: 'other' }), undefined);
+});
+
 test('Stage 7 module inspection adapter and Webview requestModule validation sanitize inputs', () => {
 	assert.deepStrictEqual(parseWebviewMessage({ type: 'requestModule', modulePath: ['net', 'sub'] }), {
 		type: 'requestModule',

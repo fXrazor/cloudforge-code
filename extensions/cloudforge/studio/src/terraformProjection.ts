@@ -1,3 +1,4 @@
+import { inputKey, moduleFor, moduleInputs } from './readyModules.ts';
 import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -155,7 +156,17 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 			const binding = resource.fieldBindings?.[key]; const variable = binding && boundVariable(architecture, resource, target);
 			return binding ? { $expr: variable ? variableBindingExpression(variable, binding) : 'var.unresolved_input' } : fallback;
 		};
-		if (resource.kind === 'module') { node.moduleId = 'custom'; node.module = { source: resource.settings.Source ?? '', version: resource.settings.Version === 'Unpinned' ? '' : resource.settings.Version ?? '', inputs: {} }; }
+		if (resource.kind === 'module') {
+			node.moduleId = 'custom';
+			const version = resource.settings.Version;
+			const inputs: Record<string, Value> = moduleInputs(resource);
+			for (const name of Object.keys(moduleFor(resource)?.inputs ?? {})) {
+				const key = inputKey(name);
+				const ref = resource.resourceRefs?.[bindingKey({ kind: 'setting', name: key })]?.refs[0];
+				if (ref) { inputs[name] = { $ref: ref.resourceId, attr: ref.attribute }; }
+			}
+			node.module = { source: resource.settings.Source ?? '', version: version === 'Unpinned' || version === 'Workspace' ? '' : version ?? '', inputs };
+		}
 		else {
 			if (hasNameArgument(resource)) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
 			const regionField = regionAttribute(resource);

@@ -1,3 +1,4 @@
+import { moduleFor, inputKey } from './readyModules.ts';
 import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -81,6 +82,20 @@ export function fieldIssue(value: string, attribute?: AttrDef): string | undefin
 
 export function resourceFormIssues(resource: Resource, variables?: import('./variables.ts').VariableDefinition[], architecture?: Architecture, liveSchemas?: LiveSchemaMap): string[] {
 	const issues: string[] = [];
+	const module = moduleFor(resource);
+	if (module) {
+		for (const [name, input] of Object.entries(module.inputs)) {
+			const key = inputKey(name);
+			const id = bindingKey({ kind: 'setting', name: key });
+			const ref = resource.resourceRefs?.[id]?.refs[0];
+			if (ref && architecture && !architecture.resources.some(r => r.id === ref.resourceId)) {
+				issues.push(name + ': The referenced resource is missing.');
+			} else if (input.required && !ref && !resource.settings[key] && !resource.setInFile?.includes(id)) {
+				issues.push(name + ': A value is required.');
+			}
+		}
+		return issues;
+	}
 	for (const [key, binding] of Object.entries(resource.fieldBindings ?? {})) { const target = bindingTarget(key); const issue = variableBindingIssue(binding, variables ?? [], target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
 	for (const [key, binding] of Object.entries(resource.resourceRefs ?? {})) { const target = bindingTarget(key); const issue = resourceRefBindingIssue(binding, architecture, resource, target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
 	if (resource.catalogue || liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]) {

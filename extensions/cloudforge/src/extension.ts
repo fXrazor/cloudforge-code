@@ -3434,6 +3434,10 @@ export function activate(context: ExtensionContext): void {
 		},
 		onLoadCloudRegions: loadCloudRegions,
 		onLoadLiveRegions: loadLiveRegions,
+		onSearchReadyModules: async query => {
+			const result = await callService<{ externalModules?: { typeName: string }[] }>('recallLibrary', { query });
+			return result.ok ? result.value.externalModules?.map(item => item.typeName) ?? [] : [];
+		},
 		onLoadAzureVmSizes: loadAzureVmSizes,
 		onLoadAzureVmPrices: loadAzureVmPrices,
 		onLoadAzureAksVersions: loadAzureAksVersions,
