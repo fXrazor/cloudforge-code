@@ -41,7 +41,7 @@ export function moduleMatches(query: string, semantic: string[], provider?: Prov
 	const words = query.toLowerCase().split(/\s+/).filter(word => word && !['ready-made', 'module', 'modules'].includes(word));
 	const visible = readyModules.filter(item => !provider || item.provider === provider);
 	return [...new Set([...semantic.flatMap(id => visible.filter(item => item.typeName === id)), ...visible.filter(item => {
-		const text = [item.name, item.typeName, item.summary, ...item.resources].join(' ').toLowerCase();
+		const text = [item.name, item.typeName, item.summary, item.publisher, item.license, ...item.resources].join(' ').toLowerCase();
 		return words.every(word => text.includes(word));
 	})])];
 }
@@ -82,4 +82,19 @@ export function customSource(kind: 'Git' | 'Local', address: string, commit: str
 	}
 	if (!/^git::(?:https:\/\/|ssh:\/\/git@)[\w.-]+(?::\d+)?\/[\w./-]+$/.test(address) || !/^[a-f0-9]{40}$/i.test(commit)) { return undefined; }
 	return address + '?ref=' + commit;
+}
+
+export type ModuleOrder = 'match' | 'name' | 'required';
+
+export function requiredInputs(item: ReadyModule) {
+	return Object.keys(item.inputs).filter(name => item.inputs[name].required);
+}
+
+export function orderModules(matches: ReadyModule[], order: ModuleOrder, provider: Provider | '') {
+	const visible = matches.filter(item => !provider || item.provider === provider);
+	if (order === 'match') { return visible; }
+	return visible.sort((a, b) => {
+		const delta = order === 'required' ? requiredInputs(a).length - requiredInputs(b).length : 0;
+		return delta || a.name.localeCompare(b.name, 'en');
+	});
 }

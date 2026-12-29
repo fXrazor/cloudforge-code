@@ -77,7 +77,7 @@ export function QuickAdd({ onModule, at, containerName, defaultProvider, onPick,
 				}} />
 		</label>
 		{onModule && <div className="quick-modules">
-			<button type="button" onClick={() => onModule({ provider: provider ?? 'azure', query })}>Ready-made modules…</button>
+			<button type="button" onClick={() => onModule({ provider: provider ?? 'azure', query })}>Browse ready-made modules…</button>
 			{query && modules.map(item => <button key={item.typeName} type="button" title={item.summary + ' · ' + item.publisher + ' · ' + item.license} onClick={() => onModule({ provider: item.provider, item })}>{item.name} · {item.version}</button>)}
 		</div>}
 		<div className="quick-add-providers" role="group" aria-label="Provider">

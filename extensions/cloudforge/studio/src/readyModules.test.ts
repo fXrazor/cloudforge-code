@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Resource } from './model.ts';
-import { customSource, inputKey, moduleFor, moduleMatches, moduleOutputs, readyModules } from './readyModules.ts';
+import { customSource, orderModules, requiredInputs, inputKey, moduleFor, moduleMatches, moduleOutputs, readyModules } from './readyModules.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition } from './fieldBindings.ts';
 import { hydrateResourceValues } from './resourceValues.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
@@ -75,4 +75,13 @@ test('references go both directions and prevent a cycle', () => {
 	assert.ok(terraformCode(other, 'net').includes(resourceIdentity(vm) + '.name'));
 	assert.deepEqual(resourceFormIssues(reverse, [], other), []);
 	assert.ok(!eligibleReferenceTargets(other, vm, definition).some(c => c.resource.id === 'net'));
+});
+
+test('module browsing keeps search relevance, filters providers and sorts without changing the original', () => {
+	const hits = [...readyModules].reverse();
+	assert.deepEqual(orderModules(hits, 'name', '').map(m => m.name), ['AWS VPC', 'Azure virtual machine', 'Google Cloud network']);
+	assert.deepEqual(orderModules(hits, 'required', '').map(m => requiredInputs(m).length), [0, 3, 4]);
+	assert.deepEqual(orderModules(hits, 'match', ''), [...readyModules].reverse());
+	assert.deepEqual(orderModules(hits, 'match', 'aws'), [aws]);
+	assert.deepEqual(orderModules([aws], 'required', 'azure'), []);
 });

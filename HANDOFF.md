@@ -81,6 +81,12 @@ The password field: typed text can be stored sealed or written in the file, `Res
 
 Tested: the unit tests of Studio and of the extension, and the real Studio in Chromium against the real engine under Wine. Not tested: the packaged app on Windows.
 
+## Module discovery, 29 December 2026
+
+Codex, desktop draft 178, codex/canvas-modules from 69039b86be0. Worked in the isolated GitHub verification copy described below. ModuleImport and styles now keep search, provider selection, sorting and a review pane together. The Library and Quick add both open it. readyModules and its tests cover alphabetical order, fewest required inputs, provider filtering and search order. The source warning stays beside the Add action. No new Workbench command or change to agent permissions.
+
+Studio type check and 23 focused tests passed. All 1,103 Studio tests passed in five batches. Checked the picker component in Chrome in both themes from 412 to 1280 pixels wide. Verified provider filtering, clearing empty searches, switching modules, opening the resource list, duplicate names and a pinned Azure VM add request. Next, check hosted search with a live workspace and the paired backend. No installer or merge.
+
 ## Ready-made modules on the canvas, 29 December 2026
 
 Codex owns integration on codex/canvas-modules. Desktop E:/CF-Code-modules, base efd40f98780, source 78119b9e07a, [draft 178](https://github.com/fXrazor/cloudforge-code/pull/178). Backend E:/CF-Backend-modules, generator ba41a09, tests 3f53ece, [draft 84](https://github.com/fXrazor/cloudforge-backend/pull/84). The earlier suggestions work landed in desktop 172, backend 81 and agent 39. Keep these two canvas drafts open. No installer built.

@@ -5,7 +5,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Position, Provider } from './model.ts';
 import { createHostBridge } from './webviewBridge.ts';
-import { customSource, moduleMatches, type ReadyModule } from './readyModules.ts';
+import { Check, Plus, Search, X } from 'lucide-react';
+import { ProviderMark } from './ProviderMark.tsx';
+import { customSource, moduleMatches, orderModules, requiredInputs, type ModuleOrder, type ReadyModule } from './readyModules.ts';
 
 export interface ModuleRequest {
 	provider: Provider;
@@ -50,54 +52,115 @@ export function ModuleImport({ request, taken, onClose, onImport }: {
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const [kind, setKind] = useState<ModuleReference['sourceKind']>('Registry');
-	const [item, setItem] = useState(request.item);
+	const [picked, setPicked] = useState(request.item);
 	const [query, setQuery] = useState(request.query ?? '');
-	const matches = useModuleMatches(query);
-	const [name, setName] = useState('');
+	const [provider, setProvider] = useState<Provider | ''>('');
+	const [order, setOrder] = useState<ModuleOrder>('match');
+	const hits = useModuleMatches(query);
+	const matches = orderModules(hits, order === 'match' && !query.trim() ? 'name' : order, provider);
 	const [address, setAddress] = useState('');
 	const [commit, setCommit] = useState('');
 	const [error, setError] = useState('');
 	const registry = kind === 'Registry';
-	const source = registry ? item?.address : customSource(kind, address.trim(), commit.trim());
+	const selection = picked && matches.includes(picked) ? picked : matches[0];
+	const item = registry ? selection : undefined;
+	const search = useRef<HTMLInputElement>(null);
+	const preview = useRef<HTMLElement>(null);
 	useEffect(() => {
 		const element = dialog.current!;
 		const previous = document.activeElement;
 		element.showModal();
+		if (request.item) { preview.current?.focus(); }
+		else { search.current?.focus(); }
 		return () => { element.close(); if (previous instanceof HTMLElement && previous.isConnected) { previous.focus(); } };
-	}, []);
-	function add() {
+	}, [request.item]);
+
+	function resetChoice() {
+		setPicked(undefined);
+		setError('');
+	}
+
+	function add(name: string) {
+		const source = registry ? item?.address : customSource(kind, address.trim(), commit.trim());
 		if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(name) || taken.includes(name)) {
 			setError('Use a unique Terraform name starting with a letter or underscore.'); return;
 		}
 		if (!source) { setError(kind === 'Git' ? 'Use a Git HTTPS or SSH address and a full 40-character commit.' : 'Use a relative folder beginning with ./ or ../.'); return; }
-		onImport({ name, source, version: registry && item ? item.version : '', sourceKind: kind, provider: registry && item ? item.provider : request.provider });
+		onImport({ name, source, version: item?.version ?? '', sourceKind: kind, provider: item?.provider ?? request.provider });
 	}
-	return <dialog ref={dialog} className="module-import" aria-labelledby="module-title" onCancel={event => { event.preventDefault(); onClose(); }}>
-		<header className="section-title"><h2 id="module-title">Ready-made modules</h2><button type="button" aria-label="Close module picker" onClick={onClose}>×</button></header>
-		<form className="module-form" onSubmit={event => { event.preventDefault(); add(); }}>
-			<div className="tab-bar">{(['Registry', 'Git', 'Local'] as const).map(tab =>
-				<button key={tab} type="button" aria-pressed={kind === tab} onClick={() => { setKind(tab); setError(''); setAddress(''); }}>{tab === 'Registry' ? 'Catalogue' : tab}</button>)}</div>
-			{registry && !item && <>
-				<label>Search modules<input type="search" placeholder="Try private subnets on AWS" value={query} onChange={event => setQuery(event.target.value)} /></label>
-				{matches.map(entry => <button type="button" className="module-card" key={entry.typeName} onClick={() => setItem(entry)}>
-					<strong>{entry.name}</strong><span>{entry.summary}</span><small>{entry.publisher} · {entry.version} · {entry.license}</small>
-				</button>)}
-				{!matches.length && <p role="status">No matching modules. Try a provider or service name.</p>}
-			</>}
-			{registry && item && <>
-				<button type="button" className="quiet-button" onClick={() => { setItem(undefined); setQuery(''); setError(''); }}>Browse all modules</button>
-				<div><strong>{item.name}</strong><p>{item.summary}</p><code>{item.address}</code></div>
-				<div className="module-notice">External code from <strong>{item.publisher}</strong> · version {item.version} · {item.license}. Review the source before running Terraform. CloudForge skips engine checks for designs with modules.</div>
-				<ModuleContents item={item}/>
-				<details><summary>Source and licence</summary><code>{item.source}</code><pre>{item.terms}</pre></details>
-			</>}
-			{!registry && <label>{kind === 'Git' ? 'Git address' : 'Local folder'}<input placeholder={kind === 'Git' ? 'git::https://github.com/owner/repo.git' : './modules/network'} value={address} onChange={event => setAddress(event.target.value)} /></label>}
-			{kind === 'Git' && <><label>Commit SHA<input value={commit} onChange={event => setCommit(event.target.value)}/></label><div className="module-notice">External code from {address || 'your Git repository'}. Verify the owner and commit. CloudForge skips engine checks for designs with modules.</div></>}
-			{(!registry || item) && <>
-				<label>Terraform name<input required value={name} placeholder="network" onChange={event => { setName(event.target.value); setError(''); }} /></label>
-				{error && <p role="alert">{error}</p>}
-				<button type="submit" className="module-add">Add module to canvas</button>
-			</>}
-		</form>
+
+	const form = <form key={'name-' + (item?.typeName ?? kind)} className="module-form" onSubmit={event => {
+		event.preventDefault();
+		add(String(new FormData(event.currentTarget).get('moduleName') ?? ''));
+	}}>
+		{!registry && <label>{kind === 'Git' ? 'Git address' : 'Local folder'}<input required placeholder={kind === 'Git' ? 'git::https://github.com/owner/repo.git' : './modules/network'} value={address} onChange={event => setAddress(event.target.value)} /></label>}
+		{kind === 'Git' && <><label>Commit SHA<input required value={commit} onChange={event => setCommit(event.target.value)}/></label><div className="module-notice">External code from {address || 'your Git repository'}. Verify the owner and commit. CloudForge skips engine checks for designs with modules.</div></>}
+		{item && <div className="module-notice">External code from <strong>{item.publisher}</strong>. Review before running Terraform. CloudForge skips engine checks for designs with modules.</div>}
+		<label>Terraform name<input name="moduleName" required placeholder="e.g. network" onFocus={() => setPicked(item)} onChange={() => setError('')} /></label>
+		{error && <p role="alert">{error}</p>}
+		<button type="submit" className="module-add"><Plus size={16} aria-hidden="true"/>Add module to canvas</button>
+	</form>;
+
+	return <dialog ref={dialog} className={'module-import' + (registry ? ' is-discovering' : '')} aria-labelledby="module-title" onCancel={event => { event.preventDefault(); onClose(); }}>
+		<header>
+			<h2 id="module-title">Ready-made modules</h2>
+			<div className="module-sources">{(['Registry', 'Git', 'Local'] as const).map(tab =>
+				<button key={tab} type="button" aria-pressed={kind === tab} onClick={() => {
+					if (tab !== kind) { setKind(tab); setError(''); setAddress(''); setCommit(''); }
+				}}>{tab === 'Registry' ? 'Catalogue' : tab}</button>)}</div>
+			<button className="module-close" type="button" aria-label="Close module picker" onClick={onClose}><X size={18}/></button>
+		</header>
+		{!registry ? form : <>
+			<div className="module-tools">
+				<div className="module-search"><Search size={16} aria-hidden="true"/>
+					<input ref={search} aria-label="Search modules" type="search" placeholder="Search by name or purpose" value={query}
+						onChange={event => { setQuery(event.target.value); resetChoice(); }} />
+				</div>
+				<select aria-label="Filter by provider" value={provider} onChange={event => { setProvider(event.target.value as Provider | ''); resetChoice(); }}>
+					<option value="">All providers</option><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option>
+				</select>
+				<label>Sort by<select value={order} onChange={event => setOrder(event.target.value as ModuleOrder)}>
+					<option value="match">Best match</option><option value="name">Name A–Z</option><option value="required">Fewest required inputs</option>
+				</select></label>
+			</div>
+			{item ? <div className="module-browser">
+				<div className="module-results">
+					<div role="status">{matches.length} {matches.length === 1 ? 'module' : 'modules'}</div>
+					{matches.map(entry => <button key={entry.typeName} type="button" aria-pressed={entry === item} onClick={() => {
+						setPicked(entry);
+						setError('');
+						if (window.matchMedia('(max-width: 760px)').matches) { preview.current?.focus(); }
+					}}>
+						<ProviderMark provider={entry.provider}/>
+						<span><strong>{entry.name}</strong>
+							<small>{entry.publisher}</small>
+							<small>v{entry.version} · {entry.license} · {requiredInputs(entry).length || 'No'} required inputs</small>
+						</span>
+						{entry === item && <Check size={17} aria-hidden="true"/>}
+					</button>)}
+				</div>
+				<section className="module-preview" ref={preview} tabIndex={-1} aria-label="Module details">
+					<div key={item.typeName} className="module-description">
+						<h3>{item.name}</h3>
+						<p>{item.summary}</p>
+						<dl>
+							<dt>External publisher</dt><dd>{item.publisher}</dd>
+							<dt>Fixed version</dt><dd>{item.version}</dd>
+							<dt>Licence</dt><dd>{item.license}</dd>
+						</dl>
+						<ModuleContents item={item}/>
+						<details><summary>Required inputs · {requiredInputs(item).length}</summary>
+							{requiredInputs(item).length ? <ul>{requiredInputs(item).map(name => <li key={name}><code>{name}</code></li>)}</ul> : <p>All inputs are optional.</p>}
+						</details>
+						<details><summary>Source and licence</summary><code>{item.address}</code><p>{item.source}</p><pre>{item.terms}</pre></details>
+					</div>
+					{form}
+				</section>
+			</div> : <div className="module-empty" role="status">
+				<strong>No matching modules</strong>
+				<p>Try a different description or search across all providers.</p>
+				<button type="button" onClick={() => { setQuery(''); setProvider(''); resetChoice(); search.current?.focus(); }}>Show all modules</button>
+			</div>}
+		</>}
 	</dialog>;
 }
