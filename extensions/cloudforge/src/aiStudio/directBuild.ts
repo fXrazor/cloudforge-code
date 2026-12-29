@@ -33,9 +33,14 @@ const CALLED: readonly (readonly [RegExp, Readonly<Record<Cloud, string>>])[] = 
 	[/^private endpoint$/, { azurerm: 'azurerm_private_endpoint', aws: 'aws_vpc_endpoint', google: '' }],
 	[/^app(?:lication)? gateway$/, { azurerm: 'azurerm_application_gateway', aws: '', google: '' }],
 	[/^web app$/, { azurerm: 'azurerm_linux_web_app', aws: '', google: '' }],
-	[/^(?:function app|lambda|lambda function)$/, { azurerm: 'azurerm_linux_function_app', aws: 'aws_lambda_function', google: '' }]
+	[/^(?:function app|lambda|lambda function)$/, { azurerm: 'azurerm_linux_function_app', aws: 'aws_lambda_function', google: '' }],
+	[/^(?:redis|redis cache)$/, { azurerm: 'azurerm_redis_cache', aws: 'aws_elasticache_cluster', google: 'google_redis_instance' }],
+	[/^nat gateway$/, { azurerm: 'azurerm_nat_gateway', aws: 'aws_nat_gateway', google: 'google_compute_router_nat' }],
+	[/^(?:load balancer|alb|nlb)$/, { azurerm: 'azurerm_lb', aws: 'aws_lb', google: 'google_compute_forwarding_rule' }],
+	[/^(?:container registry|acr|ecr|artifact registry)$/, { azurerm: 'azurerm_container_registry', aws: 'aws_ecr_repository', google: 'google_artifact_registry_repository' }],
+	[/^firewall$/, { azurerm: 'azurerm_firewall', aws: 'aws_networkfirewall_firewall', google: 'google_compute_firewall' }]
 ];
-const ONLY_IN: readonly (readonly [RegExp, Cloud])[] = [[/^(?:vnet|nsg|aks)\b/, 'azurerm'], [/^(?:ec2|s3|eks|lambda)\b/, 'aws'], [/^gke\b/, 'google']];
+const ONLY_IN: readonly (readonly [RegExp, Cloud])[] = [[/^(?:vnet|nsg|aks|acr)\b/, 'azurerm'], [/^(?:ec2|s3|eks|lambda|ecr|alb|nlb)\b/, 'aws'], [/^(?:gke)\b/, 'google']];
 
 const NUMBERS: readonly string[] = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const COUNTED = new RegExp(`^(?<many>\\d{1,3}|${NUMBERS.join('|')})(?: x)? (?<rest>.*[a-z])$`);

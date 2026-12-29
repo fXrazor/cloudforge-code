@@ -28,6 +28,12 @@ test('a plain request for one resource names its type, anything more is for the 
 	assert.equal(plainRequest('build a vm', undefined), undefined);
 	assert.deepEqual(['a vm', 'a vm on AWS'].map(text => withCloud(text, 'azurerm')), ['a vm azure', 'a vm on AWS']);
 	assert.deepEqual(namedTypes('add two VMs called web behind a network security group', 'azurerm'), ['azurerm_network_security_group', 'azurerm_linux_virtual_machine']);
+	assert.deepEqual(
+		['add a redis cache', 'add a nat gateway', 'add a load balancer', 'add an acr', 'add a firewall'].map(text => plainRequest(text, 'azurerm')),
+		['azurerm_redis_cache', 'azurerm_nat_gateway', 'azurerm_lb', 'azurerm_container_registry', 'azurerm_firewall']
+	);
+	assert.equal(plainRequest('add a redis cache on aws', undefined), 'aws_elasticache_cluster');
+	assert.equal(plainRequest('add an artifact registry on gcp', undefined), 'google_artifact_registry_repository');
 	assert.equal(cloudOf(['aws_vpc', 'azurerm_subnet', 'azurerm_key_vault', null]), 'azurerm');
 });
 
