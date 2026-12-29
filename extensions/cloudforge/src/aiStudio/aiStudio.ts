@@ -1122,7 +1122,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.render();
 		}
 		const examples = !found.some(piece => piece.fits) ? examplesText(blocks.flatMap(piece => piece?.hcl ?? [])) : undefined;
-		return [amountsText(amounts), piecesText(found, !asksForChange(text)), examples, othersText(others)].filter(Boolean).join('\n\n') || undefined;
+		const extraOthers = examples ? others.filter(entry => !examples.includes(`resource "${entry.split(':', 1)[0]}"`)) : others;
+		return [amountsText(amounts), piecesText(found, !asksForChange(text)), examples, othersText(extraOthers)].filter(Boolean).join('\n\n') || undefined;
 	}
 
 	private get cloud(): Cloud | undefined {
@@ -1255,16 +1256,24 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			draw: async (what, tool) => this.graphFor(tool) ? (await this.draw(what)).said : undefined,
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async (text, reads) => {
-				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, ...await recallAll(this.host, question) })));
+				const types = namedTypes(text, this.cloud, reads ? 8 : 3);
+				const wantedTypes = [...new Set([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])])];
+				const [found, blocks] = await Promise.all([
+					recallAll(this.host, withCloud(text, this.cloud)),
+					Promise.all(wantedTypes.map(async type => ({ type, pieces: await this.cachedRecall(type, 800) })))
+				]);
 				const facts = (...about: (string | undefined)[]) => [amountsText(found.amounts), ...about].filter(Boolean).join('\n\n') || undefined;
 				if (reads && !found.pieces.some(piece => piece.fits)) {
-					const types = namedTypes(text, this.cloud, 8);
-					const blocks = await Promise.all([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])].map(async type => (await recall(this.host, type)).find(piece => piece.ref.includes(`/${type}.`))));
-					const examples = examplesText(blocks.flatMap(piece => piece?.hcl ?? []));
-					if (examples) { return facts(examples); }
+					const matched = blocks.map(({ type, pieces }) => pieces.find(piece => piece.ref.includes(`/${type}.`)));
+					const examples = examplesText(matched.flatMap(piece => piece?.hcl ?? []));
+					if (examples) {
+						const extraOthers = found.others.filter(entry => !examples.includes(`resource "${entry.split(':', 1)[0]}"`));
+						return facts(examples, othersText(extraOthers));
+					}
 				}
-				const exact = named.flatMap(({ question, pieces }) => pieces.filter(piece => piece.ref.includes(`/${question}.`)).slice(0, 1));
-				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(exact.length ? [] : found.others));
+				const exact = blocks.flatMap(({ type, pieces }) => pieces.filter(piece => piece.ref.includes(`/${type}.`)).slice(0, 1));
+				const restOthers = exact.length ? found.others.filter(entry => !exact.some(piece => piece.ref.includes(`/${entry.split(':', 1)[0]}.`))) : found.others;
+				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(restOthers));
 			},
 			amounts: async text => (await recallAll(this.host, text)).amounts
 		}, path.join(this.dataRoot(), 'agents-setup', 'bridge-port'));

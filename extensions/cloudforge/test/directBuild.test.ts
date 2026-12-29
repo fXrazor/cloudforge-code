@@ -261,4 +261,10 @@ test('a model gets one checked block of each type a message names', () => {
 	assert.deepEqual([...text.matchAll(/^resource "(?<type>\w+)"/gm)].map(({ groups }) => groups!.type).filter((type, i, all) => all.indexOf(type) !== i || type === 'azurerm_resource_group'), []);
 	assert.ok(text.includes('azurerm_linux_virtual_machine'));
 	assert.equal(examplesText([]), undefined);
+
+	// Custom multi-subnet topology: does not force a template, yet still surfaces subnet + VM block types.
+	const custom = 'add a subnet with two VMs in, and then another subnet with three VMs in';
+	assert.equal(plainRequest(custom, 'azurerm'), undefined);
+	assert.equal(wholeDesignRequest(custom, []), undefined);
+	assert.deepEqual(namedTypes(custom, 'azurerm', 6).sort(), ['azurerm_linux_virtual_machine', 'azurerm_subnet']);
 });
