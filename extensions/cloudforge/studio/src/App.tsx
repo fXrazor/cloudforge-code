@@ -688,6 +688,7 @@ export function Studio() {
 		return () => clearTimeout(timer);
 	}, [notice, noticePinned]);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
+	const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	// The latest view-state send that has not gone out yet (see the view-state effect).
 	const pendingViewStateRef = useRef<(() => void) | null>(null);
@@ -696,6 +697,19 @@ export function Studio() {
 	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	useEffect(() => {
+		if (!pendingFocusId || !flow) { return; }
+		const wanted = pendingFocusId.trim();
+		const target = architecture.resources.find(item => item.id === wanted || resourceIdentity(item) === wanted || resourceIdentity(item).toLowerCase() === wanted.toLowerCase());
+		if (!target) { return; }
+		setPendingFocusId(null);
+		setSelectedId(target.id);
+		setAddedPulse({ ids: [target.id], token: ++pulseSeq.current });
+		const duration = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
+		requestAnimationFrame(() => requestAnimationFrame(() => {
+			void flow.fitView({ nodes: [{ id: target.id }], padding: 0.45, maxZoom: 1.15, duration });
+		}));
+	}, [pendingFocusId, flow, architecture.resources, mode, setSelectedId]);
 	const pendingConflicts = useMemo(() => openConflicts(foundConflicts, architecture), [foundConflicts, architecture]);
 	pendingConflictsRef.current = pendingConflicts;
 	/** Looks for conflicts between a refresh and the canvas, and returns the base to rebase the canvas with. */
@@ -1075,16 +1089,23 @@ export function Studio() {
 					break;
 				}
 				case 'selectNode':
-					setSelectedId(incoming.nodeId ?? '');
 					if (incoming.nodeId) {
+						const wanted = incoming.nodeId;
+						const match = architectureRef.current.resources.find(item => item.id === wanted || resourceIdentity(item) === wanted || resourceIdentity(item).toLowerCase() === wanted.toLowerCase());
+						const resolvedId = match?.id ?? wanted;
+						setSelectedId(resolvedId);
 						setOverview(false);
+						setDeploymentOpen(false);
 						setInspectorOpen(true);
 						setInspectorCategory('resources');
 						setDetailTab('form');
+						setPendingFocusId(resolvedId);
 						// A Problems row was clicked: scroll the form to its field and mark it.
 						if (incoming.fieldPath) {
-							setPendingField({ id: 'host-issue', resourceId: incoming.nodeId, path: incoming.fieldPath, severity: 'error', message: '' });
+							setPendingField({ id: 'host-issue', resourceId: resolvedId, path: incoming.fieldPath, severity: 'error', message: '' });
 						}
+					} else {
+						setSelectedId('');
 					}
 					break;
 				case 'jsonDocumentSaved': {
@@ -2031,7 +2052,8 @@ export function Studio() {
 
 	const openResource = useCallback((id: string) => {
 		setSelectedId(id);
-		setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+		setOverview(false); setDeploymentOpen(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+		setPendingFocusId(id);
 	}, [setSelectedId]);
 	useEffect(()=>{if(pendingField&&selectedId===pendingField.resourceId&&detailTab==='form'){focusResourceField(document.querySelector('#resource-inspector'),pendingField.path);setPendingField(undefined);}},[pendingField,selectedId,detailTab]);
 	function showIssues(filter: IssueSeverityFilter = 'all'){setIssueFilter(filter);setInspectorOpen(true);setDetailTab('issues');}

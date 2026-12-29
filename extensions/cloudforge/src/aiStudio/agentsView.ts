@@ -6,7 +6,7 @@
 // CloudForge Agents: the page before they run, and the window that then shows only their interface. Pure, tested with `node --test`.
 
 import { escapeHtml } from '../agent/agentModel.ts';
-import type { AgentsView } from './agentsModel.ts';
+import type { AgentChoice, AgentsView } from './agentsModel.ts';
 import { PLACES_CSS, PLACES_SCRIPT } from './placesView.ts';
 
 const button = (action: string, label: string, kind: string) => `<button class="${kind}" data-action="${action}">${escapeHtml(label)}</button>`;
@@ -20,11 +20,13 @@ export interface AgentsBar {
 	readonly pendingChanges: number;
 	readonly issueCount: number;
 	readonly selected?: string;
+	/** Available agents for quick tasks (CloudForge Agent + detected external CLIs). */
+	readonly agents?: readonly AgentChoice[];
 	readonly hasArchitecture: boolean;
 	readonly away?: boolean;
 }
 
-/** Contextual interactive controls in the CloudForge Agents top strip: Live Editing toggle, pending changes, selected block handoff, quick tasks, and Canvas jump. */
+/** Contextual interactive controls in the CloudForge Agents top strip: Live Editing toggle, pending changes, selected block handoff, agent + quick task picker, split workspace, and worktree cleanup. */
 export function renderAgentsBar(bar: AgentsBar): string {
 	if (!bar.running || !bar.hasArchitecture || bar.away) { return ''; }
 	const liveAction = bar.live ? 'agentsLiveOff' : 'agentsLiveOn';
@@ -34,7 +36,10 @@ export function renderAgentsBar(bar: AgentsBar): string {
 		? `<button type="button" class="pill pending" data-action="agentsReviewChanges" title="Review and apply staged changes on the canvas">${bar.pendingChanges} change${bar.pendingChanges === 1 ? '' : 's'} waiting</button>`
 		: '';
 	const selected = bar.selected
-		? `<button type="button" class="pill" data-action="agentsTaskSelected" title="Start a focused agent chat on ${escapeHtml(bar.selected)}">Ask about ${escapeHtml(bar.selected)}</button>`
+		? `<button type="button" class="pill" data-action="agentsTaskSelected" title="Send ${escapeHtml(bar.selected)} with its neighbours and file location into a focused agent chat">Ask about ${escapeHtml(bar.selected)}</button>`
+		: '';
+	const agentPicker = bar.agents && bar.agents.length > 1
+		? `<select class="place task-pick" data-agent-pick aria-label="Agent for quick tasks" title="Choose which agent launches quick tasks">${bar.agents.map(choice => `<option value="${escapeHtml(choice.id)}">${escapeHtml(choice.label)}</option>`).join('')}</select>`
 		: '';
 	const tasks = [
 		...(bar.issueCount > 0 ? [`<option value="fixIssues">Fix issues (${bar.issueCount})</option>`] : []),
@@ -42,7 +47,7 @@ export function renderAgentsBar(bar: AgentsBar): string {
 		'<option value="tidyCanvas">Tidy &amp; document canvas</option>',
 		...(bar.selected ? [`<option value="selectedBlock">Work on ${escapeHtml(bar.selected)}</option>`] : [])
 	].join('');
-	return `<div class="bar-actions"><button type="button" class="pill${bar.live ? ' live' : ''}" data-action="${liveAction}" aria-pressed="${bar.live}" title="${bar.live ? 'Turn off live editing' : 'Allow agents to edit Terraform and the canvas live'}"><span class="dot" aria-hidden="true"></span>${liveLabel}${activeNote}</button>${pending}${selected}<select class="place task-pick" data-agent-task aria-label="Launch quick agent task" title="Launch a focused agent task on this architecture"><option value="" selected disabled>Quick task…</option>${tasks}</select><button type="button" class="pill" data-action="agentsCanvas" title="Reveal the CloudForge Studio canvas">Show canvas</button></div>`;
+	return `<div class="bar-actions"><button type="button" class="pill${bar.live ? ' live' : ''}" data-action="${liveAction}" aria-pressed="${bar.live}" title="${bar.live ? 'Turn off live editing' : 'Allow agents to edit Terraform and the canvas live'}"><span class="dot" aria-hidden="true"></span>${liveLabel}${activeNote}</button>${pending}${selected}${agentPicker}<select class="place task-pick" data-agent-task aria-label="Launch quick agent task" title="Launch a focused agent task on this architecture"><option value="" selected disabled>Quick task…</option>${tasks}</select><button type="button" class="pill" data-action="agentsSplit" title="Dock CloudForge Studio canvas on the left and CloudForge Agents on the right">Split canvas</button><button type="button" class="pill" data-action="agentsWorkspaces" title="Inspect agent worktree paths on disk and wipe old worktrees">Workspaces</button><button type="button" class="pill" data-action="agentsCanvas" title="Reveal the CloudForge Studio canvas">Show canvas</button></div>`;
 }
 
 /** Everything around the frame: nothing while all is well. What people switch is in the window's tab row. The frame itself stays in the page, so a redraw never reloads it. */
@@ -180,25 +185,30 @@ ${AGENTS_CSS}${PLACES_CSS}</style>
 ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', ...theme() }, frame.origin); } });
 	themes.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 	themes.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+	const pickedAgent = () => {
+		const el = document.querySelector('[data-agent-pick]');
+		return el instanceof HTMLSelectElement && el.value ? el.value : undefined;
+	};
 	document.body.addEventListener('change', e => {
 		if (!(e.target instanceof HTMLSelectElement) || !e.target.matches('[data-agent-task]')) { return; }
 		const task = e.target.value;
 		e.target.selectedIndex = 0;
-		if (task) { vscode.postMessage({ type: 'agentsTask', text: task }); }
+		if (task) { vscode.postMessage({ type: 'agentsTask', text: task, agent: pickedAgent() }); }
 	});
 	document.body.addEventListener('click', e => {
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
-		if (target) { e.preventDefault(); vscode.postMessage({ type: 'action', action: target.getAttribute('data-action') }); }
+		if (target) { e.preventDefault(); vscode.postMessage({ type: 'action', action: target.getAttribute('data-action'), agent: pickedAgent() }); }
 	});
 	window.addEventListener('message', event => {
 		const m = event.data;
 		if (!m) { return; }
 		if (frame && event.source === frame.node.contentWindow) {
-			// The page in the frame can say that it is connected, which project was chosen, and ask to open a web link. CloudForge checks both.
+			// The page in the frame can say that it is connected, which project was chosen, ask to open a web link, or reveal a resource on the canvas.
 			if (event.origin !== frame.origin) { return; }
 			if (m.type === 'cloudforge-agents-ready') { uncover(); tellOwn(); vscode.postMessage({ type: 'agentsReady' }); }
 			if (m.type === 'cloudforge-agents-place' && typeof m.worktree === 'string') { vscode.postMessage({ type: 'agentsPlace', text: m.worktree }); }
 			if (m.type === 'cloudforge-agents-open' && typeof m.url === 'string') { vscode.postMessage({ type: 'agentsOpen', text: m.url }); }
+			if (m.type === 'cloudforge-agents-reveal' && typeof m.address === 'string') { vscode.postMessage({ type: 'agentsReveal', text: m.address }); }
 			return;
 		}
 		if (m.type === 'agentsFrame') { openFrame(m); return; }

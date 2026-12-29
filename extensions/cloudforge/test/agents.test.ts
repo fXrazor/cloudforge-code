@@ -4,12 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentTaskLaunch, agentsLayout, externalAgentLabels, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentTaskLaunch, agentsLayout, buildSelectionContext, externalAgentChoices, externalAgentLabels, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents, renderAgentsBar } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -410,5 +410,76 @@ test('agents: read-only canvas look runs while live editing is off, edit stays r
 		const launched = b.sent().findLast(([method]) => method === 'agent.launch');
 		assert.ok(launched);
 		assert.equal((launched![1].prompt as { delivery: string }).delivery, 'submit');
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
+test('agents: agent picker stays fresh-install-safe, rich selection context includes neighbours, and workspace wipe refuses protected folders', async () => {
+	// Fresh install (no external CLIs): only CloudForge Agent is offered.
+	assert.deepEqual(externalAgentChoices(null), [{ id: 'opencode2', label: 'CloudForge Agent' }]);
+	assert.deepEqual(
+		externalAgentChoices(['opencode2', 'claude', 'claude-agent-teams', 'codex', 'gemini']),
+		[
+			{ id: 'opencode2', label: 'CloudForge Agent' },
+			{ id: 'claude', label: 'Claude Code' },
+			{ id: 'codex', label: 'Codex' },
+			{ id: 'gemini', label: 'Gemini' }
+		]
+	);
+
+	// Rich selection context carries Terraform address, file:line and connected neighbours.
+	const ctx = buildSelectionContext({
+		nodes: [
+			{ id: 'n1', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', sourceFile: 'network.tf', sourceLine: 18 },
+			{ id: 'n2', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'main' },
+			{ id: 'n3', kind: 'resource', resourceType: 'azurerm_network_interface', name: 'vm_nic' }
+		],
+		edges: [
+			{ fromId: 'n1', toId: 'n2', kind: 'reference' },
+			{ fromId: 'n3', toId: 'n1', kind: 'reference' }
+		]
+	}, 'n1');
+	assert.equal(ctx?.address, 'azurerm_subnet.app');
+	assert.match(ctx!.summary, /network\.tf:18/);
+	assert.match(ctx!.summary, /azurerm_virtual_network\.main/);
+	assert.match(ctx!.summary, /azurerm_network_interface\.vm_nic/);
+	const launchedTask = agentTaskLaunch('id:wt', 'selectedBlock', { architecture: 'Hub', selected: ctx!.address, selectionSummary: ctx!.summary, agent: 'codex' })!;
+	assert.equal(launchedTask.params.agent, 'codex');
+	assert.match((launchedTask.params.prompt as { text: string }).text, /network\.tf:18/);
+
+	// Agents bar renders agent picker only when >1 agent exists, plus Split canvas & Workspaces actions.
+	const barHtml = renderAgentsBar({
+		running: true, live: false, activeAgents: 0, pendingChanges: 0, issueCount: 0, hasArchitecture: true,
+		agents: [{ id: 'opencode2', label: 'CloudForge Agent' }, { id: 'codex', label: 'Codex' }]
+	});
+	assert.match(barHtml, /data-agent-pick/);
+	assert.match(barHtml, /data-action="agentsSplit"/);
+	assert.match(barHtml, /data-action="agentsWorkspaces"/);
+
+	// Workspace isolation & safe disk wipe guards.
+	const home = path.join('C:', 'Users', 'dale');
+	assert.equal(isDefaultOrcaWorkspaceDir(undefined, home), true);
+	assert.equal(isDefaultOrcaWorkspaceDir(path.join(home, 'orca', 'workspaces'), home), true);
+	assert.equal(isDefaultOrcaWorkspaceDir(path.join('E:', 'custom', 'ws'), home), false);
+
+	const b = bench();
+	try {
+		await b.agents.show();
+		assert.ok(b.sent().some(([method, p]) => method === 'settings.update' && p.workspaceDir === b.agents.workspacesDir), 'isolated workspaceDir configured on first start');
+		const archFolder = path.join(b.root, 'hub');
+		const isolatedWt = path.join(b.agents.workspacesDir, 'wolffish');
+		mkdirSync(isolatedWt, { recursive: true });
+		writeFileSync(path.join(isolatedWt, 'note.txt'), 'temp');
+		assert.equal(isIsolatedWorktreePath(b.agents.workspacesDir, b.agents.workspacesDir, [archFolder]), false);
+		assert.equal(isIsolatedWorktreePath(archFolder, b.agents.workspacesDir, [archFolder]), false);
+		assert.equal(isIsolatedWorktreePath(path.join(b.agents.workspacesDir, '..', 'hub'), b.agents.workspacesDir, [archFolder]), false);
+		assert.equal(isIsolatedWorktreePath(isolatedWt, b.agents.workspacesDir, [archFolder]), true);
+
+		const refused = await b.agents.wipeWorktree({ id: 'tree', path: archFolder }, [archFolder]);
+		assert.deepEqual([refused.removed, refused.wiped], [false, false]);
+
+		const wiped = await b.agents.wipeWorktree({ id: 'wf', path: isolatedWt }, [archFolder]);
+		assert.deepEqual([wiped.removed, wiped.wiped], [true, true]);
+		assert.equal(existsSync(isolatedWt), false);
+		assert.ok(b.sent().some(([method, p]) => method === 'worktree.rm' && p.worktree === 'id:wf' && p.force === true));
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });

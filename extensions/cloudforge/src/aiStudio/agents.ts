@@ -7,10 +7,11 @@
 // tests drive it with a real or a stand-in server.
 
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { choicesFile } from './agentParts.ts';
-import { agentCalls, agentColour, agentConfig, agentTaskLaunch, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentLabels, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentQuickTask, type AgentQuickTaskContext, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, agentTaskLaunch, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentChoices, externalAgentLabels, FIRST_START_CALLS, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentChoice, type AgentQuickTask, type AgentQuickTaskContext, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -93,12 +94,15 @@ export class Agents {
 	private readonly canvasTaken = new Set<number>();
 	private startedAt = 0;
 	private detected: readonly string[] = [];
+	private choices: readonly AgentChoice[] = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly host: AgentsHost;
 
 	constructor(host: AgentsHost) { this.host = host; }
 
 	private get dataDir(): string { return path.join(this.host.dataRoot, 'agents'); }
+	/** Isolated directory for CloudForge Agents worktrees (separate from standalone Orca's ~/orca/workspaces and outside Terraform folders). */
+	get workspacesDir(): string { return path.join(this.dataDir, 'workspaces'); }
 	private file(name: string): string { return path.join(this.host.dataRoot, 'agents-setup', name); }
 
 	get view(): AgentsView {
@@ -128,13 +132,18 @@ export class Agents {
 
 	get detectedAgents(): readonly string[] { return this.detected; }
 
+	get agentChoices(): readonly AgentChoice[] { return this.choices; }
+
 	/** Reads which external agent CLIs are installed on this computer without holding up startup. */
 	async refreshDetected(): Promise<void> {
 		const server = this.server;
 		if (!server) { return; }
-		const found = externalAgentLabels(await server.call<unknown>('preflight.detectAgents', {}).catch(() => []));
-		if (this.server !== server || JSON.stringify(found) === JSON.stringify(this.detected)) { return; }
+		const raw = await server.call<unknown>('preflight.detectAgents', {}).catch(() => []);
+		const found = externalAgentLabels(raw);
+		const choices = externalAgentChoices(raw);
+		if (this.server !== server || (JSON.stringify(found) === JSON.stringify(this.detected) && JSON.stringify(choices) === JSON.stringify(this.choices))) { return; }
 		this.detected = found;
+		this.choices = choices;
 		this.host.changed();
 	}
 
@@ -175,6 +184,7 @@ export class Agents {
 					await callAll(server, calls);
 					await writeFile(this.file(done), '', 'utf8');
 				}
+				await this.isolateWorkspaceDir(server).catch(() => undefined);
 			}
 			const renewing = setInterval(() => { void this.renewAll().catch(() => undefined); }, LOOK_AGAIN_MS);
 			renewing.unref();
@@ -207,6 +217,7 @@ export class Agents {
 		const used = !!this.shown;
 		this.server = undefined;
 		this.detected = [];
+		this.choices = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 		this.forgetLive();
 		this.shown = undefined;
 		this.worktree = undefined;
@@ -219,6 +230,45 @@ export class Agents {
 			this.message = (joined ? 'The CloudForge window that ran the agents was closed, so they were started again here.' : 'CloudForge Agents stopped by itself and was started again.') + ' Open a conversation to go on with it, and turn on live editing again if you need it.';
 			this.host.changed();
 		});
+	}
+
+	/** Keeps CloudForge Agents worktrees in CloudForge's own isolated folder instead of clashing with standalone Orca's ~/orca/workspaces. */
+	private async isolateWorkspaceDir(server: AgentsServer): Promise<void> {
+		if (existsSync(this.file('isolated-workspaces'))) { return; }
+		const current = await server.call<{ settings?: { workspaceDir?: string }; workspaceDir?: string }>('settings.get', {}).catch(() => undefined);
+		const dir = current?.settings?.workspaceDir ?? current?.workspaceDir;
+		if (isDefaultOrcaWorkspaceDir(dir, homedir())) {
+			await mkdir(this.workspacesDir, { recursive: true });
+			await server.call('settings.update', { workspaceDir: this.workspacesDir });
+		}
+		await writeFile(this.file('isolated-workspaces'), '', 'utf8');
+	}
+
+	/** Lists CloudForge Agents worktrees with their exact disk paths and whether they can safely be wiped from disk. */
+	async listWorktrees(protectedFolders: readonly string[] = []): Promise<readonly { readonly id: string; readonly name: string; readonly path: string; readonly canWipe: boolean }[]> {
+		const server = this.server ?? await this.start();
+		if (!server) { return []; }
+		const { worktrees } = await server.call<{ worktrees: { id: string; name?: string; displayName?: string; path?: string }[] }>('worktree.list', {}).catch(() => ({ worktrees: [] }));
+		return worktrees.filter(wt => typeof wt.path === 'string' && wt.path.length > 0).map(wt => ({
+			id: wt.id,
+			name: wt.displayName || wt.name || path.basename(wt.path!),
+			path: wt.path!,
+			canWipe: isIsolatedWorktreePath(wt.path!, this.workspacesDir, protectedFolders)
+		}));
+	}
+
+	/** Removes a CloudForge Agents worktree and, when it lives strictly inside CloudForge's isolated workspaces folder, wipes it from disk. */
+	async wipeWorktree(worktree: { readonly id: string; readonly path: string }, protectedFolders: readonly string[] = []): Promise<{ readonly removed: boolean; readonly wiped: boolean; readonly reason?: string }> {
+		if (!isIsolatedWorktreePath(worktree.path, this.workspacesDir, protectedFolders)) {
+			return { removed: false, wiped: false, reason: 'Refused: this folder is outside CloudForge Agents isolated workspaces or belongs to an active architecture.' };
+		}
+		const server = this.server;
+		if (server) {
+			await server.call('worktree.sleep', { worktree: `id:${worktree.id}` }).catch(() => undefined);
+			await server.call('worktree.rm', { worktree: `id:${worktree.id}`, force: true }).catch(() => undefined);
+		}
+		await rm(worktree.path, { recursive: true, force: true });
+		return { removed: true, wiped: !existsSync(worktree.path) };
 	}
 
 	// ----- CloudForge Agent
@@ -547,6 +597,7 @@ export class Agents {
 		this.timer = undefined;
 		this.server = undefined;
 		this.detected = [];
+		this.choices = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 		this.shown = undefined;
 		this.worktree = undefined;
 		this.set('off');
