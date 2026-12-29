@@ -20,6 +20,8 @@ const MAX_DESIGNS = 2;
 const MAX_BLOCKS = 4;
 const MAX_OTHERS = 4;
 const MAX_READS = 6;
+const MAX_REQUIRED = 12;
+const MAX_EXAMPLE = 1_200;
 /** The library is in the service's memory and answers in milliseconds. A service that is busy never holds up a message. */
 const WAIT_MS = 800;
 
@@ -84,7 +86,9 @@ export function parseOthers(value: unknown): string[] {
 		.slice(0, MAX_OTHERS)
 		.map(item => {
 			const reads = strings(item.reads).slice(0, MAX_READS);
-			return `${item.resource === true ? '' : 'data source '}${item.type}: ${typeof item.what === 'string' ? item.what : ''}${reads.length ? ` Gives ${reads.join(', ')}.` : ''}`;
+			const required = strings(item.required).slice(0, MAX_REQUIRED);
+			const example = typeof item.example === 'string' && item.example.trim() && item.example.length <= MAX_EXAMPLE ? item.example.trim() : '';
+			return `${item.resource === true ? '' : 'data source '}${item.type}: ${typeof item.what === 'string' ? item.what : ''}${required.length ? ` Required: ${required.join(', ')}.` : ''}${reads.length ? ` Gives ${reads.join(', ')}.` : ''}${example ? `\n\`\`\`hcl\n${example}\n\`\`\`` : ''}`;
 		}).concat(modules);
 }
 
@@ -109,9 +113,9 @@ export function amountsText(amounts: Amounts): string | undefined {
 	return Object.keys(amounts).length ? `The message asks for a number of things. Send "quantities": ${JSON.stringify(amounts)} with cloudforge_build: CloudForge then makes that many, each with its own network card, and checks that none is missing. Correct the numbers when you read the message differently.` : undefined;
 }
 
-/** Types that are not in the library. They have no block to use, so the model looks at one before it writes it. */
+/** Types that are not in the library. Top matches bring required inputs and a short example so the model can build on Turn 1. */
 export function othersText(others: readonly string[]): string | undefined {
-	return others.length ? `Other matches. cloudforge_explain_resource gives provider inputs and external module details. Ignore these when the message asks for something else:\n${others.map(other => `- ${other}`).join('\n')}` : undefined;
+	return others.length ? `Other provider matches. When required inputs or an example are shown below, write cloudforge_build directly; call cloudforge_explain_resource only for missing optional or nested settings, or external module details. Ignore these when the message asks for something else:\n${others.map(other => `- ${other}`).join('\n')}` : undefined;
 }
 
 /** What the model is told. References only: the text itself would cost it more time than writing it saves. */

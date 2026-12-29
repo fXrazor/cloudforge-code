@@ -129,7 +129,7 @@ import { studyLab, type StudyLab } from '../learning/studyLab.ts';
 import { learningText } from '../learning/templateLearning.ts';
 import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
-import { amountsText, othersText, parseAmounts, parseBase, piecesText, recall, recallAll } from './library.ts';
+import { amountsText, othersText, parseAmounts, parseBase, piecesText, recall, recallAll, type Piece } from './library.ts';
 import { chatContext, taggedElements } from './chatContext.ts';
 import { pageAnswerText, pagePrompt, parsePageAsk, type PageAnswer } from './pageAi.ts';
 import { passagesText, type Passage } from '../documents/passages.ts';
@@ -1085,10 +1085,35 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Library pieces the model was told about in this conversation, so that the canvas can draw one as soon as it is named. */
 	private readonly pieces = new Map<string, string>();
 
+	private readonly recallCache = new Map<string, { readonly at: number; readonly pieces: readonly Piece[] }>();
+	private readonly templateCache = new Map<string, { readonly at: number; readonly details: ReturnType<typeof parseTemplateDetails> }>();
+
+	/** Short in-memory cache for built-in type/template lookups so direct builds and examples do not repeat IPC reads. */
+	private async cachedRecall(type: string, wait = 5000): Promise<readonly Piece[]> {
+		const hit = this.recallCache.get(type);
+		if (hit && Date.now() - hit.at < 60_000) { return hit.pieces; }
+		const pieces = await recall(this.host, type, wait);
+		if (pieces.length) { this.recallCache.set(type, { at: Date.now(), pieces }); }
+		return pieces;
+	}
+
+	private async cachedTemplate(templateId: string): Promise<ReturnType<typeof parseTemplateDetails>> {
+		const hit = this.templateCache.get(templateId);
+		if (hit && Date.now() - hit.at < 60_000) { return hit.details; }
+		const details = await this.host.callService<unknown>('getTemplateDetails', { templateId }).then(result => result.ok ? parseTemplateDetails(result.value) : undefined);
+		if (details) { this.templateCache.set(templateId, { at: Date.now(), details }); }
+		return details;
+	}
+
 	/** Finds what the library has for a message, and shows a design that already is what was asked for. */
 	private async fromLibrary(text: string): Promise<string | undefined> {
 		const turn = this.chatGeneration;
-		const { pieces: found, amounts, others } = await recallAll(this.host, withCloud(text, this.cloud));
+		const types = asksForChange(text) && !this.plain(text) ? namedTypes(text, this.cloud, 6) : [];
+		const wantedTypes = [...new Set([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])])];
+		const [{ pieces: found, amounts, others }, blocks] = await Promise.all([
+			recallAll(this.host, withCloud(text, this.cloud)),
+			Promise.all(wantedTypes.map(async type => (await this.cachedRecall(type, 800)).find(piece => piece.ref.includes(`/${type}.`))))
+		]);
 		if (turn !== this.chatGeneration) { return undefined; }
 		for (const piece of found) { this.pieces.set(piece.ref, piece.hcl); }
 		// One plain resource is built from CloudForge's designs at once. A design somebody made is still worth offering.
@@ -1098,7 +1123,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'ready', id: `ready-${this.transcript.items.length}`, template: ready.ref, name: ready.name, resources: ready.resources }] };
 			this.render();
 		}
-		return [amountsText(amounts), piecesText(found, !asksForChange(text)), othersText(others)].filter(Boolean).join('\n\n') || undefined;
+		const examples = !found.some(piece => piece.fits) ? examplesText(blocks.flatMap(piece => piece?.hcl ?? [])) : undefined;
+		const extraOthers = examples ? others.filter(entry => !examples.includes(`resource "${entry.split(':', 1)[0]}"`)) : others;
+		return [amountsText(amounts), piecesText(found, !asksForChange(text)), examples, othersText(extraOthers)].filter(Boolean).join('\n\n') || undefined;
 	}
 
 	private get cloud(): Cloud | undefined {
@@ -1231,16 +1258,24 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			draw: async (what, tool) => this.graphFor(tool) ? (await this.draw(what)).said : undefined,
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async (text, reads) => {
-				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, ...await recallAll(this.host, question) })));
+				const types = namedTypes(text, this.cloud, reads ? 8 : 3);
+				const wantedTypes = [...new Set([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])])];
+				const [found, blocks] = await Promise.all([
+					recallAll(this.host, withCloud(text, this.cloud)),
+					Promise.all(wantedTypes.map(async type => ({ type, pieces: await this.cachedRecall(type, 800) })))
+				]);
 				const facts = (...about: (string | undefined)[]) => [amountsText(found.amounts), ...about].filter(Boolean).join('\n\n') || undefined;
 				if (reads && !found.pieces.some(piece => piece.fits)) {
-					const types = namedTypes(text, this.cloud, 8);
-					const blocks = await Promise.all([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])].map(async type => (await recall(this.host, type)).find(piece => piece.ref.includes(`/${type}.`))));
-					const examples = examplesText(blocks.flatMap(piece => piece?.hcl ?? []));
-					if (examples) { return facts(examples); }
+					const matched = blocks.map(({ type, pieces }) => pieces.find(piece => piece.ref.includes(`/${type}.`)));
+					const examples = examplesText(matched.flatMap(piece => piece?.hcl ?? []));
+					if (examples) {
+						const extraOthers = found.others.filter(entry => !examples.includes(`resource "${entry.split(':', 1)[0]}"`));
+						return facts(examples, othersText(extraOthers));
+					}
 				}
-				const exact = named.flatMap(({ question, pieces }) => pieces.filter(piece => piece.ref.includes(`/${question}.`)).slice(0, 1));
-				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(exact.length ? [] : found.others));
+				const exact = blocks.flatMap(({ type, pieces }) => pieces.filter(piece => piece.ref.includes(`/${type}.`)).slice(0, 1));
+				const restOthers = exact.length ? found.others.filter(entry => !exact.some(piece => piece.ref.includes(`/${entry.split(':', 1)[0]}.`))) : found.others;
+				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(restOthers));
 			},
 			amounts: async text => (await recallAll(this.host, text)).amounts
 		}, path.join(this.dataRoot(), 'agents-setup', 'bridge-port'));
@@ -1412,16 +1447,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private async planDirect(text: string, tool: string, chat: boolean): ReturnType<DirectCanvas['plan']> {
 		const graph = this.host.getGraph();
 		const type = this.plain(text);
-		if (graph && !type && !chat && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) { return this.planDesign(text, graph.nodes.map(node => node.resourceType)); }
-		if (!graph || !type || !chat && !tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) { return undefined; }
+		const matchesTool = chat || !!graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId));
+		if (graph && !type && matchesTool) { return this.planDesign(text, graph.nodes.map(node => node.resourceType)); }
+		if (!graph || !type || !matchesTool) { return undefined; }
 		// The first look after a start builds the library's index.
 		const [ref, folder] = await Promise.all([
-			recall(this.host, type, 5000).then(found => found.map(piece => /^block:(?<template>[^/]+)\/(?<target>.+)$/.exec(piece.ref)?.groups).find(found => found?.target.startsWith(`${type}.`))),
+			this.cachedRecall(type, 5000).then(found => found.map(piece => /^block:(?<template>[^/]+)\/(?<target>.+)$/.exec(piece.ref)?.groups).find(found => found?.target.startsWith(`${type}.`))),
 			this.folderOf(graph)
 		]);
 		if (!ref || !folder) { return undefined; }
 		const [details, existing] = await Promise.all([
-			this.host.callService<unknown>('getTemplateDetails', { templateId: ref.template }).then(result => result.ok ? parseTemplateDetails(result.value) : undefined),
+			this.cachedTemplate(ref.template),
 			readdir(folder).then(names => Promise.all(names.filter(name => name.endsWith('.tf')).map(async name => ({ fileName: name, contents: await readFile(path.join(folder, name), 'utf8') }))))
 		]);
 		const built = details?.usable ? directBuild({
@@ -1919,6 +1955,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (graph && !engineFile) { throw new Error('The architecture context could not be loaded. Refresh it and retry.'); }
 			const grant = graph ? await this.issueGrant(graph) : undefined;
 			grantId = grant?.grantId;
+			const chatKeyFile = path.join(this.dataRoot(), 'chat-model-key');
+			await mkdir(this.dataRoot(), { recursive: true, mode: 0o700 });
+			await writeFile(chatKeyFile, bridge.key, { encoding: 'utf8', mode: 0o600 });
 			const loaded: EngineModule = createRequire(layout.studio)(layout.studio);
 			this.unscopedToolsDisabled = loaded.Studio.supportsContextLease === true;
 			const running = await loaded.Engine.start({
@@ -1928,7 +1967,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				base: { ...process.env, ...claudeLocation(), ...account, [BRIDGE_KEY_ENV]: bridge.key },
 				extras: {
 					noTools: !graph,
-					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], choicesFile: choicesFile(this.dataRoot()), helperModel: this.helperNow() } },
+					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], choicesFile: choicesFile(this.dataRoot()), helperModel: this.helperNow(), door: { url: `${bridge.baseURL}${BRIDGE_CHAT_PATH}/direct`, keyFile: chatKeyFile } } },
 					mcp: grant ? { cloudforge: { command: grant.command, environment: grant.environment } } : undefined,
 					providers: models.length ? bridgeProviderConfig(`${bridge.baseURL}${BRIDGE_CHAT_PATH}`, models) : undefined
 				}
