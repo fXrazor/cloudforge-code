@@ -2,7 +2,7 @@
 
 ## Where everything stands, 29 December 2026, morning
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on, and the chat like the newest OpenCode (next section: code 181, agent 42 and a pull request in cloudforge-orca). Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on, and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8). Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ The Studio top bar keeps its height. On a wide window the Export bar stays on th
 
 ## The chat like the newest OpenCode, 29 December 2026
 
-Pull request 181 here and 42 in cloudforge-agent, not merged. Merge the agent first: this one asks its engine to rename, delete and take pictures. No installer.
+Pull request 181 here, 42 in cloudforge-agent and 8 in cloudforge-orca, not merged. Merge the agent first: this one asks its engine to rename, delete and take pictures. No installer.
 
 Dale asked to bring in what OpenCode offers, and its screens, and on 29 December also side questions, approving by itself as an option, and the same for CloudForge Agents. New in the chat of the workbench:
 
