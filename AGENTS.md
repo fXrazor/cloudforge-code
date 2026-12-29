@@ -43,16 +43,17 @@ Decided by the owner on 28 December 2026. Read this before you add or move an AI
 
 | Place | Job | Engine | Code |
 | --- | --- | --- | --- |
-| Chat in the workbench and the bar on the canvas | One agent: questions, building, changes, pages | CloudForge Agent (our OpenCode) | `extensions/cloudforge/src/aiStudio`, `cloudforge-agent` |
+| Chat in the workbench and the bar on the canvas | One agent leads: questions, building, changes, pages. It can give parts to the Reviewer, the Writer and others, who read and report | CloudForge Agent (our OpenCode) | `extensions/cloudforge/src/aiStudio`, `cloudforge-agent` |
 | Quiz | A feature of the same engine | CloudForge Agent | `src/aiStudio/study*` |
 | CloudForge Agents window | Everything with several agents: teams, Codex and Claude Code beside ours, one agent leading others, tasks that wait for each other, worktrees | CloudForge Orca | `cloudforge-orca`, `src/aiStudio/agents*.ts` |
 
 - **Orchestration goes into CloudForge Agents and uses what Orca has.** Do not write a second task list, agent team, supervisor or scheduler for the chat. The chat points to the window instead.
+- **The chat hands over parts, one level deep** (owner, 29 December 2026, decision 82). `cloudforge_ask_agents` runs up to four helpers that read and report. Only the leading agent changes the design. Do not let helpers edit, run commands or hand on.
 - `cloudforge_project` is not orchestration. One agent writes the parts of one request at the same time, and one change comes out. Keep it that small.
 - The programs a person has installed (OpenCode, Codex, Claude Code) connect in CloudForge Agents. Do not switch them off.
 - People see the name "CloudForge Agents", never "Orca".
 
-Reasons: decision 73 in [agent-and-quiz-studio.md](docs/cloudforge/agent-and-quiz-studio.md). How the forks are kept up to date: [extending-our-agents.md](docs/cloudforge/extending-our-agents.md).
+Reasons: decisions 73 and 82 in [agent-and-quiz-studio.md](docs/cloudforge/agent-and-quiz-studio.md). How the forks are kept up to date: [extending-our-agents.md](docs/cloudforge/extending-our-agents.md).
 
 ## Build, upgrade, and installer staging (`E:\CFStage`)
 

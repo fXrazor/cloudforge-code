@@ -325,12 +325,12 @@ export function canvasPlayers(room: LiveRoom, now: number, given: Map<string, nu
 }
 
 /** The room with the agents that began on something, also when nobody works in the files directly. */
-export function withWorking(room: LiveRoom, working: ReadonlyMap<string, string>): LiveRoom {
+export function withWorking(room: LiveRoom, working: ReadonlyMap<string, { readonly doing: string; readonly at?: readonly string[] }>): LiveRoom {
 	const names = new Set(room.agents.map(agent => agent.name));
 	return {
 		...room, agents: [
-			...room.agents.map(agent => ({ ...agent, doing: working.get(agent.name) ?? agent.doing })),
-			...[...working].filter(([name]) => !names.has(name)).map(([name, doing]) => ({ id: name, name, doing, claims: [], claimedAt: NaN, recent: [] }))
+			...room.agents.map(agent => ({ ...agent, doing: working.get(agent.name)?.doing ?? agent.doing })),
+			...[...working].filter(([name]) => !names.has(name)).map(([name, { doing, at }]) => ({ id: name, name, doing, claims: [], claimedAt: NaN, recent: at ?? [] }))
 		]
 	};
 }

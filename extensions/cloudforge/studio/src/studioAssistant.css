@@ -103,6 +103,15 @@
 .sa-thread a { color:var(--accent-ink,var(--accent)); }
 .sa-thread .pill { align-self:center; padding:1px 7px; border-radius:8px; background:var(--input); font-size:11px; }
 .sa-thread .pill.ok { background:#2b8a3e; color:#fff; } .sa-thread .pill.bad { background:#c0392b; color:#fff; }
+/* Agents that work for this chat. */
+.sa-thread .team ol { display:flex; flex-direction:column; gap:8px; margin:7px 0 0; padding:0; list-style:none; }
+.sa-thread .member-line { display:flex; align-items:center; gap:6px; min-width:0; }
+.sa-thread .member-icon { flex:none; display:grid; place-items:center; width:14px; height:14px; } .sa-thread .member-icon svg { width:14px; height:14px; fill:currentColor; }
+.sa-thread .member-dot { width:6px; height:6px; border-radius:50%; background:var(--muted); }
+.sa-thread .member.done .member-icon { color:#2b8a3e; } .sa-thread .member.failed .member-icon { color:var(--danger,#d65757); }
+.sa-thread .agent-name { flex:none; padding:1px 7px; border-radius:7px; background:var(--agent); color:#fff; font-size:11.5px; font-weight:600; }
+.sa-thread .member-now { min-width:0; overflow:hidden; color:var(--muted); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.sa-thread .member-task { display:-webkit-box; margin:3px 0 0 20px; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:12px; }
 .sa-thread .notice { margin:6px 0; padding:6px 9px; border-radius:8px; background:var(--input); }
 .sa-thread .notice.error { border:1px solid #c0392b; } .sa-thread .notice.warning { border:1px solid #b7791f; }
 .sa-thread .muted { color:var(--muted); } .sa-thread .small { font-size:12px; }

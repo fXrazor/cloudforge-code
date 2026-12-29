@@ -137,7 +137,7 @@ test('agents: every agent has its own colour, and a proposal says who made it', 
 	assert.deepEqual(['mcp:Claude Otter', 'blueprint', ''].map(agentOf), ['Claude Otter', undefined, undefined]);
 	// The Studio is another bundle with its own list.
 	const css = readFileSync(new URL('../studio/src/styles.css', import.meta.url), 'utf8');
-	assert.deepEqual([...css.matchAll(/\.agent-news > div\)\.colour-\d+ \{ --agent: (?<colour>#\w+)/g)].map(match => match.groups!.colour), [...AGENT_COLOURS]);
+	assert.deepEqual([...css.matchAll(/\.agent-news > div, \.agent-name\)\.colour-\d+ \{ --agent: (?<colour>#\w+)/g)].map(match => match.groups!.colour), [...AGENT_COLOURS]);
 });
 
 test('agents: start, share, live editing and stop leave nothing behind', async () => {
@@ -327,6 +327,6 @@ test('agents: a coordinated run works on the built-in server', async () => {
 
 test('agents: one that began on a message is on the canvas before it changed anything', () => {
 	const now = Date.parse('2026-12-23T12:01:00Z');
-	assert.deepEqual(canvasPlayers(withWorking(room(1), new Map([['Otter', 'build a shop'], ['<b>Codex</b>', 'fix it']])), now, new Map()).map(({ agent, doing, at }) => [agent, doing, at]),
-		[['<b>Codex</b>', 'fix it', ['azurerm_subnet.app']], ['Otter', 'build a shop', []]]);
+	assert.deepEqual(canvasPlayers(withWorking(room(1), new Map([['Otter', { doing: 'build a shop', at: ['azurerm_subnet.app'] }], ['<b>Codex</b>', { doing: 'fix it' }]])), now, new Map()).map(({ agent, doing, at }) => [agent, doing, at]),
+		[['<b>Codex</b>', 'fix it', ['azurerm_subnet.app']], ['Otter', 'build a shop', ['azurerm_subnet.app']]]);
 });

@@ -51,7 +51,8 @@ export interface ToolGroup {
 }
 
 export const TOOL_GROUPS: readonly ToolGroup[] = [
-	{ id: 'project', name: 'Whole projects', about: 'The agent writes the parts of a large project at the same time, and one request can make several separate designs.', where: 'chat', tools: { cloudforge_project: 521, cloudforge_new_architecture: 180 } },
+	{ id: 'team', name: 'Other agents', about: 'The agent of the chat gives parts of the work to the Reviewer, the Writer and others, and you can name them with "@".', where: 'chat', tools: { cloudforge_ask_agents: 347 } },
+	{ id: 'project', name: 'Whole projects', about: 'The agent writes the parts of a large project at the same time, and one request can make several separate designs.', where: 'chat', tools: { cloudforge_project: 703, cloudforge_new_architecture: 180 } },
 	{ id: 'pages', name: 'Project pages', about: 'Writes pages about the design into the project\'s documentation.', where: 'chat', tools: { cloudforge_write_page: 330 } },
 	{ id: 'keys', name: 'SSH keys', about: 'Has CloudForge make an SSH key for a machine. The agent gets the public half only.', where: 'chat', tools: { cloudforge_ssh_key: 260 } },
 	{ id: 'comments', name: 'Comments and drawing changes', about: 'Pins comments on the canvas, answers yours there, and suggests changes to the drawing. Ask AI on an element needs this.', where: 'chat', tools: { cloudforge_comment: 374, cloudforge_comments: 150, cloudforge_canvas: 160 } },
