@@ -200,6 +200,54 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
 
+export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'selectedBlock';
+
+export interface AgentQuickTaskContext {
+	readonly architecture?: string;
+	readonly selected?: string;
+	readonly issueCount?: number;
+	/** Optional agent override (defaults to CloudForge Agent `opencode2`). */
+	readonly agent?: string;
+}
+
+/** Builds a native Orca `agent.launch` call for a one-click CloudForge Agents task on the open architecture. */
+export function agentTaskLaunch(worktree: string, task: AgentQuickTask, context: AgentQuickTaskContext = {}): RpcCall | undefined {
+	const name = context.architecture?.trim() || 'this architecture';
+	const agent = context.agent?.trim() || AGENT;
+	let text: string;
+	let delivery: 'submit' | 'draft' = 'submit';
+	switch (task) {
+		case 'selectedBlock': {
+			const target = context.selected?.trim();
+			if (!target) { return undefined; }
+			text = `Working on ${target} in ${name}: `;
+			delivery = 'draft';
+			break;
+		}
+		case 'fixIssues': {
+			const many = context.issueCount && context.issueCount > 0 ? ` (${context.issueCount} reported)` : '';
+			text = `Inspect the current validation issues and warnings in ${name}${many} with cloudforge_explore, explain what needs fixing, and fix them cleanly in one cloudforge_build call.`;
+			break;
+		}
+		case 'tidyCanvas':
+			text = `Call cloudforge_live_canvas with op "look" to inspect ${name}'s layout, overlaps, and crossed lines. Summarize what can be improved, and if live editing is on, tidy the layout and add helpful framing notes.`;
+			break;
+		case 'review':
+			text = `Review ${name} for security risks, reliability gaps, and cost waste using cloudforge_explore. Give concrete, prioritized findings with exact Terraform addresses.`;
+			break;
+	}
+	return {
+		method: 'agent.launch',
+		params: {
+			agent,
+			target: { kind: 'existing', worktree },
+			surface: 'chat',
+			presentation: 'focused',
+			prompt: { text, delivery }
+		}
+	};
+}
+
 /** Puts an agent in front: the newest one of the workspace, or a new chat with CloudForge Agent. */
 export function agentInFront(worktree: string, tabs: readonly { readonly id: string; readonly type?: string; readonly launchAgent?: string; readonly isActive?: boolean }[]): RpcCall | undefined {
 	const agents = tabs.filter(tab => tab.type === 'agent-session' || tab.launchAgent);
@@ -281,6 +329,8 @@ export interface AgentsView {
 	readonly live: boolean;
 	/** Another CloudForge window started the server. */
 	readonly shared: boolean;
+	/** Number of agents currently active on the shown architecture. */
+	readonly activeAgents?: number;
 }
 
 // ---------------------------------------------------------------------------------------------

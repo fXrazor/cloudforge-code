@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { choicesFile } from './agentParts.ts';
-import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentLabels, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, agentTaskLaunch, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentLabels, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentQuickTask, type AgentQuickTaskContext, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -103,6 +103,8 @@ export class Agents {
 
 	get view(): AgentsView {
 		const open = this.host.architecture();
+		const now = Date.now();
+		const busyHere = [...this.busy.values()].filter(work => work.architectureId === (this.shown ?? open)?.architectureId && now < work.until).length;
 		return {
 			state: this.state,
 			generation: this.generation,
@@ -111,7 +113,8 @@ export class Agents {
 			architecture: open?.name,
 			elsewhere: this.shown && open && this.shown.architectureId !== open.architectureId ? this.shown.name : undefined,
 			live: !!this.live,
-			shared: this.server?.owned === false
+			shared: this.server?.owned === false,
+			activeAgents: Math.max(this.known.agents.length, busyHere)
 		};
 	}
 
@@ -297,10 +300,26 @@ export class Agents {
 			await this.focus();
 			if (this.live && this.live.architectureId !== architecture.architectureId) { await this.setLive(false); }
 			this.shown = architecture;
+			if (!this.live && this.host.canvas) { this.scheduleWatch(); }
 		} catch (error) {
 			this.message = error instanceof Error ? error.message : String(error);
 		}
 		this.host.changed();
+	}
+
+	/** Launches a focused native Orca agent chat tab on the active architecture with a pre-built task prompt. */
+	async launchTask(task: AgentQuickTask, context: AgentQuickTaskContext = {}): Promise<boolean> {
+		if (!this.server || !this.worktree || !this.shown) {
+			await this.show();
+		}
+		if (!this.server || !this.worktree) { return false; }
+		const call = agentTaskLaunch(`id:${this.worktree}`, task, {
+			architecture: this.shown?.name ?? this.host.architecture()?.name,
+			...context
+		});
+		if (!call) { return false; }
+		await this.server.call(call.method, call.params);
+		return true;
 	}
 
 	/** The folder of a project that the person chose in the interface. Nothing when CloudForge itself brought it to the front. */
@@ -401,6 +420,8 @@ export class Agents {
 		if (on) {
 			this.live = target;
 			this.poll();
+		} else if (this.shown && this.host.canvas) {
+			this.scheduleWatch();
 		}
 		this.host.changed();
 	}
@@ -411,29 +432,43 @@ export class Agents {
 		this.known = EMPTY_ROOM;
 		this.canvasTaken.clear();
 		clearTimeout(this.timer);
+		this.timer = undefined;
 		if (was) { this.draw(was); }
+	}
+
+	/** Gentle background watch so read-only canvas `look`/`how` calls are answered even before Live editing is enabled. */
+	private scheduleWatch(): void {
+		clearTimeout(this.timer);
+		const target = this.live ?? this.shown;
+		if (!target || (!this.live && !this.host.canvas)) { return; }
+		const delay = this.live || this.known.agents.length ? BUSY_POLL_MS : POLL_MS;
+		this.timer = setTimeout(() => { this.poll(); }, delay);
 	}
 
 	private poll(): void {
 		clearTimeout(this.timer);
-		const target = this.live;
+		const target = this.live ?? (this.host.canvas ? this.shown : undefined);
 		if (!target) { return; }
 		void this.sync().finally(() => {
-			if (this.live === target) { this.timer = setTimeout(() => this.poll(), this.known.agents.length ? BUSY_POLL_MS : POLL_MS); }
+			if ((this.live ?? (this.host.canvas ? this.shown : undefined)) === target) {
+				this.scheduleWatch();
+			}
 		});
 	}
 
 	/** Reads what agents did since the last time. The canvas waits for it before it shows files agents changed. */
 	async sync(): Promise<void> {
-		const target = this.live;
+		const target = this.live ?? (this.host.canvas ? this.shown : undefined);
 		if (!target) { return; }
 		await this.host.call('readLiveAgents', { workspaceId: target.workspaceId, architectureId: target.architectureId, sinceSequence: this.known.sequence }).then(result => {
-			if (this.live !== target) { return; }
+			if ((this.live ?? (this.host.canvas ? this.shown : undefined)) !== target) { return; }
 			const next = result.ok ? parseLiveRoom(result.value) : undefined;
 			if (next) {
+				const beforeCount = this.known.agents.length;
 				this.known = mergeRoom(this.known, next);
 				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
 				this.draw(target);
+				if (this.known.agents.length !== beforeCount) { this.host.changed(); }
 				for (const call of parseCanvasCalls(result.ok && result.value)) { this.onCanvas(target, call); }
 			}
 		}, () => undefined);
@@ -444,8 +479,18 @@ export class Agents {
 		const { canvas } = this.host;
 		if (!canvas || this.canvasTaken.has(id)) { return; }
 		this.canvasTaken.add(id);
+		const isEdit = request.op === 'edit';
 		this.canvasTurn = this.canvasTurn.then(async () => {
-			if (this.live !== architecture) { return; }
+			if (isEdit && this.live !== architecture) {
+				await this.host.call('answerLiveCanvas', {
+					workspaceId: architecture.workspaceId,
+					architectureId: architecture.architectureId,
+					id,
+					answer: { applied: false, reason: 'Live editing is off for this architecture. Ask the person to switch it on in CloudForge Agents.' }
+				});
+				return;
+			}
+			if (this.live !== architecture && this.shown !== architecture) { return; }
 			const answer = await canvas(architecture, { agent, request }).catch(() => undefined) ?? { applied: false, reason: 'The architecture is not open on the canvas. Ask the person to open it in CloudForge.' };
 			await this.host.call('answerLiveCanvas', { workspaceId: architecture.workspaceId, architectureId: architecture.architectureId, id, answer });
 		}).catch(() => undefined);
@@ -498,6 +543,8 @@ export class Agents {
 		const server = this.server;
 		if (!server) { this.set('off'); return; }
 		if (this.live) { await this.setLive(false); }
+		clearTimeout(this.timer);
+		this.timer = undefined;
 		this.server = undefined;
 		this.detected = [];
 		this.shown = undefined;

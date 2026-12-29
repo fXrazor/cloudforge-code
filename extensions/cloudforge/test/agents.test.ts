@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentsLayout, externalAgentLabels, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
-import { renderAgents } from '../src/aiStudio/agentsView.ts';
+import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentTaskLaunch, agentsLayout, externalAgentLabels, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { renderAgents, renderAgentsBar } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
 const HASH = 'a'.repeat(64);
@@ -362,4 +362,53 @@ test('agents: a joined window does not overwrite the owning window engine.json o
 		assert.equal(readFileSync(path.join(first.root, 'agents-setup', 'model-key'), 'utf8'), 'owner-key');
 		assert.ok(readFileSync(path.join(first.root, 'agents-setup', 'engine.json'), 'utf8').includes('http://127.0.0.1:41001/v1'));
 	} finally { await second.agents.stop(); await first.agents.stop(); rmSync(first.root, { recursive: true, force: true }); }
+});
+
+test('agents: quick task builder and contextual Agents bar render cleanly and escape untrusted text', () => {
+	assert.equal(agentTaskLaunch('id:wt', 'selectedBlock', { architecture: 'Hub' }), undefined);
+	assert.deepEqual(agentTaskLaunch('id:wt', 'selectedBlock', { architecture: 'Hub', selected: 'azurerm_subnet.app' }), {
+		method: 'agent.launch',
+		params: {
+			agent: 'opencode2',
+			target: { kind: 'existing', worktree: 'id:wt' },
+			surface: 'chat',
+			presentation: 'focused',
+			prompt: { text: 'Working on azurerm_subnet.app in Hub: ', delivery: 'draft' }
+		}
+	});
+	const fix = agentTaskLaunch('id:wt', 'fixIssues', { architecture: 'Hub', issueCount: 3 })!;
+	assert.equal((fix.params.prompt as { delivery: string }).delivery, 'submit');
+	assert.match((fix.params.prompt as { text: string }).text, /3 reported/);
+
+	assert.equal(renderAgentsBar({ running: false, live: false, activeAgents: 0, pendingChanges: 2, issueCount: 1, hasArchitecture: true }), '');
+	const html = renderAgentsBar({ running: true, live: true, activeAgents: 2, pendingChanges: 3, issueCount: 4, selected: 'azurerm_subnet.<app>', hasArchitecture: true });
+	assert.match(html, /data-action="agentsLiveOff"[^>]*>.*Live editing · 2 active/);
+	assert.match(html, /data-action="agentsReviewChanges"[^>]*>3 changes waiting/);
+	assert.match(html, /Ask about azurerm_subnet\.&lt;app&gt;/);
+	assert.match(html, /Fix issues \(4\)/);
+	assert.match(html, /data-action="agentsCanvas"/);
+});
+
+test('agents: read-only canvas look runs while live editing is off, edit stays refused, and launchTask calls native agent.launch', async () => {
+	const b = bench();
+	const host = (b.agents as unknown as { host: AgentsHost }).host;
+	const waiting = [
+		{ id: 10, agent: 'Codex', request: { op: 'look', words: '' } },
+		{ id: 11, agent: 'Codex', request: { op: 'edit', note: 'Move', edits: [{ do: 'move' }] } }
+	];
+	const call = host.call;
+	host.call = async (method, params) => method === 'readLiveAgents' ? { ok: true, value: { sequence: 0, agents: [], events: [], canvas: waiting } } : call(method, params);
+	host.canvas = async (_architecture, { request }) => ({ looked: request.op === 'look' });
+	try {
+		await b.agents.show();
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 40));
+		const answers = b.service.filter(([method]) => method === 'answerLiveCanvas').map(([, p]) => p);
+		assert.deepEqual(answers[0], { workspaceId: 'ws', architectureId: 'arch_0001', id: 10, answer: { looked: true } });
+		assert.match(JSON.stringify(answers[1]), /Live editing is off/);
+		assert.equal(await b.agents.launchTask('review'), true);
+		const launched = b.sent().findLast(([method]) => method === 'agent.launch');
+		assert.ok(launched);
+		assert.equal((launched![1].prompt as { delivery: string }).delivery, 'submit');
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });

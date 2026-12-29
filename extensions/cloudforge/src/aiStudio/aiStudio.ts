@@ -107,7 +107,8 @@ import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
-import { buildAgentsHtml, renderAgents } from './agentsView.ts';
+import { buildAgentsHtml, renderAgents, renderAgentsBar } from './agentsView.ts';
+import type { AgentQuickTask } from './agentsModel.ts';
 import { chosenPlace, placeNear, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, onlyDraws, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
@@ -875,6 +876,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			case 'agentsPlace': return typeof m.text === 'string' ? this.followAgents(m.text) : undefined;
 			case 'agentsOpen': return typeof m.text === 'string' ? this.openLink(m.text) : undefined;
+			case 'agentsTask': return typeof m.text === 'string' ? this.launchAgentsTask(m.text) : undefined;
 			case 'place': return this.goTo((message as { value?: unknown }).value, 'agents', from);
 			case 'action': return typeof m.action === 'string' ? this.agentsAction(m.action) : undefined;
 		}
@@ -896,12 +898,45 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const title = [l10n.t('CloudForge Agents'), ...name ? [name] : [], ...keys.agentsLive ? [l10n.t('Live editing')] : []].join(' · ');
 		if (this.agentsPanel.title !== title) { this.agentsPanel.title = title; }
 		const places = this.host.places?.();
-		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>` : '';
+		const graph = this.host.getGraph();
+		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
+		const selectedNode = selectedId ? graph?.nodes.find(node => node.id === selectedId) : undefined;
+		const selected = selectedNode ? nodeAddress(selectedNode) : undefined;
+		const bar = renderAgentsBar({
+			running,
+			live: view.live,
+			activeAgents: view.activeAgents ?? 0,
+			pendingChanges: this.waitingChanges.length,
+			issueCount: graph?.diagnostics.length ?? 0,
+			selected,
+			hasArchitecture: !!places?.open,
+			away: !!this.agentsAway
+		});
+		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>${bar}` : '';
 		const message = { type: 'agents', html: renderAgents(view), place, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
 		const text = JSON.stringify(message);
 		if (text === this.lastAgents) { return; }
 		this.lastAgents = text;
 		void this.agentsPanel.webview.postMessage(message);
+	}
+
+	private async launchAgentsTask(raw: string): Promise<void> {
+		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'selectedBlock') { return; }
+		const graph = this.host.getGraph();
+		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
+		const selectedNode = selectedId ? graph?.nodes.find(node => node.id === selectedId) : undefined;
+		const selected = selectedNode ? nodeAddress(selectedNode) : undefined;
+		await this.agentStudio.launchTask(raw as AgentQuickTask, {
+			architecture: this.host.architectureName() ?? graph?.architectureId,
+			selected,
+			issueCount: graph?.diagnostics.length ?? 0
+		});
+	}
+
+	/** Opens CloudForge Agents and starts a focused chat on the resource currently selected on the canvas. */
+	async handSelectedToAgents(): Promise<void> {
+		await this.openAgents();
+		await this.launchAgentsTask('selectedBlock');
 	}
 
 	async agentsAction(action: string): Promise<void> {
@@ -914,6 +949,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsLiveOn': return this.agentStudio.setLive(true);
 			case 'agentsLiveOff': return this.agentStudio.setLive(false);
 			case 'agentsDismiss': return this.agentStudio.dismiss();
+			case 'agentsCanvas':
+				await this.host.revealCanvas?.();
+				return;
+			case 'agentsReviewChanges': {
+				const shown = await this.host.revealCanvas?.();
+				if (!shown) { await commands.executeCommand('cloudforge.openLearningStudio', 'proposals'); }
+				return;
+			}
+			case 'agentsTaskSelected':
+				await this.launchAgentsTask('selectedBlock');
+				return;
 		}
 	}
 
@@ -1186,6 +1232,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			offer: changes => {
 				this.waitingChanges = changes;
 				this.showAsks();
+				this.renderAgentsWindow();
 			},
 			// The agent waits for this in its own chat, so it goes on in the same answer.
 			carryOut: async change => {
@@ -3816,6 +3863,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart()),
 		commands.registerCommand('cloudforge.aiStudio.openInEditor', () => provider.openPanel()),
 		commands.registerCommand('cloudforge.aiStudio.agents', () => provider.openAgents()),
+		commands.registerCommand('cloudforge.aiStudio.handToAgents', () => provider.handSelectedToAgents()),
 		...['agentsShow', 'agentsLiveOn', 'agentsLiveOff', 'agentsStop'].map(action => commands.registerCommand(`cloudforge.aiStudio.${action}`, () => provider.agentsAction(action))),
 		commands.registerCommand('cloudforge.aiStudio.agentsLeave', () => provider.agentsAction('agentsStop')),
 		commands.registerCommand('cloudforge.aiStudio.detachWithCanvas', () => provider.detachWithCanvas()),

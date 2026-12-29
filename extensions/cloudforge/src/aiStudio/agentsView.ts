@@ -13,6 +13,38 @@ const button = (action: string, label: string, kind: string) => `<button class="
 
 const problem = (message: string) => message ? `<p class="notice warning" role="alert">${escapeHtml(message)}</p>` : '';
 
+export interface AgentsBar {
+	readonly running: boolean;
+	readonly live: boolean;
+	readonly activeAgents: number;
+	readonly pendingChanges: number;
+	readonly issueCount: number;
+	readonly selected?: string;
+	readonly hasArchitecture: boolean;
+	readonly away?: boolean;
+}
+
+/** Contextual interactive controls in the CloudForge Agents top strip: Live Editing toggle, pending changes, selected block handoff, quick tasks, and Canvas jump. */
+export function renderAgentsBar(bar: AgentsBar): string {
+	if (!bar.running || !bar.hasArchitecture || bar.away) { return ''; }
+	const liveAction = bar.live ? 'agentsLiveOff' : 'agentsLiveOn';
+	const liveLabel = bar.live ? 'Live editing' : 'Live: Off';
+	const activeNote = bar.activeAgents > 0 ? ` · ${bar.activeAgents} active` : '';
+	const pending = bar.pendingChanges > 0
+		? `<button type="button" class="pill pending" data-action="agentsReviewChanges" title="Review and apply staged changes on the canvas">${bar.pendingChanges} change${bar.pendingChanges === 1 ? '' : 's'} waiting</button>`
+		: '';
+	const selected = bar.selected
+		? `<button type="button" class="pill" data-action="agentsTaskSelected" title="Start a focused agent chat on ${escapeHtml(bar.selected)}">Ask about ${escapeHtml(bar.selected)}</button>`
+		: '';
+	const tasks = [
+		...(bar.issueCount > 0 ? [`<option value="fixIssues">Fix issues (${bar.issueCount})</option>`] : []),
+		'<option value="review">Review security &amp; cost</option>',
+		'<option value="tidyCanvas">Tidy &amp; document canvas</option>',
+		...(bar.selected ? [`<option value="selectedBlock">Work on ${escapeHtml(bar.selected)}</option>`] : [])
+	].join('');
+	return `<div class="bar-actions"><button type="button" class="pill${bar.live ? ' live' : ''}" data-action="${liveAction}" aria-pressed="${bar.live}" title="${bar.live ? 'Turn off live editing' : 'Allow agents to edit Terraform and the canvas live'}"><span class="dot" aria-hidden="true"></span>${liveLabel}${activeNote}</button>${pending}${selected}<select class="place task-pick" data-agent-task aria-label="Launch quick agent task" title="Launch a focused agent task on this architecture"><option value="" selected disabled>Quick task…</option>${tasks}</select><button type="button" class="pill" data-action="agentsCanvas" title="Reveal the CloudForge Studio canvas">Show canvas</button></div>`;
+}
+
 /** Everything around the frame: nothing while all is well. What people switch is in the window's tab row. The frame itself stays in the page, so a redraw never reloads it. */
 export function renderAgents(view: AgentsView): string {
 	switch (view.state) {
@@ -46,8 +78,16 @@ const AGENTS_CSS = `
 #frame iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
 #agents .said { display: flex; align-items: center; gap: 10px; margin: 6px 10px; }
 #agents .said span { flex: 1; }
-#agents > #place { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
-#place .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#agents > #place { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+#place .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 160px; }
+#place .bar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+#place .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.3)); background: transparent; color: var(--vscode-foreground); }
+#place .pill:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.16)); }
+#place .pill.live { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--vscode-foreground); }
+#place .pill.pending { border-color: #d97706; background: color-mix(in srgb, #d97706 16%, transparent); }
+#place .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-descriptionForeground); }
+#place .pill.live .dot { background: #22c55e; }
+#place .task-pick { font-size: 12px; padding: 3px 8px; border-radius: 999px; }
 #agents > #frame { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 #cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--vscode-editor-background); color: var(--vscode-descriptionForeground); }
 `;
@@ -140,6 +180,12 @@ ${AGENTS_CSS}${PLACES_CSS}</style>
 ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-theme', ...theme() }, frame.origin); } });
 	themes.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 	themes.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+	document.body.addEventListener('change', e => {
+		if (!(e.target instanceof HTMLSelectElement) || !e.target.matches('[data-agent-task]')) { return; }
+		const task = e.target.value;
+		e.target.selectedIndex = 0;
+		if (task) { vscode.postMessage({ type: 'agentsTask', text: task }); }
+	});
 	document.body.addEventListener('click', e => {
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
 		if (target) { e.preventDefault(); vscode.postMessage({ type: 'action', action: target.getAttribute('data-action') }); }

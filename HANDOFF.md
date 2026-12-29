@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## CloudForge Agents <-> Canvas live bridge, read-only canvas look, and native quick tasks, 29 December 2026
+
+Antigravity, branch `fXrazor/refine-agents-canvas-bridge` (on `2655126b3a4`), draft pull request paired with [cloudforge-backend draft PR #89](https://github.com/fXrazor/cloudforge-backend/pull/89) (`fXrazor/agents-readonly-canvas-look`, `adef615`, not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/`.
+
+- **Read-only live canvas inspection without enabling Live Editing (`agents.ts`, paired with `cloudforge-backend` `service/src/live/canvas.rs`):** CloudForge Agents now keeps a gentle background canvas watch whenever an architecture is shown and a canvas handler is attached, answering `cloudforge_live_canvas(op: "look" | "how")` immediately so agents see the live layout, readability issues, Kanban/ERD boards, and the user's currently selected block (`selected`) even before Live Editing is switched on. `op: "edit"` stays strictly refused at both the backend (`grant.live`) and desktop (`agents.ts`) until the user explicitly turns on Live Editing.
+- **Interactive CloudForge Agents top strip (`agentsView.ts`, `aiStudio.ts`, `agentsModel.ts`):** Added compact, contextual controls right beside the architecture selector when agents are running:
+  - One-click **Live editing** toggle pill with green status dot and active agent count (`· N active`).
+  - Live **Pending changes** pill (`N changes waiting`) wired to `waitingChanges` (hidden when 0) that jumps straight to canvas review / proposals.
+  - **Selected block handoff** pill (`Ask about <resource.address>`, synced live with canvas selection) plus command `cloudforge.aiStudio.handToAgents`.
+  - **Quick task** dropdown powered by Orca's native `agent.launch` RPC (no custom orchestrator, per decision 73): `Fix issues (N)` (when diagnostics exist), `Review security & cost`, `Tidy & document canvas`, and `Work on <selected>` (opens a focused draft chat).
+  - One-click **Show canvas** button to jump straight back to the CloudForge Studio canvas.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors) and full extension suite `extensions/cloudforge/test/*.test.ts` (including 2 new tests in `agents.test.ts`). Paired backend verified with `rustfmt --edition 2024 --check` and `cargo test --lib live` (46 pass, 0 fail, 2 ignored). Not run: packaged Windows app or live multi-agent UI smoke test.
+
 ## Agent settings status, CloudForge Agents bridge, and surface clarity, 29 December 2026
 
 Antigravity, branch `fXrazor/fix-agent-bridge-and-status` (on `862f9eb4447`), [draft PR #187](https://github.com/fXrazor/cloudforge-code/pull/187) paired with [cloudforge-orca draft PR #10](https://github.com/fXrazor/cloudforge-orca/pull/10) (`fXrazor/cloudforge-edition-opencode2-fixes`, `35acd218f16`, not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/` and `src/learning/model.ts`.
