@@ -87,3 +87,44 @@ test('module browsing keeps search relevance, filters providers and sorts withou
 	assert.deepEqual(orderModules(hits, 'match', 'aws'), hits.filter(m => m.provider === 'aws'));
 	assert.deepEqual(orderModules([aws], 'required', 'azure'), []);
 });
+
+test('Entra modules have their own filter and preserve their pins, inputs and outputs in Terraform', () => {
+	const hits = orderModules(moduleMatches('Entra ID', []), 'name', 'azuread');
+	assert.ok(hits.length >= 19);
+	assert.ok(moduleMatches('Azure AD app registration', []).some(item => item.address === 'microsoftexpert/application/azuread'));
+	assert.ok(moduleMatches('GKE', []).some(item => item.address === 'terraform-google-modules/kubernetes-engine/google'));
+	assert.ok(hits.every(item => item.address.endsWith('/azuread')));
+	assert.equal(orderModules(hits, 'name', 'azure').length, 0);
+	const group = hits.find(item => item.address === 'microsoftexpert/group/azuread')!;
+	assert.deepEqual(requiredInputs(group), ['display_name']);
+	const team: Resource = { ...resource, provider: group.provider, name: 'team', terraformName: 'team',
+		settings: { Source: group.address, Version: group.version, 'Source type': 'Registry', [inputKey('display_name')]: '"Operations"' } };
+	const code = terraformCode({ ...added.present, resources: [team] });
+	assert.match(code, /source\s*=\s*"microsoftexpert\/group\/azuread"/);
+	assert.match(code, /version\s*=\s*"1\.0\.0"/);
+	assert.match(code, /display_name\s*=\s*"Operations"/);
+	assert.ok(moduleOutputs(team).some(o => o.name === 'object_id'));
+});
+
+test('every published interface preserves its pin and variable references after reopening', () => {
+	const snapshot = { nodes: [{ id: 'net', kind: 'module', name: 'network' }] } as unknown as HostGraphSnapshot;
+	for (const item of readyModules) {
+		const names = Object.keys(item.inputs);
+		const attributes = Object.fromEntries(names.map(name => [name, { kind: 'expression' as const, text: 'var.' + name }]));
+		const reopened = hydrateResourceValues({ ...added.present, resources: [{ ...resource, settings: {} }] }, snapshot, [{
+			address: 'module.network', file: 'main.tf', blocks: [], attributes: {
+				...attributes, source: { kind: 'literal', value: item.address }, version: { kind: 'literal', value: item.version }
+			}
+		}]);
+		const restored = reopened.resources[0];
+		assert.equal(moduleFor(restored), item, item.typeName);
+		assert.equal(restored.provider, item.provider, item.typeName);
+		const settings = Object.fromEntries(names.map(name => [inputKey(name), '=var.' + name]));
+		const expected = { ...resource, provider: item.provider,
+			settings: { ...settings, Source: item.address, Version: item.version, 'Source type': 'Registry' } };
+		const code = terraformCode(reopened);
+		assert.equal(code, terraformCode({ ...added.present, resources: [expected] }), item.typeName);
+		assert.equal(code.match(/= var\./g)?.length ?? 0, names.length, item.typeName);
+		assert.deepEqual(moduleOutputs(restored).map(o => o.name), Object.keys(item.outputs), item.typeName);
+	}
+});

@@ -4,6 +4,6 @@
  *--------------------------------------------------------------------------------------------*/
 import type { Provider } from './model.ts';
 
-export function ProviderMark({ provider }: { provider: Provider }) {
+export function ProviderMark({ provider }: { provider: Provider | 'azuread' }) {
 	return <img className="provider-mark" src={'./assets/provider-' + provider + '.svg'} alt="" draggable={false}/>;
 }
