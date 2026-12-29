@@ -127,7 +127,7 @@
 	"command.exportStudyGuide": "Export Architecture Study Guide (Markdown)",
 	"lm.provider": "CloudForge AI (Local & Custom Models)",
 	"config.ai.autoDiscoverLocal": "Automatically detect locally running Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234) models for VS Code Chat and Agent View.",
-	"config.ai.openRouter.models": "The OpenRouter models in the model lists, by ID. Leave empty for the suggested ones. Choose them with \"Choose models\" in Agent settings.",
+	"config.ai.openRouter.models": "The OpenRouter models in the model lists, by ID. Leave empty to show all OpenRouter models. Filter them with \"Choose models\" in Agent settings.",
 	"config.ai.openRouter.routing": "Which provider OpenRouter sends a request to.",
 	"config.ai.openRouter.routing.balanced": "A provider with a good price. Slow ones only when no other answers.",
 	"config.ai.openRouter.routing.fastest": "The provider that writes fastest. It can cost more.",

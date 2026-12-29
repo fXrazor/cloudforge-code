@@ -78,7 +78,7 @@ Merge, never rebase: other threads and people have these branches. An installer 
 
 ## OpenRouter
 
-- The list of models with their prices is read from OpenRouter when it is connected and again after 12 hours. Nothing in it is written into the code, so new models appear by themselves. The first choice is two models of each maker, twelve in all, that can use tools.
+- The list of models with their prices is read from OpenRouter when it is connected and again after 12 hours. Nothing in it is written into the code, so new models appear by themselves. By default all tool-capable models (paid, free, and `openrouter/auto`) are offered; a person can narrow the list with "Choose models".
 - `cloudforge.ai.openRouter.routing`: `balanced` (OpenRouter decides), `fastest` or `cheapest`.
 - `cloudforge.ai.openRouter.privateOnly`: only providers that do not keep or train on what is sent. On from the start.
 - "Skills and tokens" in Agent settings: what each message carries, with a switch for every installed skill and tool. A new skill in `packages/cloudforge-plugin/skills` appears there by itself. A new tool of the service appears under "Other tools" until it is added to `TOOL_GROUPS` in `aiStudio/agentParts.ts`.

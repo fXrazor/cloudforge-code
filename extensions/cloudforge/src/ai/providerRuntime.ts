@@ -310,11 +310,11 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		}));
 		const picked = await window.showQuickPick([...items.filter(item => item.picked), ...items.filter(item => !item.picked)], {
 			title: l10n.t('OpenRouter models in the model lists'), canPickMany: true, matchOnDescription: true, matchOnDetail: true,
-			placeHolder: l10n.t('Only models that can work as an agent are listed. Choose none to go back to the suggested ones.')
+			placeHolder: l10n.t('Only models that can work as an agent are listed. Choose none to show all OpenRouter models.')
 		});
 		if (!picked) { return undefined; }
 		await workspace.getConfiguration('cloudforge.ai.openRouter').update('models', picked.map(item => item.id), ConfigurationTarget.Global);
-		return picked.length ? l10n.t('{0} OpenRouter models are in the model lists.', picked.length) : l10n.t('The suggested OpenRouter models are in the model lists.');
+		return picked.length ? l10n.t('{0} OpenRouter models are in the model lists.', picked.length) : l10n.t('All OpenRouter models are in the model lists.');
 	}
 
 	/** The models of a connected OpenRouter account that the model lists leave out. */
@@ -520,7 +520,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			const read = await this.readOpenRouter();
 			this.notifyChanged();
 			return read
-				? l10n.t('Connected OpenRouter. {0} of its {1} models that can work as an agent are in the model lists. Choose others with "Choose models".', this.offeredOpenRouter().length, this.openRouter.models.length)
+				? l10n.t('Connected OpenRouter. {0} models are in the model lists. Filter them with "Choose models".', this.offeredOpenRouter().length)
 				: l10n.t('The key is saved, but OpenRouter did not send its model list. Check the key and that this computer is online, then choose "Choose models".');
 		}
 		this.notifyChanged();

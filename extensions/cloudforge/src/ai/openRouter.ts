@@ -33,8 +33,6 @@ const LEAST_CONTEXT = 32_000;
 const MOST_OUTPUT = 32_000;
 /** Words a person reads as fast. Slower providers are asked only when no other one answers. */
 const GOOD_SPEED = 50;
-const SUGGESTED = 12;
-const SUGGESTED_PER_MAKER = 2;
 
 const record = (value: unknown): Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const texts = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
@@ -57,9 +55,11 @@ export function parseOpenRouterModels(payload: unknown, now = Date.now()): OpenR
 		const [inputPrice, outputPrice] = [million(price.prompt), million(price.completion)];
 		const output = texts(record(entry.architecture).output_modalities);
 		const ends = typeof entry.expiration_date === 'string' ? Date.parse(entry.expiration_date) : NaN;
-		// A negative price is a router that chooses another model for every message.
-		if (!MODEL_ID.test(id) || !texts(entry.supported_parameters).includes('tools') || output.length && !output.includes('text')
-			|| !Number.isFinite(context) || context < LEAST_CONTEXT || !(inputPrice >= 0) || !(outputPrice >= 0) || ends <= now) { return []; }
+		const router = id === 'openrouter/auto' || id.startsWith('openrouter/') && inputPrice < 0 && outputPrice < 0;
+		const priced = router ? Number.isFinite(inputPrice) && Number.isFinite(outputPrice) : inputPrice >= 0 && outputPrice >= 0;
+		const tools = router || texts(entry.supported_parameters).includes('tools');
+		if (!MODEL_ID.test(id) || !tools || output.length && !output.includes('text')
+			|| !Number.isFinite(context) || context < LEAST_CONTEXT || !priced || ends <= now) { return []; }
 		const most = typeof top.max_completion_tokens === 'number' && top.max_completion_tokens > 0 ? top.max_completion_tokens : 16_384;
 		const maxOutputTokens = Math.min(most, MOST_OUTPUT, Math.floor(context / 2));
 		return [{ id, name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 100) : id, maxInputTokens: context - maxOutputTokens, maxOutputTokens, inputPrice, outputPrice, ...(texts(record(entry.architecture).input_modalities).includes('image') ? { pictures: true } : {}) }];
@@ -71,23 +71,17 @@ export function isFree(model: OpenRouterModel): boolean {
 }
 
 export function priceText(model: OpenRouterModel): string {
+	if (model.inputPrice < 0 || model.outputPrice < 0) { return 'Auto (varies by model)'; }
 	const dollars = (value: number) => `$${value >= 1 ? Number(value.toFixed(2)) : Number(value.toPrecision(2))}`;
 	return isFree(model) ? 'Free' : `${dollars(model.inputPrice)} in, ${dollars(model.outputPrice)} out per million tokens`;
 }
 
-/** The models in the model list: the ones the person chose, or else the best few of each maker. */
-export function offeredModels(all: readonly OpenRouterModel[], chosen: readonly string[], privateOnly: boolean): OpenRouterModel[] {
+/** The models in the model list: the ones the person chose, or else the full OpenRouter catalog (paid, free, and Auto Router). */
+export function offeredModels(all: readonly OpenRouterModel[], chosen: readonly string[], _privateOnly: boolean): OpenRouterModel[] {
 	const wanted = all.filter(model => chosen.includes(model.id));
 	if (wanted.length) { return wanted; }
-	const perMaker = new Map<string, number>();
-	return all.filter(model => {
-		const maker = model.id.split('/')[0];
-		const taken = perMaker.get(maker) ?? 0;
-		// Free providers usually keep what they are sent.
-		if (taken >= SUGGESTED_PER_MAKER || privateOnly && isFree(model)) { return false; }
-		perMaker.set(maker, taken + 1);
-		return true;
-	}).slice(0, SUGGESTED);
+	const auto = all.filter(model => model.id === 'openrouter/auto');
+	return auto.length ? [...auto, ...all.filter(model => model.id !== 'openrouter/auto')] : [...all];
 }
 
 export function isOpenRouter(baseUrl: string): boolean {
