@@ -45,5 +45,9 @@ export const aiConnections = {
 };
 
 /** The buttons of the agent settings that AI Studio carries out. */
-export const AI_CONNECTION_ACTIONS = ['check', 'claudeLogin', 'signInChatGPT', 'restart', 'copyProblem', 'openSettings', 'helperModel', 'addAgent', 'agentsFolder', 'openAgents'] as const;
+export const AI_CONNECTION_ACTIONS = [
+	'check', 'claudeLogin', 'signInChatGPT', 'signInGoogle', 'signInCopilot', 'signInOpenCode',
+	'disconnectChatGPT', 'disconnectGoogle', 'disconnectCopilot', 'disconnectOpenCode',
+	'restart', 'copyProblem', 'openSettings', 'helperModel', 'addAgent', 'agentsFolder', 'openAgents'
+] as const;
 export type AiConnectionAction = typeof AI_CONNECTION_ACTIONS[number];

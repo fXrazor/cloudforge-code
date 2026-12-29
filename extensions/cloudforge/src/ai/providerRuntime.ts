@@ -431,7 +431,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 				authDetail: auth.detail,
 				...(preset?.keyPortalUrl ? { keyPortalUrl: preset.keyPortalUrl } : {}),
 				modelCount: localCount + customCount + presetCount,
-				description: preset?.description ?? p.baseUrl
+				description: preset?.description ?? p.baseUrl,
+				popular: preset ? preset.popular !== false : false
 			});
 		}
 		return views;

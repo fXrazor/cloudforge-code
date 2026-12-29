@@ -501,6 +501,79 @@ test('the agent settings show each sign-in, what is wrong with it, and why the A
 	assert.match(agents, /Claude Code, Codex, &lt;bad&gt;/);
 	assert.match(agents, /data-id="openAgents"/);
 	assert.match(ready, /The model of the chat/);
+	assert.match(ready, /Google AI Ultra plan<\/strong>.*data-id="signInGoogle"/);
+	assert.match(ready, /GitHub Copilot<\/strong>.*data-id="signInCopilot"/);
+	assert.match(ready, /OpenCode<\/strong>.*data-id="signInOpenCode"/);
+	const googleConnected = renderAiConnections({
+		engine: { state: 'ready' },
+		accounts: [{ id: 'google', providerID: 'google-ai-plan', name: 'Google AI Ultra plan', connected: true, label: 'dale@example.com' }],
+		subscriptions: true
+	});
+	assert.match(googleConnected, /Google AI Ultra plan<\/strong> <span[^>]*>Connected/);
+	assert.match(googleConnected, /Signed in as dale@example\.com/);
+	assert.match(googleConnected, /data-id="disconnectGoogle"/);
+});
+
+test('providers view groups connected, popular, and more providers, and preferences validates settings', () => {
+	const html = buildLearningStudioHtml({
+		activeTab: 'models',
+		skillCategoryFilter: 'all',
+		skills: [],
+		blueprints: [],
+		grants: [],
+		vscodeAgentEnabled: true,
+		aiConnections: {
+			engine: { state: 'ready' },
+			accounts: [{ id: 'opencode', providerID: 'opencode', name: 'OpenCode', connected: true, label: 'CloudForge' }],
+			subscriptions: true
+		},
+		aiProviders: [
+			{ id: 'openrouter', name: 'OpenRouter', kind: 'cloud', baseUrl: 'https://openrouter.ai/api/v1', apiFormat: 'openai', authKind: 'apiKey', enabled: true, connected: true, authDetail: 'Stored', modelCount: 374, description: 'Router', popular: true },
+			{ id: 'vercel-ai-gateway', name: 'Vercel AI Gateway', kind: 'cloud', baseUrl: 'https://ai-gateway.vercel.sh/v1', apiFormat: 'openai', authKind: 'apiKey', enabled: true, connected: false, authDetail: 'Not connected', modelCount: 0, description: 'Gateway', popular: true },
+			{ id: 'groq', name: 'Groq', kind: 'cloud', baseUrl: 'https://api.groq.com/openai/v1', apiFormat: 'openai', authKind: 'apiKey', enabled: true, connected: false, authDetail: 'Not connected', modelCount: 0, description: 'Groq', popular: false }
+		]
+	}, 'nonce-prov');
+	assert.match(html, /<h3>Connected providers<\/h3>/);
+	assert.match(html, /<h3>Popular providers<\/h3>/);
+	assert.match(html, /Show more providers \(1\)/);
+	assert.ok(html.includes('Vercel AI Gateway'));
+	assert.ok(html.includes('Groq'));
+
+	const prefsHtml = buildLearningStudioHtml({
+		activeTab: 'preferences',
+		skillCategoryFilter: 'all',
+		skills: [],
+		blueprints: [],
+		grants: [],
+		vscodeAgentEnabled: true,
+		aiPreferences: {
+			applyDirectly: false,
+			autoApprove: true,
+			followUps: 'now',
+			useDocuments: true,
+			documentDesigns: false,
+			notify: true,
+			statusBar: true,
+			titleBar: false,
+			subscriptions: true,
+			startInBackground: true,
+			autoDiscoverLocal: false,
+			openRouterRouting: 'fastest',
+			openRouterPrivateOnly: true
+		}
+	}, 'nonce-prefs');
+	assert.match(prefsHtml, /<h3>Agent behavior<\/h3>/);
+	assert.match(prefsHtml, /data-key="autoApprove" data-value="false"/);
+	assert.match(prefsHtml, /<option value="now" selected>/);
+	assert.match(prefsHtml, /<option value="fastest" selected>/);
+
+	assert.deepEqual(parseLearningStudioMessage({ type: 'switchTab', tab: 'preferences' }), { type: 'switchTab', tab: 'preferences' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: true }), { type: 'setPreference', key: 'autoApprove', value: true });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'now' }), { type: 'setPreference', key: 'followUps', value: 'now' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' }), { type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' });
+	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'invalid' }), undefined);
+	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: 'yes' }), undefined);
+	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'enginePath', value: '/tmp' }), undefined);
 });
 
 test('a change that drops a block of a changed file is noticed', () => {

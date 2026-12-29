@@ -10,6 +10,7 @@ import { checkpointBeforeChange, noteHistoryIntent } from '../history/intents';
 import { randomBytes } from 'node:crypto';
 import {
 	commands,
+	ConfigurationTarget,
 	env,
 	EventEmitter,
 	l10n,
@@ -53,6 +54,8 @@ import {
 	touchedBlocks,
 	type LearningMode,
 	type LearningRecord,
+	type AgentPreferenceKey,
+	type AgentPreferences,
 	AGENT_TABS,
 	type LearningStudioTab,
 	type McpGrantSummary,
@@ -396,6 +399,41 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		renderPanel();
 	}
 
+	function readAgentPreferences(): AgentPreferences {
+		const studio = workspace.getConfiguration('cloudforge.aiStudio');
+		const ai = workspace.getConfiguration('cloudforge.ai');
+		const followUps = studio.get<string>('followUps', 'wait') === 'now' ? 'now' : 'wait';
+		const routing = ai.get<string>('openRouter.routing', 'balanced');
+		return {
+			applyDirectly: studio.get<boolean>('applyDirectly', true),
+			autoApprove: studio.get<boolean>('autoApprove', false),
+			followUps,
+			useDocuments: studio.get<boolean>('useDocuments', true),
+			documentDesigns: studio.get<boolean>('documentDesigns', true),
+			notify: studio.get<boolean>('notify', true),
+			statusBar: studio.get<boolean>('statusBar', true),
+			titleBar: studio.get<boolean>('titleBar', true),
+			subscriptions: studio.get<boolean>('subscriptions', true),
+			startInBackground: studio.get<boolean>('startInBackground', true),
+			autoDiscoverLocal: ai.get<boolean>('autoDiscoverLocal', true),
+			openRouterRouting: routing === 'fastest' || routing === 'cheapest' ? routing : 'balanced',
+			openRouterPrivateOnly: ai.get<boolean>('openRouter.privateOnly', true)
+		};
+	}
+
+	async function writeAgentPreference(key: AgentPreferenceKey, value: boolean | string): Promise<void> {
+		if (key === 'autoDiscoverLocal') {
+			await workspace.getConfiguration('cloudforge.ai').update('autoDiscoverLocal', value, ConfigurationTarget.Global);
+		} else if (key === 'openRouterRouting') {
+			await workspace.getConfiguration('cloudforge.ai').update('openRouter.routing', value, ConfigurationTarget.Global);
+		} else if (key === 'openRouterPrivateOnly') {
+			await workspace.getConfiguration('cloudforge.ai').update('openRouter.privateOnly', value, ConfigurationTarget.Global);
+		} else {
+			await workspace.getConfiguration('cloudforge.aiStudio').update(key, value, ConfigurationTarget.Global);
+		}
+		renderPanel();
+	}
+
 	function renderPanel(): void {
 		if (!panel) {
 			return;
@@ -415,6 +453,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			grants: store.grants,
 			vscodeAgentEnabled: mcp.enabled,
 			aiConnections: aiConnections.current,
+			aiPreferences: readAgentPreferences(),
 			aiProviders: cachedAiProviders,
 			customModels: aiManager.getCustomModels(),
 			lmProviderEnabled: aiManager.lmProviderEnabled,
@@ -885,6 +924,9 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 				case 'agentSwitch':
 					void commands.executeCommand('cloudforge.aiStudio.agentSwitch', msg.change);
 					break;
+				case 'setPreference':
+					void writeAgentPreference(msg.key, msg.value);
+					break;
 				case 'scanLocalModels':
 					void aiManager.scanLocalRuntimes().then(counts => {
 						statusMessage = l10n.t('Scanned local runtimes: {0} Ollama model(s), {1} LM Studio model(s).', counts.ollama, counts.lmstudio);
@@ -958,6 +1000,11 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		diffProvider,
 		aiManager,
 		aiConnections.onDidChange(() => { if (activeTab === 'models' || activeTab === 'parts') { renderPanel(); } }),
+		workspace.onDidChangeConfiguration(event => {
+			if (activeTab === 'preferences' && (event.affectsConfiguration('cloudforge.aiStudio') || event.affectsConfiguration('cloudforge.ai'))) {
+				renderPanel();
+			}
+		}),
 		aiManager.onDidChangeState(() => { void refreshAiViewsAndRender(); }),
 		editorNotesDisposable,
 		treeProvider,
