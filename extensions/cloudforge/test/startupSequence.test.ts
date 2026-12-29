@@ -52,3 +52,10 @@ test('durations read naturally', () => {
 	assert.equal(formatDuration(1234), '1.2 s');
 	assert.equal(formatDuration(12_345), '12 s');
 });
+
+test('a step that never ends is reported and does not hold up the next one', async () => {
+	const sequence = new StartupSequence([{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]);
+	assert.equal(await sequence.run('a', () => new Promise(() => { }), { ms: 10, message: 'still waiting' }), 'failed');
+	assert.equal(await sequence.run('b', async () => 'ready', { ms: 10_000, message: 'still waiting' }), 'done');
+	assert.deepEqual(sequence.steps.map(step => [step.id, step.state, step.detail]), [['a', 'failed', 'still waiting'], ['b', 'done', 'ready']]);
+});

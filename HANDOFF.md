@@ -1,5 +1,27 @@
 # CloudForge Code OSS handoff
 
+## Slow start and "service not running", 29 December 2026
+
+Branch `claude/project-thread-94qne8`. Desktop only: the engine, the agent and Orca do not change. Not in an installer.
+
+Dale's CloudForge hung this morning at "Start the service". The installed build (engine `0deba32e`, 27 December) had started in 11 to 13 seconds on 27 and 28 December, so no merge of 28 or 29 December is in it. The logs show two faults:
+
+1. **08:42 to 08:54:** the engine did not answer within 5 seconds (`INITIALIZE_TIMEOUT`, three times). It was never tried again, so the window stayed without an engine. This happened before the extension host ran, so before the AI engine and CloudForge Agents could start.
+2. **10:40 and 10:43:** the engine was ready at once, but reads of recent projects timed out in groups of four, and the extensions never finished starting. Node reads files with four threads. A read on a drive that hangs keeps its thread, also after the caller gave up. Dale has old projects on `Z:`, a drive with known errors. That `Z:` is the drive that hung is inferred: the log lines do not name the file.
+
+Changed:
+
+- `src/main.ts`: 16 file threads (`UV_THREADPOOL_SIZE`) unless it is set already. The extension host and other processes inherit it, terminals too.
+- `src/vs/platform/files/common/driveProbe.ts` (new): one request per drive before several files of it are read. Used by Open Recent and by the recent workspaces of the sessions list. `recentProjects` in `extensions/cloudforge/src/project/places.ts` does the same for the extension. **Do not read a list of recent paths with `Promise.all` without it.**
+- `cloudForgeService.ts`, `cloudForgeServiceChannel.ts`: the engine gets 30 seconds for its first answer, and one that ended is started again at the next request (at most every 2 seconds). It then knows no project until the window opens it again.
+- `controller.ts`: tries once more, then shows a message with **Try Again**. The status bar reports the failure; before, it said there was no CloudForge project. The first startup step gives up its place after 90 seconds, so the next steps run.
+
+No CloudForge work was lost: every merge since 20 December was made again by machine and compared. All 7,968 CloudForge files were still different from plain VS Code after the 1.152 merge, and lines missing after conflicts had been joined or replaced by newer ones.
+
+Checked: the fault and the fix in Electron 45.8.2 on Linux (8 hanging reads: a normal read is blocked before, 1 ms after, in the main process and a child process). Extension tests, both type checks (one error in `cloudForgeServiceChannel.test.ts` was there before), new tests for each part. Six tests of `cloudForgeServiceChannel.test.ts` need Windows paths and fail on Linux with and without this change. Not run: Windows, the packaged app, ESLint.
+
+Open: our installer has no `node-compile-cache` (the logs say "packaged cache inactive"), because `shouldGenerateNodeCompileCache` wants `product.quality`. With it the start may be faster. It has to be tried on Windows.
+
 ## Where everything stands, 29 December 2026, morning
 
 Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8) are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.

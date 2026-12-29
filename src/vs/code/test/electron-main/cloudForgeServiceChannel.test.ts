@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import type * as electron from 'electron';
+import * as sinon from 'sinon';
 import { Emitter, Event } from '../../../base/common/event.js';
 import { join } from '../../../base/common/path.js';
 import { URI } from '../../../base/common/uri.js';
@@ -516,6 +517,28 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(results.map(result => result.ok ? 'ok' : result.error.code), ['INVALID_STATE', 'INVALID_STATE', 'INVALID_STATE', 'INVALID_STATE']);
 		assert.deepStrictEqual(callsByWindow(), { 3: [] });
 		await broker.stop();
+	});
+
+	test('starts the service of a window again after it ended', async () => {
+		const now = sinon.useFakeTimers({ now: 10_000, toFake: ['Date'] });
+		try {
+			let made = 0;
+			const broker = new CloudForgeServiceBroker('C:\\app', new NullLogService(),
+				{ onDidOpenWindow: Event.None, onDidDestroyWindow: Event.None, getWindows: () => [contosoWindow], getWindowById: () => ({ openedWorkspace: contosoWindow.openedWorkspace, win: null }) },
+				{ resolveLocalWorkspace: async () => contosoWindow.resolved },
+				{ showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true, filePath: '' }), showMessageBox: async () => ({ response: 0, checkboxChecked: false }) },
+				() => {
+					const first = ++made === 1;
+					return Object.assign(new FakeService(() => { if (first) { throw new CloudForgeServiceError('SERVICE_UNAVAILABLE'); } return {}; }), { ended: first });
+				});
+			const ask = async () => { const result = await broker.call<CloudForgeCallResult>('window:1', 'listDeletedArchitectures', { workspaceId }); return result.ok ? 'ok' : result.error.code; };
+			const early = await ask();
+			now.tick(3_000);
+			assert.deepStrictEqual([early, await ask(), await ask(), made], ['SERVICE_UNAVAILABLE', 'ok', 'ok', 2]);
+			await broker.stop();
+		} finally {
+			now.restore();
+		}
 	});
 
 	test('refuses calls from unknown windows', async () => {

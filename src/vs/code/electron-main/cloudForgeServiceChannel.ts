@@ -3157,6 +3157,8 @@ function safeFailure(error: unknown): CloudForgeCallFailure {
 
 /** The part of a sidecar process the broker uses. */
 export interface ICloudForgeServiceConnection {
+	/** It did not start, or it stopped by itself, and will not answer again. */
+	readonly ended?: boolean;
 	start(): Promise<void>;
 	stop(): Promise<void>;
 	call(method: CloudForgeServiceMethod | CloudForgeBrokerMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
@@ -3470,8 +3472,12 @@ interface IWindowProjectMetadata {
 	readonly architectureNames: ReadonlyMap<string, string>;
 }
 
+/** A service that ends at once, such as one with a damaged program file, is not started again more often than this. */
+const serviceRestartPauseMs = 2_000;
+
 export class CloudForgeServiceBroker implements IServerChannel<string> {
 	private readonly services = new Map<number, ICloudForgeServiceConnection>();
+	private readonly serviceStarts = new Map<number, number>();
 	private readonly pendingDeployments = new Map<number, IPendingDeployment>();
 	private readonly windowScopes = new Map<number, IWindowCoordinatorScope>();
 	private readonly windowBatchScopes = new Map<number, Set<string>>();
@@ -3507,7 +3513,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		const windowId = /^window:(?<id>[1-9][0-9]*)$/.exec(ctx)?.groups?.id;
 		const id = windowId ? Number(windowId) : undefined;
 		const window = id !== undefined ? this.windowsMainService.getWindowById(id) : undefined;
-		const service = id !== undefined && window ? this.services.get(id) : undefined;
+		const service = id !== undefined && window ? this.liveService(id) : undefined;
 		if (!window || !service) {
 			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
 		}
@@ -4300,7 +4306,23 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		}
 		const service = this.createService(this.appRoot, this.logService);
 		this.services.set(windowId, service);
+		this.serviceStarts.set(windowId, Date.now());
 		void service.start();
+	}
+
+	/**
+	 * The service of a window. One that ended is replaced, so that a slow or failed start does not leave the window without
+	 * a service until CloudForge is closed. The new one knows no project yet: the window opens it again.
+	 */
+	private liveService(windowId: number): ICloudForgeServiceConnection | undefined {
+		const service = this.services.get(windowId);
+		if (!service?.ended || this.stopped || Date.now() - (this.serviceStarts.get(windowId) ?? 0) < serviceRestartPauseMs) {
+			return service;
+		}
+		this.logService.warn('[CloudForge Service] Starting again after it ended');
+		this.stopWindow(windowId);
+		this.startWindow(windowId);
+		return this.services.get(windowId);
 	}
 
 	private stopWindow(windowId: number): void {
