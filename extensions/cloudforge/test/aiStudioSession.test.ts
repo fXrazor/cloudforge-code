@@ -50,6 +50,7 @@ let signedIn: 'none' | 'found' | 'used' = 'none';
 		supportsContextLease: true,
 		connect: () => ({
 			agents: async () => engine.loading.shift() ?? [{ id: 'architect', name: 'Architect' }, { id: 'teach', name: 'Teach' }, { id: 'build', name: 'Build' }],
+			mates: async () => [{ id: 'reviewer', name: 'Reviewer', description: 'Checks the design.' }, { id: 'writer', name: 'Writer' }, { id: 'architect', name: 'Architect' }],
 			models: async () => ({ models: [...(late-- > 0 ? [] : bridgeModels).map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id, pictures: seesPictures, ...(engine.levels ? { levels: engine.levels } : {}) })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
 			accounts: async () => [{ id: 'chatgpt', providerID: 'openai', name: 'ChatGPT (Codex)', connected: signedIn === 'used' }],
 			connectLocal: async () => { if (signedIn !== 'found') { return []; } signedIn = 'used'; return ['chatgpt']; },
@@ -158,6 +159,7 @@ let waitingNow: Message[] | undefined;
 const canvasEdits: unknown[] = [];
 let canvasAnswer: Record<string, unknown> | undefined;
 let canvasThere: string[] = [];
+const agentsDrawn: [string, readonly string[]][][] = [];
 const filedPapers: { titles: string[]; architecture: string; replace: boolean }[] = [];
 
 // The service names the workspace anew at every start.
@@ -174,7 +176,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 		bindStudio: (handler: typeof toStudio) => { toStudio = handler; }, changes, agentCanvas: async (_: unknown, call: { request: { op: string; edits?: unknown[] } }) => { if (call.request.op === 'look') { return { elements: canvasThere.map(on => ({ on })) }; } canvasEdits.push(...call.request.edits ?? []); return canvasAnswer; },
 		...(places ? { places: (known => () => known)(places as never) } : {}), openPlace: async (place: unknown) => { opened.push(place); },
 		addPapers: async (papers: readonly { title: string; body: string }[], architecture: string, replace: boolean) => { filedPapers.push({ titles: papers.map(paper => paper.title), architecture, replace }); return papers.map(({ title, body }) => ({ title, body, path: `docs/${title}.md`, file: `docs/${title}.md`, kind: 'note', state: 'new' as const })); },
-		withdrawPapers: async (papers: readonly { path: string }[]) => papers.map(paper => paper.path).filter(path => !path.includes('Edited')), setGuidedPreview() { }, setChangeAsks: (data: { changes: Message[] }) => { canvasAsks = data.changes; return canvasOpen; }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
+		withdrawPapers: async (papers: readonly { path: string }[]) => papers.map(paper => paper.path).filter(path => !path.includes('Edited')), setGuidedPreview() { }, setCanvasAgents: (_: unknown, { players }: { players: { agent: string; at: string[] }[] }) => { agentsDrawn.push(players.map(({ agent, at }) => [agent, at])); }, setChangeAsks: (data: { changes: Message[] }) => { canvasAsks = data.changes; return canvasOpen; }, setBuildDraft: (_: unknown, draft: unknown) => { drawings.push(draft as never); }, getGraph: () => shown ? graph as never : undefined, ...(hasProject === undefined ? {} : { hasProject: () => hasProject }), selectedNode: () => selected, architectureName: () => 'Shop', onDidChangeGraph: changed.event as never,
 		callService: async (method: string, params: unknown) => {
 			if (method === 'readArchitecture') { contexts.push(graph.sourceRevision); return { ok: true, value: { nodes: [], edges: [], diagnostics: [], sourceRevision: graph.sourceRevision } } as never; }
 			if (method === 'getTemplateDetails') { return { ok: true, value: quizTemplate } as never; }
@@ -220,7 +222,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 		listed: () => listed.map(group => `${group.name}: ${group.rows.map(row => row.value).join(' ')}`),
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
 		show() { shown = true; changed.fire(); },
-		empty() { graph = { ...graph, architectureId: 'empty', nodes: [] }; changed.fire(); },
+		empty() { shown = true; graph = { ...graph, architectureId: 'empty', nodes: [] }; changed.fire(); },
 		save(revision: string) { graph = { ...graph, sourceRevision: revision }; changed.fire(); },
 		switchTo(architectureId: string) { graph = { ...graph, architectureId }; changed.fire(); },
 	};
@@ -329,7 +331,7 @@ test('the model for the parts of a project is asked about by name, and the engin
 	await s.until('the engine starts again', () => engine.starts > starts && s.last.canSend === true);
 	assert.deepEqual(engine.options!.helperModel, { providerID: 'cloudforge', id: 'test-two' });
 	await s.chat('second');
-	assert.match(asked.at(-1)!, /Allow one .* two, which writes the parts of a project/);
+	assert.match(asked.at(-1)!, /Allow one .* two, which works for the other agents/);
 	assert.equal(asked.length, 2);
 	await s.chat('third');
 	assert.equal(asked.length, 2, 'once is enough');
@@ -394,7 +396,52 @@ test('the parts of a project are drawn together while Builders write them, and s
 	s.studio.dispose();
 });
 
-test('a design asked for with nothing open gets an architecture first, and the request waits in it', async () => {
+test('a design asked for with nothing open starts by itself in the architecture that is made for it', async () => {
+	const s = await open(memento(), ['one', 'two'], true);
+	commands.set('cloudforge.createArchitecture', () => { s.empty(); });
+	answers = ['New architecture'];
+	s.say({ type: 'send', text: 'Build me a web shop with documents' });
+	await s.until('the design is asked for', () => engine.prompts.length === 1);
+	assert.match(engine.prompts[0].text, /^Build me a web shop with documents/);
+	assert.deepEqual(asked, ['Where should the AI build this?'], 'one question, not a second one about reading an empty design');
+	await s.until('it stands in the chat', () => s.text().includes('Build me a web shop with documents'));
+	assert.deepEqual(s.given, []);
+	s.studio.dispose();
+	commands.delete('cloudforge.createArchitecture');
+});
+
+test('an agent that is named gets its part, and the chat, the canvas and the documents show what comes of it', async () => {
+	filedPapers.length = 0; agentsDrawn.length = 0;
+	const s = await open();
+	s.say({ type: 'choices', text: 'agent' });
+	await s.until('the list is there', () => s.listed().length > 0);
+	assert.deepEqual(s.listed(), ['Leads this chat: architect teach build', 'Takes a part when you name it: @Reviewer @Writer']);
+	s.say({ type: 'send', text: 'Ask @reviewer about the subnet, then let @Writer write it down' });
+	await s.until('it is sent', () => engine.prompts.length === 1);
+	assert.match(engine.prompts[0].text, /names Reviewer \(agent "reviewer"\) and Writer \(agent "writer"\)/);
+	const { session } = engine.prompts[0];
+	const team = (first: object, second: object) => [{ agent: 'reviewer', name: 'Reviewer', task: 'Check azurerm_subnet.app', ...first }, { agent: 'writer', name: 'Writer', task: 'Write a runbook', after: [1], ...second }];
+	const tool = (event: Message) => engine.emit!({ type: 'tool', sessionID: session, id: 't1', name: 'cloudforge_ask_agents', status: 'running', ...event });
+	tool({ input: { tasks: [] } });
+	tool({ team: team({ state: 'working', doing: { tool: 'cloudforge_node', about: 'azurerm_subnet.app' } }, { state: 'waiting' }) });
+	await s.until('the card shows both', () => s.text().includes('2 agents at work') && s.text().includes('Waits for Reviewer'));
+	assert.match(s.text(), /Reading a block: azurerm_subnet\.app/);
+	assert.deepEqual(agentsDrawn.at(-1), [['Reviewer', ['azurerm_subnet.app']]]);
+	tool({ team: team({ state: 'done', report: 'There is **no** NSG.' }, { state: 'working' }) });
+	await s.until('the next one began', () => agentsDrawn.at(-1)?.[0]?.[0] === 'Writer');
+	const written = '<page type="runbook" title="Close the subnet">\nAdd an NSG.\n</page>';
+	tool({ status: 'done', output: '{}', team: team({ state: 'done', report: 'There is **no** NSG.' }, { state: 'done', report: written }) });
+	await s.until('the reports are there', () => s.text().includes('2 agents reported'));
+	assert.match(s.text(), /There is <strong>no<\/strong> NSG/);
+	assert.doesNotMatch(s.text(), /&lt;page/);
+	assert.deepEqual(agentsDrawn.at(-1), []);
+	engine.emit!({ type: 'idle', sessionID: session });
+	await s.until('the page went into the project', () => filedPapers.length === 1);
+	assert.deepEqual(filedPapers[0].titles, ['Close the subnet']);
+	s.studio.dispose();
+});
+
+test('a design asked for with nothing open waits in the message box of one that is not empty', async () => {
 	const s = await open(memento(), ['one', 'two'], true);
 	const made: string[] = [];
 	commands.set('cloudforge.createArchitecture', () => { made.push('architecture'); s.show(); });
@@ -804,6 +851,7 @@ test('CloudForge Agents opens once, in a window of its own, and AI Studio has no
 	assert.match(String(panel.webview.html), /<main id="agents">/);
 	panel.say({ type: 'agentsHello' });
 	await s.until('the page is filled', () => panel.sent.some(message => /CloudForge Agents is not installed/.test(String(message.html))));
+	assert.ok(panel.sent.every(message => message.type !== 'agents' || Array.isArray(message.own)), 'with the agents the person added, for "@" there');
 	const before = panel.sent.length;
 	// A window that moved starts its page over and gets everything again.
 	panel.say({ type: 'agentsHello' });
@@ -1020,7 +1068,7 @@ test('the lists of models and agents keep favourites and what was used last', as
 	assert.equal(s.listed().length, 2);
 	s.say({ type: 'favourite', text: 'agent', value: 'teach' });
 	await s.until('an agent can be one too', () => s.listed()[0] === 'Favourites: teach');
-	assert.equal(s.listed()[1], 'Agents: architect build');
+	assert.equal(s.listed()[1], 'Leads this chat: architect build');
 	s.studio.dispose();
 });
 

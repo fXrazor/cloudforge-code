@@ -8,7 +8,7 @@ export function conversationKey(scope: { readonly workspaceId: string; readonly 
 	return scope ? JSON.stringify([scope.workspaceId, scope.architectureId]) : 'scratch';
 }
 
-/** Something a message is about: an element of the canvas, a page of the project or a note on a canvas. */
+/** Something a message is about: an element of the canvas, a page of the project, a note on a canvas, or an agent. */
 export interface CanvasTag {
 	/** A resource by its Terraform address, a drawing or a line by its id, a page as `page:` and its path, a note as `canvas:`, its architecture and its id. */
 	readonly ref: string;
@@ -17,6 +17,9 @@ export interface CanvasTag {
 }
 export const MAX_CANVAS_TAGS = 20;
 export const PAGE_TAG = 'page:';
+/** An agent that a message gives a part to. */
+export const AGENT_TAG = 'agent:';
+export const isAgentTag = ({ ref }: Pick<CanvasTag, 'ref'>) => ref.startsWith(AGENT_TAG);
 const isDocument = (ref: string) => /^(?:page|canvas):[^\r\n]{1,500}$/.test(ref);
 /** Whether a tag is a document. Its text goes along with the message. */
 export const isDocumentTag = ({ ref }: Pick<CanvasTag, 'ref'>) => isDocument(ref);
@@ -32,6 +35,11 @@ export function mentionsFor(all: readonly CanvasTag[], words: string, max = 8): 
 	const wanted = words.toLowerCase().split(/\s+/).filter(Boolean); const first = wanted[0] ?? '';
 	const rank = (tag: CanvasTag) => { const name = tag.name.toLowerCase(); return name.startsWith(first) ? 0 : name.split(/[\s_./-]+/).some(part => part.startsWith(first)) ? 1 : name.includes(first) ? 2 : 3; };
 	return all.filter(tag => { const text = `${tag.name} ${tag.kind} ${tag.ref}`.toLowerCase(); return wanted.every(word => text.includes(word)); }).map((tag, at) => ({ tag, at, rank: rank(tag) })).sort((a, b) => a.rank - b.rank || a.at - b.at).slice(0, max).map(item => item.tag);
+}
+
+/** Whether the words after "@" are an agent's whole name already. It stays in the sentence, because a message can give several of them something to do. */
+export function agentNamed(all: readonly CanvasTag[], words: string): boolean {
+	return all.some(tag => tag.ref.startsWith('agent:') && (words + ' ').toLowerCase().startsWith(tag.name.toLowerCase() + ' '));
 }
 
 /** The tags of a message from the canvas, or nothing when one of them is not a tag. */

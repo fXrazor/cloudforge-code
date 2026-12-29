@@ -449,12 +449,12 @@ export class Agents {
 	}
 
 	/** Agents that began on a message, each with its end in case nobody says so. */
-	private readonly busy = new Map<string, { readonly architectureId: string; readonly doing: string; readonly until: number }>();
+	private readonly busy = new Map<string, { readonly architectureId: string; readonly doing: string; readonly at: readonly string[]; readonly until: number }>();
 
-	/** An agent began on a message, or ended with no `doing`. */
-	working(architecture: AgentsArchitecture, agent: string, doing: string | undefined): void {
+	/** An agent began on something, or ended with no `doing`. `at`: the blocks it looks at. */
+	working(architecture: AgentsArchitecture, agent: string, doing: string | undefined, at: readonly string[] = []): void {
 		if (doing) {
-			this.busy.set(agent, { architectureId: architecture.architectureId, doing, until: Date.now() + WORKING_MS });
+			this.busy.set(agent, { architectureId: architecture.architectureId, doing, at, until: Date.now() + WORKING_MS });
 			setTimeout(() => this.draw(architecture), WORKING_MS + 100).unref();
 		} else {
 			this.busy.delete(agent);
@@ -464,7 +464,7 @@ export class Agents {
 
 	private draw(architecture: AgentsArchitecture): void {
 		const now = Date.now();
-		const working = new Map([...this.busy].filter(([, work]) => work.architectureId === architecture.architectureId && now < work.until).map(([agent, work]) => [agent, work.doing]));
+		const working = new Map([...this.busy].filter(([, work]) => work.architectureId === architecture.architectureId && now < work.until).map(([agent, work]) => [agent, work]));
 		this.landed = this.landed.filter(event => now - Date.parse(event.at) < CHANGED_MS);
 		const events = [...this.known.events, ...this.landed.filter(event => event.architectureId === architecture.architectureId)];
 		const room = withWorking({ ...this.known, events }, working);

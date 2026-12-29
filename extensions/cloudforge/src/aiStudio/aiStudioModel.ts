@@ -307,7 +307,7 @@ export function bridgeProviderConfig(baseURL: string, models: readonly BridgeMod
 export const BRIDGE_CHAT_PATH = '/studio';
 
 /** Coding and web tools, and CloudForge tools that others cover, that only one kind of work needs, or that take long to learn. */
-const HEAVY_TOOL = /^(subagent|shell|glob|grep|webfetch|websearch|skill|cancel)$|cloudforge_(path|project|get_guide|service_graph|list_proposals|explain_resource|read_architecture_context|inspect_dependencies|preview_provider_upgrade|prepare_learning_task|get_topology_blueprint|scaffold_topology)$/;
+const HEAVY_TOOL = /^(subagent|shell|glob|grep|webfetch|websearch|skill|cancel)$|cloudforge_(path|project|ask_agents|get_guide|service_graph|list_proposals|explain_resource|read_architecture_context|inspect_dependencies|preview_provider_upgrade|prepare_learning_task|get_topology_blueprint|scaffold_topology)$/;
 const LIVE_TOOL = /cloudforge_live_\w+$/;
 
 /**
@@ -553,7 +553,7 @@ export type StudioEvent =
 	| { readonly type: 'compactionFailed'; readonly sessionID: string; readonly message: string }
 	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
 	/** `askedBy` is the session of a Builder that writes a part of this chat's project. */
-	| { readonly type: 'tool'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
+	| { readonly type: 'tool'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** The agents this call put to work, whenever something about them changes. */ readonly team?: readonly TeamMember[] }
 	/** A piece of a tool's input, while the model writes it. */
 	| { readonly type: 'toolInput'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name: string; readonly delta: string }
 	/** `askedBy` is the session of a helper agent this chat started. The answer goes to that session. */
@@ -561,6 +561,19 @@ export type StudioEvent =
 	| { readonly type: 'question'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly questions: readonly AgentQuestion[] }
 	| { readonly type: 'answered'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly skipped: boolean }
 	| { readonly type: 'disconnected'; readonly message: string };
+
+/** One of the agents that work for the chat (`Member` in cloudforge-agent/packages/cloudforge/src/studio.ts). */
+export interface TeamMember {
+	readonly agent: string;
+	readonly name: string;
+	readonly task: string;
+	readonly state: 'waiting' | 'working' | 'done' | 'failed';
+	/** The places in the list, from 1, of the agents whose reports it waits for. */
+	readonly after?: readonly number[];
+	readonly doing?: { readonly tool: string; readonly about?: string };
+	/** What it reported, or why it failed. Pages it wrote are in it. */
+	readonly report?: string;
+}
 
 /** One thing an agent asks. The person picks from the options or writes something else. */
 export interface AgentQuestion {
@@ -583,7 +596,7 @@ export function chatFill(usage: { readonly used: number; readonly limit: number;
 export type StudioItem =
 	| { readonly kind: 'user'; readonly id: string; readonly text: string; /** The elements of the canvas it is about. */ readonly tags?: readonly CanvasTag[]; readonly pictures?: readonly MessagePicture[] }
 	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string; /** When it began to think, and for how long it did, in milliseconds. */ readonly began?: number; readonly thought?: number }
-	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** How far it is, while it runs. */ readonly note?: string }
+	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** How far it is, while it runs. */ readonly note?: string; readonly team?: readonly TeamMember[] }
 	| { readonly kind: 'permission'; readonly id: string; readonly askedBy?: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** `over`: the agent stopped before anyone answered. */ readonly answer?: 'once' | 'always' | 'reject' | 'over' }
 	| { readonly kind: 'question'; readonly id: string; readonly askedBy?: string; readonly questions: readonly AgentQuestion[]; readonly state: 'waiting' | 'answered' | 'skipped'; readonly answer?: QuestionAnswer }
 	| { readonly kind: 'change'; readonly id: string; readonly change: ProposedChange; readonly state: 'waiting' | 'working' | 'applied' | 'discarded' | 'outdated' | 'undone' }
@@ -693,9 +706,11 @@ function upsert(items: readonly StudioItem[], id: string, kind: StudioItem['kind
 	return next;
 }
 
+const stopped = (team: readonly TeamMember[]): TeamMember[] => team.map(({ doing: _, ...member }) => member.state === 'done' || member.state === 'failed' ? member : { ...member, state: 'failed', report: 'It was stopped.' });
+
 /** Whatever still waits when a turn ends never reports back: a tool must not spin, and a button must not lead nowhere. */
 function settled(items: readonly StudioItem[]): readonly StudioItem[] {
-	return items.map(item => item.kind === 'tool' && item.status === 'running' ? { ...item, status: 'failed' as const }
+	return items.map(item => item.kind === 'tool' && item.status === 'running' ? { ...item, status: 'failed' as const, ...(item.team ? { team: stopped(item.team) } : {}) }
 		: item.kind === 'permission' && !item.answer ? { ...item, answer: 'over' as const }
 			: item.kind === 'question' && item.state === 'waiting' ? { ...item, state: 'skipped' as const }
 				: item);
@@ -742,7 +757,8 @@ export function applyEvent(transcript: Transcript, event: StudioEvent, now = Dat
 						name: event.name ?? base.name,
 						status: event.status === 'done' ? 'done' : event.status === 'failed' ? 'failed' : 'running',
 						input: event.input ?? base.input,
-						output
+						output,
+						...(event.team ?? base.team ? { team: event.status === 'done' || event.status === 'failed' ? stopped((event.team ?? base.team)!) : event.team ?? base.team } : {})
 					};
 				})
 			};
@@ -811,7 +827,7 @@ export function groupSteps(items: readonly StudioItem[], silent: (text: string) 
 		run = [];
 	};
 	for (const item of items) {
-		if (item.kind === 'tool' && item.status !== 'running' || item.kind === 'assistant' && silent(item.text) && item.reasoning.trim()) { run.push(item); } else { end(); out.push(item); }
+		if (item.kind === 'tool' && item.status !== 'running' && !item.team || item.kind === 'assistant' && silent(item.text) && item.reasoning.trim()) { run.push(item); } else { end(); out.push(item); }
 	}
 	end();
 	return out;
@@ -837,6 +853,7 @@ export function chatMarkdown(title: string, items: readonly StudioItem[]): strin
 	const parts = groupSteps(items).flatMap(item => item.kind === 'user' ? [`## You\n\n${item.text.trim()}${item.pictures?.length ? `\n\n_${item.pictures.length === 1 ? 'With a picture' : `With ${item.pictures.length} pictures`}_` : ''}`]
 		: item.kind === 'assistant' && item.text.trim() ? [`## CloudForge AI\n\n${item.text.trim()}`]
 			: item.kind === 'steps' ? [`_${stepsText(item.steps)}_`]
+				: item.kind === 'tool' && item.team ? [item.team.map(member => `_${member.name}: ${member.task.replace(/\s+/g, ' ').trim()}_${member.report ? `\n\n${member.report.replace(/^/gm, '> ')}` : ''}`).join('\n\n')]
 				: item.kind === 'tool' ? [`_${toolLabel(item.name)}${toolSubject(item.input) ? `: ${toolSubject(item.input)}` : ''}_`]
 					: item.kind === 'change' ? [`_Change: ${item.change.title} (${item.state === 'applied' ? 'on the canvas' : item.state})_`] : []);
 	return `# ${title}\n\n${parts.join('\n\n')}\n`;
@@ -867,6 +884,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 	cloudforge_build: 'Built the design',
 	cloudforge_apply_change: 'Put the change on the canvas',
 	cloudforge_project: 'Wrote the parts of the project',
+	cloudforge_ask_agents: 'Asked other agents',
 	cloudforge_submit_proposal: 'Sent a change for review',
 	cloudforge_scaffold_from_template: 'Proposed a template',
 	cloudforge_read_architecture_context: 'Read the architecture from the engine',
@@ -889,6 +907,7 @@ export function toolLabel(name: string, running = false): string {
 	if (running && name.endsWith('cloudforge_build')) { return 'Building the design'; }
 	if (running && name.endsWith('cloudforge_apply_change')) { return 'Putting the change on the canvas'; }
 	if (running && name === 'cloudforge_project') { return 'Writing the parts of the project'; }
+	if (running && name === 'cloudforge_ask_agents') { return 'Handing out the work'; }
 	if (TOOL_LABELS[name]) {
 		return TOOL_LABELS[name];
 	}
