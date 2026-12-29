@@ -2,15 +2,15 @@
 
 ## Where everything stands, 29 December 2026, midday
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8) are merged. Open: agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9, merge the agent first), and the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca the chat like the newest OpenCode (code 181, agent 42, orca 8), agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9), and the ready-made modules on the canvas (code 178, backend 84) are merged. Open: the drafts code 183 and backend 86 for more modules, which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
-| cloudforge-code | `main`, with 181 | 170 to 177, 179 to 181 |
-| cloudforge-backend | `main`, `762a2f42` | 79 to 83, 85 |
-| cloudforge-agent | `dev`, `b33013c9` | 38 to 42 |
+| cloudforge-code | `main`, with 182 | 170 to 182 |
+| cloudforge-backend | `main`, `e73645ff` | 79 to 85 |
+| cloudforge-agent | `dev`, `5502c868` | 38 to 43 |
 | cloudforge-templates | `main`, `f65c8eb7` | none |
-| cloudforge-orca | `main`, `4fee0560` | 7, 8 |
+| cloudforge-orca | `main`, `8995bff9` | 7 to 9 |
 
 One agent leads the chat and can hand parts to helpers, several full agents work in CloudForge Agents: read that table in `AGENTS.md` before you add an AI feature.
 
@@ -32,7 +32,7 @@ The Studio top bar keeps its height. On a wide window the Export bar stays on th
 
 ## Agents of the chat that work together, 29 December 2026
 
-Pull requests 182 here, 43 in cloudforge-agent and 9 in cloudforge-orca, open. The agent first: an older engine sends no list of agents and no team, and the chat then looks as before. No installer.
+Pull requests 182 here, 43 in cloudforge-agent and 9 in cloudforge-orca, merged on 29 December. An older engine sends no list of agents and no team, and the chat then looks as before. No installer.
 
 Dale asked for a list of the agents in the chat, hand-overs between them, and a better way from an empty project to a whole one with documents. Decisions 82 to 85, and 86 for CloudForge Agents.
 
@@ -44,7 +44,7 @@ Dale asked for a list of the agents in the chat, hand-overs between them, and a 
 - **From nothing:** a design that is asked for with nothing open starts in the new architecture by itself (`makeRoom`, `bringWaiting`). When that one is not empty, the message waits in the box as before.
 - **CopilotKit** was looked at and not taken in (decision 85).
 
-Checked in the cloud: extension 968 tests (2 skipped) and Studio 1,099, both type checks, the chat page in Chromium in light and dark, and the real engine with a stand-in model. Not tried: Windows, a real model. Whether a real model hands over at the right moments is the first thing to look at: the rule is "You lead the other agents of this chat" in `packages/cloudforge-plugin/choices.ts`.
+Checked in the cloud, joined with the modules of 178: extension 969 tests (2 skipped) and Studio 1,103, both type checks, the chat page in Chromium in light and dark, and the real engine with a stand-in model. Not tried: Windows, a real model. Whether a real model hands over at the right moments is the first thing to look at: the rule is "You lead the other agents of this chat" in `packages/cloudforge-plugin/choices.ts`.
 
 Next: show the text of a page while the Writer writes it, and let the person send a message to one helper while it works.
 
