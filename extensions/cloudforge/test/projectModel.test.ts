@@ -323,3 +323,21 @@ test('architectureForFile finds the architecture whose folder holds the file, no
 	assert.equal(architectureForFile('/p/architectures/linux-vm/main.tf', project, '/p', () => undefined)?.architectureId, 'vm');
 	assert.equal(architectureForFile('/p/architectures/linux-vm/main.tf', project, undefined, () => undefined), undefined);
 });
+
+test('adopted Terraform files belong only to their exact service-reported root after reopen', () => {
+	const parse = (root: string[]) => parseProjectResult({
+		workspaceId: 'w1', kind: 'project', displayName: 'demo', hasWorkspaceFile: true, repositories: [], unimportedFolders: [],
+		architectures: [
+			{ architectureId: 'a1', displayName: 'main', source: 'local', adoptedRoot: [] },
+			{ architectureId: 'a2', displayName: 'prod', source: 'local', adoptedRoot: root }
+		]
+	});
+	const project = parse(['env', 'prod'])!;
+	const owner = (relative: string) => architectureForFile('/demo/' + relative, project, '/demo', () => undefined)?.architectureId;
+	assert.equal(owner('main.tf'), 'a1');
+	assert.equal(owner('env/Prod/providers.tf'), 'a2');
+	assert.equal(owner('env/dev/main.tf'), undefined);
+	assert.equal(owner('env/prod/modules/child/main.tf'), undefined);
+	assert.equal(owner('architectures/prod/main.tf'), undefined);
+	assert.equal(parse(['..']), undefined);
+});
