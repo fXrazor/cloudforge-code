@@ -82,4 +82,11 @@ Use CloudForge Agents when several agents have to change things at the same time
 - **Ask for approval** and **Full access** are behind the hand in the message box, for each chat. An agent that another agent starts takes over that choice.
 - `/btw` opens a copy of the chat beside it. That copy can change things, with the same permissions.
 
+Type `@` in the message box there to name who takes a part:
+
+- **Reviewer**, **Writer** and your own agents work inside the chat and report to it. They are the fastest.
+- **Codex**, **Claude**, a second **CloudForge Agent** and other agents on your computer get a chat of their own. You can watch them, write to them and answer their questions there. Their report comes back to the chat that started them.
+
+For example: "Design a web shop with a database. Let @Codex check the network, and @Writer write the runbook with what comes out." The agent you write to leads: it plans, builds, hands out the parts, starts one after another where a part needs an earlier one, and tells you at the end who did what.
+
 **Agent Dashboard** at the left shows all agents: which ones need you, which ones work and which ones are done. A card says who leads the agent.

@@ -851,6 +851,7 @@ test('CloudForge Agents opens once, in a window of its own, and AI Studio has no
 	assert.match(String(panel.webview.html), /<main id="agents">/);
 	panel.say({ type: 'agentsHello' });
 	await s.until('the page is filled', () => panel.sent.some(message => /CloudForge Agents is not installed/.test(String(message.html))));
+	assert.ok(panel.sent.every(message => message.type !== 'agents' || Array.isArray(message.own)), 'with the agents the person added, for "@" there');
 	const before = panel.sent.length;
 	// A window that moved starts its page over and gets everything again.
 	panel.say({ type: 'agentsHello' });

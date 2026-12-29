@@ -896,7 +896,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (this.agentsPanel.title !== title) { this.agentsPanel.title = title; }
 		const places = this.host.places?.();
 		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>` : '';
-		const message = { type: 'agents', html: renderAgents(view), place, ready: view.state === 'ready', generation: view.generation };
+		const message = { type: 'agents', html: renderAgents(view), place, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
 		const text = JSON.stringify(message);
 		if (text === this.lastAgents) { return; }
 		this.lastAgents = text;
@@ -1759,7 +1759,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async readOwnAgents(): Promise<void> {
 		this.ownAgents = await ownAgents(ownAgentsFolder(this.dataRoot()));
-		if (!this.dead) { this.render(); }
+		if (!this.dead) { this.render(); this.renderAgentsWindow(); }
 	}
 
 	private async readParts(): Promise<void> {

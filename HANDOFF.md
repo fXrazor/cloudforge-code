@@ -2,7 +2,7 @@
 
 ## Where everything stands, 29 December 2026, midday
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8) are merged. Open: agents of the chat that hand work to each other (next section: code 182, agent 43, merge the agent first), and the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8) are merged. Open: agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9, merge the agent first), and the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
@@ -32,9 +32,11 @@ The Studio top bar keeps its height. On a wide window the Export bar stays on th
 
 ## Agents of the chat that work together, 29 December 2026
 
-Pull request 182 here and 43 in cloudforge-agent, open. The agent first: an older engine sends no list of agents and no team, and the chat then looks as before. No installer.
+Pull requests 182 here, 43 in cloudforge-agent and 9 in cloudforge-orca, open. The agent first: an older engine sends no list of agents and no team, and the chat then looks as before. No installer.
 
-Dale asked for a list of the agents in the chat, hand-overs between them, and a better way from an empty project to a whole one with documents. Decisions 82 to 85.
+Dale asked for a list of the agents in the chat, hand-overs between them, and a better way from an empty project to a whole one with documents. Decisions 82 to 85, and 86 for CloudForge Agents.
+
+- **CloudForge Agents:** "@" lists the Reviewer, the Writer, the person's own agents and the agent programs on the computer. This panel sends the names of the own agents into the frame (`cloudforge-agents-own` in `src/aiStudio/agentsView.ts`). The rest is in cloudforge-orca (`docs/reference/cloudforge-edition.md`) and in the skill `cloudforge-live-editing` of cloudforge-agent. Tried in the real window on Linux with a stand-in model.
 
 - **List of agents:** the menu in the message box has "Leads this chat" and "Takes a part when you name it". "@" offers the same agents in the side panel and on the canvas. `matesNote` tells the engine whom the person named.
 - **Who does what:** a card in the chat (`src/aiStudio/agentTeam.ts`) with waiting, working, done and the report. The engine sends the team with the tool call, and it is still there when a chat is opened again. On the canvas each agent stands at the block it looks at (`showTeam`).

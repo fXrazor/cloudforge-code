@@ -111,6 +111,8 @@ ${AGENTS_CSS}${PLACES_CSS}</style>
 	// The interface needs a moment to load. Until it is there, the window shows this page in the theme of the workbench.
 	let covered;
 	function uncover() { clearTimeout(covered); covered = undefined; cover.hidden = true; }
+	// The agents a person added take part there too, so "@" lists them.
+	const tellOwn = () => { if (frame) { frame.node.contentWindow.postMessage({ type: 'cloudforge-agents-own', names: studio.own || [] }, frame.origin); } };
 	// One frame per server; a new server needs a new address.
 	function frameAgents() {
 		if (frame && frame.generation !== (studio.ready ? studio.generation : 0)) { frame.node.remove(); frame = undefined; }
@@ -148,7 +150,7 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 		if (frame && event.source === frame.node.contentWindow) {
 			// The page in the frame can say that it is connected, which project was chosen, and ask to open a web link. CloudForge checks both.
 			if (event.origin !== frame.origin) { return; }
-			if (m.type === 'cloudforge-agents-ready') { uncover(); vscode.postMessage({ type: 'agentsReady' }); }
+			if (m.type === 'cloudforge-agents-ready') { uncover(); tellOwn(); vscode.postMessage({ type: 'agentsReady' }); }
 			if (m.type === 'cloudforge-agents-place' && typeof m.worktree === 'string') { vscode.postMessage({ type: 'agentsPlace', text: m.worktree }); }
 			if (m.type === 'cloudforge-agents-open' && typeof m.url === 'string') { vscode.postMessage({ type: 'agentsOpen', text: m.url }); }
 			return;
@@ -163,6 +165,7 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 		}
 		studio = m;
 		frameAgents();
+		tellOwn();
 	});
 	vscode.postMessage({ type: 'agentsHello' });
 }());
