@@ -2,7 +2,7 @@
 
 ## Where everything stands, 29 December 2026, morning
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on, and the chat like the newest OpenCode (next section, code and agent). Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on, and the chat like the newest OpenCode (next section: code 181, agent 42 and a pull request in cloudforge-orca). Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
@@ -34,19 +34,22 @@ The Studio top bar keeps its height. On a wide window the Export bar stays on th
 
 Pull request 181 here and 42 in cloudforge-agent, not merged. Merge the agent first: this one asks its engine to rename, delete and take pictures. No installer.
 
-Dale asked to bring in what OpenCode offers, and its screens. New in the chat of the workbench:
+Dale asked to bring in what OpenCode offers, and its screens, and on 29 December also side questions, approving by itself as an option, and the same for CloudForge Agents. New in the chat of the workbench:
 
 - **Conversation:** the title of the chat with a menu (rename, copy, save, copy to go on in, go back, delete), steps in one line that opens, "Thought for 26 s", a copy button, and tables. Earlier chats show their steps too.
 - **Chats:** a list beside the chat (clock at the top), all projects, a dot for what is new, rename and delete.
 - **Message box:** "+", pictures (choose, paste, drop), "/" for commands. `cloudforge.aiStudio.followUps` chooses whether a message waits for the answer or goes at once.
 - **Notice** when an answer is ready or a question waits and the chat is not in view (`cloudforge.aiStudio.notify`).
+- **Side questions** (`/btw`, `src/aiStudio/sideQuestions.ts`): a panel beside the chat. The engine refuses every CloudForge tool there that is not on its list of reading tools (`packages/core/src/session/side.ts` in cloudforge-agent). A new tool that only reads has to be added to that list by hand.
+- **Approve by itself** (shield above the message box, `/approve`, setting `cloudforge.aiStudio.autoApprove`, off at first). What still asks: decision 79.
+- **CloudForge Agents**: the board of all agents is on from the start and says who leads whom. That is in cloudforge-orca and works without the other two. "Ask for approval" there ran every command of our agents without asking; the fix is `asksForCommands` in the plugin of cloudforge-agent (decision 81).
 - **Pictures through CloudForge's own models**, only for models that can see (`pictures` in `src/ai/model.ts`).
 
-Where: `src/aiStudio/aiStudioView.ts` (page), `contextView.ts` (list), `aiStudioModel.ts` (steps, pictures, Markdown), `aiStudio.ts` (the rest), `placesView.ts` (`placeNear`: from a folder to its architecture). The canvas uses the same conversation with its own style in `studioAssistant.css`. Why, and what was left out: decisions 74 to 77 in `docs/cloudforge/agent-and-quiz-studio.md`. For users: `docs/cloudforge/user-guide/the-chat.md`.
+Where: `src/aiStudio/aiStudioView.ts` (page), `contextView.ts` (list), `aiStudioModel.ts` (steps, pictures, Markdown), `aiStudio.ts` (the rest), `placesView.ts` (`placeNear`: from a folder to its architecture). The canvas uses the same conversation with its own style in `studioAssistant.css`. Why, and what was left out: decisions 74 to 81 in `docs/cloudforge/agent-and-quiz-studio.md`. For users: `docs/cloudforge/user-guide/the-chat.md`.
 
 The script of the chat page is put together from several files in one scope. A name used twice stops the whole page; a test in `aiStudio.test.ts` now catches that.
 
-Checked: 963 tests of the extension (2 skipped), 1,099 of the Studio, both type checks, the Studio build, 9 of the engine's API, and the page clicked through in Chromium, dark and light, 400 to 1280 pixels wide. Not tried: Windows, the running app, a real model.
+Checked: 965 tests of the extension (2 skipped), 1,099 of the Studio before the side questions (nothing changed there since), both type checks, the Studio build, 11 of the engine's API, 20 of its plugin, and the page clicked through in Chromium, dark and light, 400 to 1280 pixels wide. CloudForge Agents was built on Linux with this engine and a stand-in model: asking before a command, full access, "/btw", and one agent that starts another and shows on the board. Not tried: Windows, the running app, a real model.
 
 ## Export bar drops under on a narrow window, 28 December 2026
 
