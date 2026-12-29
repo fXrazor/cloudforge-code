@@ -1,20 +1,22 @@
 # CloudForge Code OSS handoff
 
-## Where everything stands, 28 December 2026, evening
+## Where everything stands, 29 December 2026, morning
 
-Start here when you take over: Claude, Codex, Antigravity or a person. Everything open at 17:30 is merged, except the OpenCode work, which has its own thread and is not in here. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
-| Repository | Branch | Pull requests of today |
+| Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
-| cloudforge-code | `main` | 170 to 175 |
-| cloudforge-backend | `main` | 79 to 82 |
-| cloudforge-agent | `dev` | 38, 39 |
+| cloudforge-code | `main`, with 177 | 170 to 177, 179, 180 |
+| cloudforge-backend | `main`, `762a2f42` | 79 to 83, 85 |
+| cloudforge-agent | `dev`, `2b846ed4` | 38 to 41 |
 | cloudforge-templates | `main`, `f65c8eb7` | none |
-| cloudforge-orca | `main`, `ba85f78e` | none |
+| cloudforge-orca | `main`, `5e820075` | 7 |
+
+One agent works in the chat, several agents work in CloudForge Agents: read that table in `AGENTS.md` before you add an AI feature.
 
 These belong together. Build an installer from all of them, never from one alone: the desktop sends `allowSecrets`, which an older engine refuses.
 
-The sections of 28 December below were written on their own branches. Where one says "draft", "open", "not merged" or "merge the backend first", that is done.
+The sections of 28 December below were written on their own branches. Where one says "draft", "open", "not merged" or "merge the backend first", that is done. The same goes for the handoff in cloudforge-agent.
 
 Settled while joining, so that nobody undoes it:
 
@@ -46,6 +48,22 @@ Antigravity, branch `fXrazor/fix-missing-recent-workspace` (worktree `E:\Orca\Cl
 - **Test:** updated `src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` to assert `warnings: []`, `infos: []`, and `traces: 1`.
 - **Checks:** `corepack pnpm run transpile-client` and `.\scripts\test.bat --run src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` (35 passing). Not run: full typecheck, other suites, packaged Windows installer.
 - **Next:** included in the next Windows installer build alongside the rest of the 28 December `main` commits.
+
+## What fills the chat, earlier chats and how much a model thinks, 28 December 2026
+
+Merged on 29 December: code 177, agent 41, orca 7 and backend 85. No installer. Dale asked for the options of the newest OpenCode app in the workbench chat. Reasons: decisions 68 to 73.
+
+**One agent or several** (decision 73, Dale's word): the chat is one agent, everything with several agents belongs in CloudForge Agents. The table for it is in `AGENTS.md`, and our agents are told which of the two places they are in. Orca is at its version of 28 December (`e299b6c6f8`). Build an installer from all of them together. Checked on Linux with a stand-in model: the server starts, this app's calls and the design run work, and one agent started another that got its task. Not tried: Windows, a real model.
+
+- **Context page** (`src/aiStudio/contextView.ts`). A click on the ring under the message box, then "See what fills it". It shows how full the chat is, a map of the parts, what each call of the model added, and every part in tokens. It sits beside the conversation from 760 px, and over it in the side bar. The switches stay on the page "Skills and tokens" of 27 December.
+- **Earlier chats** have a list with a search and days, instead of an input box and a quick pick. A chat made with a Claude or ChatGPT sign-in opens again: before, only chats with CloudForge's own models did. When its model is gone, the chat opens and goes on with the chosen one.
+- **How much the model thinks** is a choice next to the model, for models that have levels. It is kept for each model.
+- **Models and agents** (`src/aiStudio/chatPickers.ts`) open as a short list above the message box, with a search. Favourites (the star) come first, then the last five models used. Agents say what they are for. The dialog with prices and connections stays behind "All models", with the same favourites.
+- **Send now.** Ctrl+Enter, or the button on a waiting message, gives it to an agent that is at work. The agent reads it before its next step.
+- **An installed OpenCode keeps its CloudForge chats in a file of their own** (decision 72). Dale found chats about an architecture in the official OpenCode app. It stays on offer in CloudForge Agents, like Codex, because Dale wants to connect to the programs on the computer.
+- **An older engine still works**: without `context` the page has no numbers, without `levels` there is no choice.
+- **Checked:** both type checks, 951 extension tests (2 skipped), the Studio build, and the engine bundle on Linux. The page in Chromium, with sample numbers, in dark, light, wide and 260 px. Not tried: Windows, a real model, the canvas menu in a running app.
+- **Possible next:** one list with the chats of all projects. Now it holds those of the open architecture.
 
 ## Clearer block-add feedback and calm animation, 28 December 2026
 

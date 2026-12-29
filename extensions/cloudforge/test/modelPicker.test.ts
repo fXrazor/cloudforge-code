@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BridgeModel } from '../src/aiStudio/aiStudioModel.ts';
+import { choiceGroups, withFavourite, withRecent } from '../src/aiStudio/chatPickers.ts';
 import { buildModelPicker, openRouterName, pickerModel } from '../src/aiStudio/modelPicker.ts';
 
 test('a model says where it comes from, who made it and what it costs', () => {
@@ -36,4 +37,15 @@ test('the dialog groups models by maker, counts each source and escapes names', 
 	assert.deepEqual([...html.matchAll(/data-kind="([^"]*)".*?class="count">(\d+)/g)].map(match => match.slice(1)), [['', '3'], ['free', '1'], ['Claude', '1'], ['OpenRouter', '2']]);
 	assert.deepEqual([...html.matchAll(/data-value="(\d)"[^>]*aria-selected="true"/g)].map(match => match[1]), ['1']);
 	assert.ok(html.includes('&lt;b&gt;') && !html.includes('<b>') && html.includes('1M tokens') && !html.includes('<footer>'));
+});
+
+test('favourites come first, then the recent ones, and each model stands in one place', () => {
+	const choices = ['a', 'b', 'c', 'd'].map(value => ({ value, name: value, group: value < 'c' ? 'Claude' : 'OpenRouter' }));
+	assert.deepEqual(choiceGroups(choices, ['c', 'gone'], ['c', 'a']).map(group => [group.name, group.rows.map(row => row.value + (row.starred ? '*' : ''))]), [['Favourites', ['c*']], ['Recent', ['a']], ['Claude', ['b']], ['OpenRouter', ['d']]]);
+	assert.deepEqual(withFavourite(withFavourite(['a'], 'b'), 'a'), ['b']);
+	assert.deepEqual(withRecent(['a', 'b', 'c', 'd', 'e'], 'c'), ['c', 'a', 'b', 'd', 'e']);
+	assert.equal(withRecent(['a', 'b', 'c', 'd', 'e'], 'f').length, 5);
+	const html = buildModelPicker('n', 'x', 'Model', [{ value: '1', name: 'Opus', source: 'Claude' }, { value: '2', name: 'GPT', source: 'ChatGPT' }], '1', [], ['2'], ['2', '1']);
+	assert.deepEqual([...html.matchAll(/<h2>(.*?)<\/h2>/g)].map(match => match[1]), ['Favourites', 'Recent', 'Claude', 'ChatGPT']);
+	assert.equal(html.match(/class="star" aria-pressed="true"/g)?.length, 2);
 });

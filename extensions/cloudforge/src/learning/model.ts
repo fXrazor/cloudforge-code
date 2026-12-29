@@ -1054,7 +1054,7 @@ export function renderAiConnections(state: AiConnections): string {
 	</section>
 	<section class="entry">
 		<h3>Agents</h3>
-		${row('<strong>Model for the parts of a project</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. Several agents write a whole project at the same time, so a faster model helps here.`, button('helperModel', 'Change'))}
+		${row('<strong>Model for the parts of a project</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. The parts of a whole project are written at the same time, so a faster model helps here.`, button('helperModel', 'Change'))}
 		${row('<strong>Your own agents</strong>', `${state.ownAgents?.length ? `${state.ownAgents.map(escapeHtml).join(', ')}.` : 'None yet.'} Each one is a Markdown file with instructions.`, button('addAgent', 'Add an agent') + button('agentsFolder', 'Open the folder'))}
 	</section>`;
 }

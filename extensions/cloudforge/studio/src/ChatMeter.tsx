@@ -6,8 +6,8 @@
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import type { ChatFill } from '../../src/canvas/studioAi.ts';
 
-/** How full the chat is, with the two ways to make room. */
-export function ChatMeter({ fill, busy, compact, fresh }: { fill: ChatFill; busy: boolean; compact: () => void; fresh: () => void }) {
+/** How full the chat is, what fills it, and the two ways to make room. */
+export function ChatMeter({ fill, busy, show, compact, fresh }: { fill: ChatFill; busy: boolean; show: () => void; compact: () => void; fresh: () => void }) {
 	const label = fill.working ? 'Summing up…' : fill.percent + '%';
 	return <Dropdown.Root modal={false}>
 		<Dropdown.Trigger className={'sa-meter' + (fill.near ? ' is-near' : '')} title={fill.text} aria-label={`The chat is ${fill.percent}% full`}>
@@ -15,6 +15,7 @@ export function ChatMeter({ fill, busy, compact, fresh }: { fill: ChatFill; busy
 		</Dropdown.Trigger>
 		<Dropdown.Content className="sa-meter-menu" side="top" align="end" sideOffset={6} onKeyDown={event => event.stopPropagation()}>
 			<p>{fill.text}</p>
+			<Dropdown.Item onSelect={show}>See what fills it</Dropdown.Item>
 			<Dropdown.Item disabled={busy || fill.working} onSelect={compact}>Sum up now</Dropdown.Item>
 			<Dropdown.Item disabled={busy} onSelect={fresh}>Start a new chat</Dropdown.Item>
 		</Dropdown.Content>

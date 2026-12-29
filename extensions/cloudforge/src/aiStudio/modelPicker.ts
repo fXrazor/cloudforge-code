@@ -7,6 +7,7 @@
 // the window. Pure, tested with `node --test`.
 
 import { escapeHtml } from '../agent/agentModel.ts';
+import { STAR } from './chatPickers.ts';
 import { sourceLabel, type BridgeModel } from './aiStudioModel.ts';
 
 /** One model in the dialog. */
@@ -56,17 +57,18 @@ function tokens(count: number): string {
 	return count >= 1e6 ? `${Number((count / 1e6).toFixed(1))}M` : `${Math.round(count / 1000)}K`;
 }
 
-function row(model: PickerModel, index: number, current: string | undefined): string {
+function row(model: PickerModel, index: number, current: string | undefined, starred: boolean): string {
 	const about = model.price ?? (model.local ? `On this computer${model.sizeBytes ? `, ${(model.sizeBytes / 1e9).toFixed(1)} GB` : ''}` : '');
 	const kinds = [model.source, ...(model.price === FREE ? ['free'] : []), ...(model.local ? ['local'] : [])];
 	return `<div class="model" role="option" id="m${index}" data-value="${escapeHtml(model.value)}" data-kinds="${escapeHtml(JSON.stringify(kinds))}" data-text="${escapeHtml([model.name, model.maker, model.source, model.add, about].join(' ').toLowerCase())}" aria-selected="${model.value === current}">`
 		+ `<span class="who"><span class="name">${escapeHtml(model.name)}</span>${model.value === current ? '<span class="tag now">In use</span>' : ''}${model.price === FREE ? '<span class="tag">Free</span>' : ''}${model.tools === false ? '<span class="tag warn" title="It can answer, but it cannot read or change your architecture.">Chat only</span>' : ''}</span>`
 		+ `<span class="context">${model.context ? `<span title="How much it can read at once">${tokens(model.context)} tokens</span>` : ''}</span>`
-		+ `<span class="about">${model.price === FREE ? '' : escapeHtml(about)}</span></div>`;
+		+ `<span class="about">${model.price === FREE ? '' : escapeHtml(about)}</span>`
+		+ `<button class="star" aria-pressed="${starred}" title="Favourite" aria-label="Favourite: ${escapeHtml(model.name)}">${STAR}</button></div>`;
 }
 
 /** The whole page: the search, where models come from on the left, and the models under their maker. */
-export function buildModelPicker(nonce: string, cspSource: string, title: string, models: readonly PickerModel[], current: string | undefined, actions: readonly PickerAction[]): string {
+export function buildModelPicker(nonce: string, cspSource: string, title: string, models: readonly PickerModel[], current: string | undefined, actions: readonly PickerAction[], favourites: readonly string[] = [], recent: readonly string[] = []): string {
 	const headings = new Map<string, PickerModel[]>();
 	for (const model of models) {
 		const heading = model.maker ? `${model.source} · ${model.maker}` : model.source;
@@ -76,6 +78,8 @@ export function buildModelPicker(nonce: string, cspSource: string, title: string
 	for (const model of models) { sources.set(model.source, (sources.get(model.source) ?? 0) + 1); }
 	const kind = (value: string, label: string, count: number) => count ? `<button class="kind" data-kind="${escapeHtml(value)}" aria-pressed="${value === ''}"><span>${escapeHtml(label)}</span><span class="count">${count}</span></button>` : '';
 	let index = 0;
+	const find = (values: readonly string[]) => values.flatMap(value => models.find(model => model.value === value) ?? []);
+	const section = (heading: string, group: readonly PickerModel[], short = false) => group.length ? `<section role="group" aria-label="${escapeHtml(heading)}"${short ? ' data-short' : ''}><h2>${escapeHtml(heading)}</h2>${group.map(model => row(model, index++, current, favourites.includes(model.value))).join('')}</section>` : '';
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -101,7 +105,7 @@ button { font: inherit; cursor: pointer; color: var(--vscode-foreground); }
 .kind[aria-pressed=true] .count { color: inherit; }
 #list { flex: 1; min-width: 0; overflow-y: auto; padding: 0 20px 12px 12px; }
 h2 { position: sticky; top: 0; margin: 0; padding: 12px 10px 6px; font-size: 0.92em; font-weight: 600; background: var(--vscode-editor-background); }
-.model { display: grid; grid-template-columns: minmax(0, 1fr) 110px minmax(0, 260px); gap: 12px; align-items: center; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.model { display: grid; grid-template-columns: minmax(0, 1fr) 110px minmax(0, 260px) 24px; gap: 12px; align-items: center; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
 .model:hover { background: var(--vscode-list-hoverBackground); }
 .model.at .context, .model.at .about { color: inherit; }
 .name, .about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -109,18 +113,21 @@ h2 { position: sticky; top: 0; margin: 0; padding: 12px 10px 6px; font-size: 0.9
 .who { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .tag { flex: none; padding: 1px 7px; border-radius: 8px; font-size: 0.85em; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .tag.warn { background: transparent; border: 1px solid var(--vscode-editorWarning-foreground); color: inherit; }
+button.star { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--vscode-descriptionForeground); }
+button.star svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; }
+button.star[aria-pressed=true] { color: #8b5cf6; } button.star[aria-pressed=true] svg { fill: currentColor; }
 #none { padding: 24px 10px; }
 footer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent)); }
 footer button { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--vscode-foreground) 18%, transparent); border-radius: 6px; background: transparent; }
 footer button:hover { border-color: var(--vscode-focusBorder); background: var(--vscode-list-hoverBackground); }
-@media (max-width: 720px) { .context { display: none; } .model { grid-template-columns: minmax(0, 1fr) minmax(0, 180px); } nav { flex-basis: 150px; padding-left: 10px; } }
+@media (max-width: 720px) { .context { display: none; } .model { grid-template-columns: minmax(0, 1fr) minmax(0, 180px) 24px; } nav { flex-basis: 150px; padding-left: 10px; } }
 </style>
 </head>
 <body>
 <input id="find" type="text" role="combobox" aria-expanded="true" aria-controls="list" aria-label="${escapeHtml(title)}" placeholder="Search by name, maker or price" autocomplete="off" spellcheck="false">
 <div class="columns">
 <nav aria-label="Where models come from">${kind('', 'All models', models.length)}${kind('free', 'Free', models.filter(m => m.price === FREE).length)}${kind('local', 'On this computer', models.filter(m => m.local).length)}<hr>${[...sources].map(([source, count]) => kind(source, source, count)).join('')}</nav>
-<div id="list" role="listbox" aria-label="Models">${[...headings].map(([heading, group]) => `<section role="group" aria-label="${escapeHtml(heading)}"><h2>${escapeHtml(heading)}</h2>${group.map(model => row(model, index++, current)).join('')}</section>`).join('')}<p id="none" role="status" hidden>No model fits. Try another word, or choose All models.</p></div>
+<div id="list" role="listbox" aria-label="Models">${section('Favourites', find(favourites), true)}${section('Recent', find(recent.filter(value => !favourites.includes(value))), true)}${[...headings].map(([heading, group]) => section(heading, group)).join('')}<p id="none" role="status" hidden>No model fits. Try another word, or choose All models.</p></div>
 </div>
 ${actions.length ? `<footer>${actions.map(action => `<button data-action="${escapeHtml(action.value)}">${escapeHtml(action.label)}</button>`).join('')}</footer>` : ''}
 <script nonce="${nonce}">
@@ -130,7 +137,7 @@ ${actions.length ? `<footer>${actions.map(action => `<button data-action="${esca
 	const rows = [...document.querySelectorAll('.model')];
 	const kinds = [...document.querySelectorAll('.kind')];
 	let kind = '', at;
-	const shown = () => rows.filter(row => !row.hidden);
+	const shown = () => rows.filter(row => !row.hidden && !row.closest('section').hidden);
 	function go(row, block) {
 		at?.classList.remove('at');
 		at = row;
@@ -139,7 +146,7 @@ ${actions.length ? `<footer>${actions.map(action => `<button data-action="${esca
 	function filter() {
 		const words = find.value.toLowerCase().split(/\\s+/).filter(Boolean);
 		for (const row of rows) { row.hidden = !!kind && !JSON.parse(row.dataset.kinds).includes(kind) || !words.every(word => row.dataset.text.includes(word)); }
-		for (const section of document.querySelectorAll('section')) { section.hidden = !section.querySelector('.model:not([hidden])'); }
+		for (const section of document.querySelectorAll('section')) { section.hidden = 'short' in section.dataset && (!!kind || words.length > 0) || !section.querySelector('.model:not([hidden])'); }
 		const left = shown();
 		document.getElementById('none').hidden = left.length > 0;
 		go(left.find(row => row.getAttribute('aria-selected') === 'true') || left[0], 'center');
@@ -157,7 +164,12 @@ ${actions.length ? `<footer>${actions.map(action => `<button data-action="${esca
 	});
 	document.addEventListener('click', e => {
 		const row = e.target.closest('.model'), button = e.target.closest('button');
-		if (row) { vscode.postMessage({ type: 'model', value: row.dataset.value }); }
+		if (button?.classList.contains('star')) {
+			const on = button.getAttribute('aria-pressed') !== 'true';
+			for (const other of rows) { if (other.dataset.value === row.dataset.value) { other.querySelector('.star').setAttribute('aria-pressed', String(on)); } }
+			vscode.postMessage({ type: 'favourite', value: row.dataset.value });
+			find.focus();
+		} else if (row) { vscode.postMessage({ type: 'model', value: row.dataset.value }); }
 		else if (button?.dataset.action) { vscode.postMessage({ type: 'action', value: button.dataset.action }); }
 		else if (button) {
 			kind = button.dataset.kind;

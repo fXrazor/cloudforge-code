@@ -193,6 +193,9 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 		{ method: 'settings.mutateAgentLaunch', params: { type: 'default', agent: AGENT } },
 		{ method: 'settings.update', params: { botsEnabled: false } }
 	],
+	// The OpenCode a person installed can work here too. Its chats go into a file of their own beside its usual one: else each
+	// chat about an architecture shows up in the OpenCode app, among all their other work. The name is one that Orca looks for.
+	'own-chats': [{ method: 'settings.mutateAgentLaunch', params: { type: 'environment-set', agent: 'opencode', name: 'OPENCODE_DB', value: 'opencode-cloudforge.db' } }],
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
 

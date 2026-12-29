@@ -22,8 +22,8 @@ for (const file of ['cloudforge-agent', 'cloudforge-agent.exe', 'plugin/index.js
 writeFileSync(join(dist, 'studio', 'cloudforge-agent-studio.cjs'), 'module.exports = globalThis.__engine;');
 
 type Message = Record<string, unknown>;
-interface Fake { starts: number; prompts: { session: string; text: string }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean; folder?: string; options?: Message; agents: string[]; replies: unknown[][]; /** What the engine lists on the next polls, before its plugins have loaded. */ loading: { id: string; name: string }[][] }
-const engine: Fake = { starts: 0, prompts: [], sessions: new Map(), switched: [], keepsSessions: true, agents: [], replies: [], loading: [] };
+interface Fake { chats: Message[] & { title: string }[]; context?: unknown; levels?: string[]; refuses?: boolean; starts: number; prompts: { session: string; text: string; now?: boolean }[]; sessions: Map<string, string>; switched: string[]; die?: (reason?: string) => void; emit?: (event: Message) => void; keepsSessions: boolean; folder?: string; options?: Message; agents: string[]; replies: unknown[][]; /** What the engine lists on the next polls, before its plugins have loaded. */ loading: { id: string; name: string }[][] }
+const engine: Fake = { starts: 0, prompts: [], sessions: new Map(), switched: [], keepsSessions: true, agents: [], replies: [], loading: [], chats: [] };
 let bridgeModels: string[] = ['one', 'two'];
 let answers: (string | undefined)[] = [];
 /** What the person picks from a list or writes in a box. */
@@ -43,14 +43,15 @@ let signedIn: 'none' | 'found' | 'used' = 'none';
 		supportsContextLease: true,
 		connect: () => ({
 			agents: async () => engine.loading.shift() ?? [{ id: 'architect', name: 'Architect' }, { id: 'teach', name: 'Teach' }, { id: 'build', name: 'Build' }],
-			models: async () => ({ models: [...(late-- > 0 ? [] : bridgeModels).map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
+			models: async () => ({ models: [...(late-- > 0 ? [] : bridgeModels).map(id => ({ providerID: 'cloudforge', id: `test-${id}`, name: id, ...(engine.levels ? { levels: engine.levels } : {}) })), ...(signedIn === 'used' ? [{ providerID: 'openai', id: 'gpt', name: 'GPT' }] : [])] }),
 			accounts: async () => [{ id: 'chatgpt', providerID: 'openai', name: 'ChatGPT (Codex)', connected: signedIn === 'used' }],
 			connectLocal: async () => { if (signedIn !== 'found') { return []; } signedIn = 'used'; return ['chatgpt']; },
 			create: async ({ agent }: { agent: string }) => { engine.agents.push(agent); const id = `s${engine.sessions.size + 1}`; engine.sessions.set(id, id); return { id }; },
-			read: async (id: string) => { if (!engine.sessions.has(id)) { throw new Error('gone'); } return { items: [] }; },
-			history: async () => [], branch: async () => ({ id: 'b' }),
-			prompt: async (session: string, text: string) => { engine.prompts.push({ session, text }); engine.emit?.({ type: 'busy', sessionID: session }); },
-			switchModel: async (_: string, model: { id: string }) => { engine.switched.push(model.id); },
+			read: async (id: string) => { const kept = engine.chats.find(chat => chat.id === id); if (kept) { return kept; } if (!engine.sessions.has(id)) { throw new Error('gone'); } return { items: [] }; },
+			history: async (search?: string) => engine.chats.filter(chat => chat.title.includes(search ?? '')), branch: async (id: string) => { engine.chats.push({ ...engine.chats.find(chat => chat.id === id)!, id: id + '-copy', elsewhere: false }); return { id: id + '-copy' }; },
+			context: async () => engine.context,
+			prompt: async (session: string, text: string, now?: boolean) => { if (now && engine.refuses) { throw new Error('no'); } engine.prompts.push({ session, text, ...(now ? { now } : {}) }); engine.emit?.({ type: 'busy', sessionID: session }); },
+			switchModel: async (_: string, model: { id: string; level?: string }) => { engine.switched.push(model.level ? `${model.id} ${model.level}` : model.id); },
 			switchAgent: async () => undefined, interrupt: async () => undefined, reply: async (session: string, id: string, decision: string) => { engine.replies.push([session, id, decision]); },
 			answer: async (session: string, id: string, answer: unknown) => { engine.replies.push([session, id, answer]); }, skip: async (session: string, id: string) => { engine.replies.push([session, id, 'skip']); },
 			events: (listener: (event: Message) => void) => new Promise<void>((resolve, reject) => { engine.emit = listener; engine.die = reason => reason ? reject(new Error(reason)) : resolve(); }),
@@ -175,6 +176,8 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	let last: Message = {};
 	const parts = new Map<string, string>();
 	const quiz = new Map<string, string>();
+	let listed: { name: string; rows: { value: string }[] }[] = [];
+	const aside = new Map<string, string>(); let asidePage = '';
 	const given: string[] = [];
 	provider.resolveWebviewView({ onDidDispose: () => new Disposable(() => undefined), webview: {
 		cspSource: 'x', onDidReceiveMessage: (fn: typeof post) => { post = fn; return new Disposable(() => undefined); },
@@ -182,6 +185,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 			if (message.type === 'prefill') { given.push(String(message.text)); }
 			// As the page does: opening a tab is said back.
 			if (message.type === 'tab') { post({ type: 'tab', text: message.tab }); }
+			if (message.type === 'choices') { listed = message.groups as typeof listed; }
 			if (message.type !== 'render') { return; }
 			last = message;
 			const take = (into: Map<string, string>, { order, changed }: { order: string[]; changed: Record<string, string> }) => {
@@ -189,6 +193,7 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 				for (const [key, html] of Object.entries(changed)) { into.set(key, html); }
 			};
 			take(parts, message as never);
+			if (message.aside) { const beside = message.aside as { page: string; order: string[]; changed: Record<string, string> }; if (asidePage !== beside.page) { aside.clear(); asidePage = beside.page; } take(aside, beside); } else { aside.clear(); asidePage = ''; }
 			if (message.study) { take(quiz, message.study as never); }
 		}
 	} });
@@ -198,8 +203,9 @@ async function open(workspaceState = memento(), models = ['one', 'two'], hasProj
 	const quizText = () => [...quiz.values()].join('\n');
 	await until('the engine is ready', () => last.canSend === true);
 	return {
-		studio, storage, text, quizText, say, until, given, contexts, workspaceState,
+		studio, storage, text, quizText, beside: () => [...aside.values()].join('\n'), say, until, given, contexts, workspaceState,
 		get last() { return last; },
+		listed: () => listed.map(group => `${group.name}: ${group.rows.map(row => row.value).join(' ')}`),
 		async chat(message: string) { const n = engine.prompts.length; say({ type: 'send', text: message }); await until(`"${message}" is sent`, () => engine.prompts.length > n); const { session } = engine.prompts.at(-1)!; engine.emit!({ type: 'text', sessionID: session, messageID: 'm' + n, delta: `Answer to ${message}` }); engine.emit!({ type: 'idle', sessionID: session }); await until('the answer shows', () => text().includes(`Answer to ${message}`) && last.busy === false); },
 		show() { shown = true; changed.fire(); },
 		empty() { graph = { ...graph, architectureId: 'empty', nodes: [] }; changed.fire(); },
@@ -897,5 +903,111 @@ test('documents alone are made at once when asked for, and wait for a click when
 	await build(s, 'Build a private web shop without docs', 'Fine. <page type="note" title="Half', '');
 	assert.doesNotMatch(engine.prompts.at(-1)!.text, /<page/);
 	assert.match(s.text(), /stopped in the middle of a page/);
+	s.studio.dispose();
+});
+
+const kept = (id: string, change: Message = {}) => ({ id, title: id, updated: Date.now(), elsewhere: false, items: [{ kind: 'user', id: 'u1', text: `Question of ${id}` }], model: { id: 'test-one', providerID: 'cloudforge' }, ...change });
+
+test('earlier chats are listed and searched beside the chat, and one that an agent works on opens as a copy', async () => {
+	const s = await open();
+	answers = ['Continue'];
+	engine.chats = [kept('network'), kept('running', { elsewhere: true }), kept('gone', { model: { id: 'test-nine', providerID: 'cloudforge' } })];
+	s.say({ type: 'action', action: 'history' });
+	await s.until('they are listed', () => s.beside().includes('data-id="running"'));
+	s.say({ type: 'action', action: 'searchChats', id: 'net' });
+	await s.until('only one is left', () => s.beside().includes('data-id="network"') && !s.beside().includes('data-id="running"'));
+	s.say({ type: 'action', action: 'openChat', id: 'network' });
+	await s.until('it is open', () => s.last.sessionId === 'network' && s.text().includes('Question of network'));
+	assert.equal(s.beside(), '', 'the list closes');
+	s.say({ type: 'action', action: 'openChat', id: 'gone' });
+	s.say({ type: 'action', action: 'history' });
+	await s.until('they are listed again', () => s.beside().includes('data-id="running"'));
+	assert.equal(s.last.sessionId, 'network', 'nothing opens from a closed list');
+	s.say({ type: 'action', action: 'openChat', id: 'running' });
+	await s.until('the copy is open', () => s.last.sessionId === 'running-copy' && s.text().includes('this is a copy'));
+	s.say({ type: 'action', action: 'history' });
+	await s.until('they are listed once more', () => s.beside().includes('data-id="gone"'));
+	s.say({ type: 'action', action: 'openChat', id: 'gone' });
+	await s.until('it can be read without its model', () => s.last.sessionId === 'gone' && s.text().includes('Question of gone') && s.text().includes('is not connected'));
+	engine.switched = [];
+	await s.chat('go on');
+	assert.deepEqual(engine.switched, ['test-one']);
+	s.studio.dispose(); engine.chats = [];
+});
+
+test('a chat made with a signed-in subscription can be opened again', async () => {
+	signedIn = 'used';
+	const s = await open();
+	answers = ['Continue'];
+	engine.chats = [kept('subscribed', { model: { id: 'gpt', providerID: 'openai' } })];
+	s.say({ type: 'action', action: 'history' });
+	await s.until('it is listed', () => s.beside().includes('data-id="subscribed"'));
+	s.say({ type: 'action', action: 'openChat', id: 'subscribed' });
+	await s.until('it is open', () => s.last.sessionId === 'subscribed');
+	assert.equal(s.last.modelKey, 'openai/gpt');
+	s.studio.dispose(); engine.chats = []; signedIn = 'none';
+});
+
+test('the page about the chat fills after an answer, and closes with a new chat', async () => {
+	const s = await open();
+	s.say({ type: 'action', action: 'showContext' });
+	await s.until('it says what will be there', () => s.beside().includes('After the first answer'));
+	engine.context = { used: 100, measured: true, limit: 1000, full: 800, rules: 10, tools: [], talk: 90, counted: 100, estimated: 100, groups: [{ id: 'chat', tokens: 100, count: 1, items: [] }], cache: { last: 0, lastAll: 0, chat: 0, chatAll: 0 }, steps: [], summaries: 0, cost: 0 };
+	await s.chat('first');
+	await s.until('it has numbers', () => s.beside().includes('Messages'));
+	s.say({ type: 'action', action: 'new' });
+	await s.until('it is closed', () => s.beside() === '');
+	s.studio.dispose();
+});
+
+test('how much a model thinks is kept for that model and told to the session with the next message', async () => {
+	engine.levels = ['low', 'high'];
+	const s = await open();
+	await s.until('the levels are there', () => (s.last.levels as { value: string }[]).map(level => level.value).join() === ',low,high');
+	await s.chat('first');
+	s.say({ type: 'level', id: 'high' });
+	await s.until('it is chosen', () => s.last.level === 'high');
+	s.say({ type: 'level', id: 'nonsense' });
+	await s.chat('second');
+	assert.equal(s.last.level, 'high');
+	assert.equal(engine.switched.length, 1);
+	assert.match(engine.switched[0], / high$/);
+	await s.chat('third');
+	assert.equal(engine.switched.length, 1, 'told once');
+	s.studio.dispose(); engine.levels = undefined;
+});
+
+test('a message can go to the agent while it works, and comes back to the queue when that fails', async () => {
+	const s = await open();
+	s.say({ type: 'send', text: 'build it' });
+	await s.until('it is sent', () => engine.prompts.length === 1);
+	s.say({ type: 'send', text: 'later' });
+	await s.until('it waits', () => s.text().includes('data-action="sendNow"'));
+	s.say({ type: 'send', text: 'use UK South', now: true });
+	await s.until('the agent has it', () => engine.prompts.length === 2);
+	assert.deepEqual([engine.prompts[1].text, engine.prompts[1].now], ['use UK South', true]);
+	assert.match(s.text(), /later/);
+	engine.refuses = true;
+	s.say({ type: 'action', action: 'sendNow', id: '0' });
+	await s.until('it is back', () => s.text().includes('first in the queue again'));
+	assert.match(s.text(), /data-action="sendNow"/);
+	engine.refuses = false;
+	s.studio.dispose();
+});
+
+test('the lists of models and agents keep favourites and what was used last', async () => {
+	const s = await open();
+	s.say({ type: 'choices', text: 'model' });
+	await s.until('the models are there', () => s.listed().length > 0);
+	s.say({ type: 'favourite', text: 'model', value: 'cloudforge/test-two' });
+	await s.until('it is a favourite', () => s.listed()[0] === 'Favourites: cloudforge/test-two');
+	s.say({ type: 'favourite', text: 'model', value: 'not/there' });
+	s.say({ type: 'model', key: 'cloudforge/test-one' });
+	s.say({ type: 'choices', text: 'model' });
+	await s.until('the other is recent', () => s.listed()[1] === 'Recent: cloudforge/test-one');
+	assert.equal(s.listed().length, 2);
+	s.say({ type: 'favourite', text: 'agent', value: 'teach' });
+	await s.until('an agent can be one too', () => s.listed()[0] === 'Favourites: teach');
+	assert.equal(s.listed()[1], 'Agents: architect build');
 	s.studio.dispose();
 });

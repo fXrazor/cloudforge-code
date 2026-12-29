@@ -37,6 +37,23 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 - When you change what CloudForge's AI agents can do or how they edit the canvas, update their guides in the same change: see [When agents can do something new](docs/cloudforge/extending-our-agents.md#when-agents-can-do-something-new).
 - Update `HANDOFF.md` with the branch/worktree, source revision, files changed, checks, remaining gaps, and exact next action. Product releases also record the Rust commit, protocol version, extension inventory, and installer checksum.
 
+## One agent or several: where AI work belongs
+
+Decided by the owner on 28 December 2026. Read this before you add or move an AI feature.
+
+| Place | Job | Engine | Code |
+| --- | --- | --- | --- |
+| Chat in the workbench and the bar on the canvas | One agent: questions, building, changes, pages | CloudForge Agent (our OpenCode) | `extensions/cloudforge/src/aiStudio`, `cloudforge-agent` |
+| Quiz | A feature of the same engine | CloudForge Agent | `src/aiStudio/study*` |
+| CloudForge Agents window | Everything with several agents: teams, Codex and Claude Code beside ours, one agent leading others, tasks that wait for each other, worktrees | CloudForge Orca | `cloudforge-orca`, `src/aiStudio/agents*.ts` |
+
+- **Orchestration goes into CloudForge Agents and uses what Orca has.** Do not write a second task list, agent team, supervisor or scheduler for the chat. The chat points to the window instead.
+- `cloudforge_project` is not orchestration. One agent writes the parts of one request at the same time, and one change comes out. Keep it that small.
+- The programs a person has installed (OpenCode, Codex, Claude Code) connect in CloudForge Agents. Do not switch them off.
+- People see the name "CloudForge Agents", never "Orca".
+
+Reasons: decision 73 in [agent-and-quiz-studio.md](docs/cloudforge/agent-and-quiz-studio.md). How the forks are kept up to date: [extending-our-agents.md](docs/cloudforge/extending-our-agents.md).
+
 ## Build, upgrade, and installer staging (`E:\CFStage`)
 
 Always use `E:\CFStage` for desktop packaging, release service builds, upgrade staging, and installer outputs — **never** build or leave packaged desktop payloads (`VSCode-win32-x64`) or installers (`CloudForgeSetup-x64*.exe`) inside Orca worktrees on `E:`.

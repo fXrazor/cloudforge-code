@@ -14,6 +14,8 @@ import { AGENT_COLOURS } from './agentsModel.ts';
 import { MAX_CANVAS_TAGS, mentionAt, mentionsFor } from '../canvas/studioAi.ts';
 import { TABS_CSS } from './agentsView.ts';
 import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
+import { ASIDE_CSS, ASIDE_SCRIPT } from './contextView.ts';
+import { CHOICES_CSS, CHOICES_HTML, CHOICES_SCRIPT } from './chatPickers.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
 import { changeWarning, toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
 
@@ -329,6 +331,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .chip:hover:not(:disabled) { border-color: var(--violet); background: var(--vscode-list-hoverBackground); }
 .start .chips, .start .chip { width: 100%; }
 .composer { padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+.composer .grow { flex: 1; }
 .box { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 12px; background: var(--vscode-input-background); }
 .box { position: relative; }
 .mentions { position: absolute; right: -1px; bottom: calc(100% + 6px); left: -1px; z-index: 5; max-height: 280px; padding: 4px; overflow: auto; border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 8px; background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px var(--vscode-widget-shadow); }
@@ -348,7 +351,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .meter.near circle + circle { stroke: currentColor; }
 .meter > div { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 6; width: 250px; padding: 10px; border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 8px; background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px var(--vscode-widget-shadow); color: var(--vscode-foreground); }
 .meter p { margin: 0 0 8px; }
-.meter div button { margin-right: 6px; }
+.meter div button { margin: 0 6px 6px 0; }
 .box:focus-within { border-color: var(--violet); }
 textarea { width: 100%; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
 #input { min-height: 44px; max-height: 40vh; padding: 2px 4px; border: 0; field-sizing: content; resize: none; outline: none; background: transparent; }
@@ -356,7 +359,7 @@ textarea { width: 100%; font: inherit; color: var(--vscode-input-foreground); ba
 .pick:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 select.pick { appearance: none; flex: 0 1 auto; }
 select.pick option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
-#modelName { overflow: hidden; text-overflow: ellipsis; }
+#modelName, #agentName { overflow: hidden; text-overflow: ellipsis; }
 .pick svg { width: 10px; height: 10px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
 a { color: var(--vscode-textLink-foreground); }
 .tabs .icon-btn, .box .icon-btn { width: 28px; height: 28px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
@@ -395,7 +398,7 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
-${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}</style>
+${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style>
 </head>
 <body>
 <div class="tabs" role="tablist" aria-label="AI Studio">
@@ -403,7 +406,7 @@ ${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}</style>
 	<button role="tab" id="tab-study" data-tab="study" aria-controls="study">Quiz</button>
 	<span class="grow"></span>
 	<button id="new" class="icon-btn" data-action="new" title="New chat" aria-label="New chat"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
-	<button id="history" class="icon-btn" data-action="history" title="Chat history" aria-label="Chat history"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1L2.5 5.5M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg></button>
+	<button id="history" class="icon-btn" data-action="history" title="Earlier chats" aria-label="Earlier chats"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1L2.5 5.5M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg></button>
 	<button class="icon-btn" data-action="agentsWindow" title="CloudForge Agents: several agents side by side, in a window of their own" aria-label="Open CloudForge Agents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"/></svg></button>
 	<button class="icon-btn" data-action="more" title="More" aria-label="More"><svg viewBox="0 0 16 16" aria-hidden="true"><path stroke-width="2.4" d="M3.5 8h.01M8 8h.01M12.5 8h.01"/></svg></button>
 	<button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
@@ -411,18 +414,20 @@ ${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}</style>
 <div class="panes">
 ${STUDY_HTML}
 <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
-<main id="thread" aria-live="polite"></main>
+<div class="middle"><main id="thread" aria-live="polite"></main><section id="aside" hidden></section></div>
 <div class="composer">
 	<div id="header"></div>
 	<div class="box">
 		<div id="mentions" class="mentions" role="listbox" aria-label="Pages, notes and resources" hidden></div>
+		${CHOICES_HTML}
 		<div id="added" class="added" role="group" aria-label="Added to the message" hidden></div>
 		<textarea id="input" aria-autocomplete="list" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
 		<div class="row">
-			<select id="agent" class="pick" aria-label="Agent" title="Agent"></select>
-			<button id="model" class="pick" data-action="chooseModel" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+			<button id="agent" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose an agent"><span id="agentName">Agent</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+			<button id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+			<select id="level" class="pick" aria-label="How much the model thinks" title="How much the model thinks before it answers" hidden></select>
 			<span class="grow"></span>
-			<details id="meter" class="meter" hidden><summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="meterRing" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg><span id="meterText"></span></summary><div><p id="meterAbout"></p><button data-action="compactChat">Sum up now</button><button data-action="new">Start a new chat</button><button data-action="tokenSettings">What uses them</button></div></details>
+			<details id="meter" class="meter" hidden><summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="meterRing" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg><span id="meterText"></span></summary><div><p id="meterAbout"></p><button data-action="showContext">See what fills it</button><button data-action="compactChat">Sum up now</button><button data-action="new">Start a new chat</button></div></details>
 			<button id="stop" class="icon-btn" data-action="stop" title="Stop" aria-label="Stop" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5h7v7h-7z"/></svg></button>
 			<button id="send" class="icon-btn primary" data-action="send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
 		</div>
@@ -439,7 +444,9 @@ ${STUDY_HTML}
 	const send = document.getElementById('send');
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
+	const level = document.getElementById('level');
 	let shownHeader;
+	let agentNow = '', hasModels = false;
 	let busy = false, guiding = false, chat, targetState = {}, canSend = false;
 	/** Replaces only the parts that changed, so selected text, open details, what was typed and scrolling survive. */
 	function pane(place) {
@@ -503,6 +510,7 @@ ${PLACES_SCRIPT}	const draw = pane(() => thread);
 		});
 	}
 
+${ASIDE_SCRIPT}
 ${STUDY_SCRIPT}
 	thread.addEventListener('scroll', () => { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 24; });
 	// "@" adds a page, a note or a resource to the message.
@@ -545,11 +553,12 @@ ${STUDY_SCRIPT}
 	input.addEventListener('input', () => { dismissed = -1; look(); });
 	input.addEventListener('click', look); input.addEventListener('blur', look); input.addEventListener('keyup', e => { if (/^(Arrow(Left|Right)|Home|End)$/.test(e.key)) { look(); } });
 	document.addEventListener('click', e => { if (meter.open && !meter.contains(e.target)) { meter.open = false; } });
-	function submit() {
+	/** With 'now' the message goes to an agent that is still at work, instead of keeping it until the answer is done. */
+	function submit(now) {
 		if (!canSend || (guiding && busy)) { return; }
 		const text = input.value.trim();
 		if (!text) { return; }
-		vscode.postMessage({ ...targetState, type: 'send', text, tags: added });
+		vscode.postMessage({ ...targetState, type: 'send', text, tags: added, now: !!now });
 		added = []; drawAdded();
 		input.value = '';
 		remember({ draft: '', chat });
@@ -562,8 +571,9 @@ ${STUDY_SCRIPT}
 		select.value = value || (items[0] && items[0].value) || '';
 	}
 	input.addEventListener('input', () => remember({ draft: input.value, chat }));
-	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
-	agent.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'agent', id: agent.value }));
+	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(e.ctrlKey || e.metaKey); } });
+	level.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'level', id: level.value }));
+${CHOICES_SCRIPT}
 	document.body.addEventListener('click', e => {
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
 		if (!target) { return; }
@@ -597,9 +607,12 @@ ${STUDY_SCRIPT}
 		if (m.context) {
 			meter.classList.toggle('near', m.context.near); document.getElementById('meterRing').setAttribute('stroke-dasharray', m.context.percent + ' 100');
 			document.getElementById('meterText').textContent = m.context.working ? 'Summing up…' : m.context.percent + '%'; document.getElementById('meterAbout').textContent = m.context.text; meter.querySelector('summary').title = m.context.text;
-			for (const button of meter.querySelectorAll('button:not([data-action="tokenSettings"])')) { button.disabled = !!m.busy || !!m.context.working; }
+			for (const button of meter.querySelectorAll('button:not([data-action="showContext"])')) { button.disabled = !!m.busy || !!m.context.working; }
 		}
 		if (m.study) { drawStudy(m.study); }
+		drawAside(m.aside);
+		level.hidden = !m.levels.length || !!m.guiding; level.disabled = !!m.busy;
+		if (m.levels.length) { fill(level, m.levels, m.level, ''); }
 		busy = !!m.busy;
 		guiding = m.guiding;
 		// A draft belongs to one architecture. Saving that architecture must not clear it.
@@ -609,7 +622,7 @@ ${STUDY_SCRIPT}
 		canSend = m.canSend;
 		input.disabled = guiding && (!canSend || busy);
 		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask a question or describe a change';
-		send.title = busy && !guiding ? 'Send after this answer (Enter)' : 'Send (Enter)';
+		send.title = busy && !guiding ? 'Send after this answer (Enter), or tell the agent now (Ctrl+Enter)' : 'Send (Enter)';
 		document.getElementById('stop').hidden = !busy;
 		document.getElementById('history').hidden = guiding || busy;
 		document.getElementById('new').hidden = guiding;
@@ -633,7 +646,9 @@ ${STUDY_SCRIPT}
 			if (commentsOpen !== undefined && !comments.querySelector('.focused')) { comments.open = commentsOpen; }
 			comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
 		}
-		fill(agent, m.agents, m.agentId, 'No agents');
+		const agentIs = m.agents.find(item => item.value === m.agentId) || m.agents[0]; agentNow = agentIs ? agentIs.value : ''; hasModels = !!m.models.length;
+		document.getElementById('agentName').textContent = agentIs ? agentIs.label : 'No agents'; agent.title = agentIs && agentIs.title || 'Choose an agent';
+		if (busy || guiding) { closeChoices(); }
 		document.getElementById('modelName').textContent = (m.models.find(item => item.value === m.modelKey) || { label: m.models.length ? 'Choose a model' : 'Connect a model' }).label;
 		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow) { thread.scrollTop = thread.scrollHeight; }
 	});
