@@ -739,8 +739,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				</div>
 			</details>
    {!liveSchema && formEvidence && <details className="form-coverage form-coverage-gaps"><summary>{formEvidence.unmappedArgumentNames.length || !formEvidence.argumentSectionRecognized ? 'Documentation differences from captured schema' : 'Documentation source and version'}</summary><p>{formEvidence.matchesDeclaredVersionTag ? 'Documentation matches the declared catalogue version.' : 'Documentation version applicability is unverified. Import the matching provider schema before relying on these fields.'}</p>{formEvidence.url && <a href={formEvidence.url} target="_blank" rel="noreferrer">Open recorded provider documentation</a>}{formEvidence.unmappedArgumentNames.length > 0 && <ul>{formEvidence.unmappedArgumentNames.map(name => <li key={name}><code>{name}</code> · absent from this captured provider schema</li>)}</ul>}</details>}
-   {liveSchema?.coverage && (coverageGaps.length === 0
-    ? {!ready && <p className="form-coverage">No reported editable paths need a code-only editor · {liveSchema.coverage.paths} schema paths{liveSchema.coverage.readOnly ? ', ' + liveSchema.coverage.readOnly + ' read-only outputs' : ''}.</p>}
+   {!ready && liveSchema?.coverage && (coverageGaps.length === 0
+    ? <p className="form-coverage">No reported editable paths need a code-only editor · {liveSchema.coverage.paths} schema paths{liveSchema.coverage.readOnly ? ', ' + liveSchema.coverage.readOnly + ' read-only outputs' : ''}.</p>
     : <details className="form-coverage form-coverage-gaps"><summary>Schema details unavailable for {coverageGaps.length} {coverageGaps.length === 1 ? 'path' : 'paths'}</summary><p>Import the matching provider schema to establish the field types and nesting. These paths are not verified as code-only configuration.</p><ul>{coverageGaps.map(gap => <li key={gap.path}><code>{gap.path}</code> {gap.reason}</li>)}</ul></details>)}
 			<details className="form-section">
 				<summary>Presentation</summary>

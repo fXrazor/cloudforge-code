@@ -1,13 +1,5 @@
 # CloudForge Code OSS handoff
 
-## Ready-made modules on the canvas, 29 December 2026
-
-Codex owns integration on codex/canvas-modules. Desktop E:/CF-Code-modules, base efd40f98780, source 78119b9e07a, [draft 178](https://github.com/fXrazor/cloudforge-code/pull/178). Backend E:/CF-Backend-modules, generator ba41a09, tests 3f53ece, [draft 84](https://github.com/fXrazor/cloudforge-backend/pull/84). The earlier suggestions work landed in desktop 172, backend 81 and agent 39. Keep these two canvas drafts open. No installer built.
-
-The extension and canvas protocol route search to the existing agent catalogue. Studio owns the Library and Quick add picker, source review, ModuleFields, reference choices, Terraform projection, file hydration and validation. Regenerate studio/src/moduleCatalogue.json using the paired backend instructions. Only the exact reviewed AWS VPC, Azure VM and Google Cloud network releases get generated forms. Custom Git sources require a full commit. Relative local folders use the workspace version. The external module block for agents is unchanged.
-
-Before rebasing, Studio and host type checks passed, as did the 1,079 existing Studio tests and 22 focused tests including the three added module cases. After rebasing, git diff --check passed. Retrying the checks stalled loading dependencies, including a fresh install from the pushed source. Repeat both type checks and the Studio suite. In browser preview, added a Google network from Quick add, checked the warning, required inputs and resource list, entered a project ID and verified it and the pinned version in Code. The automated round trip uses a file snapshot fixture. Next verify hosted meaning search and save, reopen and Undo with the running service, including references in both directions. No cloud deployment or external module execution.
-
 ## Where everything stands, 28 December 2026, evening
 
 Start here when you take over: Claude, Codex, Antigravity or a person. Everything open at 17:30 is merged, except the OpenCode work, which has its own thread and is not in here. Nothing since 27 December 09:55 is in an installer. Pull before you start.
@@ -88,6 +80,14 @@ Dale typed a password and it could not be saved, and then saw that other form ed
 The password field: typed text can be stored sealed or written in the file, `Resource.plainSecrets` holds that choice. Once the file has it, the form forgets the text and says "Set in the file, hidden here". An empty password field no longer asks for a variable that nobody made. `$${` in a text keeps its second `$` on the way back to the file.
 
 Tested: the unit tests of Studio and of the extension, and the real Studio in Chromium against the real engine under Wine. Not tested: the packaged app on Windows.
+
+## Ready-made modules on the canvas, 29 December 2026
+
+Codex owns integration on codex/canvas-modules. Desktop E:/CF-Code-modules, base efd40f98780, source 78119b9e07a, [draft 178](https://github.com/fXrazor/cloudforge-code/pull/178). Backend E:/CF-Backend-modules, generator ba41a09, tests 3f53ece, [draft 84](https://github.com/fXrazor/cloudforge-backend/pull/84). The earlier suggestions work landed in desktop 172, backend 81 and agent 39. Keep these two canvas drafts open. No installer built.
+
+The extension and canvas protocol route search to the existing agent catalogue. Studio owns the Library and Quick add picker, source review, ModuleFields, reference choices, Terraform projection, file hydration and validation. Regenerate studio/src/moduleCatalogue.json using the paired backend instructions. Only the exact reviewed AWS VPC, Azure VM and Google Cloud network releases get generated forms. Custom Git sources require a full commit. Relative local folders use the workspace version. The external module block for agents is unchanged.
+
+Verified from a fresh GitHub copy in C:/Users/dalep/.codex/cf-modules-verify-78119b9 with the ResourceFields coverage fix in this commit. Both TypeScript checks, all 1102 Studio tests run in batches and 22 focused tests passed. Use this draft as the source of truth while the original E: checkout is unresponsive. In browser preview, added a Google network from Quick add, checked the warning, required inputs and resource list, entered a project ID and verified it and the pinned version in Code. The automated round trip uses a file snapshot fixture. Next verify hosted meaning search and save, reopen and Undo with the running service, including references in both directions. No cloud deployment or external module execution.
 
 ## External module suggestions, 28 December 2026
 
