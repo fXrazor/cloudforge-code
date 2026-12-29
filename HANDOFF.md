@@ -1,8 +1,8 @@
 # CloudForge Code OSS handoff
 
-## Where everything stands, 29 December 2026, morning
+## Where everything stands, 29 December 2026, midday
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8) are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8) are merged. Open: agents of the chat that hand work to each other (next section: code 182, agent 43, merge the agent first), and the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ Start here when you take over: Claude, Codex, Antigravity or a person. The OpenC
 | cloudforge-templates | `main`, `f65c8eb7` | none |
 | cloudforge-orca | `main`, `4fee0560` | 7, 8 |
 
-One agent works in the chat, several agents work in CloudForge Agents: read that table in `AGENTS.md` before you add an AI feature.
+One agent leads the chat and can hand parts to helpers, several full agents work in CloudForge Agents: read that table in `AGENTS.md` before you add an AI feature.
 
 These belong together. Build an installer from all of them, never from one alone: the desktop sends `allowSecrets`, which an older engine refuses.
 
@@ -29,6 +29,24 @@ Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 s
 Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
 
 The Studio top bar keeps its height. On a wide window the Export bar stays on the right. On a window 1200 pixels wide or narrower it drops under the CloudForge bar.
+
+## Agents of the chat that work together, 29 December 2026
+
+Pull request 182 here and 43 in cloudforge-agent, open. The agent first: an older engine sends no list of agents and no team, and the chat then looks as before. No installer.
+
+Dale asked for a list of the agents in the chat, hand-overs between them, and a better way from an empty project to a whole one with documents. Decisions 82 to 85.
+
+- **List of agents:** the menu in the message box has "Leads this chat" and "Takes a part when you name it". "@" offers the same agents in the side panel and on the canvas. `matesNote` tells the engine whom the person named.
+- **Who does what:** a card in the chat (`src/aiStudio/agentTeam.ts`) with waiting, working, done and the report. The engine sends the team with the tool call, and it is still there when a chat is opened again. On the canvas each agent stands at the block it looks at (`showTeam`).
+- **Whole projects:** the same card shows the Builders and the Writer. The Writer's pages wait beside the change (`takePapers`).
+- **From nothing:** a design that is asked for with nothing open starts in the new architecture by itself (`makeRoom`, `bringWaiting`). When that one is not empty, the message waits in the box as before.
+- **CopilotKit** was looked at and not taken in (decision 85).
+
+Checked in the cloud: extension 968 tests (2 skipped) and Studio 1,099, both type checks, the chat page in Chromium in light and dark, and the real engine with a stand-in model. Not tried: Windows, a real model. Whether a real model hands over at the right moments is the first thing to look at: the rule is "You lead the other agents of this chat" in `packages/cloudforge-plugin/choices.ts`.
+
+Next: show the text of a page while the Writer writes it, and let the person send a message to one helper while it works.
+
+Test checklist: `agent-team/TEST-CHECKLIST.md` in the project files.
 
 ## The chat like the newest OpenCode, 29 December 2026
 

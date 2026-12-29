@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUp, AtSign, Brain, ChevronDown, FileText, History, MousePointer2, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
-import { MAX_CANVAS_TAGS, mentionAt, mentionsFor, type CanvasTag, type StudioRequest, type StudioState } from '../../src/canvas/studioAi.ts';
+import { ArrowUp, AtSign, Bot, Brain, ChevronDown, FileText, History, MousePointer2, PanelBottom, PanelRight, Plus, SquarePen, Square, X } from 'lucide-react';
+import { agentNamed, isAgentTag, MAX_CANVAS_TAGS, mentionAt, mentionsFor, type CanvasTag, type StudioRequest, type StudioState } from '../../src/canvas/studioAi.ts';
 import { ChatMeter } from './ChatMeter.tsx';
 import { PROMPT } from './CommandBar.tsx';
 import './studioAssistant.css';
@@ -76,14 +76,14 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 	/** Documents added with "@". They go with one message, because their whole text does. */
 	const [added, setAdded] = useState<readonly CanvasTag[]>([]);
 	const [caret, setCaret] = useState(0); const [pick, setPick] = useState(0); const [dismissed, setDismissed] = useState(-1);
-	const mention = mentionAt(draft, caret); const looking = mention && mention.from !== dismissed ? mention : undefined; const isLooking = !!looking;
+	const mention = mentionAt(draft, caret); const looking = mention && mention.from !== dismissed && !agentNamed(state?.mentions ?? [], mention.words) ? mention : undefined; const isLooking = !!looking;
 	useEffect(() => { if (isLooking) { post({ type: 'studioRequest', scope, action: 'mentions', value: '', version: state?.version ?? 0 }); } }, [isLooking, scope]);
 	useEffect(() => { setPick(0); }, [looking?.words]);
 	const onCanvas = looking ? elements() : []; const full = tags.length + added.length >= MAX_CANVAS_TAGS;
 	const choices = !looking || full ? [] : mentionsFor([...state?.mentions ?? [], ...onCanvas.map(item => item.tag)].filter(tag => !added.some(item => item.ref === tag.ref) && !tags.some(item => item.tag.ref === tag.ref)), looking.words);
 	const choose = (tag: CanvasTag) => {
-		const element = onCanvas.find(item => item.tag === tag); if (element) { onTag([element.id], true); } else { setAdded(now => [...now, tag]); }
-		const from = looking!.from; setDraft(draft.slice(0, from) + draft.slice(caret)); setCaret(from); requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from, from); });
+		const element = onCanvas.find(item => item.tag === tag); if (element) { onTag([element.id], true); } else if (!isAgentTag(tag)) { setAdded(now => [...now, tag]); }
+		const start = looking!.from; const name = isAgentTag(tag) ? `@${tag.name} ` : ''; const from = start + name.length; setDraft(draft.slice(0, start) + name + draft.slice(caret)); setCaret(from); requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from, from); });
 	};
 	const send = (action: string, value = '') => { const all = [...tags.map(item => item.tag), ...added]; post({ type: 'studioRequest', scope, action, value, version: state?.version ?? 0, ...(action === 'send' && all.length ? { tags: all.slice(0, MAX_CANVAS_TAGS) } : {}) }); if (action === 'send') { setAdded([]); } };
 	useEffect(() => { post({ type: 'studioRequest', scope, action: 'open', value: selected, version: 0 }); }, [post, scope, selected]);
@@ -170,8 +170,8 @@ export function StudioAssistant({ scope, selected, state, post, close, start = '
 			</div>}
 			{pending && <small role="status">“{pending.length > 60 ? pending.slice(0, 59) + '…' : pending}” is sent as soon as the AI is ready.</small>}
 			{(waiting || tooLong) && <small role="status">{tooLong ? 'Too long to send to the AI.' : 'It is sent as soon as the AI is ready.'}</small>}
-			{looking && (choices.length > 0 || looking.words === '') && <div className="sa-mentions" role="listbox" id="sa-mentions" aria-label="Pages, notes and elements">
-				{choices.map((tag, index) => <button type="button" role="option" id={'sa-mention-' + index} aria-selected={index === pick} key={tag.ref} onPointerDown={e => e.preventDefault()} onPointerMove={() => setPick(index)} onClick={() => choose(tag)}>{onCanvas.some(item => item.tag === tag) ? <MousePointer2 size={14} aria-hidden="true"/> : <FileText size={14} aria-hidden="true"/>}<span>{tag.name}</span><small>{tag.kind}</small></button>)}
+			{looking && (choices.length > 0 || looking.words === '') && <div className="sa-mentions" role="listbox" id="sa-mentions" aria-label="Agents, pages, notes and elements">
+				{choices.map((tag, index) => <button type="button" role="option" id={'sa-mention-' + index} aria-selected={index === pick} key={tag.ref} onPointerDown={e => e.preventDefault()} onPointerMove={() => setPick(index)} onClick={() => choose(tag)}>{onCanvas.some(item => item.tag === tag) ? <MousePointer2 size={14} aria-hidden="true"/> : isAgentTag(tag) ? <Bot size={14} aria-hidden="true"/> : <FileText size={14} aria-hidden="true"/>}<span>{tag.name}</span><small>{tag.kind}</small></button>)}
 				{!choices.length && <p>{full ? `A message takes ${MAX_CANVAS_TAGS} of these.` : 'Nothing to add yet. Pages you write in Documents show here.'}</p>}
 			</div>}
 			<textarea ref={input} rows={1} aria-autocomplete="list" aria-controls={choices.length ? 'sa-mentions' : undefined} aria-activedescendant={choices.length ? 'sa-mention-' + pick : undefined} onSelect={e => setCaret(e.currentTarget.selectionStart)} aria-label="Message Studio AI" placeholder={PROMPT} value={draft} maxLength={200_000} onChange={e => { setCaret(e.target.selectionStart); setDismissed(-1); write(e.target.value); }}

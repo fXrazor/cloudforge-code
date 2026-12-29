@@ -120,7 +120,7 @@ export const CHOICES_SCRIPT = `
 				line.append(tick, text);
 				if (row.tag) { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = row.tag; line.append(tag); }
 				const star = document.createElement('button'); star.type = 'button'; star.className = 'star'; star.innerHTML = '${STAR}'; star.setAttribute('aria-pressed', String(row.starred)); star.title = row.starred ? 'Remove from favourites' : 'Add to favourites'; star.setAttribute('aria-label', star.title + ': ' + row.name);
-				line.append(star); choicesList.append(line);
+				if (!row.value.startsWith('@')) { line.append(star); } choicesList.append(line);
 			}
 		}
 		if (!count) { const none = document.createElement('p'); none.textContent = choiceGroups.length ? shots.length && !words.length && choiceKind === 'model' ? 'No connected model can look at pictures.' : 'Nothing fits. Try another word.' : choiceKind === 'agent' ? 'The agents are still loading.' : 'No model is connected yet.'; choicesList.append(none); }
@@ -128,6 +128,8 @@ export const CHOICES_SCRIPT = `
 	}
 	function takeChoice(value) {
 		if (!value) { return; }
+		// One that works along gets its part in the message. The agent of the chat stays.
+		if (value.startsWith('@')) { closeChoices(true); write(input.value + (/\\S$/.test(input.value) ? ' ' : '') + value + ' '); return; }
 		vscode.postMessage(choiceKind === 'agent' ? { ...targetState, type: 'agent', id: value } : { ...targetState, type: 'model', key: value });
 		closeChoices(true);
 	}

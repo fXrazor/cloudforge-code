@@ -11,7 +11,8 @@ import { drawingIn } from '../canvas/drawingRequest.ts';
 import { withoutPapers } from './designPapers.ts';
 import { CODE_CSS } from '../agent/codeColours.ts';
 import { AGENT_COLOURS } from './agentsModel.ts';
-import { MAX_CANVAS_TAGS, mentionAt, mentionsFor } from '../canvas/studioAi.ts';
+import { renderTeam } from './agentTeam.ts';
+import { agentNamed, MAX_CANVAS_TAGS, mentionAt, mentionsFor } from '../canvas/studioAi.ts';
 import { TABS_CSS } from './agentsView.ts';
 import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesView.ts';
 import { ASIDE_CSS, ASIDE_SCRIPT } from './contextView.ts';
@@ -86,6 +87,7 @@ export function renderStudioItem(item: StudioItem | StepsItem, small = false): s
 			return `<div class="msg assistant">${reasoning}${body}${copy}</div>`;
 		}
 		case 'tool': {
+			if (item.team?.length) { return renderTeam(item, item.team, small); }
 			const status = item.status === 'running' ? '<span class="spin" aria-label="Running"></span>' : item.status === 'done' ? ICON.ok : ICON.fail;
 			const subject = item.status === 'running' && item.note || toolSubject(item.input);
 			const output = item.output?.trim()
@@ -203,7 +205,7 @@ export const COMMANDS: readonly { readonly name: string; readonly about: string;
 	{ name: 'btw', about: 'Ask on the side, while the agent goes on', action: 'sideOpen', chat: true },
 	{ name: 'chats', about: 'Earlier chats', page: 'chats' },
 	{ name: 'model', about: 'Choose a model', page: 'model' },
-	{ name: 'agent', about: 'Choose an agent', page: 'agent' },
+	{ name: 'agent', about: 'Choose an agent, or give one a part', page: 'agent' },
 	{ name: 'picture', about: 'Add a picture', page: 'picture' },
 	{ name: 'context', about: 'See what fills this chat', action: 'showContext', chat: true },
 	{ name: 'summary', about: 'Sum up the chat to make room', action: 'compactChat', chat: true },
@@ -286,7 +288,7 @@ const START_ICONS = {
 /** The first page of the conversation when it is open on the canvas: a place for questions and quick edits. */
 export function renderCanvasEmpty(last: string | undefined, blank: boolean): string {
 	const ideas: readonly (readonly [keyof typeof START_ICONS, string])[] = blank
-		? [['build', 'Build a simple web app with a database on Azure'], ['build', 'Build a hub and spoke network on Azure'], ['ask', 'Which cloud services do I need for a small web shop?']]
+		? [['build', 'Build a simple web app with a database on Azure'], ['build', 'Build a whole web shop project on Azure: network, app, database and monitoring, with a runbook'], ['ask', 'Which cloud services do I need for a small web shop?']]
 		: [['ask', 'Explain this architecture to me'], ['check', 'What is wrong or missing here?'], ['ask', 'What would break if I remove the selected block?'], ['edit', 'Add a private subnet with a virtual machine']];
 	return `<div class="empty"><h2>What shall we work on today?</h2><p class="muted">Ask anything. The design only changes when you ask for a change, and you can undo it.</p><div class="starts">${last ? `<button data-action="continue">${START_ICONS.ask}Continue: ${escapeHtml(last)}</button>` : ''}${ideas.map(([icon, idea]) => `<button data-action="suggest" data-text="${escapeHtml(idea)}">${START_ICONS[icon]}${escapeHtml(idea)}</button>`).join('')}</div><p class="muted small"><a href="#" data-action="guide">Design step by step</a> · <a href="#" data-action="openSide">Open in AI Studio</a></p></div>`;
 }
@@ -413,6 +415,21 @@ pre code { background: none; padding: 0; }
 .pill { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .agent-name { margin-left: auto; padding: 1px 7px; border-radius: 8px; background: #6d4bd8; color: #fff; font-size: 11px; white-space: nowrap; }
 ${AGENT_COLOURS.map((colour, index) => `.agent-name.colour-${index} { background: ${colour}; }`).join('\n')}
+.team header .tool-subject { margin-left: auto; }
+.team ol { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.member-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.member-line .agent-name { margin-left: 0; flex: none; }
+.member-icon { flex: none; display: grid; place-items: center; width: 14px; height: 14px; }
+.member-icon svg { width: 14px; height: 14px; fill: currentColor; }
+.member-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--vscode-descriptionForeground); }
+.member.done .member-icon { color: var(--vscode-testing-iconPassed, #3fb950); }
+.member.failed .member-icon { color: var(--vscode-errorForeground); }
+.member-now { min-width: 0; overflow: hidden; color: var(--vscode-descriptionForeground); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.card .member-task { margin: 3px 0 0 21px; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.45; }
+.member-task .small { margin: 0 !important; }
+.report, .card .member > p.small { margin: 3px 0 0 21px; }
+.report summary { width: fit-content; cursor: pointer; color: var(--vscode-textLink-foreground); font-size: 12px; }
+.report > div { margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--vscode-panel-border); }
 .pill.ok { background: var(--vscode-testing-iconPassed, #3fb950); color: #fff; }
 .pill.bad { background: var(--vscode-errorForeground); color: #fff; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
@@ -533,10 +550,10 @@ ${STUDY_HTML}
 		<div id="mentions" class="mentions" role="listbox" aria-label="What fits" hidden></div>
 		${CHOICES_HTML}
 		<div id="added" class="added" role="group" aria-label="Added to the message" hidden></div>
-		<textarea id="input" aria-autocomplete="list" placeholder="Ask anything, / for commands, @ for pages and resources" aria-label="Message CloudForge AI Studio"></textarea>
+		<textarea id="input" aria-autocomplete="list" placeholder="Ask anything, / for commands, @ for agents, pages and resources" aria-label="Message CloudForge AI Studio"></textarea>
 		<input id="files" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
 		<div class="row">
-			<details id="plus" class="menu"><summary class="icon-btn" title="Add something" aria-label="Add something"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></summary><div><button type="button" data-add="picture">Picture…</button><button type="button" data-add="mention">Page, note or resource</button><button type="button" data-add="command">Command</button></div></details>
+			<details id="plus" class="menu"><summary class="icon-btn" title="Add something" aria-label="Add something"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></summary><div><button type="button" data-add="picture">Picture…</button><button type="button" data-add="mention">Agent, page, note or resource</button><button type="button" data-add="command">Command</button></div></details>
 			<button id="agent" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose an agent"><span id="agentName">Agent</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<button id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<select id="level" class="pick" aria-label="How much the model thinks" title="How much the model thinks before it answers" hidden></select>
@@ -635,6 +652,7 @@ ${STUDY_SCRIPT}
 	const mentions = document.getElementById('mentions'), addedRow = document.getElementById('added'), meter = document.getElementById('meter');
 	const mentionAt = ${mentionAt.toString()};
 	const mentionsFor = ${mentionsFor.toString()};
+	const agentNamed = ${agentNamed.toString()};
 	const commandsFor = ${commandsFor.toString()};
 	const COMMANDS = ${JSON.stringify(COMMANDS)};
 	const files = document.getElementById('files'), plus = document.getElementById('plus'), box = document.querySelector('.box');
@@ -692,7 +710,7 @@ ${STUDY_SCRIPT}
 		else { vscode.postMessage({ ...targetState, type: 'action', action: command.action, id: command.id }); }
 	}
 	function look() {
-		const found = guiding || document.activeElement !== input ? undefined : mentionAt(input.value, input.selectionStart); const looking = found && found.from !== dismissed ? found : undefined;
+		const found = guiding || document.activeElement !== input ? undefined : mentionAt(input.value, input.selectionStart); const looking = found && found.from !== dismissed && !agentNamed(known, found.words) ? found : undefined;
 		const commands = guiding || dismissed === 0 || document.activeElement !== input ? undefined : commandsFor(COMMANDS, input.value, !!targetState.session);
 		if (commands) { const before = choices[pick]; choices = commands; pick = Math.max(0, choices.indexOf(before)); drawChoicesOf(item => ['/' + item.name, item.about], run); return; }
 		if (!looking) { asked = false; mentions.hidden = true; choices = []; input.removeAttribute('aria-activedescendant'); return; }
@@ -711,6 +729,7 @@ ${STUDY_SCRIPT}
 	}
 	function choose(tag) {
 		const at = mentionAt(input.value, input.selectionStart); if (!at) { return; }
+		if (tag.ref.startsWith('agent:')) { input.setRangeText('@' + tag.name + ' ', at.from, input.selectionStart, 'end'); remember({ draft: input.value, chat }); look(); return; }
 		const end = input.selectionStart; input.value = input.value.slice(0, at.from) + input.value.slice(end); input.setSelectionRange(at.from, at.from); added = [...added, tag]; remember({ draft: input.value, chat }); drawAdded(); look();
 	}
 	input.addEventListener('keydown', e => {
@@ -803,7 +822,7 @@ ${CHOICES_SCRIPT}
 		targetState = {scope: m.scope, modelKey:m.modelKey, session:m.sessionId};
 		canSend = m.canSend;
 		input.disabled = guiding && (!canSend || busy);
-		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask anything, / for commands, @ for pages and resources';
+		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask anything, / for commands, @ for agents, pages and resources';
 		send.title = busy && !guiding ? (atOnce ? 'Tell the agent now (Enter), or send after this answer (Ctrl+Enter)' : 'Send after this answer (Enter), or tell the agent now (Ctrl+Enter)') : 'Send (Enter)';
 		document.getElementById('stop').hidden = !busy;
 		document.getElementById('history').hidden = guiding; plus.hidden = guiding;
