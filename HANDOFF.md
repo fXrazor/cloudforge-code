@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Modules in the Workbench, 29 December 2026
+
+Codex integrated the canvas changes on main in [desktop 178](https://github.com/fXrazor/cloudforge-code/pull/178) at 8418f8aba656623e3f99642fbfa8f4434f32746e and [backend 84](https://github.com/fXrazor/cloudforge-backend/pull/84) at e73645ffea3333a9ded06d0b45d006ec4bea65e2. No installer was built.
+
+Codex owns integration of [desktop draft 183](https://github.com/fXrazor/cloudforge-code/pull/183), cloudforge-code branch `codex/module-workbench`, checkout `cf-view-git`, source 833c9e1f2633ebe309916a8d359f727526c7f736 on 0377930. Pair with [backend draft 86](https://github.com/fXrazor/cloudforge-backend/pull/86) at 8f308cb2da0475b0f11fe8b7e4b0b4becd205881. Both remain open. See docs/cloudforge/module-library.md.
+
+The extension manifest, activity bar and tab marks, src/modules, extension registration, canvas messages and Studio picker share ten pinned modules across Modules, Library and Quick add. A workspace can remember relative folders and Git commit references. Choose an editable canvas or preview a single undoable insertion into an open Terraform file from that architecture. Personal sources are references only. AI can still only suggest outside modules.
+
+In the isolated cf-module-library-8418f8a validation tree, both TypeScript checks and Studio media staging passed, along with 1,105 Studio tests and 24 focused extension tests. Headless Chrome exercised the built picker with a simulated host. Next, run the two drafts together in a development desktop, add a managed identity to the canvas, complete its form, save, reopen and undo. Repeat in an open .tf file and check cancellation and a saved Git reference after reload.
+
 ## Slow start and "service not running", 29 December 2026
 
 Branch `claude/project-thread-94qne8`. Desktop only: the engine, the agent and Orca do not change. Not in an installer.
