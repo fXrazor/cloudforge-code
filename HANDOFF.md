@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Live editing first and reusable modules · planning handoff
+
+Codex owns integration. [Start with the phased plan](docs/cloudforge/live-editing-modules/README.md), [agent assignments](docs/cloudforge/live-editing-modules/tasks/todo.md) and [evidence checklist](docs/cloudforge/live-editing-modules/tests.md). Branch `codex/live-editing-module-plan` in `C:/Users/dalep/.codex/cf-live-module-plan-2655126` uses desktop `2655126b3a4dd3a63c645d7153e30c6d41eec660` and service `4bb4fef03bc43e31c6580eb4dac6a8530128879a` as baselines. Only this handoff and `docs/cloudforge/live-editing-modules/` changed. Backend, protocol, product and packaging are unchanged.
+
+Dale’s 40 decisions give live editing and reliable Save priority. Remove public promotions and the standalone module browser only after replacement routes work. Keep existing calls and personal imports. Qualify useful components by provider after the pilot. Leave desktop #186 and backend #87 unmerged and the discovery workflow dormant. Remote insertion by agents remains blocked.
+
+Checked 136 unique candidate pins and licence fields against the two draft inventories, reconciled 10 main releases and compared declaration types with 4,452 resource entries. Verified the 40 decisions, relative links, test paths and register totals. Source matching alone gives no behavioural assurance. The register starts unassessed. No desktop reproduction, runtime tests, source qualification or deployment performed in this planning pass.
+
+Next, review the proposed capability map and assign A1–A3 as read-only audits. Reproduce Ctrl+S on a focused field without moving the resource, capture native form baselines and return per-release evidence before product edits. Wider project and window changes remain deferred.
+
 ## Agent settings status, CloudForge Agents bridge, and surface clarity, 29 December 2026
 
 Antigravity, branch `fXrazor/fix-agent-bridge-and-status` (on `862f9eb4447`), [draft PR #187](https://github.com/fXrazor/cloudforge-code/pull/187) paired with [cloudforge-orca draft PR #10](https://github.com/fXrazor/cloudforge-orca/pull/10) (`fXrazor/cloudforge-edition-opencode2-fixes`, `35acd218f16`, not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/` and `src/learning/model.ts`.
