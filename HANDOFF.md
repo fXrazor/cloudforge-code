@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Modules and Microsoft Entra ID, 29 December 2026
+
+Codex integrated [desktop 183](https://github.com/fXrazor/cloudforge-code/pull/183) at 862f9eb4447fefc70771d0c38da9cf3f44cbe45c and [backend 86](https://github.com/fXrazor/cloudforge-backend/pull/86) at 4bb4fef03bc43e31c6580eb4dac6a8530128879a on main. Both CodeQL languages passed after switching the CloudForge fork to a hosted Linux runner. The live Windows check led to two fixes. The canvas keeps a single module form after saving. Project results include the approved relative folder of each adopted architecture so the file picker can recognise it after reopening. [OpenTofu discovery](https://github.com/fXrazor/cloudforge-backend/actions/runs/52541884028) was dispatched on the merged service.
+
+Codex owns the follow-up [desktop draft 186](https://github.com/fXrazor/cloudforge-code/pull/186) on codex/reviewed-module-forms (cf-view-git, source 33d73a557ee3749ac609f0fba37c7baca1977fa0) and [service draft 87](https://github.com/fXrazor/cloudforge-backend/pull/87) on codex/reviewed-module-releases (cf-job-git, source 005e8da452fdbb6a579f83ff565834fe3e986945). The ten modules on main expand to 136 in the drafts. There are 61 Azure, 37 AWS, 19 Google Cloud and 19 Entra ID releases. Only individual Entra releases have permission outside the existing publisher groups. AI can still only suggest outside modules. No installer or deployment.
+
+Desktop changes are in Studio's ModuleImport, ProviderMark, readyModules and its tests, and the generated moduleCatalogue.json. The Workbench, Library and Quick add use the same forms and pin list. Entra ID has its own filter. All 136 interfaces passed the reopen test with variable references for all 4,226 inputs and the names of all 1,442 outputs.
+
+Verified in cf-module-library-8418f8a with Node 24.23.0. Both TypeScript checks, media staging, 1,107 Studio tests, 41 targeted extension tests and the built picker browser test passed. In E:/CFStage/modules-smoke-2818c2e, an isolated copy of the matching desktop base hosted the changed extension and paired development service. Tested a canvas identity and a resource group inserted in main.tf, cancellation, Undo, Redo, save, reload and restoring a saved Git pin. Repeated with the expanded catalogue, selected Entra ID group, changed its display name, undid the edit and confirmed both main.tf and the reopened form contained Operations. Test files only. No outside module was executed.
+
+Next, review drafts 186 and 87 together. The four missing Entra declarations are group and user licences plus FIDO2 and X.509 combination configuration for authentication strength policies. Review publishers and individual pins before adding any. Preserve agent restrictions.
+
 ## Modules in the Workbench, 29 December 2026
 
 Codex integrated the canvas changes on main in [desktop 178](https://github.com/fXrazor/cloudforge-code/pull/178) at 8418f8aba656623e3f99642fbfa8f4434f32746e and [backend 84](https://github.com/fXrazor/cloudforge-backend/pull/84) at e73645ffea3333a9ded06d0b45d006ec4bea65e2. No installer was built.
@@ -36,7 +48,7 @@ Open: our installer has no `node-compile-cache` (the logs say "packaged cache in
 
 ## Where everything stands, 29 December 2026, midday
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca the chat like the newest OpenCode (code 181, agent 42, orca 8), agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9), and the ready-made modules on the canvas (code 178, backend 84) are merged. Open: the drafts code 183 and backend 86 for more modules, which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca the chat like the newest OpenCode (code 181, agent 42, orca 8), agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9), and the ready-made modules on the canvas (code 178, backend 84) are merged. Code 183 and backend 86 also merged. See the newer module handoff above. Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
