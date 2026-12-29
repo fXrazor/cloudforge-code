@@ -32,7 +32,7 @@ The Studio top bar keeps its height. On a wide window the Export bar stays on th
 
 ## The chat like the newest OpenCode, 29 December 2026
 
-Branch `claude/project-thread-nhc8wa` here and in cloudforge-agent. Not merged. Merge the agent first: this one asks its engine to rename, delete and take pictures. No installer.
+Pull request 181 here and 42 in cloudforge-agent, not merged. Merge the agent first: this one asks its engine to rename, delete and take pictures. No installer.
 
 Dale asked to bring in what OpenCode offers, and its screens. New in the chat of the workbench:
 
