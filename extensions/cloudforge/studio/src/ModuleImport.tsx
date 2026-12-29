@@ -15,13 +15,8 @@ export interface ModuleRequest {
 	position?: Position;
 	query?: string;
 }
-export interface ModuleReference {
-	name: string;
-	source: string;
-	version: string;
-	sourceKind: 'Registry' | 'Git' | 'Local';
-	provider: Provider;
-}
+export type { ModuleReference } from '../../src/modules/reference.ts';
+import type { ModuleReference } from '../../src/modules/reference.ts';
 
 export function useModuleMatches(text: string, provider?: Provider) {
 	const query = text.trim().slice(0, 300);
@@ -47,19 +42,22 @@ export function ModuleContents({ item }: { item: ReadyModule }) {
 	</details>;
 }
 
-export function ModuleImport({ request, taken, onClose, onImport }: {
+export function ModuleImport({ request, taken, onClose, onImport, workbench }: {
+	workbench?: { initial?: ModuleReference; onFile: (ref: ModuleReference) => void; onRemember: (ref: ModuleReference) => void };
 	request: ModuleRequest; taken: string[]; onClose: () => void; onImport: (reference: ModuleReference) => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
-	const [kind, setKind] = useState<ModuleReference['sourceKind']>('Registry');
+	const initial = workbench?.initial;
+	const [kind, setKind] = useState<ModuleReference['sourceKind']>(initial?.sourceKind ?? 'Registry');
+	const [cloud, setCloud] = useState(request.provider);
 	const [picked, setPicked] = useState(request.item);
 	const [query, setQuery] = useState(request.query ?? '');
 	const [provider, setProvider] = useState<Provider | ''>('');
 	const [order, setOrder] = useState<ModuleOrder>('match');
 	const hits = useModuleMatches(query);
 	const matches = orderModules(hits, order === 'match' && !query.trim() ? 'name' : order, provider);
-	const [address, setAddress] = useState('');
-	const [commit, setCommit] = useState('');
+	const [address, setAddress] = useState(initial?.source.split('?ref=')[0] ?? '');
+	const [commit, setCommit] = useState(initial?.source.split('?ref=')[1] ?? '');
 	const [error, setError] = useState('');
 	const registry = kind === 'Registry';
 	const selection = picked && matches.includes(picked) ? picked : matches[0];
@@ -80,25 +78,37 @@ export function ModuleImport({ request, taken, onClose, onImport }: {
 		setError('');
 	}
 
-	function add(name: string) {
+	function add(name: string, action: string | undefined) {
 		const source = registry ? item?.address : customSource(kind, address.trim(), commit.trim());
 		if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(name) || taken.includes(name)) {
 			setError('Use a unique Terraform name starting with a letter or underscore.'); return;
 		}
 		if (!source) { setError(kind === 'Git' ? 'Use a Git HTTPS or SSH address and a full 40-character commit.' : 'Use a relative folder beginning with ./ or ../.'); return; }
-		onImport({ name, source, version: item?.version ?? '', sourceKind: kind, provider: item?.provider ?? request.provider });
+		if (source.length > 1024) { setError('Use a shorter source address.'); return; }
+		const send = action === 'file' ? workbench?.onFile : action === 'remember' ? workbench?.onRemember : onImport;
+		send?.({ name, source, version: item?.version ?? '', sourceKind: kind, provider: item?.provider ?? cloud });
 	}
 
 	const form = <form key={'name-' + (item?.typeName ?? kind)} className="module-form" onSubmit={event => {
 		event.preventDefault();
-		add(String(new FormData(event.currentTarget).get('moduleName') ?? ''));
+		add(String(new FormData(event.currentTarget).get('moduleName') ?? ''), (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') ?? undefined);
 	}}>
+		{workbench && !registry && <>
+			<div><strong>Use your own module</strong><p>Save the address in this workspace or add it directly. CloudForge does not download the module. Set its inputs in Terraform.</p></div>
+			<label>Cloud<select value={cloud} onChange={event => setCloud(event.target.value as Provider)}>
+				<option value="azure">Azure</option><option value="aws">AWS</option><option value="gcp">Google Cloud</option>
+			</select></label>
+		</>}
 		{!registry && <label>{kind === 'Git' ? 'Git address' : 'Local folder'}<input required placeholder={kind === 'Git' ? 'git::https://github.com/owner/repo.git' : './modules/network'} value={address} onChange={event => setAddress(event.target.value)} /></label>}
 		{kind === 'Git' && <><label>Commit SHA<input required value={commit} onChange={event => setCommit(event.target.value)}/></label><div className="module-notice">External code from {address || 'your Git repository'}. Verify the owner and commit. CloudForge skips engine checks for designs with modules.</div></>}
 		{item && <div className="module-notice">External code from <strong>{item.publisher}</strong>. Review before running Terraform. CloudForge skips engine checks for designs with modules.</div>}
-		<label>Terraform name<input name="moduleName" required placeholder="e.g. network" onFocus={() => setPicked(item)} onChange={() => setError('')} /></label>
+		<label>Terraform name<input name="moduleName" maxLength={128} defaultValue={initial?.sourceKind === kind ? initial.name : undefined} required placeholder="e.g. network" onFocus={() => setPicked(item)} onChange={() => setError('')} /></label>
 		{error && <p role="alert">{error}</p>}
-		<button type="submit" className="module-add"><Plus size={16} aria-hidden="true"/>Add module to canvas</button>
+		{workbench ? <div className="destinations">
+			<button type="submit" className="module-add" value="canvas">Add to canvas…</button>
+			<button type="submit" value="file">Insert into file…</button>
+			{!registry && <button type="submit" value="remember">Save to my modules</button>}
+		</div> : <button type="submit" className="module-add"><Plus size={16} aria-hidden="true"/>Add module to canvas</button>}
 	</form>;
 
 	return <dialog ref={dialog} className={'module-import' + (registry ? ' is-discovering' : '')} aria-labelledby="module-title" onCancel={event => { event.preventDefault(); onClose(); }}>

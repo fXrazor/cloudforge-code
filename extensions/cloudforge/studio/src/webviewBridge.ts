@@ -964,6 +964,7 @@ export type HostInboundMessage =
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
+	| { readonly type: 'placeReadyModule'; readonly architectureId: string; readonly reference: import('../../src/modules/reference.ts').ModuleReference }
 	| { readonly type: 'readyModuleMatches'; readonly query: string; readonly matches: string[] }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
 	| { readonly type: 'detectedEngines'; readonly engines: readonly HostDetectedEngine[] }
@@ -1153,7 +1154,7 @@ export interface StudioHostBridge {
 
 let cachedVsCodeApi: VsCodeWebviewApi | null | undefined;
 
-function getVsCodeApi(): VsCodeWebviewApi | null {
+export function getVsCodeApi(): VsCodeWebviewApi | null {
 	if (cachedVsCodeApi !== undefined) {
 		return cachedVsCodeApi;
 	}

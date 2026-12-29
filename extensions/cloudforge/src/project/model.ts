@@ -22,6 +22,7 @@ export interface ProjectArchitecture {
 	readonly architectureId: string;
 	readonly displayName: string;
 	readonly source: 'local' | 'repository';
+	readonly adoptedRoot?: readonly string[];
 	readonly repositoryId?: string;
 }
 
@@ -56,8 +57,16 @@ export function architectureForFile(
 			? file.slice(base.length) : undefined;
 	};
 	const inProject = projectFolder === undefined ? undefined : below(projectFolder);
+	if (inProject) {
+		const adopted = project.architectures.filter(item => item.source === 'local' && item.adoptedRoot
+			&& item.adoptedRoot.length === inProject.length - 1
+			&& item.adoptedRoot.every((part, i) => part.toLowerCase() === inProject[i].toLowerCase()));
+		if (adopted.length) {
+			return adopted.length === 1 ? adopted[0] : undefined;
+		}
+	}
 	if (inProject && inProject.length > 2 && inProject[0].toLowerCase() === 'architectures') {
-		const local = project.architectures.filter(item => item.source === 'local');
+		const local = project.architectures.filter(item => item.source === 'local' && !item.adoptedRoot);
 		return local.find(item => item.displayName === inProject[1])
 			?? local.find(item => item.displayName.toLowerCase() === inProject[1].toLowerCase());
 	}
@@ -271,7 +280,11 @@ export function parseProjectResult(value: unknown): ProjectResult | undefined {
 			return undefined;
 		}
 		if (item.source === 'local' && item.repositoryId === undefined) {
-			architectures.push({ architectureId: item.architectureId, displayName: item.displayName, source: 'local' });
+			const root = item.adoptedRoot;
+			if (root !== undefined && (!Array.isArray(root) || !root.every(isPathComponent))) {
+				return undefined;
+			}
+			architectures.push({ architectureId: item.architectureId, displayName: item.displayName, source: 'local', ...(root ? { adoptedRoot: root } : {}) });
 		} else if (item.source === 'repository' && repositories.some(repository => repository.repositoryId === item.repositoryId)) {
 			architectures.push({ architectureId: item.architectureId, displayName: item.displayName, source: 'repository', repositoryId: item.repositoryId as string });
 		} else {

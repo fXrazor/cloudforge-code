@@ -12,7 +12,7 @@ import { resourceFormIssues } from './formDefinition.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 
 const base = sampleArchitecture();
-const aws = readyModules.find(item => item.provider === 'aws')!;
+const aws = readyModules.find(item => item.address === 'terraform-aws-modules/vpc/aws')!;
 const resource: Resource = {
 	id: 'net', name: 'network', terraformName: 'network', provider: 'aws', kind: 'module', region: '',
 	settings: { Source: aws.address, Version: aws.version, 'Source type': 'Registry' },
@@ -21,7 +21,8 @@ const resource: Resource = {
 const added = historyReducer(createHistory({ ...base, resources: [], connections: [] }), { type: 'add', resource });
 
 test('the catalogue pins every module and matches agent hits without trusting arbitrary suggestions', () => {
-	assert.equal(readyModules.length, 3);
+	assert.ok(readyModules.length >= 10);
+	assert.equal(new Set(readyModules.map(item => item.name)).size, readyModules.length);
 	for (const item of readyModules) {
 		assert.match(item.version, /^\d+\.\d+\.\d+$/);
 		assert.ok(item.terms && item.license && item.resources.length && Object.keys(item.outputs).length);
@@ -79,9 +80,10 @@ test('references go both directions and prevent a cycle', () => {
 
 test('module browsing keeps search relevance, filters providers and sorts without changing the original', () => {
 	const hits = [...readyModules].reverse();
-	assert.deepEqual(orderModules(hits, 'name', '').map(m => m.name), ['AWS VPC', 'Azure virtual machine', 'Google Cloud network']);
-	assert.deepEqual(orderModules(hits, 'required', '').map(m => requiredInputs(m).length), [0, 3, 4]);
+	const names = hits.map(item => item.name);
+	assert.deepEqual(orderModules(hits, 'name', '').map(m => m.name), names.sort((a, b) => a.localeCompare(b, 'en')));
+	assert.deepEqual(orderModules(hits, 'required', '').map(m => requiredInputs(m).length), hits.map(m => requiredInputs(m).length).sort((a, b) => a - b));
 	assert.deepEqual(orderModules(hits, 'match', ''), [...readyModules].reverse());
-	assert.deepEqual(orderModules(hits, 'match', 'aws'), [aws]);
+	assert.deepEqual(orderModules(hits, 'match', 'aws'), hits.filter(m => m.provider === 'aws'));
 	assert.deepEqual(orderModules([aws], 'required', 'azure'), []);
 });

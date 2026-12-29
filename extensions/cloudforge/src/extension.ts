@@ -95,6 +95,7 @@ import {
 } from './project/architectureWorkflows';
 import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type WorkspacePresetId } from './project/workspacePresets';
 import { explainResource } from './canvas/advisorRecipes';
+import { registerModuleLibrary } from './modules/library';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { hasFocusMode, parseFocusState } from './canvas/focusState';
 import { CanvasBackupStore } from './canvas/canvasBackup';
@@ -2954,6 +2955,10 @@ export function activate(context: ExtensionContext): void {
 	let canvasAsk: ((ask: import('./canvas/protocol').CanvasAsk) => Promise<import('./canvas/protocol').CanvasAnswer>) | undefined;
 	let selectedNode: string | undefined;
 	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
+	async function searchModules(query: string): Promise<string[]> {
+		const result = await callService<{ externalModules?: { typeName: string }[] }>('recallLibrary', { query });
+		return result.ok ? result.value.externalModules?.map(item => item.typeName) ?? [] : [];
+	}
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		sketches: createSketchHost(context, sketchStore, openSketch),
 		components: {
@@ -3434,10 +3439,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		onLoadCloudRegions: loadCloudRegions,
 		onLoadLiveRegions: loadLiveRegions,
-		onSearchReadyModules: async query => {
-			const result = await callService<{ externalModules?: { typeName: string }[] }>('recallLibrary', { query });
-			return result.ok ? result.value.externalModules?.map(item => item.typeName) ?? [] : [];
-		},
+		onSearchReadyModules: searchModules,
 		onLoadAzureVmSizes: loadAzureVmSizes,
 		onLoadAzureVmPrices: loadAzureVmPrices,
 		onLoadAzureAksVersions: loadAzureAksVersions,
@@ -3745,6 +3747,19 @@ export function activate(context: ExtensionContext): void {
 		// A repository with several architectures: the path cannot tell which, so offer the open one, by name.
 		return graph && isLinkedArchitecture(graph) ? open : undefined;
 	}
+
+	registerModuleLibrary(context, () => {
+		const graph = provider.getGraph();
+		if (!graph || isLinkedArchitecture(graph)) { return; }
+		return {
+			id: JSON.stringify([graph.workspaceId, graph.architectureId, graph.sourceRevision]),
+			name: currentArchitectureName,
+			taken: graph.nodes.filter(n => n.kind === 'module').map(n => n.name),
+			busy: canvas.hasUnsavedChangesFor(graph) || canvas.hasSaveInFlight(graph),
+			owns: doc => doc.uri.scheme === 'file' && (!!projectControllerRef.current?.current || !!workspace.getWorkspaceFolder(doc.uri)) && architectureOfDocument(doc.uri)?.architectureId === graph.architectureId,
+			add: ref => canvas.placeModule(toCanvasSnapshot(graph, currentArchitectureName), ref)
+		};
+	}, searchModules);
 
 	const terraformProviders = registerTerraformEditorProviders({
 		getArchitectureOf: architectureOfDocument,

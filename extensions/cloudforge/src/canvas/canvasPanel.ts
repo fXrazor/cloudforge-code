@@ -380,6 +380,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private pendingOpenExport = false;
 	private pendingCloudImport: { readonly provider?: CloudName } | undefined;
 	private pendingOpenTemplates = false;
+	private pendingModule?: Extract<ExtensionToWebviewMessage, { type: 'placeReadyModule' }>;
 	private pendingStartIntent: { readonly intent: CanvasStartIntent; readonly sketchId?: string } | undefined;
 	private readonly disposables: Disposable[] = [];
 	/** JSON documents opened from a resource argument, by file URI. */
@@ -682,6 +683,14 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	placeModule(graph: CanvasGraphSnapshot, reference: import('../modules/reference').ModuleReference): void {
+		if (!this.panel) { this.show(graph, false); }
+		else { this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false); }
+		const message = { type: 'placeReadyModule' as const, architectureId: graph.architectureId, reference };
+		if (this.ready) { this.post(message); }
+		else { this.pendingModule = message; }
+	}
+
 	openCloudImport(graph: CanvasGraphSnapshot, provider?: CloudName): void {
 		if (!this.panel) {
 			this.show(graph, false);
@@ -892,6 +901,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.pendingSelectFieldPath = undefined;
 				this.pendingOpenExport = false;
 				this.pendingOpenTemplates = false;
+				this.pendingModule = undefined;
 				this.pendingStartIntent = undefined;
 				if (!this.graph || !this.tab || this.tab.isCurrent(this.graph)) {
 					void this.host.onCancelValidation?.();
@@ -1161,6 +1171,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.pendingCloudImport = undefined;
 					this.post({ type: 'openCloudImport', ...(provider ? { provider } : {}) });
 				}
+				if (this.pendingModule) { this.post(this.pendingModule); this.pendingModule = undefined; }
 				if (this.pendingOpenTemplates) {
 					this.pendingOpenTemplates = false;
 					this.post({ type: 'openTemplates' });
@@ -2802,6 +2813,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	startWith(intent: CanvasStartIntent, sketchId?: string): void { this.start.startWith(intent, sketchId); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
+	placeModule(graph: CanvasGraphSnapshot, ref: import('../modules/reference').ModuleReference): void { this.forGraph(graph).placeModule(graph, ref); }
 	openCloudImport(graph: CanvasGraphSnapshot, provider?: CloudName): void { this.forGraph(graph).openCloudImport(graph, provider); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string, fieldPath?: string): void { this.forGraph(graph).revealNode(graph, nodeId, fieldPath); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }

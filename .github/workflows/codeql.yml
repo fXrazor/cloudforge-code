@@ -25,7 +25,7 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: vscode-large-runners-ubuntu-8-core
+    runs-on: ${{ github.repository == 'fXrazor/cloudforge-code' && 'ubuntu-latest' || 'vscode-large-runners-ubuntu-8-core' }}
     permissions:
       contents: read
       security-events: write

@@ -25,10 +25,23 @@ export interface ReadyModule {
 	resources: string[];
 }
 
+const names: Record<string, string> = {
+	'terraform-aws-modules/vpc/aws': 'AWS VPC',
+	'terraform-aws-modules/s3-bucket/aws': 'AWS S3 bucket',
+	'terraform-aws-modules/ec2-instance/aws': 'AWS EC2 instance',
+	'Azure/avm-res-compute-virtualmachine/azurerm': 'Azure virtual machine',
+	'Azure/avm-res-managedidentity-userassignedidentity/azurerm': 'Azure managed identity',
+	'Azure/avm-res-network-virtualnetwork/azurerm': 'Azure virtual network',
+	'Azure/avm-res-resources-resourcegroup/azurerm': 'Azure resource group',
+	'terraform-google-modules/network/google': 'Google Cloud network',
+	'terraform-google-modules/cloud-storage/google': 'Google Cloud Storage',
+	'terraform-google-modules/service-accounts/google': 'Google Cloud service accounts',
+};
+
 export const readyModules: ReadyModule[] = (catalogue as unknown as Omit<ReadyModule, 'name' | 'address' | 'provider'>[]).map(item => {
 	const address = item.typeName.split('@')[0];
 	const provider = address.endsWith('/google') ? 'gcp' : address.endsWith('/aws') ? 'aws' : 'azure';
-	const name = { aws: 'AWS VPC', gcp: 'Google Cloud network', azure: 'Azure virtual machine' }[provider];
+	const name = names[address] ?? address;
 	return { ...item, address, provider, name };
 });
 
@@ -40,7 +53,8 @@ export function moduleFor(resource: Resource) {
 export function moduleMatches(query: string, semantic: string[], provider?: Provider) {
 	const words = query.toLowerCase().split(/\s+/).filter(word => word && !['ready-made', 'module', 'modules'].includes(word));
 	const visible = readyModules.filter(item => !provider || item.provider === provider);
-	return [...new Set([...semantic.flatMap(id => visible.filter(item => item.typeName === id)), ...visible.filter(item => {
+	const exact = visible.filter(item => item.address.toLowerCase() === query.trim().toLowerCase() || item.name.toLowerCase() === query.trim().toLowerCase());
+	return [...new Set([...exact, ...semantic.flatMap(id => visible.filter(item => item.typeName === id)), ...visible.filter(item => {
 		const text = [item.name, item.typeName, item.summary, item.publisher, item.license, ...item.resources].join(' ').toLowerCase();
 		return words.every(word => text.includes(word));
 	})])];
@@ -76,13 +90,7 @@ export function moduleInputs(resource: Resource) {
 	return result;
 }
 
-export function customSource(kind: 'Git' | 'Local', address: string, commit: string) {
-	if (kind === 'Local') {
-		return /^(?:\.\.?\/)+[\w.-]+(?:\/[\w.-]+)*$/.test(address) ? address : undefined;
-	}
-	if (!/^git::(?:https:\/\/|ssh:\/\/git@)[\w.-]+(?::\d+)?\/[\w./-]+$/.test(address) || !/^[a-f0-9]{40}$/i.test(commit)) { return undefined; }
-	return address + '?ref=' + commit;
-}
+export { customSource } from '../../src/modules/reference.ts';
 
 export type ModuleOrder = 'match' | 'name' | 'required';
 
