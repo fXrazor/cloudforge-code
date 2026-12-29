@@ -1451,6 +1451,7 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
+	| { readonly type: 'placeReadyModule'; readonly architectureId: string; readonly reference: import('../modules/reference').ModuleReference }
 	| { readonly type: 'readyModuleMatches'; readonly query: string; readonly matches: string[] }
 	| {
 		readonly type: 'moduleInspection';

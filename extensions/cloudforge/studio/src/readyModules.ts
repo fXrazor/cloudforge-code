@@ -76,13 +76,7 @@ export function moduleInputs(resource: Resource) {
 	return result;
 }
 
-export function customSource(kind: 'Git' | 'Local', address: string, commit: string) {
-	if (kind === 'Local') {
-		return /^(?:\.\.?\/)+[\w.-]+(?:\/[\w.-]+)*$/.test(address) ? address : undefined;
-	}
-	if (!/^git::(?:https:\/\/|ssh:\/\/git@)[\w.-]+(?::\d+)?\/[\w./-]+$/.test(address) || !/^[a-f0-9]{40}$/i.test(commit)) { return undefined; }
-	return address + '?ref=' + commit;
-}
+export { customSource } from '../../src/modules/reference.ts';
 
 export type ModuleOrder = 'match' | 'name' | 'required';
 

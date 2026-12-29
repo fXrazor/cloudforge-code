@@ -1015,6 +1015,18 @@
 				"icon": "$(plug)"
 			},
 			{
+				"command": "cloudforge.openModuleLibrary",
+				"title": "%command.openModuleLibrary%",
+				"category": "%displayName%",
+				"icon": "$(search)"
+			},
+			{
+				"command": "cloudforge.removeModuleSource",
+				"title": "%command.removeModuleSource%",
+				"category": "%displayName%",
+				"icon": "$(trash)"
+			},
+			{
 				"command": "cloudforge.openTemplateLibrary",
 				"title": "%command.openTemplateLibrary%",
 				"category": "%displayName%",
@@ -1916,6 +1928,9 @@
 					"visibility": "collapsed"
 				}
 			],
+			"cloudforge-modules": [
+				{ "id": "cloudforge.modules", "name": "%view.modules%" }
+			],
 			"cloudforge-templates": [
 				{
 					"id": "cloudforge.templates",
@@ -2036,6 +2051,7 @@
 		],
 		"menus": {
 			"commandPalette": [
+				{ "command": "cloudforge.removeModuleSource", "when": "false" },
 				{
 					"command": "cloudforge.aiStudio.agentsShow",
 					"when": "cloudforge.agentsElsewhere"
@@ -2413,6 +2429,7 @@
 				}
 			],
 			"view/title": [
+				{ "command": "cloudforge.openModuleLibrary", "when": "view == cloudforge.modules", "group": "navigation" },
 				{
 					"command": "cloudforge.saveProtectedPackage",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
@@ -2930,6 +2947,7 @@
 				}
 			],
 			"view/item/context": [
+				{ "command": "cloudforge.removeModuleSource", "when": "view == cloudforge.modules && viewItem == cloudforge.personalModule", "group": "inline" },
 				{
 					"command": "cloudforge.saveProtectedPackage",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.localProject",
@@ -3460,6 +3478,11 @@
 					"id": "cloudforge-providers",
 					"title": "%viewContainer.providers%",
 					"icon": "resources/providers/providers-mark.svg"
+				},
+				{
+					"id": "cloudforge-modules",
+					"title": "%view.modules%",
+					"icon": "resources/modules/modules-mark.svg"
 				},
 				{
 					"id": "cloudforge-templates",

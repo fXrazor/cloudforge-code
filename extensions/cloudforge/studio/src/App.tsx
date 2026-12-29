@@ -246,6 +246,7 @@ export function Studio() {
 	const [workspaceOpen, setWorkspaceOpen] = useState(false);
 	const [workspaceResourceId, setWorkspaceResourceId] = useState('');
 	const [overview, setOverview] = useState(true);
+	const [pendingModule, setPendingModule] = useState<{ architectureId: string; reference: ModuleReference }>();
 	const [moduleRequest, setModuleProvider] = useState<ModuleRequest>();
 	const [libraryProvider, setLibraryProvider] = useState<Provider>();
 	// Canvas first: on phone-width screens the library starts closed instead of covering the canvas.
@@ -1853,6 +1854,8 @@ export function Studio() {
 					}
 					break;
 				}
+				case 'placeReadyModule':
+					setPendingModule(incoming); break;
 				case 'openTemplates':
 					// Templates live in the Template Library.
 					hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' });
@@ -3402,12 +3405,22 @@ export function Studio() {
 		return id;
 	}, []);
 
-	function importModule(reference: ModuleReference) {
-		if (!moduleRequest || modeRef.current !== 'visual' || isLinkedRepository) { setMessage('Open an editable architecture to add modules.'); return; }
+	useEffect(() => {
+		if (!pendingModule || !hostSnapshot) { return; }
+		setPendingModule(undefined);
+		if (pendingModule.architectureId !== hostSnapshot.architectureId) { setMessage('The active architecture changed. Choose the module again.'); return; }
+		importModule(pendingModule.reference, { provider: pendingModule.reference.provider });
+	}, [pendingModule, hostSnapshot]);
+
+	function importModule(reference: ModuleReference, request = moduleRequest) {
+		if (architecture.resources.some(r => r.kind === 'module' && (r.terraformName ?? r.name) === reference.name)) {
+			setMessage('This module name is already in use. Choose another name.'); return;
+		}
+		if (!request || modeRef.current !== 'visual' || isLinkedRepository) { setMessage('Open an editable architecture to add modules.'); return; }
 		const moduleProvider = reference.provider;
 		const id = crypto.randomUUID();
 		const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
-		const position = moduleRequest.position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }) : { x: 100, y: 100 });
+		const position = request.position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }) : { x: 100, y: 100 });
 		dispatch({ type: 'add', resource: {
 			id, kind: 'module', provider: moduleProvider, name: reference.name, region: availableRegion(defaultRegionFor(architecture, moduleProvider), cloudRegions[moduleProvider === 'gcp' ? 'google' : moduleProvider]),
 			terraformName: reference.name,
