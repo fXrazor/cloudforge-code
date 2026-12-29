@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
 import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentTaskLaunch, agentsLayout, buildSelectionContext, externalAgentChoices, externalAgentLabels, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
-import { renderAgents, renderAgentsBar } from '../src/aiStudio/agentsView.ts';
+import { renderAgents, renderAgentsBar, renderAgentsUsage } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
 const HASH = 'a'.repeat(64);
@@ -449,12 +449,33 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 	// Agents bar renders agent picker only when >1 agent exists, plus Split canvas & Workspaces actions.
 	const barHtml = renderAgentsBar({
 		running: true, live: false, activeAgents: 0, pendingChanges: 0, issueCount: 0, hasArchitecture: true,
-		agents: [{ id: 'opencode2', label: 'CloudForge Agent' }, { id: 'codex', label: 'Codex' }]
+		agents: [{ id: 'opencode2', label: 'CloudForge Agent' }, { id: 'codex', label: 'Codex' }],
+		usage: { open: true, percent: 28 }
 	});
 	assert.match(barHtml, /data-agent-pick/);
 	assert.match(barHtml, /data-action="agentsSplit"/);
 	assert.match(barHtml, /data-action="agentsSkills"/);
 	assert.match(barHtml, /data-action="agentsWorkspaces"/);
+	assert.match(barHtml, /data-action="agentsUsage"[^>]*>Usage · 28%/);
+
+	assert.equal(renderAgentsUsage({ open: false, measuring: false, sessions: [] }), '');
+	const usageHtml = renderAgentsUsage({
+		open: true, measuring: false, selected: 's1',
+		sessions: [{ id: 's1', title: 'Build <VNet>', active: true }],
+		use: {
+			used: 24000, measured: true, limit: 200000, full: 160000,
+			rules: [{ name: 'Agent prompt', tokens: 2000 }], tools: [{ name: 'cloudforge_build', tokens: 1200 }], talk: [],
+			counted: 24000, estimated: 24000,
+			groups: [{ id: 'cm_catalog', tokens: 1200, count: 1, items: [] }, { id: 'chat', tokens: 22800, count: 4, items: [] }],
+			cache: { last: 18000, lastAll: 24000, chat: 18000, chatAll: 24000 },
+			steps: [{ read: 24000, added: 6000, cached: 18000, label: 'Call 1' }],
+			summaries: 0, cost: 0.04
+		}
+	});
+	assert.match(usageHtml, /Usage &amp; Context/);
+	assert.match(usageHtml, /Build &lt;VNet&gt; \(active\)/);
+	assert.match(usageHtml, /data-chart="added"/);
+	assert.match(usageHtml, /data-action="agentsSkills"/);
 
 	// Workspace isolation & safe disk wipe guards.
 	const home = path.join('C:', 'Users', 'dale');

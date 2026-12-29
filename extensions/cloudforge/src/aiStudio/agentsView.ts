@@ -7,6 +7,8 @@
 
 import { escapeHtml } from '../agent/agentModel.ts';
 import type { AgentChoice, AgentsView } from './agentsModel.ts';
+import { chatFill } from './aiStudioModel.ts';
+import { ASIDE_CSS, renderContext, type ContextUse } from './contextView.ts';
 import { PLACES_CSS, PLACES_SCRIPT } from './placesView.ts';
 
 const button = (action: string, label: string, kind: string) => `<button class="${kind}" data-action="${action}">${escapeHtml(label)}</button>`;
@@ -24,9 +26,38 @@ export interface AgentsBar {
 	readonly agents?: readonly AgentChoice[];
 	readonly hasArchitecture: boolean;
 	readonly away?: boolean;
+	readonly usage?: { readonly percent?: number; readonly open?: boolean };
 }
 
-/** Contextual interactive controls in the CloudForge Agents top strip: Live Editing toggle, pending changes, selected block handoff, agent + quick task picker, split workspace, and worktree cleanup. */
+export interface AgentsUsagePanel {
+	readonly open: boolean;
+	readonly measuring: boolean;
+	readonly sessions: readonly { readonly id: string; readonly title: string; readonly active?: boolean }[];
+	readonly selected?: string;
+	readonly use?: ContextUse;
+	readonly model?: string;
+}
+
+/** Floating top-right OpenCode-style detailed conversation usage and context graph inside CloudForge Agents. */
+export function renderAgentsUsage(panel: AgentsUsagePanel): string {
+	if (!panel.open) { return ''; }
+	const select = panel.sessions.length
+		? `<select class="place task-pick usage-pick" data-usage-session aria-label="Conversation to inspect">${panel.sessions.map(s => `<option value="${escapeHtml(s.id)}"${s.id === panel.selected ? ' selected' : ''}>${escapeHtml(s.active ? `${s.title} (active)` : s.title)}</option>`).join('')}</select>`
+		: '';
+	const parts = renderContext(panel.use, { busy: false, working: false, model: panel.model, measuring: panel.measuring })
+		.filter(part => part.key !== 'bar')
+		.map(part => part.html
+			.replace(/<button data-action="compactChat"[^>]*>.*?<\/button>/, '')
+			.replace('data-action="tokenSettings"', 'data-action="agentsSkills"'))
+		.join('');
+	return `<div class="aside-bar"><strong>Usage &amp; Context</strong><button type="button" class="small-btn" data-action="agentsUsageRefresh" title="Refresh context breakdown">Refresh</button><button type="button" class="icon-btn" data-action="agentsUsageClose" title="Close usage graph" aria-label="Close usage graph"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>${select ? `<div class="usage-select">${select}</div>` : ''}${parts}`;
+}
+
+export function usagePercent(use: ContextUse | undefined): number | undefined {
+	return use ? chatFill(use, false)?.percent : undefined;
+}
+
+/** Contextual interactive controls in the CloudForge Agents top strip: Live Editing toggle, pending changes, selected block handoff, agent + quick task picker, split workspace, skills, worktrees, and detailed usage graph. */
 export function renderAgentsBar(bar: AgentsBar): string {
 	if (!bar.running || !bar.hasArchitecture || bar.away) { return ''; }
 	const liveAction = bar.live ? 'agentsLiveOff' : 'agentsLiveOn';
@@ -47,7 +78,8 @@ export function renderAgentsBar(bar: AgentsBar): string {
 		'<option value="tidyCanvas">Tidy &amp; document canvas</option>',
 		...(bar.selected ? [`<option value="selectedBlock">Work on ${escapeHtml(bar.selected)}</option>`] : [])
 	].join('');
-	return `<div class="bar-actions"><button type="button" class="pill${bar.live ? ' live' : ''}" data-action="${liveAction}" aria-pressed="${bar.live}" title="${bar.live ? 'Turn off live editing' : 'Allow agents to edit Terraform and the canvas live'}"><span class="dot" aria-hidden="true"></span>${liveLabel}${activeNote}</button>${pending}${selected}${agentPicker}<select class="place task-pick" data-agent-task aria-label="Launch quick agent task" title="Launch a focused agent task on this architecture"><option value="" selected disabled>Quick task…</option>${tasks}</select><button type="button" class="pill" data-action="agentsSplit" title="Dock CloudForge Studio canvas on the left and CloudForge Agents on the right">Split canvas</button><button type="button" class="pill" data-action="agentsSkills" title="Switch CloudForge skills and tools on or off for every agent">Skills</button><button type="button" class="pill" data-action="agentsWorkspaces" title="Inspect agent worktree paths on disk and wipe old worktrees">Workspaces</button><button type="button" class="pill" data-action="agentsCanvas" title="Reveal the CloudForge Studio canvas">Show canvas</button></div>`;
+	const usageLabel = bar.usage?.percent !== undefined ? `Usage · ${bar.usage.percent}%` : 'Usage';
+	return `<div class="bar-actions"><button type="button" class="pill${bar.live ? ' live' : ''}" data-action="${liveAction}" aria-pressed="${bar.live}" title="${bar.live ? 'Turn off live editing' : 'Allow agents to edit Terraform and the canvas live'}"><span class="dot" aria-hidden="true"></span>${liveLabel}${activeNote}</button>${pending}${selected}${agentPicker}<select class="place task-pick" data-agent-task aria-label="Launch quick agent task" title="Launch a focused agent task on this architecture"><option value="" selected disabled>Quick task…</option>${tasks}</select><button type="button" class="pill" data-action="agentsSplit" title="Dock CloudForge Studio canvas on the left and CloudForge Agents on the right">Split canvas</button><button type="button" class="pill" data-action="agentsSkills" title="Switch CloudForge skills and tools on or off for every agent">Skills</button><button type="button" class="pill" data-action="agentsWorkspaces" title="Inspect agent worktree paths on disk and wipe old worktrees">Workspaces</button><button type="button" class="pill" data-action="agentsCanvas" title="Reveal the CloudForge Studio canvas">Show canvas</button><button type="button" class="pill${bar.usage?.open ? ' live' : ''}" data-action="agentsUsage" aria-pressed="${!!bar.usage?.open}" title="Inspect detailed conversation usage and context graph">${usageLabel}</button></div>`;
 }
 
 /** Everything around the frame: nothing while all is well. What people switch is in the window's tab row. The frame itself stays in the page, so a redraw never reloads it. */
@@ -95,6 +127,13 @@ const AGENTS_CSS = `
 #place .task-pick { font-size: 12px; padding: 3px 8px; border-radius: 999px; }
 #agents > #frame { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 #cover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--vscode-editor-background); color: var(--vscode-descriptionForeground); }
+#usage-pop { position: absolute; top: 8px; right: 8px; z-index: 20; width: min(420px, calc(100% - 16px)); max-height: calc(100% - 16px); display: flex; flex-direction: column; border-radius: 10px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); background: var(--vscode-sideBar-background, var(--vscode-editor-background)); box-shadow: 0 12px 32px rgba(0,0,0,.35); overflow: hidden; }
+#usage-pop #aside { flex: 1 1 auto; border-left: 0; max-width: none; padding: 0 12px 12px; }
+#usage-pop .aside-bar { background: var(--vscode-sideBar-background, var(--vscode-editor-background)); border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,.2)); }
+#usage-pop .aside-bar svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.6; fill: none; }
+#usage-pop .usage-select { padding: 8px 0 4px; }
+#usage-pop .usage-pick { width: 100%; border-radius: 6px; padding: 4px 8px; }
+#usage-pop .actions { display: flex; gap: 6px; margin-top: 8px; }
 `;
 
 /** The workbench colors that the agents' interface takes over, so its window has the theme of the workbench. */
@@ -132,10 +171,10 @@ button:focus-visible, summary:focus-visible { outline: 1px solid var(--vscode-fo
 .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--violet); border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; vertical-align: -1px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
-${AGENTS_CSS}${PLACES_CSS}</style>
+${ASIDE_CSS}${AGENTS_CSS}${PLACES_CSS}</style>
 </head>
 <body>
-<main id="agents"><div id="place"></div><div id="head"></div><div id="frame"><div id="cover" role="status" hidden><span class="spin"></span> Opening CloudForge Agents…</div></div></main>
+<main id="agents"><div id="place"></div><div id="head"></div><div id="frame"><div id="cover" role="status" hidden><span class="spin"></span> Opening CloudForge Agents…</div><aside id="usage-pop" aria-label="Conversation usage and context" hidden><div id="aside"></div></aside></div></main>
 <script nonce="${nonce}">
 (function () {
 	const vscode = acquireVsCodeApi();
@@ -143,8 +182,17 @@ ${AGENTS_CSS}${PLACES_CSS}</style>
 	const place = document.getElementById('place');
 	const head = document.getElementById('head');
 	const cover = document.getElementById('cover');
+	const usagePop = document.getElementById('usage-pop');
+	const aside = document.getElementById('aside');
 	const names = ${JSON.stringify(THEME_COLORS)};
-	let studio = { generation: 0, ready: false }, frame, asked = 0;
+	let studio = { generation: 0, ready: false }, frame, asked = 0, chartMode = 'added';
+	function sizeUsage() {
+		for (const node of aside.querySelectorAll('[data-grow]')) { node.style.flexGrow = node.dataset.grow; }
+		for (const node of aside.querySelectorAll('[data-wide]')) { node.style.width = node.dataset.wide + '%'; }
+		for (const node of aside.querySelectorAll('[data-tall]')) { node.style.height = node.dataset.tall + '%'; }
+		for (const node of aside.querySelectorAll('[data-chart]')) { node.setAttribute('aria-pressed', String(node.dataset.chart === chartMode)); }
+		for (const node of aside.querySelectorAll('.plot')) { node.hidden = node.dataset.mode !== chartMode; }
+	}
 	const theme = () => {
 		const css = getComputedStyle(document.documentElement), colors = {};
 		for (const name of names) {
@@ -190,10 +238,36 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 		return el instanceof HTMLSelectElement && el.value ? el.value : undefined;
 	};
 	document.body.addEventListener('change', e => {
-		if (!(e.target instanceof HTMLSelectElement) || !e.target.matches('[data-agent-task]')) { return; }
-		const task = e.target.value;
-		e.target.selectedIndex = 0;
-		if (task) { vscode.postMessage({ type: 'agentsTask', text: task, agent: pickedAgent() }); }
+		if (!(e.target instanceof HTMLSelectElement)) { return; }
+		if (e.target.matches('[data-agent-task]')) {
+			const task = e.target.value;
+			e.target.selectedIndex = 0;
+			if (task) { vscode.postMessage({ type: 'agentsTask', text: task, agent: pickedAgent() }); }
+			return;
+		}
+		if (e.target.matches('[data-usage-session]') && e.target.value) {
+			vscode.postMessage({ type: 'agentsUsageSession', text: e.target.value });
+		}
+	});
+	aside.addEventListener('click', e => {
+		const chart = e.target instanceof Element ? e.target.closest('[data-chart]') : null;
+		const tile = e.target instanceof Element ? e.target.closest('[data-show]') : null;
+		if (chart) { chartMode = chart.getAttribute('data-chart') || 'added'; sizeUsage(); return; }
+		if (tile) {
+			const row = document.getElementById('context-' + tile.getAttribute('data-show'));
+			if (row) { row.open = true; row.scrollIntoView({ block: 'nearest' }); }
+		}
+	});
+	aside.addEventListener('mouseover', e => {
+		const bar = e.target instanceof Element ? e.target.closest('.bar') : null;
+		const says = aside.querySelector('.says');
+		if (says) { says.textContent = bar ? bar.getAttribute('data-says') : says.getAttribute('data-usual'); }
+	});
+	document.addEventListener('keydown', e => {
+		if (e.key === 'Escape' && !usagePop.hidden) {
+			e.preventDefault();
+			vscode.postMessage({ type: 'action', action: 'agentsUsageClose' });
+		}
 	});
 	document.body.addEventListener('click', e => {
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
@@ -218,6 +292,17 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 			const held = head.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
 			head.innerHTML = m.html;
 			if (held) { (head.querySelector('[data-action="' + held + '"]') || head.querySelector('button'))?.focus(); }
+		}
+		if (m.usage !== studio.usage) {
+			usagePop.hidden = !m.usage;
+			if (m.usage) {
+				const open = new Set([...aside.querySelectorAll('details[id][open]')].map(node => node.id));
+				aside.innerHTML = m.usage;
+				for (const node of aside.querySelectorAll('details[id]')) { node.open = open.has(node.id); }
+				sizeUsage();
+			} else {
+				aside.innerHTML = '';
+			}
 		}
 		studio = m;
 		frameAgents();

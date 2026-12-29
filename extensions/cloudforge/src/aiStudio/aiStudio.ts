@@ -107,7 +107,7 @@ import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
-import { buildAgentsHtml, renderAgents, renderAgentsBar } from './agentsView.ts';
+import { buildAgentsHtml, renderAgents, renderAgentsBar, renderAgentsUsage, usagePercent } from './agentsView.ts';
 import { buildSelectionContext, type AgentQuickTask } from './agentsModel.ts';
 import { chosenPlace, placeNear, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
@@ -885,6 +885,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsOpen': return typeof m.text === 'string' ? this.openLink(m.text) : undefined;
 			case 'agentsReveal': return typeof m.text === 'string' ? this.revealAgentResource(m.text) : undefined;
 			case 'agentsTask': return typeof m.text === 'string' ? this.launchAgentsTask(m.text, agent) : undefined;
+			case 'agentsUsageSession': return typeof m.text === 'string' ? this.refreshAgentsUsage(m.text) : undefined;
 			case 'place': return this.goTo((message as { value?: unknown }).value, 'agents', from);
 			case 'action': return typeof m.action === 'string' ? this.agentsAction(m.action, agent) : undefined;
 		}
@@ -892,6 +893,38 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private lastAgents = '';
 	private lastAgentKeys = '';
+	private agentsUsageOpen = false;
+	private agentsUsageMeasuring = false;
+	private agentsUsageSession?: string;
+	private agentsUsageSessions: readonly { readonly id: string; readonly title: string; readonly active?: boolean }[] = [];
+	private agentsUsageUse?: ContextUse;
+
+	/** Loads recent conversations and detailed OpenCode-style context usage for the top-right Agents popover. */
+	private async refreshAgentsUsage(selectedSession?: string): Promise<void> {
+		if (selectedSession) { this.agentsUsageSession = selectedSession; }
+		this.agentsUsageMeasuring = true;
+		this.renderAgentsWindow();
+		try {
+			const live = this.live ?? await this.ensure();
+			const rows = await live?.connection.history?.(undefined, false).catch(() => undefined) ?? [];
+			this.agentsUsageSessions = rows.slice(0, 20).map(row => ({
+				id: row.id,
+				title: row.title || l10n.t('Untitled chat'),
+				active: !!row.elsewhere
+			}));
+			const targetId = this.agentsUsageSession && this.agentsUsageSessions.some(s => s.id === this.agentsUsageSession)
+				? this.agentsUsageSession
+				: this.agentsUsageSessions.find(s => s.active)?.id ?? this.transcript.sessionID ?? this.agentsUsageSessions[0]?.id;
+			this.agentsUsageSession = targetId;
+			this.agentsUsageUse = targetId && live?.connection.context
+				? await live.connection.context(targetId).catch(() => undefined)
+				: undefined;
+		} finally {
+			this.agentsUsageMeasuring = false;
+			this.renderAgentsWindow();
+		}
+	}
+
 	private renderAgentsWindow(): void {
 		const view = this.agentStudio.view;
 		// The buttons in the window's tab row.
@@ -909,6 +942,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const graph = this.host.getGraph();
 		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
 		const selection = buildSelectionContext(graph, selectedId);
+		const percent = usagePercent(this.agentsUsageUse);
 		const bar = renderAgentsBar({
 			running,
 			live: view.live,
@@ -918,10 +952,20 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			selected: selection?.address,
 			agents: this.agentStudio.agentChoices,
 			hasArchitecture: !!places?.open,
-			away: !!this.agentsAway
+			away: !!this.agentsAway,
+			usage: { open: this.agentsUsageOpen, percent }
+		});
+		const model = this.selectedModel();
+		const usage = renderAgentsUsage({
+			open: running && this.agentsUsageOpen,
+			measuring: this.agentsUsageMeasuring,
+			sessions: this.agentsUsageSessions,
+			selected: this.agentsUsageSession,
+			use: this.agentsUsageUse,
+			model: model && modelLabel(model)
 		});
 		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>${bar}` : '';
-		const message = { type: 'agents', html: renderAgents(view), place, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
+		const message = { type: 'agents', html: renderAgents(view), place, usage, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
 		const text = JSON.stringify(message);
 		if (text === this.lastAgents) { return; }
 		this.lastAgents = text;
@@ -1033,6 +1077,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsSplit': return this.splitWithCanvas();
 			case 'agentsSkills':
 				await commands.executeCommand('cloudforge.openLearningStudio', 'parts');
+				return;
+			case 'agentsUsage':
+				this.agentsUsageOpen = !this.agentsUsageOpen;
+				if (this.agentsUsageOpen) { await this.refreshAgentsUsage(); } else { this.renderAgentsWindow(); }
+				return;
+			case 'agentsUsageRefresh':
+				await this.refreshAgentsUsage();
+				return;
+			case 'agentsUsageClose':
+				this.agentsUsageOpen = false;
+				this.renderAgentsWindow();
 				return;
 			case 'agentsWorkspaces': return this.manageWorkspaces();
 			case 'agentsCanvas':
