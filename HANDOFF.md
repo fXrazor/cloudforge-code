@@ -132,6 +132,20 @@ The password field: typed text can be stored sealed or written in the file, `Res
 
 Tested: the unit tests of Studio and of the extension, and the real Studio in Chromium against the real engine under Wine. Not tested: the packaged app on Windows.
 
+## Module discovery, 29 December 2026
+
+Codex, desktop draft 178, codex/canvas-modules from 69039b86be0. Worked in the isolated GitHub verification copy described below. ModuleImport and styles now keep search, provider selection, sorting and a review pane together. The Library and Quick add both open it. readyModules and its tests cover alphabetical order, fewest required inputs, provider filtering and search order. The source warning stays beside the Add action. No new Workbench command or change to agent permissions.
+
+Studio type check and 23 focused tests passed. All 1,103 Studio tests passed in five batches. Checked the picker component in Chrome in both themes from 412 to 1280 pixels wide. Verified provider filtering, clearing empty searches, switching modules, opening the resource list, duplicate names and a pinned Azure VM add request. Next, check hosted search with a live workspace and the paired backend. No installer or merge.
+
+## Ready-made modules on the canvas, 29 December 2026
+
+Codex owns integration on codex/canvas-modules. Desktop E:/CF-Code-modules, base efd40f98780, source 78119b9e07a, [draft 178](https://github.com/fXrazor/cloudforge-code/pull/178). Backend E:/CF-Backend-modules, generator ba41a09, tests 3f53ece, [draft 84](https://github.com/fXrazor/cloudforge-backend/pull/84). The earlier suggestions work landed in desktop 172, backend 81 and agent 39. Keep these two canvas drafts open. No installer built.
+
+The extension and canvas protocol route search to the existing agent catalogue. Studio owns the Library and Quick add picker, source review, ModuleFields, reference choices, Terraform projection, file hydration and validation. Regenerate studio/src/moduleCatalogue.json using the paired backend instructions. Only the exact reviewed AWS VPC, Azure VM and Google Cloud network releases get generated forms. Custom Git sources require a full commit. Relative local folders use the workspace version. The external module block for agents is unchanged.
+
+Verified from a fresh GitHub copy in C:/Users/dalep/.codex/cf-modules-verify-78119b9 with the ResourceFields coverage fix in this commit. Both TypeScript checks, all 1102 Studio tests run in batches and 22 focused tests passed. Use this draft as the source of truth while the original E: checkout is unresponsive. In browser preview, added a Google network from Quick add, checked the warning, required inputs and resource list, entered a project ID and verified it and the pinned version in Code. The automated round trip uses a file snapshot fixture. Next verify hosted meaning search and save, reopen and Undo with the running service, including references in both directions. No cloud deployment or external module execution.
+
 ## External module suggestions, 28 December 2026
 
 Codex owns integration on codex/module-library. Desktop E:/CF-Code-modules, base 6433d59184a, source 05d5ce676ca, [draft 172](https://github.com/fXrazor/cloudforge-code/pull/172) stacked on 171. Backend E:/CF-Backend-modules, base aea2a14, source ae87866, [draft 81](https://github.com/fXrazor/cloudforge-backend/pull/81) stacked on 80. Agent E:/CF-agent-modules, dev 87328a58dd, workflow guide 871db661e4, [draft 39](https://github.com/fXrazor/cloudforge-agent/pull/39).

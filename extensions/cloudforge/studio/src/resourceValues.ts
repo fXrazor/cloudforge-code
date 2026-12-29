@@ -27,6 +27,8 @@ import { fitResourceContainers, resourceById } from './resourceHierarchy.ts';
 import { containerRules } from './containerRules.ts';
 import { liveSchemaDefinitionTree, type LiveSchemaMap } from './liveSchema.ts';
 
+import { inputKey, moduleFor } from './readyModules.ts';
+
 export type FileValue =
 	| { readonly kind: 'literal'; readonly value: unknown }
 	| { readonly kind: 'expression'; readonly text: string }
@@ -469,12 +471,40 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 			}
 		};
 		if (resource.kind === 'module') {
+			if (!file.attributes.version && next.settings.Version) { next.settings.Version = ''; touched = true; }
 			for (const [setting, attribute] of [['Source', 'source'], ['Version', 'version']] as const) {
 				const value = literal([attribute]);
 				if (typeof value === 'string' && value !== next.settings[setting]) {
 					next.settings[setting] = value;
 					touched = true;
 				}
+			}
+			const item = moduleFor(next);
+			if (item) {
+				next.provider = item.provider;
+				next.settings['Source type'] = 'Registry';
+				const refs = { ...next.resourceRefs };
+				const hidden: string[] = [];
+				for (const name of Object.keys(item.inputs)) {
+					const key = inputKey(name);
+					const id = bindingKey({ kind: 'setting', name: key });
+					delete refs[id];
+					delete next.settings[key];
+					const field = file.attributes[name];
+					if (!field) { continue; }
+					if (field.kind === 'redacted') { hidden.push(id); continue; }
+					if (field.kind === 'literal') { next.settings[key] = JSON.stringify(field.value); continue; }
+					const parts = field.text.trim().split('.');
+					const attribute = parts.pop()!;
+					const resourceId = idByAddress.get(parts.join('.'));
+					if (resourceId && /^[\w-]+$/.test(attribute)) {
+						refs[id] = { refs: [{ resourceId, attribute }] };
+					} else { next.settings[key] = '=' + field.text; }
+				}
+				next.resourceRefs = Object.keys(refs).length ? refs : undefined;
+				next.setInFile = hidden.length ? hidden : undefined;
+				touched ||= next.provider !== resource.provider || JSON.stringify(next.settings) !== JSON.stringify(resource.settings)
+					|| JSON.stringify(next.resourceRefs) !== JSON.stringify(resource.resourceRefs) || JSON.stringify(next.setInFile) !== JSON.stringify(resource.setInFile);
 			}
 		} else {
 			const findBlock = (blocks: ResourceBlock[], id: string): ResourceBlock | undefined => {
@@ -595,6 +625,15 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 							if (target.kind === 'setting' || target.kind === 'block') { result.values[key] = ''; }
 						};
 						if (field.kind === 'expression' && typeof field.text === 'string' && field.text.length < 128 * 1024) {
+							const moduleRef = /^module\.([\w-]+)\.([\w-]+)$/.exec(field.text.trim());
+							const moduleId = moduleRef && idByAddress.get('module.' + moduleRef[1]);
+							if (moduleRef && moduleId && architecture.resources.some(r => r.id === moduleId && r.kind === 'module')) {
+								clearBinding();
+								keepBoundField();
+								next.resourceRefs = { ...next.resourceRefs, [bindingKey(target)]: { refs: [{ resourceId: moduleId, attribute: moduleRef[2] }] } };
+								delete result.extras.attrs[definition.name];
+								continue;
+							}
 							const reference = variableReference(field.text);
 							if (reference && variableIdByName.has(reference.name)) { clearBinding(); keepBoundField(); next.fieldBindings = { ...next.fieldBindings, [bindingKey(target)]: reference.path.length ? { variableId: variableIdByName.get(reference.name)!, path: reference.path } : { variableId: variableIdByName.get(reference.name)! } }; delete result.extras.attrs[definition.name]; continue; }
 							try {

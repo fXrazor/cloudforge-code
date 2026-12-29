@@ -67,7 +67,7 @@ import { globeSampleArchitecture } from './globe/globeFixture.ts';
 import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
 import { StudioTheme, warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
-import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
+import { ModuleImport, type ModuleRequest, type ModuleReference } from './ModuleImport.tsx';
 import { catalogueResource } from './newResource.ts';
 import { LoadingView, WorkingLine } from './Loading.tsx';
 import { whileWorking } from './working.ts';
@@ -246,7 +246,7 @@ export function Studio() {
 	const [workspaceOpen, setWorkspaceOpen] = useState(false);
 	const [workspaceResourceId, setWorkspaceResourceId] = useState('');
 	const [overview, setOverview] = useState(true);
-	const [moduleProvider, setModuleProvider] = useState<Provider>();
+	const [moduleRequest, setModuleProvider] = useState<ModuleRequest>();
 	const [libraryProvider, setLibraryProvider] = useState<Provider>();
 	// Canvas first: on phone-width screens the library starts closed instead of covering the canvas.
 	const [libraryOpen, setLibraryOpen] = useState(() => typeof window === 'undefined' || !window.matchMedia?.('(max-width: 760px)').matches);
@@ -3403,17 +3403,21 @@ export function Studio() {
 	}, []);
 
 	function importModule(reference: ModuleReference) {
-		if (!moduleProvider) { return; }
+		if (!moduleRequest || modeRef.current !== 'visual' || isLinkedRepository) { setMessage('Open an editable architecture to add modules.'); return; }
+		const moduleProvider = reference.provider;
 		const id = crypto.randomUUID();
-		const position = { x: 800, y: 650 };
+		const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
+		const position = moduleRequest.position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }) : { x: 100, y: 100 });
 		dispatch({ type: 'add', resource: {
 			id, kind: 'module', provider: moduleProvider, name: reference.name, region: availableRegion(defaultRegionFor(architecture, moduleProvider), cloudRegions[moduleProvider === 'gcp' ? 'google' : moduleProvider]),
-			settings: { Source: reference.source, 'Source type': reference.sourceKind, Version: reference.version || 'Unpinned' },
+			terraformName: reference.name,
+			...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind: 'module', provider: moduleProvider }) } : {}),
+			settings: { Source: reference.source, 'Source type': reference.sourceKind, Version: reference.version },
 			blocks: [], positions: { visual: position, technical: position }
 		} });
-		setSelectedId(id);
+		openResource(id);
 		setModuleProvider(undefined);
-		setMessage('Module reference added. Source inspection requires service integration.');
+		setMessage('Module added. CloudForge skips engine checks for designs with modules.');
 	}
 
 	function exportSample() {
@@ -3532,7 +3536,7 @@ export function Studio() {
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || canvasDirty, changes: enginePlanReport.resourceChanges } : undefined}
 							changes={graphChanges} /> :
-						<DesignCanvas buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
+						<DesignCanvas onModule={setModuleProvider} buildDraft={buildDraft && hostSnapshot && buildDraft.workspaceId === hostSnapshot.workspaceId && buildDraft.architectureId === hostSnapshot.architectureId ? buildDraft : undefined}
 							addedPulse={addedPulse} onAddProblem={setErrorNotice}
 							agentMarks={agentMarks} agentPlayers={agentPlayers} cloudDrift={cloudDrift} onOpenCloudChanges={showDeploy} onOpenPatterns={openPatterns} onAddReady={addReady} presenting={presenting} onStopPresenting={() => setPresenting(false)} canUndo={!!history.past.length} canRedo={!!history.future.length} canvasComments={canvasComments} onCanvasComment={hostBridge.isHosted ? openCanvasComment : undefined} costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={shownDesign} design={architecture} activeView={activeView} onOpenView={openView} mode={mode} theme={theme} onThemeChange={chosen => setThemeChoice(chooseTheme(chosen, followedTheme))} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport} onViewMoved={canvasViewMoved}
@@ -3656,7 +3660,7 @@ export function Studio() {
 				onCreate={createProjectFromSetup} onClose={() => { if (!setupBusy) { setSetupOpen(false); } }} />}
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
-			{moduleProvider && <ModuleImport onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
+			{moduleRequest && <ModuleImport request={moduleRequest} taken={architecture.resources.filter(r => r.kind === 'module').map(r => r.terraformName ?? r.name)} onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
 			<ControlTips/>
 		</div></MakeReal.Provider></TableContext.Provider></KanbanContext.Provider></PickProjectPage.Provider></LinkedPages.Provider></OpenDoc.Provider></OpenComments.Provider></AskAi.Provider></ExplainDesign.Provider>
 		</InputContext.Provider></StudioTheme.Provider>

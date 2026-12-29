@@ -964,6 +964,7 @@ export type HostInboundMessage =
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
+	| { readonly type: 'readyModuleMatches'; readonly query: string; readonly matches: string[] }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
 	| { readonly type: 'detectedEngines'; readonly engines: readonly HostDetectedEngine[] }
 	| { readonly type: 'engineValidateReport'; readonly report: HostEngineValidateReport | null; readonly error?: string }
@@ -1088,6 +1089,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'searchReadyModules'; readonly query: string }
 	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
