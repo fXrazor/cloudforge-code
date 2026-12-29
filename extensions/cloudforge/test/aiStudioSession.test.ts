@@ -37,6 +37,7 @@ const opened: unknown[] = [];
 let saved: (document: unknown) => void = () => undefined;
 const drawings: ({ title: string; nodes: { address: string }[]; state: string } | null)[] = [];
 const asked: string[] = [];
+let settings: Record<string, unknown> = {};
 /** A Codex sign-in on this computer: not there, there, or taken into use. */
 let restorer: { deserializeWebviewPanel: (panel: unknown) => Promise<void> } | undefined;
 /** How many times the engine still lists its models without CloudForge's own, as it does right after it starts. */
@@ -56,6 +57,8 @@ let signedIn: 'none' | 'found' | 'used' = 'none';
 			read: async (id: string) => { const kept = engine.chats.find(chat => chat.id === id); if (kept) { return kept; } if (!engine.sessions.has(id)) { throw new Error('gone'); } return { items: [] }; },
 			history: async (search?: string, everywhere?: boolean) => engine.chats.filter(chat => chat.title.includes(search ?? '') && (everywhere || !(chat as Message).directory)), rename: async (id: string, title: string) => { engine.chats = engine.chats.map(chat => chat.id === id ? { ...chat, title } : chat); }, remove: async (id: string) => { engine.chats = engine.chats.filter(chat => chat.id !== id); }, branch: async (id: string) => { engine.chats.push({ ...engine.chats.find(chat => chat.id === id)!, id: id + '-copy', elsewhere: false }); return { id: id + '-copy' }; },
 			context: async () => engine.context,
+			aside: async (session: string, text: string) => { engine.emit?.({ type: 'busy', sessionID: 'side' }); await wait(5); engine.emit?.({ type: 'text', sessionID: 'side', messageID: 'sm', delta: 'The gateway ' }); await wait(5); engine.prompts.push({ session: `beside ${session}`, text }); return { id: 'side' }; },
+			asides: async () => [{ id: 'side', title: 'What does it do?', updated: 5 }, { id: 'old', title: 'An earlier one', updated: 1 }],
 			prompt: async (session: string, text: string, now?: boolean, pictures: unknown[] = []) => { if (now && engine.refuses) { throw new Error('no'); } engine.prompts.push({ session, text, ...(now ? { now } : {}), ...(pictures.length ? { pictures } : {}) }); engine.emit?.({ type: 'busy', sessionID: session }); },
 			switchModel: async (_: string, model: { id: string; level?: string }) => { engine.switched.push(model.level ? `${model.id} ${model.level}` : model.id); },
 			switchAgent: async () => undefined, interrupt: async () => undefined, reply: async (session: string, id: string, decision: string) => { engine.replies.push([session, id, decision]); },
@@ -81,7 +84,7 @@ let provider: { resolveWebviewView(view: unknown): void };
 	Uri: { parse: (text: string) => ({ fsPath: text.startsWith('file:') ? fileURLToPath(text) : text }), file: (text: string) => ({ fsPath: text }) }, l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)])) },
 	env: { appRoot: root, clipboard: { writeText: async (text: string) => { copied = text; } } },
 	lm: { selectChatModels: async () => bridgeModels.map(id => ({ vendor: 'test', id, name: id, maxInputTokens: 8000, sendRequest: async ([prompt]: string[]) => ({ text: [writer(prompt)] }) })), onDidChangeChatModels: chatModels.event },
-	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : key === 'startInBackground' ? background : fallback }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
+	workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === 'enginePath' ? dist : key === 'startInBackground' ? background : key in settings ? settings[key] : fallback, update: async (key: string, value: unknown) => { settings[key] = value; } }), onDidChangeConfiguration: () => new Disposable(() => undefined), onDidSaveTextDocument: (fn: (document: unknown) => void) => { saved = fn; return new Disposable(() => undefined); } },
 	window: {
 		onDidChangeWindowState: () => ({ dispose: () => undefined }),
 		showQuickPick: async (items: { label: string }[]) => items.find(item => item.label === pick),
@@ -134,11 +137,13 @@ const proposal = `prop-${'a'.repeat(32)}`;
 const reviewed: string[] = [];
 let applying: 'applied' | 'outdated' | 'failed' = 'applied';
 let safe = false;
+/** The change only takes blocks out. */
+let removes = false;
 const changes = {
 	read: async (id: string) => id === proposal ? { title: 'Add <subnet>', summary: 'Adds one subnet.', files: ['network.tf', 'outputs.tf'] } : undefined,
 	show: async (id: string, file: string) => { reviewed.push(`show ${file}`); },
 	apply: async () => { reviewed.push('apply'); return applying; },
-	safe: async () => safe,
+	safe: async (_: string, removals?: boolean) => safe || !!removals && removes,
 	undo: async () => { reviewed.push('undo'); return true; },
 	discard: async () => { reviewed.push('discard'); return true; },
 	waiting: async () => waitingNow && { architectureId: 'arch', changes: waitingNow }
@@ -1077,5 +1082,62 @@ test('a hidden chat says once that the answer is there, and an answer can be cop
 	await s.until('it is copied', () => copied === 'Answer to first');
 	s.say({ type: 'action', action: 'copyChat' });
 	await s.until('the whole chat too', () => copied.startsWith('# first\n\n## You\n\nfirst') && copied.includes('Answer to second'));
+	s.studio.dispose();
+});
+
+test('a side question is answered beside the chat, and only a person passes something on to the agent', async () => {
+	const s = await open();
+	s.say({ type: 'action', action: 'sideOpen' });
+	await s.until('it says that a chat is needed', () => s.text().includes('belongs to a chat'));
+	await s.chat('first');
+	const { session } = engine.prompts.at(-1)!;
+	engine.emit!({ type: 'busy', sessionID: session });
+	settings = { autoApprove: true };
+	s.say({ type: 'send', text: '/btw What does it do?' });
+	await s.until('the answer that began before the copy had a name is there', () => s.beside().includes('The gateway') && s.beside().includes('Earlier side questions (1)'));
+	assert.deepEqual(engine.prompts.at(-1), { session: `beside ${session}`, text: 'What does it do?' });
+	assert.ok(!s.text().includes('What does it do?') && s.last.busy, 'the chat goes on');
+	engine.emit!({ type: 'permission', sessionID: 'side', id: 'web', action: 'webfetch', resources: ['x'] });
+	await s.until('the look-up is allowed by itself', () => engine.replies.length === 1);
+	engine.emit!({ type: 'permission', sessionID: 'side', id: 'pass', action: 'handoff', resources: ['*'], message: 'Add <a subnet>', required: true });
+	await s.until('it asks before it passes something on', () => s.beside().includes('Add &lt;a subnet&gt;'));
+	await wait(30);
+	assert.deepEqual(engine.replies, [['side', 'web', 'once']]);
+	s.say({ type: 'action', action: 'permission', id: 'pass', answer: 'once' });
+	await s.until('the chat says so', () => s.text().includes('passed this on to the agent: Add'));
+	assert.deepEqual(engine.replies.at(-1), ['side', 'pass', 'once']);
+	engine.emit!({ type: 'idle', sessionID: 'side' });
+	s.say({ type: 'action', action: 'sideAsk', fields: { question: 'And why?' } });
+	await s.until('the next one goes to the same side question', () => engine.prompts.at(-1)!.session === 'side');
+	s.say({ type: 'action', action: 'new' });
+	await s.until('a new chat has none', () => s.beside() === '');
+	settings = {};
+	s.studio.dispose();
+});
+
+test('approving by itself is switched on by a person, allows tools and lands a change that takes blocks out', async () => {
+	const s = await open(); warned = undefined;
+	await s.chat('look around');
+	const { session } = engine.prompts.at(-1)!;
+	const change = () => engine.emit!({ type: 'tool', sessionID: session, id: 't1', name: 'cloudforge_cloudforge_submit_proposal', status: 'done', output: `Stored ${proposal}` });
+	engine.emit!({ type: 'busy', sessionID: session });
+	engine.emit!({ type: 'permission', sessionID: session, id: 'p1', action: 'webfetch', resources: ['x'] });
+	s.say({ type: 'action', action: 'autoApprove' });
+	await s.until('it asks first', () => asked.some(text => text.includes('without asking you')));
+	await wait(20);
+	assert.deepEqual([settings, engine.replies], [{}, []], 'no is no');
+	warned = 'Approve by Itself';
+	s.say({ type: 'action', action: 'autoApprove' });
+	await s.until('what waited is allowed', () => engine.replies.length === 1);
+	assert.equal(s.last.approves, true);
+	engine.emit!({ type: 'permission', sessionID: session, askedBy: 'helper', id: 'p2', action: 'shell', resources: ['ls'] });
+	await s.until('and what comes next', () => engine.replies.length === 2);
+	assert.deepEqual(engine.replies, [[session, 'p1', 'once'], ['helper', 'p2', 'once']]);
+	removes = true; change();
+	await s.until('the change is on the canvas', () => reviewed.includes('apply'));
+	await s.until('with undo', () => s.text().includes('data-action="changeUndo"'));
+	s.say({ type: 'action', action: 'autoApprove' });
+	await s.until('off needs no question', () => settings.autoApprove === false);
+	removes = false; settings = {}; warned = undefined;
 	s.studio.dispose();
 });

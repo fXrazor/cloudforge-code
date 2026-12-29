@@ -557,7 +557,7 @@ export type StudioEvent =
 	/** A piece of a tool's input, while the model writes it. */
 	| { readonly type: 'toolInput'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name: string; readonly delta: string }
 	/** `askedBy` is the session of a helper agent this chat started. The answer goes to that session. */
-	| { readonly type: 'permission'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string }
+	| { readonly type: 'permission'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; /** Only a person may answer it, also when the rest is approved by itself. */ readonly required?: boolean }
 	| { readonly type: 'question'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly questions: readonly AgentQuestion[] }
 	| { readonly type: 'answered'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly skipped: boolean }
 	| { readonly type: 'disconnected'; readonly message: string };
@@ -653,7 +653,8 @@ export interface ChangeReview {
 	/** `outdated` when the architecture changed after the agent wrote it. */
 	apply(id: string): Promise<'applied' | 'outdated' | 'failed'>;
 	/** Safe without asking first: nothing is removed, nothing was flagged, and no unsaved work is in the way. */
-	safe(id: string): Promise<boolean>;
+	/** `removals`: a change that takes blocks out is fine too. */
+	safe(id: string, removals?: boolean): Promise<boolean>;
 	/** Puts the architecture back as it was before `apply`. With later changes on top, the Restore Center shows what would go. */
 	undo(id: string): Promise<boolean>;
 	discard(id: string): Promise<boolean>;

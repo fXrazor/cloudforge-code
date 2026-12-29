@@ -1085,9 +1085,9 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			if (proposal) { await diffProvider.openFileDiff(proposal, file); }
 		},
 		apply: async id => await find(id) ? applyProposalGuarded(id, true) : 'failed',
-		safe: async id => {
+		safe: async (id, removals) => {
 			const proposal = await find(id);
-			return !!proposal && !proposal.findings.length && !host.hasUnsavedWork() && !removedBlocks(host.getGraph()?.nodes ?? [], proposal.files).length;
+			return !!proposal && !proposal.findings.length && !host.hasUnsavedWork() && (removals || !removedBlocks(host.getGraph()?.nodes ?? [], proposal.files).length);
 		},
 		undo: async id => {
 			const graph = host.getGraph();

@@ -92,6 +92,7 @@ import {
 	waitsForPerson,
 	type QuestionAnswer,
 } from './aiStudioModel.ts';
+import { SideQuestions, sideQuestionIn, type SideQuestion } from './sideQuestions.ts';
 import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFoundPages, withoutAttached, type FoundPages } from './examQuestion.ts';
 import { QUICK_ACTIONS, renderCanvasEmpty, buildStudioHtml, renderEngineState, renderChatTitle, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, renderWaiting, type EngineStatus } from './aiStudioView.ts';
 import { AgentChanges } from './agentChanges.ts';
@@ -281,6 +282,9 @@ interface Connection {
 	switchAgent(sessionID: string, agent: string): Promise<void>;
 	switchModel(sessionID: string, model: StudioModel): Promise<void>;
 	interrupt(sessionID: string): Promise<void>;
+	/** Questions beside a chat (engine 29 Dec and later). */
+	aside?(sessionID: string, question: string): Promise<{ id: string }>;
+	asides?(sessionID: string): Promise<SideQuestion[]>;
 	reply(sessionID: string, requestID: string, decision: 'once' | 'always' | 'reject'): Promise<void>;
 	// How full a chat is, and making room in it (engine 26 Dec and later).
 	usage?(sessionID: string): Promise<{ readonly used: number; readonly limit: number; readonly full: number }>;
@@ -409,6 +413,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** The pages beside the conversation. */
 	private contextOpen = false;
 	private listOpen = false;
+	private readonly side = new SideQuestions({
+		ready: () => this.besideReady(), connection: () => this.live?.connection, changed: () => this.scheduleRender(), approves: () => this.approves, giveBack: question => this.giveBack(`/btw ${question}`),
+		passedOn: message => this.notice(l10n.t('Your side question passed this on to the agent: {0}', message))
+	});
 	/** The list shows the chats of all projects. */
 	private everywhere = false;
 	private contextUse?: { readonly sessionID: string; readonly use: ContextUse };
@@ -643,6 +651,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const picked = await window.showQuickPick([
 			{ action: 'guide', iconPath: new ThemeIcon('compass'), label: l10n.t('Design Step by Step') },
 			{ action: 'applyDirectly', iconPath: new ThemeIcon(this.appliesDirectly ? 'check' : 'circle-large'), label: l10n.t('Put Changes Straight on the Canvas'), description: this.appliesDirectly ? l10n.t('on') : l10n.t('off, it asks you about each change') },
+			{ action: 'autoApprove', iconPath: new ThemeIcon(this.approves ? 'check' : 'circle-large'), label: l10n.t('Approve by Itself'), description: this.approves ? l10n.t('on, tools and changes do not wait for you') : l10n.t('off') },
 			{ action: 'openInEditor', iconPath: new ThemeIcon('open-preview'), label: l10n.t('Open in an Editor Tab') },
 			{ action: 'detach', iconPath: new ThemeIcon('multiple-windows'), label: l10n.t('Open with the Canvas in Its Own Window') },
 			{ action: 'configureModels', iconPath: new ThemeIcon('settings-gear'), label: l10n.t('Agent Settings') }
@@ -1084,9 +1093,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Puts a change from CloudForge Agents on the canvas, once, however it was noticed. False when a person has to look at it first. */
 	private land(id: string): Promise<boolean> {
 		const changes = this.host.changes;
-		if (!changes || !this.appliesDirectly) { return Promise.resolve(false); }
+		if (!changes || !this.appliesDirectly && !this.approves) { return Promise.resolve(false); }
 		const known = this.landings.get(id) ?? (async () => {
-			if (!await changes.safe(id) || await changes.apply(id) !== 'applied') { return false; }
+			if (!await changes.safe(id, this.approves) || await changes.apply(id) !== 'applied') { return false; }
 			const change = await changes.read(id);
 			if (change) { this.sayLanded(id, change); }
 			return true;
@@ -2012,6 +2021,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return;
 		}
 		live.abort.abort();
+		this.side.event({ type: 'disconnected', message: l10n.t('It started again. Ask once more.') });
 		// An engine that hangs must not keep the next one from starting.
 		await Promise.race([live.running.stop().catch(() => undefined), new Promise(resolve => setTimeout(resolve, STOP_ENGINE_MS))]);
 		if (live.grantId) {
@@ -2071,7 +2081,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private onEvent(event: StudioEvent): void {
 		if (event.type === 'disconnected') {
 			this.recover(event.message);
-		} else if (event.sessionID !== this.transcript.sessionID) { return; }
+		}
+		if (this.side.event(event)) { this.scheduleRender(); return; }
+		if (event.type !== 'disconnected' && event.sessionID !== this.transcript.sessionID) { return; }
+		if (event.type === 'permission' && this.approves && !event.required) {
+			this.transcript = applyEvent(this.transcript, event);
+			void this.allowOnce(event.id);
+			return;
+		}
 		if (event.type === 'permission' || event.type === 'question' || event.type === 'failed' || event.type === 'disconnected') { this.paused = true; }
 		if (event.type === 'toolInput') {
 			this.writing(event.id, event.name, event.delta, !!event.askedBy);
@@ -2165,6 +2182,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async openContext(): Promise<void> {
 		this.contextOpen = true;
+		this.side.open = false;
 		this.render();
 		await this.measureContext();
 	}
@@ -2316,6 +2334,47 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		store.set(webview, next);
 		return { order, changed };
 	}
+
+	private async openSide(): Promise<void> {
+		const { sessionID } = this.transcript;
+		if (this.guide || !sessionID) { this.notice(l10n.t('A side question belongs to a chat. Ask the agent something first.')); return; }
+		this.contextOpen = false;
+		await this.side.show(sessionID);
+	}
+
+	/** The engine, once the person allowed the model to read this chat's architecture. */
+	private async besideReady() {
+		const { sessionID } = this.transcript; const turn = this.chatGeneration; const chat = this.chat;
+		const current = () => turn === this.chatGeneration && chat === this.chat && sessionID === this.transcript.sessionID;
+		if (this.guide || !sessionID) { this.notice(l10n.t('A side question belongs to a chat. Ask the agent something first.')); return undefined; }
+		if (!this.selectedModel() || !await this.mayRead(current)) { return undefined; }
+		// An agent that is at work keeps its engine, also when the design was saved meanwhile.
+		const live = this.transcript.busy ? this.live : await this.ensure(); const model = this.selectedModel();
+		if (!live || !model || !current() || live !== this.live) { return undefined; }
+		// The copy answers with the model of its chat. While the agent works, that one cannot change.
+		if (!this.transcript.busy && this.sessionModel !== sessionKey(model)) {
+			await live.connection.switchModel(sessionID, model);
+			this.sessionModel = sessionKey(model);
+		}
+		this.contextOpen = false;
+		return { chat: sessionID, connection: live.connection };
+	}
+
+	/** Tools and changes do not wait for a person. Off until someone switches it on, and never set by a project. */
+	private get approves(): boolean { return workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('autoApprove', false); }
+
+	private async switchApproval(): Promise<void> {
+		const on = !this.approves; const yes = l10n.t('Approve by Itself');
+		if (on && await window.showWarningMessage(l10n.t('Let the AI go on without asking you?'), {
+			modal: true, detail: l10n.t('Tools the agent wants to use are allowed, and its changes go straight onto the canvas, also when they take blocks out. Undo stays in the chat. It still asks before it reads an architecture with a new model, before it overwrites work you have not saved, and about a value that looks like a password. It never deploys.')
+		}, yes) !== yes) { return; }
+		await workspace.getConfiguration('cloudforge.aiStudio').update('autoApprove', on, ConfigurationTarget.Global);
+		this.render();
+		// The agent stands still until these have an answer.
+		if (on) { for (const item of this.transcript.items) { if (item.kind === 'permission' && !item.answer) { await this.allowOnce(item.id); } } }
+	}
+
+	private allowOnce(id: string): Promise<void> { return this.onAction('permission', id, 'once'); }
 
 	/** What Enter does while the agent works. Ctrl+Enter does the other. */
 	private get sendsAtOnce(): boolean { return workspace.getConfiguration('cloudforge.aiStudio').get<string>('followUps', 'wait') === 'now'; }
@@ -2524,7 +2583,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (this.draft?.toolId === toolId) { this.setDraft({ ...this.draft.data, title: change.title, state: 'ready', proposalId: id }); }
 		this.render();
 		const asked = this.transcript.items.findLast(item => item.kind === 'user');
-		if (this.appliesDirectly && asked?.kind === 'user' && asksForChange(asked.text) && await this.host.changes.safe(id).catch(() => false) && turn === this.chatGeneration) {
+		if ((this.approves || this.appliesDirectly && asked?.kind === 'user' && asksForChange(asked.text)) && await this.host.changes.safe(id, this.approves).catch(() => false) && turn === this.chatGeneration) {
 			await this.changeAction('changeApply', id, undefined);
 		}
 		if (turn === this.chatGeneration) { this.chatAsks.add(id); this.showAsks(); }
@@ -2622,8 +2681,28 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (next) { await this.send(next.text, next.tags, next.pictures); }
 	}
 
+	/** Asks once for each architecture and model whether the model may read the architecture. */
+	private async mayRead(current: () => boolean): Promise<boolean> {
+		const chat = this.chat;
+		if (!this.host.getGraph() || this.consent === chat && this.approvedModel === this.model) { return true; }
+		const destination = this.model;
+		const helper = this.helper && this.helperNow() && modelKey(this.helper) !== destination ? this.helper : undefined;
+		const readers = [destination, helper && modelKey(helper)].filter(key => key !== undefined);
+		const remembered = readers.length > 0 && readers.every(key => this.allowed()[this.savedUnder]?.includes(key));
+		const yes = l10n.t('Allow architecture chat');
+		const earlier = this.transcript.items.some(item => item.kind !== 'notice') ? l10n.t(' It also gets this conversation so far.') : '';
+		const answer = remembered ? yes : await window.showInformationMessage(l10n.t('Allow {0} to use architecture tools, files and comments for {1}?', this.selectedModel()?.name ?? l10n.t('the selected model'), this.host.architectureName() ?? '') + (helper ? l10n.t(' {0}, which writes the parts of a project, gets what those parts need.', modelLabel(helper)) : '') + earlier + l10n.t(' Guided design shares only the confirmed brief and resource addresses. CloudForge remembers this for this architecture and model.'), { modal: true }, yes);
+		if (answer !== yes || !current() || destination !== this.model) { return false; }
+		this.approvedModel = destination;
+		this.consent = chat;
+		if (!remembered) { readers.forEach(key => this.allow(key)); }
+		return true;
+	}
+
 	/** `tags` are the elements of the canvas the message is about. */
 	async send(text: string, tags: readonly CanvasTag[] = [], pictures: readonly MessagePicture[] = []): Promise<void> {
+		const side = this.guide ? undefined : sideQuestionIn(text);
+		if (side && this.transcript.sessionID) { await this.show(); await this.side.ask(side); return; }
 		// A guided design has no place for tags, but it looks up the addresses that a question names.
 		if (this.guide) { await this.guide.send(tags.length ? `${text}\n(${l10n.t('About')}: ${tags.map(tag => tag.ref.includes('.') ? tag.ref : tag.name).join(', ')})` : text); if (this.refreshPending) { await this.refreshModels(); } return; }
 		if (this.transcript.busy) {
@@ -2672,19 +2751,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const turn = this.chatGeneration;
 		const chat = this.chat;
 		const current = () => turn === this.chatGeneration && chat === this.chat;
-		if (this.host.getGraph() && (this.consent !== chat || this.approvedModel !== this.model)) {
-			const destination = this.model;
-			const helper = this.helper && this.helperNow() && modelKey(this.helper) !== destination ? this.helper : undefined;
-			const readers = [destination, helper && modelKey(helper)].filter(key => key !== undefined);
-			const remembered = readers.length > 0 && readers.every(key => this.allowed()[this.savedUnder]?.includes(key));
-			const yes = l10n.t('Allow architecture chat');
-			const earlier = this.transcript.items.some(item => item.kind !== 'notice') ? l10n.t(' It also gets this conversation so far.') : '';
-			const answer = remembered ? yes : await window.showInformationMessage(l10n.t('Allow {0} to use architecture tools, files and comments for {1}?', this.selectedModel()?.name ?? l10n.t('the selected model'), this.host.architectureName() ?? '') + (helper ? l10n.t(' {0}, which writes the parts of a project, gets what those parts need.', modelLabel(helper)) : '') + earlier + l10n.t(' Guided design shares only the confirmed brief and resource addresses. CloudForge remembers this for this architecture and model.'), { modal: true }, yes);
-			if (answer !== yes || !current() || destination !== this.model) { this.giveBack(text, pictures); return; }
-			this.approvedModel = destination;
-			this.consent = chat;
-			if (!remembered) { readers.forEach(key => this.allow(key)); }
-		}
+		if (!await this.mayRead(current)) { this.giveBack(text, pictures); return; }
 		const live = await this.ensure();
 		if (!current() || !live || live !== this.live || this.transcript.busy) { this.giveBack(text, pictures); return; }
 		const model = this.selectedModel();
@@ -3018,6 +3085,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.transcript = {sessionID: session, items: restored.items.map(item => item.kind === 'user' ? { ...item, text: withoutAttached(item.text) } : item.kind === 'assistant' ? { ...item, text: withoutPapers(item.text, false) } : item), busy: false};
 			this.sessionModel = used && sessionKey({ ...used, level: restored.model?.variant });
 			this.contextOpen = false;
+			this.side.reset();
 			this.sawChat();
 			if (copied) { this.notice(l10n.t('An agent is still working on this chat somewhere else, so this is a copy. What you write here does not reach that agent.')); }
 			if (!used) { this.notice(l10n.t('The model of this chat is not connected. Your next message goes to the model that is chosen now.')); }
@@ -3056,6 +3124,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.render();
 			return;
 		}
+		if (await this.side.action(action, id, answer, typeof fields === 'object' && fields !== null ? fields as Record<string, unknown> : {})) { return; }
 		if (action === 'guide') { this.startGuide(); return; }
 		if (action.startsWith('guide-') && this.guide) {
 			switch (action) {
@@ -3114,7 +3183,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			case 'history': return this.openList();
 			case 'showContext': return this.openContext();
-			case 'closeAside': this.contextOpen = false; this.render(); return;
+			case 'autoApprove': return this.switchApproval();
+			case 'sideOpen': return this.openSide();
+			case 'closeAside': this.contextOpen = this.side.open = false; this.render(); return;
 			case 'closeChats': this.listOpen = false; this.render(); return;
 			case 'chatsHere':
 			case 'chatsEverywhere': this.everywhere = action === 'chatsEverywhere'; return this.listOpen ? this.findChats(this.chatSearch) : undefined;
@@ -3126,7 +3197,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'saveChat': return this.exportChat(true);
 			case 'copyAnswer': {
 				const item = this.transcript.items.find(item => item.kind === 'assistant' && item.id === id);
-				if (item?.kind === 'assistant') { await env.clipboard.writeText(withoutPapers(item.text).trim()); window.setStatusBarMessage(l10n.t('Answer copied'), 3000); }
+				const said = item?.kind === 'assistant' ? item.text : this.side.answerText(id);
+				if (said) { await env.clipboard.writeText(withoutPapers(said).trim()); window.setStatusBarMessage(l10n.t('Answer copied'), 3000); }
 				return;
 			}
 			case 'sendNow': return this.sendNow(Number(id));
@@ -3381,6 +3453,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.chatGeneration++;
 		this.sawChat();
 		this.contextOpen = false;
+		this.side.reset();
 		this.guide?.clear();
 		this.guide = undefined;
 		this.queue = [];
@@ -3521,9 +3594,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			context: this.fill,
 			pictures: !!chosen?.pictures,
 			atOnce: this.sendsAtOnce,
+			approves: this.approves,
 			titleHtml: this.guide || !this.transcript.sessionID ? '' : renderChatTitle({ id: this.transcript.sessionID, title: this.chatTitle, architecture: architecture?.name, busy: this.transcript.busy })
 		};
-		const aside = this.contextParts(); const list = this.listParts();
+		const aside = this.contextParts() ?? (this.guide ? undefined : this.side.parts()); const list = this.listParts();
 		if (graph && this.canvasOpen) {
 			// The canvas shows the conversation of the side panel. Only the first page differs.
 			// It gets the whole conversation each time, so pictures are only named there.

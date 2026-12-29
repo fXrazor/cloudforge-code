@@ -435,6 +435,12 @@
 					"default": true,
 					"description": "%config.aiStudio.applyDirectly%"
 				},
+				"cloudforge.aiStudio.autoApprove": {
+					"type": "boolean",
+					"default": false,
+					"scope": "application",
+					"description": "%config.aiStudio.autoApprove%"
+				},
 				"cloudforge.aiStudio.followUps": {
 					"type": "string",
 					"enum": [

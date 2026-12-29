@@ -94,6 +94,10 @@ export function renderStudioItem(item: StudioItem | StepsItem, small = false): s
 			return `<div class="tool ${item.status}" title="${escapeHtml(item.name)}"><div class="tool-line"><span class="tool-icon">${status}</span><span class="tool-label">${escapeHtml(toolLabel(item.name, item.status === 'running'))}</span>${subject ? `<code class="tool-subject">${escapeHtml(subject)}</code>` : ''}</div>${output}</div>`;
 		}
 		case 'permission': {
+			if (item.action === 'handoff') {
+				const id = escapeHtml(item.id);
+				return `<section class="card permission" aria-label="Pass this on to the agent"><header><strong>${item.answer ? 'For the agent of the chat' : 'Send this to the agent of the chat?'}</strong></header><p>${escapeHtml(item.message ?? '').replace(/\n/g, '<br>')}</p><div class="actions">${item.answer ? `<span class="pill ${item.answer === 'once' ? 'ok' : ''}">${item.answer === 'once' ? 'Sent' : 'Not sent'}</span>` : `<button class="primary" data-action="permission" data-id="${id}" data-answer="once">Send</button><button data-action="permission" data-id="${id}" data-answer="reject">Don't send</button>`}</div></section>`;
+			}
 			const what = actionText(item.action);
 			const resources = item.resources.slice(0, 6).map(r => `<li><code>${escapeHtml(r)}</code></li>`).join('');
 			const more = item.resources.length > 6 ? `<li class="muted">${item.resources.length - 6} more</li>` : '';
@@ -178,6 +182,7 @@ export function renderExamSteps(steps: readonly { readonly id: string; readonly 
 
 /** What the menu of the open chat offers. The same words work after "/" in the message box. */
 export const CHAT_MENU = [
+	{ action: 'sideOpen', label: 'Ask a side question…' },
 	{ action: 'renameChat', label: 'Rename…' },
 	{ action: 'copyChat', label: 'Copy as Markdown' },
 	{ action: 'saveChat', label: 'Save as Markdown…' },
@@ -195,6 +200,7 @@ export function renderChatTitle(chat: { readonly id: string; readonly title: str
 /** What "/" offers in the message box. `chat`: only in a chat that has begun. */
 export const COMMANDS: readonly { readonly name: string; readonly about: string; readonly action?: string; readonly id?: string; readonly page?: 'model' | 'agent' | 'picture' | 'chats'; readonly chat?: boolean }[] = [
 	{ name: 'new', about: 'Start a new chat', action: 'new' },
+	{ name: 'btw', about: 'Ask on the side, while the agent goes on', action: 'sideOpen', chat: true },
 	{ name: 'chats', about: 'Earlier chats', page: 'chats' },
 	{ name: 'model', about: 'Choose a model', page: 'model' },
 	{ name: 'agent', about: 'Choose an agent', page: 'agent' },
@@ -211,6 +217,7 @@ export const COMMANDS: readonly { readonly name: string; readonly about: string;
 	{ name: 'teach', about: 'Teach me this architecture', action: 'quick', id: 'teach' },
 	{ name: 'design', about: 'Design step by step', action: 'guide' },
 	{ name: 'agents', about: 'Open CloudForge Agents', action: 'agentsWindow' },
+	{ name: 'approve', about: 'Approve by itself, or ask first', action: 'autoApprove' },
 	{ name: 'settings', about: 'Agent settings', action: 'configureModels' }
 ];
 
@@ -359,6 +366,7 @@ select { min-width: 0; background: var(--vscode-dropdown-background); color: var
 .msg.assistant table { width: 100%; margin: 6px 0 10px; border-collapse: collapse; }
 .msg.assistant th, .msg.assistant td { padding: 6px 8px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,.25)); text-align: left; vertical-align: top; }
 .msg.assistant th { font-weight: 600; }
+.msg.assistant td code { overflow-wrap: anywhere; }
 .queue { display: flex; flex-direction: column; gap: 4px; }
 .queue .note { display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; border: 1px dashed color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 8px; }
 .queue .note > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -457,6 +465,9 @@ textarea { width: 100%; font: inherit; color: var(--vscode-input-foreground); ba
 select.pick { appearance: none; flex: 0 1 auto; }
 select.pick option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
 #modelName, #agentName { overflow: hidden; text-overflow: ellipsis; }
+#approve { flex: none; } .pick#approve svg { width: 14px; height: 14px; stroke-width: 1.3; }
+#approve[aria-pressed=true] { color: var(--vscode-editorWarning-foreground); background: color-mix(in srgb, var(--vscode-editorWarning-foreground) 14%, transparent); }
+@media (max-width: 479px) { #approve span { display: none; } }
 .pick svg { width: 10px; height: 10px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
 a { color: var(--vscode-textLink-foreground); }
 .tabs .icon-btn, .box .icon-btn { width: 28px; height: 28px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
@@ -529,6 +540,7 @@ ${STUDY_HTML}
 			<button id="agent" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose an agent"><span id="agentName">Agent</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<button id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<select id="level" class="pick" aria-label="How much the model thinks" title="How much the model thinks before it answers" hidden></select>
+			<button id="approve" class="pick" data-action="autoApprove" aria-pressed="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 3 3.6v3.8c0 3 2 5.6 5 6.8 3-1.2 5-3.8 5-6.8V3.6zM5.8 7.8l1.6 1.6 2.9-3"/></svg><span></span></button>
 			<span class="grow"></span>
 			<details id="meter" class="meter" hidden><summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle id="meterRing" cx="8" cy="8" r="6" pathLength="100" transform="rotate(-90 8 8)"/></svg><span id="meterText"></span></summary><div><p id="meterAbout"></p><button data-action="showContext">See what fills it</button><button data-action="compactChat">Sum up now</button><button data-action="new">Start a new chat</button></div></details>
 			<button id="stop" class="icon-btn" data-action="stop" title="Stop" aria-label="Stop" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5h7v7h-7z"/></svg></button>
@@ -748,8 +760,9 @@ ${CHOICES_SCRIPT}
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
 		if (action === 'studySubmit') { clearTimeout(typing); act(action, undefined, picked()); return; }
 		if (action === 'studyAsk') { openTutor(); }
-		const fields = action.startsWith('study') || action === 'question' ? fieldsOf(target.closest('[data-form]')) : undefined;
+		const fields = action.startsWith('study') || action === 'question' || action === 'sideAsk' ? fieldsOf(target.closest('[data-form]')) : undefined;
 		vscode.postMessage({ ...targetState, type: 'action', action, fields, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
+		if (action === 'sideAsk') { const ask = document.getElementById('side-ask'); ask.value = ''; ask.focus(); }
 	});
 	document.getElementById('history').addEventListener('click', () => { if (tab !== 'chat') { showTab('chat'); if (!list.hidden) { return; } } toggleList(); });
 	// Enter in a question's own field sends that answer, as it does in the message box.
@@ -777,6 +790,8 @@ ${CHOICES_SCRIPT}
 		drawAside(m.aside); drawChats(m.list);
 		if (m.titleHtml !== shownTitle) { document.getElementById('title').innerHTML = shownTitle = m.titleHtml; }
 		atOnce = !!m.atOnce;
+		const approve = document.getElementById('approve'); approve.hidden = !!m.guiding; approve.setAttribute('aria-pressed', String(!!m.approves)); approve.lastElementChild.textContent = m.approves ? 'Auto' : '';
+		approve.title = m.approves ? 'Approves by itself: tools and changes do not wait for you. Click to be asked again.' : 'Asks you first. Click to approve tools and changes by itself.'; approve.setAttribute('aria-label', approve.title);
 		if (seesPictures !== !!m.pictures) { seesPictures = !!m.pictures; drawAdded(); }
 		level.hidden = !m.levels.length || !!m.guiding; level.disabled = !!m.busy;
 		if (m.levels.length) { fill(level, m.levels, m.level, ''); }

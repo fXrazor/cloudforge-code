@@ -314,6 +314,8 @@ export class DirectLane {
 		const asked = request.messages[at];
 		const last = request.messages.at(-1);
 		if (!build || !asked || !last) { return { request }; }
+		// A side question changes nothing, whatever it asks for.
+		if (request.messages.some(message => message.role !== 'tool' && message.text?.includes('<side-thread>'))) { return { request }; }
 		// The engine did not know that this model comes from CloudForge, and did all this already.
 		if ([asked, request.messages[at - 1]].some(message => message?.role === 'user' && message.text.startsWith(ANSWERED))) { return { request }; }
 		const text = withoutAttached(asked.text);

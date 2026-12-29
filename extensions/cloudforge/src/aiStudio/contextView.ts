@@ -150,11 +150,11 @@ function ledger(title: string, rows: readonly UseRow[], total: number): string {
 	return `<section><div class="head"><h3>${title}</h3><span class="muted small">${short(rows.reduce((sum, row) => sum + row.tokens, 0))}</span></div><div class="ledger">${[...rows].sort((a, b) => b.tokens - a.tokens).map(row => `<details id="context-${row.id}"><summary>${line(row)}</summary><p class="muted small">${escapeHtml(row.about)}</p>${row.items.length ? `<ul>${row.items.slice(0, 12).map(item => `<li><span title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span><b>${short(item.tokens)}</b></li>`).join('')}</ul>` : ''}</details>`).join('')}</div></section>`;
 }
 
-const bar = (title: string, close = 'closeAside') => `<div class="aside-bar"><strong>${title}</strong><button type="button" class="icon-btn" data-action="${close}" title="Back to the chat" aria-label="Close ${title}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>`;
+export const asideBar = (title: string, more = '', close = 'closeAside') => `<div class="aside-bar"><strong>${title}</strong>${more}<button type="button" class="icon-btn" data-action="${close}" title="Back to the chat" aria-label="Close ${title}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>`;
 
 /** What fills the chat. `model` is the name the person chose it by. */
 export function renderContext(use: ContextUse | undefined, state: { readonly busy: boolean; readonly working: boolean; readonly model?: string; readonly measuring: boolean }): ThreadPart[] {
-	const parts: ThreadPart[] = [{ key: 'bar', html: bar('Context') }];
+	const parts: ThreadPart[] = [{ key: 'bar', html: asideBar('Context') }];
 	const { rows, total } = use ? useRows(use) : { rows: [], total: 0 };
 	if (!use || !total) {
 		return [...parts, { key: 'none', html: `<p class="muted">${state.measuring ? '<span class="spin" aria-hidden="true"></span> Measuring this chat…' : 'Nothing is measured yet. After the first answer you see here what the model reads with each message, and what fills up the chat.'}</p>` }];
@@ -201,7 +201,7 @@ export function renderChats(chats: readonly Chat[] | undefined, state: { readonl
 	};
 	const scope = (everywhere: boolean, label: string) => `<button type="button" data-action="${everywhere ? 'chatsEverywhere' : 'chatsHere'}" aria-pressed="${!!state.everywhere === everywhere}">${label}</button>`;
 	return [
-		{ key: 'bar', html: bar('Chats', 'closeChats') },
+		{ key: 'bar', html: asideBar('Chats', '', 'closeChats') },
 		// Never drawn again, so that what is typed stays.
 		{ key: 'find', html: '<input id="chat-search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" spellcheck="false">' },
 		...(state.architecture ? [{ key: 'scope', html: `<div class="modes" role="group" aria-label="Which chats">${scope(false, 'This architecture')}${scope(true, 'All projects')}</div>` }] : []),
@@ -229,9 +229,10 @@ export const ASIDE_CSS = `
 #aside { --use-tools: #338ced; --use-rules: #e76624; --use-skills: #00a888; --use-talk: #d28e05; --use-results: #e24d8b; --use-files: #0aac23; --use-summary: #9887ef; --use-thinking: #eb6263; --use-other: #8a8a8a; flex: 1; min-width: 0; overflow-y: auto; padding: 0 12px 12px; container-type: inline-size; }
 .vscode-light #aside, .vscode-high-contrast-light #aside { --use-tools: #257de0; --use-rules: #f47230; --use-skills: #00b894; --use-talk: #f2a600; --use-results: #ee7fac; --use-files: #008a17; --use-summary: #6a4ce2; --use-thinking: #ec4647; }
 ${['tools', 'rules', 'skills', 'talk', 'results', 'files', 'summary', 'thinking', 'other'].map(id => `#aside .use-${id} { --use: var(--use-${id}); background: var(--use); }`).join('\n')}
-@media (max-width: 759px) { .middle.with-aside #thread { display: none; } }
+@media (max-width: 759px) { .middle.with-aside #thread, .talk:has(.side-ask) .composer { display: none; } }
 @media (min-width: 760px) { #aside { flex: 0 0 min(46%, 640px); border-left: 1px solid var(--vscode-panel-border, transparent); } }
-.aside-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; margin: 0 -12px; padding: 6px 8px 6px 12px; background: var(--vscode-sideBar-background); }
+.aside-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; margin: 0 -12px; padding: 6px 8px 6px 12px; background: var(--vscode-sideBar-background); }
+.aside-bar strong { flex: 1; }
 .aside-bar .icon-btn { flex: none; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; }
 #aside section, #list section { margin-top: 16px; }
 #aside h3, #list h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--vscode-descriptionForeground); }
@@ -284,6 +285,12 @@ button.chat:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { 
 #list .modes { margin-top: 8px; }
 .chat .what, .ledger .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #list .chat .small { margin: 0 !important; white-space: nowrap; }
 .note button { margin-right: 4px; }
+#aside:has(.side-ask) { display: flex; flex-direction: column; gap: 10px; padding-bottom: 0; }
+.part:has(> .side-ask) { position: sticky; bottom: 0; margin-top: auto; padding: 6px 0 10px; background: var(--vscode-sideBar-background); }
+.side-ask { display: flex; align-items: flex-end; gap: 4px; padding: 8px; border: 1px solid color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 12px; background: var(--vscode-input-background); }
+.side-ask:focus-within { border-color: var(--violet); }
+.side-ask textarea { flex: 1; min-width: 0; min-height: 20px; max-height: 30vh; padding: 2px 4px; border: 0; outline: none; background: transparent; resize: none; field-sizing: content; }
+.side-ask .icon-btn, .side-ask .icon-btn:hover:not(:disabled) { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--violet); color: #fff; }
 `;
 
 /** Runs in the page. `drawAside` and `drawChats` get the parts, or nothing when the page is closed. */
@@ -306,11 +313,16 @@ export const ASIDE_SCRIPT = `
 		const was = !aside.hidden;
 		aside.hidden = !m; middle.classList.toggle('with-aside', !!m);
 		if (!m) { if (was) { drawParts([], {}); input.focus(); } return; }
-		const open = new Set([...aside.querySelectorAll('details[open]')].map(node => node.id));
+		const asking = aside.querySelector('#side-ask'), below = aside.scrollHeight - aside.scrollTop - aside.clientHeight < 40;
+		const open = new Set([...aside.querySelectorAll('details[id][open]')].map(node => node.id));
 		drawParts(m.order, m.changed);
-		for (const node of aside.querySelectorAll('details')) { node.open = open.has(node.id); }
+		for (const node of aside.querySelectorAll('details[id]')) { node.open = open.has(node.id); }
 		size(aside);
-		if (!was) { aside.scrollTop = 0; aside.querySelector('.aside-bar button').focus({ preventScroll: true }); }
+		const ask = aside.querySelector('#side-ask');
+		aside.setAttribute('aria-label', ask ? 'Side question' : 'Context');
+		if (ask && !asking) { ask.focus({ preventScroll: true }); }
+		if (ask && (below || !asking)) { aside.scrollTop = aside.scrollHeight; }
+		if (!was && !ask) { aside.scrollTop = 0; aside.querySelector('.aside-bar button').focus({ preventScroll: true }); }
 	}
 	function placeList() {
 		const was = !list.hidden;
@@ -339,7 +351,7 @@ export const ASIDE_SCRIPT = `
 		if (tile) { const row = document.getElementById('context-' + tile.dataset.show); if (row) { row.open = true; row.scrollIntoView({ block: 'nearest' }); row.querySelector('summary').focus({ preventScroll: true }); } }
 	});
 	aside.addEventListener('mouseover', e => { const bar = e.target.closest('.bar'), says = aside.querySelector('.says'); if (says) { says.textContent = bar ? bar.dataset.says : says.dataset.usual; } });
-	aside.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); vscode.postMessage({ ...targetState, type: 'action', action: 'closeAside' }); } });
+	aside.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.id === 'side-ask') { e.preventDefault(); aside.querySelector('[data-action=sideAsk]').click(); return; } if (e.key === 'Escape') { e.preventDefault(); vscode.postMessage({ ...targetState, type: 'action', action: 'closeAside' }); } });
 	list.addEventListener('input', e => { if (e.target.id !== 'chat-search') { return; } clearTimeout(looking); const id = e.target.value; looking = setTimeout(() => vscode.postMessage({ ...targetState, type: 'action', action: 'searchChats', id }), 200); });
 	list.addEventListener('keydown', e => {
 		if (e.key === 'Escape') { e.preventDefault(); toggleList(); return; }
