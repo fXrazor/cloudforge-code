@@ -63,6 +63,8 @@ export interface AgentsHost {
 	draw?(architecture: AgentsArchitecture, agents: CanvasAgents): void;
 	/** Lets an agent look at the drawing or change it; `undefined` when the canvas is not open. */
 	canvas?(architecture: AgentsArchitecture, call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined>;
+	/** Called when an agent creates one or more new architectures via `cloudforge_new_architecture`. */
+	onArchitecturesCreated?(names: readonly string[]): void;
 }
 
 /** One architecture that agents can reach. Kept on disk, so what a crash left behind is taken away at the next start. */
@@ -92,6 +94,7 @@ export class Agents {
 	/** Agents take turns on the canvas, in the order they asked. */
 	private canvasTurn: Promise<void> = Promise.resolve();
 	private readonly canvasTaken = new Set<number>();
+	private seenCreatedSeq = 0;
 	private startedAt = 0;
 	private detected: readonly string[] = [];
 	private choices: readonly AgentChoice[] = [{ id: 'opencode2', label: 'CloudForge Agent' }];
@@ -415,9 +418,14 @@ export class Agents {
 			// An entry that CloudForge no longer knows of, for example after a crash, would block the name for good.
 			const { servers } = await server.call<{ servers: { id: string; name: string }[] }>('mcpServers.list', {});
 			for (const left of servers.filter(entry => entry.name === name)) { await server.call('mcpServers.remove', { id: left.id }); }
+			const engine = this.host.engine();
 			const launch = {
 				...issued.launch,
-				env: { ...issued.launch.env, CLOUDFORGE_AGENT_CHOICES_FILE: choicesFile(this.host.dataRoot) }
+				env: {
+					...issued.launch.env,
+					CLOUDFORGE_AGENT_CHOICES_FILE: choicesFile(this.host.dataRoot),
+					...(engine ? { CLOUDFORGE_SKILLS_DIR: path.join(engine.plugin, 'skills') } : {})
+				}
 			};
 			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, launch, repoId));
 			const shared: Shared = { name, serverId: added.server.id, grantId: issued.grantId, at: Date.now() };
@@ -523,6 +531,13 @@ export class Agents {
 				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
 				this.draw(target);
 				if (this.known.agents.length !== beforeCount) { this.host.changed(); }
+				const created = next.events
+					.filter(event => event.kind === 'created' && event.sequence > this.seenCreatedSeq)
+					.flatMap(event => {
+						this.seenCreatedSeq = Math.max(this.seenCreatedSeq, event.sequence);
+						return event.addresses;
+					});
+				if (created.length > 0) { this.host.onArchitecturesCreated?.([...new Set(created)]); }
 				for (const call of parseCanvasCalls(result.ok && result.value)) { this.onCanvas(target, call); }
 			}
 		}, () => undefined);

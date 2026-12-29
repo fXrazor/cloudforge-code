@@ -428,7 +428,7 @@ export interface LiveEvent {
 	readonly sequence: number;
 	readonly at: string;
 	readonly agent: string;
-	readonly kind: 'joined' | 'edited' | 'refused' | 'left';
+	readonly kind: 'joined' | 'edited' | 'refused' | 'left' | 'handoff' | 'created';
 	readonly text: string;
 	readonly addresses: readonly string[];
 	readonly renamed: readonly (readonly [string, string])[];
@@ -500,7 +500,7 @@ export function withWorking(room: LiveRoom, working: ReadonlyMap<string, { reado
 }
 
 export const EMPTY_ROOM: LiveRoom = { sequence: 0, agents: [], events: [] };
-const EVENT_KINDS = new Set(['joined', 'edited', 'refused', 'left']);
+const EVENT_KINDS = new Set(['joined', 'edited', 'refused', 'left', 'handoff', 'created']);
 const KEPT_EVENTS = 60;
 
 const text = (value: unknown, max: number): string => typeof value === 'string' ? value.slice(0, max) : '';

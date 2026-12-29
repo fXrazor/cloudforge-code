@@ -9506,6 +9506,26 @@ export function activate(context: ExtensionContext): void {
 			}
 			canvas.revealNode(toCanvasSnapshot(graph, currentArchitectureName), match.id);
 			return true;
+		},
+		onArchitecturesCreated(names: readonly string[]) {
+			const controller = projectControllerRef.current;
+			if (!controller || names.length === 0) {
+				return;
+			}
+			void controller.refresh().then(async () => {
+				const first = names[0];
+				const openBtn = l10n.t('Open {0}', first);
+				const label = names.length === 1
+					? l10n.t('CloudForge Agents created architecture "{0}".', first)
+					: l10n.t('CloudForge Agents created {0} architectures: {1}.', names.length, names.join(', '));
+				const picked = await window.showInformationMessage(label, openBtn);
+				if (picked === openBtn) {
+					const found = controller.current?.architectures.find(a => a.displayName.toLowerCase() === first.toLowerCase());
+					if (found) {
+						await controller.openArchitectureCanvas(found.architectureId);
+					}
+				}
+			});
 		}
 	}));
 

@@ -239,6 +239,8 @@ export interface AiStudioHost {
 	revealCanvas?(column?: ViewColumn): Promise<boolean>;
 	/** Opens/reveals the canvas, pans to the named Terraform resource address or node id, selects it, and pulses its highlight. */
 	revealResource?(addressOrId: string): Promise<boolean>;
+	/** Called when an agent creates new project architectures so the Explorer auto-refreshes. */
+	onArchitecturesCreated?(names: readonly string[]): void;
 	/** The open project with its architectures, and the projects opened before. */
 	places?(): Places;
 	readonly onDidChangePlaces?: Event<void>;
@@ -784,7 +786,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			},
 			changed: () => this.scheduleRender(),
 			draw: (architecture, agents) => this.host.setCanvasAgents?.(architecture, agents),
-			canvas: (architecture, call) => this.host.agentCanvas?.(architecture, call) ?? Promise.resolve(undefined)
+			canvas: (architecture, call) => this.host.agentCanvas?.(architecture, call) ?? Promise.resolve(undefined),
+			onArchitecturesCreated: names => this.host.onArchitecturesCreated?.(names)
 		});
 	}
 

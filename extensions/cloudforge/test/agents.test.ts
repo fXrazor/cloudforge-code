@@ -485,5 +485,28 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 		assert.deepEqual([wiped.removed, wiped.wiped], [true, true]);
 		assert.equal(existsSync(isolatedWt), false);
 		assert.ok(b.sent().some(([method, p]) => method === 'worktree.rm' && p.worktree === 'id:wf' && p.force === true));
+
+		// Live room accepts handoff and created events, and notifies host once per created architecture event.
+		const createdSeen: string[][] = [];
+		const host = (b.agents as unknown as { host: AgentsHost }).host;
+		host.onArchitecturesCreated = names => { createdSeen.push([...names]); };
+		const origCall = host.call;
+		host.call = async (method, params) => method === 'readLiveAgents'
+			? {
+				ok: true,
+				value: {
+					sequence: 2,
+					agents: [],
+					events: [
+						{ sequence: 1, at: '2026-12-29T22:00:00Z', agent: 'Codex', kind: 'handoff', text: 'Network ready', addresses: ['azurerm_subnet.app'] },
+						{ sequence: 2, at: '2026-12-29T22:01:00Z', agent: 'Codex', kind: 'created', text: 'Created Shop', addresses: ['Shop', 'Data'] }
+					]
+				}
+			}
+			: origCall(method, params);
+		host.canvas = async () => ({});
+		await b.agents.sync();
+		await b.agents.sync();
+		assert.deepEqual(createdSeen, [['Shop', 'Data']]);
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
