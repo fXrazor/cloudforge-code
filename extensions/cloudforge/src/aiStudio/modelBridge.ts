@@ -173,7 +173,7 @@ export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean
 				return;
 			}
 			if (req.method === 'POST' && url.endsWith('/direct') && direct) {
-				const answer = JSON.stringify(await direct.ask(await readBody(req)).catch(() => ({})));
+				const answer = JSON.stringify(await direct.ask(await readBody(req), url.includes(`${BRIDGE_CHAT_PATH}/`)).catch(() => ({})));
 				res.writeHead(200, { 'content-type': 'application/json' });
 				res.end(answer);
 				return;
