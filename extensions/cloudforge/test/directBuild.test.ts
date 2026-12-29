@@ -28,6 +28,15 @@ test('a plain request for one resource names its type, anything more is for the 
 	assert.equal(plainRequest('build a vm', undefined), undefined);
 	assert.deepEqual(['a vm', 'a vm on AWS'].map(text => withCloud(text, 'azurerm')), ['a vm azure', 'a vm on AWS']);
 	assert.deepEqual(namedTypes('add two VMs called web behind a network security group', 'azurerm'), ['azurerm_network_security_group', 'azurerm_linux_virtual_machine']);
+	assert.deepEqual(namedTypes('add 5 new linux ubuntu vms in cloudforge-vnet with managed disks and nics', 'azurerm', 6), ['azurerm_linux_virtual_machine', 'azurerm_managed_disk', 'azurerm_virtual_network', 'azurerm_network_interface']);
+	assert.deepEqual([
+		plainRequest('add a redis cache', 'azurerm'),
+		plainRequest('add a bastion host', 'azurerm'),
+		plainRequest('add a nat gateway on aws', 'azurerm'),
+		plainRequest('add a container registry', 'azurerm'),
+		plainRequest('add a cloud run', undefined),
+		plainRequest('add 3 linux ubuntu vms', 'azurerm')
+	], ['azurerm_redis_cache', 'azurerm_bastion_host', 'aws_nat_gateway', 'azurerm_container_registry', 'google_cloud_run_v2_service', 'azurerm_linux_virtual_machine']);
 	assert.equal(cloudOf(['aws_vpc', 'azurerm_subnet', 'azurerm_key_vault', null]), 'azurerm');
 });
 
@@ -234,6 +243,11 @@ test('a model that does not pass CloudForge gets the same help from the engine',
 	assert.deepEqual([landed, working], [[PROPOSAL], [['Otter', TOOL, 'build a shop'], ['Otter', TOOL, undefined]]]);
 	for (const input of ['{"hcl":', undefined]) { await lane.ask({ step: 'write', tool: TOOL, agent: 'Otter', call: 'c1', input }); }
 	assert.deepEqual(writing, [['Otter', TOOL, 'c1', '{"hcl":'], ['Otter', TOOL, 'c1', undefined]]);
+
+	// Workbench chat (`chat = true`) gets direct build plans and quantities, without double-landing or duplicating lookup facts.
+	assert.deepEqual(await lane.ask({ step: 'plan', text: 'build an azure vm', tool: TOOL }, true), { said: 'It is there.', input: { title: 'Add', hcl: 'x' }, waits: 'Press Apply.' });
+	assert.deepEqual(await lane.ask({ step: 'plan', text: 'build a shop with a database', tool: TOOL }, true), { change: true, facts: undefined });
+	assert.deepEqual(await lane.ask({ step: 'land', text: 'build an azure vm', tool: TOOL, output }, true), { landed: false });
 
 	// The engine told the model already: nothing is built a second time.
 	const told: BridgeRequest = { model: 'm', stream: true, messages: [{ role: 'user', text: '[CloudForge] The next message is done already.' }, { role: 'user', text: 'build an azure vm' }], tools: [{ name: TOOL, description: '', inputSchema: {} }] };

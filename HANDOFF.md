@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Faster agent builds: Workbench fast lane, checked examples, expanded keyword directory and caching, 29 December 2026
+
+Antigravity, branch `fXrazor/speed-up-agent-builds` (on `2655126b3a4`), draft pull request (not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/`.
+
+- **Audit of the full latency pipeline (desktop + Rust backend + agent plugin):** Confirmed the Rust backend already has a fast (~15 ms) local in-memory semantic vector + keyword index (`all-MiniLM-L6-v2` in `service/src/knowledge/meaning` + precomputed vectors for all 6,065 provider resources in `service/src/knowledge/catalogue`), so no external vector database is needed. The multi-second slowdowns came from four desktop/plugin seams:
+  1. **Workbench Chat & Canvas AI now pass `door` (`${bridge.baseURL}/chat/direct`) to `cloudforge-plugin`** (`aiStudio.ts`, `modelBridge.ts`, `directBuild.ts`): subscription models (Claude Code, Codex) in Workbench Chat and Canvas `Ask AI` now get the 1–2 s zero-LLM direct-build fast lane, whole-design fast starts (`planDesign`), and automatic `low` reasoning effort when CloudForge already supplied checked context — without double-applying changes (`step === 'land'` stays owned by Workbench's Undo change card).
+  2. **Expanded keyword/phrase lookup directory (`CALLED` + `ONLY_IN` in `directBuild.ts`)** from 13 to 37 everyday Azure, AWS and Google Cloud resource types (subnets, public IPs, load balancers, NAT gateways, bastion hosts, firewalls, route tables, NICs, managed disks/EBS, Redis, Cosmos DB/DynamoDB, MySQL, Container Apps/Cloud Run/ECS, ACR/ECR/Artifact Registry, Log Analytics/CloudWatch, App Insights, Managed Identity/IAM Role, DNS zones, Service Bus/SQS, Event Hub/SNS, APIM/API Gateway, Front Door/CloudFront, Secrets Manager, plus `"linux ubuntu"` VMs).
+  3. **Workbench Chat `fromLibrary` now attaches checked HCL examples (`examplesText`) in parallel** for named resource types when no whole library design already fits, eliminating extra lookup turns before `cloudforge_build`.
+  4. **In-memory 60 s caches (`cachedRecall`, `cachedTemplate` in `aiStudio.ts`)** stop `planDirect` and `fromLibrary` from repeating IPC/disk template reads on every request.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors) and full extension suite `extensions/cloudforge/test/*.test.ts` (979 pass, 0 fail, 1 skipped). Not run: packaged Windows app or timed real-model benchmark.
+
 ## Agent settings status, CloudForge Agents bridge, and surface clarity, 29 December 2026
 
 Antigravity, branch `fXrazor/fix-agent-bridge-and-status` (on `862f9eb4447`), [draft PR #187](https://github.com/fXrazor/cloudforge-code/pull/187) paired with [cloudforge-orca draft PR #10](https://github.com/fXrazor/cloudforge-orca/pull/10) (`fXrazor/cloudforge-edition-opencode2-fixes`, `35acd218f16`, not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/` and `src/learning/model.ts`.
