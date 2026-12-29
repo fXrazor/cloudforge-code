@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { AGENT_COLOURS, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -329,4 +329,29 @@ test('agents: one that began on a message is on the canvas before it changed any
 	const now = Date.parse('2026-12-23T12:01:00Z');
 	assert.deepEqual(canvasPlayers(withWorking(room(1), new Map([['Otter', { doing: 'build a shop', at: ['azurerm_subnet.app'] }], ['<b>Codex</b>', { doing: 'fix it' }]])), now, new Map()).map(({ agent, doing, at }) => [agent, doing, at]),
 		[['<b>Codex</b>', 'fix it', ['azurerm_subnet.app']], ['Otter', 'build a shop', ['azurerm_subnet.app']]]);
+});
+
+test('agents: agentCalls forwards OPENCODE_CLAUDE_PATH without overriding CloudForge config', () => {
+	const calls = agentCalls('/bin/opencode2', '/data/engine.json', '/data', { OPENCODE_CLAUDE_PATH: 'C:\\claude\\cli.js', OPENCODE_CONFIG: '/evil.json' });
+	const env = new Map(calls.filter(c => c.params.type === 'environment-set').map(c => [String(c.params.name), String(c.params.value)]));
+	assert.equal(env.get('OPENCODE_CLAUDE_PATH'), 'C:\\claude\\cli.js');
+	assert.equal(env.get('OPENCODE_CONFIG'), '/data/engine.json');
+});
+
+test('agents: a joined window does not overwrite the owning window engine.json or model-key', async () => {
+	const first = bench();
+	const second = bench({}, first.root);
+	let secondModels = 0;
+	const origSecond = (second.agents as unknown as { host: AgentsHost }).host;
+	const engineStub = { exe: process.execPath, plugin: '/plugin', rules: {} };
+	(first.agents as unknown as { host: AgentsHost }).host = { ...((first.agents as unknown as { host: AgentsHost }).host), engine: () => engineStub, models: async () => ({ baseURL: 'http://127.0.0.1:41001/v1', key: 'owner-key', models: [] }) };
+	(second.agents as unknown as { host: AgentsHost }).host = { ...origSecond, engine: () => engineStub, models: async () => { secondModels++; return { baseURL: 'http://127.0.0.1:41002/v1', key: 'joined-key', models: [] }; } };
+	try {
+		await first.agents.show();
+		await second.agents.show();
+		await second.agents.writeEngineConfig();
+		assert.equal(secondModels, 0);
+		assert.equal(readFileSync(path.join(first.root, 'agents-setup', 'model-key'), 'utf8'), 'owner-key');
+		assert.ok(readFileSync(path.join(first.root, 'agents-setup', 'engine.json'), 'utf8').includes('http://127.0.0.1:41001/v1'));
+	} finally { await second.agents.stop(); await first.agents.stop(); rmSync(first.root, { recursive: true, force: true }); }
 });

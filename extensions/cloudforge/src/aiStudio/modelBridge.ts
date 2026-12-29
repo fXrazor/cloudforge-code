@@ -11,7 +11,9 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
+import * as path from 'node:path';
 import {
 	CancellationTokenSource,
 	LanguageModelChatMessage,
@@ -146,7 +148,7 @@ async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string,
 	return { models, chats };
 }
 
-export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean }): Promise<ModelBridge> {
+export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean }, portFile?: string): Promise<ModelBridge> {
 	const key = randomBytes(32).toString('base64url');
 	let cached: Promise<{ models: BridgeModel[]; chats: Map<string, LanguageModelChat> }> | undefined;
 	const lookup = () => (cached ??= listModels().catch(error => {
@@ -288,11 +290,21 @@ export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean
 		})().catch(error => fail(res, 500, error instanceof Error ? error.message : 'Bridge error.'));
 	});
 
-	await new Promise<void>((resolve, reject) => {
-		server.once('error', reject);
-		server.listen(0, '127.0.0.1', () => resolve());
+	const saved = portFile ? Number(await readFile(portFile, 'utf8').catch(() => '')) : 0;
+	const preferred = Number.isInteger(saved) && saved > 1023 && saved < 65536 ? saved : 0;
+	const bind = (port: number) => new Promise<number>((resolve, reject) => {
+		const onError = (error: Error) => { server.off('listening', onListening); reject(error); };
+		const onListening = () => { server.off('error', onError); resolve((server.address() as AddressInfo).port); };
+		server.once('error', onError);
+		server.once('listening', onListening);
+		server.listen(port, '127.0.0.1');
 	});
-	const port = (server.address() as AddressInfo).port;
+	// Reuse the last port when free so resumed CloudForge Agents sessions do not hit a dead bridge port.
+	const port = preferred ? await bind(preferred).catch(() => bind(0)) : await bind(0);
+	if (portFile && (!preferred || port === preferred)) {
+		await mkdir(path.dirname(portFile), { recursive: true, mode: 0o700 }).catch(() => undefined);
+		await writeFile(portFile, String(port), 'utf8').catch(() => undefined);
+	}
 	return {
 		baseURL: `http://127.0.0.1:${port}/v1`,
 		key,

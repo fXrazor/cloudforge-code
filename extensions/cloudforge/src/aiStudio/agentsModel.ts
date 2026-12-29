@@ -160,8 +160,9 @@ export interface RpcCall { readonly method: string; readonly params: Record<stri
 const AGENT = 'opencode2';
 
 /** What CloudForge Agent needs each time the server starts: its command, and folders apart from any other OpenCode. */
-export function agentCalls(link: string, configFile: string, dataRoot: string): RpcCall[] {
+export function agentCalls(link: string, configFile: string, dataRoot: string, extraEnv: Readonly<Record<string, string>> = {}): RpcCall[] {
 	const environment: Record<string, string> = {
+		...extraEnv,
 		// The chat's sign-ins and conversations are here too. Orca writes a status plugin into the config folder, so that one is apart.
 		XDG_DATA_HOME: path.join(dataRoot, 'data'),
 		XDG_CACHE_HOME: path.join(dataRoot, 'cache'),

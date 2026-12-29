@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Agent settings status and CloudForge Agents bridge fixes, 29 December 2026
+
+Antigravity, branch `fXrazor/fix-agent-bridge-and-status` (on `862f9eb4447`), draft pull request (not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/`.
+
+- **Agent settings no longer says "No model is connected yet." when Claude Code, Codex or Ollama is connected.** `aiStudio.ts` passed `activeModelLabel` (the canvas-comment model) to `aiConnections.update` instead of `selectedModel()` (`modelLabel(chatModel)`).
+- **CloudForge Agent (`opencode2`) in CloudForge Agents now gets `OPENCODE_CLAUDE_PATH` on Windows** (`agentsModel.ts`, `agents.ts`, `aiStudio.ts`), matching Workbench AI Studio so npm-installed `claude.cmd` works inside `opencode2`.
+- **Stable loopback port for `modelBridge.ts` (`agents-setup/bridge-port`) and safer multi-window `engine.json` updates.** Reuses the last bridge port when free (falling back to `0` without clobbering the first window's port), prevents a joined window (`server.owned === false`) from overwriting the owning window's `engine.json` / `model-key`, and refreshes `engine.json` when the user changes models or finishes sign-in checks (`useModel`, `waitForAccount`, `connectionAction('check')`).
+- **Live log finding (`wolffish` `ECONNREFUSED`):** `opencode.log` showed `claude-agent` (`sonnet`/`haiku`) getting `ECONNREFUSED` because `~/.claude/settings.json` sets `ANTHROPIC_BASE_URL=http://127.0.0.1:31415` while nothing was listening on `31415`. CloudForge leaves `~/.claude/settings.json` untouched by design.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors) and full extension suite `extensions/cloudforge/test/*.test.ts` (978 pass, 0 fail, 1 skipped, including 2 new tests in `agents.test.ts`). Not run: packaged Windows app, live `orcad` or real model call.
+
 ## Modules in the Workbench, 29 December 2026
 
 Codex integrated the canvas changes on main in [desktop 178](https://github.com/fXrazor/cloudforge-code/pull/178) at 8418f8aba656623e3f99642fbfa8f4434f32746e and [backend 84](https://github.com/fXrazor/cloudforge-backend/pull/84) at e73645ffea3333a9ded06d0b45d006ec4bea65e2. No installer was built.

@@ -46,7 +46,7 @@ export interface AgentsHost {
 	readonly environment: NodeJS.ProcessEnv;
 	locate(): { readonly layout?: AgentsLayout; readonly searched: readonly string[] };
 	/** CloudForge Agent, when its files are there. */
-	engine(): { readonly exe: string; readonly plugin: string; readonly rules: Record<string, unknown> } | undefined;
+	engine(): { readonly exe: string; readonly plugin: string; readonly rules: Record<string, unknown>; readonly env?: Readonly<Record<string, string>> } | undefined;
 	architecture(): AgentsArchitecture | undefined;
 	/** Its folder, with the files CloudForge Agent reads the graph and the comments from. */
 	prepare(architecture: AgentsArchitecture): Promise<{ readonly folder: string; readonly engineFile: string; readonly commentsFile: string } | undefined>;
@@ -210,13 +210,13 @@ export class Agents {
 		if (!engine) { return; }
 		const link = await linkEngine(engine.exe, this.host.dataRoot, process.platform);
 		await this.writeEngineConfig();
-		await callAll(server, agentCalls(link, this.file('engine.json'), this.host.dataRoot));
+		await callAll(server, agentCalls(link, this.file('engine.json'), this.host.dataRoot, engine.env));
 	}
 
 	/** Agents started from now on use the models as they are connected now. */
 	async writeEngineConfig(): Promise<void> {
 		const engine = this.host.engine();
-		if (!engine) { return; }
+		if (!engine || this.server?.owned === false) { return; }
 		const { baseURL, key, models } = await this.host.models();
 		await writeFile(this.file('model-key'), key, { encoding: 'utf8', mode: 0o600 });
 		await this.replace('engine.json', agentConfig({
