@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
-import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentsLayout, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
+import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentsLayout, externalAgentLabels, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
 import { renderAgents } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
@@ -329,6 +329,14 @@ test('agents: one that began on a message is on the canvas before it changed any
 	const now = Date.parse('2026-12-23T12:01:00Z');
 	assert.deepEqual(canvasPlayers(withWorking(room(1), new Map([['Otter', { doing: 'build a shop', at: ['azurerm_subnet.app'] }], ['<b>Codex</b>', { doing: 'fix it' }]])), now, new Map()).map(({ agent, doing, at }) => [agent, doing, at]),
 		[['<b>Codex</b>', 'fix it', ['azurerm_subnet.app']], ['Otter', 'build a shop', ['azurerm_subnet.app']]]);
+});
+
+test('agents: externalAgentLabels maps known CLIs and omits bundled opencode2 and agent teams', () => {
+	assert.deepEqual(
+		externalAgentLabels(['opencode2', 'claude', 'claude-agent-teams', 'codex', 'antigravity', 'opencode', 'claude', 'custom-cli', '']),
+		['Claude Code', 'Codex', 'Antigravity', 'OpenCode', 'custom-cli']
+	);
+	assert.deepEqual(externalAgentLabels(null), []);
 });
 
 test('agents: agentCalls forwards OPENCODE_CLAUDE_PATH without overriding CloudForge config', () => {

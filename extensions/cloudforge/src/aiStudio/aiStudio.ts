@@ -3397,6 +3397,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await mkdir(ownAgentsFolder(this.dataRoot()), { recursive: true });
 				await env.openExternal(Uri.file(ownAgentsFolder(this.dataRoot())));
 				return;
+			case 'openAgents':
+				await this.openAgents();
+				return;
 			case 'check': {
 				this.signedOut.clear();
 				const live = this.live ?? await this.ensure();
@@ -3405,7 +3408,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				if (this.accounts.find(a => a.id === 'claude')?.problem) { await live.connection.connectClaude?.().catch(() => undefined); }
 				await this.useLocalSignIns(live);
 				await this.loadChoices(live, 1);
-				if (this.agentStudio.running) { void this.agentStudio.writeEngineConfig().catch(() => undefined); }
+				if (this.agentStudio.running) {
+					void this.agentStudio.writeEngineConfig().catch(() => undefined);
+					void this.agentStudio.refreshDetected();
+				}
 				this.render();
 			}
 		}
@@ -3596,7 +3602,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.showReadiness();
 		const allowed = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
 		const chatModel = this.selectedModel();
-		aiConnections.update({ engine: this.engine, accounts: this.accounts, subscriptions: allowed, model: chatModel ? modelLabel(chatModel) : this.activeModelLabel, helper: this.helper && modelLabel(this.helper), ownAgents: this.ownAgents, parts: this.parts });
+		aiConnections.update({
+			engine: this.engine,
+			accounts: this.accounts,
+			subscriptions: allowed,
+			model: chatModel ? modelLabel(chatModel) : this.activeModelLabel,
+			helper: this.helper && modelLabel(this.helper),
+			ownAgents: this.ownAgents,
+			parts: this.parts,
+			agentsState: this.agentStudio.view.state,
+			detectedAgents: this.agentStudio.detectedAgents
+		});
 		// The canvas names the model that answers comments, so it hears when that changes.
 		if (!this.dead && this.commentModel !== this.activeModelLabel && this.host.getGraph()) { this.loadComments(); return; }
 		const webviews = this.webviews();

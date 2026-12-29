@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { choicesFile } from './agentParts.ts';
-import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentLabels, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
@@ -92,6 +92,7 @@ export class Agents {
 	private canvasTurn: Promise<void> = Promise.resolve();
 	private readonly canvasTaken = new Set<number>();
 	private startedAt = 0;
+	private detected: readonly string[] = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly host: AgentsHost;
 
@@ -121,6 +122,18 @@ export class Agents {
 	}
 
 	get running(): boolean { return this.state === 'ready'; }
+
+	get detectedAgents(): readonly string[] { return this.detected; }
+
+	/** Reads which external agent CLIs are installed on this computer without holding up startup. */
+	async refreshDetected(): Promise<void> {
+		const server = this.server;
+		if (!server) { return; }
+		const found = externalAgentLabels(await server.call<unknown>('preflight.detectAgents', {}).catch(() => []));
+		if (this.server !== server || JSON.stringify(found) === JSON.stringify(this.detected)) { return; }
+		this.detected = found;
+		this.host.changed();
+	}
 
 	/** A sign-in address for one view of the interface. It works once. */
 	async address(): Promise<string | undefined> {
@@ -167,6 +180,7 @@ export class Agents {
 			this.generation++;
 			this.startedAt = Date.now();
 			this.set('ready');
+			void this.refreshDetected();
 			return server;
 		} catch (error) {
 			const server = this.server;
@@ -189,6 +203,7 @@ export class Agents {
 		const again = joined || Date.now() - this.startedAt >= STARTS_AGAIN_MS;
 		const used = !!this.shown;
 		this.server = undefined;
+		this.detected = [];
 		this.forgetLive();
 		this.shown = undefined;
 		this.worktree = undefined;
@@ -484,6 +499,7 @@ export class Agents {
 		if (!server) { this.set('off'); return; }
 		if (this.live) { await this.setLive(false); }
 		this.server = undefined;
+		this.detected = [];
 		this.shown = undefined;
 		this.worktree = undefined;
 		this.set('off');

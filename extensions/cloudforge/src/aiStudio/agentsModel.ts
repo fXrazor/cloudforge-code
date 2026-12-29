@@ -209,6 +209,41 @@ export function agentInFront(worktree: string, tabs: readonly { readonly id: str
 		: { method: 'agent.launch', params: { agent: AGENT, target: { kind: 'existing', worktree }, surface: 'chat', presentation: 'focused' } };
 }
 
+const EXTERNAL_AGENT_NAMES: Readonly<Record<string, string>> = {
+	claude: 'Claude Code',
+	codex: 'Codex',
+	opencode: 'OpenCode',
+	antigravity: 'Antigravity',
+	gemini: 'Gemini',
+	copilot: 'GitHub Copilot',
+	cursor: 'Cursor',
+	grok: 'Grok',
+	aider: 'Aider',
+	goose: 'Goose',
+	cline: 'Cline',
+	kiro: 'Kiro',
+	devin: 'Devin',
+	kimi: 'Kimi',
+	amp: 'Amp',
+	pi: 'Pi',
+	omp: 'OMP'
+};
+
+/** External CLI agents reported by CloudForge Agents, excluding CloudForge's bundled engine and Claude launch modes. */
+export function externalAgentLabels(raw: unknown): string[] {
+	if (!Array.isArray(raw)) { return []; }
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const item of raw) {
+		if (typeof item !== 'string' || !item || item === AGENT || item === 'claude-agent-teams') { continue; }
+		const label = EXTERNAL_AGENT_NAMES[item] ?? item;
+		if (seen.has(label)) { continue; }
+		seen.add(label);
+		out.push(label);
+	}
+	return out;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Architectures as projects
 
