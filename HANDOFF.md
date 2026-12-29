@@ -2,15 +2,15 @@
 
 ## Where everything stands, 29 December 2026, morning
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on, and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8). Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca and the chat like the newest OpenCode (next section: code 181, agent 42, orca 8) are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
-| cloudforge-code | `main`, with 177 | 170 to 177, 179, 180 |
+| cloudforge-code | `main`, with 181 | 170 to 177, 179 to 181 |
 | cloudforge-backend | `main`, `762a2f42` | 79 to 83, 85 |
-| cloudforge-agent | `dev`, `2b846ed4` | 38 to 41 |
+| cloudforge-agent | `dev`, `b33013c9` | 38 to 42 |
 | cloudforge-templates | `main`, `f65c8eb7` | none |
-| cloudforge-orca | `main`, `5e820075` | 7 |
+| cloudforge-orca | `main`, `4fee0560` | 7, 8 |
 
 One agent works in the chat, several agents work in CloudForge Agents: read that table in `AGENTS.md` before you add an AI feature.
 
@@ -32,7 +32,7 @@ The Studio top bar keeps its height. On a wide window the Export bar stays on th
 
 ## The chat like the newest OpenCode, 29 December 2026
 
-Pull request 181 here, 42 in cloudforge-agent and 8 in cloudforge-orca, not merged. Merge the agent first: this one asks its engine to rename, delete and take pictures. No installer.
+Pull request 181 here, 42 in cloudforge-agent and 8 in cloudforge-orca. Merged on 29 December. This one needs the agent of the same day: it asks its engine to rename, delete and take pictures. No installer.
 
 Dale asked to bring in what OpenCode offers, and its screens, and on 29 December also side questions, approving by itself as an option, and the same for CloudForge Agents. New in the chat of the workbench:
 
