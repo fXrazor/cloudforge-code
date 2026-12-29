@@ -1028,6 +1028,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsLiveOff': return this.agentStudio.setLive(false);
 			case 'agentsDismiss': return this.agentStudio.dismiss();
 			case 'agentsSplit': return this.splitWithCanvas();
+			case 'agentsSkills':
+				await commands.executeCommand('cloudforge.openLearningStudio', 'parts');
+				return;
 			case 'agentsWorkspaces': return this.manageWorkspaces();
 			case 'agentsCanvas':
 				await this.host.revealCanvas?.();

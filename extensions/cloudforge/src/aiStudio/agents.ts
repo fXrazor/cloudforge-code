@@ -17,7 +17,7 @@ import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
 import type { AgentCanvasCall, CanvasAgents } from '../canvas/protocol.ts';
 
-const POLL_MS = 2000;
+const POLL_MS = 1200;
 /** While agents are here they may be waiting for the canvas. */
 const BUSY_POLL_MS = 400;
 /** A server that ran this long and then stopped is started again, once in this time. */
@@ -415,7 +415,11 @@ export class Agents {
 			// An entry that CloudForge no longer knows of, for example after a crash, would block the name for good.
 			const { servers } = await server.call<{ servers: { id: string; name: string }[] }>('mcpServers.list', {});
 			for (const left of servers.filter(entry => entry.name === name)) { await server.call('mcpServers.remove', { id: left.id }); }
-			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, issued.launch, repoId));
+			const launch = {
+				...issued.launch,
+				env: { ...issued.launch.env, CLOUDFORGE_AGENT_CHOICES_FILE: choicesFile(this.host.dataRoot) }
+			};
+			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, launch, repoId));
 			const shared: Shared = { name, serverId: added.server.id, grantId: issued.grantId, at: Date.now() };
 			await this.replace('shared.json', { ...await this.read<Shared>('shared.json'), [architecture.architectureId]: shared });
 			return shared;

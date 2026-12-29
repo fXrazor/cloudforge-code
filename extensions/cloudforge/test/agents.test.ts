@@ -453,6 +453,7 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 	});
 	assert.match(barHtml, /data-agent-pick/);
 	assert.match(barHtml, /data-action="agentsSplit"/);
+	assert.match(barHtml, /data-action="agentsSkills"/);
 	assert.match(barHtml, /data-action="agentsWorkspaces"/);
 
 	// Workspace isolation & safe disk wipe guards.
@@ -465,6 +466,9 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 	try {
 		await b.agents.show();
 		assert.ok(b.sent().some(([method, p]) => method === 'settings.update' && p.workspaceDir === b.agents.workspacesDir), 'isolated workspaceDir configured on first start');
+		const mcpAdd = b.sent().find(([method]) => method === 'mcpServers.add');
+		const mcpEnv = ((mcpAdd?.[1]?.config as { env?: { key: string; value: string }[] })?.env ?? []);
+		assert.equal(mcpEnv.find(entry => entry.key === 'CLOUDFORGE_AGENT_CHOICES_FILE')?.value, path.join(b.root, 'agent-choices.json'));
 		const archFolder = path.join(b.root, 'hub');
 		const isolatedWt = path.join(b.agents.workspacesDir, 'wolffish');
 		mkdirSync(isolatedWt, { recursive: true });
