@@ -14,6 +14,7 @@ test('Workbench accepts catalogue pins, rejects arbitrary releases and malformed
 		assert.deepEqual(parseReference(ref, pins), ref);
 		assert.equal(parseReference({ ...ref, version: 'latest' }, pins), undefined);
 		assert.equal(parseReference(ref, []), undefined);
+		assert.equal(parseReference({ ...ref, provider: provider === 'aws' ? 'azure' : 'aws' }, pins), undefined);
 		assert.equal(parseReference({ ...ref, name: 'a"\n}' }, pins), undefined);
 	}
 	for (const v of [null, 1, {}, 'x', { ...personal, source: 'https://x' }]) {

@@ -65,6 +65,9 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 				return;
 			}
 			const ref = parseReference(reference, pins);
+			if (!ref && (type === 'canvas' || type === 'file' || type === 'remember')) {
+				void window.showWarningMessage(l10n.t('Check the module name, source and version, then try again.')); return;
+			}
 			if (!ref || busy || (type !== 'remember' && type !== 'canvas' && type !== 'file')) { return; }
 			busy = true;
 			try {
@@ -85,6 +88,9 @@ export function registerModuleLibrary(context: ExtensionContext, target: () => T
 					if (await window.showInformationMessage(l10n.t('Add {0} to {1}?', ref.name, graph.name), { modal: true, detail: ref.source + ' ' + ref.version }, l10n.t('Add to canvas'))) {
 						const current = target();
 						if (!current || current.id !== graph.id) { throw new Error(); }
+						if (workspace.textDocuments.some(d => d.isDirty && /\.tf$/i.test(d.uri.path) && current.owns(d))) {
+							void window.showWarningMessage(l10n.t('Save your Terraform edits before adding a module to the canvas.')); return;
+						}
 						current.add(ref);
 					}
 				} else if (type === 'file') {

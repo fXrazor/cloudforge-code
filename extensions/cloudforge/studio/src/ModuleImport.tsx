@@ -84,6 +84,7 @@ export function ModuleImport({ request, taken, onClose, onImport, workbench }: {
 			setError('Use a unique Terraform name starting with a letter or underscore.'); return;
 		}
 		if (!source) { setError(kind === 'Git' ? 'Use a Git HTTPS or SSH address and a full 40-character commit.' : 'Use a relative folder beginning with ./ or ../.'); return; }
+		if (source.length > 1024) { setError('Use a shorter source address.'); return; }
 		const send = action === 'file' ? workbench?.onFile : action === 'remember' ? workbench?.onRemember : onImport;
 		send?.({ name, source, version: item?.version ?? '', sourceKind: kind, provider: item?.provider ?? cloud });
 	}

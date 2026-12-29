@@ -26,7 +26,8 @@ export function parseReference(value: unknown, pins: ModulePin[]): ModuleReferen
 	if (typeof name !== 'string' || !/^[A-Za-z_][\w-]{0,127}$/.test(name)
 		|| typeof source !== 'string' || source.length > 1024 || !['azure', 'aws', 'gcp'].includes(provider)) { return; }
 	if (sourceKind === 'Registry') {
-		if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)
+		const expected = source.endsWith('/google') ? 'gcp' : source.endsWith('/aws') ? 'aws' : 'azure';
+		if (provider !== expected || typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)
 			|| !pins.some(pin => pin.typeName === source + '@' + version)) { return; }
 	} else if ((sourceKind === 'Git' || sourceKind === 'Local') && version === '') {
 		const [address, commit = ''] = source.split('?ref=');

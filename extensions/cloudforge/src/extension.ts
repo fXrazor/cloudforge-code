@@ -3756,7 +3756,7 @@ export function activate(context: ExtensionContext): void {
 			name: currentArchitectureName,
 			taken: graph.nodes.filter(n => n.kind === 'module').map(n => n.name),
 			busy: canvas.hasUnsavedChangesFor(graph) || canvas.hasSaveInFlight(graph),
-			owns: doc => doc.uri.scheme === 'file' && !!workspace.getWorkspaceFolder(doc.uri) && architectureOfDocument(doc.uri)?.architectureId === graph.architectureId,
+			owns: doc => doc.uri.scheme === 'file' && (!!projectControllerRef.current?.current || !!workspace.getWorkspaceFolder(doc.uri)) && architectureOfDocument(doc.uri)?.architectureId === graph.architectureId,
 			add: ref => canvas.placeModule(toCanvasSnapshot(graph, currentArchitectureName), ref)
 		};
 	}, searchModules);
