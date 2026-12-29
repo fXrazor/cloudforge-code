@@ -130,7 +130,7 @@ import { studyLab, type StudyLab } from '../learning/studyLab.ts';
 import { learningText } from '../learning/templateLearning.ts';
 import { parseTemplateDetails } from '../templates/model.ts';
 import { localModels, type AiProviderView } from '../ai/model.ts';
-import { amountsText, othersText, parseAmounts, parseBase, piecesText, recall, recallAll } from './library.ts';
+import { amountsText, othersText, parseAmounts, parseBase, piecesText, recall, recallAll, type Piece } from './library.ts';
 import { chatContext, taggedElements } from './chatContext.ts';
 import { pageAnswerText, pagePrompt, parsePageAsk, type PageAnswer } from './pageAi.ts';
 import { passagesText, type Passage } from '../documents/passages.ts';
@@ -308,15 +308,17 @@ interface Connection {
 	answer?(sessionID: string, questionID: string, answer: QuestionAnswer): Promise<void>;
 	skip?(sessionID: string, questionID: string): Promise<void>;
 	events(listener: (event: StudioEvent) => void, signal: AbortSignal): Promise<void>;
-	// Subscriptions (engine 16 Dec and later; older engines lack them, so every call is guarded).
+	// Subscriptions & OAuth sign-ins (older engines lack the newer generic methods, so every call is guarded).
 	accounts?(): Promise<StudioAccount[]>;
 	connectClaude?(): Promise<void>;
 	/** Connects Claude Code and Codex when this computer is already signed in to them. */
 	connectLocal?(): Promise<StudioAccount['id'][]>;
+	signIn?(id: Exclude<StudioAccount['id'], 'claude'>, answer?: Readonly<Record<string, string>>): Promise<{ attemptID: string; url: string; instructions: string; mode: 'auto' | 'code'; expires: number }>;
 	signInChatGPT?(): Promise<{ attemptID: string; url: string; instructions: string; mode: 'auto' | 'code'; expires: number }>;
-	signInStatus?(attemptID: string): Promise<{ status: string; message?: string }>;
-	completeSignIn?(attemptID: string, code?: string): Promise<void>;
-	cancelSignIn?(attemptID: string): Promise<void>;
+	signInStatus?(attemptID: string, id?: Exclude<StudioAccount['id'], 'claude'>): Promise<{ status: string; message?: string }>;
+	completeSignIn?(attemptID: string, code?: string, id?: Exclude<StudioAccount['id'], 'claude'>): Promise<void>;
+	cancelSignIn?(attemptID: string, id?: Exclude<StudioAccount['id'], 'claude'>): Promise<void>;
+	disconnectAccount?(id: StudioAccount['id']): Promise<boolean>;
 }
 interface EngineModule {
 	readonly Engine: { start(input: Record<string, unknown>): Promise<Running>; config?(): Record<string, unknown> };
@@ -1276,10 +1278,35 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	/** Library pieces the model was told about in this conversation, so that the canvas can draw one as soon as it is named. */
 	private readonly pieces = new Map<string, string>();
 
+	private readonly recallCache = new Map<string, { readonly at: number; readonly pieces: readonly Piece[] }>();
+	private readonly templateCache = new Map<string, { readonly at: number; readonly details: ReturnType<typeof parseTemplateDetails> }>();
+
+	/** Short in-memory cache for built-in type/template lookups so direct builds and examples do not repeat IPC reads. */
+	private async cachedRecall(type: string, wait = 5000): Promise<readonly Piece[]> {
+		const hit = this.recallCache.get(type);
+		if (hit && Date.now() - hit.at < 60_000) { return hit.pieces; }
+		const pieces = await recall(this.host, type, wait);
+		if (pieces.length) { this.recallCache.set(type, { at: Date.now(), pieces }); }
+		return pieces;
+	}
+
+	private async cachedTemplate(templateId: string): Promise<ReturnType<typeof parseTemplateDetails>> {
+		const hit = this.templateCache.get(templateId);
+		if (hit && Date.now() - hit.at < 60_000) { return hit.details; }
+		const details = await this.host.callService<unknown>('getTemplateDetails', { templateId }).then(result => result.ok ? parseTemplateDetails(result.value) : undefined);
+		if (details) { this.templateCache.set(templateId, { at: Date.now(), details }); }
+		return details;
+	}
+
 	/** Finds what the library has for a message, and shows a design that already is what was asked for. */
 	private async fromLibrary(text: string): Promise<string | undefined> {
 		const turn = this.chatGeneration;
-		const { pieces: found, amounts, others } = await recallAll(this.host, withCloud(text, this.cloud));
+		const types = asksForChange(text) && !this.plain(text) ? namedTypes(text, this.cloud, 6) : [];
+		const wantedTypes = [...new Set([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])])];
+		const [{ pieces: found, amounts, others }, blocks] = await Promise.all([
+			recallAll(this.host, withCloud(text, this.cloud)),
+			Promise.all(wantedTypes.map(async type => (await this.cachedRecall(type, 800)).find(piece => piece.ref.includes(`/${type}.`))))
+		]);
 		if (turn !== this.chatGeneration) { return undefined; }
 		for (const piece of found) { this.pieces.set(piece.ref, piece.hcl); }
 		// One plain resource is built from CloudForge's designs at once. A design somebody made is still worth offering.
@@ -1289,7 +1316,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.transcript = { ...this.transcript, items: [...this.transcript.items, { kind: 'ready', id: `ready-${this.transcript.items.length}`, template: ready.ref, name: ready.name, resources: ready.resources }] };
 			this.render();
 		}
-		return [amountsText(amounts), piecesText(found, !asksForChange(text)), othersText(others)].filter(Boolean).join('\n\n') || undefined;
+		const examples = !found.some(piece => piece.fits) ? examplesText(blocks.flatMap(piece => piece?.hcl ?? [])) : undefined;
+		const extraOthers = examples ? others.filter(entry => !examples.includes(`resource "${entry.split(':', 1)[0]}"`)) : others;
+		return [amountsText(amounts), piecesText(found, !asksForChange(text)), examples, othersText(extraOthers)].filter(Boolean).join('\n\n') || undefined;
 	}
 
 	private get cloud(): Cloud | undefined {
@@ -1423,16 +1452,24 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			draw: async (what, tool) => this.graphFor(tool) ? (await this.draw(what)).said : undefined,
 			// What the message names comes first: words such as "web" lead a search to whole designs.
 			lookup: async (text, reads) => {
-				const [found, ...named] = await Promise.all([withCloud(text, this.cloud), ...namedTypes(text, this.cloud)].map(async question => ({ question, ...await recallAll(this.host, question) })));
+				const types = namedTypes(text, this.cloud, reads ? 8 : 3);
+				const wantedTypes = [...new Set([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])])];
+				const [found, blocks] = await Promise.all([
+					recallAll(this.host, withCloud(text, this.cloud)),
+					Promise.all(wantedTypes.map(async type => ({ type, pieces: await this.cachedRecall(type, 800) })))
+				]);
 				const facts = (...about: (string | undefined)[]) => [amountsText(found.amounts), ...about].filter(Boolean).join('\n\n') || undefined;
 				if (reads && !found.pieces.some(piece => piece.fits)) {
-					const types = namedTypes(text, this.cloud, 8);
-					const blocks = await Promise.all([...types, ...types.flatMap(type => GOES_WITH[type] ?? [])].map(async type => (await recall(this.host, type)).find(piece => piece.ref.includes(`/${type}.`))));
-					const examples = examplesText(blocks.flatMap(piece => piece?.hcl ?? []));
-					if (examples) { return facts(examples); }
+					const matched = blocks.map(({ type, pieces }) => pieces.find(piece => piece.ref.includes(`/${type}.`)));
+					const examples = examplesText(matched.flatMap(piece => piece?.hcl ?? []));
+					if (examples) {
+						const extraOthers = found.others.filter(entry => !examples.includes(`resource "${entry.split(':', 1)[0]}"`));
+						return facts(examples, othersText(extraOthers));
+					}
 				}
-				const exact = named.flatMap(({ question, pieces }) => pieces.filter(piece => piece.ref.includes(`/${question}.`)).slice(0, 1));
-				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(exact.length ? [] : found.others));
+				const exact = blocks.flatMap(({ type, pieces }) => pieces.filter(piece => piece.ref.includes(`/${type}.`)).slice(0, 1));
+				const restOthers = exact.length ? found.others.filter(entry => !exact.some(piece => piece.ref.includes(`/${entry.split(':', 1)[0]}.`))) : found.others;
+				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(restOthers));
 			},
 			amounts: async text => (await recallAll(this.host, text)).amounts
 		}, path.join(this.dataRoot(), 'agents-setup', 'bridge-port'));
@@ -1604,16 +1641,17 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private async planDirect(text: string, tool: string, chat: boolean): ReturnType<DirectCanvas['plan']> {
 		const graph = this.host.getGraph();
 		const type = this.plain(text);
-		if (graph && !type && !chat && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) { return this.planDesign(text, graph.nodes.map(node => node.resourceType)); }
-		if (!graph || !type || !chat && !tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId))) { return undefined; }
+		const matchesTool = chat || !!graph && tool.startsWith(mcpServerName(this.host.architectureName() ?? graph.architectureId, graph.architectureId));
+		if (graph && !type && matchesTool) { return this.planDesign(text, graph.nodes.map(node => node.resourceType)); }
+		if (!graph || !type || !matchesTool) { return undefined; }
 		// The first look after a start builds the library's index.
 		const [ref, folder] = await Promise.all([
-			recall(this.host, type, 5000).then(found => found.map(piece => /^block:(?<template>[^/]+)\/(?<target>.+)$/.exec(piece.ref)?.groups).find(found => found?.target.startsWith(`${type}.`))),
+			this.cachedRecall(type, 5000).then(found => found.map(piece => /^block:(?<template>[^/]+)\/(?<target>.+)$/.exec(piece.ref)?.groups).find(found => found?.target.startsWith(`${type}.`))),
 			this.folderOf(graph)
 		]);
 		if (!ref || !folder) { return undefined; }
 		const [details, existing] = await Promise.all([
-			this.host.callService<unknown>('getTemplateDetails', { templateId: ref.template }).then(result => result.ok ? parseTemplateDetails(result.value) : undefined),
+			this.cachedTemplate(ref.template),
 			readdir(folder).then(names => Promise.all(names.filter(name => name.endsWith('.tf')).map(async name => ({ fileName: name, contents: await readFile(path.join(folder, name), 'utf8') }))))
 		]);
 		const built = details?.usable ? directBuild({
@@ -2111,6 +2149,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (graph && !engineFile) { throw new Error('The architecture context could not be loaded. Refresh it and retry.'); }
 			const grant = graph ? await this.issueGrant(graph) : undefined;
 			grantId = grant?.grantId;
+			const chatKeyFile = path.join(this.dataRoot(), 'chat-model-key');
+			await mkdir(this.dataRoot(), { recursive: true, mode: 0o700 });
+			await writeFile(chatKeyFile, bridge.key, { encoding: 'utf8', mode: 0o600 });
 			const loaded: EngineModule = createRequire(layout.studio)(layout.studio);
 			this.unscopedToolsDisabled = loaded.Studio.supportsContextLease === true;
 			const running = await loaded.Engine.start({
@@ -2120,7 +2161,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				base: { ...process.env, ...claudeLocation(), ...account, [BRIDGE_KEY_ENV]: bridge.key },
 				extras: {
 					noTools: !graph,
-					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], choicesFile: choicesFile(this.dataRoot()), helperModel: this.helperNow() } },
+					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined, agentDirs: [ownAgentsFolder(this.dataRoot())], choicesFile: choicesFile(this.dataRoot()), helperModel: this.helperNow(), door: { url: `${bridge.baseURL}${BRIDGE_CHAT_PATH}/direct`, keyFile: chatKeyFile } } },
 					mcp: grant ? { cloudforge: { command: grant.command, environment: grant.environment } } : undefined,
 					providers: models.length ? bridgeProviderConfig(`${bridge.baseURL}${BRIDGE_CHAT_PATH}`, models) : undefined
 				}
@@ -3581,7 +3622,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	async connectionAction(action: AiConnectionAction): Promise<void> {
 		switch (action) {
 			case 'claudeLogin': return this.claudeLogin();
-			case 'signInChatGPT': return this.signInChatGPT();
+			case 'signInChatGPT': return this.signInAccount('chatgpt');
+			case 'signInGoogle': return this.signInAccount('google');
+			case 'signInCopilot': return this.signInAccount('copilot');
+			case 'signInOpenCode': return this.signInAccount('opencode');
+			case 'disconnectChatGPT': return this.disconnectAccount('chatgpt');
+			case 'disconnectGoogle': return this.disconnectAccount('google');
+			case 'disconnectCopilot': return this.disconnectAccount('copilot');
+			case 'disconnectOpenCode': return this.disconnectAccount('opencode');
 			case 'restart':
 			case 'copyProblem':
 			case 'openSettings': return this.onAction(action, undefined, undefined);
@@ -3643,43 +3691,95 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	/** Sign in with ChatGPT in the browser. The engine keeps the token; CloudForge never sees it. */
 	async signInChatGPT(): Promise<void> {
+		return this.signInAccount('chatgpt');
+	}
+
+	/** Starts an OAuth browser or device-code sign-in for ChatGPT, Google AI Ultra, GitHub Copilot, or OpenCode. */
+	async signInAccount(id: Exclude<StudioAccount['id'], 'claude'>): Promise<void> {
+		const names: Readonly<Record<Exclude<StudioAccount['id'], 'claude'>, string>> = {
+			chatgpt: 'ChatGPT',
+			google: 'Google AI Ultra plan',
+			copilot: 'GitHub Copilot',
+			opencode: 'OpenCode'
+		};
+		const label = names[id];
 		const live = await this.ensure();
 		const connection = live?.connection;
-		if (!live || !connection?.signInChatGPT || !connection.signInStatus || !connection.completeSignIn) {
-			this.notice(l10n.t('This AI engine is too old for subscriptions. Update CloudForge.'), 'warning');
+		const canStart = id === 'chatgpt' ? !!(connection?.signIn || connection?.signInChatGPT) : !!connection?.signIn;
+		if (!live || !canStart || !connection?.signInStatus || !connection.completeSignIn) {
+			this.notice(l10n.t('This AI engine needs an update to sign in with {0}. Update CloudForge.', label), 'warning');
 			return;
 		}
+		let answer: Record<string, string> | undefined;
+		if (id === 'copilot') {
+			const picked = await window.showQuickPick([
+				{ label: 'GitHub.com', description: l10n.t('Public'), value: 'github.com' },
+				{ label: 'GitHub Enterprise', description: l10n.t('Data residency or self-hosted'), value: 'enterprise' }
+			], { title: l10n.t('Sign in with GitHub Copilot') });
+			if (!picked) { return; }
+			if (picked.value === 'enterprise') {
+				const enterpriseUrl = await window.showInputBox({
+					title: l10n.t('GitHub Enterprise URL or domain'),
+					prompt: l10n.t('Enter your GitHub Enterprise domain, such as company.ghe.com'),
+					ignoreFocusOut: true
+				});
+				if (!enterpriseUrl?.trim()) { return; }
+				answer = { deploymentType: 'enterprise', enterpriseUrl: enterpriseUrl.trim() };
+			} else {
+				answer = { deploymentType: 'github.com' };
+			}
+		}
 		try {
-			const attempt = await connection.signInChatGPT();
+			const attempt = connection.signIn ? await connection.signIn(id, answer) : await connection.signInChatGPT!();
 			await env.openExternal(Uri.parse(attempt.url));
 			if (attempt.mode === 'code') {
-				const code = await window.showInputBox({ title: l10n.t('Sign in with ChatGPT'), prompt: attempt.instructions, ignoreFocusOut: true });
+				const code = await window.showInputBox({ title: l10n.t('Sign in with {0}', label), prompt: attempt.instructions, ignoreFocusOut: true });
 				if (!code?.trim()) {
-					await connection.cancelSignIn?.(attempt.attemptID);
+					await connection.cancelSignIn?.(attempt.attemptID, id);
 					return;
 				}
-				await connection.completeSignIn(attempt.attemptID, code.trim());
+				await connection.completeSignIn(attempt.attemptID, code.trim(), id);
 			} else {
-				const result = await window.withProgress({ location: ProgressLocation.Notification, title: l10n.t('Waiting for ChatGPT sign-in in your browser…'), cancellable: true }, async (_progress, token) => {
+				const title = attempt.instructions
+					? l10n.t('Waiting for {0} sign-in: {1}', label, attempt.instructions)
+					: l10n.t('Waiting for {0} sign-in in your browser…', label);
+				const result = await window.withProgress({ location: ProgressLocation.Notification, title, cancellable: true }, async (_progress, token) => {
 					while (Date.now() < attempt.expires && !token.isCancellationRequested) {
-						const status = await connection.signInStatus!(attempt.attemptID);
+						const status = await connection.signInStatus!(attempt.attemptID, id);
 						if (status.status !== 'pending') {
 							return status;
 						}
 						await new Promise(resolve => setTimeout(resolve, 1500));
 					}
-					await connection.cancelSignIn?.(attempt.attemptID);
+					await connection.cancelSignIn?.(attempt.attemptID, id);
 					return { status: token.isCancellationRequested ? 'cancelled' : 'expired' };
 				});
 				if (result.status !== 'complete') {
 					if (result.status !== 'cancelled') {
-						this.notice(l10n.t('ChatGPT sign-in did not finish: {0}', 'message' in result && result.message ? result.message : result.status), 'warning');
+						this.notice(l10n.t('{0} sign-in did not finish: {1}', label, 'message' in result && result.message ? result.message : result.status), 'warning');
 					}
 					return;
 				}
 			}
-			await this.waitForAccount(live, 'chatgpt');
-			this.notice(l10n.t('Signed in with ChatGPT. Pick a ChatGPT model in the model list.'));
+			await this.waitForAccount(live, id);
+			this.notice(l10n.t('Signed in with {0}. Pick a {0} model in the model list.', label));
+		} catch (error) {
+			this.notice(error instanceof Error ? error.message : String(error), 'error');
+		}
+	}
+
+	/** Removes an engine-managed OAuth account and refreshes the model list. */
+	async disconnectAccount(id: Exclude<StudioAccount['id'], 'claude'>): Promise<void> {
+		const live = this.live ?? await this.ensure();
+		if (!live?.connection.disconnectAccount) {
+			this.notice(l10n.t('This AI engine needs an update to disconnect accounts here. Update CloudForge.'), 'warning');
+			return;
+		}
+		try {
+			await live.connection.disconnectAccount(id);
+			await this.loadChoices(live, 1);
+			if (this.agentStudio.running) { void this.agentStudio.writeEngineConfig().catch(() => undefined); }
+			this.render();
 		} catch (error) {
 			this.notice(error instanceof Error ? error.message : String(error), 'error');
 		}

@@ -28,12 +28,20 @@ test('a plain request for one resource names its type, anything more is for the 
 	assert.equal(plainRequest('build a vm', undefined), undefined);
 	assert.deepEqual(['a vm', 'a vm on AWS'].map(text => withCloud(text, 'azurerm')), ['a vm azure', 'a vm on AWS']);
 	assert.deepEqual(namedTypes('add two VMs called web behind a network security group', 'azurerm'), ['azurerm_network_security_group', 'azurerm_linux_virtual_machine']);
-	assert.deepEqual(
-		['add a redis cache', 'add a nat gateway', 'add a load balancer', 'add an acr', 'add a firewall'].map(text => plainRequest(text, 'azurerm')),
-		['azurerm_redis_cache', 'azurerm_nat_gateway', 'azurerm_lb', 'azurerm_container_registry', 'azurerm_firewall']
-	);
-	assert.equal(plainRequest('add a redis cache on aws', undefined), 'aws_elasticache_cluster');
-	assert.equal(plainRequest('add an artifact registry on gcp', undefined), 'google_artifact_registry_repository');
+	assert.deepEqual(namedTypes('add 5 new linux ubuntu vms in cloudforge-vnet with managed disks and nics', 'azurerm', 6), ['azurerm_linux_virtual_machine', 'azurerm_managed_disk', 'azurerm_virtual_network', 'azurerm_network_interface']);
+	assert.deepEqual([
+		plainRequest('add a redis cache', 'azurerm'),
+		plainRequest('add a bastion host', 'azurerm'),
+		plainRequest('add a nat gateway on aws', 'azurerm'),
+		plainRequest('add a load balancer', 'azurerm'),
+		plainRequest('add an acr', 'azurerm'),
+		plainRequest('add a firewall', 'azurerm'),
+		plainRequest('add a container registry', 'azurerm'),
+		plainRequest('add a redis cache on aws', undefined),
+		plainRequest('add an artifact registry on gcp', undefined),
+		plainRequest('add a cloud run', undefined),
+		plainRequest('add 3 linux ubuntu vms', 'azurerm')
+	], ['azurerm_redis_cache', 'azurerm_bastion_host', 'aws_nat_gateway', 'azurerm_lb', 'azurerm_container_registry', 'azurerm_firewall', 'azurerm_container_registry', 'aws_elasticache_cluster', 'google_artifact_registry_repository', 'google_cloud_run_v2_service', 'azurerm_linux_virtual_machine']);
 	assert.equal(cloudOf(['aws_vpc', 'azurerm_subnet', 'azurerm_key_vault', null]), 'azurerm');
 });
 
@@ -241,6 +249,11 @@ test('a model that does not pass CloudForge gets the same help from the engine',
 	for (const input of ['{"hcl":', undefined]) { await lane.ask({ step: 'write', tool: TOOL, agent: 'Otter', call: 'c1', input }); }
 	assert.deepEqual(writing, [['Otter', TOOL, 'c1', '{"hcl":'], ['Otter', TOOL, 'c1', undefined]]);
 
+	// Workbench chat (`chat = true`) gets direct build plans and quantities, without double-landing or duplicating lookup facts.
+	assert.deepEqual(await lane.ask({ step: 'plan', text: 'build an azure vm', tool: TOOL }, true), { said: 'It is there.', input: { title: 'Add', hcl: 'x' }, waits: 'Press Apply.' });
+	assert.deepEqual(await lane.ask({ step: 'plan', text: 'build a shop with a database', tool: TOOL }, true), { change: true, facts: undefined });
+	assert.deepEqual(await lane.ask({ step: 'land', text: 'build an azure vm', tool: TOOL, output }, true), { landed: false });
+
 	// The engine told the model already: nothing is built a second time.
 	const told: BridgeRequest = { model: 'm', stream: true, messages: [{ role: 'user', text: '[CloudForge] The next message is done already.' }, { role: 'user', text: 'build an azure vm' }], tools: [{ name: TOOL, description: '', inputSchema: {} }] };
 	assert.deepEqual(await lane.take(told, false), { request: told });
@@ -253,4 +266,10 @@ test('a model gets one checked block of each type a message names', () => {
 	assert.deepEqual([...text.matchAll(/^resource "(?<type>\w+)"/gm)].map(({ groups }) => groups!.type).filter((type, i, all) => all.indexOf(type) !== i || type === 'azurerm_resource_group'), []);
 	assert.ok(text.includes('azurerm_linux_virtual_machine'));
 	assert.equal(examplesText([]), undefined);
+
+	// Custom multi-subnet topology: does not force a template, yet still surfaces subnet + VM block types.
+	const custom = 'add a subnet with two VMs in, and then another subnet with three VMs in';
+	assert.equal(plainRequest(custom, 'azurerm'), undefined);
+	assert.equal(wholeDesignRequest(custom, []), undefined);
+	assert.deepEqual(namedTypes(custom, 'azurerm', 6).sort(), ['azurerm_linux_virtual_machine', 'azurerm_subnet']);
 });

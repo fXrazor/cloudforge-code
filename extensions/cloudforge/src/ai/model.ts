@@ -20,6 +20,8 @@ export interface AiProviderPreset {
 	readonly defaultModels: readonly { readonly id: string; readonly name: string; readonly maxInputTokens: number; readonly maxOutputTokens: number; readonly toolCalling: boolean; /** It can look at pictures. */ readonly pictures?: boolean }[];
 	readonly keyPortalUrl?: string;
 	readonly description: string;
+	/** Shown in the Popular providers list; others sit under "Show more providers". */
+	readonly popular?: boolean;
 }
 
 export interface AiProviderConfig {
@@ -92,6 +94,8 @@ export interface AiProviderView {
 	readonly keyPortalUrl?: string;
 	readonly modelCount: number;
 	readonly description: string;
+	/** Shown in the Popular providers list; others sit under "Show more providers". */
+	readonly popular?: boolean;
 }
 
 export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
@@ -181,7 +185,128 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
 		// Read from OpenRouter, see openRouter.ts.
 		defaultModels: [],
 		keyPortalUrl: 'https://openrouter.ai/keys',
-		description: 'One key for the models of many makers, with their real limits and prices.'
+		description: 'One key for the models of many makers, with their real limits and prices.',
+		popular: true
+	},
+	{
+		id: 'vercel-ai-gateway',
+		name: 'Vercel AI Gateway',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://ai-gateway.vercel.sh/v1',
+		defaultModels: [
+			{ id: 'anthropic/claude-sonnet-4', name: 'Claude Sonnet 4 (Vercel)', maxInputTokens: 200000, maxOutputTokens: 16384, toolCalling: true, pictures: true },
+			{ id: 'openai/gpt-4.1', name: 'GPT-4.1 (Vercel)', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true, pictures: true },
+			{ id: 'google/gemini-2.5-pro', name: 'Gemini 2.5 Pro (Vercel)', maxInputTokens: 1000000, maxOutputTokens: 65536, toolCalling: true, pictures: true }
+		],
+		keyPortalUrl: 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys',
+		description: 'Unified access to AI models with smart routing.',
+		popular: true
+	},
+	{
+		id: 'xai',
+		name: 'xAI (Grok)',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://api.x.ai/v1',
+		defaultModels: [
+			{ id: 'grok-3', name: 'Grok 3', maxInputTokens: 131072, maxOutputTokens: 16384, toolCalling: true },
+			{ id: 'grok-3-mini', name: 'Grok 3 Mini', maxInputTokens: 131072, maxOutputTokens: 16384, toolCalling: true }
+		],
+		keyPortalUrl: 'https://console.x.ai/',
+		description: 'Grok models via xAI API.',
+		popular: false
+	},
+	{
+		id: 'groq',
+		name: 'Groq',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://api.groq.com/openai/v1',
+		defaultModels: [
+			{ id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B (Groq)', maxInputTokens: 128000, maxOutputTokens: 32768, toolCalling: true },
+			{ id: 'qwen/qwen3-32b', name: 'Qwen 3 32B (Groq)', maxInputTokens: 131072, maxOutputTokens: 16384, toolCalling: true }
+		],
+		keyPortalUrl: 'https://console.groq.com/keys',
+		description: 'Fast open-weight inference via Groq.',
+		popular: false
+	},
+	{
+		id: 'mistral',
+		name: 'Mistral AI',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://api.mistral.ai/v1',
+		defaultModels: [
+			{ id: 'mistral-large-latest', name: 'Mistral Large', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true },
+			{ id: 'devstral-medium-latest', name: 'Devstral Medium', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true }
+		],
+		keyPortalUrl: 'https://console.mistral.ai/api-keys',
+		description: 'Mistral and Devstral coding models.',
+		popular: false
+	},
+	{
+		id: 'deepseek',
+		name: 'DeepSeek',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://api.deepseek.com/v1',
+		defaultModels: [
+			{ id: 'deepseek-chat', name: 'DeepSeek Chat', maxInputTokens: 128000, maxOutputTokens: 8192, toolCalling: true },
+			{ id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', maxInputTokens: 128000, maxOutputTokens: 8192, toolCalling: true }
+		],
+		keyPortalUrl: 'https://platform.deepseek.com/api_keys',
+		description: 'DeepSeek chat and reasoning models.',
+		popular: false
+	},
+	{
+		id: 'together',
+		name: 'Together AI',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://api.together.xyz/v1',
+		defaultModels: [
+			{ id: 'Qwen/Qwen2.5-Coder-32B-Instruct', name: 'Qwen 2.5 Coder 32B (Together)', maxInputTokens: 32768, maxOutputTokens: 8192, toolCalling: true },
+			{ id: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', name: 'Llama 3.3 70B Turbo (Together)', maxInputTokens: 128000, maxOutputTokens: 8192, toolCalling: true }
+		],
+		keyPortalUrl: 'https://api.together.xyz/settings/api-keys',
+		description: 'Open-weight models hosted on Together AI.',
+		popular: false
+	},
+	{
+		id: 'fireworks',
+		name: 'Fireworks AI',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://api.fireworks.ai/inference/v1',
+		defaultModels: [
+			{ id: 'accounts/fireworks/models/deepseek-v3', name: 'DeepSeek V3 (Fireworks)', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true }
+		],
+		keyPortalUrl: 'https://fireworks.ai/account/api-keys',
+		description: 'Low-latency inference on Fireworks AI.',
+		popular: false
+	},
+	{
+		id: 'cerebras',
+		name: 'Cerebras',
+		kind: 'cloud',
+		apiFormat: 'openai',
+		authKind: 'apiKey',
+		defaultBaseUrl: 'https://api.cerebras.ai/v1',
+		defaultModels: [
+			{ id: 'qwen-3-32b', name: 'Qwen 3 32B (Cerebras)', maxInputTokens: 65536, maxOutputTokens: 16384, toolCalling: true },
+			{ id: 'llama-3.3-70b', name: 'Llama 3.3 70B (Cerebras)', maxInputTokens: 65536, maxOutputTokens: 16384, toolCalling: true }
+		],
+		keyPortalUrl: 'https://cloud.cerebras.ai/',
+		description: 'High-speed inference via Cerebras Cloud.',
+		popular: false
 	}
 ];
 

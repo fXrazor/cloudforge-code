@@ -21,26 +21,49 @@ const CLOUD_WORDS: readonly (readonly [RegExp, Cloud])[] = [[/\b(?:microsoft )?a
 
 /** What people call a resource, and its type in each cloud. Any other name is tried as the type itself: "key vault" is `azurerm_key_vault`. */
 const CALLED: readonly (readonly [RegExp, Readonly<Record<Cloud, string>>])[] = [
-	[/^(?:(?:linux|ubuntu) )?(?:vm|virtual machine|server|instance)$|^(?:ec2|compute)(?: instance)?$/, { azurerm: 'azurerm_linux_virtual_machine', aws: 'aws_instance', google: 'google_compute_instance' }],
+	[/^(?:(?:linux ubuntu|ubuntu linux|linux|ubuntu) )?(?:vm|virtual machine|server|instance)$|^(?:ec2|compute)(?: instance)?$/, { azurerm: 'azurerm_linux_virtual_machine', aws: 'aws_instance', google: 'google_compute_instance' }],
 	[/^windows (?:vm|virtual machine|server)$/, { azurerm: 'azurerm_windows_virtual_machine', aws: '', google: '' }],
 	[/^(?:vnet|vpc|network|virtual network)$/, { azurerm: 'azurerm_virtual_network', aws: 'aws_vpc', google: 'google_compute_network' }],
-	[/^(?:storage|storage account|blob storage|(?:s3 |storage )?bucket|s3)$/, { azurerm: 'azurerm_storage_account', aws: 'aws_s3_bucket', google: 'google_storage_bucket' }],
+	[/^(?:subnet|subnetwork)$/, { azurerm: 'azurerm_subnet', aws: 'aws_subnet', google: 'google_compute_subnetwork' }],
+	[/^(?:storage|storage account|blob storage|(?:s3 |storage |cloud storage )?bucket|s3)$/, { azurerm: 'azurerm_storage_account', aws: 'aws_s3_bucket', google: 'google_storage_bucket' }],
 	[/^(?:aks|eks|gke|kubernetes)(?: cluster)?$/, { azurerm: 'azurerm_kubernetes_cluster', aws: 'aws_eks_cluster', google: 'google_container_cluster' }],
 	[/^(?:nsg|(?:network )?security group)$/, { azurerm: 'azurerm_network_security_group', aws: 'aws_security_group', google: 'google_compute_firewall' }],
 	[/^(?:(?:azure |ms)?sql(?: server)?(?: database| db)?)$/, { azurerm: 'azurerm_mssql_database', aws: '', google: '' }],
-	[/^(?:postgres|postgresql)(?: server| database| db)?$/, { azurerm: 'azurerm_postgresql_flexible_server', aws: 'aws_db_instance', google: 'google_sql_database_instance' }],
-	[/^key vault$/, { azurerm: 'azurerm_key_vault', aws: '', google: '' }],
-	[/^private endpoint$/, { azurerm: 'azurerm_private_endpoint', aws: 'aws_vpc_endpoint', google: '' }],
+	[/^(?:postgres|postgresql|rds)(?: server| database| db)?$/, { azurerm: 'azurerm_postgresql_flexible_server', aws: 'aws_db_instance', google: 'google_sql_database_instance' }],
+	[/^mysql(?: server| database| db)?$/, { azurerm: 'azurerm_mysql_flexible_server', aws: 'aws_db_instance', google: 'google_sql_database_instance' }],
+	[/^(?:key vault|secrets? manager)$/, { azurerm: 'azurerm_key_vault', aws: 'aws_secretsmanager_secret', google: 'google_secret_manager_secret' }],
+	[/^(?:private|vpc) endpoint$/, { azurerm: 'azurerm_private_endpoint', aws: 'aws_vpc_endpoint', google: '' }],
 	[/^app(?:lication)? gateway$/, { azurerm: 'azurerm_application_gateway', aws: '', google: '' }],
-	[/^web app$/, { azurerm: 'azurerm_linux_web_app', aws: '', google: '' }],
-	[/^(?:function app|lambda|lambda function)$/, { azurerm: 'azurerm_linux_function_app', aws: 'aws_lambda_function', google: '' }],
-	[/^(?:redis|redis cache)$/, { azurerm: 'azurerm_redis_cache', aws: 'aws_elasticache_cluster', google: 'google_redis_instance' }],
-	[/^nat gateway$/, { azurerm: 'azurerm_nat_gateway', aws: 'aws_nat_gateway', google: 'google_compute_router_nat' }],
+	[/^(?:web app|app service)$/, { azurerm: 'azurerm_linux_web_app', aws: '', google: '' }],
+	[/^(?:function app|lambda|lambda function|cloud function)$/, { azurerm: 'azurerm_linux_function_app', aws: 'aws_lambda_function', google: 'google_cloudfunctions2_function' }],
+	[/^(?:public ip|elastic ip|eip)$/, { azurerm: 'azurerm_public_ip', aws: 'aws_eip', google: 'google_compute_address' }],
 	[/^(?:load balancer|alb|nlb)$/, { azurerm: 'azurerm_lb', aws: 'aws_lb', google: 'google_compute_forwarding_rule' }],
+	[/^nat gateway$/, { azurerm: 'azurerm_nat_gateway', aws: 'aws_nat_gateway', google: 'google_compute_router_nat' }],
+	[/^bastion(?: host)?$/, { azurerm: 'azurerm_bastion_host', aws: '', google: '' }],
+	[/^(?:azure |cloud )?firewall$/, { azurerm: 'azurerm_firewall', aws: 'aws_networkfirewall_firewall', google: 'google_compute_firewall' }],
+	[/^route table$/, { azurerm: 'azurerm_route_table', aws: 'aws_route_table', google: '' }],
+	[/^(?:nic|network interface)$/, { azurerm: 'azurerm_network_interface', aws: 'aws_network_interface', google: '' }],
+	[/^(?:managed disk|data disk|ebs|ebs volume|persistent disk)$/, { azurerm: 'azurerm_managed_disk', aws: 'aws_ebs_volume', google: 'google_compute_disk' }],
+	[/^(?:redis|redis cache|elasticache)$/, { azurerm: 'azurerm_redis_cache', aws: 'aws_elasticache_cluster', google: 'google_redis_instance' }],
+	[/^(?:cosmos|cosmos db|cosmosdb|dynamodb)$/, { azurerm: 'azurerm_cosmosdb_account', aws: 'aws_dynamodb_table', google: '' }],
+	[/^(?:container app|cloud run|ecs(?: cluster)?)$/, { azurerm: 'azurerm_container_app', aws: 'aws_ecs_cluster', google: 'google_cloud_run_v2_service' }],
+	[/^(?:container instance|aci)$/, { azurerm: 'azurerm_container_group', aws: '', google: '' }],
 	[/^(?:container registry|acr|ecr|artifact registry)$/, { azurerm: 'azurerm_container_registry', aws: 'aws_ecr_repository', google: 'google_artifact_registry_repository' }],
-	[/^firewall$/, { azurerm: 'azurerm_firewall', aws: 'aws_networkfirewall_firewall', google: 'google_compute_firewall' }]
+	[/^(?:log analytics(?: workspace)?|cloudwatch(?: log group)?)$/, { azurerm: 'azurerm_log_analytics_workspace', aws: 'aws_cloudwatch_log_group', google: '' }],
+	[/^(?:app(?:lication)? insights)$/, { azurerm: 'azurerm_application_insights', aws: '', google: '' }],
+	[/^(?:managed identity|iam role|service account)$/, { azurerm: 'azurerm_user_assigned_identity', aws: 'aws_iam_role', google: 'google_service_account' }],
+	[/^private dns(?: zone)?$/, { azurerm: 'azurerm_private_dns_zone', aws: 'aws_route53_zone', google: 'google_dns_managed_zone' }],
+	[/^(?:dns zone|route ?53)$/, { azurerm: 'azurerm_dns_zone', aws: 'aws_route53_zone', google: 'google_dns_managed_zone' }],
+	[/^(?:service bus|sqs(?: queue)?|pub ?sub(?: topic)?)$/, { azurerm: 'azurerm_servicebus_namespace', aws: 'aws_sqs_queue', google: 'google_pubsub_topic' }],
+	[/^(?:event hub|sns(?: topic)?)$/, { azurerm: 'azurerm_eventhub_namespace', aws: 'aws_sns_topic', google: 'google_pubsub_topic' }],
+	[/^(?:api management|apim|api gateway)$/, { azurerm: 'azurerm_api_management', aws: 'aws_apigatewayv2_api', google: '' }],
+	[/^(?:front door|cloudfront|cdn)$/, { azurerm: 'azurerm_cdn_frontdoor_profile', aws: 'aws_cloudfront_distribution', google: '' }]
 ];
-const ONLY_IN: readonly (readonly [RegExp, Cloud])[] = [[/^(?:vnet|nsg|aks|acr)\b/, 'azurerm'], [/^(?:ec2|s3|eks|lambda|ecr|alb|nlb)\b/, 'aws'], [/^(?:gke)\b/, 'google']];
+const ONLY_IN: readonly (readonly [RegExp, Cloud])[] = [
+	[/^(?:vnet|nsg|aks|acr|aci|apim|bastion|cosmos|cosmosdb|key vault|front door|log analytics|app(?:lication)? insights|service bus|event hub|managed identity)\b/, 'azurerm'],
+	[/^(?:ec2|s3|eks|lambda|alb|nlb|eip|ebs|ecr|rds|sqs|sns|dynamodb|elasticache|cloudfront|cloudwatch|route ?53|ecs)\b/, 'aws'],
+	[/^(?:gke|cloud run|cloud function|artifact registry|persistent disk)\b/, 'google']
+];
 
 const NUMBERS: readonly string[] = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const COUNTED = new RegExp(`^(?<many>\\d{1,3}|${NUMBERS.join('|')})(?: x)? (?<rest>.*[a-z])$`);
@@ -286,7 +309,7 @@ export class DirectLane {
 	 * The same help for a model that does not pass CloudForge, such as one from a subscription. The engine asks before
 	 * the model gets the message, makes the build call itself, and tells the model what came of it.
 	 */
-	async ask(body: unknown): Promise<object> {
+	async ask(body: unknown, chat = false): Promise<object> {
 		const { step, text, tool, agent } = (body ?? {}) as Readonly<Record<string, unknown>>;
 		const asked = typeof text === 'string' ? withoutAttached(text) : '';
 		if (typeof tool !== 'string') { return {}; }
@@ -300,15 +323,16 @@ export class DirectLane {
 			return {};
 		}
 		if (step === 'land') {
+			if (chat) { return { landed: false }; }
 			const id = proposalIn(tool, typeof (body as { output?: unknown }).output === 'string' ? (body as { output: string }).output : undefined);
 			return { landed: !!id && asksForChange(asked) && await this.land(id) };
 		}
 		if (step !== 'plan' || !asked) { return {}; }
-		const { said, plan } = await this.without(asked, tool, false);
+		const { said, plan } = await this.without(asked, tool, chat);
 		if (said || plan) { return { said, ...plan }; }
 		if (!asksForChange(asked) || asksForDrawing(asked)) { return {}; }
 		// The engine sends the numbers along itself when the model leaves them out.
-		const [facts, quantities] = await Promise.all([this.canvas.lookup(asked, true), this.canvas.amounts?.(asked)]);
+		const [facts, quantities] = await Promise.all([chat ? Promise.resolve(undefined) : this.canvas.lookup(asked, true), this.canvas.amounts?.(asked)]);
 		return { change: true, facts, ...(quantities && Object.keys(quantities).length ? { quantities } : {}) };
 	}
 

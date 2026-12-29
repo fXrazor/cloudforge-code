@@ -198,20 +198,26 @@ export const BRIDGE_PROVIDER_ID = 'cloudforge';
 export const BRIDGE_KEY_ENV = 'CLOUDFORGE_MODEL_BRIDGE_KEY';
 
 /**
- * Subscriptions AI Studio can use besides the bridge. Claude runs the Claude Code login on this computer through the
- * engine's Claude Agent provider (Claude Code's own tools are switched off; only CloudForge's tools and edit guard
- * apply). ChatGPT is "Sign in with ChatGPT", which brings the Codex models.
+ * Subscriptions and OAuth sign-ins AI Studio can use besides the bridge: Claude Code, ChatGPT (Codex),
+ * Google AI Ultra plan, GitHub Copilot, and OpenCode. CloudForge's tools and edit guard apply to all of them.
  */
-export type StudioAccountId = 'claude' | 'chatgpt';
+export type StudioAccountId = 'claude' | 'chatgpt' | 'google' | 'copilot' | 'opencode';
 export interface StudioAccount {
 	readonly id: StudioAccountId;
 	readonly providerID: string;
 	readonly name: string;
 	readonly connected: boolean;
+	readonly label?: string;
 	readonly problem?: { readonly message: string; readonly url?: string };
 }
 
-const PROVIDER_LABEL: Readonly<Record<string, string>> = { 'claude-agent': 'Claude', openai: 'ChatGPT' };
+const PROVIDER_LABEL: Readonly<Record<string, string>> = {
+	'claude-agent': 'Claude',
+	openai: 'ChatGPT',
+	'google-ai-plan': 'Google AI Ultra',
+	'github-copilot': 'GitHub Copilot',
+	opencode: 'OpenCode'
+};
 
 /**
  * The models the picker offers: CloudForge's bridge models, plus the models of a subscription that is connected and

@@ -178,9 +178,43 @@ export interface IssuedMcpGrant extends McpGrantSummary {
 	readonly mcpCommand: string;
 }
 
-export type LearningStudioTab = 'task' | 'proposals' | 'skills' | 'blueprints' | 'models' | 'parts' | 'agents';
+export type LearningStudioTab = 'task' | 'proposals' | 'skills' | 'blueprints' | 'models' | 'preferences' | 'parts' | 'agents';
 /** The pages about AI and agents. The others are about learning and the open architecture. */
-export const AGENT_TABS: ReadonlySet<LearningStudioTab> = new Set(['models', 'parts', 'agents']);
+export const AGENT_TABS: ReadonlySet<LearningStudioTab> = new Set(['models', 'preferences', 'parts', 'agents']);
+
+export interface AgentPreferences {
+	readonly applyDirectly: boolean;
+	readonly autoApprove: boolean;
+	readonly followUps: 'wait' | 'now';
+	readonly useDocuments: boolean;
+	readonly documentDesigns: boolean;
+	readonly notify: boolean;
+	readonly statusBar: boolean;
+	readonly titleBar: boolean;
+	readonly subscriptions: boolean;
+	readonly startInBackground: boolean;
+	readonly autoDiscoverLocal: boolean;
+	readonly openRouterRouting: 'balanced' | 'fastest' | 'cheapest';
+	readonly openRouterPrivateOnly: boolean;
+}
+
+export type AgentPreferenceKey = keyof AgentPreferences;
+
+export const DEFAULT_AGENT_PREFERENCES: AgentPreferences = {
+	applyDirectly: true,
+	autoApprove: false,
+	followUps: 'wait',
+	useDocuments: true,
+	documentDesigns: true,
+	notify: true,
+	statusBar: true,
+	titleBar: true,
+	subscriptions: true,
+	startInBackground: true,
+	autoDiscoverLocal: true,
+	openRouterRouting: 'balanced',
+	openRouterPrivateOnly: true
+};
 
 export interface LearningStudioViewState {
 	readonly architectureName?: string;
@@ -194,6 +228,7 @@ export interface LearningStudioViewState {
 	readonly grants: readonly McpGrantSummary[];
 	readonly vscodeAgentEnabled: boolean;
 	readonly aiConnections?: AiConnections;
+	readonly aiPreferences?: AgentPreferences;
 	readonly aiProviders?: readonly AiProviderView[];
 	readonly customModels?: readonly CustomModelEntry[];
 	readonly lmProviderEnabled?: boolean;
@@ -227,6 +262,7 @@ export type LearningStudioMessage =
 	| { readonly type: 'openAiSettings' }
 	| { readonly type: 'aiConnection'; readonly action: AiConnectionAction }
 	| { readonly type: 'agentSwitch'; readonly change: AgentSwitch }
+	| { readonly type: 'setPreference'; readonly key: AgentPreferenceKey; readonly value: boolean | string }
 	| { readonly type: 'copyMcpConfig'; readonly client: 'codex' | 'claude-code' }
 	| { readonly type: 'revokeGrant'; readonly grantIdPreview: string }
 	| { readonly type: 'refresh' };
@@ -240,7 +276,12 @@ const SKILL_CATEGORIES: ReadonlySet<string> = new Set<SkillCategory>([
 
 const LEARNING_MODES: ReadonlySet<string> = new Set<LearningMode>(['hint', 'guided', 'workedExample']);
 const PROPOSAL_STATUSES: ReadonlySet<string> = new Set<ProposalStatus>(['pending', 'stale', 'accepted', 'rejected']);
-const STUDIO_TABS: ReadonlySet<string> = new Set<LearningStudioTab>(['task', 'proposals', 'skills', 'blueprints', 'models', 'parts', 'agents']);
+const STUDIO_TABS: ReadonlySet<string> = new Set<LearningStudioTab>(['task', 'proposals', 'skills', 'blueprints', 'models', 'preferences', 'parts', 'agents']);
+const BOOLEAN_PREFERENCE_KEYS: ReadonlySet<string> = new Set<AgentPreferenceKey>([
+	'applyDirectly', 'autoApprove', 'useDocuments', 'documentDesigns',
+	'notify', 'statusBar', 'titleBar', 'subscriptions', 'startInBackground',
+	'autoDiscoverLocal', 'openRouterPrivateOnly'
+]);
 
 export function parseChatTopologyArgs(prompt: string): ChatTopologyArgs {
 	const tokens = prompt.trim().split(/\s+/).filter(Boolean);
@@ -800,6 +841,19 @@ export function parseLearningStudioMessage(raw: unknown): LearningStudioMessage 
 			const change = parseAgentSwitch(raw);
 			return change && { type: 'agentSwitch', change };
 		}
+		case 'setPreference': {
+			if (typeof raw.key !== 'string') { return undefined; }
+			if (BOOLEAN_PREFERENCE_KEYS.has(raw.key) && typeof raw.value === 'boolean') {
+				return { type: 'setPreference', key: raw.key as AgentPreferenceKey, value: raw.value };
+			}
+			if (raw.key === 'followUps' && (raw.value === 'wait' || raw.value === 'now')) {
+				return { type: 'setPreference', key: 'followUps', value: raw.value };
+			}
+			if (raw.key === 'openRouterRouting' && (raw.value === 'balanced' || raw.value === 'fastest' || raw.value === 'cheapest')) {
+				return { type: 'setPreference', key: 'openRouterRouting', value: raw.value };
+			}
+			return undefined;
+		}
 		case 'addCustomModel': {
 			const id = str(typeof raw.id === 'string' ? raw.id.trim() : '', 128);
 			const name = str(typeof raw.name === 'string' ? raw.name.trim() : '', 100) ?? id;
@@ -1036,14 +1090,31 @@ export function renderAiConnections(state: AiConnections): string {
 		: engine.state === 'failed'
 			? row(`<strong>AI engine</strong> ${badge('Did not start', '#DC2626')}`, escapeHtml(engine.message), button('restart', 'Try again', true) + button('copyProblem', 'Copy the details'))
 			: '';
-	const signIns = (['claude', 'chatgpt'] as const).map(id => {
-		const account = state.accounts.find(a => a.id === id);
-		const name = id === 'claude' ? 'Claude Code' : 'Codex (ChatGPT)';
-		const signIn = button(id === 'claude' ? 'claudeLogin' : 'signInChatGPT', id === 'claude' ? 'Sign in to Claude' : 'Sign in with ChatGPT', !account?.connected);
-		if (account?.connected && !account.problem) { return row(`<strong>${name}</strong> ${badge('Connected', '#16A34A')}`, '', ''); }
+	const signInCatalog: readonly {
+		readonly id: 'claude' | 'chatgpt' | 'google' | 'copilot' | 'opencode';
+		readonly name: string;
+		readonly connectAction: AiConnectionAction;
+		readonly disconnectAction?: AiConnectionAction;
+		readonly connectLabel: string;
+		readonly detail: string;
+	}[] = [
+		{ id: 'claude', name: 'Claude Code', connectAction: 'claudeLogin', connectLabel: 'Sign in to Claude', detail: 'Found by itself when you are signed in to Claude Code on this computer.' },
+		{ id: 'chatgpt', name: 'Codex (ChatGPT)', connectAction: 'signInChatGPT', disconnectAction: 'disconnectChatGPT', connectLabel: 'Sign in with ChatGPT', detail: 'ChatGPT Plus/Pro or Codex sign-in on this computer.' },
+		{ id: 'google', name: 'Google AI Ultra plan', connectAction: 'signInGoogle', disconnectAction: 'disconnectGoogle', connectLabel: 'Sign in with Google', detail: 'Gemini Helium, Hydrogen, Neon and Carbon via your Google AI Ultra subscription.' },
+		{ id: 'copilot', name: 'GitHub Copilot', connectAction: 'signInCopilot', disconnectAction: 'disconnectCopilot', connectLabel: 'Sign in with Copilot', detail: 'AI models via GitHub.com or GitHub Enterprise Copilot.' },
+		{ id: 'opencode', name: 'OpenCode', connectAction: 'signInOpenCode', disconnectAction: 'disconnectOpenCode', connectLabel: 'Sign in with OpenCode', detail: 'OpenCode account (Zen / Go) models and workspace sign-in.' }
+	];
+	const signIns = signInCatalog.map(spec => {
+		const account = state.accounts.find(a => a.id === spec.id);
+		const signIn = button(spec.connectAction, spec.connectLabel, !account?.connected);
+		if (account?.connected && !account.problem) {
+			const disconnect = spec.disconnectAction ? button(spec.disconnectAction, 'Disconnect') : '';
+			const note = account.label ? `Signed in as ${escapeHtml(account.label)}.` : '';
+			return row(`<strong>${spec.name}</strong> ${badge('Connected', '#16A34A')}`, note, disconnect);
+		}
 		return account?.problem
-			? row(`<strong>${name}</strong> ${badge('Needs attention', '#D97706')}`, escapeHtml(account.problem.message), signIn)
-			: row(`<strong>${name}</strong> ${badge('Not connected', '#6B7280')}`, 'Found by itself when you are signed in to it on this computer.', signIn);
+			? row(`<strong>${spec.name}</strong> ${badge('Needs attention', '#D97706')}`, escapeHtml(account.problem.message), signIn)
+			: row(`<strong>${spec.name}</strong> ${badge('Not connected', '#6B7280')}`, spec.detail, signIn);
 	}).join('');
 	const ready = state.model ? `The chat uses <strong>${escapeHtml(state.model)}</strong>.` : engine.state === 'starting' ? 'The AI is starting.' : engine.state === 'off' ? 'The AI starts when you open a chat.' : 'No model is connected yet.';
 	const agentsBadge = state.agentsState === 'ready'
@@ -1282,29 +1353,72 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		const customModels = state.customModels ?? [];
 		const localProviders = providers.filter(p => p.kind === 'local');
 		const cloudProviders = providers.filter(p => p.kind !== 'local');
+		const popularProviders = cloudProviders.filter(p => p.popular !== false);
+		const moreProviders = cloudProviders.filter(p => p.popular === false);
+		const connectedAccounts = (state.aiConnections?.accounts ?? []).filter(a => a.connected && !a.problem);
+		const connectedProviders = providers.filter(p => p.connected && (p.kind !== 'local' || p.modelCount > 0));
 		const renderProviderRow = (p: AiProviderView): string => {
 			const primaryLabel = p.authKind === 'none'
 				? 'Scan local models'
 				: p.authKind === 'githubOAuth'
 					? (p.connected ? 'Reconnect GitHub' : 'Sign in with GitHub')
-					: (p.connected ? 'Update API key' : 'Connect');
+					: (p.connected ? 'Update API key' : '+ Connect');
 			const disconnectBtn = p.authKind === 'apiKey' && p.connected
 				? `<button type="button" class="ghost-btn" data-action="disconnectAiProvider" data-id="${escapeHtml(p.id)}">Disconnect</button>`
 				: '';
 			const chooseBtn = p.id === 'openrouter' && p.connected ? '<button type="button" class="ghost-btn" data-action="chooseOpenRouterModels">Choose models</button>' : '';
-			const statusColor = p.connected ? '#16A34A' : '#6B7280';
+			const authTag = p.authKind === 'none' ? 'Local' : p.authKind === 'githubOAuth' ? 'GitHub' : 'API key';
+			const statusBadgeHtml = p.connected
+				? `<span class="badge" style="--badge-color:#16A34A">Connected</span> <span class="badge" style="--badge-color:#6B7280">${authTag}</span>`
+				: `<span class="badge" style="--badge-color:#6B7280">Not connected</span>`;
 			return `
 				<div class="provider-row">
 					<div>
-						<strong>${escapeHtml(p.name)}</strong> <span class="badge" style="--badge-color:${statusColor}">${p.connected ? 'Connected' : 'Not connected'}</span>
-						<div class="meta">${escapeHtml(p.authDetail)} · <code>${escapeHtml(p.baseUrl)}</code>${p.connected && p.kind !== 'local' ? ` · ${p.modelCount} models` : ''}</div>
+						<strong>${escapeHtml(p.name)}</strong> ${statusBadgeHtml}
+						<div class="meta">${escapeHtml(p.description)}${p.connected && p.modelCount > 0 ? ` · ${p.modelCount} models` : ''}</div>
+						<div class="meta">${escapeHtml(p.authDetail)} · <code>${escapeHtml(p.baseUrl)}</code></div>
 					</div>
 					<div class="row-actions-inline">
-						<button type="button" class="primary-btn" data-action="connectAiProvider" data-id="${escapeHtml(p.id)}">${escapeHtml(primaryLabel)}</button>
+						<button type="button" class="${p.connected ? 'ghost-btn' : 'primary-btn'}" data-action="connectAiProvider" data-id="${escapeHtml(p.id)}">${escapeHtml(primaryLabel)}</button>
 						${chooseBtn}${disconnectBtn}
 					</div>
 				</div>`;
 		};
+		const connectedSummaryRows = [
+			...connectedAccounts.map(a => `
+				<div class="provider-row">
+					<div>
+						<strong>${escapeHtml(a.name)}</strong> <span class="badge" style="--badge-color:#16A34A">Account</span>
+						<div class="meta">${a.label ? `Signed in as ${escapeHtml(a.label)}` : 'Connected via sign-in'}</div>
+					</div>
+					<div class="row-actions-inline">
+						${a.id === 'chatgpt' ? '<button type="button" class="ghost-btn" data-action="aiConnection" data-id="disconnectChatGPT">Disconnect</button>'
+							: a.id === 'google' ? '<button type="button" class="ghost-btn" data-action="aiConnection" data-id="disconnectGoogle">Disconnect</button>'
+							: a.id === 'copilot' ? '<button type="button" class="ghost-btn" data-action="aiConnection" data-id="disconnectCopilot">Disconnect</button>'
+							: a.id === 'opencode' ? '<button type="button" class="ghost-btn" data-action="aiConnection" data-id="disconnectOpenCode">Disconnect</button>'
+							: ''}
+					</div>
+				</div>`),
+			...connectedProviders.map(renderProviderRow)
+		];
+		const connectedCard = connectedSummaryRows.length > 0
+			? `<section class="entry">
+				<div class="entry-head">
+					<div>
+						<h3>Connected providers</h3>
+						<div class="meta">${connectedSummaryRows.length} active connection(s) ready across Workbench AI, Canvas AI, and CloudForge Agent.</div>
+					</div>
+					<button type="button" class="ghost-btn" data-action="switchTab" data-tab="preferences">Preferences</button>
+				</div>
+				${connectedSummaryRows.join('')}
+			</section>`
+			: '';
+		const moreHtml = moreProviders.length > 0
+			? `<details id="more-providers" class="more-providers">
+				<summary class="more-link">Show more providers (${moreProviders.length})</summary>
+				<div class="more-list">${moreProviders.map(renderProviderRow).join('')}</div>
+			</details>`
+			: '';
 		const customListHtml = customModels.length === 0
 			? '<p class="muted">For vLLM, llama.cpp or any other address that speaks the OpenAI or Anthropic format.</p>'
 			: customModels.map(m => `
@@ -1316,16 +1430,18 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 					<button type="button" class="ghost-btn danger" data-action="removeCustomModel" data-provider="${escapeHtml(m.providerId)}" data-id="${escapeHtml(m.id)}">Remove</button>
 				</div>`).join('');
 		bodyHtml = `
+			${connectedCard}
 			${state.aiConnections ? renderAiConnections(state.aiConnections) : ''}
 			<section class="entry">
 				<div class="entry-head">
 					<div>
-						<h3>With an API key</h3>
-						<div class="meta">Keys are stored encrypted on this computer.</div>
+						<h3>Popular providers</h3>
+						<div class="meta">Connect with an API key or GitHub sign-in. Keys are stored encrypted on this computer.</div>
 					</div>
 					<button type="button" class="ghost-btn" data-action="openAiSettings">All AI settings</button>
 				</div>
-				${cloudProviders.map(renderProviderRow).join('')}
+				${popularProviders.map(renderProviderRow).join('')}
+				${moreHtml}
 			</section>
 			<section class="entry">
 				<div class="entry-head">
@@ -1348,6 +1464,58 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 					<label class="checkbox-label"><input name="toolCalling" type="checkbox" checked> It can use tools</label>
 					<div class="row-actions full"><button type="submit" class="primary-btn">Add the model</button></div>
 				</form></details>
+			</section>`;
+	} else if (state.activeTab === 'preferences') {
+		const prefs = state.aiPreferences ?? DEFAULT_AGENT_PREFERENCES;
+		const toggleRow = (key: AgentPreferenceKey, title: string, desc: string, on: boolean) => `
+			<div class="provider-row">
+				<div>
+					<strong>${escapeHtml(title)}</strong>
+					<div class="meta">${escapeHtml(desc)}</div>
+				</div>
+				<button type="button" role="switch" aria-checked="${on}" class="pref-switch${on ? ' on' : ''}" data-action="togglePreference" data-key="${key}" data-value="${!on}" aria-label="${escapeHtml(title)}"></button>
+			</div>`;
+		const selectRow = (key: AgentPreferenceKey, title: string, desc: string, current: string, options: readonly (readonly [string, string])[]) => `
+			<div class="provider-row">
+				<div>
+					<strong>${escapeHtml(title)}</strong>
+					<div class="meta">${escapeHtml(desc)}</div>
+				</div>
+				<select class="pref-select" data-action="selectPreference" data-key="${key}" aria-label="${escapeHtml(title)}">
+					${options.map(([value, label]) => `<option value="${value}"${current === value ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}
+				</select>
+			</div>`;
+		bodyHtml = `
+			<section class="entry">
+				<div class="entry-head">
+					<div>
+						<h3>Agent behavior</h3>
+						<div class="meta">How Workbench AI and Canvas AI act on your architecture and follow-up messages.</div>
+					</div>
+					<button type="button" class="ghost-btn" data-action="openAiSettings">All VS Code AI settings</button>
+				</div>
+				${toggleRow('applyDirectly', 'Apply additive changes directly on canvas', 'Adds new blocks right away with an Undo card instead of pausing for confirmation. Removals and edits still ask first.', prefs.applyDirectly)}
+				${toggleRow('autoApprove', 'Auto-accept safe agent permissions', 'Lets read and build steps run without prompting on every tool call. Sensitive actions still require approval.', prefs.autoApprove)}
+				${selectRow('followUps', 'Follow-up behavior', 'What happens when you send another message while an agent is still working.', prefs.followUps, [['wait', 'Queue until current step finishes'], ['now', 'Steer immediately before next step']])}
+				${toggleRow('useDocuments', 'Include project documents as context', 'Searches your architecture notes and docs automatically when answering questions or building.', prefs.useDocuments)}
+				${toggleRow('documentDesigns', 'Generate architecture documentation pages', 'Lets the agent draft summary pages alongside newly built designs.', prefs.documentDesigns)}
+			</section>
+			<section class="entry">
+				<h3>Notifications &amp; interface</h3>
+				${toggleRow('notify', 'Agent notifications', 'Shows a notification when an agent finishes a build or needs an answer.', prefs.notify)}
+				${toggleRow('statusBar', 'Show AI status in the status bar', 'Displays the active AI model and quick status in the bottom bar.', prefs.statusBar)}
+				${toggleRow('titleBar', 'Show AI button in the title bar', 'Keeps the quick AI Studio toggle visible in the workbench title bar.', prefs.titleBar)}
+			</section>
+			<section class="entry">
+				<h3>Engine &amp; model discovery</h3>
+				${toggleRow('subscriptions', 'Allow subscription sign-ins', 'Enables Claude Code, ChatGPT (Codex), Google AI Ultra, GitHub Copilot, and OpenCode accounts.', prefs.subscriptions)}
+				${toggleRow('startInBackground', 'Keep AI engine warm in background', 'Starts the local AI engine when an architecture opens so your first chat responds immediately.', prefs.startInBackground)}
+				${toggleRow('autoDiscoverLocal', 'Auto-discover local Ollama &amp; LM Studio models', 'Scans 127.0.0.1:11434 and 127.0.0.1:1234 automatically for installed local models.', prefs.autoDiscoverLocal)}
+			</section>
+			<section class="entry">
+				<h3>OpenRouter</h3>
+				${selectRow('openRouterRouting', 'Provider routing', 'How OpenRouter picks between model hosts when several offer the same model.', prefs.openRouterRouting, [['balanced', 'Balanced (OpenRouter decides)'], ['fastest', 'Fastest throughput'], ['cheapest', 'Lowest price']])}
+				${toggleRow('openRouterPrivateOnly', 'Zero-data-retention providers only', 'Restricts OpenRouter requests to hosts that do not log or train on prompts.', prefs.openRouterPrivateOnly)}
 			</section>`;
 	} else if (state.activeTab === 'parts') {
 		bodyHtml = state.aiConnections?.parts ? renderAgentParts(state.aiConnections.parts) : '<p class="muted">Reading the list of skills and tools.</p>';
@@ -1609,6 +1777,15 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 	.meta:empty { display: none; }
 	.add-model { margin-top: 10px; }
 	.add-model > summary { cursor: pointer; font-weight: 600; }
+	.more-providers { margin-top: 12px; }
+	.more-link { cursor: pointer; color: #8B5CF6; font-weight: 600; list-style: none; display: inline-block; padding: 4px 0; }
+	.more-link::-webkit-details-marker { display: none; }
+	.more-list { margin-top: 4px; }
+	.pref-switch { width: 38px; height: 22px; border-radius: 999px; border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); background: var(--vscode-input-background, rgba(128,128,128,.25)); position: relative; cursor: pointer; flex-shrink: 0; transition: background 120ms ease; }
+	.pref-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--vscode-foreground, #fff); transition: transform 120ms ease; }
+	.pref-switch.on { background: #8B5CF6; border-color: #8B5CF6; }
+	.pref-switch.on::after { transform: translateX(16px); background: #fff; }
+	.pref-select { background: var(--vscode-dropdown-background, var(--vscode-input-background)); color: var(--vscode-dropdown-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border, rgba(128,128,128,.35))); border-radius: 6px; padding: 5px 8px; font: inherit; max-width: 240px; }
 	.checkbox-label { flex-direction: row !important; align-items: center; gap: 8px !important; padding-top: 18px; }
 	${state.activeTab === 'parts' ? AGENT_PARTS_STYLE : ''}
 	@media (max-width: 640px) {
@@ -1630,7 +1807,8 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		${navItem('blueprints', 'Starter designs', state.blueprints.length)}
 		${navItem('skills', 'Guides', state.skills.length)}
 		<div class="rail-group">Agents</div>
-		${navItem('models', 'Models and sign-ins', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
+		${navItem('models', 'Providers & sign-ins', (state.aiProviders ?? []).reduce((sum, p) => sum + p.modelCount, 0))}
+		${navItem('preferences', 'Preferences')}
 		${navItem('parts', 'Skills and tokens')}
 		${navItem('agents', 'Connect other agents', state.grants.filter(g => g.active && !g.revoked).length)}
 		<div class="rail-footer">
@@ -1705,12 +1883,22 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		} else if (action === 'agentSwitch') {
 			remember(target.getAttribute('data-names'));
 			vscode.postMessage({ type: 'agentSwitch', kind: target.getAttribute('data-kind'), names: target.getAttribute('data-names').split(' '), on: target.getAttribute('data-on') === 'true' });
+		} else if (action === 'togglePreference') {
+			remember();
+			vscode.postMessage({ type: 'setPreference', key: target.getAttribute('data-key'), value: target.getAttribute('data-value') === 'true' });
 		} else if (action === 'openAiSettings') {
 			vscode.postMessage({ type: 'openAiSettings' });
 		} else if (action === 'removeCustomModel') {
 			vscode.postMessage({ type: 'removeCustomModel', providerId: target.getAttribute('data-provider'), modelId: target.getAttribute('data-id') });
 		} else if (action === 'refresh') {
 			vscode.postMessage({ type: 'refresh' });
+		}
+	});
+	document.addEventListener('change', function (event) {
+		const target = event.target;
+		if (target instanceof HTMLSelectElement && target.getAttribute('data-action') === 'selectPreference') {
+			remember();
+			vscode.postMessage({ type: 'setPreference', key: target.getAttribute('data-key'), value: target.value });
 		}
 	});
 	document.addEventListener('submit', function (event) {

@@ -103,6 +103,20 @@ test('what only the providers have is offered with what can be read from it', ()
 	const others = parseOthers({ alsoAvailable: [one, { ...one, outdated: true }, { ...one, type: 'bad type' }, null, { type: 'aws_ip_ranges', resource: false }] });
 	assert.deepEqual(others, ['azurerm_iothub: Manages an IotHub Gives hostname, id.', 'data source aws_ip_ranges: ']);
 	assert.match(othersText(others)!, /cloudforge_explain_resource[^\n]*\n- azurerm_iothub/);
+	const withSnippet = parseOthers({
+		alsoAvailable: [{
+			type: 'azurerm_stream_analytics_job',
+			resource: true,
+			what: 'Manages a Stream Analytics Job.',
+			outdated: false,
+			required: ['name', 'resource_group_name', 'location'],
+			reads: ['job_id'],
+			example: 'resource "azurerm_stream_analytics_job" "example" {\n  name = "example-job"\n}'
+		}]
+	});
+	assert.equal(withSnippet.length, 1);
+	assert.match(withSnippet[0], /Required: name, resource_group_name, location\. Gives job_id\.\n```hcl\nresource "azurerm_stream_analytics_job"/);
+	assert.match(othersText(withSnippet)!, /write cloudforge_build directly/);
 	assert.deepEqual([parseOthers(undefined), othersText([])], [[], undefined]);
 });
 
