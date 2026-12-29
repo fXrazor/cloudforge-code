@@ -30,6 +30,7 @@ import { IDialogMainService } from '../../dialogs/electron-main/dialogMainServic
 import { NativeParsedArgs } from '../../environment/common/argv.js';
 import { IEnvironmentMainService } from '../../environment/electron-main/environmentMainService.js';
 import { FileType, IFileService } from '../../files/common/files.js';
+import { answerAtStart } from '../../files/node/startAnswer.js';
 import { IInstantiationService } from '../../instantiation/common/instantiation.js';
 import { ILifecycleMainService } from '../../lifecycle/electron-main/lifecycleMainService.js';
 import { ILogService } from '../../log/common/log.js';
@@ -1101,11 +1102,12 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
 					lastSessionWindows.push(this.windowsStateHandler.state.lastActiveWindow);
 				}
 
+				const unanswered: URI[] = [];
 				const pathsToOpen = await Promise.all(lastSessionWindows.map(async lastSessionWindow => {
 
 					// Workspaces
 					if (lastSessionWindow.workspace) {
-						const pathToOpen = await this.resolveOpenable({ workspaceUri: lastSessionWindow.workspace.configPath }, { remoteAuthority: lastSessionWindow.remoteAuthority, rejectTransientWorkspaces: true /* https://github.com/microsoft/vscode/issues/119695 */ });
+						const pathToOpen = await this.resolveFromLastSession(unanswered, { workspaceUri: lastSessionWindow.workspace.configPath }, { remoteAuthority: lastSessionWindow.remoteAuthority, rejectTransientWorkspaces: true /* https://github.com/microsoft/vscode/issues/119695 */ });
 						if (isWorkspacePathToOpen(pathToOpen)) {
 							return pathToOpen;
 						}
@@ -1113,7 +1115,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
 
 					// Folders
 					else if (lastSessionWindow.folderUri) {
-						const pathToOpen = await this.resolveOpenable({ folderUri: lastSessionWindow.folderUri }, { remoteAuthority: lastSessionWindow.remoteAuthority });
+						const pathToOpen = await this.resolveFromLastSession(unanswered, { folderUri: lastSessionWindow.folderUri }, { remoteAuthority: lastSessionWindow.remoteAuthority });
 						if (isSingleFolderWorkspacePathToOpen(pathToOpen)) {
 							return pathToOpen;
 						}
@@ -1127,9 +1129,38 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
 					return undefined;
 				}));
 
+				this.reportUnanswered(unanswered);
+
 				return coalesce(pathsToOpen);
 			}
 		}
+	}
+
+	/** Without a limit, one window on a drive that does not answer keeps every window from opening. */
+	private async resolveFromLastSession(unanswered: URI[], openable: IWindowOpenable, options: IPathResolveOptions): Promise<IPathToOpen | undefined> {
+		const uri = this.resourceFromOpenable(openable);
+		if (uri.scheme !== Schemas.file) {
+			return this.resolveOpenable(openable, options);
+		}
+		const answer = await answerAtStart(uri, () => this.resolveOpenable(openable, options));
+		if (!answer) {
+			this.logService.warn(`windowsManager#doGetPathsFromLastSession: ${uri.fsPath} did not answer in time and is not opened`);
+			unanswered.push(uri);
+		}
+		return answer?.value;
+	}
+
+	private reportUnanswered(unanswered: readonly URI[]): void {
+		if (!unanswered.length) {
+			return;
+		}
+		// Not awaited: the other windows open behind it.
+		this.dialogMainService.showMessageBox({
+			type: 'warning',
+			buttons: [localize({ key: 'ok', comment: ['&& denotes a mnemonic'] }, "&&OK")],
+			message: localize('lastSessionUnanswered', "Not everything from last time was opened"),
+			detail: localize('lastSessionUnansweredDetail', "The drive did not answer in time for:\n{0}\n\nNothing was changed or removed. When the drive works again, open it from File > Open Recent.", unanswered.map(uri => getPathLabel(uri, { os: OS, tildify: this.environmentMainService })).join('\n'))
+		}).catch(error => this.logService.error(error));
 	}
 
 	private getRestoreWindowsSetting(): RestoreWindowsSetting {

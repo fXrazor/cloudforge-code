@@ -6,7 +6,6 @@
 import { raceTimeout } from '../../../base/common/async.js';
 import { Schemas } from '../../../base/common/network.js';
 import { URI } from '../../../base/common/uri.js';
-import { IFileService } from './files.js';
 
 /** How long the answer of a drive counts for the next files on it. */
 const ANSWER_LIFETIME_MS = 5_000;
@@ -29,7 +28,7 @@ export class DriveProbe {
 	private readonly probes = new Map<string, IProbe>();
 
 	/** Whether the drive of `resource` answers within `limitMs`. A drive that is not there answers too: the file is missing. */
-	async answers(fileService: Pick<IFileService, 'stat'>, resource: URI, limitMs: number): Promise<boolean> {
+	async answers(fileService: { stat(resource: URI): Promise<unknown> }, resource: URI, limitMs: number): Promise<boolean> {
 		const drive = driveOf(resource);
 		if (!drive) {
 			return true;

@@ -9,6 +9,7 @@ import { Schemas } from '../../../base/common/network.js';
 import { join } from '../../../base/common/path.js';
 import { isLinux } from '../../../base/common/platform.js';
 import { extUriBiasedIgnorePathCase } from '../../../base/common/resources.js';
+import { URI } from '../../../base/common/uri.js';
 import { Promises, RimRafMode } from '../../../base/node/pfs.js';
 import { IBackupMainService } from './backup.js';
 import { ISerializedBackupWorkspaces, IEmptyWindowBackupInfo, isEmptyWindowBackupInfo, deserializeWorkspaceInfos, deserializeFolderInfos, ISerializedWorkspaceBackupInfo, ISerializedFolderBackupInfo, ISerializedEmptyWindowBackupInfo } from '../node/backup.js';
@@ -16,6 +17,7 @@ import { IConfigurationService } from '../../configuration/common/configuration.
 import { IEnvironmentMainService } from '../../environment/electron-main/environmentMainService.js';
 import { IStateService } from '../../state/node/state.js';
 import { HotExitConfiguration, IFilesConfiguration } from '../../files/common/files.js';
+import { answerAtStart } from '../../files/node/startAnswer.js';
 import { ILogService } from '../../log/common/log.js';
 import { IFolderBackupInfo, isFolderBackupInfo, IWorkspaceBackupInfo, WORKING_COPY_BACKUP_TEMP_FILE_SUFFIX } from '../common/backup.js';
 import { isWorkspaceIdentifier } from '../../workspace/common/workspace.js';
@@ -179,7 +181,7 @@ export class BackupMainService implements IBackupMainService {
 
 				// If the workspace has no backups, ignore it
 				if (hasBackups) {
-					if (workspace.configPath.scheme !== Schemas.file || await Promises.exists(workspace.configPath.fsPath)) {
+					if (!await this.isMissing(workspace.configPath)) {
 						result.push(workspaceInfo);
 					} else {
 						// If the workspace has backups, but the target workspace is missing, convert backups to empty ones
@@ -192,6 +194,23 @@ export class BackupMainService implements IBackupMainService {
 		}
 
 		return result;
+	}
+
+	/** A drive that does not answer says nothing about the file, so what belongs to it is kept. */
+	private async isMissing(resource: URI): Promise<boolean> {
+		if (resource.scheme !== Schemas.file) {
+			return false;
+		}
+		const answer = await this.askAtStart(resource);
+		if (!answer) {
+			this.logService.warn(`Backup: ${resource.fsPath} did not answer in time. Its unsaved changes are kept.`);
+			return false;
+		}
+		return !answer.value;
+	}
+
+	protected askAtStart(resource: URI): Promise<{ readonly value: boolean } | undefined> {
+		return answerAtStart(resource, () => Promises.exists(resource.fsPath));
 	}
 
 	private async validateFolders(folderWorkspaces: IFolderBackupInfo[]): Promise<IFolderBackupInfo[]> {
@@ -212,7 +231,7 @@ export class BackupMainService implements IBackupMainService {
 
 				// If the folder has no backups, ignore it
 				if (hasBackups) {
-					if (folderURI.scheme !== Schemas.file || await Promises.exists(folderURI.fsPath)) {
+					if (!await this.isMissing(folderURI)) {
 						result.push(folderInfo);
 					} else {
 						// If the folder has backups, but the target workspace is missing, convert backups to empty ones
