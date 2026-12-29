@@ -105,3 +105,26 @@ test('Entra modules have their own filter and preserve their pins, inputs and ou
 	assert.match(code, /display_name\s*=\s*"Operations"/);
 	assert.ok(moduleOutputs(team).some(o => o.name === 'object_id'));
 });
+
+test('every published interface preserves its pin and variable references after reopening', () => {
+	const snapshot = { nodes: [{ id: 'net', kind: 'module', name: 'network' }] } as unknown as HostGraphSnapshot;
+	for (const item of readyModules) {
+		const names = Object.keys(item.inputs);
+		const attributes = Object.fromEntries(names.map(name => [name, { kind: 'expression' as const, text: 'var.' + name }]));
+		const reopened = hydrateResourceValues({ ...added.present, resources: [{ ...resource, settings: {} }] }, snapshot, [{
+			address: 'module.network', file: 'main.tf', blocks: [], attributes: {
+				...attributes, source: { kind: 'literal', value: item.address }, version: { kind: 'literal', value: item.version }
+			}
+		}]);
+		const restored = reopened.resources[0];
+		assert.equal(moduleFor(restored), item, item.typeName);
+		assert.equal(restored.provider, item.provider, item.typeName);
+		const settings = Object.fromEntries(names.map(name => [inputKey(name), '=var.' + name]));
+		const expected = { ...resource, provider: item.provider,
+			settings: { ...settings, Source: item.address, Version: item.version, 'Source type': 'Registry' } };
+		const code = terraformCode(reopened);
+		assert.equal(code, terraformCode({ ...added.present, resources: [expected] }), item.typeName);
+		assert.equal(code.match(/= var\./g)?.length ?? 0, names.length, item.typeName);
+		assert.deepEqual(moduleOutputs(restored).map(o => o.name), Object.keys(item.outputs), item.typeName);
+	}
+});
