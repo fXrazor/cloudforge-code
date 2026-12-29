@@ -65,6 +65,10 @@ test('chats are grouped by the day on the clock', () => {
 	const page = html(renderChats(chats, { search: '', busy: false, current: 'now' }, now));
 	assert.match(page, /data-id="now" aria-current="true"/);
 	assert.match(page, />late<\/span><span class="pill"/);
+		assert.doesNotMatch(page, /chatsEverywhere|class="dot new"/);
+	const all = html(renderChats([{ ...chat('far', now), where: 'Bank / Hub', unread: true }, chat('near', now)], { search: '', busy: false, architecture: 'Shop', everywhere: true }, now));
+	assert.match(all, /data-action="chatsEverywhere" aria-pressed="true"[^]*class="dot new"[^]*Bank \/ Hub/);
+	assert.deepEqual([...all.matchAll(/data-action="deleteChat" data-id="(\w+)"/g)].map(found => found[1]), ['near'], 'only a chat of the open architecture');
 	assert.match(html(renderChats([], { search: 'x', busy: false })), /No chat matches/);
 	assert.match(html(renderChats(undefined, { search: '', busy: false })), /Looking up/);
 });

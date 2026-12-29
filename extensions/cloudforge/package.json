@@ -435,6 +435,24 @@
 					"default": true,
 					"description": "%config.aiStudio.applyDirectly%"
 				},
+				"cloudforge.aiStudio.followUps": {
+					"type": "string",
+					"enum": [
+						"wait",
+						"now"
+					],
+					"enumDescriptions": [
+						"%config.aiStudio.followUps.wait%",
+						"%config.aiStudio.followUps.now%"
+					],
+					"default": "wait",
+					"description": "%config.aiStudio.followUps%"
+				},
+				"cloudforge.aiStudio.notify": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.notify%"
+				},
 				"cloudforge.aiStudio.documentDesigns": {
 					"type": "boolean",
 					"default": true,

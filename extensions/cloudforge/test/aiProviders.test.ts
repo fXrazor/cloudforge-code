@@ -311,3 +311,16 @@ test('a request to OpenRouter says how to choose the provider, and nothing about
 	assert.match(modelFailure('X', 404, '{"error":{"message":"No endpoints found matching your data policy"}}'), /keeps your text private/);
 	assert.match(modelFailure('X', 402, '{"error":{"message":"Insufficient credits"}}'), /needs more credit/);
 });
+
+test('pictures reach each kind of provider in its own form', () => {
+	const said: NormalizedChatMessage[] = [{ role: 'user', text: 'Build this', pictures: [{ mime: 'image/png', data: 'AAAA' }] }];
+	const first = (body: Record<string, unknown>) => (body.messages as { content: unknown; images?: unknown }[])[0];
+	assert.deepEqual(first(buildOpenAiChatPayload('m', said, [], 10)).content, [{ type: 'text', text: 'Build this' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }]);
+	assert.deepEqual(first(buildAnthropicChatPayload('m', said, [], 10)).content, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }, { type: 'text', text: 'Build this' }]);
+	assert.deepEqual(first(buildOllamaChatPayload('m', said, [], 10, 4096)), { role: 'user', content: 'Build this', images: ['AAAA'] });
+	assert.ok(estimateMessageTokens(said) > 1000);
+	const listed = (input: string[]) => parseOpenRouterModels({ data: [{ id: 'a/b', context_length: 64_000, pricing: { prompt: '0', completion: '0' }, supported_parameters: ['tools'], architecture: { input_modalities: input } }] })[0].pictures;
+	assert.deepEqual([listed(['text', 'image']), listed(['text'])], [true, undefined]);
+	const local = (capabilities: string[]) => parseOllamaTagsResponse({ models: [{ name: 'x', capabilities }] })[0].pictures;
+	assert.deepEqual([local(['completion', 'vision']), local(['completion'])], [true, undefined]);
+});

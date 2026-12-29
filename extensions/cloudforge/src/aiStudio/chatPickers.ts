@@ -13,6 +13,8 @@ export interface Choice {
 	/** What an agent is for, or where a model comes from. */
 	readonly about?: string;
 	readonly tag?: string;
+	/** It can look at pictures. */
+	readonly pictures?: boolean;
 	/** The heading it stands under. */
 	readonly group?: string;
 }
@@ -107,7 +109,7 @@ export const CHOICES_SCRIPT = `
 		const words = choicesFind.value.toLowerCase().split(/\\s+/).filter(Boolean); const now = choiceKind === 'agent' ? agentNow : targetState.modelKey; const top = choicesList.scrollTop;
 		choicesList.textContent = ''; let count = 0;
 		for (const group of choiceGroups) {
-			const rows = group.rows.filter(row => words.every(word => (row.name + ' ' + (row.about || '') + ' ' + (row.tag || '') + ' ' + (row.group || '')).toLowerCase().includes(word)));
+			const rows = group.rows.filter(row => (choiceKind !== 'model' || !shots.length || row.pictures) && words.every(word => (row.name + ' ' + (row.about || '') + ' ' + (row.tag || '') + ' ' + (row.group || '')).toLowerCase().includes(word)));
 			if (!rows.length) { continue; }
 			if (group.name) { const title = document.createElement('h4'); title.textContent = group.name; choicesList.append(title); }
 			for (const row of rows) {
@@ -121,7 +123,7 @@ export const CHOICES_SCRIPT = `
 				line.append(star); choicesList.append(line);
 			}
 		}
-		if (!count) { const none = document.createElement('p'); none.textContent = choiceGroups.length ? 'Nothing fits. Try another word.' : choiceKind === 'agent' ? 'The agents are still loading.' : 'No model is connected yet.'; choicesList.append(none); }
+		if (!count) { const none = document.createElement('p'); none.textContent = choiceGroups.length ? shots.length && !words.length && choiceKind === 'model' ? 'No connected model can look at pictures.' : 'Nothing fits. Try another word.' : choiceKind === 'agent' ? 'The agents are still loading.' : 'No model is connected yet.'; choicesList.append(none); }
 		choicesList.scrollTop = top; markChoice(choiceAt, into);
 	}
 	function takeChoice(value) {

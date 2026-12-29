@@ -2,7 +2,7 @@
 
 ## Where everything stands, 29 December 2026, morning
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work and the newest Orca are merged. Open: the ready-made modules on the canvas (code 178, backend 84), which Codex works on, and the chat like the newest OpenCode (next section, code and agent). Nothing since 27 December 09:55 is in an installer. Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
@@ -29,6 +29,24 @@ Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 s
 Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
 
 The Studio top bar keeps its height. On a wide window the Export bar stays on the right. On a window 1200 pixels wide or narrower it drops under the CloudForge bar.
+
+## The chat like the newest OpenCode, 29 December 2026
+
+Branch `claude/project-thread-nhc8wa` here and in cloudforge-agent. Not merged. Merge the agent first: this one asks its engine to rename, delete and take pictures. No installer.
+
+Dale asked to bring in what OpenCode offers, and its screens. New in the chat of the workbench:
+
+- **Conversation:** the title of the chat with a menu (rename, copy, save, copy to go on in, go back, delete), steps in one line that opens, "Thought for 26 s", a copy button, and tables. Earlier chats show their steps too.
+- **Chats:** a list beside the chat (clock at the top), all projects, a dot for what is new, rename and delete.
+- **Message box:** "+", pictures (choose, paste, drop), "/" for commands. `cloudforge.aiStudio.followUps` chooses whether a message waits for the answer or goes at once.
+- **Notice** when an answer is ready or a question waits and the chat is not in view (`cloudforge.aiStudio.notify`).
+- **Pictures through CloudForge's own models**, only for models that can see (`pictures` in `src/ai/model.ts`).
+
+Where: `src/aiStudio/aiStudioView.ts` (page), `contextView.ts` (list), `aiStudioModel.ts` (steps, pictures, Markdown), `aiStudio.ts` (the rest), `placesView.ts` (`placeNear`: from a folder to its architecture). The canvas uses the same conversation with its own style in `studioAssistant.css`. Why, and what was left out: decisions 74 to 77 in `docs/cloudforge/agent-and-quiz-studio.md`. For users: `docs/cloudforge/user-guide/the-chat.md`.
+
+The script of the chat page is put together from several files in one scope. A name used twice stops the whole page; a test in `aiStudio.test.ts` now catches that.
+
+Checked: 963 tests of the extension (2 skipped), 1,099 of the Studio, both type checks, the Studio build, 9 of the engine's API, and the page clicked through in Chromium, dark and light, 400 to 1280 pixels wide. Not tried: Windows, the running app, a real model.
 
 ## Export bar drops under on a narrow window, 28 December 2026
 

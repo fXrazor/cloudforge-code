@@ -17,7 +17,7 @@ export interface AiProviderPreset {
 	readonly apiFormat: AiApiFormat;
 	readonly authKind: AiAuthKind;
 	readonly defaultBaseUrl: string;
-	readonly defaultModels: readonly { readonly id: string; readonly name: string; readonly maxInputTokens: number; readonly maxOutputTokens: number; readonly toolCalling: boolean }[];
+	readonly defaultModels: readonly { readonly id: string; readonly name: string; readonly maxInputTokens: number; readonly maxOutputTokens: number; readonly toolCalling: boolean; /** It can look at pictures. */ readonly pictures?: boolean }[];
 	readonly keyPortalUrl?: string;
 	readonly description: string;
 }
@@ -50,6 +50,8 @@ export interface DiscoveredModel {
 	readonly maxInputTokens: number;
 	readonly maxOutputTokens: number;
 	readonly toolCalling: boolean;
+	/** It can look at pictures. */
+	readonly pictures?: boolean;
 	/** The size of the model's file, for models that run on this computer. */
 	readonly sizeBytes?: number;
 }
@@ -59,6 +61,8 @@ export interface ModelFacts {
 	/** It runs on this computer, so its speed depends on this computer. */
 	readonly local: boolean;
 	readonly toolCalling: boolean;
+	/** It can look at pictures. */
+	readonly pictures?: boolean;
 	readonly maxOutputTokens: number;
 	readonly sizeBytes?: number;
 	/** The provider's name, such as OpenRouter or Ollama. */
@@ -119,8 +123,8 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
 		authKind: 'githubOAuth',
 		defaultBaseUrl: 'https://models.inference.ai.azure.com',
 		defaultModels: [
-			{ id: 'gpt-4o', name: 'GPT-4o (GitHub Models)', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true },
-			{ id: 'gpt-4o-mini', name: 'GPT-4o mini (GitHub Models)', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true }
+			{ id: 'gpt-4o', name: 'GPT-4o (GitHub Models)', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true, pictures: true },
+			{ id: 'gpt-4o-mini', name: 'GPT-4o mini (GitHub Models)', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true, pictures: true }
 		],
 		description: 'One-click sign-in using your GitHub account (no manual API key needed).'
 	},
@@ -132,9 +136,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
 		authKind: 'apiKey',
 		defaultBaseUrl: 'https://api.openai.com/v1',
 		defaultModels: [
-			{ id: 'gpt-4.1', name: 'GPT-4.1', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true },
-			{ id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true },
-			{ id: 'o4-mini', name: 'o4-mini', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true }
+			{ id: 'gpt-4.1', name: 'GPT-4.1', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true, pictures: true },
+			{ id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true, pictures: true },
+			{ id: 'o4-mini', name: 'o4-mini', maxInputTokens: 128000, maxOutputTokens: 16384, toolCalling: true, pictures: true }
 		],
 		keyPortalUrl: 'https://platform.openai.com/api-keys',
 		description: 'Direct OpenAI API with encrypted OS credential storage.'
@@ -147,8 +151,8 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
 		authKind: 'apiKey',
 		defaultBaseUrl: 'https://api.anthropic.com/v1',
 		defaultModels: [
-			{ id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4', maxInputTokens: 200000, maxOutputTokens: 16384, toolCalling: true },
-			{ id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', maxInputTokens: 200000, maxOutputTokens: 8192, toolCalling: true }
+			{ id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4', maxInputTokens: 200000, maxOutputTokens: 16384, toolCalling: true, pictures: true },
+			{ id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', maxInputTokens: 200000, maxOutputTokens: 8192, toolCalling: true, pictures: true }
 		],
 		keyPortalUrl: 'https://console.anthropic.com/settings/keys',
 		description: 'Native Anthropic Messages API with tool calling and encrypted key storage.'
@@ -161,8 +165,8 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
 		authKind: 'apiKey',
 		defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
 		defaultModels: [
-			{ id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', maxInputTokens: 1000000, maxOutputTokens: 65536, toolCalling: true },
-			{ id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', maxInputTokens: 1000000, maxOutputTokens: 65536, toolCalling: true }
+			{ id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', maxInputTokens: 1000000, maxOutputTokens: 65536, toolCalling: true, pictures: true },
+			{ id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', maxInputTokens: 1000000, maxOutputTokens: 65536, toolCalling: true, pictures: true }
 		],
 		keyPortalUrl: 'https://aistudio.google.com/apikey',
 		description: 'Google AI Studio Gemini models via OpenAI-compatible endpoint.'
@@ -367,6 +371,7 @@ export function parseOllamaTagsResponse(payload: unknown, shown: ReadonlyMap<str
 			maxInputTokens,
 			maxOutputTokens: Math.min(8192, Math.floor(maxInputTokens / 4)),
 			toolCalling: capabilities?.length ? capabilities.includes('tools') : true,
+			...(capabilities?.includes('vision') ? { pictures: true } : {}),
 			...(typeof entry.size === 'number' && entry.size > 0 ? { sizeBytes: entry.size } : {})
 		});
 	}
@@ -403,13 +408,21 @@ export interface NormalizedChatMessage {
 	readonly text: string;
 	readonly toolCallId?: string;
 	readonly toolCalls?: readonly { readonly id: string; readonly name: string; readonly argumentsJson: string }[];
+	/** Only with the person's own messages. */
+	readonly pictures?: readonly ChatPicture[];
 }
+
+/** A picture, its bytes in base64. */
+export interface ChatPicture { readonly mime: string; readonly data: string }
+
+/** What a picture costs at most with the usual providers, which make a larger one smaller. Its bytes say nothing about it. */
+export const PICTURE_TOKENS = 1600;
 
 /** Estimate only. Include tool arguments and results in the same character budget as text. */
 export function estimateMessageTokens(messages: readonly NormalizedChatMessage[]): number {
 	let chars = 0;
 	for (const message of messages) {
-		chars += message.text.length + (message.toolCallId?.length ?? 0);
+		chars += message.text.length + (message.toolCallId?.length ?? 0) + (message.pictures?.length ?? 0) * PICTURE_TOKENS * 4;
 		for (const call of message.toolCalls ?? []) {
 			chars += call.name.length + call.id.length + call.argumentsJson.length;
 		}
@@ -482,7 +495,7 @@ export function buildOpenAiChatPayload(
 				}))
 			};
 		}
-		return { role: msg.role, content: msg.text };
+		return { role: msg.role, content: msg.pictures?.length ? [{ type: 'text', text: msg.text }, ...msg.pictures.map(({ mime, data }) => ({ type: 'image_url', image_url: { url: `data:${mime};base64,${data}` } }))] : msg.text };
 	});
 	const body: Record<string, unknown> = {
 		model: modelId,
@@ -535,7 +548,7 @@ export function buildAnthropicChatPayload(
 			}
 			mapped.push({ role: 'assistant', content: blocks });
 		} else {
-			mapped.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: msg.text });
+			mapped.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: msg.pictures?.length ? [...msg.pictures.map(({ mime, data }) => ({ type: 'image', source: { type: 'base64', media_type: mime, data } })), ...(msg.text ? [{ type: 'text', text: msg.text }] : [])] : msg.text });
 		}
 	}
 	// Each turn of an agent sends everything again. Marked like this, Anthropic reads the instructions, the tools and the
@@ -624,7 +637,7 @@ export function buildOllamaChatPayload(
 		if (msg.role === 'assistant' && msg.toolCalls?.length) {
 			return { role: 'assistant', content: msg.text, tool_calls: msg.toolCalls.map(call => ({ function: { name: call.name, arguments: argumentsObject(call.argumentsJson) } })) };
 		}
-		return { role: msg.role, content: msg.text };
+		return { role: msg.role, content: msg.text, ...(msg.pictures?.length ? { images: msg.pictures.map(picture => picture.data) } : {}) };
 	});
 	return {
 		model: modelId,

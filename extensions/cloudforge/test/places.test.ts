@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { chosenPlace, placeOfFolder, renderPlaces, type Places } from '../src/aiStudio/placesView.ts';
+import { chosenPlace, placeNear, placeOfFolder, renderPlaces, type Places } from '../src/aiStudio/placesView.ts';
 import { isNextPlace, recentProjects } from '../src/project/places.ts';
 
 test('places: recent folders that are projects are listed once, with their architectures', async () => {
@@ -48,4 +48,11 @@ test('places: a choice is only taken when the list offers it, and names stay tex
 test('places: the choice counts for its own project and only for a short time', () => {
 	const next = { target: 'C:\\Shop\\Shop.code-workspace', from: 'agents', at: 1000 };
 	assert.deepEqual([isNextPlace(next, 'c:\\shop', 2000), isNextPlace(next, 'C:\\Other', 2000), isNextPlace(next, 'C:\\Shop', 1000 + 6 * 60_000), isNextPlace(undefined, 'C:\\Shop', 0)], process.platform === 'win32' ? [true, false, false, false] : [false, false, false, false]);
+});
+
+test('places: a folder leads to its architecture, also in a project opened before', () => {
+	const places: Places = { project: { name: 'Work', folder: '/w', architectures: [{ id: 'hub', name: 'Hub', available: true }] }, others: [{ target: '/b/bank.code-workspace', name: 'Bank', architectures: ['Core'] }] };
+	assert.deepEqual(placeNear('/w/architectures/hub', places), { place: { kind: 'architecture', id: 'hub' }, architecture: 'Hub', project: 'Work' });
+	assert.deepEqual(placeNear('/b/architectures/Core', places), { place: { kind: 'project', target: '/b/bank.code-workspace', architecture: 'Core' }, architecture: 'Core', project: 'Bank' });
+	assert.equal(placeNear('/tmp/gone', places), undefined);
 });

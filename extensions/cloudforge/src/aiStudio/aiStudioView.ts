@@ -17,7 +17,7 @@ import { PLACES_CSS, PLACES_SCRIPT, renderPlaces, type Places } from './placesVi
 import { ASIDE_CSS, ASIDE_SCRIPT } from './contextView.ts';
 import { CHOICES_CSS, CHOICES_HTML, CHOICES_SCRIPT } from './chatPickers.ts';
 import { STUDY_CSS, STUDY_HTML, STUDY_SCRIPT } from './studyPage.ts';
-import { changeWarning, toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
+import { changeWarning, MAX_PICTURES, stepsText, thoughtText, toolLabel, toolSubject, type StepsItem, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
 	| { readonly state: 'starting' }
@@ -40,6 +40,7 @@ export interface StudioHeader {
 const ICON = {
 	ok: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.4 3 8.2l1-1 2.2 2.2L12 3.6l1 1z"/></svg>',
 	fail: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 7 3.5-3.5 1 1L9 8l3.5 3.5-1 1L8 9l-3.5 3.5-1-1L7 8 3.5 4.5l1-1z"/></svg>',
+	copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5v-3h8v8h-3M2.5 5.5h8v8h-8z"/></svg>',
 	shield: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 2.5 3v4.2c0 3.4 2.3 6.4 5.5 7.8 3.2-1.4 5.5-4.4 5.5-7.8V3zm0 1.3 4.3 1.6v3.3c0 2.8-1.8 5.3-4.3 6.5-2.5-1.2-4.3-3.7-4.3-6.5V3.9z"/></svg>'
 };
 
@@ -60,17 +61,29 @@ function actionText(action: string): string {
 	return ACTION_TEXT[action] ?? `use ${action.replace(/^.*cloudforge_/, 'CloudForge: ').replace(/[_-]+/g, ' ')}`;
 }
 
-export function renderStudioItem(item: StudioItem): string {
+function pictures(all: (StudioItem & { kind: 'user' })['pictures'], small: boolean): string {
+	if (!all?.length) { return ''; }
+	const name = (picture: { readonly name?: string }) => escapeHtml(picture.name || 'Picture');
+	return small ? `<div class="about">${all.map(picture => `<span>${name(picture)}</span>`).join('')}</div>` : `<div class="shots">${all.map(picture => `<img src="${escapeHtml(picture.uri)}" alt="${name(picture)}" title="${name(picture)}">`).join('')}</div>`;
+}
+
+/** `small`: for the canvas, which gets the whole conversation with every change, so a picture is only named there. */
+export function renderStudioItem(item: StudioItem | StepsItem, small = false): string {
 	switch (item.kind) {
+		case 'steps': {
+			const failed = item.steps.filter(step => step.kind === 'tool' && step.status === 'failed').length;
+			return `<details class="steps"><summary>${escapeHtml(stepsText(item.steps))}${failed ? ` <span class="failed">${failed} did not work</span>` : ''}</summary><div>${item.steps.map(step => renderStudioItem(step, small)).join('')}</div></details>`;
+		}
 		case 'user':
-			return `<div class="msg user"><div class="bubble">${item.tags?.length ? `<div class="about">${item.tags.map(tag => `<span title="${escapeHtml(tag.kind)}">${escapeHtml(tag.name)}</span>`).join('')}</div>` : ''}${escapeHtml(item.text).replace(/\n/g, '<br>')}</div></div>`;
+			return `<div class="msg user"><div class="bubble">${item.tags?.length ? `<div class="about">${item.tags.map(tag => `<span title="${escapeHtml(tag.kind)}">${escapeHtml(tag.name)}</span>`).join('')}</div>` : ''}${pictures(item.pictures, small)}${escapeHtml(item.text).replace(/\n/g, '<br>')}</div></div>`;
 		case 'assistant': {
 			const reasoning = item.reasoning.trim()
-				? `<details class="reasoning"><summary>Thinking</summary><div>${escapeHtml(item.reasoning.trim()).replace(/\n/g, '<br>')}</div></details>`
+				? `<details class="reasoning"><summary>${thoughtText(item.thought)}</summary><div>${escapeHtml(item.reasoning.trim()).replace(/\n/g, '<br>')}</div></details>`
 				: '';
 			const text = withoutPapers(item.text);
 			const body = text.trim() ? renderMarkdown(text) : reasoning ? '' : '<p class="muted">Thinking…</p>';
-			return `<div class="msg assistant">${reasoning}${body}</div>`;
+			const copy = text.trim() ? `<div class="msg-tools"><button class="icon-btn" data-action="copyAnswer" data-id="${escapeHtml(item.id)}" title="Copy this answer" aria-label="Copy this answer">${ICON.copy}</button></div>` : '';
+			return `<div class="msg assistant">${reasoning}${body}${copy}</div>`;
 		}
 		case 'tool': {
 			const status = item.status === 'running' ? '<span class="spin" aria-label="Running"></span>' : item.status === 'done' ? ICON.ok : ICON.fail;
@@ -161,6 +174,52 @@ export function renderWaiting(text: string, since: number): string {
 /** What to do next with a pasted exam question. */
 export function renderExamSteps(steps: readonly { readonly id: string; readonly label: string }[]): string {
 	return steps.length ? `<div class="chips" role="group" aria-label="Next with this question">${steps.map(step => `<button class="chip" data-action="examStep" data-id="${escapeHtml(step.id)}">${escapeHtml(step.label)}</button>`).join('')}<button class="chip" data-action="studyPasted">Study it in the Quiz tab</button></div>` : '';
+}
+
+/** What the menu of the open chat offers. The same words work after "/" in the message box. */
+export const CHAT_MENU = [
+	{ action: 'renameChat', label: 'Rename…' },
+	{ action: 'copyChat', label: 'Copy as Markdown' },
+	{ action: 'saveChat', label: 'Save as Markdown…' },
+	{ action: 'branch', label: 'Fork this chat', idle: true },
+	{ action: 'rewind', label: 'Go back to an earlier message…', idle: true },
+	{ action: 'deleteChat', label: 'Delete…', idle: true }
+] as const;
+
+/** The name of the open chat, with what can be done with it. Nothing while there is no chat. */
+export function renderChatTitle(chat: { readonly id: string; readonly title: string; readonly architecture?: string; readonly busy: boolean } | undefined): string {
+	if (!chat) { return ''; }
+	return `${chat.architecture ? `<span class="muted">${escapeHtml(chat.architecture)}</span><span class="muted" aria-hidden="true">/</span>` : ''}<strong title="${escapeHtml(chat.title)}">${escapeHtml(chat.title)}</strong><details class="menu"><summary class="icon-btn" title="This chat" aria-label="This chat"><svg viewBox="0 0 16 16" aria-hidden="true"><path stroke-width="2.4" d="M3.5 8h.01M8 8h.01M12.5 8h.01"/></svg></summary><div>${CHAT_MENU.map(item => `<button data-action="${item.action}" data-id="${escapeHtml(chat.id)}"${'idle' in item && chat.busy ? ' disabled' : ''}>${item.label}</button>`).join('')}</div></details>`;
+}
+
+/** What "/" offers in the message box. `chat`: only in a chat that has begun. */
+export const COMMANDS: readonly { readonly name: string; readonly about: string; readonly action?: string; readonly id?: string; readonly page?: 'model' | 'agent' | 'picture' | 'chats'; readonly chat?: boolean }[] = [
+	{ name: 'new', about: 'Start a new chat', action: 'new' },
+	{ name: 'chats', about: 'Earlier chats', page: 'chats' },
+	{ name: 'model', about: 'Choose a model', page: 'model' },
+	{ name: 'agent', about: 'Choose an agent', page: 'agent' },
+	{ name: 'picture', about: 'Add a picture', page: 'picture' },
+	{ name: 'context', about: 'See what fills this chat', action: 'showContext', chat: true },
+	{ name: 'summary', about: 'Sum up the chat to make room', action: 'compactChat', chat: true },
+	{ name: 'rename', about: 'Rename this chat', action: 'renameChat', chat: true },
+	{ name: 'copy', about: 'Copy this chat as Markdown', action: 'copyChat', chat: true },
+	{ name: 'save', about: 'Save this chat as a Markdown file', action: 'saveChat', chat: true },
+	{ name: 'fork', about: 'Go on in a copy of this chat', action: 'branch', chat: true },
+	{ name: 'rewind', about: 'Go back to an earlier message', action: 'rewind', chat: true },
+	{ name: 'review', about: 'Security review of this architecture', action: 'quick', id: 'review' },
+	{ name: 'improve', about: 'Improve this architecture', action: 'quick', id: 'improve' },
+	{ name: 'teach', about: 'Teach me this architecture', action: 'quick', id: 'teach' },
+	{ name: 'design', about: 'Design step by step', action: 'guide' },
+	{ name: 'agents', about: 'Open CloudForge Agents', action: 'agentsWindow' },
+	{ name: 'settings', about: 'Agent settings', action: 'configureModels' }
+];
+
+/** The commands that fit what stands after "/". Undefined when the text is no command. Runs in the page too. */
+export function commandsFor(all: readonly { readonly name: string; readonly about: string; readonly chat?: boolean }[], text: string, chat: boolean) {
+	const words = /^\/([\w-]*)$/.exec(text)?.[1].toLowerCase();
+	if (words === undefined) { return undefined; }
+	const offered = all.filter(item => chat || !item.chat);
+	return [...offered.filter(item => item.name.startsWith(words)), ...offered.filter(item => !item.name.startsWith(words) && words.length > 2 && item.about.toLowerCase().split(' ').some(word => word.startsWith(words)))];
 }
 
 export function renderStudioHeader(header: StudioHeader): string {
@@ -267,20 +326,58 @@ select { min-width: 0; background: var(--vscode-dropdown-background); color: var
 .context { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .context strong { color: var(--vscode-foreground); }
 .context .warn { color: var(--vscode-editorWarning-foreground); }
-#chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#thread { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+#chat { flex: 1; min-height: 0; display: flex; }
+.talk { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#thread { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+#thread > .part, .composer > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
+#title { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+#title:empty { display: none; }
+#title strong { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+#title .muted { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu { position: relative; flex: none; margin-left: auto; }
+.menu > summary { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; list-style: none; cursor: pointer; }
+.menu > summary:hover, .menu[open] > summary { background: var(--vscode-toolbar-hoverBackground); }
+.menu > div { position: absolute; right: 0; top: calc(100% + 4px); z-index: 8; min-width: 210px; padding: 4px; border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); border-radius: 8px; background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px var(--vscode-widget-shadow); }
+.row .menu { margin-left: 0; } .row .menu > div { right: auto; left: 0; top: auto; bottom: calc(100% + 8px); }
+.menu div button { display: block; width: 100%; padding: 5px 9px; border: 0; border-radius: 5px; background: none; text-align: left; }
+.menu div button:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { background: var(--vscode-list-hoverBackground); }
+.shots { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.shots img { height: 160px; max-width: 100%; border-radius: 6px; object-fit: contain; }
+.steps, .reasoning, .tool { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.steps > summary, .reasoning > summary { cursor: pointer; list-style: none; width: fit-content; max-width: 100%; }
+.steps > summary::after, .reasoning > summary::after { content: '›'; display: inline-block; margin-left: 6px; transition: rotate .1s; }
+.steps[open] > summary::after, .reasoning[open] > summary::after { rotate: 90deg; }
+.steps > summary:hover, .reasoning > summary:hover { color: var(--vscode-foreground); }
+.steps > div { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0 2px; padding-left: 12px; border-left: 1px solid var(--vscode-panel-border, transparent); }
+.steps .failed { color: var(--vscode-errorForeground); }
+.reasoning > div { margin-top: 6px; padding-left: 12px; border-left: 1px solid var(--vscode-panel-border, transparent); line-height: 1.5; }
+.msg-tools { height: 24px; margin-top: 2px; opacity: 0; transition: opacity .1s; }
+.part:hover .msg-tools, .msg-tools:focus-within, .part.last-answer .msg-tools { opacity: 1; }
+.msg-tools .icon-btn { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--vscode-descriptionForeground); }
+.msg-tools .icon-btn:hover:not(:disabled):not(.chip):not(.primary):not([aria-pressed]) { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
+.msg-tools svg { width: 14px; height: 14px; }
+.msg.assistant table { width: 100%; margin: 6px 0 10px; border-collapse: collapse; }
+.msg.assistant th, .msg.assistant td { padding: 6px 8px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,.25)); text-align: left; vertical-align: top; }
+.msg.assistant th { font-weight: 600; }
+.queue { display: flex; flex-direction: column; gap: 4px; }
+.queue .note { display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; border: 1px dashed color-mix(in srgb, var(--vscode-foreground) 26%, transparent); border-radius: 8px; }
+.queue .note > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue .note button { flex: none; padding: 2px 7px; background: none; font-size: 12px; }
+.added .shot { position: relative; padding: 0; background: none; } .added .shot img { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; }
+.added .shot button { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border-radius: 50%; background: var(--vscode-editorWidget-background); }
+.added .blind { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; color: var(--vscode-editorWarning-foreground); }
+.box.dropping { border-color: var(--violet); border-style: dashed; }
 .msg.user { display: flex; justify-content: flex-end; }
 .about { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 .about span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--vscode-widget-border, var(--vscode-input-border, transparent)); border-radius: 6px; font-size: 11px; }
-.bubble { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 6px 10px; max-width: 90%; }
+.bubble { background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); border-radius: 10px; padding: 7px 11px; max-width: 85%; overflow-wrap: anywhere; }
 .msg.assistant { line-height: 1.5; }
 .msg.assistant p { margin: 0 0 6px; }
 .msg.assistant ul, .msg.assistant ol { margin: 0 0 6px; padding-left: 18px; }
-.reasoning { font-size: 11px; color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
+.reasoning { margin-bottom: 6px; }
 pre { background: var(--vscode-textCodeBlock-background); padding: 8px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; }
 code { font-family: var(--vscode-editor-font-family); font-size: 0.92em; background: var(--vscode-textCodeBlock-background); padding: 0 3px; border-radius: 3px; }
 pre code { background: none; padding: 0; }
-.tool { font-size: 11px; color: var(--vscode-descriptionForeground); }
 .tool-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .tool-subject { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-output { padding-left: 20px; }
@@ -364,6 +461,7 @@ select.pick option { background: var(--vscode-dropdown-background); color: var(-
 a { color: var(--vscode-textLink-foreground); }
 .tabs .icon-btn, .box .icon-btn { width: 28px; height: 28px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
 .tabs .icon-btn:hover:not(:disabled), .box .icon-btn:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
+.tabs .icon-btn[aria-pressed=true] { background: var(--vscode-toolbar-hoverBackground); }
 .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .box .icon-btn.primary, .box .icon-btn.primary:hover:not(:disabled) { border-radius: 50%; background: var(--violet); color: #fff; }
 details.comments { border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; padding: 6px 8px; background: var(--vscode-editor-background); }
@@ -406,7 +504,7 @@ ${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style
 	<button role="tab" id="tab-study" data-tab="study" aria-controls="study">Quiz</button>
 	<span class="grow"></span>
 	<button id="new" class="icon-btn" data-action="new" title="New chat" aria-label="New chat"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
-	<button id="history" class="icon-btn" data-action="history" title="Earlier chats" aria-label="Earlier chats"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1L2.5 5.5M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg></button>
+	<button id="history" class="icon-btn" aria-pressed="false" title="Chats" aria-label="Chats"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1L2.5 5.5M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg></button>
 	<button class="icon-btn" data-action="agentsWindow" title="CloudForge Agents: several agents side by side, in a window of their own" aria-label="Open CloudForge Agents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"/></svg></button>
 	<button class="icon-btn" data-action="more" title="More" aria-label="More"><svg viewBox="0 0 16 16" aria-hidden="true"><path stroke-width="2.4" d="M3.5 8h.01M8 8h.01M12.5 8h.01"/></svg></button>
 	<button id="tutorToggle" aria-pressed="false" hidden>Tutor</button>
@@ -414,15 +512,20 @@ ${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style
 <div class="panes">
 ${STUDY_HTML}
 <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
-<div class="middle"><main id="thread" aria-live="polite"></main><section id="aside" hidden></section></div>
+<section id="list" aria-label="Chats" hidden></section>
+<div class="talk">
+<div id="title"></div>
+<div class="middle"><main id="thread" aria-live="polite"></main><section id="aside" aria-label="Context" hidden></section></div>
 <div class="composer">
 	<div id="header"></div>
 	<div class="box">
-		<div id="mentions" class="mentions" role="listbox" aria-label="Pages, notes and resources" hidden></div>
+		<div id="mentions" class="mentions" role="listbox" aria-label="What fits" hidden></div>
 		${CHOICES_HTML}
 		<div id="added" class="added" role="group" aria-label="Added to the message" hidden></div>
-		<textarea id="input" aria-autocomplete="list" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
+		<textarea id="input" aria-autocomplete="list" placeholder="Ask anything, / for commands, @ for pages and resources" aria-label="Message CloudForge AI Studio"></textarea>
+		<input id="files" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
 		<div class="row">
+			<details id="plus" class="menu"><summary class="icon-btn" title="Add something" aria-label="Add something"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></summary><div><button type="button" data-add="picture">Picture…</button><button type="button" data-add="mention">Page, note or resource</button><button type="button" data-add="command">Command</button></div></details>
 			<button id="agent" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose an agent"><span id="agentName">Agent</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<button id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<select id="level" class="pick" aria-label="How much the model thinks" title="How much the model thinks before it answers" hidden></select>
@@ -432,6 +535,7 @@ ${STUDY_HTML}
 			<button id="send" class="icon-btn primary" data-action="send" title="Send (Enter)" aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
 		</div>
 	</div>
+</div>
 </div>
 </div>
 </div>
@@ -445,7 +549,7 @@ ${STUDY_HTML}
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
 	const level = document.getElementById('level');
-	let shownHeader;
+	let shownHeader, shownTitle;
 	let agentNow = '', hasModels = false;
 	let busy = false, guiding = false, chat, targetState = {}, canSend = false;
 	/** Replaces only the parts that changed, so selected text, open details, what was typed and scrolling survive. */
@@ -461,7 +565,9 @@ ${STUDY_HTML}
 					const held = node.contains(document.activeElement) ? document.activeElement : undefined;
 					const same = held && (held.id ? '#' + CSS.escape(held.id) : held.dataset.action ? '[data-action="' + held.dataset.action + '"]' + (held.dataset.id ? '[data-id="' + CSS.escape(held.dataset.id) + '"]' : '') : '');
 					const typed = held && /^(text|search|textarea)$/.test(held.type) ? [held.value, held.selectionStart, held.selectionEnd] : undefined;
+					const opened = [...node.querySelectorAll('details')].map(item => item.open);
 					node.innerHTML = changed[key];
+					node.querySelectorAll('details').forEach((item, at) => { if (opened[at] && !item.matches('.comments')) { item.open = true; } });
 					const next = same && node.querySelector(same + ':not(:disabled)');
 					if (next) {
 						if (typed && next.type === held.type) { next.value = typed[0]; next.setSelectionRange(typed[1], typed[2]); }
@@ -517,24 +623,77 @@ ${STUDY_SCRIPT}
 	const mentions = document.getElementById('mentions'), addedRow = document.getElementById('added'), meter = document.getElementById('meter');
 	const mentionAt = ${mentionAt.toString()};
 	const mentionsFor = ${mentionsFor.toString()};
+	const commandsFor = ${commandsFor.toString()};
+	const COMMANDS = ${JSON.stringify(COMMANDS)};
+	const files = document.getElementById('files'), plus = document.getElementById('plus'), box = document.querySelector('.box');
+	/** The pictures that go with the message, and whether the chosen model can look at them. */
+	let shots = [], seesPictures = false;
 	let known = [], added = [], choices = [], pick = 0, dismissed = -1, asked = false;
 	function drawAdded() {
-		addedRow.hidden = !added.length; addedRow.textContent = '';
+		addedRow.hidden = !added.length && !shots.length; addedRow.textContent = '';
+		for (const shot of shots) {
+			const chip = document.createElement('span'); chip.className = 'shot'; const image = document.createElement('img'); image.src = shot.uri; image.alt = image.title = shot.name;
+			const off = document.createElement('button'); off.type = 'button'; off.textContent = '×'; off.setAttribute('aria-label', 'Remove ' + shot.name); off.addEventListener('click', () => { shots = shots.filter(item => item !== shot); drawAdded(); input.focus(); });
+			chip.append(image, off); addedRow.append(chip);
+		}
 		for (const tag of added) {
 			const chip = document.createElement('span'); chip.title = tag.kind; chip.append(tag.name);
 			const off = document.createElement('button'); off.type = 'button'; off.textContent = '×'; off.setAttribute('aria-label', 'Remove ' + tag.name); off.addEventListener('click', () => { added = added.filter(item => item !== tag); drawAdded(); input.focus(); });
 			chip.append(off); addedRow.append(chip);
 		}
+		if (shots.length && !seesPictures) {
+			const blind = document.createElement('p'); blind.className = 'blind'; blind.setAttribute('role', 'status'); blind.append('This model cannot look at pictures. ');
+			const other = document.createElement('button'); other.type = 'button'; other.className = 'small-btn'; other.textContent = 'Choose another model'; other.addEventListener('click', () => pickModel()); blind.append(other); addedRow.append(blind);
+		}
+	}
+	const pickModel = () => { if (hasModels) { closeChoices(); openChoices('model'); } else { vscode.postMessage({ ...targetState, type: 'action', action: 'chooseModel' }); } };
+	/** Pictures are made smaller here: more than the model looks at only costs time. */
+	async function addPictures(given) {
+		for (const file of [...given].filter(file => /^image\\//.test(file.type))) {
+			if (guiding || shots.length >= ${MAX_PICTURES}) { break; }
+			try {
+				const image = await createImageBitmap(file); const scale = Math.min(1, 1568 / Math.max(image.width, image.height));
+				const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(image.width * scale)); canvas.height = Math.max(1, Math.round(image.height * scale));
+				const paper = canvas.getContext('2d'); paper.imageSmoothingQuality = 'high'; paper.drawImage(image, 0, 0, canvas.width, canvas.height); image.close();
+				let uri = canvas.toDataURL('image/png');
+				// A photo is far smaller this way. A drawing or a screenshot stays sharp as it is.
+				if (uri.length > 1500000) { paper.globalCompositeOperation = 'destination-over'; paper.fillStyle = '#fff'; paper.fillRect(0, 0, canvas.width, canvas.height); uri = canvas.toDataURL('image/jpeg', .88); }
+				if (shots.length < ${MAX_PICTURES}) { shots = [...shots, { uri, name: file.name || 'Picture' }]; }
+			} catch { /* Not a picture after all. */ }
+		}
+		drawAdded(); input.focus();
+	}
+	files.addEventListener('change', () => { void addPictures(files.files); files.value = ''; });
+	input.addEventListener('paste', e => { const given = [...e.clipboardData.files]; if (given.some(file => /^image\\//.test(file.type)) && !e.clipboardData.getData('text/plain')) { e.preventDefault(); void addPictures(given); } });
+	document.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); box.classList.add('dropping'); } });
+	document.addEventListener('dragleave', e => { if (!e.relatedTarget) { box.classList.remove('dropping'); } });
+	document.addEventListener('drop', e => { box.classList.remove('dropping'); if (e.dataTransfer.files.length) { e.preventDefault(); void addPictures(e.dataTransfer.files); } });
+	const write = text => { input.value = text; input.focus(); input.setSelectionRange(text.length, text.length); remember({ draft: text, chat }); dismissed = -1; look(); };
+	plus.addEventListener('click', e => {
+		const add = e.target.closest('[data-add]'); if (!add) { return; }
+		plus.open = false;
+		if (add.dataset.add === 'picture') { files.click(); } else if (add.dataset.add === 'command') { write('/'); } else { write(input.value + (/\\S$/.test(input.value) ? ' @' : '@')); }
+	});
+	function run(command) {
+		write('');
+		if (command.page === 'chats') { toggleList(); } else if (command.page === 'picture') { files.click(); } else if (command.page === 'model') { pickModel(); } else if (command.page === 'agent') { closeChoices(); openChoices('agent'); }
+		else { vscode.postMessage({ ...targetState, type: 'action', action: command.action, id: command.id }); }
 	}
 	function look() {
 		const found = guiding || document.activeElement !== input ? undefined : mentionAt(input.value, input.selectionStart); const looking = found && found.from !== dismissed ? found : undefined;
+		const commands = guiding || dismissed === 0 || document.activeElement !== input ? undefined : commandsFor(COMMANDS, input.value, !!targetState.session);
+		if (commands) { const before = choices[pick]; choices = commands; pick = Math.max(0, choices.indexOf(before)); drawChoicesOf(item => ['/' + item.name, item.about], run); return; }
 		if (!looking) { asked = false; mentions.hidden = true; choices = []; input.removeAttribute('aria-activedescendant'); return; }
 		if (!asked) { asked = true; vscode.postMessage({ type: 'mentions' }); }
 		const before = choices[pick]; choices = added.length < ${MAX_CANVAS_TAGS} ? mentionsFor(known.filter(tag => !added.some(item => item.ref === tag.ref)), looking.words) : []; pick = Math.max(0, choices.indexOf(before));
+		drawChoicesOf(tag => [tag.name, tag.kind], choose);
+	}
+	function drawChoicesOf(says, take) {
 		mentions.textContent = ''; mentions.hidden = !choices.length;
 		choices.forEach((tag, index) => {
+			const [name, about] = says(tag);
 			const row = document.createElement('button'); row.type = 'button'; row.id = 'mention-' + index; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(index === pick));
-			const kind = document.createElement('small'); kind.textContent = tag.kind; row.append(tag.name, kind); row.addEventListener('mousedown', e => { e.preventDefault(); choose(tag); }); mentions.append(row);
+			const kind = document.createElement('small'); kind.textContent = about; row.append(name, kind); row.addEventListener('mousedown', e => { e.preventDefault(); take(tag); }); mentions.append(row);
 		});
 		if (choices.length) { input.setAttribute('aria-activedescendant', 'mention-' + pick); mentions.children[pick].scrollIntoView({ block: 'nearest' }); }
 	}
@@ -545,21 +704,23 @@ ${STUDY_SCRIPT}
 	input.addEventListener('keydown', e => {
 		if (mentions.hidden || e.isComposing) { return; }
 		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { pick = (pick + (e.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length; look(); }
-		else if (e.key === 'Enter' || e.key === 'Tab') { choose(choices[pick]); }
-		else if (e.key === 'Escape') { dismissed = mentionAt(input.value, input.selectionStart).from; look(); }
+		else if (e.key === 'Enter' || e.key === 'Tab') { const chosen = choices[pick]; if (chosen.about) { run(chosen); } else { choose(chosen); } }
+		else if (e.key === 'Escape') { const at = mentionAt(input.value, input.selectionStart); dismissed = at ? at.from : 0; look(); }
 		else { return; }
 		e.preventDefault(); e.stopImmediatePropagation();
 	});
 	input.addEventListener('input', () => { dismissed = -1; look(); });
 	input.addEventListener('click', look); input.addEventListener('blur', look); input.addEventListener('keyup', e => { if (/^(Arrow(Left|Right)|Home|End)$/.test(e.key)) { look(); } });
-	document.addEventListener('click', e => { if (meter.open && !meter.contains(e.target)) { meter.open = false; } });
-	/** With 'now' the message goes to an agent that is still at work, instead of keeping it until the answer is done. */
-	function submit(now) {
-		if (!canSend || (guiding && busy)) { return; }
-		const text = input.value.trim();
+	document.addEventListener('click', e => { for (const open of document.querySelectorAll('.meter[open], .menu[open]')) { if (!open.contains(e.target)) { open.open = false; } } });
+	document.addEventListener('keydown', e => { const open = e.key === 'Escape' && document.querySelector('.menu[open], .meter[open]'); if (open) { open.open = false; open.querySelector('summary').focus(); } });
+	/** Whether a message to an agent that is still at work goes there at once or waits is a setting. 'other' does the opposite. */
+	let atOnce = false;
+	function submit(other) {
+		if (!canSend || (guiding && busy) || shots.length && !seesPictures) { return; }
+		const text = input.value.trim() || (shots.length ? 'Look at this picture.' : '');
 		if (!text) { return; }
-		vscode.postMessage({ ...targetState, type: 'send', text, tags: added, now: !!now });
-		added = []; drawAdded();
+		vscode.postMessage({ ...targetState, type: 'send', text, tags: added, pictures: shots, now: !!other !== atOnce });
+		added = []; shots = []; drawAdded();
 		input.value = '';
 		remember({ draft: '', chat });
 		stick = true;
@@ -581,14 +742,16 @@ ${CHOICES_SCRIPT}
 		e.preventDefault();
 		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
 		if (action === 'send') { submit(); return; }
-		if (meter.contains(target)) { meter.open = false; }
-		if (action === 'new' || action === 'history') { showTab('chat'); }
+		const menu = target.closest('.meter, .menu'); if (menu) { menu.open = false; }
+		if (action === 'new') { showTab('chat'); }
+		if (action === 'new' || action === 'openChat') { leaveList(); }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
 		if (action === 'studySubmit') { clearTimeout(typing); act(action, undefined, picked()); return; }
 		if (action === 'studyAsk') { openTutor(); }
 		const fields = action.startsWith('study') || action === 'question' ? fieldsOf(target.closest('[data-form]')) : undefined;
 		vscode.postMessage({ ...targetState, type: 'action', action, fields, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
 	});
+	document.getElementById('history').addEventListener('click', () => { if (tab !== 'chat') { showTab('chat'); if (!list.hidden) { return; } } toggleList(); });
 	// Enter in a question's own field sends that answer, as it does in the message box.
 	thread.addEventListener('keydown', e => {
 		const form = e.key === 'Enter' && !e.isComposing && e.target instanceof HTMLInputElement && e.target.type === 'text' && e.target.closest('.question');
@@ -600,7 +763,8 @@ ${CHOICES_SCRIPT}
 		if (m.type === 'tab') { showTab(m.tab); return; }
 		if (m.type === 'tutor') { openTutor(); return; }
 		if (m.type === 'focus') { showTab('chat'); input.focus(); return; }
-		if (m.type === 'prefill') { if (!input.value.trim()) { input.value = m.text || ''; remember({ draft: input.value, chat }); } input.focus(); return; }
+		if (m.type === 'list') { showTab('chat'); listHere = true; placeList(); return; }
+		if (m.type === 'prefill') { if (m.pictures && m.pictures.length && !shots.length) { shots = m.pictures; drawAdded(); } if (!input.value.trim()) { input.value = m.text || ''; remember({ draft: input.value, chat }); } input.focus(); return; }
 		if (m.type === 'mentions') { known = m.items; look(); return; }
 		if (m.type !== 'render') { return; }
 		meter.hidden = !m.context;
@@ -610,7 +774,10 @@ ${CHOICES_SCRIPT}
 			for (const button of meter.querySelectorAll('button:not([data-action="showContext"])')) { button.disabled = !!m.busy || !!m.context.working; }
 		}
 		if (m.study) { drawStudy(m.study); }
-		drawAside(m.aside);
+		drawAside(m.aside); drawChats(m.list);
+		if (m.titleHtml !== shownTitle) { document.getElementById('title').innerHTML = shownTitle = m.titleHtml; }
+		atOnce = !!m.atOnce;
+		if (seesPictures !== !!m.pictures) { seesPictures = !!m.pictures; drawAdded(); }
 		level.hidden = !m.levels.length || !!m.guiding; level.disabled = !!m.busy;
 		if (m.levels.length) { fill(level, m.levels, m.level, ''); }
 		busy = !!m.busy;
@@ -621,10 +788,10 @@ ${CHOICES_SCRIPT}
 		targetState = {scope: m.scope, modelKey:m.modelKey, session:m.sessionId};
 		canSend = m.canSend;
 		input.disabled = guiding && (!canSend || busy);
-		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask a question or describe a change';
-		send.title = busy && !guiding ? 'Send after this answer (Enter), or tell the agent now (Ctrl+Enter)' : 'Send (Enter)';
+		input.placeholder = m.chatting ? 'Ask about your architecture' : guiding ? 'Describe your idea or answer here' : 'Ask anything, / for commands, @ for pages and resources';
+		send.title = busy && !guiding ? (atOnce ? 'Tell the agent now (Enter), or send after this answer (Ctrl+Enter)' : 'Send after this answer (Enter), or tell the agent now (Ctrl+Enter)') : 'Send (Enter)';
 		document.getElementById('stop').hidden = !busy;
-		document.getElementById('history').hidden = guiding || busy;
+		document.getElementById('history').hidden = guiding; plus.hidden = guiding;
 		document.getElementById('new').hidden = guiding;
 		agent.hidden = guiding;
 		model.disabled = busy;
@@ -636,6 +803,7 @@ ${CHOICES_SCRIPT}
 		const restoreFocus = thread.contains(previous) || (previous === input && input.disabled);
 		const follow = stick;
 		draw(m.order, m.changed);
+		const answers = thread.querySelectorAll('.part:has(.msg-tools)'); answers.forEach((node, at) => node.classList.toggle('last-answer', at === answers.length - 1 && !busy));
 		countSeconds();
 		if (restoreFocus && guiding && !busy) {
 			const next = thread.querySelector('h2');
@@ -654,6 +822,8 @@ ${CHOICES_SCRIPT}
 	});
 	showTab(tab);
 	vscode.postMessage({ ...targetState, type: 'ready' });
+	// Someone who works with the list open beside the chat finds it there again.
+	if (saved && saved.list && roomy.matches) { vscode.postMessage({ type: 'list' }); }
 }());
 </script>
 </body>
