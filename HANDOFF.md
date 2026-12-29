@@ -1,8 +1,29 @@
 # CloudForge Code OSS handoff
 
+## Newest Windows installer, 29 December 2026
+
+`E:\CFStage\CloudForgeSetup-x64.exe`, 543,437,652 bytes, not signed. Built on Dale's PC, not installed by us and the installed app was not opened.
+
+SHA-256: `202798c6508f128c542dac4c3911226578aa0b0196acf906f4a14a58c7a97b76`
+
+| Part | Commit |
+| --- | --- |
+| cloudforge-code `main` | `03779303ccd750979b6a2b1dbd54b2b822253bf4` (with 184) |
+| cloudforge-backend `main` | `e73645ffea3333a9ded06d0b45d006ec4bea65e2` |
+| cloudforge-agent `dev` | `5502c8686d03dff6b5530b38d31422383a727aa9` |
+| cloudforge-orca `main` | `8995bff9f39bd5f7104cd0e2ec3d3cfba266fabf` |
+
+Engine executable SHA-256: `b157e4a7a660d67be84dc04ff606b50610c0d8a93be0ddf569cb0f4185c8fd9d`. Packaging takes nothing from cloudforge-templates, and no catalogue was published. The drafts code 183 and backend 86 are not in it.
+
+Everything merged up to 184 is in it. Where a section below says "not in an installer" about merged work, that is out of date.
+
+Checked while packaging: the AI engine read an architecture and answered (stand-in model), the CloudForge Agents page opened (28.8 s, 25.8 s in the build before), and the engine's file and commit match. No test suites were run, and the installed app is untested. No step needed a retry.
+
+Older installers beside it: `CloudForgeSetup-x64-previous.exe` (27 December 23:00, the one to go back to) and `CloudForgeSetup-x64-previous-1227-1043.exe`.
+
 ## Slow start and "service not running", 29 December 2026
 
-Branch `claude/project-thread-94qne8`. Desktop only: the engine, the agent and Orca do not change. Not in an installer.
+Branch `claude/project-thread-94qne8`. Desktop only: the engine, the agent and Orca do not change. Merged (184), in the installer of 29 December.
 
 Dale's CloudForge hung this morning at "Start the service". The installed build (engine `0deba32e`, 27 December) had started in 11 to 13 seconds on 27 and 28 December, so no merge of 28 or 29 December is in it. The logs show two faults:
 
@@ -26,11 +47,11 @@ Open: our installer has no `node-compile-cache` (the logs say "packaged cache in
 
 ## Where everything stands, 29 December 2026, midday
 
-Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca the chat like the newest OpenCode (code 181, agent 42, orca 8), agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9), and the ready-made modules on the canvas (code 178, backend 84) are merged. Open: the drafts code 183 and backend 86 for more modules, which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca the chat like the newest OpenCode (code 181, agent 42, orca 8), agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9), and the ready-made modules on the canvas (code 178, backend 84) are merged. Open: the drafts code 183 and backend 86 for more modules, which Codex works on. All merged work is in the installer of 29 December (first section). Pull before you start.
 
 | Repository | Branch and commit | Last pull requests |
 | --- | --- | --- |
-| cloudforge-code | `main`, with 182 | 170 to 182 |
+| cloudforge-code | `main`, with 184 | 170 to 184 |
 | cloudforge-backend | `main`, `e73645ff` | 79 to 85 |
 | cloudforge-agent | `dev`, `5502c868` | 38 to 43 |
 | cloudforge-templates | `main`, `f65c8eb7` | none |
