@@ -19,30 +19,17 @@ export interface ReadyModule {
 	license: string;
 	source: string;
 	summary: string;
+	aliases: string[];
 	terms: string;
 	inputs: Record<string, ModuleField>;
 	outputs: Record<string, ModuleField>;
 	resources: string[];
 }
 
-const names: Record<string, string> = {
-	'terraform-aws-modules/vpc/aws': 'AWS VPC',
-	'terraform-aws-modules/s3-bucket/aws': 'AWS S3 bucket',
-	'terraform-aws-modules/ec2-instance/aws': 'AWS EC2 instance',
-	'Azure/avm-res-compute-virtualmachine/azurerm': 'Azure virtual machine',
-	'Azure/avm-res-managedidentity-userassignedidentity/azurerm': 'Azure managed identity',
-	'Azure/avm-res-network-virtualnetwork/azurerm': 'Azure virtual network',
-	'Azure/avm-res-resources-resourcegroup/azurerm': 'Azure resource group',
-	'terraform-google-modules/network/google': 'Google Cloud network',
-	'terraform-google-modules/cloud-storage/google': 'Google Cloud Storage',
-	'terraform-google-modules/service-accounts/google': 'Google Cloud service accounts',
-};
-
-export const readyModules: ReadyModule[] = (catalogue as unknown as Omit<ReadyModule, 'name' | 'address' | 'provider'>[]).map(item => {
+export const readyModules: ReadyModule[] = (catalogue as unknown as Omit<ReadyModule, 'address' | 'provider'>[]).map(item => {
 	const address = item.typeName.split('@')[0];
 	const provider = address.endsWith('/google') ? 'gcp' : address.endsWith('/aws') ? 'aws' : 'azure';
-	const name = names[address] ?? address;
-	return { ...item, address, provider, name };
+	return { ...item, address, provider };
 });
 
 export function moduleFor(resource: Resource) {
@@ -51,11 +38,11 @@ export function moduleFor(resource: Resource) {
 }
 
 export function moduleMatches(query: string, semantic: string[], provider?: Provider) {
-	const words = query.toLowerCase().split(/\s+/).filter(word => word && !['ready-made', 'module', 'modules'].includes(word));
+	const words = query.toLowerCase().replace(/\bazure ad\b/g, 'entra id').split(/\s+/).filter(word => word && !['ready-made', 'module', 'modules'].includes(word));
 	const visible = readyModules.filter(item => !provider || item.provider === provider);
 	const exact = visible.filter(item => item.address.toLowerCase() === query.trim().toLowerCase() || item.name.toLowerCase() === query.trim().toLowerCase());
 	return [...new Set([...exact, ...semantic.flatMap(id => visible.filter(item => item.typeName === id)), ...visible.filter(item => {
-		const text = [item.name, item.typeName, item.summary, item.publisher, item.license, ...item.resources].join(' ').toLowerCase();
+		const text = [item.name, item.typeName, item.summary, item.publisher, item.license, ...item.aliases, ...item.resources, ...Object.keys(item.inputs), ...Object.keys(item.outputs)].join(' ').toLowerCase();
 		return words.every(word => text.includes(word));
 	})])];
 }
@@ -98,8 +85,13 @@ export function requiredInputs(item: ReadyModule) {
 	return Object.keys(item.inputs).filter(name => item.inputs[name].required);
 }
 
-export function orderModules(matches: ReadyModule[], order: ModuleOrder, provider: Provider | '') {
-	const visible = matches.filter(item => !provider || item.provider === provider);
+export type ModuleFilter = Provider | 'azuread' | '';
+
+export function orderModules(matches: ReadyModule[], order: ModuleOrder, provider: ModuleFilter) {
+	const visible = matches.filter(item => {
+		if (!provider) { return true; }
+		return item.address.endsWith('/azuread') ? provider === 'azuread' : item.provider === provider;
+	});
 	if (order === 'match') { return visible; }
 	return visible.sort((a, b) => {
 		const delta = order === 'required' ? requiredInputs(a).length - requiredInputs(b).length : 0;

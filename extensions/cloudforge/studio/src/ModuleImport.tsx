@@ -7,7 +7,7 @@ import type { Position, Provider } from './model.ts';
 import { createHostBridge } from './webviewBridge.ts';
 import { Check, Plus, Search, X } from 'lucide-react';
 import { ProviderMark } from './ProviderMark.tsx';
-import { customSource, moduleMatches, orderModules, requiredInputs, type ModuleOrder, type ReadyModule } from './readyModules.ts';
+import { customSource, moduleMatches, orderModules, requiredInputs, type ModuleFilter, type ModuleOrder, type ReadyModule } from './readyModules.ts';
 
 export interface ModuleRequest {
 	provider: Provider;
@@ -34,6 +34,11 @@ export function useModuleMatches(text: string, provider?: Provider) {
 	return moduleMatches(query, hit?.query === query ? hit.matches : [], provider);
 }
 
+function inputCountLabel(item: ReadyModule) {
+	const count = requiredInputs(item).length;
+	return count === 1 ? '1 required input' : (count || 'No') + ' required inputs';
+}
+
 export function ModuleContents({ item }: { item: ReadyModule }) {
 	return <details className="module-contents">
 		<summary>What it can create · {item.resources.length} declarations</summary>
@@ -52,7 +57,7 @@ export function ModuleImport({ request, taken, onClose, onImport, workbench }: {
 	const [cloud, setCloud] = useState(request.provider);
 	const [picked, setPicked] = useState(request.item);
 	const [query, setQuery] = useState(request.query ?? '');
-	const [provider, setProvider] = useState<Provider | ''>('');
+	const [provider, setProvider] = useState<ModuleFilter>('');
 	const [order, setOrder] = useState<ModuleOrder>('match');
 	const hits = useModuleMatches(query);
 	const matches = orderModules(hits, order === 'match' && !query.trim() ? 'name' : order, provider);
@@ -126,8 +131,9 @@ export function ModuleImport({ request, taken, onClose, onImport, workbench }: {
 					<input ref={search} aria-label="Search modules" type="search" placeholder="Search by name or purpose" value={query}
 						onChange={event => { setQuery(event.target.value); resetChoice(); }} />
 				</div>
-				<select aria-label="Filter by provider" value={provider} onChange={event => { setProvider(event.target.value as Provider | ''); resetChoice(); }}>
-					<option value="">All providers</option><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option>
+				<select aria-label="Filter by provider" value={provider} onChange={event => { setProvider(event.target.value as ModuleFilter); resetChoice(); }}>
+					<option value="">All providers</option><option value="aws">AWS</option><option value="azure">Azure</option>
+					<option value="azuread">Entra ID</option><option value="gcp">Google Cloud</option>
 				</select>
 				<label>Sort by<select value={order} onChange={event => setOrder(event.target.value as ModuleOrder)}>
 					<option value="match">Best match</option><option value="name">Name A–Z</option><option value="required">Fewest required inputs</option>
@@ -141,10 +147,10 @@ export function ModuleImport({ request, taken, onClose, onImport, workbench }: {
 						setError('');
 						if (window.matchMedia('(max-width: 760px)').matches) { preview.current?.focus(); }
 					}}>
-						<ProviderMark provider={entry.provider}/>
+						<ProviderMark provider={entry.address.endsWith('/azuread') ? 'azuread' : entry.provider}/>
 						<span><strong>{entry.name}</strong>
 							<small>{entry.publisher}</small>
-							<small>v{entry.version} · {entry.license} · {requiredInputs(entry).length || 'No'} required inputs</small>
+							<small>v{entry.version} · {entry.license} · {inputCountLabel(entry)}</small>
 						</span>
 						{entry === item && <Check size={17} aria-hidden="true"/>}
 					</button>)}

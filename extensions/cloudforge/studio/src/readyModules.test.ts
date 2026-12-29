@@ -87,3 +87,21 @@ test('module browsing keeps search relevance, filters providers and sorts withou
 	assert.deepEqual(orderModules(hits, 'match', 'aws'), hits.filter(m => m.provider === 'aws'));
 	assert.deepEqual(orderModules([aws], 'required', 'azure'), []);
 });
+
+test('Entra modules have their own filter and preserve their pins, inputs and outputs in Terraform', () => {
+	const hits = orderModules(moduleMatches('Entra ID', []), 'name', 'azuread');
+	assert.ok(hits.length >= 19);
+	assert.ok(moduleMatches('Azure AD app registration', []).some(item => item.address === 'microsoftexpert/application/azuread'));
+	assert.ok(moduleMatches('GKE', []).some(item => item.address === 'terraform-google-modules/kubernetes-engine/google'));
+	assert.ok(hits.every(item => item.address.endsWith('/azuread')));
+	assert.equal(orderModules(hits, 'name', 'azure').length, 0);
+	const group = hits.find(item => item.address === 'microsoftexpert/group/azuread')!;
+	assert.deepEqual(requiredInputs(group), ['display_name']);
+	const team: Resource = { ...resource, provider: group.provider, name: 'team', terraformName: 'team',
+		settings: { Source: group.address, Version: group.version, 'Source type': 'Registry', [inputKey('display_name')]: '"Operations"' } };
+	const code = terraformCode({ ...added.present, resources: [team] });
+	assert.match(code, /source\s*=\s*"microsoftexpert\/group\/azuread"/);
+	assert.match(code, /version\s*=\s*"1\.0\.0"/);
+	assert.match(code, /display_name\s*=\s*"Operations"/);
+	assert.ok(moduleOutputs(team).some(o => o.name === 'object_id'));
+});
