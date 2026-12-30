@@ -378,6 +378,17 @@ export class Agents {
 		await server.call('projectGroup.moveProject', { repo: `id:${repoId}`, groupId: group.id });
 	}
 
+	/** Registers a newly created architecture in the already-running Agents sidebar without switching focus. */
+	async registerArchitecture(architecture: AgentsArchitecture): Promise<boolean> {
+		if (!this.server) { return false; }
+		try {
+			await this.project(this.server, architecture);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	/** Brings the open architecture to the front and lets its agents read it. One after the other, so the last one opened stays. */
 	show(): Promise<void> {
 		return this.showing = this.showing.catch(() => undefined).then(() => this.showOpen());

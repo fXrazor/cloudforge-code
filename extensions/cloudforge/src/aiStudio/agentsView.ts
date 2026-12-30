@@ -294,6 +294,7 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 			if (m.type === 'cloudforge-agents-place' && typeof m.worktree === 'string') { vscode.postMessage({ type: 'agentsPlace', text: m.worktree }); }
 			if (m.type === 'cloudforge-agents-open' && typeof m.url === 'string') { vscode.postMessage({ type: 'agentsOpen', text: m.url }); }
 			if (m.type === 'cloudforge-agents-reveal' && typeof m.address === 'string') { vscode.postMessage({ type: 'agentsReveal', text: m.address }); }
+			if (m.type === 'cloudforge-agents-create' && (m.kind === 'architecture' || m.kind === 'project')) { vscode.postMessage({ type: 'agentsCreate', text: m.kind }); }
 			return;
 		}
 		if (m.type === 'agentsFrame') { openFrame(m); return; }

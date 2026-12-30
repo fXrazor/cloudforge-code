@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## CloudForge Agents New Architecture launcher, auto-registration, and Studio Workbench fixes, 30 December 2026
+
+Antigravity, branch `fXrazor/agents-create-arch-and-workbench-fixes` (on `26299a0c43a`), paired with `cloudforge-orca` branch `fXrazor/agents-new-architecture-launcher` (on `c2bae988a12`, both Draft PRs, no installer built).
+
+- **Create brand-new CloudForge architectures & projects directly from CloudForge Agents (`cloudforge-orca` `edition-host-bridge.ts`, `AddProjectMenuOpenContent.tsx`; desktop `agentsView.ts`, `aiStudio.ts`, `agents.ts`, `extension.ts`):**
+  - Added **New CloudForge architecture…** and **New CloudForge project…** to the top of the **+ Add project** menu in CloudForge edition (`requestEditionCreate` → `cloudforge-agents-create` → `cloudforge.createArchitecture` / `cloudforge.createProject`).
+  - Added `Agents.registerArchitecture()` and wired `onArchitecturesCreated` in `extension.ts` so architectures created by agents via `cloudforge_new_architecture` automatically register under the current project group in CloudForge Agents's sidebar immediately without needing to open them manually first.
+- **Studio Workbench bug fixes (`studio/src/App.tsx`, `src/aiStudio/chatPickers.ts`):**
+  - Fixed phantom purple "Added" pulse, toast, and camera jump when Undo / Restore Center restores a deleted resource (`App.tsx` now excludes `op === 'replace'` from `detectAddedIds`).
+  - Fixed dangling selection / open inspector when an Undo or agent delete removes a selected resource on the same architecture without renumbering IDs (`App.tsx` now always prunes `selectedIds` and `workspaceResourceId` against `validIds` when `sameArch` is true).
+  - Fixed Workbench Chat's inline `Free (N)` pill (`chatPickers.ts`) to count free models within the selected provider in the left rail and auto-clear `Free` filter when switching to a provider with 0 free models so the list never appears blank with a misleading count.
+- **Checks:** Desktop `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors), Studio `tsc --noEmit` (0 errors), `agents.test.ts` + `aiStudio.test.ts` + `directBuild.test.ts` + `restoreCenter.test.ts` + Studio `agentCanvas.test.ts` + `canvasEdits.test.ts` + `layOut.test.ts` passing; `cloudforge-orca` `Bun.Transpiler` verification passed for `edition-host-bridge.ts` and `AddProjectMenuOpenContent.tsx`. Not run: full Vitest DOM render in `orca-model-picker` or packaged Windows installer.
+
 ## Fix live canvas bridge (`answerLiveCanvas`, AG-UI, Vision, Turn-1 DB snapshot, Free filter, and in-place Undo), 30 December 2026
 
 Antigravity, merged on Dale's word: `cloudforge-code` PR #202, `cloudforge-backend` PR #91, `cloudforge-agent` PR #48, and `cloudforge-orca` PR #15 (no installer built yet).

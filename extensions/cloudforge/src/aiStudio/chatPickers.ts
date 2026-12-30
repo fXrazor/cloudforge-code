@@ -195,12 +195,18 @@ export const CHOICES_SCRIPT = `
 		if (choiceKind !== 'model') { choicesRail.hidden = true; choicesFree.hidden = true; return; }
 		const allRows = choiceGroups.flatMap(g => g.rows);
 		const counts = new Map();
-		let freeTotal = 0;
+		const freeByProvider = new Map();
+		let freeAll = 0;
 		for (const row of allRows) {
 			const p = row.group || 'Other';
 			counts.set(p, (counts.get(p) || 0) + 1);
-			if (row.free) { freeTotal++; }
+			if (row.free) {
+				freeAll++;
+				freeByProvider.set(p, (freeByProvider.get(p) || 0) + 1);
+			}
 		}
+		const freeTotal = choiceProvider ? (freeByProvider.get(choiceProvider) || 0) : freeAll;
+		if (choiceFreeOnly && freeTotal === 0) { choiceFreeOnly = false; }
 		choicesFree.hidden = freeTotal === 0;
 		choicesFree.textContent = 'Free (' + freeTotal + ')';
 		choicesFree.setAttribute('aria-pressed', String(choiceFreeOnly));

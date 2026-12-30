@@ -250,8 +250,8 @@ export interface AiStudioHost {
 	revealCanvas?(column?: ViewColumn): Promise<boolean>;
 	/** Opens/reveals the canvas, pans to the named Terraform resource address or node id, selects it, and pulses its highlight. */
 	revealResource?(addressOrId: string): Promise<boolean>;
-	/** Called when an agent creates new project architectures so the Explorer auto-refreshes. */
-	onArchitecturesCreated?(names: readonly string[]): void;
+	/** Called when an agent creates new project architectures so the Explorer auto-refreshes and Agents can register them. */
+	onArchitecturesCreated?(names: readonly string[]): Promise<readonly AgentsArchitecture[] | void> | void;
 	/** The open project with its architectures, and the projects opened before. */
 	places?(): Places;
 	readonly onDidChangePlaces?: Event<void>;
@@ -826,7 +826,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			changed: () => this.scheduleRender(),
 			draw: (architecture, agents) => this.host.setCanvasAgents?.(architecture, agents),
 			canvas: (architecture, call) => this.host.agentCanvas?.(architecture, call) ?? Promise.resolve(undefined),
-			onArchitecturesCreated: names => this.host.onArchitecturesCreated?.(names)
+			onArchitecturesCreated: names => {
+				void Promise.resolve(this.host.onArchitecturesCreated?.(names)).then(created => {
+					if (Array.isArray(created)) {
+						for (const arch of created) { void this.agentStudio.registerArchitecture(arch); }
+					}
+				}).catch(() => undefined);
+			}
 		});
 	}
 
@@ -923,11 +929,20 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsPlace': return typeof m.text === 'string' ? this.followAgents(m.text) : undefined;
 			case 'agentsOpen': return typeof m.text === 'string' ? this.openLink(m.text) : undefined;
 			case 'agentsReveal': return typeof m.text === 'string' ? this.revealAgentResource(m.text) : undefined;
+			case 'agentsCreate': return m.text === 'architecture' || m.text === 'project' ? this.createFromAgents(m.text) : undefined;
 			case 'agentsTask': return typeof m.text === 'string' ? this.launchAgentsTask(m.text, agent) : undefined;
 			case 'agentsUsageSession': return typeof m.text === 'string' ? this.refreshAgentsUsage(m.text) : undefined;
 			case 'place': return this.goTo((message as { value?: unknown }).value, 'agents', from);
 			case 'action': return typeof m.action === 'string' ? this.agentsAction(m.action, agent) : undefined;
 		}
+	}
+
+	private async createFromAgents(kind: 'architecture' | 'project'): Promise<void> {
+		if (kind === 'architecture' && this.host.hasProject?.()) {
+			await commands.executeCommand('cloudforge.createArchitecture');
+			return;
+		}
+		await commands.executeCommand('cloudforge.createProject');
 	}
 
 	private lastAgents = '';

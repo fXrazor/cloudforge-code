@@ -9742,18 +9742,25 @@ export function activate(context: ExtensionContext): void {
 			canvas.revealNode(toCanvasSnapshot(graph, currentArchitectureName), match.id);
 			return true;
 		},
-		onArchitecturesCreated(names: readonly string[]) {
+		async onArchitecturesCreated(names: readonly string[]) {
 			const controller = projectControllerRef.current;
 			if (!controller || names.length === 0) {
-				return;
+				return [];
 			}
-			void controller.refresh().then(async () => {
-				const first = names[0];
-				const openBtn = l10n.t('Open {0}', first);
-				const label = names.length === 1
-					? l10n.t('CloudForge Agents created architecture "{0}".', first)
-					: l10n.t('CloudForge Agents created {0} architectures: {1}.', names.length, names.join(', '));
-				const picked = await window.showInformationMessage(label, openBtn);
+			await controller.refresh();
+			const project = controller.current;
+			const wanted = new Set(names.map(n => n.toLowerCase()));
+			const registered = project
+				? project.architectures
+					.filter(a => wanted.has(a.displayName.toLowerCase()))
+					.map(a => ({ workspaceId: project.workspaceId, architectureId: a.architectureId, name: a.displayName, project: project.displayName }))
+				: [];
+			const first = names[0];
+			const openBtn = l10n.t('Open {0}', first);
+			const label = names.length === 1
+				? l10n.t('CloudForge Agents created architecture "{0}".', first)
+				: l10n.t('CloudForge Agents created {0} architectures: {1}.', names.length, names.join(', '));
+			void window.showInformationMessage(label, openBtn).then(async picked => {
 				if (picked === openBtn) {
 					const found = controller.current?.architectures.find(a => a.displayName.toLowerCase() === first.toLowerCase());
 					if (found) {
@@ -9761,6 +9768,7 @@ export function activate(context: ExtensionContext): void {
 					}
 				}
 			});
+			return registered;
 		}
 	}));
 
