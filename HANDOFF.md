@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Catalogue stays solid while the canvas is resized, 30 December 2026
+
+Merged to main on Dale's word. No installer.
+
+- The canvas grid draws past the canvas. On the component list the names stay readable and the dots show through. The inspector is drawn after the canvas, so its cards stay solid.
+- Before this, a window between 801px and 1100px wide left the list under that grid. Wider windows already kept the list above it. Narrower windows cover the canvas. The list now stays above the grid at every width, on a solid panel.
+- Checked: the screenshot of that list, and a reduced page in headless Edge with the real stylesheets. With no stacking level, the grid dots land on the list. At the level a wide window already used, they stay off the list. The rule is in `studio/src/styles.css`. The local Studio stylesheet this checkout loads was patched the same way. Not run: a live Studio window. The Studio bundle was not rebuilt from source.
+
 ## Studio stays put, VM size stays a variable, and a failed apply can be planned again, 30 December 2026
 
 Merged to main on Dale's word. No installer.
