@@ -99,6 +99,16 @@ import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFound
 import { QUICK_ACTIONS, renderCanvasEmpty, buildStudioHtml, renderEngineState, renderChatTitle, renderExamSteps, renderStudioEmpty, renderStudioHeader, renderStudioItem, renderWaiting, type EngineStatus } from './aiStudioView.ts';
 import { AgentChanges } from './agentChanges.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
+import {
+	AGUI_CALL_PATH,
+	AGUI_EVENTS_PATH,
+	AGUI_STATE_PATH,
+	AgUiCanvasHub,
+	agUiDiscoveryFile,
+	registerAgUiEndpoint,
+	sameFolderPath,
+	unregisterAgUiEndpoint
+} from './agUiCanvas.ts';
 import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type PickerModel } from './modelPicker.ts';
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { levelName, renderChats, renderContext, type Chat, type ContextUse } from './contextView.ts';
@@ -366,6 +376,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private live: Live | undefined;
 	private starting: Promise<Live | undefined> | undefined;
 	private bridge: Promise<ModelBridge> | undefined;
+	private readonly agUi = new AgUiCanvasHub();
+	private agUiFolder: string | undefined;
+	private agUiToken: string | undefined;
 	private transcript: Transcript = emptyTranscript;
 	private agents: StudioAgent[] = [];
 	private team: readonly Mate[] = [];
@@ -1235,6 +1248,29 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			architectureId: graph.architectureId,
 			name: this.host.architectureName() ?? graph.architectureId
 		} : undefined);
+		if (graph) {
+			void this.refreshAgUiRegistration(graph);
+		} else {
+			this.agUiFolder = undefined;
+		}
+	}
+
+	private async refreshAgUiRegistration(graph: GraphScope): Promise<void> {
+		const [bridge, folder] = await Promise.all([
+			this.startBridge().catch(() => undefined),
+			this.folderOf(graph).catch(() => undefined)
+		]);
+		if (this.dead || !bridge) { return; }
+		this.agUiFolder = folder;
+		this.agUiToken = bridge.key;
+		await registerAgUiEndpoint(agUiDiscoveryFile(this.dataRoot()), {
+			url: `${bridge.origin}${AGUI_CALL_PATH}`,
+			eventsUrl: `${bridge.origin}${AGUI_EVENTS_PATH}`,
+			stateUrl: `${bridge.origin}${AGUI_STATE_PATH}`,
+			token: bridge.key,
+			pid: process.pid,
+			...(folder ? { folder } : {})
+		}).catch(() => undefined);
 	}
 
 	// ----- quizzes and labs
@@ -1532,7 +1568,27 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return facts(piecesText([...exact, ...found.pieces.filter(piece => !exact.some(one => one.ref === piece.ref)).slice(0, exact.length ? 1 : 3)]), othersText(restOthers));
 			},
 			amounts: async text => (await recallAll(this.host, text)).amounts
-		}, path.join(this.dataRoot(), 'agents-setup', 'bridge-port'));
+		}, path.join(this.dataRoot(), 'agents-setup', 'bridge-port'), {
+			hub: this.agUi,
+			invoke: async payload => {
+				const graph = this.host.getGraph();
+				if (!graph || !this.host.agentCanvas) {
+					return { status: 404, body: { applied: false, reason: 'No architecture is open in this CloudForge window.' } };
+				}
+				if (payload.folder) {
+					const openFolder = this.agUiFolder ?? await this.folderOf(graph).catch(() => undefined);
+					if (openFolder) { this.agUiFolder = openFolder; }
+					if (openFolder && !sameFolderPath(payload.folder, openFolder)) {
+						return { status: 404, body: { applied: false, reason: 'Another architecture is open in this CloudForge window.' } };
+					}
+				}
+				const answer = await this.agUi.executeCall(payload, call => this.host.agentCanvas!({
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId
+				}, call));
+				return { status: 200, body: answer };
+			}
+		});
 	}
 
 	/** Draws beside the design on the open canvas, as one step that Ctrl+Z takes back. */
@@ -2024,6 +2080,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		const launch = buildMcpServerLaunchConfig(grant, docsEnvironment());
 		const environment = Object.fromEntries(Object.entries(launch.env).flatMap(([k, v]) => v === null ? [] : [[k, String(v)]]));
+		environment.CLOUDFORGE_AGUI_DISCOVERY_FILE = agUiDiscoveryFile(this.dataRoot());
 		return { grantId: grant.grantId, command: [launch.command, ...launch.args], environment };
 	}
 
@@ -4101,6 +4158,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		this.panel?.dispose();
 		this.agentsPanel?.dispose();
+		if (this.agUiToken) {
+			void unregisterAgUiEndpoint(agUiDiscoveryFile(this.dataRoot()), this.agUiToken).catch(() => undefined);
+		}
 		void this.bridge?.then(b => b.close()).catch(() => undefined);
 		this.readinessChange.dispose();
 		for (const d of this.disposables) {

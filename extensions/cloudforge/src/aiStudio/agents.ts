@@ -11,6 +11,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { choicesFile } from './agentParts.ts';
+import { agUiDiscoveryFile } from './agUiCanvas.ts';
 import { agentCalls, agentColour, agentConfig, agentTaskLaunch, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentChoices, externalAgentLabels, FIRST_START_CALLS, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentChoice, type AgentQuickTask, type AgentQuickTaskContext, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
@@ -479,6 +480,7 @@ export class Agents {
 				env: {
 					...issued.launch.env,
 					CLOUDFORGE_AGENT_CHOICES_FILE: choicesFile(this.host.dataRoot),
+					CLOUDFORGE_AGUI_DISCOVERY_FILE: agUiDiscoveryFile(this.host.dataRoot),
 					...(engine ? { CLOUDFORGE_SKILLS_DIR: path.join(engine.plugin, 'skills') } : {})
 				}
 			};
