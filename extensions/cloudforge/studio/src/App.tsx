@@ -718,13 +718,6 @@ export function Studio() {
 	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
-	// Return a resolved disagreement to review only on Undo of that exact resolution.
-	const resolvedAt = useRef(new WeakMap<Architecture, readonly SourceFieldConflict[]>());
-	useEffect(() => {
-		const restored = resolvedAt.current.get(architecture);
-		if (!restored?.length || !history.future.length) { return; }
-		setPendingConflicts(current => [...current, ...restored.filter(item => !current.some(other => other.id === item.id))]);
-	}, [architecture, history.future.length]);
 	const pendingConflicts = useMemo(() => openConflicts(foundConflicts, architecture), [foundConflicts, architecture]);
 	pendingConflictsRef.current = pendingConflicts;
 	/** Looks for conflicts between a refresh and the canvas, and returns the base to rebase the canvas with. */
@@ -735,6 +728,13 @@ export function Studio() {
 		if (!next.conflicts.length) { setConflictDialogOpen(false); }
 		return next.base;
 	};
+	// Return a resolved disagreement to review only on Undo of that exact resolution.
+	const resolvedAt = useRef(new WeakMap<Architecture, readonly SourceFieldConflict[]>());
+	useEffect(() => {
+		const restored = resolvedAt.current.get(architecture);
+		if (!restored?.length || !history.future.length) { return; }
+		setPendingConflicts(current => [...current, ...restored.filter(item => !current.some(other => other.id === item.id))]);
+	}, [architecture, history.future.length]);
 	// The saved view that is open. Only the canvas, the document and pictures follow it: checks, files and deployment always use the whole design.
 	const [viewId, setViewId] = useState('');
 	const activeView = architecture.views?.find(view => view.id === viewId);
