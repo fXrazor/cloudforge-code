@@ -188,7 +188,7 @@ const AGENT_DRAFT_MS = 90_000;
 /** The service grant lasts 24 hours; the engine is renewed before that, between two messages. */
 const GRANT_RENEW_MS = 22 * 60 * 60 * 1000;
 /** Local models can take long to answer, so this only offers to stop. */
-const QUIET_MS = 60_000;
+const QUIET_MS = 25_000;
 /** When a silent model is first mentioned. Most answers begin before this. */
 const QUIET_START_MS = 2_500;
 /** How long a question waits for its official pages. A page found later is kept for the next time. */
@@ -410,7 +410,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private crashes: number[] = [];
 	private recoverTimer?: ReturnType<typeof setTimeout>;
 	private quietTimer?: ReturnType<typeof setTimeout>;
-	private quiet?: { readonly since: number; readonly long: boolean };
+	private quiet?: { readonly since: number; readonly long: boolean; readonly message?: string };
 	/** What the person did with the agent's changes since their last message. The agent hears it with the next one. */
 	private decisions: string[] = [];
 	private advised?: string;
@@ -591,8 +591,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			], this.favourites('agent'));
 		}
 		return choiceGroups(this.models.map((model): Choice => {
-			const { value, name, source, maker, price, local, tools } = this.describeModel(model);
-			return { value, name, group: source, about: maker, tag: tools === false ? l10n.t('Chat only') : price === 'Free' ? l10n.t('Free') : local ? l10n.t('On this computer') : undefined, pictures: model.pictures };
+			const { value, name, source, maker, context, price, local, tools } = this.describeModel(model);
+			const ctx = context ? (context >= 1e6 ? `${Number((context / 1e6).toFixed(1))}M` : `${Math.round(context / 1000)}K`) : undefined;
+			const free = price === 'Free';
+			const tag = tools === false ? l10n.t('Chat only') : free ? l10n.t('Free') : local ? l10n.t('Local') : undefined;
+			return { value, name, group: source, about: maker, meta: ctx, free, tag, pictures: model.pictures };
 		}), this.favourites('model'), this.recentModels());
 	}
 
@@ -2368,6 +2371,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			void this.withoutSignIn();
 			return;
 		}
+		if (event.type === 'retrying') {
+			clearTimeout(this.quietTimer);
+			const waitSecs = Math.max(1, Math.round((event.at - Date.now()) / 1000));
+			const reason = event.message ? `${event.message} ` : '';
+			this.quiet = { since: this.quiet?.since ?? Date.now(), long: true, message: l10n.t('{0}Retrying in {1}s (attempt {2})…', reason, waitSecs, event.attempt) };
+			this.scheduleRender();
+			return;
+		}
 		if (event.type === 'tool' && event.team) { this.showTeam(event); }
 		this.transcript = applyEvent(this.transcript, event);
 		if (event.type === 'compacting') { this.compacting = true; }
@@ -3939,7 +3950,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (this.quiet && this.transcript.busy) {
 				const model = this.selectedModel();
 				const begun = items.findLastIndex(item => item.kind === 'user') < items.findLastIndex(item => item.kind === 'assistant' || item.kind === 'tool');
-				add('quiet', renderWaiting(waitingText(model ? modelLabel(model) : 'The model', !!this.modelFacts()?.local, begun, this.quiet.long), this.quiet.since));
+				add('quiet', renderWaiting(this.quiet.message ?? waitingText(model ? modelLabel(model) : 'The model', !!this.modelFacts()?.local, begun, this.quiet.long), this.quiet.since));
 			}
 			add('queue', queue ? '<div class="queue"><span class="muted small">After this answer</span>' + queue + (this.paused && !this.transcript.busy ? '<div><button data-action="resumeQueue">Send them now</button></div>' : '') + '</div>' : '');
 		}
@@ -3959,6 +3970,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			agentId: this.agentId,
 			models: this.offered(),
 			modelKey: this.activeModelKey,
+			modelSource: chosen ? this.describeModel(chosen).source : undefined,
 			levels: chosen?.levels?.length ? [{ value: '', label: l10n.t('Usual thinking') }, ...chosen.levels.map(level => ({ value: level, label: levelName(level) }))] : [],
 			level: chosen?.level ?? '',
 			context: this.fill,

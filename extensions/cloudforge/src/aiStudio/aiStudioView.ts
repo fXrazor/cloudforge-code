@@ -174,7 +174,7 @@ function renderQuestion(item: StudioItem & { kind: 'question' }): string {
 
 /** Shown while the model is silent. The page counts the seconds itself, so the Stop button is never redrawn under a click. */
 export function renderWaiting(text: string, since: number): string {
-	return `<div class="notice waiting"><span class="spin" aria-hidden="true"></span> <span role="status">${escapeHtml(text)}</span> <span class="muted" data-since="${since}" aria-hidden="true"></span> <button class="small-btn" data-action="stop">Stop</button></div>`;
+	return `<div class="notice waiting"><span class="spin" aria-hidden="true"></span> <span role="status">${escapeHtml(text)}</span> <span class="muted" data-since="${since}" aria-hidden="true"></span> <button class="small-btn" data-action="stop">Stop</button> <button class="small-btn" data-action="stopAndChooseModel">Change model</button></div>`;
 }
 
 /** What to do next with a pasted exam question. */
@@ -524,6 +524,9 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .guide [role=alert] { color:var(--vscode-errorForeground); }
 .part { min-width: 0; }
 .part:not(:last-child) .retry { display: none; }
+.pick-icon { flex: none; width: 14px; height: 14px; display: inline-grid; place-items: center; opacity: 0.85; }
+.pick-icon:empty { display: none; }
+.pick-icon svg { width: 14px; height: 14px; }
 ${TABS_CSS}${CODE_CSS}${STUDY_CSS}${PLACES_CSS}${ASIDE_CSS}${CHOICES_CSS}</style>
 </head>
 <body>
@@ -555,7 +558,7 @@ ${STUDY_HTML}
 		<div class="row">
 			<details id="plus" class="menu"><summary class="icon-btn" title="Add something" aria-label="Add something"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></summary><div><button type="button" data-add="picture">Picture…</button><button type="button" data-add="mention">Agent, page, note or resource</button><button type="button" data-add="command">Command</button></div></details>
 			<button id="agent" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose an agent"><span id="agentName">Agent</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
-			<button id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose a model, or connect OpenRouter and others"><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+			<button id="model" class="pick" aria-haspopup="dialog" aria-expanded="false" title="Choose a model, or connect OpenRouter and others"><span id="modelIcon" class="pick-icon" aria-hidden="true"></span><span id="modelName">Model</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
 			<select id="level" class="pick" aria-label="How much the model thinks" title="How much the model thinks before it answers" hidden></select>
 			<button id="approve" class="pick" data-action="autoApprove" aria-pressed="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 3 3.6v3.8c0 3 2 5.6 5 6.8 3-1.2 5-3.8 5-6.8V3.6zM5.8 7.8l1.6 1.6 2.9-3"/></svg><span></span></button>
 			<span class="grow"></span>
@@ -772,6 +775,8 @@ ${CHOICES_SCRIPT}
 		const action = target.getAttribute('data-action');
 		e.preventDefault();
 		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
+		if (action === 'stopAndChooseModel') { vscode.postMessage({...targetState,type:'stop'}); pickModel(); return; }
+		if (action === 'chooseModel' && hasModels && !guiding) { pickModel(); return; }
 		if (action === 'send') { submit(); return; }
 		const menu = target.closest('.meter, .menu'); if (menu) { menu.open = false; }
 		if (action === 'new') { showTab('chat'); }
@@ -851,7 +856,10 @@ ${CHOICES_SCRIPT}
 		const agentIs = m.agents.find(item => item.value === m.agentId) || m.agents[0]; agentNow = agentIs ? agentIs.value : ''; hasModels = !!m.models.length;
 		document.getElementById('agentName').textContent = agentIs ? agentIs.label : 'No agents'; agent.title = agentIs && agentIs.title || 'Choose an agent';
 		if (busy || guiding) { closeChoices(); }
-		document.getElementById('modelName').textContent = (m.models.find(item => item.value === m.modelKey) || { label: m.models.length ? 'Choose a model' : 'Connect a model' }).label;
+		const chosenModel = m.models.find(item => item.value === m.modelKey);
+		document.getElementById('modelName').textContent = (chosenModel || { label: m.models.length ? 'Choose a model' : 'Connect a model' }).label;
+		const modelIcon = document.getElementById('modelIcon');
+		if (modelIcon) { modelIcon.innerHTML = m.modelSource ? iconForProvider(m.modelSource) : ''; }
 		if (guiding) { thread.scrollTop = m.chatting ? thread.scrollHeight : 0; } else if (follow) { thread.scrollTop = thread.scrollHeight; }
 	});
 	showTab(tab);

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BridgeModel } from '../src/aiStudio/aiStudioModel.ts';
-import { choiceGroups, withFavourite, withRecent } from '../src/aiStudio/chatPickers.ts';
+import { choiceGroups, CHOICES_HTML, CHOICES_SCRIPT, providerIconSvg, withFavourite, withRecent } from '../src/aiStudio/chatPickers.ts';
 import { buildModelPicker, openRouterName, pickerModel } from '../src/aiStudio/modelPicker.ts';
 
 test('a model says where it comes from, who made it and what it costs', () => {
@@ -48,4 +48,15 @@ test('favourites come first, then the recent ones, and each model stands in one 
 	const html = buildModelPicker('n', 'x', 'Model', [{ value: '1', name: 'Opus', source: 'Claude' }, { value: '2', name: 'GPT', source: 'ChatGPT' }], '1', [], ['2'], ['2', '1']);
 	assert.deepEqual([...html.matchAll(/<h2>(.*?)<\/h2>/g)].map(match => match[1]), ['Favourites', 'Recent', 'Claude', 'ChatGPT']);
 	assert.equal(html.match(/class="star" aria-pressed="true"/g)?.length, 2);
+});
+
+test('the bottom-bar model picker includes an Orca-style provider icon rail and Free filter', () => {
+	assert.ok(CHOICES_HTML.includes('id="choicesRail"'));
+	assert.ok(CHOICES_HTML.includes('id="choicesFree"'));
+	assert.ok(CHOICES_SCRIPT.includes('iconForProvider'));
+	assert.ok(CHOICES_SCRIPT.includes('Manage providers'));
+	assert.ok(providerIconSvg('openrouter').includes('<svg'));
+	assert.ok(providerIconSvg('Claude').includes('<svg'));
+	assert.ok(providerIconSvg('ChatGPT').includes('<svg'));
+	assert.ok(providerIconSvg('Google AI Ultra').includes('<svg'));
 });

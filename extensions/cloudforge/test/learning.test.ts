@@ -538,6 +538,10 @@ test('providers view groups connected, popular, and more providers, and preferen
 	assert.match(html, /Show more providers \(1\)/);
 	assert.ok(html.includes('Vercel AI Gateway'));
 	assert.ok(html.includes('Groq'));
+	assert.ok(html.includes('class="surface-card"'));
+	assert.ok(html.includes('class="prov-icon"'));
+	assert.ok(!html.includes('chooseOpenRouterModels') && !html.includes('Choose models'));
+	assert.equal(parseLearningStudioMessage({ type: 'chooseOpenRouterModels' }), undefined);
 
 	const prefsHtml = buildLearningStudioHtml({
 		activeTab: 'preferences',
@@ -559,7 +563,8 @@ test('providers view groups connected, popular, and more providers, and preferen
 			startInBackground: true,
 			autoDiscoverLocal: false,
 			openRouterRouting: 'fastest',
-			openRouterPrivateOnly: true
+			openRouterPrivateOnly: true,
+			openRouterAllowFreeTraining: true
 		}
 	}, 'nonce-prefs');
 	assert.match(prefsHtml, /<h3>Agent behavior<\/h3>/);
@@ -571,6 +576,7 @@ test('providers view groups connected, popular, and more providers, and preferen
 	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: true }), { type: 'setPreference', key: 'autoApprove', value: true });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'now' }), { type: 'setPreference', key: 'followUps', value: 'now' });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' }), { type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'openRouterAllowFreeTraining', value: false }), { type: 'setPreference', key: 'openRouterAllowFreeTraining', value: false });
 	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'invalid' }), undefined);
 	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: 'yes' }), undefined);
 	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'enginePath', value: '/tmp' }), undefined);

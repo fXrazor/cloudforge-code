@@ -226,6 +226,12 @@
 					"scope": "machine",
 					"description": "%config.ai.openRouter.privateOnly%"
 				},
+				"cloudforge.ai.openRouter.allowFreeTraining": {
+					"type": "boolean",
+					"default": true,
+					"scope": "machine",
+					"description": "%config.ai.openRouter.allowFreeTraining%"
+				},
 				"cloudforge.ai.providers": {
 					"scope": "application",
 					"type": "array",

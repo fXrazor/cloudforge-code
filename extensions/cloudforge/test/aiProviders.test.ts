@@ -266,6 +266,8 @@ test('a provider failure says what the provider said, without the key', () => {
 
 test('a busy provider is asked again, a refusal or a long wait is not', () => {
 	assert.equal(retryAfterMs(429, '2', 0), 2000);
+	assert.equal(retryAfterMs(429, '1', 1), undefined);
+	assert.equal(retryAfterMs(429, '10', 0), undefined);
 	assert.equal(retryAfterMs(503, null, 1), 3000);
 	assert.equal(retryAfterMs(429, '3600', 0), undefined);
 	assert.equal(retryAfterMs(429, '1', 2), undefined);
@@ -309,6 +311,9 @@ test('all OpenRouter models (paid, free, and Auto Router) are offered until the 
 
 test('a request to OpenRouter says how to choose the provider, and nothing about the person', () => {
 	assert.deepEqual(openRouterOptions('anthropic/x', { routing: 'balanced', privateOnly: true }, true), { provider: { preferred_min_throughput: 50, data_collection: 'deny' }, cache_control: { type: 'ephemeral' } });
+	assert.deepEqual(openRouterOptions('prime-intellect/intellect-4:free', { routing: 'balanced', privateOnly: true, allowFreeTraining: true }, true), { provider: { preferred_min_throughput: 50 } });
+	assert.deepEqual(openRouterOptions('prime-intellect/intellect-4:free', { routing: 'balanced', privateOnly: true, allowFreeTraining: false }, true), { provider: { preferred_min_throughput: 50, data_collection: 'deny' } });
+	assert.deepEqual(openRouterOptions('openrouter/free', { routing: 'balanced', privateOnly: true }, true), { provider: { preferred_min_throughput: 50 } });
 	assert.deepEqual(openRouterOptions('openai/x', { routing: 'fastest', privateOnly: false }, true), { provider: { sort: 'throughput' } });
 	assert.deepEqual(openRouterOptions('anthropic/x', { routing: 'cheapest', privateOnly: false }, false), { provider: { sort: 'price' } });
 	assert.deepEqual([isOpenRouter('https://openrouter.ai/api/v1'), isOpenRouter('https://openrouter.ai.example.com/v1'), isOpenRouter('x')], [true, false, false]);
