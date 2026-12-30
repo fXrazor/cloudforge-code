@@ -4,11 +4,13 @@
 
 Draft on `fXrazor/cloud-accounts-screen`. Not merged. No installer.
 
-- The account page was a narrow column. The project link and the subscriptions now sit side by side and use the editor. Below 1100px they stack.
+- The account page fills the editor. The project link and the subscriptions sit side by side, each column half the width, and the page is the full height of the view. Below 1100px they stack.
 - The section header and each Link button name the alias the account is stored on. The page still shows only the last four characters of an id. A secret value and a private key are not on the page, and are not given to an agent.
 - Generate SSH key still stores the private key in CloudForge. Afterwards you can copy the public key, save the private key to your .ssh folder, or add the script.
 - Add script to project copies `scripts/cloudforge-secrets.ps1`. Run the script executes it. The private key lands in your .ssh folder as `cloudforge_<name>`. Only the public key is copied into `ssh-public-keys`.
-- Checked: the key-command test and the accounts page test. Not run: a live Cloud Accounts window. The top provider mark is still the current logo, ready for the SVG.
+- The editor tab uses the cloud-and-lock mark in CloudForge violet. Each subscription, AWS account and Google project row uses that cloud's own icon.
+- Azure rows can name the management group and the tenant. AWS can name the account alias. Google can name the organization. Those are display names from the CLI. A full id is still not on the page.
+- Checked: the key-command test, the accounts page test, and the place-name test. Not run: a live Cloud Accounts window.
 
 ## Windows x64 installer built from merged 30 December 2026 baseline (`2c05551`)
 
