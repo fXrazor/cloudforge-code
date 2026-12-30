@@ -2,7 +2,7 @@
 
 ## Multi-architecture canvas bridge fixes, live viewport context, helper model forwarding, and Fast mode tool preset, 30 December 2026
 
-Antigravity, branch `fXrazor/agent-canvas-and-orchestration-fixes` (on `7dbcec1c6a9`), paired with `cloudforge-backend` branch `fXrazor/live-canvas-show-and-edit-release`, `cloudforge-agent` branch `fXrazor/subagent-timeout-and-door-cache`, and `cloudforge-orca` branch `fXrazor/agents-click-to-focus-attrs` (all draft PRs, none merged, no installer built).
+Antigravity, branch `fXrazor/agent-canvas-and-orchestration-fixes` (PR #194), paired with `cloudforge-backend` PR #90 (`fXrazor/live-canvas-show-and-edit-release`), `cloudforge-agent` PR #47 (`fXrazor/subagent-timeout-and-door-cache`), and `cloudforge-orca` PR #12 (`fXrazor/agents-click-to-focus-attrs`). Merged to main on Dale's word after PR #197.
 
 - **Fixed cross-architecture `agents.ts` live canvas & room bugs (`src/aiStudio/agents.ts`, `test/agents.test.ts`):**
   - Keyed `canvasTaken` by `${architectureId}:${callId}` instead of bare `callId` (pruning old architecture entries on switch), fixing silent drops of `cloudforge_live_canvas` calls when switching architectures whose `.canvas.json` counters both start at `id: 1`.
@@ -31,7 +31,29 @@ Antigravity, branch `fXrazor/agent-canvas-and-orchestration-fixes` (on `7dbcec1c
 - **Upgraded CloudForge Agents quick tasks & expanded `directBuild` type coverage (`src/aiStudio/agentsModel.ts`, `agentsView.ts`, `aiStudio.ts`, `directBuild.ts`, `test/agents.test.ts`, `test/directBuild.test.ts`):**
   - Added one-click **Organize .tf files** (`organizeFiles`) quick task in the CloudForge Agents bar and upgraded `fixIssues`, `review`, and `tidyCanvas` prompts to drive `cloudforge_review`, `layout.suggestedEdits`, `remainingHardToRead`, `show: true`, and `cloudforge_live_edit(op: "move", release: true)`.
   - Expanded `directBuild.ts` `CALLED`/`ONLY_IN`/`EXTRA_TYPES` (4-word phrase matching) to cover additional Azure/AWS/GCP resources (`igw`, `vpn gateway`, `waf`/`cloud armor`, `app service plan`, `sql server`, `container app environment`, `event grid`, `eks node group`, `cloud sql`, `memorystore`, `bigquery`, `firestore`) plus Kubernetes (`kubernetes_*_v1`) and Entra ID (`azuread_*`) types for faster Turn-1 library lookup and direct builds.
-- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit`, Studio `tsc --noEmit`, `agents.test.ts`, `aiProviders.test.ts`, `aiStudio.test.ts`, `agentParts.test.ts`, `buildDraft.test.ts`, `studio/src/agentCanvas.test.ts` (all pass). Not run: packaged Windows app or live interactive desktop smoke test.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit`, Studio `tsc --noEmit`, `agents.test.ts`, `aiProviders.test.ts`, `aiStudio.test.ts`, `agentParts.test.ts`, `buildDraft.test.ts`, `deploymentCenter.test.ts`, `studio/src/agentCanvas.test.ts` (all pass).
+
+## Catalogue stays solid while the canvas is resized, 30 December 2026
+
+Merged to main on Dale's word. No installer.
+
+- The canvas grid draws past the canvas. On the component list the names stay readable and the dots show through. The inspector is drawn after the canvas, so its cards stay solid.
+- Before this, a window between 801px and 1100px wide left the list under that grid. Wider windows already kept the list above it. Narrower windows cover the canvas. The list now stays above the grid at every width, on a solid panel.
+- Checked: the screenshot of that list, and a reduced page in headless Edge with the real stylesheets. With no stacking level, the grid dots land on the list. At the level a wide window already used, they stay off the list. The rule is in `studio/src/styles.css`. The local Studio stylesheet this checkout loads was patched the same way. Not run: a live Studio window. The Studio bundle was not rebuilt from source.
+
+## Studio stays put, VM size stays a variable, and a failed apply can be planned again, 30 December 2026
+
+Merged to main on Dale's word. No installer.
+
+- The graph in Deployment Studio is the one already there: dependency graph, globe, and the run history page beside them. This change does not replace that graph.
+- A plan can start again once the apply has stopped. Resources already created stay. Change the virtual machine size, then plan again. You do not have to destroy what exists.
+- History stays when you close CloudForge. Runs match the architecture by id or by name. You can delete a run. Deleting an architecture or the project removes its runs. Renaming keeps them.
+- Run history lists every architecture. The canvas and the activity bar stay on the open architecture and only link to that page.
+- Glow a little quieter. A thin 3px bar shows a same-architecture save. The workbench does not rebuild.
+- VM size bound to a variable counts as set. Adding the variable to a .tfvars file does not copy the value into settings.size. The size list loads once per location, and only from the refresh button.
+- A failed run in Run history says you can plan again from the saved files. The activity bar says the same thing once, not twice.
+- Checked: extension type check, 0 errors. Studio tests for the graph refresh, the size list, and the form (99 passed). Extension tests for deployment history and run history (38 passed).
+- Not run: the VS Code electron-main cloudForgeService test, a live Studio window, an installer.
 
 ## Fast Workbench Chat 429 recovery, Orca-style provider-rail model picker, and OpenCode-style Agent settings, 30 December 2026
 

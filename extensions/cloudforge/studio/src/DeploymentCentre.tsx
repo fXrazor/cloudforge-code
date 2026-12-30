@@ -158,7 +158,7 @@ function logEntries(view: HostDeploymentView): LogEntry[] {
 	}
 	if (view.progress?.truncated) { entries.push({ key: 'truncated', stage: 'apply', tone: 'warn', text: 'Some events were left out because the run passed the size limit.' }); }
 	const end: Partial<Record<HostDeploymentView['stage'], [LogEntry['tone'], string]>> = {
-		succeeded: ['ok', 'The engine reported success.'], failed: ['bad', 'The engine reported a failure. Some resources may have changed; plan again before retrying.'],
+		succeeded: ['ok', 'The engine reported success.'], failed: ['bad', 'This apply stopped before everything was created. Plan again from the saved files. You do not have to destroy what already exists.'],
 		interrupted: ['bad', 'The run was interrupted. Its outcome is unknown; review the state and plan again.'], lost: ['bad', 'CloudForge lost contact with the run. It may still be running; check the cloud before retrying.'],
 	};
 	const ending = end[view.stage];

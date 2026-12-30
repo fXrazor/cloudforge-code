@@ -16,6 +16,7 @@ import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessag
 import {
 	defaultCanvasViewState,
 	parseWebviewMessage,
+	vmSizeListStillCurrent,
 	restoredViewState,
 	sanitizeViewState,
 	type CanvasCatalogueSnapshot,
@@ -1513,7 +1514,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureVmSizes(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+				if (this.panel && this.ready && vmSizeListStillCurrent(
+					{ workspaceId: graph.workspaceId, architectureId: graph.architectureId, generation },
+					{ workspaceId: this.graph?.workspaceId, architectureId: this.graph?.architectureId, generation: this.offeringGeneration.azure },
+				)) {
 					this.post({ type: 'azureVmSizes', data: payload });
 				}
 				return;

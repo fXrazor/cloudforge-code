@@ -43,7 +43,7 @@ export function RunHistory({ rows, detail, picked, onPick, duration, onOpenGraph
 	const current = rows.find(row => row.key === picked);
 	const check = (key: string, on: boolean) => setChecked(before => { const next = new Set(before); if (on) { next.add(key); } else { next.delete(key); } return next; });
 	if (!rows.length) {
-		return <div className="dp-empty"><b>No past runs in this project</b><span className="dp-muted">Each deployment you start from here is listed with what it changed.</span></div>;
+		return <div className="dp-empty"><b>No past runs in this project</b><span className="dp-muted">Each deployment you start from here is listed with what it changed. A failed run stays after you close CloudForge. Deleting an architecture or the project removes its runs.</span></div>;
 	}
 	return <div className={'dp-runs' + (current ? ' has-detail' : '')}>
 		<section className="dp-runs-list" aria-label="Past runs">
@@ -56,7 +56,7 @@ export function RunHistory({ rows, detail, picked, onPick, duration, onOpenGraph
 					<option value="">All architectures</option>{names.map(name => <option key={name} value={name}>{name}</option>)}
 				</select> : null}
 				<span className="dp-muted dp-small" role="status">{shown.length === rows.length ? `${rows.length} ${rows.length === 1 ? 'run' : 'runs'}` : `${shown.length} of ${rows.length} runs`}</span>
-				<button type="button" className="dp-btn dp-danger dp-runs-delete" disabled={!chosen.length} onClick={() => onDelete(chosen.map(row => row.key))}>{chosen.length ? `Delete ${chosen.length} ${chosen.length === 1 ? 'run' : 'runs'}…` : 'Delete…'}</button>
+				<button type="button" className="dp-btn dp-danger dp-runs-delete" disabled={!chosen.length} title="Removes the selected runs from this list. Nothing in the cloud changes." onClick={() => onDelete(chosen.map(row => row.key))}>{chosen.length ? `Delete ${chosen.length} ${chosen.length === 1 ? 'run' : 'runs'}…` : 'Delete…'}</button>
 			</div>
 			<div className="dp-runs-scroll">
 				<table className="dp-runs-table">
@@ -81,8 +81,9 @@ export function RunHistory({ rows, detail, picked, onPick, duration, onOpenGraph
 			<div className="dp-drawer-body">
 				<div className="dp-runs-actions">
 					{current.openable ? <button type="button" className="dp-btn" onClick={() => onOpenGraph(current.key.slice(4))}>Show on the graph</button> : null}
-					{current.deletable ? <button type="button" className="dp-btn dp-danger" onClick={() => onDelete([current.key])}>Delete this run…</button> : null}
+					{current.deletable ? <button type="button" className="dp-btn dp-danger" title="Removes this run from history. Nothing in the cloud changes." onClick={() => onDelete([current.key])}>Delete this run…</button> : null}
 				</div>
+				{current.outcome === 'failed' ? <p className="dp-small dp-runs-again">This apply stopped before everything was created. Plan again from the saved files. You do not have to destroy what already exists.</p> : null}
 				<dl className="dp-facts">
 					<div><dt>Result</dt><dd><span className={'dp-pill tone-' + OUTCOME[current.outcome].tone}>{OUTCOME[current.outcome].label}</span></dd></div>
 					<div><dt>Started from</dt><dd>{KIND[current.kind]}</dd></div>

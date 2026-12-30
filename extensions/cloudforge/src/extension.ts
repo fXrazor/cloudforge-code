@@ -212,7 +212,7 @@ import { findTflint, installedRulesets, TFLINT_PAGE, TFLINT_RULESETS, TFLINT_WIN
 import type { TrivyFinding } from './templates/trivyScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStudioInputInventory, stripSignedInFromVerification, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress, type StudioInputInventory, type TargetVerification } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
-import { cancelledRun, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { applyLockNotice, cancelledRun, failedPlanRun, forgetArchitectureRuns, forgetRun, lostRunFromSavedActive, parseRunHistory, planCheck, planMayStart, readinessChecks, recordRun, renameArchitectureRuns, reviewGate, riskyChanges, runFromProgress, runStats, runsForArchitecture, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { parseCloudDrift, type CloudDriftView } from './deploy/cloudDrift';
 import { deployedText, environmentOfVarFile, isEnvironmentUndecided, type EnvironmentStates } from './deploy/environmentState';
 import { varFileChoices } from './deploy/varFileChoice';
@@ -4234,6 +4234,20 @@ export function activate(context: ExtensionContext): void {
 	let coordinatorPollGeneration = 0;
 	let coordinatorViewRefresh: ReturnType<typeof setTimeout> | undefined;
 
+	async function persistDeployRuns(): Promise<void> {
+		await context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
+	}
+
+	/** Removes one run from history. The cloud is left as it is. */
+	function forgetDeployRun(id: string): void {
+		deployRuns = forgetRun(deployRuns, id);
+		if (deployViewingHistory === id) {
+			deployViewingHistory = undefined;
+		}
+		void persistDeployRuns();
+		refreshDeployCenter();
+	}
+
 	function deployCenterState(): DeploymentCenterState {
 		const graph = provider.getGraph();
 		const effectiveVerification = deployReviewed?.targetVerification ?? deployReviewed?.plan.targetVerification ?? deployTargetInventory?.targetSummary;
@@ -4262,7 +4276,7 @@ export function activate(context: ExtensionContext): void {
 			: undefined);
 		return {
 			phase: deployPhase,
-			...(graph ? { architectureId: graph.architectureId } : {}),
+			...(graph ? { architectureId: graph.architectureId, architectureName: currentArchitectureName } : {}),
 			checks,
 			...(deployReviewed ? { reviewed: deployReviewed } : {}),
 			...(deployProgress ? { progress: deployProgress } : {}),
@@ -5266,7 +5280,7 @@ export function activate(context: ExtensionContext): void {
 			})(),
 			...(plan && plan.status !== 'failed' ? { check: planCheck(plan) } : {}),
 			...(deployReviewed && deployPhase === 'planned' ? (() => { const gate = reviewGate(deployReviewed.plan, acknowledged()); return { review: { ...gate, acknowledged: [...acknowledged()] }, impact: reviewedImpact() }; })() : {}),
-			stats: runStats(deployRuns.filter(run => !graph || run.architectureId === graph.architectureId)),
+			stats: runStats(runsForArchitecture(deployRuns, { architectureId: graph?.architectureId, architectureName: graph ? currentArchitectureName : undefined })),
 			...placementFields(),
 		};
 	}
@@ -5584,6 +5598,12 @@ export function activate(context: ExtensionContext): void {
 		destroy: boolean,
 		options: { readonly varFile?: string; readonly varFileExplicit?: boolean; readonly standaloneCommand?: boolean } = {},
 	): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
+		if (!planMayStart(deployPhase)) {
+			const text = applyLockNotice(deployPhase) ?? l10n.t('Wait for the deployment that is running, then plan again.');
+			setDeployPhase(deployPhase, { tone: 'warn', text });
+			void window.showWarningMessage(text);
+			return undefined;
+		}
 		const saved = await reviewSavedInputs(graph, destroy ? l10n.t('destroy') : l10n.t('deploy'), options, (text, tone) => {
 			setDeployPhase('idle', { tone, text });
 			if (tone !== 'info') { void window.showWarningMessage(text); }
@@ -5629,6 +5649,35 @@ export function activate(context: ExtensionContext): void {
 			void window.showWarningMessage(l10n.t('Save or revert all Terraform inputs before planning.'));
 			return undefined;
 		}
+		const heldReview = {
+			reviewed: deployReviewed,
+			progress: deployProgress,
+			finished: deployFinished,
+			runPlan: deployRunPlan,
+			events: deployEvents,
+			cursorGap: deployCursorGap,
+			cancelled: deployCancelled,
+			endedAt: deployEndedAt,
+			viewing: deployViewingHistory,
+			phase: deployPhase,
+			notice: deployNotice,
+			planStartedAt: deployPlanStartedAt,
+		};
+		const restoreHeld = (notice?: DeploymentCenterState['notice']) => {
+			deployReviewed = heldReview.reviewed;
+			deployProgress = heldReview.progress;
+			deployFinished = heldReview.finished;
+			deployRunPlan = heldReview.runPlan;
+			deployEvents = heldReview.events;
+			deployCursorGap = heldReview.cursorGap;
+			deployCancelled = heldReview.cancelled;
+			deployEndedAt = heldReview.endedAt;
+			deployViewingHistory = heldReview.viewing;
+			deployPlanStartedAt = heldReview.planStartedAt;
+			deployPhase = heldReview.phase;
+			deployNotice = notice ?? heldReview.notice;
+			refreshDeployCenter();
+		};
 		deployReviewed = undefined;
 		deployProgress = undefined;
 		deployFinished = undefined;
@@ -5641,7 +5690,7 @@ export function activate(context: ExtensionContext): void {
 		deployPlanStartedAt = Date.now();
 		setDeployPhase('planning');
 		const cloudProviders = await linkedPlanProviders(graph.workspaceId, targetSummary);
-		if (isStale()) { return undefined; }
+		if (isStale()) { restoreHeld(); return undefined; }
 		let view: DeploymentView = { architectureId: graph.architectureId, architectureName: currentArchitectureName, destroy, stage: 'planning', sourceRevision: graph.sourceRevision, targets: [], changes: [], planDiagnostics: [], times: { planStarted: Date.now() } };
 		const showView = (next: DeploymentView) => { view = next; canvas.postDeployment(view); };
 		showView(view);
@@ -5664,22 +5713,22 @@ export function activate(context: ExtensionContext): void {
 				...(deployEngine ? { engine: deployEngine } : {}),
 			})
 		);
-		if (isStale()) { return undefined; }
+		if (isStale()) { restoreHeld(); return undefined; }
 		if (!prepared.ok) {
 			showView({ ...view, stage: 'planFailed', planDiagnostics: [{ severity: 'error', summary: l10n.t('CloudForge could not prepare the deployment.') }], times: { ...view.times, planFinished: Date.now() } });
 			const code = prepared.error.code;
 			if (code === 'STALE_SOURCE') {
-				setDeployPhase('idle', { tone: 'warn', text: l10n.t('The Terraform files changed while planning. Plan again.') });
+				restoreHeld({ tone: 'warn', text: l10n.t('The Terraform files changed while planning. Plan again.') });
 				await warnAfterStaleReload(graph);
 				return undefined;
 			}
 			const text = code === 'DEPLOYMENT_UNSAFE' ? l10n.t('CloudForge blocked this deployment because its targets or state could not be verified safely.')
 				: code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
-				: code === 'INVALID_STATE' ? l10n.t('CloudForge could not prepare the deployment. Check that the linked cloud account is signed in, no other deployment is running, and the architecture has no remote backend block (local state only for now).')
+				: code === 'INVALID_STATE' ? l10n.t('CloudForge could not start this plan. Another apply in this window may still hold the state lock, or this architecture uses a remote backend. One apply runs at a time, and only with local state. Plan again when that apply has finished.')
 					: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or the plan output was unusable. Initialise providers first.')
 						: code === 'LIMIT_EXCEEDED' ? l10n.t('The deployment plan exceeded its time or output limit.')
 							: l10n.t('CloudForge could not prepare the deployment.');
-			setDeployPhase('idle', { tone: 'error', text });
+			restoreHeld({ tone: 'error', text });
 			void window.showErrorMessage(text);
 			return undefined;
 		}
@@ -5687,7 +5736,7 @@ export function activate(context: ExtensionContext): void {
 		if (!plan) {
 			showView({ ...view, stage: 'planFailed', planDiagnostics: [{ severity: 'error', summary: l10n.t('The CloudForge service returned an invalid deployment plan.') }], times: { ...view.times, planFinished: Date.now() } });
 			const text = l10n.t('The CloudForge service returned an invalid deployment plan.');
-			setDeployPhase('idle', { tone: 'error', text });
+			restoreHeld({ tone: 'error', text });
 			void window.showErrorMessage(text);
 			return undefined;
 		}
@@ -5704,6 +5753,16 @@ export function activate(context: ExtensionContext): void {
 		if (plan.status === 'failed') {
 			const first = plan.diagnostics[0]?.summary;
 			const text = first ? l10n.t('The deployment plan failed: {0}', first) : l10n.t('The deployment plan failed. Initialise providers and check the log.');
+			deployRuns = recordRun(deployRuns, failedPlanRun({
+				id: plan.deploymentId && /^[0-9a-f]{32}$/.test(plan.deploymentId) ? plan.deploymentId : randomBytes(16).toString('hex'),
+				architectureId: graph.architectureId,
+				architectureName: currentArchitectureName,
+				destroy,
+				startedAt: deployPlanStartedAt ?? Date.now(),
+				now: Date.now(),
+				...(first ? { summary: first } : {}),
+			}));
+			await persistDeployRuns();
 			deployReviewed = {
 				plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(), sourceRevision: graph.sourceRevision,
 				...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
@@ -5895,16 +5954,17 @@ export function activate(context: ExtensionContext): void {
 				}
 			}
 		);
-		void context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined);
 		deployEndedAt = Date.now();
 		const record = runFromProgress(reviewed, startedAt, describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target), stripSignedInFromVerification(reviewed.targetVerification ?? plan.targetVerification)), final, Date.now(), deployEvents);
 		deployRuns = recordRun(deployRuns, record);
-		void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
+		await persistDeployRuns();
+		await context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined);
 		deployFinished = record;
 		deployReviewed = undefined;
 		void recordDeployedBaseline(reviewed, final?.state);
 		if (final) { deployProgress = final; }
-		setDeployPhase('finished');
+		const again = applyLockNotice('finished', jobStatus('finished', final?.state));
+		setDeployPhase('finished', again ? { tone: 'warn', text: again } : undefined);
 		void loadDeployAccounts();
 		await presentDeploymentResult(final, destroy, reviewed.architectureName);
 	}
@@ -5930,12 +5990,18 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	/** After a window reload: pick up a run the service may still be applying. */
-	function resumeDeployment(): void {
+	async function resumeDeployment(): Promise<void> {
 		const saved = context.workspaceState.get<{ workspaceId?: unknown; startedAt?: unknown; reviewed?: unknown }>(DEPLOY_ACTIVE_KEY);
 		const reviewedRaw = saved?.reviewed as { plan?: unknown; architectureId?: unknown; architectureName?: unknown; preparedAt?: unknown } | undefined;
 		const plan = reviewedRaw ? parsePreparedDeployment({ ...(reviewedRaw.plan as object), resourceChanges: (reviewedRaw.plan as { changes?: unknown })?.changes, cloudTargets: (reviewedRaw.plan as { targets?: unknown })?.targets, engine: (reviewedRaw.plan as { engine?: unknown })?.engine === 'OpenTofu' ? 'openTofu' : 'terraform' }) : undefined;
 		if (!saved || typeof saved.workspaceId !== 'string' || typeof saved.startedAt !== 'number' || !plan?.deploymentId || typeof reviewedRaw?.architectureId !== 'string') {
-			if (saved) { void context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined); }
+			const lost = lostRunFromSavedActive(saved, Date.now());
+			if (lost) {
+				deployRuns = recordRun(deployRuns, lost);
+				await persistDeployRuns();
+				refreshDeployCenter();
+			}
+			if (saved) { await context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined); }
 			return;
 		}
 		const reviewed: ReviewedPlan = {
@@ -6175,6 +6241,10 @@ export function activate(context: ExtensionContext): void {
 				void cancelSharedDeploymentBatch(action.batchId);
 				return;
 			}
+			if (action.type === 'forgetRun') {
+				forgetDeployRun(action.runId);
+				return;
+			}
 			if (action.type === 'startSharedBatch') {
 				void startSharedDeploymentBatch(action.children);
 				return;
@@ -6211,7 +6281,7 @@ export function activate(context: ExtensionContext): void {
 			if (deployReviewed && deployPhase === 'planned') {
 				const record = cancelledRun(deployReviewed, describeTargets(deployReviewed.plan.targets.map(({ signedInAs: _omit, ...target }) => target), stripSignedInFromVerification(deployReviewed.targetVerification ?? deployReviewed.plan.targetVerification)), Date.now());
 				deployRuns = recordRun(deployRuns, record);
-				void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
+				void persistDeployRuns();
 				deployRunPlan = deployReviewed;
 				deployCancelled = true;
 				deployEndedAt = Date.now();
@@ -8674,6 +8744,9 @@ export function activate(context: ExtensionContext): void {
 		pictures: canvasPictures,
 		architectureRenamed(architectureId, name, oldName) {
 			void canvasPictures.move(`name:${oldName}`, `name:${name}`);
+			deployRuns = renameArchitectureRuns(deployRuns, oldName, name);
+			void persistDeployRuns();
+			refreshDeployCenter();
 			void documents?.architectureRenamed(oldName, name);
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
@@ -8697,6 +8770,12 @@ export function activate(context: ExtensionContext): void {
 		},
 		canvasNotes: (architectureId, name) => canvasNotes(canvas.viewStateFor(architectureId, name), name).filter(note => !note.sticky).length,
 		async architectureDeleted(scope, name, deletedId, keepNotes) {
+			deployRuns = forgetArchitectureRuns(deployRuns, { architectureId: scope.architectureId, architectureName: name });
+			if (deployViewingHistory && !deployRuns.some(run => run.id === deployViewingHistory)) {
+				deployViewingHistory = undefined;
+			}
+			await persistDeployRuns();
+			refreshDeployCenter();
 			const project = projectControllerRef.current?.projectFolder();
 			const folder = project && isPathComponent(name) ? Uri.joinPath(project, 'architectures', name) : undefined;
 			await canvas.closeFor(scope);
@@ -8740,7 +8819,19 @@ export function activate(context: ExtensionContext): void {
 			await canvasPictures.remove(deletedId);
 			if (name) {
 				await context.workspaceState.update(baselineKey(name), undefined);
+				deployRuns = forgetArchitectureRuns(deployRuns, { architectureName: name });
+				if (deployViewingHistory && !deployRuns.some(run => run.id === deployViewingHistory)) {
+					deployViewingHistory = undefined;
+				}
+				await persistDeployRuns();
+				refreshDeployCenter();
 			}
+		},
+		async projectDeleted() {
+			deployRuns = [];
+			deployViewingHistory = undefined;
+			await persistDeployRuns();
+			refreshDeployCenter();
 		},
 		getArchitectureDiagnostics(workspaceId, architectureId) {
 			if (architectureDiagnosticsWorkspace !== workspaceId) {
@@ -9305,7 +9396,8 @@ export function activate(context: ExtensionContext): void {
 				if (revision !== accountRevision[targetProvider]) { return; }
 				const parsed = res.ok ? parseSignInCheck(res.value) : undefined;
 				if (parsed) {
-					clearLiveOfferingsCaches(targetProvider);
+					// A matching sign-in is not a new account. Wiping the size list here made the open picker fetch Azure again.
+					if (parsed.status === 'mismatch') { clearLiveOfferingsCaches(targetProvider); }
 					cloudOpsChecks[targetProvider] = parsed;
 				}
 			} else {

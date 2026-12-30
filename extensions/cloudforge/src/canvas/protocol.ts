@@ -2318,6 +2318,20 @@ export function isOpaqueRecoveryId(value: unknown): value is string {
 	return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 }
 
+/**
+ * A VM size list belongs to the open architecture, not to one file revision.
+ * Removing a NIC changes the source revision and must not throw the list away.
+ * Clearing the offering cache bumps `generation`, and that result is dropped.
+ */
+export function vmSizeListStillCurrent(
+	requested: { readonly workspaceId: string; readonly architectureId: string; readonly generation: number },
+	current: { readonly workspaceId?: string; readonly architectureId?: string; readonly generation: number },
+): boolean {
+	return current.generation === requested.generation
+		&& current.workspaceId === requested.workspaceId
+		&& current.architectureId === requested.architectureId;
+}
+
 export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') {
 		return undefined;

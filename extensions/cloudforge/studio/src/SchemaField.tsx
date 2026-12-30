@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useContext, useId, useState, type ReactNode } from 'react';
 import { LiteralFields } from './LiteralFields.tsx';
 import { ListEntries } from './ListEntries.tsx';
 import type { AttrDef } from './cloudlab-core/catalog/index.ts';
@@ -18,6 +18,7 @@ import { resourceDefinition } from './fixture.ts';
 import type { Architecture, Resource } from './model.ts';
 import { helpTip } from './fieldHelp.ts';
 import { FieldIssueMarker } from './FieldIssueMarker.tsx';
+import { InputContext } from './StudioInputs.tsx';
 import { resourceTitle } from './resourceNaming.ts';
 import { CredentialTools, SealStatus, TypedSecret } from './CredentialTools.tsx';
 import type { CredentialField } from './localCredentials.ts';
@@ -97,6 +98,8 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 				? variableBindingIssue(binding,variables,definition)
 				: unsettled || plainSecret?.accepted || plainSecret?.inFile && sensitive && !value.trim() ? undefined : fieldIssue(value,definition);
 	const variable = variables.find(item=>item.id===binding?.variableId);
+	const inputs = useContext(InputContext);
+	const assigned = !!variable && (!!inputs?.inventory.stored?.includes(variable.name) || !!inputs?.inventory.projectBindings?.includes(variable.name) || !!inputs?.inventory.files?.some(file => !!file.autoLoaded && file.names.includes(variable.name)));
 	const isToggle = definition?.type==='bool' && !definition.options?.length && (!value || value==='true' || value==='false');
 	const fixed = () => { inheritance?.onInherit(false); onBind?.(undefined); if (!mixed) { resourceReference?.onSelect(undefined); } };
 	const props = {id,value,'aria-invalid':!!issue,'aria-required':!!definition?.required,'aria-describedby':id+'-help',onChange:(event:React.ChangeEvent<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>)=>onChange(event.target.value)};
@@ -129,7 +132,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 					<button className="resource-ref-remove" aria-label={'Remove reference ' + expr} title={refBinding.refs.length > 1 ? 'Remove' : 'Use own value'} onClick={() => { const next = refBinding.refs.filter(item => !(item.resourceId === entry.resourceId && item.attribute === entry.attribute)); if (next.length) { resourceReference?.onSelect(next); } else { fixed(); } }}><X size={12} /></button>
 				</div>;
 			})}</div>
-		</div> : binding ? <div className="field-variable-value" id={id} role="group" aria-labelledby={id+'-label'} aria-describedby={id+'-help'}><span className="variable-chip"><Variable size={14}/><span>{variable?(binding?.path?.length?[variable.name,...binding.path].join(' › '):variable.name):'Missing variable'}</span><button aria-label={'Use fixed value for '+name} onClick={()=>onBind?.(undefined)}><X size={12}/></button></span><small>{variable?variablePreview(variable,isSensitiveProperty(name,definition?.sensitive),binding?.path):'Choose a valid input'}</small></div>
+		</div> : binding ? <div className="field-variable-value" id={id} role="group" aria-labelledby={id+'-label'} aria-describedby={id+'-help'}><span className="variable-chip"><Variable size={14}/><span>{variable?(binding?.path?.length?[variable.name,...binding.path].join(' › '):variable.name):'Missing variable'}</span><button aria-label={'Use fixed value for '+name} onClick={()=>onBind?.(undefined)}><X size={12}/></button></span><small>{variable?variablePreview(variable,isSensitiveProperty(name,definition?.sensitive),binding?.path,assigned):'Choose a valid input'}</small></div>
 		: isToggle ? <div className="bool-toggle" id={id} role="radiogroup" aria-labelledby={id+'-label'} aria-describedby={id+'-help'} aria-required={definition?.required||undefined}>{([['','Not set'],['true','Yes'],['false','No']] as const).map(([option,text])=><button key={text} type="button" role="radio" data-state={option||'unset'} aria-checked={value===option} title={option?name+' = '+option:'Leave '+name+' unset (provider decides)'} onClick={()=>onChange(option)}>{text}</button>)}</div>
 		: definition?.type==='bool'||definition?.options?.length ? <select {...props}><option value="">Not set (provider decides)</option>{(definition.options??['true','false']).map(option=><option key={option} value={option}>{definition.type==='bool'?(option==='true'?'Yes':'No'):option}</option>)}{value&&!(definition.options??['true','false']).includes(value)&&<option>{value}</option>}</select>
 		: sensitive ? <div className="sensitive-ref-input"><input id={id} type={sensitiveDraft !== null || plainSecret?.accepted ? 'password' : 'text'} value={sensitiveDisplay} aria-invalid={!!issue} aria-required={!!definition?.required} aria-describedby={id+'-help'} placeholder={plainSecret?.inFile && !value.trim() ? 'Set in the file, hidden here' : 'Type a value, or var.'+suggestedVarName} spellCheck={false} autoComplete="off" onChange={event=>typeSecret(event.target.value)}/>{!unsettled&&!plainSecret?.accepted&&<button type="button" className="quiet-button" onClick={()=>{if(createVariable){createVariable();}else{onChange('var.'+suggestedVarName);}}} title={createVariable?'Creates the sensitive input variable '+suggestedVarName+' and uses it here.':undefined}>{variables.some(variable=>variable.name===suggestedVarName)?'Use':'Create'} sensitive variable (<code>var.{suggestedVarName}</code>)</button>}</div>

@@ -10,7 +10,7 @@
  * reaches the page; the page only posts action names back.
  */
 
-import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, groupTargetDestinations, isDestructive, planCheck, progressCounts, reviewGate, secondsLeft, ungroupedTargetBlockers, type CoordinatorCenterState, type DeploymentCenterState, type RunRecord, type TargetConfigGroup } from './deploymentCenterModel.ts';
+import { ACTION_LABEL, applyLockNotice, canPlan, describeRunState, formatDuration, groupChanges, groupTargetDestinations, isDestructive, planCheck, progressCounts, reviewGate, secondsLeft, ungroupedTargetBlockers, type CoordinatorCenterState, type DeploymentCenterState, type RunRecord, type TargetConfigGroup } from './deploymentCenterModel.ts';
 import { hasNewerWorkspaceEdits, isCoordinatorBatchActive, isCoordinatorBatchTerminal, isCoordinatorRunActive, isCoordinatorRunTerminal, type CoordinatorBatchStatus, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorOperationStatus, type CoordinatorRunSnapshot, type CoordinatorRunStatus } from './coordinatorClient.ts';
 import { describeTargets, isStateSummaryBlocked, type DeploymentInputSummary, type StateSummary, type TargetBlocker, type TargetVerification } from './deployment.ts';
 import { checkLines } from './planChecks.ts';
@@ -617,15 +617,18 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	if (state.finished && state.phase === 'finished') {
 		const run = state.finished;
 		const tone = run.state === 'succeeded' ? 'ok' : 'bad';
-		body = `<div class="result ${tone}" role="status"><strong>${escapeHtml(describeRunState(run.state, run.kind))}</strong><span class="note">${run.state === 'succeeded' ? 'Plan again any time to check the cloud still matches.' : run.state === 'lost' ? 'CloudForge lost track of the run. Check the cloud and plan again before retrying.' : 'Some resources may have changed. Plan again before retrying.'}</span></div>` + body;
+		const again = run.state === 'failed' || run.state === 'interrupted' ? applyLockNotice('finished', run.state) : undefined;
+		const note = run.state === 'succeeded' ? 'Plan again any time to check the cloud still matches.' : run.state === 'lost' ? 'CloudForge lost track of the run. Check the cloud and plan again before retrying.' : run.state === 'cancelled' ? 'This apply was cancelled. Plan again from the saved files when you are ready.' : again ?? 'Some resources may have changed. Plan again before retrying.';
+		body = `<div class="result ${tone}" role="status"><strong>${escapeHtml(describeRunState(run.state, run.kind))}</strong><span class="note">${escapeHtml(note)}</span></div>` + body;
 	}
-	if (state.notice) {
+	const repeated = state.phase === 'finished' && (state.finished?.state === 'failed' || state.finished?.state === 'interrupted') ? applyLockNotice('finished', state.finished.state) : undefined;
+	if (state.notice && state.notice.text !== repeated) {
 		body += `<p class="notice ${state.notice.tone}" role="${state.notice.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(state.notice.text)}</p>`;
 	}
 	// Past runs are listed in the Deployment Studio; here only the last one and the way there.
 	const last = state.history.reduce<RunRecord | undefined>((newest, run) => !newest || run.startedAt > newest.startedAt ? run : newest, undefined);
 	const runCount = state.history.length + (state.coordinator?.runs.length ?? 0) + (state.coordinator?.batches?.length ?? 0);
-	body += `<div class="history-line"><span class="note">${last ? `${escapeHtml(describeRunState(last.state, last.kind))} ${escapeHtml(ago(last.startedAt, state.now))}` : runCount ? 'Past runs of this project' : 'No deployments from this project yet.'}</span>${runCount ? `<button type="button" class="link" data-action="history" title="Look through past runs and delete them, in the Deployment Studio">Run history (${runCount})</button>` : ''}</div>`;
+	body += `<div class="history-line"><span class="note">${last ? `${escapeHtml(describeRunState(last.state, last.kind))} ${escapeHtml(ago(last.startedAt, state.now))}` : runCount ? 'Past runs of this project' : 'No deployments from this project yet.'}</span>${runCount ? `<button type="button" class="link" data-action="history" title="Look through past runs and delete them, in the Deployment Studio. Nothing in the cloud changes.">Run history (${runCount})</button>` : ''}</div>`;
 	body += section('Destroy', `<p class="note">Plans the removal of everything this architecture deployed. You review the list, then confirm in a window that names the account.</p><button type="button" class="danger" data-action="planDestroy"${ready && !busy ? '' : ' disabled'}>Plan destroy…</button>`, { open: false, className: 'danger-zone' });
 
 	let footer: string;
@@ -640,7 +643,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	} else if (state.phase === 'confirming') {
 		footer = '<button type="button" class="primary" disabled>Waiting for your confirmation…</button>';
 	} else if (state.phase === 'running') {
-		footer = `<button type="button" class="primary" disabled>${state.progress?.destroy ? 'Destroying…' : 'Deploying…'}</button><button type="button" class="secondary" data-action="log">Open log</button>`;
+		footer = `<button type="button" class="primary" disabled>${state.progress?.destroy ? 'Destroying…' : 'Deploying…'}</button><button type="button" class="secondary" data-action="log">Open log</button><span class="note">${escapeHtml(applyLockNotice('running') ?? '')}</span>`;
 	} else {
 		footer = `<button type="button" class="primary" data-action="plan"${ready && !busy ? '' : ' disabled'} title="Run a plan you can review before anything changes">${state.phase === 'planning' ? 'Planning…' : 'Plan deployment'}</button><button type="button" class="secondary" data-action="log">Open log</button>`;
 	}
@@ -891,6 +894,8 @@ document.addEventListener('click', event => {
 			vscode.postMessage({ type: 'loadMoreSharedOps', runId: target.dataset.runId, cursor: target.dataset.cursor });
 		} else if (action === 'approveSharedRun') {
 			vscode.postMessage({ type: 'approveSharedRun', runId: target.dataset.runId, planDigest: target.dataset.planDigest });
+		} else if (action === 'forgetRun') {
+			vscode.postMessage({ type: 'forgetRun', runId: target.dataset.runId });
 		} else {
 			vscode.postMessage({ type: action });
 		}

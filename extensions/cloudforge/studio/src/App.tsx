@@ -127,6 +127,7 @@ import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
 import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { acknowledgeSaved, openConflicts, refreshConflicts, withUndecided, type SourceFieldConflict } from './sourceConflicts.ts';
+import { openGraphRefresh } from './graphRefresh.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
 import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, noteAutoSaveFailed, noteAutoSaveReconnected, errorsFromEdit, findingKey, AUTO_SAVE_RETRIES, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
@@ -600,6 +601,13 @@ export function Studio() {
 	const [savePreview, setSavePreview] = useState<HostDraftSavePreview | null>(null);
 	const [saveError, setSaveError] = useState<HostDraftSaveError | null>(null);
 	const [saving, setSaving] = useState(false);
+	const filePulseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const [filePulse, setFilePulse] = useState(false);
+	useEffect(() => () => {
+		if (filePulseTimer.current !== undefined) {
+			clearTimeout(filePulseTimer.current);
+		}
+	}, []);
 	const [saveAllOpen, setSaveAllOpen] = useState(false);
 	const keyboardSaveRef = useRef<() => void>(() => undefined);
 	const reportedDirtyRef = useRef(false);
@@ -930,18 +938,30 @@ export function Studio() {
 			try {
 			switch (incoming.type) {
 				case 'graph': {
-					setStartContext(null);
-					setSketch(null);
-					setSetupOpen(false);
-					sourceValuesRef.current = undefined;
-					setScaffoldInventory(undefined);
-					setSourceValues(undefined);
-					setModuleInspections({});
-					clearFormAttributes();
-					setLiveSchemas({});
-					setSchemaPreviews({});
-					requestedSchemasRef.current.clear();
-					setIdentityReviewAction(undefined);
+					const refresh = openGraphRefresh(hostArchitectureIdRef.current ?? undefined, incoming.graph.architectureId);
+					if (filePulseTimer.current !== undefined) {
+						clearTimeout(filePulseTimer.current);
+					}
+					if (refresh.rebuild) {
+						setFilePulse(false);
+					} else {
+						setFilePulse(true);
+						filePulseTimer.current = setTimeout(() => setFilePulse(false), 2200);
+					}
+					if (refresh.rebuild) {
+						setStartContext(null);
+						setSketch(null);
+						setSetupOpen(false);
+						sourceValuesRef.current = undefined;
+						setScaffoldInventory(undefined);
+						setSourceValues(undefined);
+						setModuleInspections({});
+						clearFormAttributes();
+						setLiveSchemas({});
+						setSchemaPreviews({});
+						requestedSchemasRef.current.clear();
+						setIdentityReviewAction(undefined);
+					}
 					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId || continuesArchitecture(hostGraphRef.current, incoming.graph);
 					if (!sameArch) {
 						setWorkspaceOpen(false);
@@ -1004,36 +1024,45 @@ export function Studio() {
 						projected = { ...projected, architecture: placed.architecture };
 						rebaseBase = placed.base;
 					}
-					liveFileValues.current = undefined;
-					const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
-					liveProjectionRef.current = resetLive;
-					setLiveProjection(resetLive);
-					setEnginePlanReport(null);
-					setEngineInitReport(null);
+					if (refresh.rebuild) {
+						liveFileValues.current = undefined;
+						const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
+						liveProjectionRef.current = resetLive;
+						setLiveProjection(resetLive);
+						setEnginePlanReport(null);
+						setEngineInitReport(null);
+					} else if (liveProjectionRef.current.diskSourceRevision !== incoming.graph.sourceRevision) {
+						const nextLive = { ...liveProjectionRef.current, diskSourceRevision: incoming.graph.sourceRevision };
+						liveProjectionRef.current = nextLive;
+						setLiveProjection(nextLive);
+					}
 					setHasSourceById(projected.hasSourceById);
 					setHostNotice(incoming.notice ?? null);
 					setSaveFileName(defaultTargetTfFile(projected.architecture, incoming.viewState?.selectedId ?? undefined));
-					if (incoming.viewState?.mode) {
-						setMode(incoming.viewState.mode);
-					}
-					if (incoming.viewState?.theme) {
-						setThemeChoice(incoming.viewState.theme === 'workbench' ? 'workbench' : chooseTheme(incoming.viewState.theme, readWorkbenchTheme(true)));
-					}
-					// The host's copy of the view is a moment old: a refresh must not open a closed panel or bring an old view back.
-					if (!sameArch && typeof incoming.viewState?.inspectorOpen === 'boolean') {
-						setInspectorOpen(incoming.viewState.inspectorOpen);
-					}
-					const storedGraph = parseGraphPresentation(incoming.viewState?.graph);
-					if (storedGraph) {
-						presentGraph({ type: 'restore', state: storedGraph });
+					if (refresh.restoreView) {
+						if (incoming.viewState?.mode) {
+							setMode(incoming.viewState.mode);
+						}
+						if (incoming.viewState?.theme) {
+							setThemeChoice(incoming.viewState.theme === 'workbench' ? 'workbench' : chooseTheme(incoming.viewState.theme, readWorkbenchTheme(true)));
+						}
+						if (typeof incoming.viewState?.inspectorOpen === 'boolean') {
+							setInspectorOpen(incoming.viewState.inspectorOpen);
+						}
+						const storedGraph = parseGraphPresentation(incoming.viewState?.graph);
+						if (storedGraph) {
+							presentGraph({ type: 'restore', state: storedGraph });
+						}
+						if (incoming.viewState?.viewports) {
+							viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
+						}
 					}
 					// Stored graph pins carry the ids of their last save; follow them by address like the canvas does.
-					const graphIdMap = new Map([...viewStateIdMap(incoming.graph.nodes, incoming.viewState?.addresses, incoming.renamed), ...idMap]);
+					const graphIdMap = refresh.restoreView
+						? new Map([...viewStateIdMap(incoming.graph.nodes, incoming.viewState?.addresses, incoming.renamed), ...idMap])
+						: idMap;
 					if (graphIdMap.size) {
 						presentGraph({ type: 'rekey', map: graphIdMap });
-					}
-					if (!sameArch && incoming.viewState?.viewports) {
-						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
 					if (sameArch && rebaseBase) {
 						rebaseBase = noteConflicts(rebaseBase, projected.architecture, incoming.graph.sourceRevision, idMap);
@@ -3504,6 +3533,7 @@ export function Studio() {
 		<StudioTheme.Provider value={theme}><InputContext.Provider value={studioInputs}>
 		<WorkingLine/><ExplainDesign.Provider value={hostBridge.isHosted && hostSnapshot ? explainDesign : undefined}><AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><LinkedPages.Provider value={pageStates}><PickProjectPage.Provider value={pickProjectPage}><KanbanContext.Provider value={kanbanHost}><TableContext.Provider value={tables ?? noTables}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
+			{(filePulse || saving || autoCodeSave.phase !== 'idle') && <div className={'studio-file-pulse' + (saving || autoCodeSave.phase !== 'idle' ? ' is-saving' : ' is-settled')} aria-hidden="true" />}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
 				setIdentityReviewAction(undefined);
