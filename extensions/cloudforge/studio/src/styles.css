@@ -1937,8 +1937,9 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .is-floating .architecture-name > input { border-color: transparent; background: transparent; }
 .is-floating .architecture-name > input:hover, .is-floating .architecture-name > input:focus { background: var(--input); }
 .is-floating .topbar-history { display: none; }
-/* The canvas draws past its own edge, under these panels. They stay above that paint at every width.
-   A wide window already did. Below 800px the panels cover the canvas. The band between left them underneath, so the catalogue looked transparent. */
+/* The canvas grid draws past the canvas and onto these panels. The names stay readable; the dots show through.
+   The panels stay above that grid at every width, on a solid fill.
+   A wide window already did. Below 800px the panels cover the canvas. The band between left the list underneath. */
 .is-floating .studio-body .resource-sidebar { margin: 64px 0 12px 10px; border-radius: 12px; z-index: 6; background: var(--panel-solid); }
 .is-floating .studio-body .inspector { margin: 64px 10px 12px 0; border: 1px solid var(--border); border-radius: 12px; z-index: 7; background: var(--panel-solid); }
 @media (max-width: 800px) {
