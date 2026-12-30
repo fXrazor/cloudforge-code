@@ -2,7 +2,7 @@
 
 ## Catalogue stays solid while the canvas is resized, 30 December 2026
 
-Draft on `fXrazor/fix-canvas-panel-paint`. Not merged. No installer.
+Merged to main on Dale's word. No installer.
 
 - The canvas grid draws past the canvas. On the component list the names stay readable and the dots show through. The inspector is drawn after the canvas, so its cards stay solid.
 - Before this, a window between 801px and 1100px wide left the list under that grid. Wider windows already kept the list above it. Narrower windows cover the canvas. The list now stays above the grid at every width, on a solid panel.
