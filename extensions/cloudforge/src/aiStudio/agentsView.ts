@@ -76,6 +76,7 @@ export function renderAgentsBar(bar: AgentsBar): string {
 		...(bar.issueCount > 0 ? [`<option value="fixIssues">Fix issues (${bar.issueCount})</option>`] : []),
 		'<option value="review">Review security &amp; cost</option>',
 		'<option value="tidyCanvas">Tidy &amp; document canvas</option>',
+		'<option value="organizeFiles">Organize .tf files</option>',
 		...(bar.selected ? [`<option value="selectedBlock">Work on ${escapeHtml(bar.selected)}</option>`] : [])
 	].join('');
 	const usageLabel = bar.usage?.percent !== undefined ? `Usage · ${bar.usage.percent}%` : 'Usage';

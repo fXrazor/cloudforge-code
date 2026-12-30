@@ -979,7 +979,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private async launchAgentsTask(raw: string, agent?: string): Promise<void> {
-		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'selectedBlock') { return; }
+		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'organizeFiles' && raw !== 'selectedBlock') { return; }
 		const graph = this.host.getGraph();
 		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
 		const selection = buildSelectionContext(graph, selectedId);

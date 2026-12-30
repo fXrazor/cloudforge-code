@@ -202,7 +202,7 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
 
-export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'selectedBlock';
+export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'organizeFiles' | 'selectedBlock';
 
 export interface AgentChoice {
 	readonly id: string;
@@ -236,14 +236,17 @@ export function agentTaskLaunch(worktree: string, task: AgentQuickTask, context:
 		}
 		case 'fixIssues': {
 			const many = context.issueCount && context.issueCount > 0 ? ` (${context.issueCount} reported)` : '';
-			text = `Inspect the current validation issues and warnings in ${name}${many} with cloudforge_explore, explain what needs fixing, and fix them cleanly in one cloudforge_build call.`;
+			text = `Inspect the current validation issues and warnings in ${name}${many} with cloudforge_review and cloudforge_explore, explain what needs fixing, and fix them cleanly with cloudforge_live_edit if live editing is on, or one cloudforge_build call otherwise.`;
 			break;
 		}
 		case 'tidyCanvas':
-			text = `Call cloudforge_live_canvas with op "look" to inspect ${name}'s layout, overlaps, and crossed lines. Summarize what can be improved, and if live editing is on, tidy the layout and add helpful framing notes.`;
+			text = `Call cloudforge_live_canvas with op "look" to inspect ${name}'s layout, overlaps, and crossed lines. Summarize what can be improved, and if live editing is on, apply layout.suggestedEdits in one edit call (pass show: true if items are off-screen) until remainingHardToRead is 0.`;
+			break;
+		case 'organizeFiles':
+			text = `Inspect how Terraform blocks are organized across files in ${name} with cloudforge_live_read or cloudforge_explore. If live editing is on, move blocks cleanly into topic files (network.tf, security.tf, compute.tf, data.tf, monitoring.tf, modules.tf) using cloudforge_live_edit with op "move" and pass release: true when done. If live editing is off, list the recommended file split and wait for approval.`;
 			break;
 		case 'review':
-			text = `Review ${name} for security risks, reliability gaps, and cost waste using cloudforge_explore. Give concrete, prioritized findings with exact Terraform addresses.`;
+			text = `Review ${name} for security risks, reliability gaps, and cost waste using cloudforge_review and cloudforge_explore. Give concrete, prioritized findings with exact Terraform addresses.`;
 			break;
 	}
 	return {

@@ -386,6 +386,13 @@ test('agents: quick task builder and contextual Agents bar render cleanly and es
 	const fix = agentTaskLaunch('id:wt', 'fixIssues', { architecture: 'Hub', issueCount: 3 })!;
 	assert.equal((fix.params.prompt as { delivery: string }).delivery, 'submit');
 	assert.match((fix.params.prompt as { text: string }).text, /3 reported/);
+	assert.match((fix.params.prompt as { text: string }).text, /cloudforge_review/);
+	const tidy = agentTaskLaunch('id:wt', 'tidyCanvas', { architecture: 'Hub' })!;
+	assert.match((tidy.params.prompt as { text: string }).text, /suggestedEdits/);
+	assert.match((tidy.params.prompt as { text: string }).text, /remainingHardToRead/);
+	const organize = agentTaskLaunch('id:wt', 'organizeFiles', { architecture: 'Hub' })!;
+	assert.equal((organize.params.prompt as { delivery: string }).delivery, 'submit');
+	assert.match((organize.params.prompt as { text: string }).text, /op "move"/);
 
 	assert.equal(renderAgentsBar({ running: false, live: false, activeAgents: 0, pendingChanges: 2, issueCount: 1, hasArchitecture: true }), '');
 	const html = renderAgentsBar({ running: true, live: true, activeAgents: 2, pendingChanges: 3, issueCount: 4, selected: 'azurerm_subnet.<app>', hasArchitecture: true });
@@ -393,6 +400,7 @@ test('agents: quick task builder and contextual Agents bar render cleanly and es
 	assert.match(html, /data-action="agentsReviewChanges"[^>]*>3 changes waiting/);
 	assert.match(html, /Ask about azurerm_subnet\.&lt;app&gt;/);
 	assert.match(html, /Fix issues \(4\)/);
+	assert.match(html, /Organize \.tf files/);
 	assert.match(html, /data-action="agentsCanvas"/);
 });
 
