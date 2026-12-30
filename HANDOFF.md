@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Phase 2 · Personal imports and navigation · draft #203
+
+Codex owns CloudForge Code in E:/CF-live-L1-f102cbc. Branch codex/live-modules-r1 starts at b30b2e7928e on #192. Review #203 against that branch. Follow #191 for the full plan. Dale authorised proceeding with the remaining Phase 1 verification recorded.
+
+- [x] Phase 1 implementation handed off in #192. L1–L4 evidence and limitations are below. A later lightweight rerun passed 25 sync and recovery tests and 50 other checks. The separate formControls rerun hit the imposed 128 MB heap limit and a retry was stopped. Its previous full run passed. Shared Undo across every interleaving remains unproven.
+- [x] R1 implementation f7cb5b97204 and 10d6dac5b3a. src/modules/reference.ts, library.ts and src/extension.ts separate personal import from existing pins. ModuleImport.tsx previews the reference only. No download or module analysis. Saved source storage is unchanged.
+- [x] R2 implementation 10d6dac5b3a and 8e8f25590b0. ResourceCatalogue, QuickAdd and DesignCanvas open the same preview. package.json, package.nls.json, studio/build.ts and moduleLibrary.css retire public entry points and the extra catalogue copy. Keep the personal import webview for file insertion. My modules is collapsed in CloudForge.
+- [x] Eight tests passed sequentially in moduleLibrary.test.ts and editorTabIcons.test.ts. All ten bundled pins remain parseable. Ran syntax transforms of changed TypeScript and in-memory render checks for Git, local and duplicate names. git diff --check and reverse patch check passed. Rollback in reverse commit order as a unit. No Terraform, form definitions, templates, service, discovery or installer edits.
+- [ ] R01–R03 acceptance. On a suitable CI host check both TypeScript projects and existing project round trips, rendered keyboard navigation, focus return, file insertion and Undo. No desktop or large builds on Dale’s PC for this pass. Reverse patch dry run only. Keep #203 draft and retarget after #192 lands.
+- [ ] Next owner M1. Trace the exposed subnet input to a local NIC using a bounded read-only fixture against the backend protocol. Report ambiguous or protected bindings before changing forms. Keep public expansion dormant.
+
 ## Agent settings: Sign-in providers (Google AI Ultra, GitHub Copilot, OpenCode), Popular/More providers, and Preferences screen, 29 December 2026
 
 Antigravity, branch `fXrazor/agent-workspace-providers-and-settings` (on `2655126b3a4`), [PR #189](https://github.com/fXrazor/cloudforge-code/pull/189) paired with [cloudforge-agent PR #44](https://github.com/fXrazor/cloudforge-agent/pull/44) (`fXrazor/more-signin-providers`, `56c0023d`, no installer built). Extension only, under `extensions/cloudforge/src/ai/`, `src/aiStudio/`, and `src/learning/`.
