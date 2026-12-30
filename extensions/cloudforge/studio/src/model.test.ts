@@ -1,3 +1,4 @@
+import { canSaveDirectly } from './directSave.ts';
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { applyTerraformDraft, terraformCode } from './terraformProjection.ts';
 /*---------------------------------------------------------------------------------------------
@@ -1130,4 +1131,30 @@ test('default regions: architecture default wins, fallback otherwise, providers 
 test('imports cannot seed sensitive assignments or private keys into draft history', () => {
 	assert.throws(() => importVariableDraft('password = "sample"', [], 'tfvars'), /protected/i);
 	assert.throws(() => importVariableDraft('public_key = "-----BEGIN PRIVATE KEY-----"', [], 'tfvars'), /protected/i);
+});
+
+test('focused typing is one reversible edit and a different focus starts a new step', () => {
+	const initial = sampleArchitecture();
+	const resource = initial.resources[0];
+	const edit = (name: string, typingGroup: number) => ({ type: 'update' as const, id: resource.id, patch: { name }, typingGroup });
+	const first = historyReducer(createHistory(initial), edit('vm2', 1));
+	const second = historyReducer(first, edit('vm23', 1));
+	assert.equal(second.past.length, 1);
+	const next = historyReducer(second, edit('vm234', 2));
+	const back = historyReducer(next, { type: 'undo' });
+	assert.equal(back.present.resources[0].name, 'vm23');
+	assert.equal(historyReducer(back, { type: 'undo' }).present.resources[0].name, resource.name);
+	assert.equal(historyReducer(back, { type: 'redo' }).present.resources[0].name, 'vm234');
+});
+
+test('direct Save needs a complete matching merge and leaves destructive changes for review', () => {
+	const merge = { updated: ['x.y'], added: [], removed: [], unchanged: 0, preserved: 1, skipped: [] };
+	const file = { fileName: 'vm.tf', created: false, changed: true, addedLines: 1, removedLines: 1, findings: [], merge };
+	const preview = { sourceRevision: 'rev', previewToken: 'token', files: [file] };
+	assert.equal(canSaveDirectly(['vm.tf'], preview), true);
+	assert.equal(canSaveDirectly(['other.tf'], preview), false);
+	assert.equal(canSaveDirectly(['vm.tf', 'extra.tf'], preview), false);
+	for (const change of [{ removed: ['x.y'] }, { skipped: ['x.y'] }, { renamed: [{ from: 'x.y', to: 'x.z' }] }]) {
+		assert.equal(canSaveDirectly(['vm.tf'], { ...preview, files: [{ ...file, merge: { ...merge, ...change } }] }), false);
+	}
 });

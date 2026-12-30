@@ -1087,6 +1087,12 @@ function TerraformIdentifierField({ resource, architecture, dispatch, sourceBack
 		: !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(draft) ? 'Start with a letter or underscore; use letters, numbers, _ and - only.'
 		: architecture?.resources.some(item => item.id !== resource.id && resourceDefinition(item).type === type && terraformIdentifier(item) === draft) ? 'Another ' + type + ' already uses this identifier.' : undefined;
 	const commit = () => { if (!sourceBacked && draft !== undefined && draft !== current && !issue) { dispatch({ type: 'update', id: resource.id, patch: { terraformName: draft } }); } setDraft(undefined); };
+	useEffect(() => {
+		if (sourceBacked || draft === undefined) { return; }
+		const flush = (event: Event) => { if (issue) { event.preventDefault(); } else { commit(); } };
+		document.addEventListener('cloudforge-before-save', flush);
+		return () => document.removeEventListener('cloudforge-before-save', flush);
+	});
 	// Renaming a saved block needs a moved block to keep the deployed resource. Until that is a full,
 	// reviewed feature the canvas does not write one: the identifier of a saved resource is fixed here.
 	const help = sourceBacked

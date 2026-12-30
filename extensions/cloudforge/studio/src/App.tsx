@@ -31,6 +31,9 @@ import { requestAddCloudImport, requestAddTerraform, requestCloudImport, type Ad
 import { exportableArchitecture, withoutPlainSecrets } from './variables.ts';
 import { newShapeColours, shapeSize, type ShapeId } from './shapes.ts';
 import { storedShapeLook } from './shapeLook.ts';
+import { flushSync } from 'react-dom';
+import { evaluateSaveReadiness } from './changeReview.ts';
+import { canSaveDirectly } from './directSave.ts';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
@@ -210,8 +213,22 @@ export function Studio() {
 	useEffect(warmCodeEditor, []);
 	const lastHistoryOpRef = useRef<string>('');
 	const [history, rawDispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
+	// Coalesce typing only while the same control owns focus. A second field,
+	// another focus session or an undo starts a different logical change.
+	const typingGroup = useRef(0);
+	useEffect(() => {
+		const separate = () => { typingGroup.current++; };
+		document.addEventListener('focusin', separate);
+		return () => document.removeEventListener('focusin', separate);
+	}, []);
 	const dispatch = useCallback((action: Action) => {
 		lastHistoryOpRef.current = action.type;
+		const field = document.activeElement;
+		if (action.type === 'update' && (field instanceof HTMLTextAreaElement ||
+			(field instanceof HTMLInputElement && ['text', 'number', 'search', 'url', 'email'].includes(field.type)))) {
+			rawDispatch({ ...action, typingGroup: typingGroup.current });
+			return;
+		}
 		rawDispatch(action);
 	}, []);
 	// The browser version keeps the drawing over a reload; an emptied canvas brings the sample back.
@@ -601,6 +618,8 @@ export function Studio() {
 	const [saveError, setSaveError] = useState<HostDraftSaveError | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveAllOpen, setSaveAllOpen] = useState(false);
+	const autoSaveEnabled = useRef(false);
+	const saveAgain = useRef<{ scope: string | undefined; state: Architecture } | undefined>(undefined);
 	const keyboardSaveRef = useRef<() => void>(() => undefined);
 	const reportedDirtyRef = useRef(false);
 	const [saveAllFiles, setSaveAllFiles] = useState<readonly string[]>([]);
@@ -680,6 +699,8 @@ export function Studio() {
 		void import('./documents/keepSource.ts').then(({ keepSource }) => { const { send, show } = projectPages.written(architectureRef.current, keepSource); send.forEach(message => hostBridge.post(message)); if (show.length) { dispatch({ type: 'pageText', pages: show }); } });
 	}, [hostBridge, history.present, projectPages]);
 	/** The canvas a save-all preview was built from, so a no-op result can clear that canvas only. */
+	const draftCheckedRef = useRef<Architecture | null>(null);
+	const directSaveFiles = useRef<readonly string[] | undefined>(undefined);
 	const saveAllCheckedRef = useRef<Architecture | null>(null);
 	const hostArchitectureIdRef = useRef<string | null>(null);
 	useEffect(() => {
@@ -1336,6 +1357,9 @@ export function Studio() {
 						rebaseBase = placed.base;
 					}
 					nativeProjectionBase.current = nextBaseline;
+					// An editor echo already represented by the current canvas must not erase its Undo step.
+					if (!idMap.size && JSON.stringify(architectureRef.current.variables) === JSON.stringify(nextBaseline.variables) &&
+						terraformCode(architectureRef.current) === terraformCode(nextBaseline)) { break; }
 					dispatch({
 						type: 'rebase',
 						architecture: nextBaseline,
@@ -1723,13 +1747,28 @@ export function Studio() {
 						setSaveDialogOpen(false);
 						setSavePreview(null);
 						setSaveError(null);
-						savedFilesRef.current = { state: architectureRef.current, files: new Set([incoming.result.applied.fileName]) };
+						savedFilesRef.current = { state: draftCheckedRef.current ?? architectureRef.current, files: new Set([incoming.result.applied.fileName]) };
 						setMessage('Saved ' + incoming.result.applied.fileName + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
 					} else {
 						setSaveError(incoming.result.error);
 					}
 					break;
-				case 'saveAllPreview':
+				case 'saveAllPreview': {
+					const direct = directSaveFiles.current;
+					directSaveFiles.current = undefined;
+					if (direct) {
+						const preview = incoming.result.ok && incoming.result.preview;
+						if (preview && canSaveDirectly(direct, preview) && saveAllCheckedRef.current === architectureRef.current &&
+							evaluateSaveReadiness({
+								targetFiles: direct, diskSourceRevision: hostGraphRef.current?.sourceRevision,
+								previewSourceRevision: preview.sourceRevision, hasPreview: true, busy: false,
+								liveProjection: liveProjectionRef.current, pendingConflicts: pendingConflictsRef.current,
+							}).canSave) {
+							hostBridge.post({ type: 'applySaveAll', previewToken: preview.previewToken });
+							break;
+						}
+						setSaveAllOpen(true);
+					}
 					setSaving(false);
 					if (incoming.result.ok) {
 						const preview = incoming.result.preview;
@@ -1753,6 +1792,7 @@ export function Studio() {
 						setSaveAllError(incoming.result.error);
 					}
 					break;
+				}
 				case 'blockMovePreview':
 					setOrganiseBusy(false);
 					if (incoming.result.ok) {
@@ -1821,7 +1861,7 @@ export function Studio() {
 						setSaveAllOpen(false);
 						setSaveAllPreview(null);
 						setSaveAllError(null);
-						savedFilesRef.current = { state: architectureRef.current, files: new Set(incoming.result.applied.files.map(file => file.fileName)) };
+						savedFilesRef.current = { state: saveAllCheckedRef.current ?? architectureRef.current, files: new Set(incoming.result.applied.files.map(file => file.fileName)) };
 						const savedList = incoming.result.applied.files.map(file => file.fileName).join(', ');
 						const deferredSuffix = remaining.length > 0
 							? ` · ${remaining.length} pending for next Save (${remaining.join(', ')})`
@@ -1829,6 +1869,7 @@ export function Studio() {
 						setMessage('Saved ' + savedList + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8) + deferredSuffix);
 					} else {
 						setSaveAllError(incoming.result.error);
+						setSaveAllOpen(true);
 					}
 					break;
 				case 'runValidation':
@@ -1894,8 +1935,18 @@ export function Studio() {
 				case 'editCommand':
 					runEditCommand(incoming.command);
 					break;
+				case 'editorSaved':
+					directSaveFiles.current = undefined;
+					setSaving(false);
+					setMessage('Saved ' + incoming.fileName + ' in the editor.');
+					break;
+				case 'autoSaveSetting':
+					autoSaveEnabled.current = incoming.enabled;
+					break;
 				case 'requestSave':
-					keyboardSaveRef.current();
+					if (flushSync(() => document.dispatchEvent(new Event('cloudforge-before-save', { cancelable: true })))) {
+						keyboardSaveRef.current();
+					}
 					break;
 			}
 			} catch (err) {
@@ -2200,6 +2251,7 @@ export function Studio() {
 		const targetFile = requestedFileName ?? defaultTargetTfFile(architecture, selectedId || undefined);
 		const payload = buildDraftSavePayload(architecture, targetFile, selectedId || undefined, hostSnapshot, hostBaseline);
 		setSaveFileName(payload.fileName);
+		draftCheckedRef.current = architecture;
 		setSaveContents(payload.contents);
 		setSavePreview(null);
 		setSaveError(null);
@@ -2268,12 +2320,25 @@ export function Studio() {
 		// The refreshed files have to reach the canvas first.
 		if (retry) { setTimeout(() => startAutoCodeSaveRef.current(), 300); } else { startAutoCodeSaveRef.current(); }
 	};
+	const syncEditor = useCallback((draft: Architecture, fileName: string) => {
+		const graph = hostGraphRef.current;
+		if (!graph || !hostBaselineRef.current || pendingConflictsRef.current.length) { return; }
+		const baseline = hostBaselineRef.current;
+		const payload = buildDraftSavePayload(draft, fileName, undefined, graph, baseline);
+		// Undo can restore the baseline object itself. A disk save omits its base
+		// in this case, but the open editor still needs the inverse change.
+		const baseContents = draft === baseline ? payload.contents : payload.baseContents;
+		if (payload.allowSecrets || payload.removeAddresses.length || payload.renames.length || !baseContents) { return; }
+		hostBridge.post({ type: 'syncEditor', sourceRevision: graph.sourceRevision, fileName,
+			contents: payload.contents, baseContents });
+	}, [hostBridge]);
 	const autoApplyCode = useCallback((nextArchitecture: Architecture, fileName: string, resourceId?: string) => {
+		if (!autoSaveEnabled.current) { syncEditor(nextArchitecture, fileName); return; }
 		// Q02 / TF-01: coalesce per file and bind to the originating workspace/architecture scope.
 		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
 		updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { architecture: nextArchitecture, fileName, ...(resourceId ? { resourceId } : {}), ...(scopeKey ? { scopeKey } : {}) }));
 		startAutoCodeSave();
-	}, [startAutoCodeSave, updateAutoCodeSave]);
+	}, [startAutoCodeSave, updateAutoCodeSave, syncEditor]);
 	useEffect(() => { if (!saveDialogOpen && !saveAllOpen) { startAutoCodeSave(); } }, [saveDialogOpen, saveAllOpen, startAutoCodeSave, pendingConflicts, liveProjection.dirtyFiles, liveProjection.invalidFiles, sourceMeta.variables]);
 	useEffect(() => {
 		// Q03: drain the next queued file only once the acknowledged disk revision is observed.
@@ -2312,6 +2377,10 @@ export function Studio() {
 						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, blocker: blockers[0], detail: `This edit is not in the file yet, because of ${owner ? resourceTitle(owner, current) + ': ' : ''}${blockers[0].message}${blockers.length > 1 ? ` (and ${blockers.length - 1} more)` : ''}` });
 						continue;
 					}
+					if (!autoSaveEnabled.current) {
+						if (!editedVariables?.has(fileName)) { syncEditor(current, fileName); }
+						continue;
+					}
 					const variableFile = editedVariables?.has(fileName) || autoCodeSaveRef.current.pending.some(request => request.fileName === fileName && request.variableFile);
 					updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { fileName, scopeKey, variableFile }));
 				}
@@ -2319,7 +2388,7 @@ export function Studio() {
 			}, 600);
 		}
 		dispatch(action);
-	}, [hostBridge.isHosted, cancelLiveEditBatch, updateAutoCodeSave]);
+	}, [hostBridge.isHosted, cancelLiveEditBatch, updateAutoCodeSave, syncEditor]);
 
 	const selectDraftSaveProjectFile = useCallback((nextFileName: string) => {
 		if (!hostBridge.isHosted) {
@@ -2327,6 +2396,7 @@ export function Studio() {
 		}
 		const payload = buildDraftSavePayload(architecture, nextFileName, selectedId || undefined, hostSnapshot, hostBaseline);
 		setSaveFileName(payload.fileName);
+		draftCheckedRef.current = architecture;
 		setSaveContents(payload.contents);
 		setSavePreview(null);
 		setSaveError(null);
@@ -2339,6 +2409,7 @@ export function Studio() {
 			return;
 		}
 		const payload = buildDraftSavePayload(architecture, saveFileName, selectedId || undefined, hostSnapshot, hostBaseline);
+		draftCheckedRef.current = architecture;
 		setSaveContents(payload.contents);
 		setSavePreview(null);
 		setSaveError(null);
@@ -2361,12 +2432,14 @@ export function Studio() {
 
 	const projectFileAdditions = useMemo(() => hostSnapshot ? missingProjectFiles(architecture, scaffoldInventory) : [], [architecture, scaffoldInventory, hostSnapshot]);
 
-	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles) => {
+	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles, direct = false) => {
+		directSaveFiles.current = undefined;
 		recoveringRef.current = false;
 		saveAllCheckedRef.current = architecture;
 		// Without the file's declarations a variable change cannot be written; say so rather than drop it.
 		if (hostBaseline && !sourceValuesRef.current?.variables && JSON.stringify(hostBaseline.variables ?? []) !== JSON.stringify(architecture.variables ?? [])) {
 			setSaving(false);
+			setSaveAllOpen(true);
 			setSaveAllError({ code: 'VARIABLES_UNREAD', message: 'Variable changes cannot be saved because the project files could not be read. Reload the architecture and try again.' });
 			return;
 		}
@@ -2379,11 +2452,18 @@ export function Studio() {
 		setSaveAllError(null);
 		if (!planned.batchFiles.length) {
 			setSaving(false);
+			setSaveAllOpen(true);
 			setSaveAllError({ code: 'NO_CHANGES', message: 'The canvas has no unsaved changes to Terraform files.' });
 			return;
 		}
+		if (direct && !planned.deferredFileNames.length && planned.batchFiles.every(file =>
+			!file.allowSecrets && !file.removeAddresses?.length && !file.renames?.length)) {
+			directSaveFiles.current = planned.batchFiles.map(file => file.fileName);
+		} else {
+			setSaveAllOpen(true);
+		}
 		setSaving(true);
-		hostBridge.post({ type: 'requestSaveAllPreview', files: planned.batchFiles });
+		hostBridge.post({ type: 'requestSaveAllPreview', files: planned.batchFiles, ...(directSaveFiles.current ? { direct: true } : {}) });
 	}, [hostBridge, architecture, hostSnapshot, hostBaseline, addProjectFiles, projectFileAdditions]);
 
 	const toggleProjectFiles = useCallback((include: boolean) => {
@@ -2406,9 +2486,9 @@ export function Studio() {
 		|| liveProjection.status === 'stale'
 		? liveProjection.status
 		: undefined;
-	const adviceKey = hostSnapshot ? hostSnapshot.architectureId + ':' + (organiseAdvice?.fileName ?? '') : '';
-	// Dismissed advice returns once the file has grown by another ten blocks.
-	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && (adviceDismissed[adviceKey] === undefined || organiseAdvice.count >= adviceDismissed[adviceKey] + 10);
+	const adviceKey = hostSnapshot ? 'project:' + hostSnapshot.workspaceId : '';
+	// Organise files remains available in the menu after dismissal.
+	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && adviceDismissed[adviceKey] === undefined;
 	const dismissOrganiseAdvice = useCallback(() => {
 		if (!organiseAdvice) { return; }
 		setAdviceDismissed(current => {
@@ -2582,15 +2662,29 @@ export function Studio() {
 		hostBridge.post({ type: 'createProjectFromSetup', setup });
 	}, [hostBridge]);
 
-	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
+	// A keyboard save uses the same guarded preview. Keep explicit review available from the menu.
 	keyboardSaveRef.current = () => {
 		if (!hostSnapshot && drawing && sketchRef.current) { keepSketch(); return; }
-		if (hostSnapshot && !changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length && !projectFileAdditions.length) {
+		if (saveAllOpen || saveDialogOpen || organiseOpen) { return; }
+		if (saving) { saveAgain.current = { scope: autoSaveScopeKey(hostSnapshot), state: architecture }; return; }
+		if (!hostSnapshot || pendingConflictsRef.current.length) { openSave(); return; }
+		if (!changedFilePayloads(architecture, hostSnapshot, hostBaseline, sourceValuesRef.current?.variables).length) {
 			setMessage('Nothing to save: the Terraform files already match the canvas.');
 			return;
 		}
-		openSave();
+		cancelLiveEditBatch();
+		requestSaveAll(false, true);
 	};
+
+	// A second Save while a write is in flight belongs to that architecture only.
+	useEffect(() => {
+		if (saving || !saveAgain.current) { return; }
+		const { scope, state } = saveAgain.current;
+		saveAgain.current = undefined;
+		if (scope && scope === autoSaveScopeKey(hostSnapshot) && state === architectureRef.current && !saveAllOpen && !saveDialogOpen) {
+			keyboardSaveRef.current();
+		}
+	}, [saving, hostSnapshot, saveAllOpen, saveDialogOpen]);
 
 	// Tell VS Code whether the canvas has Terraform changes the files don't have yet, so its tab shows a dot.
 	useEffect(() => {
@@ -2607,7 +2701,7 @@ export function Studio() {
 				reportedDirtyRef.current = dirty;
 				hostBridge.post({ type: 'dirtyState', dirty });
 			}
-		}, 400);
+		}, 0);
 		return () => clearTimeout(timer);
 	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
 
@@ -2618,7 +2712,7 @@ export function Studio() {
 			return;
 		}
 		const timer = setTimeout(() => {
-			const files = planSaveAllBatch(changedFilePayloads(withoutPlainSecrets(architecture), hostSnapshot, hostBaseline && withoutPlainSecrets(hostBaseline), sourceValuesRef.current?.variables), []).batchFiles;
+			const files = planSaveAllBatch(changedFilePayloads(withoutPlainSecrets(architecture), hostSnapshot, hostBaseline && withoutPlainSecrets(hostBaseline), sourceValuesRef.current?.variables), []).allFiles;
 			const signature = files.length ? JSON.stringify(files) : '';
 			if (signature === backupSentRef.current) {
 				return;
@@ -2939,7 +3033,7 @@ export function Studio() {
 			// text and never reaches this stack.
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			dispatch({ type: action });
+			dispatchLiveCanvasEdit({ type: action });
 		}
 		window.addEventListener('keydown', handleKey, true);
 		return () => window.removeEventListener('keydown', handleKey, true);
@@ -3484,7 +3578,7 @@ export function Studio() {
 			}}/>}
 			<VisualTopbar architecture={architecture} exported={exported} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
      libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount - inputsNeeded} inputsNeeded={inputsNeeded} onInputs={() => { setInspectorOpen(true); setInspectorCategory('variables'); setDetailTab('form'); }} onIssues={showIssues} onDeployPanel={showDeploy}
-     onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
+     onUndo={() => dispatchLiveCanvasEdit({ type: 'undo' })} onRedo={() => dispatchLiveCanvasEdit({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setThemeChoice(chooseTheme(theme === 'light' ? 'dark' : 'light', followedTheme))}
 				onRename={renameArchitecture}
 				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle} onOpenDocument={file => { void file.text().then(receiveDocument); }} onDatabaseText={() => { setDocumentOpen(false); setSchemaOpen({}); }} onImportDrawing={file => { void file.text().then(text => isDrawio(text) ? addDrawio(text) : /\.(?:sql|dbml|mmd)$/i.test(file.name) ? addDrawingText(text) : 'That is not a draw.io file.').then(wrong => { if (wrong) { setMessage(wrong); } }); }}
@@ -3660,7 +3754,7 @@ export function Studio() {
 			{notice && <div key={notice.id} className={'studio-action-status' + (notice.tone === 'added' ? ' is-added' : notice.tone === 'error' ? ' is-error' : '') + (notice.canUndo && history.past.length ? ' has-action' : '')} role={notice.tone === 'error' ? 'alert' : 'status'} onMouseEnter={() => setNoticePinned(true)} onMouseLeave={() => setNoticePinned(false)} onFocus={() => setNoticePinned(true)} onBlur={() => setNoticePinned(false)}>
 				{statusText.endsWith('…') ? <LoaderCircle size={13} className="spin" aria-hidden="true"/> : (notice.tone === 'added' || notice.tone === 'error') && <span className="studio-status-dot" aria-hidden="true"/>}
 				<span>{statusText}</span>
-				{notice.canUndo && history.past.length > 0 && <button type="button" className="studio-status-undo" onClick={() => { dispatch({ type: 'undo' }); setNotice(null); setNoticePinned(false); }}>Undo</button>}
+				{notice.canUndo && history.past.length > 0 && <button type="button" className="studio-status-undo" onClick={() => { dispatchLiveCanvasEdit({ type: 'undo' }); setNotice(null); setNoticePinned(false); }}>Undo</button>}
 			</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
 			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
 			{workspaceResource && <ResourceWorkspace onOpenTerraform={hostSnapshot ? fileName => hostBridge.post({ type: 'openSourceLocation', fileName, sourceRevision: hostSnapshot.sourceRevision }) : undefined} saveFeedback={saveFeedback} formDispatch={dispatchLiveCanvasEdit} open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={hostBridge.isHosted ? { byLocation: azureVmSizesByLocation, onLoad: requestAzureVmSizes, pricesByLocation: azureVmPricesByLocation, onLoadPrices: requestAzureVmPrices } : undefined} azureAksOfferings={hostBridge.isHosted ? { byLocation: azureAksVersionsByLocation, onLoad: requestAzureAksVersions } : undefined} azureDiskOfferings={hostBridge.isHosted ? { byLocation: azureDiskSkusByLocation, onLoad: requestAzureDiskSkus } : undefined} azureVmImageOfferings={hostBridge.isHosted ? { byLocation: azureVmImagesByLocation, onLoad: requestAzureVmImages } : undefined} awsInstanceTypeOfferings={hostBridge.isHosted ? { byRegion: awsInstanceTypesByRegion, onLoad: requestAwsInstanceTypes } : undefined} awsEksOfferings={hostBridge.isHosted ? { byRegion: awsEksVersionsByRegion, onLoad: requestAwsEksVersions } : undefined} gcpMachineTypeOfferings={hostBridge.isHosted ? { byLocation: gcpMachineTypesByLocation, onLoad: requestGcpMachineTypes } : undefined} gcpGkeOfferings={hostBridge.isHosted ? { byLocation: gcpGkeVersionsByLocation, onLoad: requestGcpGkeVersions } : undefined} azurePostgresOfferings={hostBridge.isHosted ? { byLocation: azurePostgresSkusByLocation, onLoad: requestAzurePostgresSkus } : undefined} awsRdsOfferings={hostBridge.isHosted ? { byKey: awsRdsOfferingsByKey, onLoad: requestAwsRdsOfferings } : undefined} gcpSqlOfferings={hostBridge.isHosted ? { byLocation: gcpSqlTiersByLocation, onLoad: requestGcpSqlTiers } : undefined} azureStorageOfferings={hostBridge.isHosted ? { byLocation: azureStorageSkusByLocation, onLoad: requestAzureStorageSkus } : undefined} awsAzOfferings={hostBridge.isHosted ? { byRegion: awsAzsByRegion, onLoad: requestAwsAvailabilityZones } : undefined} gcpZoneOfferings={hostBridge.isHosted ? { byLocation: gcpZonesByLocation, onLoad: requestGcpZones } : undefined} liveInventoryOfferings={hostBridge.isHosted ? { azureResourceGroups: azureResourceGroupsState, onLoadAzureResourceGroups: requestAzureResourceGroups, awsVpcsByRegion, onLoadAwsVpcs: requestAwsVpcs, gcpNetworks: gcpNetworksState, onLoadGcpNetworks: requestGcpNetworks } : undefined} existingCloud={hostBridge.isHosted ? { byType: azureExistingByType, onLoad: requestAzureExistingResources, onUse: chooseExistingCloudResource } : undefined} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}

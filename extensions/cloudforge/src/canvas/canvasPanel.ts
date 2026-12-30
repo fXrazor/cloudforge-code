@@ -127,6 +127,8 @@ export interface CanvasPanelHost {
 		onUpdate: (run: ValidationRun) => void
 	): Promise<{ readonly handled: boolean; readonly errorCode?: string }>;
 	onCancelValidation?(): Promise<void>;
+	onSaveMirror?(graph: CanvasGraphSnapshot, file: SaveAllFile): Promise<boolean>;
+	onSyncEditor?(graph: CanvasGraphSnapshot, fileName: string, contents: string, baseContents: string): Promise<void>;
 	onPreviewDraftSave?(
 		workspaceId: string,
 		architectureId: string,
@@ -346,6 +348,7 @@ const AGENT_CANVAS_TIMEOUT_MS = 8_000;
 export class CloudForgeCanvasPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
+	private keyboardSaveUntil = 0;
 	/** Kept so a reloaded Studio shows the deployment again without waiting for the next poll. */
 	private deployment: DeploymentView | undefined;
 	private cloudDrift: CloudDriftView | undefined;
@@ -467,6 +470,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!this.panel?.active || !this.ready) {
 			return false;
 		}
+		this.keyboardSaveUntil = Date.now() + 3000;
 		this.post({ type: 'requestSave' });
 		return true;
 	}
@@ -854,6 +858,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.ready = false;
 		panel.webview.html = this.buildHtml(panel.webview, studioAvailable);
 
+		const settingsListener = workspace.onDidChangeConfiguration(event => {
+			if (this.ready && event.affectsConfiguration('files.autoSave')) { this.postAutoSaveSetting(); }
+		});
 		const messageListener = panel.webview.onDidReceiveMessage(raw => {
 			// A number comes along when somebody clicked for it. It goes back when the work is done, so that the control stops moving.
 			const { work, ...rest } = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>; const asked = typeof work === 'number';
@@ -878,6 +885,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.panel = undefined;
 				this.ready = false;
 			}
+			settingsListener.dispose();
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
@@ -1098,6 +1106,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		switch (message.type) {
 			case 'ready':
 				this.ready = true;
+				this.postAutoSaveSetting();
 				this.studioShown = false;
 				await this.host.onCanvasPages?.(this, '');
 				this.postCurrentState();
@@ -1262,6 +1271,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'cancelValidation':
 				await this.host.onCancelValidation?.();
 				return;
+			case 'syncEditor':
+				if (this.graph && this.graph.sourceRevision === message.sourceRevision) {
+					await this.host.onSyncEditor?.(this.graph, message.fileName, message.contents, message.baseContents);
+				}
+				return;
 			case 'requestDraftSavePreview': {
 				const graph = this.graph;
 				if (!graph || !this.host.onPreviewDraftSave) {
@@ -1352,6 +1366,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 						type: 'saveAllPreview',
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Saving several files at once is not available in this window.') } },
 					});
+					return;
+				}
+				const keyboard = this.keyboardSaveUntil >= Date.now();
+				this.keyboardSaveUntil = 0;
+				if (keyboard && message.direct && message.files.length === 1 &&
+					await this.host.onSaveMirror?.(graph, message.files[0])) {
+					if (this.isSameArchitecture(graph)) { this.post({ type: 'editorSaved', fileName: message.files[0].fileName }); }
 					return;
 				}
 				const result = await this.host.onPreviewSaveAll(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.files);
@@ -2317,6 +2338,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 		}
+	}
+
+	private postAutoSaveSetting(): void {
+		this.post({ type: 'autoSaveSetting', enabled: workspace.getConfiguration('files').get('autoSave', 'off' as string) !== 'off' });
 	}
 
 	private postCurrentState(clear = false): void {

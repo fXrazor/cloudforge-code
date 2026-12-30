@@ -45,22 +45,31 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
   const timer=setTimeout(() => { lastRequest.current=key; onRequestSchemaPreview(resource.id,draft); },400);
   return () => clearTimeout(timer);
  },[hidden,draft,resource,onRequestSchemaPreview,liveSchema?.selection]);
- const record=drafts[draftId];
+ // A completed draft must follow later form edits, native Undo and refreshed HCL.
+ const savedDraft=drafts[draftId];
+ const record=savedDraft && savedDraft.text !== savedDraft.base ? savedDraft : undefined;
  const text=record?.text ?? source;
  const stale=!hidden && !!record && record.base !== source;
  const dirty=!!record && text !== record.base;
  function reload() { setReview(undefined); setDrafts(values=>{const next={...values};delete next[draftId];return next;}); }
- function apply() {
+ function apply(fromSave = false) {
   if(stale) { setDrafts(values=>({...values,[draftId]:{base:record!.base,text,error:'The form changed. Reload before applying code edits.'}})); return; }
   try {
    if (!dirty) { return; }
    const resources=applyTerraformDraft(architecture,text,resource?.id,resource?{allowAdditional:true,schema:liveSchema}:undefined);
    if (resources.some(resource=>hasTerraformExtras(resource.terraformExtras)) || additional) { setReview({draftId,base:source,text,resources,architecture}); return; }
    dispatch({type:'applyResourceCode',resources});
-   onAutoApply?.({...architecture,resources:architecture.resources.map(item=>resources.find(next=>next.id===item.id)??item)},targetFileName,resource?.id);
+   if (!fromSave) { onAutoApply?.({...architecture,resources:architecture.resources.map(item=>resources.find(next=>next.id===item.id)??item)},targetFileName,resource?.id); }
    reload();
+   return true;
   } catch(error) {setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text,error:error instanceof Error?error.message:'Correct the Terraform syntax.'}}));}
  }
+ useEffect(() => {
+  if (hidden || !dirty) { return; }
+  const flush = (event: Event) => { if (!apply(true)) { event.preventDefault(); } };
+  document.addEventListener('cloudforge-before-save', flush);
+  return () => document.removeEventListener('cloudforge-before-save', flush);
+ });
  function applyAutomatically() {
   if (!dirty || stale || additional) { return; }
   try {
@@ -70,9 +79,8 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
     return;
    }
    const nextArchitecture={...architecture,resources:architecture.resources.map(item=>resources.find(next=>next.id===item.id)??item)};
-   const nextSource=terraformCode(nextArchitecture,resource?.id,undefined,liveSchemas);
    dispatch({type:'applyResourceCode',resources});
-   setDrafts(values=>({...values,[draftId]:{base:nextSource,text:nextSource,error:''}}));
+   reload();
    onAutoApply?.(nextArchitecture,targetFileName,resource?.id);
   } catch(error) {
    setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text,error:error instanceof Error?error.message:'Correct the Terraform syntax.'}}));
@@ -88,7 +96,7 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
  const changedByAgent=!!old && text === source && old.after === source && old.code !== source;
  const marked=useMemo(() => changedByAgent ? changedLines(old!.code,source) : [],[changedByAgent,old,source]);
  const actions = <div className="resource-code-actions">
-   {dirty&&<><span className="shell-count">Waiting for valid code</span><button onClick={reload}>Discard</button>{(!!record?.error||additional)&&<button disabled={stale} onClick={apply}>{record?.error||additional?'Review':'Apply'}</button>}</>}
+   {dirty&&<><span className="shell-count">Waiting for valid code</span><button onClick={reload}>Discard</button>{(!!record?.error||additional)&&<button disabled={stale} onClick={()=>apply()}>{record?.error||additional?'Review':'Apply'}</button>}</>}
    {hasSource && onOpenSource && <button type="button" className="quiet-button" title={'Open ' + fileLabel + ' in editor'} onClick={onOpenSource}><FileCode2 size={13} /><span>Open</span></button>}
    {onSaveFile && <button type="button" className="quiet-button" disabled={dirty} title={dirty?'Apply the code draft before saving':'Save changes to ' + targetFileName + ' in project'} onClick={() => onSaveFile(targetFileName)}><Save size={13} /><span>Save</span></button>}
   </div>;

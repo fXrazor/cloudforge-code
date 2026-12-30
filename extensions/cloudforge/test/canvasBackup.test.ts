@@ -38,3 +38,12 @@ test('canvasBackup messages: files, clear, and recovered clear', () => {
 	assert.equal(parsed?.type === 'canvasBackup' ? parsed.files[0].fileName : '', 'network.tf');
 	assert.equal(parseWebviewMessage({ type: 'canvasBackup', files: [{ fileName: '../x.tf', contents: '' }] }), undefined);
 });
+
+test('a seventeenth draft survives backup without raising the guarded write limit', () => {
+	const files = Array.from({ length: 17 }, (_, i) => ({ ...file, fileName: 'network' + i + '.tf' }));
+	const backup = parseWebviewMessage({ type: 'canvasBackup', files });
+	assert.equal(backup?.type === 'canvasBackup' && backup.files.length, 17);
+	assert.equal(parseWebviewMessage({ type: 'requestSaveAllPreview', files }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'canvasBackup', files: [...files, files[0]] }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'canvasBackup', files: [{ ...file, allowSecrets: true }] }), undefined);
+});

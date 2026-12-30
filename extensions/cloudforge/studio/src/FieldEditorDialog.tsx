@@ -36,7 +36,7 @@ export function TerraformField({ id, labelId, name, definition, terraform, alter
 	const target = summary.resource;
 	const label = fieldLabel(name);
 	return <div className="terraform-configured" id={id} ref={row} role="group" aria-labelledby={labelId} aria-describedby={id + '-help'}>
-		{suffix && onChange && <NameSuffix key={expression} suffix={suffix} onChange={onChange}/>}
+		{suffix && onChange && <NameSuffix key={id + suffix.prefix} suffix={suffix} onChange={onChange}/>}
 		<div className="configured-row">
 			{target ? <img src={'./assets/' + resourceDefinition(target).icon} alt=""/> : <Braces size={14} aria-hidden="true"/>}
 			<span className="configured-row-text" title={expression}>{summary.code ? <code>{summary.title}</code> : <strong>{summary.title}</strong>}{summary.detail && <small>{summary.code && preview !== undefined ? '= ' : ''}{summary.detail}</small>}{resolvedValue && preview === undefined && <small>= {resolvedValue}</small>}</span>
