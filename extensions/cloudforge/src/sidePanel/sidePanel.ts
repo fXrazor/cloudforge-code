@@ -1319,8 +1319,17 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				if (workspaceId !== data.workspaceId()) { return; }
 				if ('error' in key) { void window.showErrorMessage(key.error); return; }
 				await data.refreshProjectSecrets(workspaceId);
-				const copy = l10n.t('Copy Public Key');
-				if (await window.showInformationMessage(key.created ? l10n.t('Made the SSH key {0}. The private key stays in CloudForge.', name) : l10n.t('The SSH key {0} was there already and has not changed.', name), copy) === copy) { await env.clipboard.writeText(key.publicKey); }
+				const copy = l10n.t('Copy public key');
+				const save = l10n.t('Save to .ssh');
+				const script = l10n.t('Add script');
+				const choice = await window.showInformationMessage(key.created ? l10n.t('Made the SSH key {0}. The private key stays in CloudForge on this computer. It is not in the project, and it is not given to an agent.', name) : l10n.t('The SSH key {0} was already in CloudForge and has not changed.', name), copy, save, script);
+				if (workspaceId !== data.workspaceId()) { return; }
+				if (choice === copy) { await env.clipboard.writeText(key.publicKey); }
+				else if (choice === save) { await saveSshKey((method, params) => host.callService<unknown>(method, { workspaceId, ...params }), key.secretId, name); }
+				else if (choice === script) {
+					const folder = host.projectFolder?.();
+					if (folder) { await addSecretScripts(context.extensionUri, folder, { name, rsa: kind.algorithm === 'rsa4096' }); }
+				}
 				return;
 			}
 			case 'addSecretScripts': {
