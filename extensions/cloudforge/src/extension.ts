@@ -6,7 +6,7 @@
 import { isCloudName, parseCloudInventory, parseGeneratedImport, type CloudImportAnswer, type CloudImportRequest, type CloudInventory, type CloudName } from './canvas/cloudInventory';
 import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload } from './canvas/existingCloudResources';
 import { randomBytes } from 'node:crypto';
-import { textDigest, verifiedEditorText } from './canvas/editorMirror.ts';
+import { preservesEditorChanges, textDigest, verifiedEditorText } from './canvas/editorMirror.ts';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
 import { draftIssueFile, issueAddress, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
@@ -1274,7 +1274,18 @@ export function activate(context: ExtensionContext): void {
 		});
 	}
 
-	const mirrors = new WeakMap<TextDocument, { version: number; revision: string; original: string; base: string; draft: string }>();
+	// Keep only the last clean text for an open Terraform document. Never
+	// persist it or send it to Studio. Rust must confirm its digest on each edit.
+	const cleanEditors = new WeakMap<TextDocument, string>();
+	function rememberCleanEditor(doc: TextDocument): void {
+		if (!doc.isDirty && doc.uri.scheme === 'file' && doc.uri.path.endsWith('.tf') && doc.lineCount <= 50000) {
+			const text = doc.getText();
+			if (text.length <= 1024 * 1024) { cleanEditors.set(doc, text); }
+			else { cleanEditors.delete(doc); }
+		}
+	}
+	workspace.textDocuments.forEach(rememberCleanEditor);
+	const mirrors = new WeakMap<TextDocument, { version: number; revision: string; original: string; independent: string; base: string; draft: string }>();
 	const syncGeneration = new WeakMap<TextDocument, number>();
 	function resolveActiveArchitectureRoot(graph: ArchitectureGraph): string | undefined {
 		const folder = workspace.workspaceFolders?.[0]?.uri;
@@ -3198,12 +3209,14 @@ export function activate(context: ExtensionContext): void {
 			if (!doc || doc.isClosed || doc.getText().length > 1024 * 1024) { return; }
 			const version = doc.version;
 			const prior = mirrors.get(doc);
-			if (doc.isDirty && (prior?.version !== version || prior.revision !== graph.sourceRevision)) { return; }
-			const original = doc.isDirty ? prior!.original : doc.getText();
+			const owned = doc.isDirty && prior?.version === version && prior.revision === graph.sourceRevision;
+			const original = owned ? prior.original : doc.isDirty ? cleanEditors.get(doc) : doc.getText();
+			if (original === undefined) { return; }
+			const independent = owned ? prior.independent : doc.getText();
 			const generation = (syncGeneration.get(doc) ?? 0) + 1;
 			syncGeneration.set(doc, generation);
 			let text: string | undefined;
-			if (doc.isDirty && prior?.base === baseContents && contents === baseContents) {
+			if (owned && prior.base === baseContents && contents === baseContents) {
 				text = original;
 			} else {
 				const call = await callWritable({ workspaceId: graph.workspaceId, architectureId: graph.architectureId },
@@ -3215,7 +3228,7 @@ export function activate(context: ExtensionContext): void {
 				text = verifiedEditorText(original, baseContents, contents, preview.afterSha256);
 			}
 			const current = doc.getText();
-			if (text === undefined || text === current) { return; }
+			if (text === undefined || text === current || !preservesEditorChanges(original, independent, text)) { return; }
 			let start = 0;
 			while (current[start] === text[start]) { start++; }
 			let tail = 0;
@@ -3223,7 +3236,7 @@ export function activate(context: ExtensionContext): void {
 			const edit = new WorkspaceEdit();
 			edit.replace(doc.uri, new Range(doc.positionAt(start), doc.positionAt(current.length - tail)), text.slice(start, text.length - tail));
 			if (await workspace.applyEdit(edit) && doc.version === version + 1 && doc.getText() === text) {
-				mirrors.set(doc, { version: doc.version, revision: graph.sourceRevision, original, base: baseContents, draft: contents });
+				mirrors.set(doc, { version: doc.version, revision: graph.sourceRevision, original, independent, base: baseContents, draft: contents });
 			}
 		},
 		async onPreviewDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, removeAddresses, renames, baseContents, focusedOnly, allowSecrets) {
@@ -4118,6 +4131,7 @@ export function activate(context: ExtensionContext): void {
 	context.subscriptions.push(
 		workspace.onDidChangeTextDocument(event => {
 			if (event.document.uri.scheme === 'file' && classifySourceBufferKind(event.document.uri.path)) {
+				rememberCleanEditor(event.document);
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -4127,6 +4141,7 @@ export function activate(context: ExtensionContext): void {
 		}),
 		workspace.onDidOpenTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				rememberCleanEditor(doc);
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -4136,6 +4151,7 @@ export function activate(context: ExtensionContext): void {
 		}),
 		workspace.onDidCloseTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				cleanEditors.delete(doc); mirrors.delete(doc);
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -4147,6 +4163,7 @@ export function activate(context: ExtensionContext): void {
 		provider.onDidChangeGraph(() => restoreCenter?.refresh()),
 		workspace.onDidSaveTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				rememberCleanEditor(doc);
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { textDigest, verifiedEditorText } from '../src/canvas/editorMirror.ts';
+import { preservesEditorChanges, textDigest, verifiedEditorText } from '../src/canvas/editorMirror.ts';
 
 test('the proposed editor change must match every byte approved by the service', () => {
 	const before = 'name = "vm"';
@@ -18,4 +18,16 @@ test('a second field is included only when the full merged result agrees', () =>
 	const draft = 'name = "vm2"\nsize = "large"';
 	assert.equal(verifiedEditorText(base, base, draft, textDigest(draft)), draft);
 	assert.equal(verifiedEditorText(base, base, draft, textDigest(draft.replace('large', 'small'))), undefined);
+});
+
+test('a native edit must survive a disjoint form change and any later Undo', () => {
+	const base = 'name = "vm"\r\nsize = "small"\r\n';
+	const native = base.replace('small', 'large');
+	const merged = native.replace('vm', 'server');
+	assert.equal(preservesEditorChanges(base, native, merged), true);
+	assert.equal(preservesEditorChanges(base, native, native), true);
+	assert.equal(preservesEditorChanges(base, native, base), false);
+	assert.equal(preservesEditorChanges(base, native, merged.replace('large', 'medium')), false);
+	assert.equal(preservesEditorChanges(base, native + '# note', merged), false);
+	assert.equal(preservesEditorChanges(base, native, ''), false);
 });

@@ -1533,7 +1533,8 @@ export type ExtensionToWebviewMessage =
 		readonly command: CanvasEditCommand;
 	}
 	| { readonly type: 'editorSaved'; readonly fileName: string }
-	| { readonly type: 'autoSaveSetting'; readonly enabled: boolean }
+	| { readonly type: 'autoSaveSetting'; readonly mode: string; readonly delay: number; readonly adviceDismissed: boolean }
+	| { readonly type: 'autoSaveDue' }
 	| {
 		/** Ctrl+S / Cmd+S while the Studio has focus: save the canvas changes to the Terraform files. */
 		readonly type: 'requestSave';
@@ -1597,6 +1598,7 @@ export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'sshKey'; name: string; file?: undefined; revision?: undefined; value: SshKeyAlgorithm }
 	/** Saves the private half of a public key in the person's .ssh folder. The host asks for a passphrase. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'saveSshKey'; name: string; file?: undefined; revision?: undefined; value: string }
+	| { readonly type: 'dismissOrganiseAdvice' }
 	| { readonly type: 'ready' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
@@ -2326,6 +2328,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		return undefined;
 	}
 	switch (value.type) {
+		case 'dismissOrganiseAdvice': return { type: 'dismissOrganiseAdvice' };
 		case 'ready':
 			return { type: 'ready' };
 		case 'openRestoreCenter':

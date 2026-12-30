@@ -618,7 +618,10 @@ export function Studio() {
 	const [saveError, setSaveError] = useState<HostDraftSaveError | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveAllOpen, setSaveAllOpen] = useState(false);
-	const autoSaveEnabled = useRef(false);
+	const autoSaveMode = useRef('off');
+	const autoSaveDelay = useRef(1000);
+	const deferredAutoSaves = useRef(new Map<string, AutoSaveRequest>());
+	const autoSaveDue = useRef(false);
 	const saveAgain = useRef<{ scope: string | undefined; state: Architecture } | undefined>(undefined);
 	const keyboardSaveRef = useRef<() => void>(() => undefined);
 	const reportedDirtyRef = useRef(false);
@@ -642,9 +645,7 @@ export function Studio() {
 	// Save All is showing unsaved edits recovered from an earlier session, not the canvas's own edits.
 	const recoveringRef = useRef(false);
 	const backupSentRef = useRef('');
-	const [adviceDismissed, setAdviceDismissed] = useState<Record<string, number>>(() => {
-		try { return JSON.parse(localStorage.getItem('cloudforge.organiseAdvice') ?? '{}') as Record<string, number>; } catch { return {}; }
-	});
+	const [adviceDismissed, setAdviceDismissed] = useState(false);
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
@@ -717,6 +718,13 @@ export function Studio() {
 	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	// Return a resolved disagreement to review only on Undo of that exact resolution.
+	const resolvedAt = useRef(new WeakMap<Architecture, readonly SourceFieldConflict[]>());
+	useEffect(() => {
+		const restored = resolvedAt.current.get(architecture);
+		if (!restored?.length || !history.future.length) { return; }
+		setPendingConflicts(current => [...current, ...restored.filter(item => !current.some(other => other.id === item.id))]);
+	}, [architecture, history.future.length]);
 	const pendingConflicts = useMemo(() => openConflicts(foundConflicts, architecture), [foundConflicts, architecture]);
 	pendingConflictsRef.current = pendingConflicts;
 	/** Looks for conflicts between a refresh and the canvas, and returns the base to rebase the canvas with. */
@@ -1941,7 +1949,24 @@ export function Studio() {
 					setMessage('Saved ' + incoming.fileName + ' in the editor.');
 					break;
 				case 'autoSaveSetting':
-					autoSaveEnabled.current = incoming.enabled;
+					if (autoSaveMode.current !== incoming.mode) {
+						deferredAutoSaves.current.clear();
+						autoSaveDue.current = false;
+					}
+					autoSaveMode.current = incoming.mode;
+					autoSaveDelay.current = incoming.delay;
+					setAdviceDismissed(incoming.adviceDismissed);
+					break;
+				case 'autoSaveDue':
+					if (!['onFocusChange', 'onWindowChange'].includes(autoSaveMode.current)) { break; }
+					autoSaveDue.current = !!liveEditBatch.current;
+					for (const request of deferredAutoSaves.current.values()) {
+						if (request.scopeKey === autoSaveScopeKey(hostGraphRef.current)) {
+							updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, request));
+						}
+					}
+					deferredAutoSaves.current.clear();
+					startAutoCodeSaveRef.current();
 					break;
 				case 'requestSave':
 					if (flushSync(() => document.dispatchEvent(new Event('cloudforge-before-save', { cancelable: true })))) {
@@ -2333,7 +2358,11 @@ export function Studio() {
 			contents: payload.contents, baseContents });
 	}, [hostBridge]);
 	const autoApplyCode = useCallback((nextArchitecture: Architecture, fileName: string, resourceId?: string) => {
-		if (!autoSaveEnabled.current) { syncEditor(nextArchitecture, fileName); return; }
+		if (autoSaveMode.current === 'off') { syncEditor(nextArchitecture, fileName); return; }
+		if (autoSaveMode.current !== 'afterDelay') {
+			deferredAutoSaves.current.set(fileName, { fileName, scopeKey: autoSaveScopeKey(hostGraphRef.current) });
+			return;
+		}
 		// Q02 / TF-01: coalesce per file and bind to the originating workspace/architecture scope.
 		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
 		updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { architecture: nextArchitecture, fileName, ...(resourceId ? { resourceId } : {}), ...(scopeKey ? { scopeKey } : {}) }));
@@ -2371,21 +2400,26 @@ export function Studio() {
 					if (!editedVariables?.has(fileName) && terraformCode(current, undefined, fileName) === terraformCode(batch.before, undefined, fileName)) { continue; }
 					const ids = new Set(current.resources.filter(item => resourceSourceFile(item) === fileName).map(item => item.id));
 					const blockers = editedVariables?.has(fileName) ? [] : errorsFromEdit(formFindings.current.filter(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId)), batch.errors);
-					if (blockers.length) {
+					if (blockers.length && autoSaveMode.current !== 'off') {
 						// Name the field: the error is often in another resource of the same file than the one being edited.
 						const owner = current.resources.find(item => item.id === blockers[0].resourceId);
 						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, blocker: blockers[0], detail: `This edit is not in the file yet, because of ${owner ? resourceTitle(owner, current) + ': ' : ''}${blockers[0].message}${blockers.length > 1 ? ` (and ${blockers.length - 1} more)` : ''}` });
 						continue;
 					}
-					if (!autoSaveEnabled.current) {
+					if (autoSaveMode.current === 'off') {
 						if (!editedVariables?.has(fileName)) { syncEditor(current, fileName); }
 						continue;
 					}
 					const variableFile = editedVariables?.has(fileName) || autoCodeSaveRef.current.pending.some(request => request.fileName === fileName && request.variableFile);
+					if (autoSaveMode.current !== 'afterDelay' && !autoSaveDue.current) {
+						deferredAutoSaves.current.set(fileName, { fileName, scopeKey, variableFile });
+						continue;
+					}
 					updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { fileName, scopeKey, variableFile }));
 				}
+				autoSaveDue.current = false;
 				startAutoCodeSaveRef.current();
-			}, 600);
+			}, autoSaveMode.current === 'afterDelay' ? autoSaveDelay.current : 300);
 		}
 		dispatch(action);
 	}, [hostBridge.isHosted, cancelLiveEditBatch, updateAutoCodeSave, syncEditor]);
@@ -2486,17 +2520,12 @@ export function Studio() {
 		|| liveProjection.status === 'stale'
 		? liveProjection.status
 		: undefined;
-	const adviceKey = hostSnapshot ? 'project:' + hostSnapshot.workspaceId : '';
-	// Organise files remains available in the menu after dismissal.
-	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && adviceDismissed[adviceKey] === undefined;
+	// Keep this preference in the Workbench workspace across service reconnects.
+	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && !adviceDismissed;
 	const dismissOrganiseAdvice = useCallback(() => {
-		if (!organiseAdvice) { return; }
-		setAdviceDismissed(current => {
-			const next = { ...current, [adviceKey]: organiseAdvice.count };
-			try { localStorage.setItem('cloudforge.organiseAdvice', JSON.stringify(next)); } catch { /* per-viewer convenience only */ }
-			return next;
-		});
-	}, [organiseAdvice, adviceKey]);
+		setAdviceDismissed(true);
+		hostBridge.post({ type: 'dismissOrganiseAdvice' });
+	}, [hostBridge]);
 	const openOrganise = useCallback((fileName?: string) => {
 		setOrganiseImportFile(fileName);
 		setOrganisePreview(null);
@@ -2534,6 +2563,7 @@ export function Studio() {
 	}, []);
 
 	const useSourceConflict = useCallback((conflict: SourceFieldConflict) => {
+		resolvedAt.current.set(architectureRef.current, [conflict]);
 		dispatch({ type: 'resolveSourceConflicts', conflicts: [conflict] });
 		setPendingConflicts(current => {
 			const next = current.filter(item => item.id !== conflict.id);
@@ -2557,6 +2587,7 @@ export function Studio() {
 			setConflictDialogOpen(false);
 			return;
 		}
+		resolvedAt.current.set(architectureRef.current, current);
 		dispatch({ type: 'resolveSourceConflicts', conflicts: current });
 		pendingConflictsRef.current = [];
 		setPendingConflicts([]);
@@ -2673,6 +2704,8 @@ export function Studio() {
 			return;
 		}
 		cancelLiveEditBatch();
+		deferredAutoSaves.current.clear();
+		autoSaveDue.current = false;
 		requestSaveAll(false, true);
 	};
 

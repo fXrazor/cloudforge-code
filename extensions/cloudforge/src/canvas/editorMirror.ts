@@ -29,3 +29,14 @@ export function verifiedEditorText(original: string, base: string, draft: string
 	}
 	return textDigest(candidate) === after ? candidate : undefined;
 }
+
+/** Replacing a dirty document is safe only if all its independently changed
+ * lines survive byte for byte. Structural differences need explicit review. */
+export function preservesEditorChanges(original: string, independent: string, candidate: string): boolean {
+	if (original === independent) { return true; }
+	const before = original.split('\n');
+	const edited = independent.split('\n');
+	const after = candidate.split('\n');
+	return before.length === edited.length && edited.length === after.length &&
+		edited.every((line, i) => line === before[i] || line === after[i]);
+}

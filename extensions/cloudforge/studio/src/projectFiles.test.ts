@@ -93,6 +93,7 @@ test('new resources follow the architecture file layout', () => {
 	assert.equal(newResourceFile(only(['main.tf']), vnet as never), 'main.tf');
 	assert.equal(newResourceFile(only(['main.tf', 'network.tf']), vnet as never), 'network.tf');
 	assert.equal(newResourceFile(only(['main.tf', 'network.tf']), vm as never), 'main.tf');
+	assert.equal(newResourceFile(only(['main.tf', 'Compute.tf']), vm as never), 'Compute.tf');
 	assert.equal(newResourceFile(only(['infra.tf']), vm as never), 'infra.tf');
 	assert.equal(newResourceFile(only(['a.tf', 'b.tf']), vm as never), 'main.tf');
 });

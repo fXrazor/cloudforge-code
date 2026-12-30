@@ -996,7 +996,8 @@ export type HostInboundMessage =
 	| { readonly type: 'applyTemplateLayout'; readonly architectureId: string; readonly templateName: string; readonly layout: unknown; readonly remaps: Readonly<Record<string, string>>; readonly placement: 'beside' | 'asIs' }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
 	| { readonly type: 'editorSaved'; readonly fileName: string }
-	| { readonly type: 'autoSaveSetting'; readonly enabled: boolean }
+	| { readonly type: 'autoSaveSetting'; readonly mode: string; readonly delay: number; readonly adviceDismissed: boolean }
+	| { readonly type: 'autoSaveDue' }
 	| { readonly type: 'requestSave' }
 	/** Chosen in the Edit menu of the workbench. */
 	| { readonly type: 'editCommand'; readonly command: CanvasEditCommand }
@@ -1052,6 +1053,7 @@ export type HostOutboundMessage =
 	/** Writes a reviewed import. Answered with `addTerraformResult`. */
 	| { readonly type: 'addCloudImport'; readonly requestId: string; readonly sourceRevision: string; readonly reviewId: string }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState' | 'generate' | 'copy' | 'sshKey' | 'saveSshKey'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
+	| { readonly type: 'dismissOrganiseAdvice' }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }

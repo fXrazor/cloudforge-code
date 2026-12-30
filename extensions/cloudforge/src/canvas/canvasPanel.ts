@@ -859,7 +859,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		panel.webview.html = this.buildHtml(panel.webview, studioAvailable);
 
 		const settingsListener = workspace.onDidChangeConfiguration(event => {
-			if (this.ready && event.affectsConfiguration('files.autoSave')) { this.postAutoSaveSetting(); }
+			if (this.ready && (event.affectsConfiguration('files.autoSave') || event.affectsConfiguration('files.autoSaveDelay'))) { this.postAutoSaveSetting(); }
 		});
 		const messageListener = panel.webview.onDidReceiveMessage(raw => {
 			// A number comes along when somebody clicked for it. It goes back when the work is done, so that the control stops moving.
@@ -867,8 +867,18 @@ export class CloudForgeCanvasPanel implements Disposable {
 			const handled = this.handleMessage(asked ? rest : raw);
 			void (asked ? handled.finally(() => { if (this.panel === panel) { this.post({ type: 'workDone', work }); } }) : handled);
 		});
+		let active = panel.active;
+		const windowListener = window.onDidChangeWindowState(state => {
+			if (!state.focused && this.ready && active && workspace.getConfiguration('files').get('autoSave') === 'onWindowChange') {
+				this.post({ type: 'autoSaveDue' });
+			}
+		});
 		let column = panel.viewColumn;
 		const visibilityListener = panel.onDidChangeViewState(({ webviewPanel }) => {
+			if (active && !webviewPanel.active && this.ready && workspace.getConfiguration('files').get('autoSave') === 'onFocusChange') {
+				this.post({ type: 'autoSaveDue' });
+			}
+			active = webviewPanel.active;
 			if (webviewPanel.viewColumn !== column) {
 				column = webviewPanel.viewColumn;
 				this.refreshFocusMode();
@@ -886,6 +896,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.ready = false;
 			}
 			settingsListener.dispose();
+			windowListener.dispose();
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
@@ -1104,6 +1115,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 		}
 		switch (message.type) {
+			case 'dismissOrganiseAdvice':
+				await this.context.workspaceState.update('cloudforge.organiseAdviceDismissed', true);
+				return;
 			case 'ready':
 				this.ready = true;
 				this.postAutoSaveSetting();
@@ -2341,7 +2355,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private postAutoSaveSetting(): void {
-		this.post({ type: 'autoSaveSetting', enabled: workspace.getConfiguration('files').get('autoSave', 'off' as string) !== 'off' });
+		const files = workspace.getConfiguration('files');
+		this.post({ type: 'autoSaveSetting', mode: files.get<string>('autoSave', 'off'),
+			delay: files.get<number>('autoSaveDelay', 1000),
+			adviceDismissed: this.context.workspaceState.get('cloudforge.organiseAdviceDismissed', false) });
 	}
 
 	private postCurrentState(clear = false): void {

@@ -4,7 +4,7 @@
 
 import type { Architecture, BoardItem, DesignConnection, OutputDefinition, Resource } from './model.ts';
 import type { VariableDefinition } from './variables.ts';
-import { endpointExists } from './connectionEndpoints.ts';
+import { endpointElementId, endpointExists } from './connectionEndpoints.ts';
 import { resourceDefinition } from './fixture.ts';
 import { terraformIdentifier } from './resourceHierarchy.ts';
 
@@ -129,6 +129,11 @@ function mergeRecord<T extends object>(snapshot: T, base: T, incoming: T, nested
 		let value: unknown;
 		if (same(before[key], after[key])) {
 			value = left[key];
+		} else if (nested === RESOURCE_NESTED && key === 'terraformExtras') {
+			const empty = { attrs: {}, blocks: [] };
+			const extras = mergeRecord((left[key] ?? empty) as typeof empty, (before[key] ?? empty) as typeof empty,
+				(after[key] ?? empty) as typeof empty, new Set(['attrs']), preserveConflicts);
+			value = Object.keys(extras.attrs).length || extras.blocks.length ? extras : undefined;
 		} else if (nested.has(key) && isPlainRecord(left[key]) && isPlainRecord(before[key]) && isPlainRecord(after[key])) {
 			value = mergeRecord(left[key] as object, before[key] as object, after[key] as object, new Set(), preserveConflicts);
 		} else if (preserveConflicts && !same(before[key], left[key]) && !same(left[key], after[key])) {
@@ -378,6 +383,16 @@ function snapshotRebaser(base: Architecture, incoming: Architecture, options?: R
 	);
 	const mergeItems = keyedMerger(alignedBase.items, incoming.items, mergeFields);
 	const mergeConnections = keyedMerger(alignedBase.connections, incoming.connections, mergeFields);
+	// A new graph edge confirming a parent picked in Studio belongs to
+	// that selection. Do not inject it into the snapshot before the pick.
+	const knownEdges = new Set(alignedBase.connections.map(edge => edge.id));
+	const savedParents = new Map(alignedBase.resources.map(resource => [resource.id, resource.parentId]));
+	const parentEchoes = new Set(incoming.connections.filter(edge => {
+		if (knownEdges.has(edge.id) || edge.origin?.kind !== 'service' || edge.origin.edgeKind !== 'reference') { return false; }
+		const from = endpointElementId(edge.source);
+		const to = endpointElementId(edge.target);
+		return from && to && savedParents.get(to) === from;
+	}).map(edge => edge.id));
 	const mergeVariables = keyedMerger(alignedBase.variables, incoming.variables, mergeFields, preserveConflicts ? keptNamed<VariableDefinition>(SAVED_VARIABLE_FIELDS, incoming.variables) : undefined, preserveConflicts ? SAVED_VARIABLE_FIELDS : undefined);
 	const mergeOutputs = keyedMerger(alignedBase.outputs, incoming.outputs, mergeFields, preserveConflicts ? keptNamed<OutputDefinition>(SAVED_OUTPUT_FIELDS, incoming.outputs) : undefined, preserveConflicts ? SAVED_OUTPUT_FIELDS : undefined);
 	const mergeGroups = keyedMerger(alignedBase.groups, incoming.groups);
@@ -418,7 +433,12 @@ function snapshotRebaser(base: Architecture, incoming: Architecture, options?: R
 			resources: sanitizedResources,
 			items,
 			connections: mergeConnections(alignedSnapshot.connections)
-				.filter(connection => endpointExists(connection.source, endpointIds) && endpointExists(connection.target, endpointIds)),
+				.filter(connection => {
+					if (!endpointExists(connection.source, endpointIds) || !endpointExists(connection.target, endpointIds)) { return false; }
+					if (!parentEchoes.has(connection.id)) { return true; }
+					const child = endpointElementId(connection.target);
+					return !!child && byId.get(child)?.parentId === endpointElementId(connection.source);
+				}),
 		};
 		if (alignedSnapshot.variables || incoming.variables) {
 			merged.variables = mergeVariables(alignedSnapshot.variables);

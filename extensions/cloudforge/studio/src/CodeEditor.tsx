@@ -112,7 +112,7 @@ export function EditorAppearance({ settings, setSettings }: { settings: Settings
   </div>
 }
 
-export function CodeEditor({ value, onChange, settings, label, language = "hcl", readOnly = false, onApply, onDiscard, compact = false, reveal, marked, tools }: { value: string; onChange: (value: string) => void; settings: Settings; label: string; language?: string; readOnly?: boolean; onApply?: () => void; onDiscard?: () => void; compact?: boolean; reveal?: RevealCode; /** More buttons, at the end of the toolbar. */ tools?: ReactNode; /** Lines to mark, counted from 1. */ marked?: readonly number[] }) {
+export function CodeEditor({ value, onChange, settings, label, language = "hcl", readOnly = false, onApply, onDiscard, workbenchSave = false, compact = false, reveal, marked, tools }: { value: string; onChange: (value: string) => void; settings: Settings; label: string; language?: string; readOnly?: boolean; onApply?: () => void; onDiscard?: () => void; workbenchSave?: boolean; compact?: boolean; reveal?: RevealCode; /** More buttons, at the end of the toolbar. */ tools?: ReactNode; /** Lines to mark, counted from 1. */ marked?: readonly number[] }) {
   const element = useRef<HTMLDivElement>(null)
   const instance = useRef<EditorInstance | null>(null)
   const syncing = useRef(false)
@@ -157,7 +157,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
       void document.fonts?.ready.then(remeasure)
       document.fonts?.addEventListener?.("loadingdone", remeasure)
       fontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure)
-      editor.addAction({ id: "forge.applyCode", label: "Apply code to diagram", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onApply?.() } })
+      editor.addAction({ id: "forge.applyCode", label: "Apply code to diagram", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, ...(workbenchSave ? [] : [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS])], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onApply?.() } })
       editor.addAction({ id: "forge.discardCode", label: "Discard code changes", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyR], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onDiscard?.() } })
       setState("ready")
       setGeneration((n) => n + 1)
@@ -210,7 +210,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
       {state === "error" && <div role="status" className="editor-load-error">Using basic editor. <button className="btn small" onClick={() => { setState("loading"); setAttempt(attempt + 1) }}>Retry advanced editor</button></div>}
       <textarea aria-label={label} spellCheck={false} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} style={{ color: palette.foreground, fontSize: prefs.fontSize, lineHeight: 1.55, fontFamily: "'JetBrains Mono', Consolas, monospace" }} onKeyDown={(e) => {
         if (readOnly || !(e.ctrlKey || e.metaKey)) return
-        if (e.key === "Enter" || e.key.toLowerCase() === "s") { e.preventDefault(); onApply?.() }
+        if (e.key === "Enter" || (!workbenchSave && e.key.toLowerCase() === "s")) { e.preventDefault(); onApply?.() }
         else if (e.shiftKey && e.key.toLowerCase() === "r") { e.preventDefault(); onDiscard?.() }
       }} />
     </div>}

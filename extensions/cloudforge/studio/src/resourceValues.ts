@@ -23,7 +23,7 @@ import { hasTerraformExtras, pruneTerraformExtras, PROVIDER_REFERENCE, type Terr
 import { isPlainSecret, isSensitiveExpression, variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
 import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
 import { layoutNewResources } from './serviceAdapter.ts';
-import { fitResourceContainers, resourceById } from './resourceHierarchy.ts';
+import { fitResourceContainers, inheritedReferences, resourceById } from './resourceHierarchy.ts';
 import { containerRules } from './containerRules.ts';
 import { liveSchemaDefinitionTree, type LiveSchemaMap } from './liveSchema.ts';
 
@@ -591,6 +591,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : (resource.blockKind === 'data' ? getDataDef(resourceType) : getDef(resourceType))?.attributes;
 			if (definitions) {
 				const existingBindings = bindings.get(resource.id) ?? [];
+				const inherited = inheritedReferences(architecture, resource);
 				const setInFile: string[] = [];
 				const transfer = (source: Pick<FileResourceValues, 'attributes' | 'blocks'>, fields: readonly AttrDef[], previous: readonly ResourceBlock[], oldExtras: TerraformExtraBody | undefined, blockId?: string): { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } => {
 					const result: { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } = { values: {}, blocks: [], extras: structuredClone(oldExtras ?? { attrs: {}, blocks: [] }) };
@@ -625,6 +626,22 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 							if (target.kind === 'setting' || target.kind === 'block') { result.values[key] = ''; }
 						};
 						if (field.kind === 'expression' && typeof field.text === 'string' && field.text.length < 128 * 1024) {
+							// A saved scalar reference chosen in the form is already typed.
+							// Converting its echo to a second raw expression would add it
+							// to every snapshot, including the one before the choice.
+							if (!blockId && inherited.some(link => link.path.length === 1 &&
+								link.path[0] === definition.name && link.expression === field.text.trim())) {
+								delete result.extras.attrs[definition.name];
+								continue;
+							}
+							const picked = next.resourceRefs?.[bindingKey(target)];
+							const ref = picked?.refs.length === 1 && !picked.items ? picked.refs[0] : undefined;
+							const address = ref && addressById.get(ref.resourceId);
+							if (address && ref && field.text.trim() === address + '.' + ref.attribute) {
+								keepBoundField();
+								delete result.extras.attrs[definition.name];
+								continue;
+							}
 							const moduleRef = /^module\.([\w-]+)\.([\w-]+)$/.exec(field.text.trim());
 							const moduleId = moduleRef && idByAddress.get('module.' + moduleRef[1]);
 							if (moduleRef && moduleId && architecture.resources.some(r => r.id === moduleId && r.kind === 'module')) {
