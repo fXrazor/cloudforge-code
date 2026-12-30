@@ -277,6 +277,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		return {
 			routing: settings.get<OpenRouterRouting>('routing', 'balanced'),
 			privateOnly: settings.get<boolean>('privateOnly', true),
+			allowFreeTraining: settings.get<boolean>('allowFreeTraining', true),
 			chosen: Array.isArray(chosen) ? chosen.filter((id): id is string => typeof id === 'string') : []
 		};
 	}

@@ -24,6 +24,8 @@ export interface OpenRouterSettings {
 	readonly routing: OpenRouterRouting;
 	/** Only providers that do not keep or train on what they are sent. */
 	readonly privateOnly: boolean;
+	/** When explicitly picking a `:free` model, skip `data_collection: 'deny'` so free endpoints can answer (default true). */
+	readonly allowFreeTraining?: boolean;
 }
 
 const MODEL_ID = /^[A-Za-z0-9._:/@-]{1,128}$/;
@@ -88,12 +90,17 @@ export function isOpenRouter(baseUrl: string): boolean {
 	try { return new URL(baseUrl).hostname === 'openrouter.ai'; } catch { return false; }
 }
 
+export function isFreeModelId(modelId: string): boolean {
+	return modelId.endsWith(':free') || modelId === 'openrouter/free';
+}
+
 /** What a request to OpenRouter says besides the conversation. */
 export function openRouterOptions(modelId: string, settings: OpenRouterSettings, agent: boolean): Record<string, unknown> {
+	const denyCollection = settings.privateOnly && !(settings.allowFreeTraining !== false && isFreeModelId(modelId));
 	return {
 		provider: {
 			...(settings.routing === 'balanced' ? { preferred_min_throughput: GOOD_SPEED } : { sort: settings.routing === 'fastest' ? 'throughput' : 'price' }),
-			...(settings.privateOnly ? { data_collection: 'deny' } : {})
+			...(denyCollection ? { data_collection: 'deny' } : {})
 		},
 		// Each turn of an agent sends everything again. Most makers read it from their cache by themselves, Claude when asked.
 		...(agent && modelId.startsWith('anthropic/') ? { cache_control: { type: 'ephemeral' } } : {})

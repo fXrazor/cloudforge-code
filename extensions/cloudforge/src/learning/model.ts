@@ -197,6 +197,7 @@ export interface AgentPreferences {
 	readonly autoDiscoverLocal: boolean;
 	readonly openRouterRouting: 'balanced' | 'fastest' | 'cheapest';
 	readonly openRouterPrivateOnly: boolean;
+	readonly openRouterAllowFreeTraining: boolean;
 }
 
 export type AgentPreferenceKey = keyof AgentPreferences;
@@ -214,7 +215,8 @@ export const DEFAULT_AGENT_PREFERENCES: AgentPreferences = {
 	startInBackground: true,
 	autoDiscoverLocal: true,
 	openRouterRouting: 'balanced',
-	openRouterPrivateOnly: true
+	openRouterPrivateOnly: true,
+	openRouterAllowFreeTraining: true
 };
 
 export interface LearningStudioViewState {
@@ -280,7 +282,7 @@ const STUDIO_TABS: ReadonlySet<string> = new Set<LearningStudioTab>(['task', 'pr
 const BOOLEAN_PREFERENCE_KEYS: ReadonlySet<string> = new Set<AgentPreferenceKey>([
 	'applyDirectly', 'autoApprove', 'useDocuments', 'documentDesigns',
 	'notify', 'statusBar', 'titleBar', 'subscriptions', 'startInBackground',
-	'autoDiscoverLocal', 'openRouterPrivateOnly'
+	'autoDiscoverLocal', 'openRouterPrivateOnly', 'openRouterAllowFreeTraining'
 ]);
 
 export function parseChatTopologyArgs(prompt: string): ChatTopologyArgs {
@@ -1541,7 +1543,8 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 				<div class="section-head"><h3>OpenRouter</h3></div>
 				<div class="surface-card">
 					${selectRow('openRouterRouting', 'Provider routing', 'How OpenRouter picks between model hosts when several offer the same model.', prefs.openRouterRouting, [['balanced', 'Balanced (OpenRouter decides)'], ['fastest', 'Fastest throughput'], ['cheapest', 'Lowest price']])}
-					${toggleRow('openRouterPrivateOnly', 'Zero-data-retention providers only', 'Restricts OpenRouter requests to hosts that do not log or train on prompts.', prefs.openRouterPrivateOnly)}
+					${toggleRow('openRouterPrivateOnly', 'Zero-data-retention providers only', 'Restricts paid OpenRouter requests to hosts that do not log or train on prompts.', prefs.openRouterPrivateOnly)}
+					${toggleRow('openRouterAllowFreeTraining', 'Allow free models that may log prompts', 'Automatically allows :free OpenRouter endpoints when you explicitly pick one. Turn off to block free models that lack zero-data-retention.', prefs.openRouterAllowFreeTraining)}
 				</div>
 			</section>`;
 	} else if (state.activeTab === 'parts') {

@@ -417,7 +417,8 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			startInBackground: studio.get<boolean>('startInBackground', true),
 			autoDiscoverLocal: ai.get<boolean>('autoDiscoverLocal', true),
 			openRouterRouting: routing === 'fastest' || routing === 'cheapest' ? routing : 'balanced',
-			openRouterPrivateOnly: ai.get<boolean>('openRouter.privateOnly', true)
+			openRouterPrivateOnly: ai.get<boolean>('openRouter.privateOnly', true),
+			openRouterAllowFreeTraining: ai.get<boolean>('openRouter.allowFreeTraining', true)
 		};
 	}
 
@@ -428,6 +429,8 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			await workspace.getConfiguration('cloudforge.ai').update('openRouter.routing', value, ConfigurationTarget.Global);
 		} else if (key === 'openRouterPrivateOnly') {
 			await workspace.getConfiguration('cloudforge.ai').update('openRouter.privateOnly', value, ConfigurationTarget.Global);
+		} else if (key === 'openRouterAllowFreeTraining') {
+			await workspace.getConfiguration('cloudforge.ai').update('openRouter.allowFreeTraining', value, ConfigurationTarget.Global);
 		} else {
 			await workspace.getConfiguration('cloudforge.aiStudio').update(key, value, ConfigurationTarget.Global);
 		}

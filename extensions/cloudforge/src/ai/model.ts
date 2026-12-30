@@ -941,7 +941,7 @@ const CONTEXT_TOO_SMALL = /context (size|length|window)|exceeds the available co
 export function modelFailure(name: string, status: number, body: string): string {
 	const said = providerMessage(body);
 	const meaning = said && CONTEXT_TOO_SMALL.test(said) ? 'has too little room for this conversation. Start a new chat, or give the model a context of at least 16,384 tokens where it runs.'
-		: status === 404 && said && /data policy|privacy/i.test(said) ? 'has no provider that keeps your text private. Choose another model, or change the OpenRouter options in Agent settings.'
+		: status === 404 && said && /data policy|privacy/i.test(said) ? 'has no provider that keeps your text private. Choose another model, check openrouter.ai/settings/privacy for free endpoints, or adjust OpenRouter privacy in Agent settings → Preferences.'
 		: status === 402 ? 'needs more credit on your account, or a smaller request.'
 		: status === 401 || status === 403 ? 'did not accept the key. Check it in AI Providers.'
 		: status === 404 ? 'does not have this model. Choose another one.'

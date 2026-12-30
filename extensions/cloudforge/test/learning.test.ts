@@ -563,7 +563,8 @@ test('providers view groups connected, popular, and more providers, and preferen
 			startInBackground: true,
 			autoDiscoverLocal: false,
 			openRouterRouting: 'fastest',
-			openRouterPrivateOnly: true
+			openRouterPrivateOnly: true,
+			openRouterAllowFreeTraining: true
 		}
 	}, 'nonce-prefs');
 	assert.match(prefsHtml, /<h3>Agent behavior<\/h3>/);
@@ -575,6 +576,7 @@ test('providers view groups connected, popular, and more providers, and preferen
 	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: true }), { type: 'setPreference', key: 'autoApprove', value: true });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'now' }), { type: 'setPreference', key: 'followUps', value: 'now' });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' }), { type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'openRouterAllowFreeTraining', value: false }), { type: 'setPreference', key: 'openRouterAllowFreeTraining', value: false });
 	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'invalid' }), undefined);
 	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: 'yes' }), undefined);
 	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'enginePath', value: '/tmp' }), undefined);

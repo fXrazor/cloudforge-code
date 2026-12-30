@@ -3970,6 +3970,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			agentId: this.agentId,
 			models: this.offered(),
 			modelKey: this.activeModelKey,
+			modelSource: chosen ? this.describeModel(chosen).source : undefined,
 			levels: chosen?.levels?.length ? [{ value: '', label: l10n.t('Usual thinking') }, ...chosen.levels.map(level => ({ value: level, label: levelName(level) }))] : [],
 			level: chosen?.level ?? '',
 			context: this.fill,
