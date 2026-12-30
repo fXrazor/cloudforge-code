@@ -9668,9 +9668,9 @@ export function activate(context: ExtensionContext): void {
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
 		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
 		agentCanvas: async (scope, call) => {
-			// Auto-open the canvas quietly on read-only look/how calls so agents don't fail just because the canvas tab was closed.
+			// Auto-open the canvas quietly when an agent inspects or edits it so calls don't fail just because the canvas tab was closed.
 			const graph = provider.getGraph();
-			if ((call.request.op === 'look' || call.request.op === 'how') && !canvas.isOpenFor(scope) && graph && graph.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId) {
+			if ((call.request.op === 'look' || call.request.op === 'how' || call.request.op === 'edit') && !canvas.isOpenFor(scope) && graph && graph.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId) {
 				canvas.show(toCanvasSnapshot(graph, currentArchitectureName), true);
 				for (let waited = 0; waited < 2500 && !canvas.isOpenFor(scope); waited += 50) {
 					await new Promise(resolve => setTimeout(resolve, 50));

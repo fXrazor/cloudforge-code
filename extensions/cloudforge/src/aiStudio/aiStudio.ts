@@ -1207,6 +1207,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (host.onDidChangePlaces) { this.disposables.push(host.onDidChangePlaces(() => this.scheduleRender())); }
 		this.currentScope = scopeKey(host.getGraph());
 		this.chat = conversationKey(host.getGraph());
+		this.syncActiveCanvasWatch();
 		host.bindBeforeRefresh?.(() => this.agentStudio.sync());
 		host.bindCanvasAsk?.(ask => this.askOnCanvas(ask));
 		host.changes?.bindLanding?.((agent, addresses) => {
@@ -1225,6 +1226,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}));
 		this.warm();
 		void this.bringWaiting();
+	}
+
+	private syncActiveCanvasWatch(): void {
+		const graph = this.host.getGraph();
+		this.agentStudio.watchActive(graph ? {
+			workspaceId: graph.workspaceId,
+			architectureId: graph.architectureId,
+			name: this.host.architectureName() ?? graph.architectureId
+		} : undefined);
 	}
 
 	// ----- quizzes and labs
@@ -1382,9 +1392,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private readonly landings = new Map<string, Promise<boolean>>();
 
 	/** Puts a change from CloudForge Agents on the canvas, once, however it was noticed. False when a person has to look at it first. */
-	private land(id: string): Promise<boolean> {
+	private land(id: string, liveOverride = false): Promise<boolean> {
 		const changes = this.host.changes;
-		if (!changes || !this.appliesDirectly && !this.approves) { return Promise.resolve(false); }
+		if (!changes || (!liveOverride && !this.appliesDirectly && !this.approves)) { return Promise.resolve(false); }
 		const known = this.landings.get(id) ?? (async () => {
 			if (!await changes.safe(id, this.approves) || await changes.apply(id) !== 'applied') { return false; }
 			const change = await changes.read(id);
@@ -1454,7 +1464,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const incoming = new AgentChanges({
 			waiting: async () => this.host.changes?.waiting?.(),
 			inChat: id => this.transcript.items.some(item => item.kind === 'change' ? item.id === id : item.kind === 'tool' && proposalIn(item.name, item.output) === id),
-			land: change => change.ours ? this.land(change.id) : Promise.resolve(false),
+			land: change => change.ours ? this.land(change.id) : this.agentStudio.view.live ? this.land(change.id, true) : Promise.resolve(false),
 			offer: changes => {
 				this.waitingChanges = changes;
 				this.showAsks();
@@ -2386,6 +2396,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.decisions = [];
 			// The window goes with the canvas.
 			if (graph && this.agentsPanel && !['missing', 'failed'].includes(this.agentStudio.view.state)) { void this.agentStudio.show().then(() => this.focusAgain()); }
+			this.syncActiveCanvasWatch();
 			if (this.webviews().length) {
 				await this.restart();
 			} else if (this.live || this.starting) {
@@ -4082,6 +4093,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		clearTimeout(this.recoverTimer);
 		clearTimeout(this.quietTimer);
 		void this.stopLive();
+		this.agentStudio.watchActive(undefined);
 		void this.agentStudio.stop().catch(() => undefined);
 		this.commentsWatcher?.close();
 		if (this.commentsTimer) {

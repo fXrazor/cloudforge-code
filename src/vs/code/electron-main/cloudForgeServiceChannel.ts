@@ -101,7 +101,7 @@ const studyOperations: ReadonlySet<string> = new Set([
 /** Below the service's own limit of 2 MiB for a request. */
 const maxStudyRequestChars = 1_500_000;
 /** The service keeps 160 KB of an answer to an agent, counted in bytes. */
-const maxLiveCanvasAnswerChars = 60 * 1024;
+const maxLiveCanvasAnswerChars = 150 * 1024;
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;

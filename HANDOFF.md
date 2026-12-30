@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Fix live canvas bridge (`answerLiveCanvas`, Workbench Chat editing, and background tab answers), 30 December 2026
+
+Antigravity, branch `fXrazor/fix-live-canvas-bridge` (on `6151f7cd998`), paired with `cloudforge-backend` branch `fXrazor/fix-answer-live-canvas` (on `a2b1f30`, both draft PRs, neither merged, no installer built).
+
+- **Root cause of `"The canvas did not answer"` in `cloudforge-backend` (`service/src/main.rs`):** `"answerLiveCanvas"` was handled in `handle_request` (line 3682) but omitted from `workspace_method` (line 1991), so every desktop reply to `cloudforge_live_canvas` (`look`, `how`, `edit`) was rejected with `-32601 Method not found` and timed out after 12 s. Added `"answerLiveCanvas"` to `workspace_method` and added a regression unit test (`answer_live_canvas_passes_workspace_method_gate`).
+- **Unlocked visual canvas edits for Workbench Chat (`cloudforge-backend` `service/src/live/canvas.rs`, desktop `agents.ts`, `agentsModel.ts`, `aiStudio.ts`):**
+  - `canvas.rs` now allows `op: "edit"` for CloudForge's own Workbench Chat (`grant.is_own() && !grant.grant.read_only`) as well as external agents with Live Editing on, exposes `own` on pending canvas calls, and documents the core visual-edit actions (`lay_out`, `move`, `align`, `fit_frame`, `resize`, `line`, `add_note`, `add_frame`) directly in `cloudforge_live_canvas`'s tool schema.
+  - Added `Agents.watchActive()` wired from `AiStudioProvider` startup & `onGraph()` so the open Studio canvas answers `cloudforge_live_canvas` even when the CloudForge Agents window is closed, and clears `canvasTaken` if `answerLiveCanvas` fails so retries succeed.
+- **Background canvas answers, auto-open, larger payloads, and Live Editing auto-land (`canvasPanel.ts`, `extension.ts`, `cloudForgeServiceChannel.ts`, `protocol.ts`, `aiStudio.ts`):**
+  - Exempted `agentCanvasAnswer` from `ensureActiveScope()` in `canvasPanel.ts` so a backgrounded Studio canvas tab still answers immediately while the user is in CloudForge Agents or Workbench Chat.
+  - Extended `extension.ts` quiet canvas auto-open (`preserveFocus: true`) to `edit` calls in addition to `look`/`how`.
+  - Raised `maxLiveCanvasAnswerChars` and `MAX_AGENT_CANVAS_ANSWER` from 60 KB to 150 KB (matching Rust's 160 KB `MAX_ANSWER`).
+  - When Live Editing is on in CloudForge Agents, `watchAgentChanges` now also auto-lands safe non-risky proposals without waiting on an Accept dialog.
+- **Checks:** Desktop `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors), `agents.test.ts` + `aiStudio.test.ts` (56 pass, 0 fail); Rust `answer_live_canvas_passes_workspace_method_gate`, `live::tests::the_drawing_changes_only_with_the_persons_switch_and_an_open_canvas`, `live::tests::a_canvas_edit_is_carried_out_and_shown_as_the_agents`, and `rustfmt --edition 2024 --check`. Not run: packaged Windows installer or live interactive desktop smoke.
+
 ## Windows x64 installer built from merged 30 December 2026 baseline (`2c05551`)
 
 Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #197 (`urchin-2`) and PR #194, `cloudforge-backend` PR #90, `cloudforge-agent` PR #47, and `cloudforge-orca` PR #12.
