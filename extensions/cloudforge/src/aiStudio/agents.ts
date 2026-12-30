@@ -277,6 +277,46 @@ export class Agents {
 		return { removed: true, wiped: !existsSync(worktree.path) };
 	}
 
+	/** Hands a summarized conversation from Workbench Chat directly to a chosen agent in CloudForge Agents. */
+	async handoffConversation(prompt: string, agent?: string): Promise<boolean> {
+		if (!this.server || !this.worktree || !this.shown) {
+			await this.show();
+		}
+		if (!this.server || !this.worktree || !prompt.trim()) { return false; }
+		await this.server.call('agent.launch', {
+			agent: agent?.trim() || 'opencode2',
+			target: { kind: 'existing', worktree: `id:${this.worktree}` },
+			surface: 'chat',
+			presentation: 'focused',
+			prompt: { text: prompt.trim(), delivery: 'draft' }
+		});
+		return true;
+	}
+
+	/** Reads Orca daemon-wide multi-agent activity & chat-history disk usage (gracefully returns undefined fields when unsupported). */
+	async readDaemonUsage(): Promise<{ readonly attentionCount?: number; readonly orcaChatBytes?: number; readonly codexChatBytes?: number }> {
+		const server = this.server;
+		if (!server) { return {}; }
+		const [marks, orcaDisk, codexDisk] = await Promise.all([
+			server.call<{ marks?: unknown[]; items?: unknown[] }>('agentActivity.marks', {}).catch(() => undefined),
+			server.call<{ bytes?: number }>('workspaceCleanup.orcaChatHistoryDiskUsage', {}).catch(() => undefined),
+			server.call<{ bytes?: number }>('workspaceCleanup.codexHistoryDiskUsage', {}).catch(() => undefined)
+		]);
+		const markList = Array.isArray(marks?.marks) ? marks.marks : Array.isArray(marks?.items) ? marks.items : undefined;
+		return {
+			...(markList ? { attentionCount: markList.length } : {}),
+			...(typeof orcaDisk?.bytes === 'number' ? { orcaChatBytes: orcaDisk.bytes } : {}),
+			...(typeof codexDisk?.bytes === 'number' ? { codexChatBytes: codexDisk.bytes } : {})
+		};
+	}
+
+	/** Runs Orca's safe built-in cleanup for old deleted-workspace chat history. */
+	async cleanOldChatHistory(): Promise<boolean> {
+		const server = this.server ?? await this.start();
+		if (!server) { return false; }
+		return server.call('workspaceCleanup.deleteOldOrcaChats', {}).then(() => true, () => false);
+	}
+
 	// ----- CloudForge Agent
 
 	private async offerEngine(server: AgentsServer): Promise<void> {

@@ -202,7 +202,7 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
 
-export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'organizeFiles' | 'selectedBlock';
+export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'organizeFiles' | 'architectureTeam' | 'selectedBlock';
 
 export interface AgentChoice {
 	readonly id: string;
@@ -244,6 +244,9 @@ export function agentTaskLaunch(worktree: string, task: AgentQuickTask, context:
 			break;
 		case 'organizeFiles':
 			text = `Inspect how Terraform blocks are organized across files in ${name} with cloudforge_live_read or cloudforge_explore. If live editing is on, move blocks cleanly into topic files (network.tf, security.tf, compute.tf, data.tf, monitoring.tf, modules.tf) using cloudforge_live_edit with op "move" and pass release: true when done. If live editing is off, list the recommended file split and wait for approval.`;
+			break;
+		case 'architectureTeam':
+			text = `Coordinate an Architecture Team run on ${name}: (1) inspect the current design with cloudforge_explore and active governance rules with cloudforge_policies; (2) run Reviewer (cloudforge_review + cloudforge_policies) for security, reliability, and policy compliance; (3) run Writer to document or update the architecture's flow diagram and runbook; (4) apply approved fixes cleanly and tidy the canvas with cloudforge_live_canvas if live editing is on.`;
 			break;
 		case 'review':
 			text = `Review ${name} for security risks, reliability gaps, and cost waste using cloudforge_review and cloudforge_explore. Give concrete, prioritized findings with exact Terraform addresses.`;
@@ -293,6 +296,15 @@ export function buildSelectionContext(
 	}
 	if (neighbours.size > 0) { parts.push(`connected to ${[...neighbours].join(', ')}`); }
 	return { address, summary: parts.length ? `${address} (${parts.join(', ')})` : address };
+}
+
+/** Formats byte counts into compact human-readable sizes (`42 MB`, `1.8 GB`). */
+export function formatBytes(bytes: number | undefined): string {
+	if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) { return '0 B'; }
+	if (bytes < 1024) { return `${Math.round(bytes)} B`; }
+	if (bytes < 1024 ** 2) { return `${(bytes / 1024).toFixed(1)} KB`; }
+	if (bytes < 1024 ** 3) { return `${(bytes / 1024 ** 2).toFixed(1)} MB`; }
+	return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
 /** True when a configured Orca `workspaceDir` is empty or still points to standalone Orca's default `~/orca/workspaces`. */

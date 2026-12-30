@@ -92,6 +92,7 @@ import {
 	waitsForPerson,
 	type QuestionAnswer,
 	type TeamMember,
+	buildHandoffPrompt,
 } from './aiStudioModel.ts';
 import { SideQuestions, sideQuestionIn, type SideQuestion } from './sideQuestions.ts';
 import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFoundPages, withoutAttached, type FoundPages } from './examQuestion.ts';
@@ -108,7 +109,7 @@ import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinis
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents, renderAgentsBar, renderAgentsUsage, usagePercent } from './agentsView.ts';
-import { buildSelectionContext, type AgentQuickTask } from './agentsModel.ts';
+import { buildSelectionContext, formatBytes, type AgentQuickTask } from './agentsModel.ts';
 import { chosenPlace, placeNear, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, onlyDraws, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
@@ -678,7 +679,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	/** What is needed now and then, so the chat itself stays quiet. */
 	private async more(): Promise<void> {
+		const handoff = buildHandoffPrompt(this.host.architectureName(), this.transcript.items);
 		const picked = await window.showQuickPick([
+			...(handoff ? [{ action: 'handoff', iconPath: new ThemeIcon('organization'), label: l10n.t('Hand Off Chat to CloudForge Agents…'), description: l10n.t('Continue this thread in Claude Code, Codex, or CloudForge Agent') }] : []),
 			{ action: 'guide', iconPath: new ThemeIcon('compass'), label: l10n.t('Design Step by Step') },
 			{ action: 'applyDirectly', iconPath: new ThemeIcon(this.appliesDirectly ? 'check' : 'circle-large'), label: l10n.t('Put Changes Straight on the Canvas'), description: this.appliesDirectly ? l10n.t('on') : l10n.t('off, it asks you about each change') },
 			{ action: 'autoApprove', iconPath: new ThemeIcon(this.approves ? 'check' : 'circle-large'), label: l10n.t('Approve by Itself'), description: this.approves ? l10n.t('on, tools and changes do not wait for you') : l10n.t('off') },
@@ -686,9 +689,26 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			{ action: 'detach', iconPath: new ThemeIcon('multiple-windows'), label: l10n.t('Open with the Canvas in Its Own Window') },
 			{ action: 'configureModels', iconPath: new ThemeIcon('settings-gear'), label: l10n.t('Agent Settings') }
 		], { title: l10n.t('AI Studio') });
-		if (picked?.action === 'applyDirectly') {
+		if (picked?.action === 'handoff' && handoff) {
+			await this.handoffChatToAgents(handoff);
+		} else if (picked?.action === 'applyDirectly') {
 			await workspace.getConfiguration('cloudforge.aiStudio').update('applyDirectly', !this.appliesDirectly, ConfigurationTarget.Global);
 		} else if (picked) { await this.onAction(picked.action, undefined, undefined); }
+	}
+
+	/** Hands the current Workbench Chat context over to a chosen agent inside CloudForge Agents. */
+	private async handoffChatToAgents(prompt: string): Promise<void> {
+		await this.openAgents();
+		await this.agentStudio.refreshDetected().catch(() => undefined);
+		const choices = this.agentStudio.agentChoices;
+		const target = choices.length > 1
+			? (await window.showQuickPick(
+				choices.map(c => ({ label: c.label, id: c.id })),
+				{ title: l10n.t('Hand Off Conversation to Agent'), placeHolder: l10n.t('Choose which agent continues this conversation in CloudForge Agents') }
+			))?.id
+			: choices[0]?.id;
+		if (!target) { return; }
+		await this.agentStudio.handoffConversation(prompt, target);
 	}
 
 	/** Asks one model once. `null` means the selected CloudForge model even when guided design uses a command line. */
@@ -904,14 +924,19 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private agentsUsageSession?: string;
 	private agentsUsageSessions: readonly { readonly id: string; readonly title: string; readonly active?: boolean }[] = [];
 	private agentsUsageUse?: ContextUse;
+	private agentsDaemonUsage?: { readonly attentionCount?: number; readonly orcaChatBytes?: number; readonly codexChatBytes?: number };
 
-	/** Loads recent conversations and detailed OpenCode-style context usage for the top-right Agents popover. */
+	/** Loads recent conversations and detailed OpenCode-style context usage plus multi-CLI daemon stats for the top-right Agents popover. */
 	private async refreshAgentsUsage(selectedSession?: string): Promise<void> {
 		if (selectedSession) { this.agentsUsageSession = selectedSession; }
 		this.agentsUsageMeasuring = true;
 		this.renderAgentsWindow();
 		try {
-			const live = this.live ?? await this.ensure();
+			const [live, daemon] = await Promise.all([
+				this.live ? Promise.resolve(this.live) : this.ensure().catch(() => undefined),
+				this.agentStudio.readDaemonUsage().catch(() => undefined)
+			]);
+			this.agentsDaemonUsage = daemon;
 			const rows = await live?.connection.history?.(undefined, false).catch(() => undefined) ?? [];
 			this.agentsUsageSessions = rows.slice(0, 20).map(row => ({
 				id: row.id,
@@ -968,7 +993,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			sessions: this.agentsUsageSessions,
 			selected: this.agentsUsageSession,
 			use: this.agentsUsageUse,
-			model: model && modelLabel(model)
+			model: model && modelLabel(model),
+			daemon: this.agentsDaemonUsage
 		});
 		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>${bar}` : '';
 		const message = { type: 'agents', html: renderAgents(view), place, usage, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
@@ -979,7 +1005,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private async launchAgentsTask(raw: string, agent?: string): Promise<void> {
-		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'organizeFiles' && raw !== 'selectedBlock') { return; }
+		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'organizeFiles' && raw !== 'architectureTeam' && raw !== 'selectedBlock') { return; }
 		const graph = this.host.getGraph();
 		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
 		const selection = buildSelectionContext(graph, selectedId);
@@ -1021,11 +1047,24 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const openFolder = graph ? await this.folderOf(graph) : undefined;
 		const projectFolder = this.host.places?.().project?.folder;
 		const protectedFolders = [openFolder, projectFolder].filter((p): p is string => !!p);
-		const worktrees = await this.agentStudio.listWorktrees(protectedFolders);
+		const [worktrees, disk] = await Promise.all([
+			this.agentStudio.listWorktrees(protectedFolders),
+			this.agentStudio.readDaemonUsage().catch(() => undefined)
+		]);
 		const dir = this.agentStudio.workspacesDir;
-		type Pick = { readonly label: string; readonly description?: string; readonly detail: string; readonly action: 'openDir' | 'worktree'; readonly worktree?: typeof worktrees[number] };
+		const diskNote = [
+			disk?.orcaChatBytes !== undefined ? `Agents history: ${formatBytes(disk.orcaChatBytes)}` : '',
+			disk?.codexChatBytes !== undefined ? `Codex history: ${formatBytes(disk.codexChatBytes)}` : ''
+		].filter(Boolean).join(' · ');
+		type Pick = { readonly label: string; readonly description?: string; readonly detail: string; readonly action: 'openDir' | 'cleanHistory' | 'worktree'; readonly worktree?: typeof worktrees[number] };
 		const items: Pick[] = [
 			{ label: '$(folder-opened) Open CloudForge Agents workspaces folder', description: 'Isolated from standalone Orca', detail: dir, action: 'openDir' },
+			...(disk?.orcaChatBytes !== undefined ? [{
+				label: '$(clear-all) Clean old agent chat history',
+				description: diskNote || formatBytes(disk.orcaChatBytes),
+				detail: 'Removes archived chats from deleted workspaces only; active chats and Terraform files are untouched.',
+				action: 'cleanHistory' as const
+			}] : []),
 			...worktrees.map(wt => ({
 				label: `${wt.canWipe ? '$(trash)' : '$(lock)'} ${wt.name}`,
 				description: wt.canWipe ? 'Isolated agent worktree — click to delete & wipe from disk' : 'Protected architecture folder (never wiped)',
@@ -1042,6 +1081,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (picked.action === 'openDir') {
 			await mkdir(dir, { recursive: true });
 			await env.openExternal(Uri.file(dir));
+			return;
+		}
+		if (picked.action === 'cleanHistory') {
+			const cleaned = await this.agentStudio.cleanOldChatHistory();
+			void window.showInformationMessage(cleaned
+				? l10n.t('Cleaned old agent chat history.')
+				: l10n.t('Could not clean old agent chat history right now.'));
 			return;
 		}
 		const wt = picked.worktree!;

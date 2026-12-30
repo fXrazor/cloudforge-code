@@ -6,7 +6,7 @@
 // CloudForge Agents: the page before they run, and the window that then shows only their interface. Pure, tested with `node --test`.
 
 import { escapeHtml } from '../agent/agentModel.ts';
-import type { AgentChoice, AgentsView } from './agentsModel.ts';
+import { formatBytes, type AgentChoice, type AgentsView } from './agentsModel.ts';
 import { chatFill } from './aiStudioModel.ts';
 import { ASIDE_CSS, renderContext, type ContextUse } from './contextView.ts';
 import { PLACES_CSS, PLACES_SCRIPT } from './placesView.ts';
@@ -36,6 +36,7 @@ export interface AgentsUsagePanel {
 	readonly selected?: string;
 	readonly use?: ContextUse;
 	readonly model?: string;
+	readonly daemon?: { readonly attentionCount?: number; readonly orcaChatBytes?: number; readonly codexChatBytes?: number };
 }
 
 /** Floating top-right OpenCode-style detailed conversation usage and context graph inside CloudForge Agents. */
@@ -44,13 +45,21 @@ export function renderAgentsUsage(panel: AgentsUsagePanel): string {
 	const select = panel.sessions.length
 		? `<select class="place task-pick usage-pick" data-usage-session aria-label="Conversation to inspect">${panel.sessions.map(s => `<option value="${escapeHtml(s.id)}"${s.id === panel.selected ? ' selected' : ''}>${escapeHtml(s.active ? `${s.title} (active)` : s.title)}</option>`).join('')}</select>`
 		: '';
+	const daemonBits = [
+		panel.daemon?.attentionCount !== undefined ? `${panel.daemon.attentionCount} needing attention` : '',
+		panel.daemon?.orcaChatBytes !== undefined ? `Agents history ${formatBytes(panel.daemon.orcaChatBytes)}` : '',
+		panel.daemon?.codexChatBytes !== undefined ? `Codex history ${formatBytes(panel.daemon.codexChatBytes)}` : ''
+	].filter(Boolean);
+	const daemonBar = daemonBits.length
+		? `<div class="muted" style="font-size:11px;padding:4px 0 6px;border-bottom:1px solid var(--vscode-panel-border,rgba(128,128,128,.2));">${escapeHtml(daemonBits.join(' · '))}</div>`
+		: '';
 	const parts = renderContext(panel.use, { busy: false, working: false, model: panel.model, measuring: panel.measuring })
 		.filter(part => part.key !== 'bar')
 		.map(part => part.html
 			.replace(/<button data-action="compactChat"[^>]*>.*?<\/button>/, '')
 			.replace('data-action="tokenSettings"', 'data-action="agentsSkills"'))
 		.join('');
-	return `<div class="aside-bar"><strong>Usage &amp; Context</strong><button type="button" class="small-btn" data-action="agentsUsageRefresh" title="Refresh context breakdown">Refresh</button><button type="button" class="icon-btn" data-action="agentsUsageClose" title="Close usage graph" aria-label="Close usage graph"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>${select ? `<div class="usage-select">${select}</div>` : ''}${parts}`;
+	return `<div class="aside-bar"><strong>Usage &amp; Context</strong><button type="button" class="small-btn" data-action="agentsUsageRefresh" title="Refresh context breakdown">Refresh</button><button type="button" class="icon-btn" data-action="agentsUsageClose" title="Close usage graph" aria-label="Close usage graph"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>${daemonBar}${select ? `<div class="usage-select">${select}</div>` : ''}${parts}`;
 }
 
 export function usagePercent(use: ContextUse | undefined): number | undefined {
@@ -77,6 +86,7 @@ export function renderAgentsBar(bar: AgentsBar): string {
 		'<option value="review">Review security &amp; cost</option>',
 		'<option value="tidyCanvas">Tidy &amp; document canvas</option>',
 		'<option value="organizeFiles">Organize .tf files</option>',
+		'<option value="architectureTeam">Run Architecture Team (Build + Policy + Docs)</option>',
 		...(bar.selected ? [`<option value="selectedBlock">Work on ${escapeHtml(bar.selected)}</option>`] : [])
 	].join('');
 	const usageLabel = bar.usage?.percent !== undefined ? `Usage · ${bar.usage.percent}%` : 'Usage';
@@ -222,7 +232,7 @@ ${ASIDE_CSS}${AGENTS_CSS}${PLACES_CSS}</style>
 		if (!studio.ready || m.generation !== studio.generation || frame) { return; }
 		const node = document.createElement('iframe');
 		node.title = 'CloudForge Agents';
-		node.allow = 'clipboard-read; clipboard-write; local-network-access';
+		node.allow = 'clipboard-read; clipboard-write; local-network-access; microphone';
 		const url = new URL(m.url);
 		const now = theme();
 		url.searchParams.set('theme', now.theme);

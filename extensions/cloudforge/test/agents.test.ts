@@ -393,6 +393,9 @@ test('agents: quick task builder and contextual Agents bar render cleanly and es
 	const organize = agentTaskLaunch('id:wt', 'organizeFiles', { architecture: 'Hub' })!;
 	assert.equal((organize.params.prompt as { delivery: string }).delivery, 'submit');
 	assert.match((organize.params.prompt as { text: string }).text, /op "move"/);
+	const team = agentTaskLaunch('id:wt', 'architectureTeam', { architecture: 'Hub' })!;
+	assert.equal((team.params.prompt as { delivery: string }).delivery, 'submit');
+	assert.match((team.params.prompt as { text: string }).text, /cloudforge_policies/);
 
 	assert.equal(renderAgentsBar({ running: false, live: false, activeAgents: 0, pendingChanges: 2, issueCount: 1, hasArchitecture: true }), '');
 	const html = renderAgentsBar({ running: true, live: true, activeAgents: 2, pendingChanges: 3, issueCount: 4, selected: 'azurerm_subnet.<app>', hasArchitecture: true });
@@ -401,6 +404,7 @@ test('agents: quick task builder and contextual Agents bar render cleanly and es
 	assert.match(html, /Ask about azurerm_subnet\.&lt;app&gt;/);
 	assert.match(html, /Fix issues \(4\)/);
 	assert.match(html, /Organize \.tf files/);
+	assert.match(html, /Run Architecture Team/);
 	assert.match(html, /data-action="agentsCanvas"/);
 });
 
