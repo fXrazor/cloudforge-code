@@ -137,7 +137,7 @@ export function agentConfig(input: {
 	/** Optional faster model for parallel Builder / helper subagents. */
 	readonly helperModel?: { readonly providerID: string; readonly id: string };
 }): Record<string, unknown> {
-	const providers = bridgeProviderConfig(input.baseURL, input.models) as Record<string, { env?: unknown; settings: Record<string, unknown> }>;
+	const providers = bridgeProviderConfig(input.baseURL, input.models, { markFree: true }) as Record<string, { env?: unknown; settings: Record<string, unknown> }>;
 	for (const provider of Object.values(providers)) {
 		// The key is read from a private file. In the environment every agent could print it into a transcript.
 		delete provider.env;

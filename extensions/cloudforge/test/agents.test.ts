@@ -42,6 +42,17 @@ test('agents: CloudForge Agent keeps the engine rules and uses connected models 
 	assert.equal(config.plugins[0].options.helperModel, undefined);
 	assert.equal(config.providers.cloudforge.settings.apiKey, '{file:/key}');
 	assert.equal(config.providers.cloudforge.env, undefined);
+	const named = agentConfig({
+		rules: {}, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', choicesFile: '/choices.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
+		models: [
+			{ key: 'free', name: 'AionLabs: Aion-3.0 (OpenRouter)', price: 'Free', maxInputTokens: 1, maxOutputTokens: 1 },
+			{ key: 'paid', name: 'Amazon Ergo (OpenRouter)', price: '$0.2 in, $0.2 out per million tokens', maxInputTokens: 1, maxOutputTokens: 1 },
+			{ key: 'said', name: 'Muse Ember 1.1 Free', price: 'Free', maxInputTokens: 1, maxOutputTokens: 1 }
+		], subscriptions: []
+	}) as { providers: { cloudforge: { models: Record<string, { name: string }> } } };
+	assert.equal(named.providers.cloudforge.models.free.name, 'Free · AionLabs: Aion-3.0 (OpenRouter)');
+	assert.equal(named.providers.cloudforge.models.paid.name, 'Amazon Ergo (OpenRouter)');
+	assert.equal(named.providers.cloudforge.models.said.name, 'Muse Ember 1.1 Free');
 
 	const withHelper = agentConfig({
 		rules: {}, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', choicesFile: '/choices.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
