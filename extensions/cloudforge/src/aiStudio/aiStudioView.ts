@@ -478,6 +478,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 textarea { width: 100%; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
 #input { min-height: 44px; max-height: 40vh; padding: 2px 4px; border: 0; field-sizing: content; resize: none; outline: none; background: transparent; }
 .pick { min-width: 0; max-width: 60%; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-descriptionForeground); font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+#agent.pick, #model.pick { max-width: min(28rem, 100%); }
 .pick:hover:not(:disabled) { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 select.pick { appearance: none; flex: 0 1 auto; }
 select.pick option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
