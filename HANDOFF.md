@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Windows x64 installer built from merged 30 December 2026 baseline (`2c05551`)
+
+Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #197 (`urchin-2`) and PR #194, `cloudforge-backend` PR #90, `cloudforge-agent` PR #47, and `cloudforge-orca` PR #12.
+
+- **Installer placed at:** `E:\CFStage\CloudForgeSetup-x64.exe` (543,879,021 bytes / 518.7 MB, unsigned user installer; previous installer backed up to `E:\CFStage\CloudForgeSetup-x64-previous-1229-1337.exe`)
+- **Installer SHA-256:** `ee9c5476c9c5985c527bad15f8e251d19193158ee0c91e92361baa74a781b715`
+- **Desktop (`cloudforge-code` `main`):** `2c05551ae28ae7f3a6651535e4931d443987cfbe` (staged in `E:\CFStage\code-2c05551`, payload `E:\CFStage\VSCode-win32-x64`)
+- **Rust service (`cloudforge-backend` `main`):** `a2b1f309120e21576fb30d7eca2dc65fdd7589bf` (protocol version `1`, `x64`, `cloudforge-service.exe` SHA-256 `0b4f1f85fce19428c4a6a0576e0911abd43efb65af19fa5fcfdaf340b244f59b`, built in `E:\CFStage\svc-a2b1f30` → `E:\CFStage\service-a2b1f309120e`)
+- **AI Studio engine (`cloudforge-agent` `dev`):** `d9d07681413425ab37d4a8394bbd31e2e1ec6600` (`cloudforge-agent.exe` SHA-256 `06ecdeec16ce4dc13b991e10c6fa10515e0f6696e2d6318d80cd5e76ba5425c7`, built in `E:\CFStage\agent-d9d0768`)
+- **CloudForge Agents (`cloudforge-orca` `main`):** `fd49522e7d50c16cd54f965857300daa0401f104` (built in `E:\CFStage\orca-fd49522\out\cloudforge-agents\win32-x64-fd49522e7d50`)
+- **External extensions verified:** `ms-vscode.js-debug` 1.151.0 (SHA-256 `d2192e1dc0475330b306f637e286189981f54ab498655e746a4d81aa3758a4a1`), `AykutSarac.jsoncrack-vscode` (SHA-256 `7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`)
+- **Checks passed:** `checkAiStudio.ts` (`engine,agents` startup check against staged `VSCode-win32-x64`), `serviceArtifact.ts --verify`, Inno Setup user-setup compile, copied installer SHA-256 verification. Not run: interactive install/upgrade smoke on Windows.
+- **Next:** Run `E:\CFStage\CloudForgeSetup-x64.exe` to install/upgrade and verify live Workbench Chat, CloudForge Agents, Studio canvas, and governance policy sync.
+
 ## Multi-architecture canvas bridge fixes, live viewport context, helper model forwarding, and Fast mode tool preset, 30 December 2026
 
 Antigravity, branch `fXrazor/agent-canvas-and-orchestration-fixes` (PR #194), paired with `cloudforge-backend` PR #90 (`fXrazor/live-canvas-show-and-edit-release`), `cloudforge-agent` PR #47 (`fXrazor/subagent-timeout-and-door-cache`), and `cloudforge-orca` PR #12 (`fXrazor/agents-click-to-focus-attrs`). Merged to main on Dale's word after PR #197.
