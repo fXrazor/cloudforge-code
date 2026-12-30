@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Studio stays put, VM size stays a variable, and a failed apply can be planned again, 30 December 2026
+
+Merged to main on Dale's word. No installer.
+
+- The graph in Deployment Studio is the one already there: dependency graph, globe, and the run history page beside them. This change does not replace that graph.
+- A plan can start again once the apply has stopped. Resources already created stay. Change the virtual machine size, then plan again. You do not have to destroy what exists.
+- History stays when you close CloudForge. Runs match the architecture by id or by name. You can delete a run. Deleting an architecture or the project removes its runs. Renaming keeps them.
+- Run history lists every architecture. The canvas and the activity bar stay on the open architecture and only link to that page.
+- Glow a little quieter. A thin 3px bar shows a same-architecture save. The workbench does not rebuild.
+- VM size bound to a variable counts as set. Adding the variable to a .tfvars file does not copy the value into settings.size. The size list loads once per location, and only from the refresh button.
+- A failed run in Run history says you can plan again from the saved files. The activity bar says the same thing once, not twice.
+- Checked: extension type check, 0 errors. Studio tests for the graph refresh, the size list, and the form (99 passed). Extension tests for deployment history and run history (38 passed).
+- Not run: the VS Code electron-main cloudForgeService test, a live Studio window, an installer.
+
 ## Fast Workbench Chat 429 recovery, Orca-style provider-rail model picker, and OpenCode-style Agent settings, 30 December 2026
 
 Antigravity, branch `fXrazor/workbench-chat-speed-and-opencode-ui` (on `105d3d47204`), paired with `cloudforge-agent` branch `fXrazor/fast-retry-and-status-events` (both draft PRs, none merged, no installer built). Extension only, under `extensions/cloudforge/src/ai/`, `src/aiStudio/`, and `src/learning/`.

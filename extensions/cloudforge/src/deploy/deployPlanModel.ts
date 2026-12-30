@@ -678,7 +678,7 @@ export interface PlanGraphPage {
 	readonly review?: { readonly total: number; readonly reviewed: number; readonly pending: readonly string[]; readonly acknowledged: readonly string[] };
 	/** What depends on each replaced or destroyed resource in the design. */
 	readonly impact?: readonly RiskImpact[];
-	/** Recorded runs for this architecture. */
+	/** Recorded runs. The workbench lists every architecture; the activity bar filters to the open one. */
 	readonly stats?: RunStats;
 	/** Where each resource deploys, by config address (no `[index]`), for the globe view. */
 	readonly placements?: Readonly<Record<string, Placement>>;

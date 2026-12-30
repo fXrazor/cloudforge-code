@@ -17,7 +17,7 @@ import { LiveOfferingPicker, type LiveOfferingPickerProps, type OfferingColumn, 
 import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
 import { ModuleFields } from './ModuleFields.tsx';
 import { moduleFor, moduleOutputs } from './readyModules.ts';
-import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
@@ -47,7 +47,7 @@ export type AddChildResourceOptions = {
 import { availableContainerReference, inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmPricesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
-import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
+import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, shouldAutoLoadVmSizes, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
 import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
@@ -317,13 +317,17 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const vmOs = vmPriceOs(typeName);
 	const loadVmPrices = azureVmOfferings?.onLoadPrices;
 	// List prices are public and need no sign-in, so fetch them once per region as soon as a VM is shown.
-	// Live VM sizes load once per region on their own, so the size list is ready without pressing a button.
 	const loadVmSizes = vmSkuField ? azureVmOfferings?.onLoad : undefined;
+	const requestedVmSizes = useRef(new Set<string>());
+	const sizeBound = !!vmSkuField && suppliedElsewhere(resource, architecture, { kind: 'setting', name: vmSkuField });
+	// Load each region once, and not while size is a variable or reference. The refresh button is the only repeat.
 	useEffect(() => {
-		if (vmLocation && loadVmSizes && !vmOfferingState) {
+		if (sizeBound || !loadVmSizes) { return; }
+		if (shouldAutoLoadVmSizes(vmLocation, requestedVmSizes.current, !!vmOfferingState)) {
+			requestedVmSizes.current.add(vmLocation);
 			loadVmSizes(vmLocation, false);
 		}
-	}, [vmLocation, loadVmSizes, vmOfferingState]);
+	}, [sizeBound, vmLocation, loadVmSizes, vmOfferingState]);
 	useEffect(() => {
 		if (vmLocation && loadVmPrices && !vmPriceState) {
 			loadVmPrices(vmLocation);
@@ -387,6 +391,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   const problemOf = (payload: { status: string } | undefined | null, notice: (payload: never) => string | undefined) => payload && payload.status !== 'ok' ? notice(payload as never) : undefined;
   if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings) {
    if (!vmLocation) { return regionHint; }
+   if (suppliedElsewhere(resource, architecture, { kind: 'setting', name })) { return fieldNode; }
    const priced = !!vmPrices && (vmPrices.status === 'ok' || vmPrices.status === 'partial');
    const columns: OfferingColumn[] = [{ key: 'name', label: 'Size' }, { key: 'family', label: 'Family', hideInSummary: true }, { key: 'cpu', label: 'vCPU', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'zones', label: 'Zones', hideInSummary: true }, ...(priced ? [{ key: 'price', label: 'Price / month', numeric: true }] : [])];
    const rows = ok(vmOfferingPayload, (payload: HostAzureVmSizesPayload) => payload.skus).map((sku): OfferingRow => {
@@ -584,7 +589,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				const pool = settings.filter(([name]) => poolFields.includes(name));
 				const hasAny = ordered.length > 0 || pool.length > 0;
 				const progress = requiredProgress(ordered.map(([name, value]) => ({ required: defOf(name)?.required, value: value || (suppliedElsewhere(resource, architecture, { kind: 'setting', name }) ? 'set' : '') })));
-				const sectionState = (entries: readonly (readonly [string, string])[]) => ({ hasErrors: entries.some(([name, value]) => fieldIssue(value, defOf(name)) != null), hasConfigured: entries.some(([, value]) => value.trim().length > 0) });
+				const sectionState = (entries: readonly (readonly [string, string])[]) => ({ hasErrors: entries.some(([name, value]) => !suppliedElsewhere(resource, architecture, { kind: 'setting', name }) && fieldIssue(value, defOf(name)) != null), hasConfigured: entries.some(([name, value]) => value.trim().length > 0 || suppliedElsewhere(resource, architecture, { kind: 'setting', name })) });
 				const requiredBlocks = additionalBlocks(resource, liveSchemas).filter(definition => definition.required && !resource.blocks.some(block => block.type === definition.type));
 				const scrollToBlocks = () => document.querySelector('.nested-blocks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 				return <>
@@ -607,7 +612,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 						{(regionField || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name={'Region'} value={listedRegion(ownRegion, regionOptions)} resolvedValue={currentRegion ? listedRegion(currentRegion, regionOptions) : undefined} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => {
 							dispatch({ type: 'update', id: resource.id, patch: regionPatch(resource.settings, regionField, value) });
 							const next = normalizeAzureLocation(value);
-							if (vmOfferingState && azureVmOfferings && next && next !== vmLocation && !azureVmOfferings.byLocation[next]) {
+							if (!sizeBound && vmOfferingState && azureVmOfferings && next && next !== vmLocation && !azureVmOfferings.byLocation[next]) {
+								requestedVmSizes.current.add(next);
 								azureVmOfferings.onLoad(next);
 							}
 						}} {...(regionField ? binding({kind:'region'}) : {})}/>}
