@@ -6,7 +6,7 @@ The model control in chat was too narrow, so a name such as `opencode/Muse Ember
 
 - AI Studio: the agent and model chips grow to 28rem, and the open list to 42rem, still inside the window.
 - CloudForge Agents: the closed chip is 28rem and the open list is 40rem, capped by the space on screen.
-- Draft, not merged. No installer. Reload the extension host to see the Studio picker. The Agents window needs its own build before this shows there.
+- Merged to main: `cloudforge-code` #201 and `cloudforge-orca` #13. No installer. Reload the extension host to see the Studio picker. The Agents window needs its own build before this shows there.
 
 ## Windows x64 installer built from merged 30 December 2026 baseline (`2c05551`)
 
