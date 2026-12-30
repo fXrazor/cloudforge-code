@@ -24,7 +24,7 @@
 	--dp-error: #f87171;
 	--dp-neutral: #64748b;
 	--dp-review: #a78bfa;
-	--dp-glow: 0.45;
+	--dp-glow: 0.22;
 	--dp-float: color-mix(in srgb, var(--dp-card) 88%, transparent);
 	--dp-shadow: 0 10px 30px rgb(0 0 0 / .35);
 }
@@ -83,7 +83,7 @@ h2, h3 { margin: 0; }
 /* Page */
 .dp-app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 .dp-main { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.dp-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(140% 100% at 50% 0%, color-mix(in srgb, var(--dp-accent) 7%, var(--dp-bg)), var(--dp-bg) 65%); }
+.dp-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(140% 100% at 50% 0%, color-mix(in srgb, var(--dp-accent) 4%, var(--dp-bg)), var(--dp-bg) 65%); }
 
 /* Top bar */
 .dp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--dp-border); background: var(--dp-card); }
@@ -284,7 +284,11 @@ h2, h3 { margin: 0; }
 .dp-guide { margin: 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 6px; color: var(--dp-muted); font-size: 12px; }
 .dp-guide b { color: var(--dp-fg); }
 .dp-alert { margin: 12px 0 0; padding: 9px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--dp-delete) 55%, var(--dp-border)); background: color-mix(in srgb, var(--dp-delete) 9%, var(--dp-card)); }
+.dp-history-note { margin: 0 0 10px; line-height: 1.45; }
+.dp-history-group { margin: 14px 0 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
 .dp-history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.dp-history li { display: flex; align-items: stretch; gap: 6px; }
+.dp-history-remove { align-self: center; flex: none; }
 .dp-history-item { display: flex; gap: 10px; width: 100%; padding: 8px; border-radius: 10px; border: 1px solid transparent; background: none; text-align: left; cursor: pointer; }
 .dp-history-item:hover:not(:disabled) { background: var(--dp-card-2); }
 .dp-history-item.is-active { border-color: var(--dp-accent); background: color-mix(in srgb, var(--dp-accent) 10%, var(--dp-card)); }

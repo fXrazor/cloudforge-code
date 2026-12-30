@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Deploy again after a failed apply, 30 December 2026
+
+Branch `fXrazor/fix-cloudforge-studio-canvas`. Not merged. No installer.
+
+- A plan can start again once the apply has stopped, including when virtual machines failed for capacity and the resource group, network and subnets are already there. You do not have to destroy those first. While an apply is still running, Plan stays disabled and says the state lock is held. A refusal from the service that means "already running" is no longer shown as a linked-repository error.
+- If that next plan is refused, the last apply stays on screen.
+- Deployment history is kept when you close CloudForge. A run stays visible after reconnect because the architecture name matches, even when the service mints a new id. Remove drops one run and does not change the cloud. Deleting an architecture or the project removes its runs. Renaming an architecture keeps them under the new name.
+- The workbench Deployment Studio lists every architecture, with the name, the error count and Plan again. The canvas and the activity bar stay on the open architecture. One apply still runs at a time.
+- The workbench glow is a little quieter. Studio keeps its place when a save updates the same architecture, and a thin bar at the top shows while that save is in flight and for a moment after the files land.
+- The local webview bundle under extensions/cloudforge/media/studio was rebuilt. It is gitignored. Reload the window to see the history drawer, the quieter glow, and the thin save bar. Not checked in a running Studio window.
+
 ## Deleting a resource no longer reloads Studio, 30 December 2026
 
 Branch `fXrazor/fix-cloudforge-studio-canvas`. Not merged. No installer.

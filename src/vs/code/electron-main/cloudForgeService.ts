@@ -252,7 +252,10 @@ export function safeServiceError(error: unknown): CloudForgeServiceError {
 		// Restore Center refinements of INVALID_STATE / WORKSPACE_UNAVAILABLE keep their own code, so the
 		// desktop can say "interrupted restore" or "rolled back" instead of a generic failure.
 		case -32003: return kind === 'RECOVERY_REQUIRED' || kind === 'RESTORE_BLOCKED' || kind === 'HISTORY_BUSY' || kind === 'STILL_DEPLOYED' ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE');
-		case -32004: return new CloudForgeServiceError('SCOPE_DENIED', 'SCOPE_DENIED');
+		// Deploy refusals share this code. A running apply is INVALID_STATE; a scope check stays SCOPE_DENIED.
+		case -32004: return kind === 'INVALID_STATE'
+			? new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE')
+			: new CloudForgeServiceError('SCOPE_DENIED', 'SCOPE_DENIED');
 		case -32005: return new CloudForgeServiceError('STALE_SOURCE', 'STALE_SOURCE');
 		case -32006: return new CloudForgeServiceError('UNSUPPORTED_FORMAT', 'UNSUPPORTED_FORMAT');
 		case -32007: return kind === 'RESTORE_ROLLED_BACK' ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('WORKSPACE_UNAVAILABLE', 'WORKSPACE_UNAVAILABLE');

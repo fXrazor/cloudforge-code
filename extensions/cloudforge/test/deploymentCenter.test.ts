@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseDeploymentProgress, parsePreparedDeployment, type DeploymentEvent, type PreparedDeployment } from '../src/deploy/deployment.ts';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, redact, resourceTimings, stageTimeline } from '../src/deploy/deployObservability.ts';
-import { cancelledRun, canPlan, groupChanges, groupTargetDestinations, isDestructive, MAX_DETAILED_RUNS, MAX_RUNS, parseDeploymentCenterMessage, parseRunHistory, type RunRecord, readinessChecks, recordRun, runFromProgress, secondsLeft, targetStatusBadge, type DeploymentCenterState, type ReviewedPlan } from '../src/deploy/deploymentCenterModel.ts';
+import { applyLockNotice, cancelledRun, canPlan, failedPlanRun, forgetArchitectureRuns, forgetRun, groupChanges, groupTargetDestinations, isDestructive, lostRunFromSavedActive, MAX_DETAILED_RUNS, MAX_RUNS, parseDeploymentCenterMessage, parseRunHistory, planMayStart, type RunRecord, readinessChecks, recordRun, renameArchitectureRuns, runFromProgress, runsForArchitecture, secondsLeft, targetStatusBadge, type DeploymentCenterState, type ReviewedPlan } from '../src/deploy/deploymentCenterModel.ts';
 
 const id = 'a'.repeat(32);
 
@@ -936,4 +936,54 @@ test('stored runs hold masked error text, including runs saved before masking', 
 		assert.match(stored.diagnostics![0].summary, /^Login failed: password=\[redacted\]/);
 		assert.equal(stored.events!.length, 1);
 	}
+});
+
+test('a run stays visible after the service mints a new architecture id', () => {
+	const run: RunRecord = { id, architectureId: 'old-id', architectureName: 'az104-vm4-1', kind: 'deploy', state: 'failed', startedAt: 1, durationMs: 2, engine: 'terraform', add: 3, change: 0, remove: 0, errors: 1, target: 'azure: EXN-Dev' };
+	const other: RunRecord = { ...run, id: 'b'.repeat(32), architectureId: 'other', architectureName: 'other-arch' };
+	const visible = runsForArchitecture([run, other], { architectureId: 'new-id', architectureName: 'az104-vm4-1' });
+	assert.deepEqual(visible.map(item => item.id), [id]);
+	assert.deepEqual(runsForArchitecture([run], { architectureId: 'old-id' }).map(item => item.id), [id]);
+});
+
+test('removing one run is optional and leaves the others', () => {
+	const keep: RunRecord = { id, architectureId: 'a', architectureName: 'web', kind: 'deploy', state: 'succeeded', startedAt: 1, durationMs: 2, engine: '', add: 0, change: 0, remove: 0, errors: 0, target: '' };
+	const drop: RunRecord = { ...keep, id: 'b'.repeat(32), state: 'failed' };
+	assert.deepEqual(forgetRun([keep, drop], drop.id).map(item => item.id), [id]);
+	assert.equal(forgetRun([keep], 'missing').length, 1);
+});
+
+test('deleting an architecture removes its runs, including ones stored under an older id', () => {
+	const gone: RunRecord = { id, architectureId: 'old-id', architectureName: 'web', kind: 'deploy', state: 'failed', startedAt: 1, durationMs: 2, engine: '', add: 0, change: 0, remove: 0, errors: 1, target: '' };
+	const stays: RunRecord = { ...gone, id: 'b'.repeat(32), architectureId: 'other', architectureName: 'api' };
+	const left = forgetArchitectureRuns([gone, stays], { architectureId: 'new-id', architectureName: 'web' });
+	assert.deepEqual(left.map(item => item.architectureName), ['api']);
+});
+
+test('renaming an architecture keeps its deployment runs under the new name', () => {
+	const run: RunRecord = { id, architectureId: 'a', architectureName: 'old', kind: 'deploy', state: 'failed', startedAt: 1, durationMs: 2, engine: '', add: 0, change: 0, remove: 0, errors: 0, target: '' };
+	assert.equal(renameArchitectureRuns([run], 'old', 'new')[0].architectureName, 'new');
+	assert.equal(renameArchitectureRuns([run], 'other', 'new')[0].architectureName, 'old');
+});
+
+test('a window that closed during an apply still keeps a lost run', () => {
+	const saved = { workspaceId: 'w', startedAt: 1_000, reviewed: { architectureId: 'arch', architectureName: 'web', plan: { deploymentId: id, destroy: false } } };
+	const lost = lostRunFromSavedActive(saved, 5_000);
+	assert.equal(lost?.state, 'lost');
+	assert.equal(lost?.architectureName, 'web');
+	assert.equal(lost?.durationMs, 4_000);
+	assert.equal(lostRunFromSavedActive({ reviewed: {} }, 1), undefined);
+});
+
+test('a failed plan is kept, and a new plan waits until the apply that holds the lock has finished', () => {
+	const failed = failedPlanRun({ id, architectureId: 'arch', architectureName: 'web', destroy: false, startedAt: 10, now: 40, summary: 'Virtual machine size is not available' });
+	assert.equal(failed.state, 'failed');
+	assert.equal(failed.diagnostics?.[0]?.summary, 'Virtual machine size is not available');
+	assert.equal(planMayStart('running'), false);
+	assert.equal(planMayStart('finished'), true);
+	assert.match(applyLockNotice('running') ?? '', /state lock/);
+	assert.match(applyLockNotice('finished', 'failed') ?? '', /Plan again/);
+	assert.equal(applyLockNotice('finished', 'completed'), undefined);
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'forgetRun', runId: id }), { type: 'forgetRun', runId: id });
+	assert.equal(parseDeploymentCenterMessage({ type: 'forgetRun', runId: 'nope' }), undefined);
 });

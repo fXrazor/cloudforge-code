@@ -513,6 +513,13 @@ export function Studio() {
 	const [savePreview, setSavePreview] = useState<HostDraftSavePreview | null>(null);
 	const [saveError, setSaveError] = useState<HostDraftSaveError | null>(null);
 	const [saving, setSaving] = useState(false);
+	const filePulseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const [filePulse, setFilePulse] = useState(false);
+	useEffect(() => () => {
+		if (filePulseTimer.current !== undefined) {
+			clearTimeout(filePulseTimer.current);
+		}
+	}, []);
 	const [saveAllOpen, setSaveAllOpen] = useState(false);
 	const keyboardSaveRef = useRef<() => void>(() => undefined);
 	const reportedDirtyRef = useRef(false);
@@ -745,7 +752,16 @@ export function Studio() {
 			try {
 			switch (incoming.type) {
 				case 'graph': {
-					const refresh = openGraphRefresh(hostArchitectureIdRef.current, incoming.graph.architectureId);
+					const refresh = openGraphRefresh(hostArchitectureIdRef.current ?? undefined, incoming.graph.architectureId);
+					if (filePulseTimer.current !== undefined) {
+						clearTimeout(filePulseTimer.current);
+					}
+					if (refresh.rebuild) {
+						setFilePulse(false);
+					} else {
+						setFilePulse(true);
+						filePulseTimer.current = setTimeout(() => setFilePulse(false), 2200);
+					}
 					if (refresh.rebuild) {
 						setStartContext(null);
 						setSketch(null);
@@ -3094,6 +3110,7 @@ export function Studio() {
 		<InputContext.Provider value={studioInputs}>
 		<OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><KanbanContext.Provider value={kanbanHost}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
+			{(filePulse || saving || autoCodeSave.phase !== 'idle') && <div className={'studio-file-pulse' + (saving || autoCodeSave.phase !== 'idle' ? ' is-saving' : ' is-settled')} aria-hidden="true" />}
 			 {assistantOpen && assistantScope && <StudioAssistant key={assistantScope} start={assistantStart} scope={assistantScope} selected={selectedId} state={assistant?.scope === assistantScope ? assistant : undefined} post={hostBridge.post} close={closeAssistant}/>}
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{

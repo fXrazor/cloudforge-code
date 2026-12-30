@@ -267,6 +267,11 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 
 /* Hosted Webview controls, validation provenance & guarded save dialog */
 .studio-action-status { max-width: min(580px, calc(100vw - 32px)); white-space: normal; text-align: center; line-height: 1.45; }
+.studio-file-pulse { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 40; pointer-events: none; background: var(--accent); overflow: hidden; }
+.studio-file-pulse.is-settled { opacity: 0.45; }
+.studio-file-pulse.is-saving::after { content: ""; position: absolute; top: 0; bottom: 0; width: 28%; background: color-mix(in srgb, #fff 55%, var(--accent)); animation: studio-file-pulse 1.1s ease-in-out infinite; }
+@keyframes studio-file-pulse { from { left: -28%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .studio-file-pulse.is-saving::after { animation: none; left: 0; width: 100%; opacity: 0.35; } }
 .studio-live-save { flex: none; max-height: 22vh; overflow: auto; display: grid; gap: 4px; margin: 0; padding: 6px 12px; list-style: none; border-top: 1px solid var(--border); background: var(--surface); font-size: 12px; }
 .studio-live-save li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
 .studio-live-save li > span { color: var(--muted); }

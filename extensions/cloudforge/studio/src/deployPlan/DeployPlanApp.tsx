@@ -496,18 +496,30 @@ function Review({ page, onAck, onSelect, onClose }: { page: PlanGraphPage; onAck
 	</Drawer>;
 }
 
-function History({ items, viewing, onPick, onClose }: { items: readonly HistoryItem[]; viewing?: string; onPick(id: string | null): void; onClose(): void }) {
+function History({ items, viewing, currentName, busy, onPick, onForget, onPlan, onClose }: { items: readonly HistoryItem[]; viewing?: string; currentName: string; busy: boolean; onPick(id: string | null): void; onForget(id: string): void; onPlan(): void; onClose(): void }) {
 	const tone = (state: HistoryItem['state']) => state === 'succeeded' ? 'done' : state === 'cancelled' ? 'neutral' : state === 'running' ? 'running' : 'error';
-	return <Drawer title="History" onClose={onClose}>
+	const current = items.filter(item => !item.architectureName || item.architectureName === currentName);
+	const other = items.filter(item => !!item.architectureName && item.architectureName !== currentName);
+	const row = (item: HistoryItem) => <li key={item.id}>
+		<button type="button" className={'dp-history-item' + (viewing === item.id ? ' is-active' : '')} disabled={!item.detailed} onClick={() => onPick(item.id)} title={item.detailed ? 'Open this run' : 'Only the summary was kept for this older run'}>
+			<span className={'dp-history-dot tone-' + tone(item.state)} aria-hidden="true" />
+			<span>
+				<b>{item.architectureName || currentName || 'Architecture'}</b>
+				<small>{item.title} · {new Date(item.startedAt).toLocaleString()}</small>
+				<small className="dp-muted">{item.counts}</small>
+				{item.errors ? <small className="tone-error">{item.errors === 1 ? '1 error' : `${item.errors} errors`}</small> : null}
+			</span>
+		</button>
+		<button type="button" className="dp-btn dp-history-remove" onClick={() => onForget(item.id)} title="Remove this run from history. Nothing in the cloud changes.">Remove</button>
+	</li>;
+	return <Drawer title="Deployment history" onClose={onClose}>
+		<p className="dp-muted dp-small dp-history-note">Every architecture in this project is listed here. The canvas shows only the one that is open. One apply runs at a time. After it stops, change the files and plan again. You do not have to destroy what was already created. Runs stay until you remove one. Deleting an architecture or the project removes its runs.</p>
 		{viewing ? <button type="button" className="dp-btn dp-back" onClick={() => onPick(null)}>Back to the current run</button> : null}
-		{items.length ? <ol className="dp-history">
-			{items.map(item => <li key={item.id}>
-				<button type="button" className={'dp-history-item' + (viewing === item.id ? ' is-active' : '')} disabled={!item.detailed} onClick={() => onPick(item.id)} title={item.detailed ? 'Open this run' : 'Only the summary was kept for this older run'}>
-					<span className={'dp-history-dot tone-' + tone(item.state)} aria-hidden="true" />
-					<span><b>{item.title}</b><small>{new Date(item.startedAt).toLocaleString()}</small><small className="dp-muted">{item.counts}</small></span>
-				</button>
-			</li>)}
-		</ol> : <p className="dp-muted">No runs yet for this architecture.</p>}
+		{busy ? <p className="dp-small dp-warn">This apply holds the state lock. Plan again when it finishes.</p> : <button type="button" className="dp-btn dp-primary" onClick={onPlan} title="Plan from the saved files. Resources already created stay.">Plan again</button>}
+		{items.length ? <>
+			{current.length ? <><h3 className="dp-history-group">This architecture</h3><ol className="dp-history">{current.map(row)}</ol></> : null}
+			{other.length ? <><h3 className="dp-history-group">Other architectures</h3><ol className="dp-history">{other.map(row)}</ol></> : null}
+		</> : <p className="dp-muted">No deployments yet. A failed run stays here after you close CloudForge.</p>}
 	</Drawer>;
 }
 
@@ -655,7 +667,7 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 				</div>
 				<button type="button" className={'dp-btn' + (drawer === 'history' ? ' is-on' : '')} aria-pressed={drawer === 'history'} onClick={() => setDrawer(drawer === 'history' ? undefined : 'history')}>History{page.history.length ? ` · ${page.history.length}` : ''}</button>
 				{page.phase === 'planned' && !viewingPast ? <button type="button" className="dp-btn" onClick={() => act('discard')}>Discard</button> : null}
-				{!viewingPast ? <button type="button" className="dp-btn" disabled={busy} onClick={() => act('plan')}>{graph ? 'Plan again' : 'Plan deployment'}</button> : null}
+				{!viewingPast ? <button type="button" className="dp-btn" disabled={busy} title={busy ? 'This apply holds the state lock. Plan again when it finishes.' : 'Plan from the saved files. A failed apply does not have to be destroyed first.'} onClick={() => act('plan')}>{graph ? 'Plan again' : 'Plan deployment'}</button> : null}
 				{page.phase === 'planned' && !viewingPast && page.review?.pending.length ? <button type="button" className="dp-btn dp-danger" onClick={() => setDrawer('review')} title="Deploy unlocks when each replaced or destroyed resource is marked reviewed">Review {page.review.pending.length} risky change{page.review.pending.length === 1 ? '' : 's'}…</button>
 					: page.phase === 'planned' && !viewingPast ? <button type="button" className={destructive ? 'dp-btn dp-danger' : 'dp-btn dp-primary'} disabled={!page.canApprove} onClick={() => act('confirm')}>{page.destroy ? 'Destroy…' : 'Approve and deploy…'}</button> : null}
 			</div>
@@ -672,8 +684,8 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 					: graph ? <ReactFlowProvider><Graph page={page} selected={selected} onSelect={select} query={query} filter={filter} onToggleGroup={toggleGroup} fitSignal={fitSignal} /></ReactFlowProvider>
 					: <div className="dp-empty">
 						<div className="dp-empty-orb" aria-hidden="true"><Icon d="M12 3c3.2 2.2 4.8 5.4 4.6 9.6l2.1 2.6-2.9 1.2-1.6-1.9h-4.4l-1.6 1.9-2.9-1.2 2.1-2.6C7.2 8.4 8.8 5.2 12 3Z" /></div>
-						<b>{page.phase === 'planning' ? 'Planning with refresh and state locking…' : 'No plan yet'}</b>
-						<span className="dp-muted">{page.phase === 'planning' ? 'The graph appears when Terraform has finished the plan.' : 'Plan a deployment to see what Terraform would change, where it deploys it, and in what order.'}</span>
+						<b>{page.phase === 'planning' ? 'Planning…' : 'No plan yet'}</b>
+						<span className="dp-muted">{page.phase === 'planning' ? 'One apply runs at a time. The graph appears when the plan is ready.' : 'Plan a deployment to see what would change. A failed apply can be planned again after you change the files. You do not have to destroy what was already created.'}</span>
 						{page.phase !== 'planning' && !viewingPast ? <button type="button" className="dp-btn dp-primary" onClick={() => act('plan')}>Plan deployment</button> : null}
 					</div>}
 				{graph && view === 'graph' ? <div className="dp-toolbar" role="toolbar" aria-label="Graph tools">
@@ -696,7 +708,7 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 					<span><i className="tone-create" />Create</span><span><i className="tone-update" />Update</span><span><i className="tone-replace" />Replace</span><span><i className="tone-delete" />Destroy</span>
 					<span className="dp-legend-sep" /><span><i className="tone-running" />Applying</span><span><i className="tone-done" />Done</span><span><i className="tone-error" />Failed</span>
 				</div> : null}
-				{drawer === 'history' ? <History items={page.history} viewing={page.viewingHistory} onPick={id => { setSelected(''); host.post({ type: 'history', value: id }); }} onClose={() => setDrawer(undefined)} />
+				{drawer === 'history' ? <History items={page.history} viewing={page.viewingHistory} currentName={page.architectureName} busy={busy} onPick={id => { setSelected(''); host.post({ type: 'history', value: id }); }} onForget={id => host.post({ type: 'forgetRun', value: id })} onPlan={() => { setSelected(''); host.post({ type: 'history', value: null }); act('plan'); }} onClose={() => setDrawer(undefined)} />
 					: drawer === 'review' ? <Review page={page} onAck={ack} onSelect={id => { select(id); }} onClose={() => setDrawer(undefined)} />
 					: drawer === 'inspector' ? <Inspector page={page} node={node} operation={operation} timing={timing} onClose={() => { setDrawer(undefined); setSelected(''); }} onReveal={id => host.post({ type: 'reveal', value: id })} onAck={ack} /> : null}
 			</div>

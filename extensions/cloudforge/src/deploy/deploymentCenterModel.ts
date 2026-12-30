@@ -229,7 +229,8 @@ export type DeploymentCenterAction =
 	| { readonly type: 'cancelSharedRun'; readonly runId: string }
 	| { readonly type: 'selectSharedBatch'; readonly batchId: string }
 	| { readonly type: 'cancelSharedBatch'; readonly batchId: string }
-	| { readonly type: 'startSharedBatch'; readonly children: readonly { readonly architectureId: string; readonly dependsOn?: string }[] };
+	| { readonly type: 'startSharedBatch'; readonly children: readonly { readonly architectureId: string; readonly dependsOn?: string }[] }
+	| { readonly type: 'forgetRun'; readonly runId: string };
 
 const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns', 'chooseEngine']);
 const VALID_ROW_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -315,6 +316,9 @@ export function parseDeploymentCenterMessage(raw: unknown): DeploymentCenterActi
 		}
 		case 'cancelSharedRun': {
 			return isSafeOpaqueToken(message.runId) ? { type: 'cancelSharedRun', runId: message.runId } : undefined;
+		}
+		case 'forgetRun': {
+			return typeof message.runId === 'string' && ID_RE.test(message.runId) ? { type: 'forgetRun', runId: message.runId } : undefined;
 		}
 		case 'selectSharedBatch': {
 			return isSafeOpaqueToken(message.batchId) ? { type: 'selectSharedBatch', batchId: message.batchId } : undefined;
@@ -642,6 +646,114 @@ function detailOf(r: Record<string, unknown>): Pick<RunRecord, 'operations' | 'e
 	return { ...(operations ? { operations } : {}), ...(events ? { events } : {}), ...(diagnostics ? { diagnostics } : {}) };
 }
 
+export interface ArchitectureIdentity {
+	readonly architectureId?: string;
+	readonly architectureName?: string;
+}
+
+/** True for this architecture's id, or for the same name after the service mints a new id on reconnect. */
+export function runMatchesArchitecture(run: Pick<RunRecord, 'architectureId' | 'architectureName'>, current: ArchitectureIdentity): boolean {
+	if (current.architectureId && run.architectureId === current.architectureId) {
+		return true;
+	}
+	const name = current.architectureName?.trim();
+	return !!name && run.architectureName === name;
+}
+
+/** History for the open architecture. An empty identity keeps every run (the workbench studio lists them all). */
+export function runsForArchitecture(history: readonly RunRecord[], current: ArchitectureIdentity): RunRecord[] {
+	if (!current.architectureId && !current.architectureName?.trim()) {
+		return [...history];
+	}
+	return history.filter(run => runMatchesArchitecture(run, current));
+}
+
+/** Drops one run. The rest stay; nothing else deletes history. */
+export function forgetRun(history: readonly RunRecord[], id: string): RunRecord[] {
+	return history.filter(run => run.id !== id);
+}
+
+/** Drops every run for an architecture that was deleted, including runs stored under an older id. */
+export function forgetArchitectureRuns(history: readonly RunRecord[], current: ArchitectureIdentity): RunRecord[] {
+	return history.filter(run => !runMatchesArchitecture(run, current));
+}
+
+/** Follows a rename so the runs stay with the architecture. */
+export function renameArchitectureRuns(history: readonly RunRecord[], from: string, to: string): RunRecord[] {
+	if (!from || from === to) {
+		return [...history];
+	}
+	return history.map(run => run.architectureName === from ? { ...run, architectureName: to } : run);
+}
+
+/**
+ * A window closed while an apply was in progress and the saved plan could not be read back.
+ * Keeps a lost run when the deployment id and architecture are still there.
+ */
+export function lostRunFromSavedActive(saved: unknown, now: number): RunRecord | undefined {
+	if (!saved || typeof saved !== 'object') {
+		return undefined;
+	}
+	const root = saved as Record<string, unknown>;
+	const reviewed = root.reviewed && typeof root.reviewed === 'object' ? root.reviewed as Record<string, unknown> : undefined;
+	const plan = reviewed?.plan && typeof reviewed.plan === 'object' ? reviewed.plan as Record<string, unknown> : undefined;
+	const architectureId = typeof reviewed?.architectureId === 'string' && reviewed.architectureId.length > 0 && reviewed.architectureId.length <= 128 ? reviewed.architectureId : undefined;
+	const deploymentId = typeof plan?.deploymentId === 'string' && ID_RE.test(plan.deploymentId) ? plan.deploymentId : undefined;
+	if (!architectureId || !deploymentId) {
+		return undefined;
+	}
+	const startedAt = typeof root.startedAt === 'number' && Number.isSafeInteger(root.startedAt) && root.startedAt >= 0 ? root.startedAt : now;
+	const architectureName = typeof reviewed?.architectureName === 'string' && reviewed.architectureName.length > 0 && reviewed.architectureName.length <= 160
+		? reviewed.architectureName
+		: architectureId;
+	return {
+		id: deploymentId,
+		architectureId,
+		architectureName,
+		kind: plan?.destroy === true ? 'destroy' : 'deploy',
+		state: 'lost',
+		startedAt,
+		durationMs: Math.max(0, now - startedAt),
+		engine: '',
+		add: 0, change: 0, remove: 0, errors: 0,
+		target: '',
+	};
+}
+
+/** A plan that failed before apply. The summary is the engine's own text, already sanitized. */
+export function failedPlanRun(input: { readonly id: string; readonly architectureId: string; readonly architectureName: string; readonly destroy: boolean; readonly startedAt: number; readonly now: number; readonly summary?: string }): RunRecord {
+	const summary = input.summary?.trim().slice(0, 512);
+	return {
+		id: input.id,
+		architectureId: input.architectureId,
+		architectureName: input.architectureName,
+		kind: input.destroy ? 'destroy' : 'deploy',
+		state: 'failed',
+		startedAt: input.startedAt,
+		durationMs: Math.max(0, input.now - input.startedAt),
+		engine: '',
+		add: 0, change: 0, remove: 0, errors: summary ? 1 : 0,
+		target: '',
+		...(summary ? { diagnostics: [{ severity: 'error' as const, summary }] } : {}),
+	};
+}
+
+/** A new plan must wait while this window is already planning, confirming or applying. */
+export function planMayStart(phase: DeploymentPhase): boolean {
+	return phase !== 'planning' && phase !== 'confirming' && phase !== 'running';
+}
+
+/** What to say when an apply still holds the lock, or when it stopped short and a new plan is allowed. */
+export function applyLockNotice(phase: DeploymentPhase, job?: string): string | undefined {
+	if (!planMayStart(phase)) {
+		return 'This apply holds the state lock. Plan again when it finishes. Resources already created stay; change the virtual machine size, then plan again.';
+	}
+	if (phase === 'finished' && (job === 'failed' || job === 'interrupted')) {
+		return 'This apply stopped before everything was created. Plan again to deploy the saved files. You do not have to destroy what already exists.';
+	}
+	return undefined;
+}
+
 /** Newest first; only the newest runs keep their events and operations, so the store stays small. */
 export function recordRun(history: readonly RunRecord[], record: RunRecord): RunRecord[] {
 	return [record, ...history.filter(item => item.id !== record.id)].slice(0, MAX_RUNS).map((run, index) => {
@@ -742,6 +854,8 @@ export interface CoordinatorCenterState {
 export interface DeploymentCenterState {
 	readonly phase: DeploymentPhase;
 	readonly architectureId?: string;
+	/** Display name of the open architecture. Runs match this after the service mints a new id. */
+	readonly architectureName?: string;
 	readonly checks: readonly ReadinessCheck[];
 	readonly reviewed?: ReviewedPlan;
 	readonly progress?: DeploymentProgress;

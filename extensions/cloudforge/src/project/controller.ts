@@ -119,6 +119,8 @@ export interface GraphHost {
 	architectureRestored?(deletedId: string, name: string): Promise<void>;
 	/** Forgets what this window kept. `name` is set when no other architecture uses it. */
 	architectureDiscarded?(deletedId: string, name: string | undefined): Promise<void>;
+	/** The project folder was deleted. Drop the deployment history this window kept for it. */
+	projectDeleted?(): Promise<void>;
 	/** The architecture the canvas is showing, when one is open. */
 	currentArchitecture?(): { readonly workspaceId: string; readonly architectureId: string } | undefined;
 	/** Last-read error/warning counts for a project architecture (graph + CLI validate). */
@@ -590,6 +592,7 @@ export class ProjectController implements Disposable {
 		} finally {
 			this.deletingProject = false;
 		}
+		await this.graph.projectDeleted?.();
 		for (const path of [workspace.workspaceFile, folder]) {
 			if (path) {
 				await commands.executeCommand('vscode.removeFromRecentlyOpened', path).then(undefined, () => undefined);

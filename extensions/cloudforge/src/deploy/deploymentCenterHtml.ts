@@ -10,7 +10,7 @@
  * reaches the page; the page only posts action names back.
  */
 
-import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, groupTargetDestinations, isDestructive, planCheck, progressCounts, reviewGate, runStats, secondsLeft, targetStatusBadge, ungroupedTargetBlockers, type CoordinatorCenterState, type DeploymentCenterState, type RunRecord, type TargetConfigGroup } from './deploymentCenterModel.ts';
+import { ACTION_LABEL, applyLockNotice, canPlan, describeRunState, formatDuration, groupChanges, groupTargetDestinations, isDestructive, planCheck, progressCounts, reviewGate, runStats, runsForArchitecture, secondsLeft, targetStatusBadge, ungroupedTargetBlockers, type CoordinatorCenterState, type DeploymentCenterState, type RunRecord, type TargetConfigGroup } from './deploymentCenterModel.ts';
 import { hasNewerWorkspaceEdits, isCoordinatorBatchActive, isCoordinatorBatchTerminal, isCoordinatorRunActive, isCoordinatorRunTerminal, type CoordinatorBatchStatus, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorOperationStatus, type CoordinatorRunSnapshot, type CoordinatorRunStatus } from './coordinatorClient.ts';
 import { describeTargets, isStateSummaryBlocked, type DeploymentInputSummary, type StateSummary, type TargetBlocker, type TargetVerification } from './deployment.ts';
 import { deploySteps } from './deployPlanModel.ts';
@@ -41,7 +41,7 @@ function section(title: string, body: string, options: { open?: boolean; count?:
 
 function runRow(run: RunRecord, now: number): string {
 	const counts = run.kind === 'destroy' ? `${run.remove} destroyed` : `+${run.add} ~${run.change} −${run.remove}`;
-	return `<li class="run"><span class="state ${escapeHtml(run.state)}" aria-hidden="true"></span><span class="run-main"><span class="run-title">${escapeHtml(describeRunState(run.state, run.kind))}</span><span class="note">${escapeHtml(run.architectureName)} · ${escapeHtml(counts)} · ${escapeHtml(formatDuration(run.durationMs))}${run.errors ? ` · ${run.errors} error${run.errors === 1 ? '' : 's'}` : ''}</span>${run.target ? `<span class="note">${escapeHtml(run.target)}</span>` : ''}</span><span class="when" title="${escapeHtml(new Date(run.startedAt).toLocaleString())}">${escapeHtml(ago(run.startedAt, now))}</span></li>`;
+	return `<li class="run"><span class="state ${escapeHtml(run.state)}" aria-hidden="true"></span><span class="run-main"><span class="run-title">${escapeHtml(describeRunState(run.state, run.kind))}</span><span class="note">${escapeHtml(run.architectureName)} · ${escapeHtml(counts)} · ${escapeHtml(formatDuration(run.durationMs))}${run.errors ? ` · ${run.errors} error${run.errors === 1 ? '' : 's'}` : ''}</span>${run.target ? `<span class="note">${escapeHtml(run.target)}</span>` : ''}</span><span class="when" title="${escapeHtml(new Date(run.startedAt).toLocaleString())}">${escapeHtml(ago(run.startedAt, now))}</span><button type="button" class="inline-btn" data-action="forgetRun" data-run-id="${escapeHtml(run.id)}" title="Remove this run from history. Nothing in the cloud changes.">Remove</button></li>`;
 }
 
 function stepBar(state: DeploymentCenterState): string {
@@ -603,10 +603,11 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	if (state.notice) {
 		body += `<p class="notice ${state.notice.tone}" role="${state.notice.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(state.notice.text)}</p>`;
 	}
-	const history = state.history.filter(run => !state.architectureId || run.architectureId === state.architectureId);
+	const history = runsForArchitecture(state.history, { architectureId: state.architectureId, architectureName: state.architectureName });
 	const stats = runStats(history);
 	const statsLine = stats.runs ? `<div class="stats" role="group" aria-label="Recent runs"><span><b>${stats.succeeded}</b> succeeded</span><span><b class="${stats.failed ? 'err' : ''}">${stats.failed}</b> failed</span>${stats.cancelled ? `<span><b>${stats.cancelled}</b> discarded</span>` : ''}${stats.medianMs !== undefined ? `<span title="Median time of successful runs"><b>${escapeHtml(formatDuration(stats.medianMs))}</b> typical</span>` : ''}</div>${stats.lastSuccessAt ? `<p class="note">Last success ${escapeHtml(ago(stats.lastSuccessAt, state.now))}${stats.runs > 1 ? ` · newest ${stats.runs} runs` : ''}</p>` : ''}` : '';
-	body += section('Run history', history.length ? `${statsLine}<ul class="runs">${history.map(run => runRow(run, state.now)).join('')}</ul>` : '<p class="note">No deployments from this project yet.</p>', { open: history.length > 0, count: history.length || undefined });
+	const historyNote = '<p class="note">Runs stay until you remove one. Deleting an architecture or the project removes its runs. One apply runs at a time. After it stops, plan again; you do not have to destroy what was already created.</p>';
+	body += section('Run history', history.length ? `${historyNote}${statsLine}<ul class="runs">${history.map(run => runRow(run, state.now)).join('')}</ul>` : `${historyNote}<p class="note">No deployments for this architecture yet.</p>`, { open: history.length > 0, count: history.length || undefined });
 	body += section('Danger zone', `<p class="note">Destroy plans the removal of everything in this architecture's local state. You review the list, then confirm in a native dialog that names the account.</p><button type="button" class="danger" data-action="planDestroy"${ready && !busy ? '' : ' disabled'}>Plan destroy…</button>`, { open: false, className: 'danger-zone' });
 
 	let footer: string;
@@ -621,7 +622,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	} else if (state.phase === 'confirming') {
 		footer = '<button type="button" class="primary" disabled>Waiting for your confirmation…</button>';
 	} else if (state.phase === 'running') {
-		footer = `<button type="button" class="primary" disabled>${state.progress?.destroy ? 'Destroying…' : 'Deploying…'}</button><button type="button" class="secondary" data-action="log">Open log</button>`;
+		footer = `<button type="button" class="primary" disabled>${state.progress?.destroy ? 'Destroying…' : 'Deploying…'}</button><button type="button" class="secondary" data-action="log">Open log</button><span class="note">${escapeHtml(applyLockNotice('running') ?? '')}</span>`;
 	} else {
 		footer = `<button type="button" class="primary" data-action="plan"${ready && !busy ? '' : ' disabled'} title="Run a plan you can review before anything changes">${state.phase === 'planning' ? 'Planning…' : 'Plan deployment'}</button><button type="button" class="secondary" data-action="log">Open log</button>`;
 	}
@@ -840,6 +841,8 @@ document.addEventListener('click', event => {
 			vscode.postMessage({ type: 'loadMoreSharedOps', runId: target.dataset.runId, cursor: target.dataset.cursor });
 		} else if (action === 'approveSharedRun') {
 			vscode.postMessage({ type: 'approveSharedRun', runId: target.dataset.runId, planDigest: target.dataset.planDigest });
+		} else if (action === 'forgetRun') {
+			vscode.postMessage({ type: 'forgetRun', runId: target.dataset.runId });
 		} else {
 			vscode.postMessage({ type: action });
 		}
