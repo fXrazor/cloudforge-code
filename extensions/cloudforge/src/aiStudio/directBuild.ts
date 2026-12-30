@@ -313,6 +313,8 @@ type DirectPlan = NonNullable<Awaited<ReturnType<DirectCanvas['plan']>>>;
 
 /** Starts what the engine itself told the model before a message (`door.ts` in cloudforge-agent). */
 const ANSWERED = '[CloudForge]';
+/** Turn-1 architecture database snapshot injected by `door.ts`; skipped when finding the user's real prompt. */
+const SNAPSHOT = '[CloudForge Architecture Database]';
 
 /** Answers what needs no model, and gives the model what it would otherwise look up first. */
 export class DirectLane {
@@ -366,7 +368,8 @@ export class DirectLane {
 	/** `parts` is the whole answer. Without it the model answers `request`. */
 	async take(request: BridgeRequest, chat: boolean): Promise<{ readonly request: BridgeRequest; readonly parts?: readonly BridgePart[] }> {
 		const build = request.tools.find(tool => /cloudforge_build$/.test(tool.name));
-		const at = request.messages.findLastIndex(message => message.role === 'user');
+		const isSnapshot = (message: BridgeRequest['messages'][number] | undefined) => message?.role === 'user' && message.text.startsWith(SNAPSHOT);
+		const at = request.messages.findLastIndex(message => message.role === 'user' && !isSnapshot(message));
 		const asked = request.messages[at];
 		const last = request.messages.at(-1);
 		if (!build || !asked || !last) { return { request }; }
@@ -374,8 +377,9 @@ export class DirectLane {
 		if (request.messages.some(message => message.role !== 'tool' && message.text?.includes('<side-thread>'))) { return { request }; }
 		// The engine did not know that this model comes from CloudForge, and did all this already.
 		if ([asked, request.messages[at - 1]].some(message => message?.role === 'user' && message.text.startsWith(ANSWERED))) { return { request }; }
+		const onUserTurn = last === asked || (isSnapshot(last) && request.messages.slice(at + 1).every(isSnapshot));
 		const text = withoutAttached(asked.text);
-		if (last === asked) {
+		if (onUserTurn) {
 			const { said, plan } = await this.without(text, build.name, chat);
 			if (said) { return { request, parts: [{ kind: 'text', text: said }] }; }
 			if (plan) {
@@ -399,7 +403,7 @@ export class DirectLane {
 			if (notes.length) { this.added.set(last.callId, `[${notes.join(' ')}]`); }
 		}
 		if (chat) { return { request }; }
-		if (last === asked && asksForChange(text)) {
+		if (onUserTurn && asksForChange(text)) {
 			const found = asksForDrawing(text) ? DRAWING_GUIDANCE : await this.canvas.lookup(text);
 			if (found) { this.added.set(asked.text, found); }
 		}

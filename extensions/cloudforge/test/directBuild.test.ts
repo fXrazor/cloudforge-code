@@ -263,6 +263,32 @@ test('a model that does not pass CloudForge gets the same help from the engine',
 	// The engine told the model already: nothing is built a second time.
 	const told: BridgeRequest = { model: 'm', stream: true, messages: [{ role: 'user', text: '[CloudForge] The next message is done already.' }, { role: 'user', text: 'build an azure vm' }], tools: [{ name: TOOL, description: '', inputSchema: {} }] };
 	assert.deepEqual(await lane.take(told, false), { request: told });
+
+	// A trailing Turn-1 architecture database snapshot does not mask the user's real request from DirectLane.
+	const withSnap: BridgeRequest = {
+		model: 'm',
+		stream: true,
+		messages: [
+			{ role: 'user', text: 'build an azure vm' },
+			{ role: 'user', text: '[CloudForge Architecture Database]\n# Arch (1 blocks, 0 vars, 0 outputs)' }
+		],
+		tools: [{ name: TOOL, description: '', inputSchema: {} }]
+	};
+	const snappedFast = await lane.take(withSnap, false);
+	assert.equal(snappedFast.parts?.[0]?.kind, 'toolCall');
+
+	const withSnapLookup: BridgeRequest = {
+		model: 'm',
+		stream: true,
+		messages: [
+			{ role: 'user', text: 'build a shop with a database' },
+			{ role: 'user', text: '[CloudForge Architecture Database]\n# Arch (1 blocks, 0 vars, 0 outputs)' }
+		],
+		tools: [{ name: TOOL, description: '', inputSchema: {} }]
+	};
+	const snappedLook = await lane.take(withSnapLookup, false);
+	assert.ok(snappedLook.request.messages[0].text.endsWith('block:x'));
+	assert.ok(snappedLook.request.messages[1].text.startsWith('[CloudForge Architecture Database]'));
 });
 
 test('a model gets one checked block of each type a message names', () => {
