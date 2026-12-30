@@ -1239,6 +1239,11 @@ export type ExtensionToWebviewMessage =
 		 * keeps unsaved edits when something else changes the files.
 		 */
 		readonly historyCheckpoint?: boolean;
+		/**
+		 * True when Restore Center or Undo put a historical layout back onto an already-open tab,
+		 * so Studio adopts `viewState` in place instead of keeping the pre-restore positions or closing the tab.
+		 */
+		readonly layoutRestored?: boolean;
 		/** Addresses agents renamed in the files since the canvas last read them. */
 		readonly renamed?: CanvasAgents['renamed'];
 	}

@@ -1003,8 +1003,12 @@ export function Studio() {
 						? withUndecided(saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current, pendingConflictsRef.current)
 						: null;
 					const previousBaseline = rekey(priorBaseline);
+					if (incoming.layoutRestored) {
+						pendingViewStateRef.current = null;
+						clearTimeout(viewMovedTimer.current);
+					}
 					let projected = projectGraphSnapshotToArchitecture(incoming.graph, {
-						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
+						previousArchitecture: sameArch && !incoming.layoutRestored ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
 						preferSnapshotName: sameArch && !!hostGraphRef.current && hostGraphRef.current.architectureName !== incoming.graph.architectureName,
 						viewState: incoming.viewState,
 					});
@@ -1017,7 +1021,7 @@ export function Studio() {
 					hostGraphRef.current = incoming.graph;
 					const standing = new Set(sameArch ? rekey(architectureRef.current)!.resources.map(resource => resource.id) : []);
 					justPlaced.current = new Set([...sameArch ? [...justPlaced.current].map(id => idMap.get(id) ?? id) : [], ...[...projected.unplaced].filter(id => !standing.has(id))]);
-					let rebaseBase = sameArch ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
+					let rebaseBase = sameArch && !incoming.layoutRestored ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
 					nativeProjectionBase.current = null;
 					if (rebaseBase) {
 						const placed = placeOnCanvas(projected.architecture, rebaseBase, architectureRef.current, projected.unplaced, rekey);
