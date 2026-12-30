@@ -9,9 +9,18 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { parseSshKey, samePublicKey } from '../src/credentialsModel.ts';
+import { parseSshKey, samePublicKey, sshScriptCommand } from '../src/credentialsModel.ts';
 
 const publicKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdRmj7LnglOhpaMZ5hMGpV+o7bBYaeY9j9l8/41ywU6 web_vm';
+
+test('the key script command accepts a name and nothing that could change the command', () => {
+	assert.equal(sshScriptCommand('web_vm', false, 'win32'), 'powershell -ExecutionPolicy Bypass -File scripts\\cloudforge-secrets.ps1 key web_vm');
+	assert.equal(sshScriptCommand('web_vm', true, 'win32'), 'powershell -ExecutionPolicy Bypass -File scripts\\cloudforge-secrets.ps1 key web_vm -Rsa');
+	assert.equal(sshScriptCommand('web_vm', true, 'linux'), 'bash scripts/cloudforge-secrets.sh key web_vm --rsa');
+	for (const name of ['', 'my server', 'web_vm; calc', '../key', 'TF_VAR_key', '-Rsa']) {
+		assert.equal(sshScriptCommand(name, false, 'win32'), undefined, name);
+	}
+});
 
 test('only the public fields of a new SSH key are taken over', () => {
 	const key = { secretId: 'sec_1', name: 'web_vm', algorithm: 'ed25519', publicKey, created: true };

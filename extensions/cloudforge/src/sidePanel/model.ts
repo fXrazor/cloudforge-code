@@ -7,6 +7,7 @@
 // and reduced to what the CloudForge side panel shows. No `vscode` imports, so it is unit tested.
 
 import { SSH_PUBLIC_KEY } from '../credentialsModel.ts';
+import { accountPlace } from './accountPlaces.ts';
 
 export type CloudProvider = 'azure' | 'aws' | 'google';
 export const CLOUD_PROVIDERS: readonly CloudProvider[] = ['azure', 'aws', 'google'];
@@ -241,9 +242,9 @@ export function parseSignInCheck(value: unknown, expectedProvider?: CloudProvide
 
 /** One account the signed-in CLI can use, from Rust `listCloudAccounts` (the link picker). */
 export type CloudAccount =
-	| { readonly provider: 'azure'; readonly subscriptionId: string; readonly tenantId: string; readonly name: string; readonly cloud: string; readonly isDefault: boolean }
+	| { readonly provider: 'azure'; readonly subscriptionId: string; readonly tenantId: string; readonly name: string; readonly cloud: string; readonly isDefault: boolean; readonly group?: string }
 	| { readonly provider: 'aws'; readonly profile: string }
-	| { readonly provider: 'google'; readonly projectId: string; readonly name: string };
+	| { readonly provider: 'google'; readonly projectId: string; readonly name: string; readonly parent?: string };
 
 export interface CloudAccountList {
 	readonly provider: CloudProvider;
@@ -251,6 +252,8 @@ export interface CloudAccountList {
 	readonly detail: string;
 	readonly accounts: readonly CloudAccount[];
 	readonly truncated: boolean;
+	/** Tenant, account alias, or organization display name. Set from the CLI, never from the service payload. */
+	readonly home?: string;
 }
 
 const ACCOUNT_LIST_STATUSES = ['ok', 'notSignedIn', 'failed', 'cliMissing', 'timedOut'];
@@ -1095,6 +1098,8 @@ export interface CloudAccountsPageInput {
 	readonly checking: readonly string[];
 	/** Logo URIs: `azure`, `aws`, `awsDark` (white wordmark), `google`. */
 	readonly logos: Readonly<Record<'azure' | 'aws' | 'awsDark' | 'google', string>>;
+	/** Row marks: Azure subscription, AWS account, Google Cloud project. */
+	readonly marks?: Readonly<Record<'azureSubscription' | 'awsAccount' | 'googleProject', string>>;
 	/** The open architecture's credential safety check; undefined when no architecture is open. */
 	readonly credentials?: CredentialCheck | 'checking' | 'failed';
 	readonly architectureName?: string;
@@ -1140,6 +1145,11 @@ const PURPOSE: Readonly<Record<CloudProvider, string>> = {
 function button(label: string, data: Record<string, string | number>, options: { primary?: boolean; danger?: boolean; disabled?: boolean; title?: string } = {}): string {
 	const attrs = Object.entries(data).map(([key, value]) => ` data-${key}="${escapeHtml(String(value))}"`).join('');
 	return `<button${options.danger ? ' class="danger"' : options.primary ? ' class="primary"' : ''}${attrs}${options.disabled ? ' disabled' : ''}${options.title ? ` title="${escapeHtml(options.title)}"` : ''}>${escapeHtml(label)}</button>`;
+}
+
+function rowIcon(input: CloudAccountsPageInput, provider: CloudProvider): string {
+	const src = input.marks?.[provider === 'azure' ? 'azureSubscription' : provider === 'aws' ? 'awsAccount' : 'googleProject'];
+	return src ? `<img class="row-icon" src="${escapeHtml(src)}" alt="">` : '';
 }
 
 function logo(input: CloudAccountsPageInput, provider: CloudProvider, size: 'small' | 'large'): string {
@@ -1204,6 +1214,12 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 				? '<p class="check muted" aria-live="polite">Checking sign-in…</p>'
 				: check ? `<p class="check ${check.status === 'ok' ? 'good' : 'bad'}">${escapeHtml(describeSignInCheck(check))}${check.status === 'ok' ? '' : ` · ${escapeHtml(check.detail)}`}</p>` : '';
 			const isTarget = input.target === alias;
+			const group = provider === 'azure' && linked && input.accounts && input.accounts !== 'loading' && input.accounts.status === 'ok'
+				? input.accounts.accounts.find(account => account.provider === 'azure' && account.group && accountMatchesBinding(account, (alias ? link?.binding : connection?.binding) ?? {}))
+				: undefined;
+			if (group && group.provider === 'azure' && group.group) {
+				notes.push(`<p class="note">Management group ${escapeHtml(group.group)}.</p>`);
+			}
 			const actions = [
 				button(linked ? 'Change account' : 'Choose account', { message: 'chooseFor', provider, alias }, { primary: !linked }),
 				linked && !alias && input.architectureName ? button('Import resources…', { message: 'importResources', provider }, { primary: true, title: `Bring what already exists in this account into ${input.architectureName}` }) : '',
@@ -1211,7 +1227,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 				alias ? button('Copy provider block', { message: 'copyBlock', provider, alias }) : '',
 				linked ? button('Unlink', { message: 'unlink', provider, alias }) : '',
 			].join('');
-			return `<li class="target${isTarget ? ' is-target' : ''}"><div class="who"><div><code>${escapeHtml(alias ? `${tfName}.${alias}` : tfName)}</code> <span class="tag">${alias ? 'Alias' : 'Default'}</span></div><div class="acct${linked ? '' : ' muted'}">${escapeHtml(shown)}</div>${status}${notes.join('')}</div><div class="actions">${actions}</div></li>`;
+			return `<li class="target${isTarget ? ' is-target' : ''}"><div class="acct-main">${rowIcon(input, provider)}<div class="who"><div><code>${escapeHtml(alias ? `${tfName}.${alias}` : tfName)}</code> <span class="tag">${alias ? 'Alias' : 'Default'}</span></div><div class="acct${linked ? '' : ' muted'}">${escapeHtml(shown)}</div>${status}${notes.join('')}</div></div><div class="actions">${actions}</div></li>`;
 		};
 		const used = input.usedProviders.includes(provider);
 		const intro = used || connection?.linked || aliasNames.length
@@ -1255,9 +1271,16 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 					...(account.provider === 'azure' && account.isDefault ? ['<span class="chip">CLI default</span>'] : []),
 					...linkedTo(account).map(name => `<span class="chip ok">Linked to ${escapeHtml(name)}</span>`),
 				].join('');
-				return `<li class="account"><div><strong>${escapeHtml(line.name)}</strong>${chips}<div class="muted">${escapeHtml(line.detail)}</div></div>${button('Link', { message: 'link', provider, index, alias: input.target }, { title: `Link to ${targetName}` })}</li>`;
+				return `<li class="account"><div class="acct-main">${rowIcon(input, provider)}<div><strong>${escapeHtml(line.name)}</strong>${chips}<div class="muted">${escapeHtml(line.detail + accountPlace(account, list.home))}</div></div></div>${button(`Link to ${targetName}`, { message: 'link', provider, index, alias: input.target }, { title: `Link to ${targetName}` })}</li>`;
 			}).join('');
-			body = `<ul class="accounts">${rows}</ul>${list.truncated ? '<p class="muted">Showing the first 200.</p>' : ''}<div class="actions">${button('Refresh list', { message: 'loadAccounts', provider })}${button('Enter details by hand…', { message: 'linkManually', provider })}</div>`;
+			const noun = provider === 'azure' ? 'subscription' : provider === 'aws' ? 'profile' : 'project';
+			const countNote = provider === 'azure'
+				? 'Linking stores the account in CloudForge. This page shows the last four characters of a subscription or tenant id. An agent is not given the rest.'
+				: provider === 'aws'
+					? 'Linking stores the profile name in CloudForge. Access keys are not on this page, and an agent is not given them.'
+					: 'Linking stores the project in CloudForge. A service account key is not on this page, and an agent is not given it.';
+			const where = !list.home ? '.' : provider === 'aws' ? `. Account alias ${escapeHtml(list.home)}.` : ` in ${escapeHtml(list.home)}.`;
+			body = `<p class="muted">${list.accounts.length} ${noun}${list.accounts.length === 1 ? '' : 's'}${where} ${countNote}</p><ul class="accounts">${rows}</ul>${list.truncated ? '<p class="muted">Showing the first 200.</p>' : ''}<div class="actions">${button('Refresh list', { message: 'loadAccounts', provider })}${button('Enter details by hand…', { message: 'linkManually', provider })}</div>`;
 		}
 		accounts = `<section class="card" id="accounts"><header><h2>Accounts your sign-in can use</h2><span class="muted">Link to <code>${escapeHtml(targetName)}</code></span></header>${body}</section>`;
 	}
@@ -1308,7 +1331,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 			return '';
 		}
 		const list = input.projectSecrets;
-		const explanation = '<p class="muted">Encrypted in your Windows profile (DPAPI). Injected as <code>TF_VAR_&lt;name&gt;</code> only during plan/apply and never written to <code>.tf</code> files, exports, or webviews. CloudForge can make passwords and SSH keys itself, so neither you nor an AI agent has to type or see them.</p>';
+		const explanation = '<p class="muted">Encrypted in your Windows profile (DPAPI). Injected as <code>TF_VAR_&lt;name&gt;</code> only during plan/apply and never written to <code>.tf</code> files, exports, or webviews. CloudForge can make passwords and SSH keys itself, so neither you nor an AI agent has to type or see them.</p><p class="muted">Generate SSH key keeps the private key in CloudForge. Save to .ssh writes that same key outside the project. Add script to project copies <code>scripts/cloudforge-secrets.ps1</code>. Running it makes a file key: the private half lands in your <code>.ssh</code> folder as <code>cloudforge_&lt;name&gt;</code>, and only the public half is copied to <code>ssh-public-keys</code>.</p>';
 		const addBtn = `<div class="actions">${button('Add secret…', { message: 'addProjectSecret' }, { primary: !list?.length })}${button('Generate SSH key…', { message: 'generateSshKey' })}${button('Add script to project', { message: 'addSecretScripts' })}</div>`;
 		if (list === undefined) {
 			return `<section class="card" id="project-secrets"><header><h2>Project Secrets (Encrypted Local Store)</h2>${addBtn}</header>${explanation}<p class="muted">Loading…</p></section>`;
@@ -1322,7 +1345,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 				: '<span class="tag warn">Missing</span>';
 			const updated = secret.updatedAt ? ` · Updated ${escapeHtml(secret.updatedAt)}` : '';
 			if (secret.publicKey) {
-				return `<li class="target"><div class="who"><div><code>${escapeHtml(secret.varName)}</code> <span class="tag">${secret.publicKey.startsWith('ssh-rsa') ? 'SSH key · RSA' : 'SSH key'}</span>${statusChip}</div><div class="muted">Private key kept here${updated}</div></div><div class="actions">${button('Copy public key', { message: 'copyPublicKey', 'secret-id': secret.secretId })}${button('Save private key…', { message: 'saveSshKey', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId }, { danger: true })}</div></li>`;
+				return `<li class="target"><div class="who"><div><code>${escapeHtml(secret.varName)}</code> <span class="tag">${secret.publicKey.startsWith('ssh-rsa') ? 'SSH key · RSA' : 'SSH key'}</span>${statusChip}</div><div class="muted">Private key stays in CloudForge, not in this project${updated}</div></div><div class="actions">${button('Copy public key', { message: 'copyPublicKey', 'secret-id': secret.secretId })}${button('Save private key…', { message: 'saveSshKey', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId }, { danger: true })}</div></li>`;
 			}
 			return `<li class="target"><div class="who"><div><code>var.${escapeHtml(secret.varName)}</code> <span class="tag">${escapeHtml(secretTypeLabel(secret.secretType))}</span>${statusChip}</div><div class="muted">${escapeHtml(secret.label)}${updated}</div></div><div class="actions">${button('Copy', { message: 'copyProjectSecret', 'secret-id': secret.secretId })}${button('Replace…', { message: 'replaceProjectSecret', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId }, { danger: true })}</div></li>`;
 		}).join('');
@@ -1343,6 +1366,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 <li>Azure and AWS keys use Windows Credential Manager. Google service account keys use Windows DPAPI. Unlinking the default removes its local key. Unlinking an alias removes only that link. Neither action revokes cloud credentials or signs out of the CLI.</li>
 <li>The credential check reads your project files on this PC and reports where a secret, key file or unprotected state is, never its value.</li>
 <li>Guarded Cloud Terminals verify the external CLI path (refusing any CLI inside the project folder), never export stored keys, and can be disabled via <code>cloudforge.cloudTerminal.enabled</code>.</li>
+<li>This page never includes a secret value, a private key, or a full Azure subscription or tenant id. An agent is not given those.</li>
 </ul></details>`;
 
 	return `<!DOCTYPE html>
@@ -1354,9 +1378,10 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 <title>Cloud Accounts</title>
 <style nonce="${nonce}">
 * { box-sizing: border-box; }
+html, body { height: 100%; }
 body { font-family: "Mona Sans", var(--vscode-font-family), "Segoe UI", sans-serif; color: var(--vscode-foreground); background: var(--vscode-editor-background); margin: 0; font-size: 13px; line-height: 20px; }
-.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
-.rail { border-right: 1px solid var(--vscode-panel-border); padding: 24px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--vscode-sideBar-background, transparent); }
+.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-height: 100%; }
+.rail { border-right: 1px solid var(--vscode-panel-border); padding: 24px 12px; display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; background: var(--vscode-sideBar-background, transparent); }
 .rail h1 { font-size: 13px; line-height: 20px; font-weight: 600; margin: 0 10px 10px; color: var(--vscode-descriptionForeground); text-transform: none; }
 .prov { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; padding: 10px; border-radius: 8px; background: transparent; color: var(--vscode-foreground); border: 1px solid transparent; }
 .prov:hover:not(:disabled), a.prov:hover { background: var(--vscode-list-hoverBackground); }
@@ -1366,9 +1391,14 @@ body { font-family: "Mona Sans", var(--vscode-font-family), "Segoe UI", sans-ser
 .logo { object-fit: contain; flex: none; } .logo.small { width: 28px; height: 28px; } .logo.large { width: 44px; height: 44px; }
 body.vscode-dark .only-light, body.vscode-high-contrast:not(.vscode-high-contrast-light) .only-light { display: none; }
 body:not(.vscode-dark):not(.vscode-high-contrast) .only-dark, body.vscode-high-contrast-light .only-dark { display: none; }
-main { padding: 28px 36px 48px; max-width: 980px; display: flex; flex-direction: column; gap: 16px; }
+main { padding: 28px 32px 48px; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; gap: 20px; overflow: auto; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px 24px; align-items: stretch; flex: 1 1 auto; width: 100%; min-height: 0; }
+.stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.stack > :last-child { flex: 1 1 auto; }
+.acct-main { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.row-icon { width: 18px; height: 18px; flex: none; margin-top: 1px; }
 .head { display: flex; align-items: center; gap: 14px; } .head div { flex: 1; } .head h1 { font-size: 22px; line-height: 28px; font-weight: 600; margin: 0; }
-.purpose { margin: 0; max-width: 760px; }
+.purpose { margin: 0; max-width: 72ch; }
 h2 { font-size: 14px; line-height: 20px; font-weight: 600; margin: 0; display: inline-flex; align-items: center; gap: 8px; }
 .card { border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 10px; padding: 16px 18px; background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background)); }
 .card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
@@ -1403,7 +1433,10 @@ button.primary { color: var(--vscode-button-foreground); background: var(--vscod
 button:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); } button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 button.danger { color: var(--vscode-errorForeground); background: transparent; border-color: var(--vscode-errorForeground); } button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 14%, transparent); }
 button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
-@media (max-width: 720px) { .shell { grid-template-columns: 1fr; } .rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); padding: 12px; } .rail h1 { display: none; } .prov { width: auto; } main { padding: 20px 16px 32px; } .targets > li, .accounts > li, .signin > li { flex-direction: column; } .actions { justify-content: flex-start; } .findings > li { grid-template-columns: auto minmax(0, 1fr); } .findings .actions { grid-column: 2; } .check-link { margin-top: 0; border-top: 0; border-left: 1px solid var(--vscode-panel-border); border-radius: 8px; } }
+::selection { background: var(--vscode-editor-selectionBackground); color: var(--vscode-editor-selectionForeground); }
+.prov:focus-visible, summary:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+@media (max-width: 1100px) { .work { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } .rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); padding: 12px; } .rail h1 { display: none; } .prov { width: auto; } main { padding: 20px 16px 32px; } .targets > li, .accounts > li, .signin > li { flex-direction: column; } .actions { justify-content: flex-start; } .findings > li { grid-template-columns: auto minmax(0, 1fr); } .findings .actions { grid-column: 2; } .check-link { margin-top: 0; border-top: 0; border-left: 1px solid var(--vscode-panel-border); border-radius: 8px; } }
 </style>
 </head>
 <body>
@@ -1412,12 +1445,11 @@ button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outlin
 <main>
 <div class="head">${logo(input, provider, 'large')}<div><h1>${escapeHtml(label)}</h1><div class="muted">${escapeHtml(cliLine)}</div></div>${button('Refresh', { message: 'refresh' })}</div>
 <p class="purpose">${escapeHtml(PURPOSE[provider])}</p>
-${project}
-${projectSecrets}
-${credentials}
-${accounts}
+<div class="work">
+<div class="stack">${project}${projectSecrets}${keys}</div>
+<div class="stack">${accounts}${credentials}</div>
+</div>
 ${signIn}
-${keys}
 ${safety}
 </main>
 </div>

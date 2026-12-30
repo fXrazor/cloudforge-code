@@ -8,6 +8,7 @@
 // summaries (`summarizeState`, `listCloudConnections`, `checkCloudSignIn`); keys typed here go
 // straight to the service, which protects them for the Windows user and never returns them.
 
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
 	commands, Diagnostic, DiagnosticSeverity, env, EventEmitter, l10n, languages, Range, ProgressLocation, QuickPickItemKind, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, Uri, ViewColumn, window, workspace,
@@ -19,6 +20,7 @@ import {
 	PROJECT_SECRET_TYPES, PROJECT_SECRET_VAR_NAME, PROVIDER_ALIAS, providerLabel, providersInUse, secretTypeLabel, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
 	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type ProjectSecretMeta, type ProjectSecretType, type SignInCheck, type StateSummary,
 } from './model';
+import { enrichAccountList } from './accountPlaces';
 import { addSecretScripts, createSshKey, saveSshKey } from '../credentials';
 import { SSH_KEY_NAME } from '../credentialsModel';
 import { shouldReloadStale, staleReloadKey, staleUserMessage } from '../canvas/staleRefresh';
@@ -941,6 +943,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			checks,
 			checking: [...data.checking.keys()],
 			logos: { azure: uri('azure.svg'), aws: uri('aws.svg'), awsDark: uri('aws-dark.svg'), google: uri('google.svg') },
+			marks: { azureSubscription: uri('azure-subscription.svg'), awsAccount: uri('aws-account.svg'), googleProject: uri('google-project.svg') },
 			credentials: currentCredentials(),
 			architectureName: host.architectureName(),
 			projectSecrets: data.projectSecrets,
@@ -1066,7 +1069,19 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		renderAccounts();
 		const result = await host.callService<unknown>('listCloudAccounts', { workspaceId, provider });
 		if (lists !== accounts.lists || workspaceId !== data.workspaceId()) { return; }
-		lists[provider] = (result.ok ? parseCloudAccountList(result.value, provider) : undefined) ?? { provider, status: 'failed', detail: '', accounts: [], truncated: false };
+		const parsed = (result.ok ? parseCloudAccountList(result.value, provider) : undefined) ?? { provider, status: 'failed' as const, detail: '', accounts: [], truncated: false };
+		lists[provider] = parsed;
+		renderAccounts();
+		// Names only. The CLI output is parsed and dropped, so a full id never reaches the page.
+		if (!workspace.isTrusted || parsed.status !== 'ok') { return; }
+		const enriched = await enrichAccountList(parsed, (command, args) => new Promise(resolve => {
+			const shell = process.platform === 'win32' && command.endsWith('.cmd');
+			execFile(command, [...args], { timeout: 20_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell }, (error, stdout) => {
+				resolve(error ? undefined : String(stdout).slice(0, 4_000_000));
+			});
+		}));
+		if (lists !== accounts.lists || workspaceId !== data.workspaceId() || accounts.lists[provider] !== parsed) { return; }
+		accounts.lists[provider] = enriched;
 		renderAccounts();
 	};
 
@@ -1319,8 +1334,17 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				if (workspaceId !== data.workspaceId()) { return; }
 				if ('error' in key) { void window.showErrorMessage(key.error); return; }
 				await data.refreshProjectSecrets(workspaceId);
-				const copy = l10n.t('Copy Public Key');
-				if (await window.showInformationMessage(key.created ? l10n.t('Made the SSH key {0}. The private key stays in CloudForge.', name) : l10n.t('The SSH key {0} was there already and has not changed.', name), copy) === copy) { await env.clipboard.writeText(key.publicKey); }
+				const copy = l10n.t('Copy public key');
+				const save = l10n.t('Save to .ssh');
+				const script = l10n.t('Add script');
+				const choice = await window.showInformationMessage(key.created ? l10n.t('Made the SSH key {0}. The private key stays in CloudForge on this computer. It is not in the project, and it is not given to an agent.', name) : l10n.t('The SSH key {0} was already in CloudForge and has not changed.', name), copy, save, script);
+				if (workspaceId !== data.workspaceId()) { return; }
+				if (choice === copy) { await env.clipboard.writeText(key.publicKey); }
+				else if (choice === save) { await saveSshKey((method, params) => host.callService<unknown>(method, { workspaceId, ...params }), key.secretId, name); }
+				else if (choice === script) {
+					const folder = host.projectFolder?.();
+					if (folder) { await addSecretScripts(context.extensionUri, folder, { name, rsa: kind.algorithm === 'rsa4096' }); }
+				}
 				return;
 			}
 			case 'addSecretScripts': {
@@ -1421,7 +1445,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			renderAccounts();
 		} else {
 			accountsPanel = window.createWebviewPanel('cloudforge.cloudAccounts', l10n.t('Cloud Accounts'), ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: false, localResourceRoots: [logoRoot] });
-			accountsPanel.iconPath = new ThemeIcon('cloud');
+			accountsPanel.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'cloud', 'accounts-mark.svg');
 			accountsPanel.onDidDispose(() => { accountsPanel = undefined; });
 			accountsPanel.webview.onDidReceiveMessage(raw => {
 				if (!raw || raw.viewId !== accountsViewId || accountsWorkspace !== data.workspaceId()) { return; }
