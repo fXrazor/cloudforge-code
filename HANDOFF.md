@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Wider chat model picker, 30 December 2026
+
+The model control in chat was too narrow, so a name such as `opencode/Muse Ember 1.1 Free` was cut off before Free. The same width change is in AI Studio here and in CloudForge Agents (`cloudforge-orca`, branch `fXrazor/wider-model-picker`).
+
+- AI Studio: the agent and model chips grow to 28rem, and the open list to 42rem, still inside the window.
+- CloudForge Agents: the closed chip is 28rem and the open list is 40rem, capped by the space on screen.
+- Merged to main: `cloudforge-code` #201 and `cloudforge-orca` #13. No installer. Reload the extension host to see the Studio picker. The Agents window needs its own build before this shows there.
+
 ## Windows x64 installer built from merged 30 December 2026 baseline (`2c05551`)
 
 Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #197 (`urchin-2`) and PR #194, `cloudforge-backend` PR #90, `cloudforge-agent` PR #47, and `cloudforge-orca` PR #12.
