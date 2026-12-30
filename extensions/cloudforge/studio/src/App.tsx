@@ -2754,9 +2754,9 @@ export function Studio() {
 			}
 			backupSentRef.current = signature;
 			hostBridge.post({ type: 'canvasBackup', files });
-		}, 1500);
+		}, canvasDirty ? 400 : 0);
 		return () => clearTimeout(timer);
-	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline, canvasDirty]);
 
 	const applySaveAll = useCallback(() => {
 		if (!hostBridge.isHosted || !saveAllPreview) {
