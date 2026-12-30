@@ -817,6 +817,7 @@ export interface OpenAiStreamDelta {
 	/** What a reasoning model thinks before it answers. */
 	readonly thinking?: string;
 	readonly toolCallDeltas?: readonly { readonly index: number; readonly id?: string; readonly name?: string; readonly argumentsChunk?: string }[];
+	readonly truncated?: boolean;
 	readonly done?: boolean;
 }
 
@@ -839,15 +840,16 @@ export function parseOpenAiSseLine(line: string): OpenAiStreamDelta | undefined 
 		return undefined;
 	}
 	const first = parsed.choices[0];
-	if (!isRecord(first) || !isRecord(first.delta)) {
+	if (!isRecord(first)) {
 		return undefined;
 	}
-	const delta = first.delta;
-	const text = typeof delta.content === 'string' && delta.content.length > 0 ? delta.content : undefined;
+	const truncated = first.finish_reason === 'length';
+	const delta = isRecord(first.delta) ? first.delta : undefined;
+	const text = delta && typeof delta.content === 'string' && delta.content.length > 0 ? delta.content : undefined;
 	// Ollama and OpenRouter say `reasoning`; LM Studio, DeepSeek and llama.cpp say `reasoning_content`.
-	const thought = [delta.reasoning_content, delta.reasoning].find((value): value is string => typeof value === 'string' && value.length > 0);
+	const thought = delta ? [delta.reasoning_content, delta.reasoning].find((value): value is string => typeof value === 'string' && value.length > 0) : undefined;
 	const toolCallDeltas: { index: number; id?: string; name?: string; argumentsChunk?: string }[] = [];
-	if (Array.isArray(delta.tool_calls)) {
+	if (delta && Array.isArray(delta.tool_calls)) {
 		for (const rawTc of delta.tool_calls) {
 			if (!isRecord(rawTc)) {
 				continue;
@@ -862,13 +864,14 @@ export function parseOpenAiSseLine(line: string): OpenAiStreamDelta | undefined 
 			});
 		}
 	}
-	if (!text && !thought && toolCallDeltas.length === 0) {
+	if (!text && !thought && toolCallDeltas.length === 0 && !truncated) {
 		return undefined;
 	}
 	return {
 		...(text ? { text } : {}),
 		...(thought ? { thinking: thought } : {}),
-		...(toolCallDeltas.length > 0 ? { toolCallDeltas } : {})
+		...(toolCallDeltas.length > 0 ? { toolCallDeltas } : {}),
+		...(truncated ? { truncated: true } : {})
 	};
 }
 
@@ -877,6 +880,7 @@ export interface AnthropicStreamEvent {
 	readonly thinking?: string;
 	readonly toolStart?: { readonly index: number; readonly id: string; readonly name: string };
 	readonly toolInputDelta?: { readonly index: number; readonly partialJson: string };
+	readonly truncated?: boolean;
 	readonly done?: boolean;
 }
 
@@ -896,6 +900,9 @@ export function parseAnthropicSseLine(line: string): AnthropicStreamEvent | unde
 	}
 	if (parsed.type === 'message_stop') {
 		return { done: true };
+	}
+	if (parsed.type === 'message_delta' && isRecord(parsed.delta) && parsed.delta.stop_reason === 'max_tokens') {
+		return { truncated: true };
 	}
 	if (parsed.type === 'content_block_start' && isRecord(parsed.content_block) && parsed.content_block.type === 'tool_use') {
 		const index = typeof parsed.index === 'number' ? parsed.index : 0;
@@ -978,10 +985,12 @@ export function streamError(line: string): string | undefined {
 }
 
 /** Tool input from a finished stream. Broken JSON means the answer was cut off; the tool must not run with guesses. */
-export function toolInput(name: string, args: string): object {
+export function toolInput(name: string, args: string, truncated = false): object {
 	try {
 		const parsed: unknown = JSON.parse(args || '{}');
 		if (parsed && typeof parsed === 'object') { return parsed; }
 	} catch { /* reported below */ }
-	throw new Error(`The model's answer was cut off while it was calling ${name}. Try again, or ask for something smaller.`);
+	throw new Error(truncated
+		? `The model hit its output token limit while calling ${name}. Ask for a smaller part, or choose a model with a larger output limit.`
+		: `The model's answer was cut off while it was calling ${name}. Try again, or ask for something smaller.`);
 }

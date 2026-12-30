@@ -198,6 +198,7 @@ export interface AgentPreferences {
 	readonly openRouterRouting: 'balanced' | 'fastest' | 'cheapest';
 	readonly openRouterPrivateOnly: boolean;
 	readonly openRouterAllowFreeTraining: boolean;
+	readonly allowLiveCloudRead: boolean;
 }
 
 export type AgentPreferenceKey = keyof AgentPreferences;
@@ -216,7 +217,8 @@ export const DEFAULT_AGENT_PREFERENCES: AgentPreferences = {
 	autoDiscoverLocal: true,
 	openRouterRouting: 'balanced',
 	openRouterPrivateOnly: true,
-	openRouterAllowFreeTraining: true
+	openRouterAllowFreeTraining: true,
+	allowLiveCloudRead: false
 };
 
 export interface LearningStudioViewState {
@@ -262,6 +264,9 @@ export type LearningStudioMessage =
 	| { readonly type: 'addCustomModel'; readonly id: string; readonly name: string; readonly providerId: string; readonly baseUrl: string; readonly apiFormat: AiApiFormat; readonly authKind: AiAuthKind; readonly maxInputTokens: number; readonly toolCalling: boolean }
 	| { readonly type: 'removeCustomModel'; readonly providerId: string; readonly modelId: string }
 	| { readonly type: 'openAiSettings' }
+	| { readonly type: 'companyRules' }
+	| { readonly type: 'syncCloudPolicies' }
+	| { readonly type: 'managePolicies' }
 	| { readonly type: 'aiConnection'; readonly action: AiConnectionAction }
 	| { readonly type: 'agentSwitch'; readonly change: AgentSwitch }
 	| { readonly type: 'setPreference'; readonly key: AgentPreferenceKey; readonly value: boolean | string }
@@ -282,7 +287,7 @@ const STUDIO_TABS: ReadonlySet<string> = new Set<LearningStudioTab>(['task', 'pr
 const BOOLEAN_PREFERENCE_KEYS: ReadonlySet<string> = new Set<AgentPreferenceKey>([
 	'applyDirectly', 'autoApprove', 'useDocuments', 'documentDesigns',
 	'notify', 'statusBar', 'titleBar', 'subscriptions', 'startInBackground',
-	'autoDiscoverLocal', 'openRouterPrivateOnly', 'openRouterAllowFreeTraining'
+	'autoDiscoverLocal', 'openRouterPrivateOnly', 'openRouterAllowFreeTraining', 'allowLiveCloudRead'
 ]);
 
 export function parseChatTopologyArgs(prompt: string): ChatTopologyArgs {
@@ -834,6 +839,12 @@ export function parseLearningStudioMessage(raw: unknown): LearningStudioMessage 
 			return { type: raw.type };
 		case 'openAiSettings':
 			return { type: 'openAiSettings' };
+		case 'companyRules':
+			return { type: 'companyRules' };
+		case 'syncCloudPolicies':
+			return { type: 'syncCloudPolicies' };
+		case 'managePolicies':
+			return { type: 'managePolicies' };
 		case 'aiConnection': {
 			const action = AI_CONNECTION_ACTIONS.find(known => known === raw.action);
 			return action && { type: 'aiConnection', action };
@@ -1546,6 +1557,20 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 					${toggleRow('openRouterPrivateOnly', 'Zero-data-retention providers only', 'Restricts paid OpenRouter requests to hosts that do not log or train on prompts.', prefs.openRouterPrivateOnly)}
 					${toggleRow('openRouterAllowFreeTraining', 'Allow free models that may log prompts', 'Automatically allows :free OpenRouter endpoints when you explicitly pick one. Turn off to block free models that lack zero-data-retention.', prefs.openRouterAllowFreeTraining)}
 				</div>
+			</section>
+			<section class="entry surface-section">
+				<div class="section-head"><h3>Governance &amp; live cloud</h3></div>
+				<div class="surface-card">
+					${toggleRow('allowLiveCloudRead', 'Allow agents to read linked cloud metadata (read-only)', 'Lets agents inspect linked cloud regions, quotas, existing networks, identities, and secret names (never secret values) via cloudforge_cloud_context. Off by default.', prefs.allowLiveCloudRead)}
+					<div class="pref-row">
+						<div class="pref-copy"><div class="pref-title">Policies &amp; CrossGuard packs</div><div class="pref-desc">Edit OPA Rego company rules, switch enforcement mode (mandatory / advisory / remediate / disabled), toggle CIS/SOC2/FinOps packs, or sync live policies from Azure, AWS, and Google Cloud.</div></div>
+						<div class="row-actions">
+							<button type="button" class="ghost-btn" data-action="managePolicies">Packs &amp; mode</button>
+							<button type="button" class="ghost-btn" data-action="syncCloudPolicies">Sync from cloud</button>
+							<button type="button" class="ghost-btn" data-action="companyRules">Open rules</button>
+						</div>
+					</div>
+				</div>
 			</section>`;
 	} else if (state.activeTab === 'parts') {
 		bodyHtml = state.aiConnections?.parts ? renderAgentParts(state.aiConnections.parts) : '<p class="muted">Reading the list of skills and tools.</p>';
@@ -1935,8 +1960,8 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		} else if (action === 'togglePreference') {
 			remember();
 			vscode.postMessage({ type: 'setPreference', key: target.getAttribute('data-key'), value: target.getAttribute('data-value') === 'true' });
-		} else if (action === 'openAiSettings') {
-			vscode.postMessage({ type: 'openAiSettings' });
+		} else if (action === 'openAiSettings' || action === 'companyRules' || action === 'syncCloudPolicies' || action === 'managePolicies') {
+			vscode.postMessage({ type: action });
 		} else if (action === 'removeCustomModel') {
 			vscode.postMessage({ type: 'removeCustomModel', providerId: target.getAttribute('data-provider'), modelId: target.getAttribute('data-id') });
 		} else if (action === 'refresh') {

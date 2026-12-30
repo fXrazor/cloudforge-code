@@ -561,7 +561,7 @@ export type StudioEvent =
 	| { readonly type: 'compactionFailed'; readonly sessionID: string; readonly message: string }
 	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
 	/** `askedBy` is the session of a Builder that writes a part of this chat's project. */
-	| { readonly type: 'tool'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** The agents this call put to work, whenever something about them changes. */ readonly team?: readonly TeamMember[] }
+	| { readonly type: 'tool'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string; /** Live status update while a tool runs. */ readonly progress?: string; /** The agents this call put to work, whenever something about them changes. */ readonly team?: readonly TeamMember[] }
 	/** A piece of a tool's input, while the model writes it. */
 	| { readonly type: 'toolInput'; readonly sessionID: string; readonly askedBy?: string; readonly id: string; readonly name: string; readonly delta: string }
 	/** `askedBy` is the session of a helper agent this chat started. The answer goes to that session. */
@@ -716,7 +716,20 @@ function upsert(items: readonly StudioItem[], id: string, kind: StudioItem['kind
 
 const stopped = (team: readonly TeamMember[]): TeamMember[] => team.map(({ doing: _, ...member }) => member.state === 'done' || member.state === 'failed' ? member : { ...member, state: 'failed', report: 'It was stopped.' });
 
-/** Whatever still waits when a turn ends never reports back: a tool must not spin, and a button must not lead nowhere. */
+/** Builds a compact, bounded handoff prompt from recent Workbench Chat turns for launching another agent in CloudForge Agents. */
+export function buildHandoffPrompt(architecture: string | undefined, items: readonly StudioItem[]): string | undefined {
+	const turns = items.filter((item): item is Extract<StudioItem, { kind: 'user' | 'assistant' }> =>
+		(item.kind === 'user' || item.kind === 'assistant') && item.text.trim().length > 0
+	).slice(-6);
+	if (!turns.length) { return undefined; }
+	const lines = turns.map(turn => {
+		const role = turn.kind === 'user' ? 'User' : 'Previous agent';
+		const snippet = turn.text.replace(/\s+/g, ' ').trim().slice(0, 420);
+		return `- ${role}: ${snippet}`;
+	});
+	const title = architecture?.trim() || 'this architecture';
+	return `Continuing work on ${title} (handed off from Workbench Chat). Call cloudforge_explore first to verify the current state, then continue from this summary:\n${lines.join('\n')}`;
+}
 function settled(items: readonly StudioItem[]): readonly StudioItem[] {
 	return items.map(item => item.kind === 'tool' && item.status === 'running' ? { ...item, status: 'failed' as const, ...(item.team ? { team: stopped(item.team) } : {}) }
 		: item.kind === 'permission' && !item.answer ? { ...item, answer: 'over' as const }
@@ -767,6 +780,7 @@ export function applyEvent(transcript: Transcript, event: StudioEvent, now = Dat
 						status: event.status === 'done' ? 'done' : event.status === 'failed' ? 'failed' : 'running',
 						input: event.input ?? base.input,
 						output,
+						...(event.status === 'done' || event.status === 'failed' ? { note: undefined } : event.progress ? { note: event.progress } : {}),
 						...(event.team ?? base.team ? { team: event.status === 'done' || event.status === 'failed' ? stopped((event.team ?? base.team)!) : event.team ?? base.team } : {})
 					};
 				})

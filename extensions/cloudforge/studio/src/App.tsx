@@ -3384,7 +3384,12 @@ export function Studio() {
 			if (waited < 40) { setTimeout(() => agentCall.current?.(call, waited + 1), 150); } else { answer({ applied: false, reason: 'The person is moving something on the canvas now. Look again and retry.' }); }
 			return;
 		}
-		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds);
+		const vp = flow?.getViewport();
+		const surface = document.querySelector('.react-flow')?.getBoundingClientRect();
+		const viewport = vp && surface && vp.zoom > 0 && surface.width > 0 && surface.height > 0
+			? { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, width: surface.width / vp.zoom, height: surface.height / vp.zoom, zoom: vp.zoom }
+			: undefined;
+		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds, viewport);
 		if (result.architecture) { pendingAddActorRef.current = call.agent; dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}.`, { canUndo: true }); }
 		if (result.touched?.length) { const design = result.architecture ?? architectureRef.current; const at = result.touched.map(id => agentRef(design, id)); setAgentDrew(drew => ({ ...drew, [call.agent]: { at, since: knownPlayers.find(player => player.agent === call.agent)?.at.join() ?? '' } })); }
 		// The person asked for this drawing, so bring it into view without jumping when it is already visible.

@@ -1,10 +1,14 @@
 {
 	"company": {
+		"enforcement": "mandatory",
+		"enforce_on_build": false,
 		"allowed_regions": [],
 		"required_tags": [],
+		"default_tags": {},
 		"allowed_vm_sizes": [],
 		"no_public_storage": true,
 		"no_remote_access_from_internet": true,
+		"rule_levels": {},
 		"never_delete": [
 			"azurerm_mssql_database",
 			"azurerm_mysql_flexible_server",

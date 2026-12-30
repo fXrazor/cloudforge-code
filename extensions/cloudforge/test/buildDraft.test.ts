@@ -129,7 +129,7 @@ test('only pinned external module suggestions reach the model', () => {
 	] });
 	assert.equal(others.length, 1);
 	assert.ok(others[0].includes(typeName));
-	assert.match(others[0], /External module.*cannot add.*skips engine checks/);
+	assert.match(others[0], /Reviewed pinned external module.*user approval.*skips engine checks/);
 	assert.doesNotMatch(others[0], /untrusted text/);
 });
 

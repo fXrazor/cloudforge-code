@@ -57,12 +57,38 @@ const CALLED: readonly (readonly [RegExp, Readonly<Record<Cloud, string>>])[] = 
 	[/^(?:service bus|sqs(?: queue)?|pub ?sub(?: topic)?)$/, { azurerm: 'azurerm_servicebus_namespace', aws: 'aws_sqs_queue', google: 'google_pubsub_topic' }],
 	[/^(?:event hub|sns(?: topic)?)$/, { azurerm: 'azurerm_eventhub_namespace', aws: 'aws_sns_topic', google: 'google_pubsub_topic' }],
 	[/^(?:api management|apim|api gateway)$/, { azurerm: 'azurerm_api_management', aws: 'aws_apigatewayv2_api', google: '' }],
-	[/^(?:front door|cloudfront|cdn)$/, { azurerm: 'azurerm_cdn_frontdoor_profile', aws: 'aws_cloudfront_distribution', google: '' }]
+	[/^(?:front door|cloudfront|cdn)$/, { azurerm: 'azurerm_cdn_frontdoor_profile', aws: 'aws_cloudfront_distribution', google: '' }],
+	[/^(?:internet gateway|igw)$/, { azurerm: '', aws: 'aws_internet_gateway', google: '' }],
+	[/^vpn gateway$/, { azurerm: 'azurerm_virtual_network_gateway', aws: 'aws_vpn_gateway', google: 'google_compute_ha_vpn_gateway' }],
+	[/^(?:waf|web application firewall|cloud armor)$/, { azurerm: 'azurerm_web_application_firewall_policy', aws: 'aws_wafv2_web_acl', google: 'google_compute_security_policy' }],
+	[/^app service plan$/, { azurerm: 'azurerm_service_plan', aws: '', google: '' }],
+	[/^sql server$/, { azurerm: 'azurerm_mssql_server', aws: '', google: '' }],
+	[/^container app environment$/, { azurerm: 'azurerm_container_app_environment', aws: '', google: '' }],
+	[/^event grid$/, { azurerm: 'azurerm_eventgrid_topic', aws: '', google: '' }],
+	[/^eks node group$/, { azurerm: '', aws: 'aws_eks_node_group', google: '' }],
+	[/^cloud sql$/, { azurerm: '', aws: '', google: 'google_sql_database_instance' }],
+	[/^memorystore$/, { azurerm: '', aws: '', google: 'google_redis_instance' }],
+	[/^bigquery(?: dataset)?$/, { azurerm: '', aws: '', google: 'google_bigquery_dataset' }],
+	[/^firestore(?: database)?$/, { azurerm: '', aws: '', google: 'google_firestore_database' }]
+];
+/** Cloud-neutral Kubernetes and Entra ID terms recognized by `namedTypes` so checked examples and schemas are pre-attached. */
+const EXTRA_TYPES: readonly (readonly [RegExp, string])[] = [
+	[/^(?:entra(?: id)? )?(?:app registration|enterprise app)$/, 'azuread_application'],
+	[/^entra(?: id)? (?:security )?group$/, 'azuread_group'],
+	[/^service principal$/, 'azuread_service_principal'],
+	[/^(?:k8s|kubernetes) deployment$/, 'kubernetes_deployment_v1'],
+	[/^(?:k8s|kubernetes) service$/, 'kubernetes_service_v1'],
+	[/^(?:k8s|kubernetes) ingress$/, 'kubernetes_ingress_v1'],
+	[/^(?:k8s|kubernetes) namespace$/, 'kubernetes_namespace_v1'],
+	[/^(?:k8s|kubernetes) configmap$/, 'kubernetes_config_map_v1'],
+	[/^(?:k8s|kubernetes) secret$/, 'kubernetes_secret_v1'],
+	[/^(?:k8s|kubernetes) statefulset$/, 'kubernetes_stateful_set_v1'],
+	[/^(?:k8s|kubernetes) network policy$/, 'kubernetes_network_policy_v1']
 ];
 const ONLY_IN: readonly (readonly [RegExp, Cloud])[] = [
-	[/^(?:vnet|nsg|aks|acr|aci|apim|bastion|cosmos|cosmosdb|key vault|front door|log analytics|app(?:lication)? insights|service bus|event hub|managed identity)\b/, 'azurerm'],
-	[/^(?:ec2|s3|eks|lambda|alb|nlb|eip|ebs|ecr|rds|sqs|sns|dynamodb|elasticache|cloudfront|cloudwatch|route ?53|ecs)\b/, 'aws'],
-	[/^(?:gke|cloud run|cloud function|artifact registry|persistent disk)\b/, 'google']
+	[/^(?:vnet|nsg|aks|acr|aci|apim|bastion|cosmos|cosmosdb|key vault|front door|log analytics|app(?:lication)? insights|service bus|event hub|event grid|app service plan|container app environment|managed identity)\b/, 'azurerm'],
+	[/^(?:ec2|s3|eks|lambda|alb|nlb|eip|ebs|ecr|rds|sqs|sns|dynamodb|elasticache|cloudfront|cloudwatch|route ?53|ecs|igw|internet gateway)\b/, 'aws'],
+	[/^(?:gke|cloud run|cloud function|cloud sql|cloud armor|memorystore|bigquery|firestore|artifact registry|persistent disk)\b/, 'google']
 ];
 
 const NUMBERS: readonly string[] = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
@@ -102,11 +128,12 @@ export function namedTypes(text: string, open: Cloud | undefined, most = 3): str
 	const cloud = CLOUD_WORDS.find(([word]) => word.test(text.toLowerCase()))?.[1] ?? open;
 	const words: string[] = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 	const types = new Set<string>();
-	// The longest name first, and each word once: a "network security group" is not a network.
-	for (const length of cloud ? [3, 2, 1] : []) {
+	// The longest name first, and each word once: a "network security group" is not a network, and an "entra id security group" is not an NSG.
+	for (const length of [4, 3, 2, 1]) {
 		for (let at = 0; at + length <= words.length; at++) {
 			const name = words.slice(at, at + length).join(' ').replace(/s$/, '');
-			const type = CALLED.find(([called]) => called.test(name))?.[1][cloud!];
+			const type = (cloud ? CALLED.find(([called]) => called.test(name))?.[1][cloud] : undefined)
+				?? EXTRA_TYPES.find(([called]) => called.test(name))?.[1];
 			if (type) { types.add(type); words.fill('', at, at + length); }
 		}
 	}

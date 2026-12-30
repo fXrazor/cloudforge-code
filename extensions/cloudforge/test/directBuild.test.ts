@@ -29,6 +29,12 @@ test('a plain request for one resource names its type, anything more is for the 
 	assert.deepEqual(['a vm', 'a vm on AWS'].map(text => withCloud(text, 'azurerm')), ['a vm azure', 'a vm on AWS']);
 	assert.deepEqual(namedTypes('add two VMs called web behind a network security group', 'azurerm'), ['azurerm_network_security_group', 'azurerm_linux_virtual_machine']);
 	assert.deepEqual(namedTypes('add 5 new linux ubuntu vms in cloudforge-vnet with managed disks and nics', 'azurerm', 6), ['azurerm_linux_virtual_machine', 'azurerm_managed_disk', 'azurerm_virtual_network', 'azurerm_network_interface']);
+	assert.deepEqual(namedTypes('add an entra id security group and kubernetes deployment with an app registration', 'azurerm', 5), ['azuread_group', 'kubernetes_deployment_v1', 'azuread_application']);
+	assert.deepEqual([
+		plainRequest('add an internet gateway on aws', undefined),
+		plainRequest('add a bigquery dataset on gcp', undefined),
+		plainRequest('add an event grid', 'azurerm')
+	], ['aws_internet_gateway', 'google_bigquery_dataset', 'azurerm_eventgrid_topic']);
 	assert.deepEqual([
 		plainRequest('add a redis cache', 'azurerm'),
 		plainRequest('add a bastion host', 'azurerm'),

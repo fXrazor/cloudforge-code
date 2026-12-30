@@ -418,7 +418,8 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			autoDiscoverLocal: ai.get<boolean>('autoDiscoverLocal', true),
 			openRouterRouting: routing === 'fastest' || routing === 'cheapest' ? routing : 'balanced',
 			openRouterPrivateOnly: ai.get<boolean>('openRouter.privateOnly', true),
-			openRouterAllowFreeTraining: ai.get<boolean>('openRouter.allowFreeTraining', true)
+			openRouterAllowFreeTraining: ai.get<boolean>('openRouter.allowFreeTraining', true),
+			allowLiveCloudRead: ai.get<boolean>('allowLiveCloudRead', false)
 		};
 	}
 
@@ -431,6 +432,9 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			await workspace.getConfiguration('cloudforge.ai').update('openRouter.privateOnly', value, ConfigurationTarget.Global);
 		} else if (key === 'openRouterAllowFreeTraining') {
 			await workspace.getConfiguration('cloudforge.ai').update('openRouter.allowFreeTraining', value, ConfigurationTarget.Global);
+		} else if (key === 'allowLiveCloudRead') {
+			await workspace.getConfiguration('cloudforge.ai').update('allowLiveCloudRead', value, ConfigurationTarget.Global);
+			await commands.executeCommand('cloudforge.aiStudio.setLiveCloudRead', value === true);
 		} else {
 			await workspace.getConfiguration('cloudforge.aiStudio').update(key, value, ConfigurationTarget.Global);
 		}
@@ -968,6 +972,15 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 					break;
 				case 'openAiSettings':
 					void commands.executeCommand('workbench.action.openSettings', 'cloudforge.ai');
+					break;
+				case 'companyRules':
+					void commands.executeCommand('cloudforge.deploy.companyRules');
+					break;
+				case 'syncCloudPolicies':
+					void commands.executeCommand('cloudforge.deploy.syncCloudPolicies');
+					break;
+				case 'managePolicies':
+					void commands.executeCommand('cloudforge.deploy.managePolicies');
 					break;
 				case 'refresh':
 					statusMessage = undefined;

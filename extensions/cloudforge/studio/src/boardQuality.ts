@@ -94,6 +94,11 @@ export function boardProblems(architecture: Architecture): BoardProblem[] {
 				const inner = boxes.get(member) ?? items.find(other => other.item.id === member)?.area;
 				if (inner && !holds(area, inner)) { problems.push({ kind: 'outside', id: member, with: item.id }); }
 			}
+			for (const other of items.slice(i + 1)) {
+				if (!isDrawing(other.item) && other.item.containerStyle !== 'icon' && meet(area, other.area) && !holds(area, other.area) && !holds(other.area, area)) {
+					problems.push({ kind: 'overlap', id: item.id, with: other.item.id });
+				}
+			}
 			return;
 		}
 		for (const resource of shown) {

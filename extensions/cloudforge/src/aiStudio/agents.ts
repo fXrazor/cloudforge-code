@@ -57,6 +57,7 @@ export interface AgentsHost {
 	models(): Promise<{ readonly baseURL: string; readonly key: string; readonly models: readonly BridgeModel[] }>;
 	subscriptions(): readonly string[];
 	model(): string | undefined;
+	helperModel?(): { readonly providerID: string; readonly id: string } | undefined;
 	confirmLive(architecture: string): Promise<boolean>;
 	changed(): void;
 	/** Draws what agents hold and just changed on the canvas of this architecture. */
@@ -93,8 +94,10 @@ export class Agents {
 	private readonly colours = new Map<string, number>();
 	/** Agents take turns on the canvas, in the order they asked. */
 	private canvasTurn: Promise<void> = Promise.resolve();
-	private readonly canvasTaken = new Set<number>();
-	private seenCreatedSeq = 0;
+	/** Keyed by `${architectureId}:${callId}` so switching architectures never drops a new architecture's call id 1. */
+	private readonly canvasTaken = new Set<string>();
+	/** Last processed `created` event sequence per architecture so switching architectures never skips creations. */
+	private readonly seenCreatedSeq = new Map<string, number>();
 	private startedAt = 0;
 	private detected: readonly string[] = [];
 	private choices: readonly AgentChoice[] = [{ id: 'opencode2', label: 'CloudForge Agent' }];
@@ -274,6 +277,46 @@ export class Agents {
 		return { removed: true, wiped: !existsSync(worktree.path) };
 	}
 
+	/** Hands a summarized conversation from Workbench Chat directly to a chosen agent in CloudForge Agents. */
+	async handoffConversation(prompt: string, agent?: string): Promise<boolean> {
+		if (!this.server || !this.worktree || !this.shown) {
+			await this.show();
+		}
+		if (!this.server || !this.worktree || !prompt.trim()) { return false; }
+		await this.server.call('agent.launch', {
+			agent: agent?.trim() || 'opencode2',
+			target: { kind: 'existing', worktree: `id:${this.worktree}` },
+			surface: 'chat',
+			presentation: 'focused',
+			prompt: { text: prompt.trim(), delivery: 'draft' }
+		});
+		return true;
+	}
+
+	/** Reads Orca daemon-wide multi-agent activity & chat-history disk usage (gracefully returns undefined fields when unsupported). */
+	async readDaemonUsage(): Promise<{ readonly attentionCount?: number; readonly orcaChatBytes?: number; readonly codexChatBytes?: number }> {
+		const server = this.server;
+		if (!server) { return {}; }
+		const [marks, orcaDisk, codexDisk] = await Promise.all([
+			server.call<{ marks?: unknown[]; items?: unknown[] }>('agentActivity.marks', {}).catch(() => undefined),
+			server.call<{ bytes?: number }>('workspaceCleanup.orcaChatHistoryDiskUsage', {}).catch(() => undefined),
+			server.call<{ bytes?: number }>('workspaceCleanup.codexHistoryDiskUsage', {}).catch(() => undefined)
+		]);
+		const markList = Array.isArray(marks?.marks) ? marks.marks : Array.isArray(marks?.items) ? marks.items : undefined;
+		return {
+			...(markList ? { attentionCount: markList.length } : {}),
+			...(typeof orcaDisk?.bytes === 'number' ? { orcaChatBytes: orcaDisk.bytes } : {}),
+			...(typeof codexDisk?.bytes === 'number' ? { codexChatBytes: codexDisk.bytes } : {})
+		};
+	}
+
+	/** Runs Orca's safe built-in cleanup for old deleted-workspace chat history. */
+	async cleanOldChatHistory(): Promise<boolean> {
+		const server = this.server ?? await this.start();
+		if (!server) { return false; }
+		return server.call('workspaceCleanup.deleteOldOrcaChats', {}).then(() => true, () => false);
+	}
+
 	// ----- CloudForge Agent
 
 	private async offerEngine(server: AgentsServer): Promise<void> {
@@ -292,7 +335,7 @@ export class Agents {
 		await writeFile(this.file('model-key'), key, { encoding: 'utf8', mode: 0o600 });
 		await this.replace('engine.json', agentConfig({
 			rules: engine.rules, plugin: engine.plugin, scopesFile: this.file('scopes.json'), choicesFile: choicesFile(this.host.dataRoot), ownAgents: ownAgentsFolder(this.host.dataRoot), baseURL, keyFile: this.file('model-key'), models,
-			subscriptions: this.host.subscriptions(), model: this.host.model()
+			subscriptions: this.host.subscriptions(), model: this.host.model(), helperModel: this.host.helperModel?.()
 		}));
 	}
 
@@ -352,6 +395,16 @@ export class Agents {
 			this.worktree = worktrees.find(w => w.repoId === repoId)?.id;
 			await this.focus();
 			if (this.live && this.live.architectureId !== architecture.architectureId) { await this.setLive(false); }
+			if (this.shown && this.shown.architectureId !== architecture.architectureId) {
+				const prev = this.shown;
+				this.known = EMPTY_ROOM;
+				this.renamed = [];
+				this.drawn = '';
+				for (const key of this.canvasTaken) {
+					if (key.startsWith(`${prev.architectureId}:`)) { this.canvasTaken.delete(key); }
+				}
+				this.draw(prev);
+			}
 			this.shown = architecture;
 			if (!this.live && this.host.canvas) { this.scheduleWatch(); }
 		} catch (error) {
@@ -531,12 +584,15 @@ export class Agents {
 				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
 				this.draw(target);
 				if (this.known.agents.length !== beforeCount) { this.host.changed(); }
+				const lastCreatedSeq = this.seenCreatedSeq.get(target.architectureId) ?? 0;
+				let maxCreatedSeq = lastCreatedSeq;
 				const created = next.events
-					.filter(event => event.kind === 'created' && event.sequence > this.seenCreatedSeq)
+					.filter(event => event.kind === 'created' && event.sequence > lastCreatedSeq)
 					.flatMap(event => {
-						this.seenCreatedSeq = Math.max(this.seenCreatedSeq, event.sequence);
+						maxCreatedSeq = Math.max(maxCreatedSeq, event.sequence);
 						return event.addresses;
 					});
+				if (maxCreatedSeq > lastCreatedSeq) { this.seenCreatedSeq.set(target.architectureId, maxCreatedSeq); }
 				if (created.length > 0) { this.host.onArchitecturesCreated?.([...new Set(created)]); }
 				for (const call of parseCanvasCalls(result.ok && result.value)) { this.onCanvas(target, call); }
 			}
@@ -546,8 +602,13 @@ export class Agents {
 	/** The canvas carries it out while this goes on listening. A call is taken once, however often it is seen. */
 	private onCanvas(architecture: AgentsArchitecture, { id, agent, request }: LiveCanvasCall): void {
 		const { canvas } = this.host;
-		if (!canvas || this.canvasTaken.has(id)) { return; }
-		this.canvasTaken.add(id);
+		const key = `${architecture.architectureId}:${id}`;
+		if (!canvas || this.canvasTaken.has(key)) { return; }
+		this.canvasTaken.add(key);
+		if (this.canvasTaken.size > 200) {
+			const first = this.canvasTaken.values().next().value;
+			if (first !== undefined) { this.canvasTaken.delete(first); }
+		}
 		const isEdit = request.op === 'edit';
 		this.canvasTurn = this.canvasTurn.then(async () => {
 			if (isEdit && this.live !== architecture) {

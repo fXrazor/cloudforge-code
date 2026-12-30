@@ -134,6 +134,8 @@ export function agentConfig(input: {
 	readonly subscriptions: readonly string[];
 	/** `provider/model` of the chat, so a new agent starts with the model the user already chose. */
 	readonly model?: string;
+	/** Optional faster model for parallel Builder / helper subagents. */
+	readonly helperModel?: { readonly providerID: string; readonly id: string };
 }): Record<string, unknown> {
 	const providers = bridgeProviderConfig(input.baseURL, input.models) as Record<string, { env?: unknown; settings: Record<string, unknown> }>;
 	for (const provider of Object.values(providers)) {
@@ -149,7 +151,7 @@ export function agentConfig(input: {
 		policies: [...(Array.isArray(input.rules.policies) ? input.rules.policies : []), use('*', 'deny'), ...allowed.map(id => use(id, 'allow'))],
 		default_agent: 'architect',
 		...(input.model && allowed.includes(input.model.split('/')[0]) ? { model: input.model } : {}),
-		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, choicesFile: input.choicesFile, agentDirs: [input.ownAgents], door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
+		plugins: [{ package: input.plugin, options: { scopesFile: input.scopesFile, choicesFile: input.choicesFile, agentDirs: [input.ownAgents], ...(input.helperModel && allowed.includes(input.helperModel.providerID) ? { helperModel: input.helperModel } : {}), door: { url: `${input.baseURL}/direct`, keyFile: input.keyFile } } }],
 		...(input.models.length ? { providers } : {})
 	};
 }
@@ -200,7 +202,7 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
 
-export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'selectedBlock';
+export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'organizeFiles' | 'architectureTeam' | 'selectedBlock';
 
 export interface AgentChoice {
 	readonly id: string;
@@ -234,14 +236,20 @@ export function agentTaskLaunch(worktree: string, task: AgentQuickTask, context:
 		}
 		case 'fixIssues': {
 			const many = context.issueCount && context.issueCount > 0 ? ` (${context.issueCount} reported)` : '';
-			text = `Inspect the current validation issues and warnings in ${name}${many} with cloudforge_explore, explain what needs fixing, and fix them cleanly in one cloudforge_build call.`;
+			text = `Inspect the current validation issues and warnings in ${name}${many} with cloudforge_review and cloudforge_explore, explain what needs fixing, and fix them cleanly with cloudforge_live_edit if live editing is on, or one cloudforge_build call otherwise.`;
 			break;
 		}
 		case 'tidyCanvas':
-			text = `Call cloudforge_live_canvas with op "look" to inspect ${name}'s layout, overlaps, and crossed lines. Summarize what can be improved, and if live editing is on, tidy the layout and add helpful framing notes.`;
+			text = `Call cloudforge_live_canvas with op "look" to inspect ${name}'s layout, overlaps, and crossed lines. Summarize what can be improved, and if live editing is on, apply layout.suggestedEdits in one edit call (pass show: true if items are off-screen) until remainingHardToRead is 0.`;
+			break;
+		case 'organizeFiles':
+			text = `Inspect how Terraform blocks are organized across files in ${name} with cloudforge_live_read or cloudforge_explore. If live editing is on, move blocks cleanly into topic files (network.tf, security.tf, compute.tf, data.tf, monitoring.tf, modules.tf) using cloudforge_live_edit with op "move" and pass release: true when done. If live editing is off, list the recommended file split and wait for approval.`;
+			break;
+		case 'architectureTeam':
+			text = `Coordinate an Architecture Team run on ${name}: (1) inspect the current design with cloudforge_explore and active governance rules with cloudforge_policies; (2) run Reviewer (cloudforge_review + cloudforge_policies) for security, reliability, and policy compliance; (3) run Writer to document or update the architecture's flow diagram and runbook; (4) apply approved fixes cleanly and tidy the canvas with cloudforge_live_canvas if live editing is on.`;
 			break;
 		case 'review':
-			text = `Review ${name} for security risks, reliability gaps, and cost waste using cloudforge_explore. Give concrete, prioritized findings with exact Terraform addresses.`;
+			text = `Review ${name} for security risks, reliability gaps, and cost waste using cloudforge_review and cloudforge_explore. Give concrete, prioritized findings with exact Terraform addresses.`;
 			break;
 	}
 	return {
@@ -288,6 +296,15 @@ export function buildSelectionContext(
 	}
 	if (neighbours.size > 0) { parts.push(`connected to ${[...neighbours].join(', ')}`); }
 	return { address, summary: parts.length ? `${address} (${parts.join(', ')})` : address };
+}
+
+/** Formats byte counts into compact human-readable sizes (`42 MB`, `1.8 GB`). */
+export function formatBytes(bytes: number | undefined): string {
+	if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) { return '0 B'; }
+	if (bytes < 1024) { return `${Math.round(bytes)} B`; }
+	if (bytes < 1024 ** 2) { return `${(bytes / 1024).toFixed(1)} KB`; }
+	if (bytes < 1024 ** 3) { return `${(bytes / 1024 ** 2).toFixed(1)} MB`; }
+	return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
 /** True when a configured Orca `workspaceDir` is empty or still points to standalone Orca's default `~/orca/workspaces`. */

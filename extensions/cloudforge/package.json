@@ -232,6 +232,12 @@
 					"scope": "machine",
 					"description": "%config.ai.openRouter.allowFreeTraining%"
 				},
+				"cloudforge.ai.allowLiveCloudRead": {
+					"type": "boolean",
+					"default": false,
+					"scope": "machine",
+					"description": "%config.ai.allowLiveCloudRead%"
+				},
 				"cloudforge.ai.providers": {
 					"scope": "application",
 					"type": "array",
@@ -1354,6 +1360,16 @@
 			{
 				"command": "cloudforge.deploy.companyRules",
 				"title": "%command.deploy.companyRules%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.deploy.syncCloudPolicies",
+				"title": "%command.deploy.syncCloudPolicies%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.deploy.managePolicies",
+				"title": "%command.deploy.managePolicies%",
 				"category": "%displayName%"
 			},
 			{

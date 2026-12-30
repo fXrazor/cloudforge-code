@@ -92,6 +92,7 @@ import {
 	waitsForPerson,
 	type QuestionAnswer,
 	type TeamMember,
+	buildHandoffPrompt,
 } from './aiStudioModel.ts';
 import { SideQuestions, sideQuestionIn, type SideQuestion } from './sideQuestions.ts';
 import { EXAM_STEPS, attach, examGuidance, examSteps, isExamQuestion, parseFoundPages, withoutAttached, type FoundPages } from './examQuestion.ts';
@@ -102,13 +103,13 @@ import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type 
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { levelName, renderChats, renderContext, type Chat, type ContextUse } from './contextView.ts';
 import { choiceGroups, withFavourite, withRecent, type Choice, type ChoiceGroup } from './chatPickers.ts';
-import { choicesFile, installedSkills, readChoices, withSwitch, writeChoices, type AgentParts, type AgentSwitch, type Breakdown, type Measured } from './agentParts.ts';
+import { choicesFile, installedSkills, readChoices, setLiveCloudRead, withSwitch, writeChoices, type AgentParts, type AgentSwitch, type Breakdown, type Measured } from './agentParts.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
 import { buildAgentsHtml, renderAgents, renderAgentsBar, renderAgentsUsage, usagePercent } from './agentsView.ts';
-import { buildSelectionContext, type AgentQuickTask } from './agentsModel.ts';
+import { buildSelectionContext, formatBytes, type AgentQuickTask } from './agentsModel.ts';
 import { chosenPlace, placeNear, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, onlyDraws, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
@@ -678,7 +679,9 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	/** What is needed now and then, so the chat itself stays quiet. */
 	private async more(): Promise<void> {
+		const handoff = buildHandoffPrompt(this.host.architectureName(), this.transcript.items);
 		const picked = await window.showQuickPick([
+			...(handoff ? [{ action: 'handoff', iconPath: new ThemeIcon('organization'), label: l10n.t('Hand Off Chat to CloudForge Agents…'), description: l10n.t('Continue this thread in Claude Code, Codex, or CloudForge Agent') }] : []),
 			{ action: 'guide', iconPath: new ThemeIcon('compass'), label: l10n.t('Design Step by Step') },
 			{ action: 'applyDirectly', iconPath: new ThemeIcon(this.appliesDirectly ? 'check' : 'circle-large'), label: l10n.t('Put Changes Straight on the Canvas'), description: this.appliesDirectly ? l10n.t('on') : l10n.t('off, it asks you about each change') },
 			{ action: 'autoApprove', iconPath: new ThemeIcon(this.approves ? 'check' : 'circle-large'), label: l10n.t('Approve by Itself'), description: this.approves ? l10n.t('on, tools and changes do not wait for you') : l10n.t('off') },
@@ -686,9 +689,26 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			{ action: 'detach', iconPath: new ThemeIcon('multiple-windows'), label: l10n.t('Open with the Canvas in Its Own Window') },
 			{ action: 'configureModels', iconPath: new ThemeIcon('settings-gear'), label: l10n.t('Agent Settings') }
 		], { title: l10n.t('AI Studio') });
-		if (picked?.action === 'applyDirectly') {
+		if (picked?.action === 'handoff' && handoff) {
+			await this.handoffChatToAgents(handoff);
+		} else if (picked?.action === 'applyDirectly') {
 			await workspace.getConfiguration('cloudforge.aiStudio').update('applyDirectly', !this.appliesDirectly, ConfigurationTarget.Global);
 		} else if (picked) { await this.onAction(picked.action, undefined, undefined); }
+	}
+
+	/** Hands the current Workbench Chat context over to a chosen agent inside CloudForge Agents. */
+	private async handoffChatToAgents(prompt: string): Promise<void> {
+		await this.openAgents();
+		await this.agentStudio.refreshDetected().catch(() => undefined);
+		const choices = this.agentStudio.agentChoices;
+		const target = choices.length > 1
+			? (await window.showQuickPick(
+				choices.map(c => ({ label: c.label, id: c.id })),
+				{ title: l10n.t('Hand Off Conversation to Agent'), placeHolder: l10n.t('Choose which agent continues this conversation in CloudForge Agents') }
+			))?.id
+			: choices[0]?.id;
+		if (!target) { return; }
+		await this.agentStudio.handoffConversation(prompt, target);
 	}
 
 	/** Asks one model once. `null` means the selected CloudForge model even when guided design uses a command line. */
@@ -782,6 +802,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			},
 			subscriptions: () => workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true) ? this.accounts.filter(a => a.connected && !a.problem).map(a => a.providerID) : [],
 			model: () => this.model,
+			helperModel: () => this.helperNow(),
 			confirmLive: async name => {
 				const yes = l10n.t('Turn on live editing');
 				return await window.showWarningMessage(l10n.t('Let the agents in CloudForge Agents change {0} directly?', name), {
@@ -903,14 +924,19 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private agentsUsageSession?: string;
 	private agentsUsageSessions: readonly { readonly id: string; readonly title: string; readonly active?: boolean }[] = [];
 	private agentsUsageUse?: ContextUse;
+	private agentsDaemonUsage?: { readonly attentionCount?: number; readonly orcaChatBytes?: number; readonly codexChatBytes?: number };
 
-	/** Loads recent conversations and detailed OpenCode-style context usage for the top-right Agents popover. */
+	/** Loads recent conversations and detailed OpenCode-style context usage plus multi-CLI daemon stats for the top-right Agents popover. */
 	private async refreshAgentsUsage(selectedSession?: string): Promise<void> {
 		if (selectedSession) { this.agentsUsageSession = selectedSession; }
 		this.agentsUsageMeasuring = true;
 		this.renderAgentsWindow();
 		try {
-			const live = this.live ?? await this.ensure();
+			const [live, daemon] = await Promise.all([
+				this.live ? Promise.resolve(this.live) : this.ensure().catch(() => undefined),
+				this.agentStudio.readDaemonUsage().catch(() => undefined)
+			]);
+			this.agentsDaemonUsage = daemon;
 			const rows = await live?.connection.history?.(undefined, false).catch(() => undefined) ?? [];
 			this.agentsUsageSessions = rows.slice(0, 20).map(row => ({
 				id: row.id,
@@ -967,7 +993,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			sessions: this.agentsUsageSessions,
 			selected: this.agentsUsageSession,
 			use: this.agentsUsageUse,
-			model: model && modelLabel(model)
+			model: model && modelLabel(model),
+			daemon: this.agentsDaemonUsage
 		});
 		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>${bar}` : '';
 		const message = { type: 'agents', html: renderAgents(view), place, usage, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
@@ -978,7 +1005,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private async launchAgentsTask(raw: string, agent?: string): Promise<void> {
-		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'selectedBlock') { return; }
+		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'organizeFiles' && raw !== 'architectureTeam' && raw !== 'selectedBlock') { return; }
 		const graph = this.host.getGraph();
 		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
 		const selection = buildSelectionContext(graph, selectedId);
@@ -1020,11 +1047,24 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const openFolder = graph ? await this.folderOf(graph) : undefined;
 		const projectFolder = this.host.places?.().project?.folder;
 		const protectedFolders = [openFolder, projectFolder].filter((p): p is string => !!p);
-		const worktrees = await this.agentStudio.listWorktrees(protectedFolders);
+		const [worktrees, disk] = await Promise.all([
+			this.agentStudio.listWorktrees(protectedFolders),
+			this.agentStudio.readDaemonUsage().catch(() => undefined)
+		]);
 		const dir = this.agentStudio.workspacesDir;
-		type Pick = { readonly label: string; readonly description?: string; readonly detail: string; readonly action: 'openDir' | 'worktree'; readonly worktree?: typeof worktrees[number] };
+		const diskNote = [
+			disk?.orcaChatBytes !== undefined ? `Agents history: ${formatBytes(disk.orcaChatBytes)}` : '',
+			disk?.codexChatBytes !== undefined ? `Codex history: ${formatBytes(disk.codexChatBytes)}` : ''
+		].filter(Boolean).join(' · ');
+		type Pick = { readonly label: string; readonly description?: string; readonly detail: string; readonly action: 'openDir' | 'cleanHistory' | 'worktree'; readonly worktree?: typeof worktrees[number] };
 		const items: Pick[] = [
 			{ label: '$(folder-opened) Open CloudForge Agents workspaces folder', description: 'Isolated from standalone Orca', detail: dir, action: 'openDir' },
+			...(disk?.orcaChatBytes !== undefined ? [{
+				label: '$(clear-all) Clean old agent chat history',
+				description: diskNote || formatBytes(disk.orcaChatBytes),
+				detail: 'Removes archived chats from deleted workspaces only; active chats and Terraform files are untouched.',
+				action: 'cleanHistory' as const
+			}] : []),
 			...worktrees.map(wt => ({
 				label: `${wt.canWipe ? '$(trash)' : '$(lock)'} ${wt.name}`,
 				description: wt.canWipe ? 'Isolated agent worktree — click to delete & wipe from disk' : 'Protected architecture folder (never wiped)',
@@ -1041,6 +1081,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (picked.action === 'openDir') {
 			await mkdir(dir, { recursive: true });
 			await env.openExternal(Uri.file(dir));
+			return;
+		}
+		if (picked.action === 'cleanHistory') {
+			const cleaned = await this.agentStudio.cleanOldChatHistory();
+			void window.showInformationMessage(cleaned
+				? l10n.t('Cleaned old agent chat history.')
+				: l10n.t('Could not clean old agent chat history right now.'));
 			return;
 		}
 		const wt = picked.worktree!;
@@ -1989,6 +2036,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (!picked || (model && modelKey(model)) === now) { return; }
 		this.helper = model;
 		await this.context.globalState.update(HELPER_KEY, model);
+		if (this.agentStudio.running) { void this.agentStudio.writeEngineConfig().catch(() => undefined); }
 		this.consent = undefined;
 		await this.restartSoon();
 	}
@@ -2000,7 +2048,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async readParts(): Promise<void> {
 		const { layout } = locateEngine();
-		this.parts = { choices: await readChoices(this.dataRoot()), skills: layout ? await installedSkills(layout.plugin) : [], last: this.context.globalState.get<Measured>(MEASURED_KEY) };
+		let choices = await readChoices(this.dataRoot());
+		const configuredLiveRead = workspace.getConfiguration('cloudforge.ai').get<boolean>('allowLiveCloudRead', false);
+		if (Boolean(choices.allowLiveCloudRead) !== configuredLiveRead) {
+			await setLiveCloudRead(this.dataRoot(), configuredLiveRead).catch(() => undefined);
+			choices = { skillsOff: choices.skillsOff, toolsOff: choices.toolsOff, ...(configuredLiveRead ? { allowLiveCloudRead: true } : {}) };
+		}
+		this.parts = { choices, skills: layout ? await installedSkills(layout.plugin) : [], last: this.context.globalState.get<Measured>(MEASURED_KEY) };
 		this.alone = this.parts.choices.toolsOff.includes(ASK_TOOL);
 		if (!this.dead) { this.render(); }
 	}
@@ -2012,6 +2066,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			await writeChoices(this.dataRoot(), withSwitch(await readChoices(this.dataRoot()), change));
 			await this.readParts();
 		}).catch(error => { void window.showErrorMessage(l10n.t('The switch could not be saved: {0}', error instanceof Error ? error.message : String(error))); });
+		return this.switching;
+	}
+
+	/** Updates the opt-in `allowLiveCloudRead` flag in `agent-choices.json` so all running MCP agents see it immediately. */
+	async setLiveCloudReadOption(allow: boolean): Promise<void> {
+		this.switching = this.switching.then(async () => {
+			await setLiveCloudRead(this.dataRoot(), allow);
+			await this.readParts();
+		}).catch(error => { void window.showErrorMessage(l10n.t('The live cloud metadata switch could not be saved: {0}', error instanceof Error ? error.message : String(error))); });
 		return this.switching;
 	}
 
@@ -4095,6 +4158,10 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 			if (e.affectsConfiguration(DOCS_SETTINGS)) {
 				void provider.docsChanged();
 			}
+			if (e.affectsConfiguration('cloudforge.ai.allowLiveCloudRead')) {
+				const allow = workspace.getConfiguration('cloudforge.ai').get<boolean>('allowLiveCloudRead', false);
+				void provider.setLiveCloudReadOption(allow);
+			}
 		}),
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
 		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown, draft?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined, draft === true)),
@@ -4139,6 +4206,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.refreshComments', () => provider.loadComments()),
 		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant()),
 		commands.registerCommand('cloudforge.aiStudio.agentSwitch', (change: AgentSwitch) => provider.agentSwitch(change)),
+		commands.registerCommand('cloudforge.aiStudio.setLiveCloudRead', (allow: boolean) => provider.setLiveCloudReadOption(allow === true)),
 		commands.registerCommand('cloudforge.aiStudio.connection', (action: AiConnectionAction) => provider.connectionAction(action)),
 		commands.registerCommand('cloudforge.aiStudio.useClaude', () => provider.connectClaude()),
 		commands.registerCommand('cloudforge.aiStudio.signInChatGPT', () => provider.signInChatGPT())

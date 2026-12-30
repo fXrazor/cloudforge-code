@@ -35,12 +35,19 @@ test('agents: only this computer\'s own answers are used', () => {
 test('agents: CloudForge Agent keeps the engine rules and uses connected models only', () => {
 	const config = agentConfig({
 		rules: { policies: [{ action: 'tool.use', resource: 'shell:tofu apply*', effect: 'deny' }] }, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', choicesFile: '/choices.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
-		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], model: 'amazon-bedrock/x'
-	}) as { policies: { action: string; resource: string; effect: string }[]; model?: string; providers: { cloudforge: { env?: unknown; settings: { apiKey: string } } } };
+		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], model: 'amazon-bedrock/x', helperModel: { providerID: 'amazon-bedrock', id: 'y' }
+	}) as { policies: { action: string; resource: string; effect: string }[]; model?: string; plugins: { options: { helperModel?: unknown } }[]; providers: { cloudforge: { env?: unknown; settings: { apiKey: string } } } };
 	assert.deepEqual(config.policies.map(p => `${p.action} ${p.resource} ${p.effect}`), ['tool.use shell:tofu apply* deny', 'provider.use * deny', 'provider.use cloudforge allow', 'provider.use claude-agent allow']);
 	assert.equal(config.model, undefined);
+	assert.equal(config.plugins[0].options.helperModel, undefined);
 	assert.equal(config.providers.cloudforge.settings.apiKey, '{file:/key}');
 	assert.equal(config.providers.cloudforge.env, undefined);
+
+	const withHelper = agentConfig({
+		rules: {}, plugin: '/plugin', ownAgents: '/data/my-agents', scopesFile: '/scopes.json', choicesFile: '/choices.json', baseURL: 'http://127.0.0.1:1/v1', keyFile: '/key',
+		models: [{ key: 'a/b', name: 'B', maxInputTokens: 1, maxOutputTokens: 1 }], subscriptions: ['claude-agent'], helperModel: { providerID: 'claude-agent', id: 'claude-haiku' }
+	}) as { plugins: { options: { helperModel?: unknown } }[] };
+	assert.deepEqual(withHelper.plugins[0].options.helperModel, { providerID: 'claude-agent', id: 'claude-haiku' });
 });
 
 test('agents: opening the window puts an agent in front, and starts a chat only when there is none', () => {
@@ -379,6 +386,16 @@ test('agents: quick task builder and contextual Agents bar render cleanly and es
 	const fix = agentTaskLaunch('id:wt', 'fixIssues', { architecture: 'Hub', issueCount: 3 })!;
 	assert.equal((fix.params.prompt as { delivery: string }).delivery, 'submit');
 	assert.match((fix.params.prompt as { text: string }).text, /3 reported/);
+	assert.match((fix.params.prompt as { text: string }).text, /cloudforge_review/);
+	const tidy = agentTaskLaunch('id:wt', 'tidyCanvas', { architecture: 'Hub' })!;
+	assert.match((tidy.params.prompt as { text: string }).text, /suggestedEdits/);
+	assert.match((tidy.params.prompt as { text: string }).text, /remainingHardToRead/);
+	const organize = agentTaskLaunch('id:wt', 'organizeFiles', { architecture: 'Hub' })!;
+	assert.equal((organize.params.prompt as { delivery: string }).delivery, 'submit');
+	assert.match((organize.params.prompt as { text: string }).text, /op "move"/);
+	const team = agentTaskLaunch('id:wt', 'architectureTeam', { architecture: 'Hub' })!;
+	assert.equal((team.params.prompt as { delivery: string }).delivery, 'submit');
+	assert.match((team.params.prompt as { text: string }).text, /cloudforge_policies/);
 
 	assert.equal(renderAgentsBar({ running: false, live: false, activeAgents: 0, pendingChanges: 2, issueCount: 1, hasArchitecture: true }), '');
 	const html = renderAgentsBar({ running: true, live: true, activeAgents: 2, pendingChanges: 3, issueCount: 4, selected: 'azurerm_subnet.<app>', hasArchitecture: true });
@@ -386,6 +403,8 @@ test('agents: quick task builder and contextual Agents bar render cleanly and es
 	assert.match(html, /data-action="agentsReviewChanges"[^>]*>3 changes waiting/);
 	assert.match(html, /Ask about azurerm_subnet\.&lt;app&gt;/);
 	assert.match(html, /Fix issues \(4\)/);
+	assert.match(html, /Organize \.tf files/);
+	assert.match(html, /Run Architecture Team/);
 	assert.match(html, /data-action="agentsCanvas"/);
 });
 
@@ -529,5 +548,60 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 		await b.agents.sync();
 		await b.agents.sync();
 		assert.deepEqual(createdSeen, [['Shop', 'Data']]);
+	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});
+
+test('agents: switching architectures resets room state and never collides on canvas call id 1', async () => {
+	const b = bench();
+	try {
+		const archA = { workspaceId: 'w', architectureId: 'arch-a', name: 'Arch A' };
+		const archB = { workspaceId: 'w', architectureId: 'arch-b', name: 'Arch B' };
+		let active = archA;
+		const host = (b.agents as unknown as { host: AgentsHost }).host;
+		host.architecture = () => active;
+		const answers: { arch: string; id: number }[] = [];
+		const createdSeen: string[][] = [];
+		host.onArchitecturesCreated = names => { createdSeen.push([...names]); };
+		host.canvas = async () => ({ design: active.name });
+		const origCall = host.call;
+		host.call = async (method, params) => {
+			if (method === 'readLiveAgents') {
+				const archId = String(params.architectureId);
+				if (archId === 'arch-a') {
+					return {
+						ok: true,
+						value: {
+							sequence: 50,
+							agents: [],
+							events: [{ sequence: 50, at: '2026-12-30T10:00:00Z', agent: 'Codex', kind: 'created', text: 'Created A2', addresses: ['A2'] }],
+							canvas: [{ id: 1, agent: 'Codex', request: { op: 'look', words: '' } }]
+						}
+					};
+				}
+				return {
+					ok: true,
+					value: {
+						sequence: 1,
+						agents: [],
+						events: [{ sequence: 1, at: '2026-12-30T10:01:00Z', agent: 'Codex', kind: 'created', text: 'Created B2', addresses: ['B2'] }],
+						canvas: [{ id: 1, agent: 'Codex', request: { op: 'look', words: '' } }]
+					}
+				};
+			}
+			if (method === 'answerLiveCanvas') {
+				answers.push({ arch: String(params.architectureId), id: Number(params.id) });
+				return { ok: true, value: { taken: true } };
+			}
+			return origCall(method, params);
+		};
+		await b.agents.show();
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 30));
+		active = archB;
+		await b.agents.show();
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 30));
+		assert.deepEqual(answers, [{ arch: 'arch-a', id: 1 }, { arch: 'arch-b', id: 1 }]);
+		assert.deepEqual(createdSeen, [['A2'], ['B2']]);
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
