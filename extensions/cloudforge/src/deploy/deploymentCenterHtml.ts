@@ -588,7 +588,9 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		const checkLine = `<p class="check-line ${check.matches ? 'ok' : 'warn'}">${check.matches ? CHECK_ICON.ok : CHECK_ICON.warn}<span>${check.matches ? `${listedTotal} change${listedTotal === 1 ? '' : 's'} listed, the same number the engine reported` : escapeHtml(check.note ?? '')}</span></p>`;
 		const guardLines = checkLines(plan.rules, plan.needs ?? [], reviewed.limits).map(line => `<p class="check-line ${line.tone}">${CHECK_ICON[line.tone]}<span>${escapeHtml(line.text)}</span></p>`).join('')
 			+ (plan.needs && !reviewed.limits ? '<p class="note" role="status">Checking the quota left in the region…</p>' : '')
-			+ (plan.rules ? '' : '<p class="note">No company rules. <button type="button" class="link" data-action="companyRules">Add rules</button></p>');
+			+ (plan.rules
+				? '<p class="note"><button type="button" class="link" data-action="companyRules">Edit rules</button> · <button type="button" class="link" data-action="syncCloudPolicies">Sync from cloud</button> · <button type="button" class="link" data-action="managePolicies">Packs &amp; mode</button></p>'
+				: '<p class="note">No company rules. <button type="button" class="link" data-action="companyRules">Add rules</button> · <button type="button" class="link" data-action="syncCloudPolicies">Sync from cloud</button> · <button type="button" class="link" data-action="managePolicies">Policy packs</button></p>');
 		const cost = state.cost;
 		const fmt = (n: number, c: string) => { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: c, maximumFractionDigits: n < 100 ? 2 : 0 }).format(n); } catch { return `${n.toFixed(2)} ${c}`; } };
 		const signed = (amount: number) => (amount > 0 ? '+' : amount < 0 ? '−' : '±') + fmt(Math.abs(amount), cost?.currency ?? 'USD');
@@ -604,7 +606,7 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 	if (reviewed?.plan.status === 'denied' && state.phase === 'idle') {
 		const { denied = [], warned = [] } = reviewed.plan.rules ?? {};
 		const row = (tone: string) => ({ message, file }: { message: string; file: string }) => `<li class="${tone}"><span>${escapeHtml(message)}</span><span class="note mono">${breakable(file)}</span></li>`;
-		body += section('Stopped by company rules', `<p class="callout" role="note"><strong>This plan cannot be deployed.</strong> Change the design and plan again. Nothing was changed in the cloud.</p><ul class="diags">${denied.map(row('error')).join('')}${warned.map(row('warning')).join('')}</ul><p><button type="button" class="link" data-action="companyRules">Open the rules</button></p>`, { count: denied.length + warned.length, className: 'grow' });
+		body += section('Stopped by company rules', `<p class="callout" role="note"><strong>This plan cannot be deployed.</strong> Change the design and plan again. Nothing was changed in the cloud.</p><ul class="diags">${denied.map(row('error')).join('')}${warned.map(row('warning')).join('')}</ul><p><button type="button" class="link" data-action="companyRules">Open the rules</button> · <button type="button" class="link" data-action="managePolicies">Packs &amp; mode</button> · <button type="button" class="link" data-action="syncCloudPolicies">Sync from cloud</button></p>`, { count: denied.length + warned.length, className: 'grow' });
 	}
 	if (state.progress && (state.phase === 'running' || state.phase === 'finished')) {
 		const progress = state.progress;

@@ -252,7 +252,7 @@ import { CanvasPictures } from './project/canvasPictures';
 import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
 import type { FinOpsService } from './finops/view';
 import { limitDiagnostics, parseCloudLimits, type CloudLimits } from './deploy/planChecks';
-import { openableRules } from './deploy/companyRules';
+import { installedPolicyPacks, openableRules, POLICY_PACKS, readCompanySettings, togglePolicyPack, updateCompanySettings, writeSyncedCloudPolicies, type PolicyEnforcement } from './deploy/companyRules';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { batchDetail, localRunDetail, runRows, sharedRunDetail, type parseRunKeys, type RunDetail } from './deploy/runHistory';
 import { scanWithTrivy } from './templates/trivyRunner';
@@ -6195,6 +6195,8 @@ export function activate(context: ExtensionContext): void {
 		if (action === 'refreshSharedRuns') { void refreshCoordinatorRuns(); return; }
 		if (action === 'chooseEngine') { void commands.executeCommand('cloudforge.deploy.chooseEngine'); return; }
 		if (action === 'companyRules') { void commands.executeCommand('cloudforge.deploy.companyRules'); return; }
+		if (action === 'syncCloudPolicies') { void commands.executeCommand('cloudforge.deploy.syncCloudPolicies'); return; }
+		if (action === 'managePolicies') { void commands.executeCommand('cloudforge.deploy.managePolicies'); return; }
 		if (action === 'graph') { void deployPlanPanel.show(); return; }
 		if (action === 'history') { void refreshCoordinatorRuns(); void deployPlanPanel.show('history'); return; }
 		if (action === 'closeSharedRun') {
@@ -6292,6 +6294,147 @@ export function activate(context: ExtensionContext): void {
 				}
 			} catch {
 				void window.showErrorMessage(l10n.t('CloudForge could not write the company rules to the project.'));
+			}
+		}),
+		commands.registerCommand('cloudforge.deploy.syncCloudPolicies', async () => {
+			const project = projectControllerRef.current?.projectFolder();
+			const graph = provider.getGraph();
+			if (!project || !graph) {
+				void window.showInformationMessage(l10n.t('Open a CloudForge project and architecture first to sync policies from linked cloud accounts.'));
+				return;
+			}
+			const picked = await window.showQuickPick([
+				{ label: 'Microsoft Azure', description: 'Azure Policy assignments (allowed locations, VM SKUs, required tags, HTTPS/TLS)', provider: 'azure' as const },
+				{ label: 'Amazon Web Services (AWS)', description: 'AWS Organizations SCPs, Tag Policies, and AWS Config rules', provider: 'aws' as const },
+				{ label: 'Google Cloud', description: 'Organization Policy API v2 constraints (locations, storage, SQL, IAM, external IPs)', provider: 'google' as const }
+			], {
+				title: l10n.t('Sync Governance Policies from Linked Cloud Account'),
+				placeHolder: l10n.t('Choose a linked cloud provider to import read-only governance policies into policies/')
+			});
+			if (!picked) {
+				return;
+			}
+			try {
+				const reply = await callService<{
+					status?: string;
+					summary?: { policy_count?: number; allowed_regions?: string[]; required_tags?: string[]; allowed_vm_sizes?: string[] };
+					files?: { name: string; contents: string }[];
+					notes?: string[];
+				}>('syncCloudPolicies', { workspaceId: graph.workspaceId, provider: picked.provider });
+				if (!reply.ok) {
+					void window.showErrorMessage(l10n.t('CloudForge could not sync {0} policies ({1}).', picked.label, reply.error.code));
+					return;
+				}
+				const data = reply.value;
+				if (data.status !== 'ok' || !data.files?.length) {
+					const why = data.status === 'unlinked' ? l10n.t('Link your {0} account in Cloud Accounts first.', picked.label)
+						: data.status === 'signInRequired' ? l10n.t('Sign in to {0} again and retry.', picked.label)
+						: data.status === 'denied' ? l10n.t('This account does not have read permission for {0} policies.', picked.label)
+						: l10n.t('Could not read policies from {0} ({1}).', picked.label, data.status ?? 'unknown');
+					void window.showWarningMessage(why);
+					return;
+				}
+				const written = await writeSyncedCloudPolicies(project, data.files);
+				const summary = data.summary;
+				const count = summary?.policy_count ?? 0;
+				const details = [
+					summary?.allowed_regions?.length ? `${summary.allowed_regions.length} allowed regions` : '',
+					summary?.required_tags?.length ? `${summary.required_tags.length} required tags` : '',
+					summary?.allowed_vm_sizes?.length ? `${summary.allowed_vm_sizes.length} allowed VM sizes` : ''
+				].filter(Boolean).join(', ');
+				const openBtn = l10n.t('Open synced policy file');
+				const msg = details
+					? l10n.t('Synced {0} {1} policies ({2}) into policies/. Design-time reviews and plans now check them automatically.', count, picked.label, details)
+					: l10n.t('Synced {0} {1} policies into policies/. Design-time reviews and plans now check them automatically.', count, picked.label);
+				const choice = await window.showInformationMessage(msg, openBtn);
+				if (choice === openBtn && written[0]) {
+					await window.showTextDocument(written[0], { preview: false });
+				}
+			} catch {
+				void window.showErrorMessage(l10n.t('CloudForge could not save synced cloud policies to the project.'));
+			}
+		}),
+		commands.registerCommand('cloudforge.deploy.managePolicies', async () => {
+			const project = projectControllerRef.current?.projectFolder();
+			if (!project) {
+				void window.showInformationMessage(l10n.t('Open a CloudForge project first. Governance policies belong to a project.'));
+				return;
+			}
+			const current = await readCompanySettings(project);
+			const activePacks = await installedPolicyPacks(project);
+			type PolicyPick = {
+				readonly label: string;
+				readonly description?: string;
+				readonly detail?: string;
+				readonly action: 'mode' | 'gate' | 'pack' | 'sync' | 'open';
+				readonly mode?: PolicyEnforcement;
+				readonly packId?: string;
+			};
+			const items: PolicyPick[] = [
+				{
+					label: `$(shield) Enforcement mode: ${current.enforcement}`,
+					description: 'Switch mandatory / advisory / remediate / disabled',
+					detail: 'Mandatory blocks Deploy; Advisory warns only; Remediate auto-fixes deterministic settings on build; Disabled pauses company.rego.',
+					action: 'mode'
+				},
+				{
+					label: `${current.enforceOnBuild ? '$(check)' : '$(circle-large-outline)'} Strict design-time AI build gate`,
+					description: current.enforceOnBuild ? 'On — agents must satisfy mandatory Rego policies before build lands' : 'Off — policy violations show as warnings on build and block at Deploy',
+					action: 'gate'
+				},
+				...POLICY_PACKS.map(pack => ({
+					label: `${activePacks.has(pack.id) ? '$(check)' : '$(add)'} Policy pack: ${pack.name}`,
+					description: activePacks.has(pack.id) ? 'Active (click to remove)' : 'Not installed (click to enable)',
+					detail: pack.description,
+					action: 'pack' as const,
+					packId: pack.id
+				})),
+				{
+					label: '$(cloud-download) Sync policies from linked cloud account…',
+					description: 'Import live Azure Policy, AWS SCP/Config, or GCP Org Policy rules',
+					action: 'sync'
+				},
+				{
+					label: '$(edit) Open policies/company.json in editor',
+					description: 'Edit allowed regions, required tags, default tags, VM sizes, and never_delete directly',
+					action: 'open'
+				}
+			];
+			const picked = await window.showQuickPick(items, {
+				title: l10n.t('CloudForge Governance Policies & CrossGuard Packs'),
+				placeHolder: l10n.t('Choose an enforcement mode, policy pack, or live cloud sync action')
+			});
+			if (!picked) {
+				return;
+			}
+			if (picked.action === 'mode') {
+				const modePick = await window.showQuickPick([
+					{ label: 'mandatory', description: 'Block Deploy on violations (default)', mode: 'mandatory' as const },
+					{ label: 'remediate', description: 'Auto-fix HTTPS, public storage, TLS 1.2, and required tags during builds + enforce remaining rules', mode: 'remediate' as const },
+					{ label: 'advisory', description: 'Show warnings without blocking Deploy', mode: 'advisory' as const },
+					{ label: 'disabled', description: 'Pause policies/company.rego evaluation', mode: 'disabled' as const }
+				], { title: l10n.t('Choose Policy Enforcement Mode') });
+				if (modePick) {
+					await updateCompanySettings(project, context.extensionUri, { enforcement: modePick.mode });
+					void window.showInformationMessage(l10n.t('Policy enforcement mode set to "{0}".', modePick.mode));
+				}
+			} else if (picked.action === 'gate') {
+				const next = !current.enforceOnBuild;
+				await updateCompanySettings(project, context.extensionUri, { enforceOnBuild: next });
+				void window.showInformationMessage(next
+					? l10n.t('Strict design-time AI build gate enabled: mandatory policy violations now reject agent builds immediately.')
+					: l10n.t('Strict design-time AI build gate turned off: policy violations warn during builds and enforce at Deploy.'));
+			} else if (picked.action === 'pack' && picked.packId) {
+				const enable = !activePacks.has(picked.packId);
+				await togglePolicyPack(project, context.extensionUri, picked.packId, enable);
+				const pack = POLICY_PACKS.find(p => p.id === picked.packId);
+				void window.showInformationMessage(enable
+					? l10n.t('Enabled policy pack "{0}" in policies/.', pack?.name ?? picked.packId)
+					: l10n.t('Removed policy pack "{0}" from policies/.', pack?.name ?? picked.packId));
+			} else if (picked.action === 'sync') {
+				await commands.executeCommand('cloudforge.deploy.syncCloudPolicies');
+			} else if (picked.action === 'open') {
+				await commands.executeCommand('cloudforge.deploy.companyRules');
 			}
 		}),
 		commands.registerCommand('cloudforge.deploy.chooseEngine', async () => {

@@ -12,6 +12,8 @@ import path from 'node:path';
 export interface AgentChoices {
 	readonly skillsOff: readonly string[];
 	readonly toolsOff: readonly string[];
+	/** Explicit opt-in allowing agents read-only metadata access to linked cloud accounts. */
+	readonly allowLiveCloudRead?: boolean;
 }
 
 export interface AgentSkill { readonly name: string; readonly about: string; /** Its whole text. An agent reads it a section at a time. */ readonly tokens: number }
@@ -92,10 +94,24 @@ const names = (value: unknown) => Array.isArray(value) ? [...new Set(value.filte
 export async function readChoices(dataRoot: string): Promise<AgentChoices> {
 	try {
 		const value = JSON.parse(await readFile(choicesFile(dataRoot), 'utf8')) as Record<string, unknown>;
-		return { skillsOff: names(value.skillsOff), toolsOff: names(value.toolsOff).filter(tool => !ALWAYS.has(tool)) };
+		return {
+			skillsOff: names(value.skillsOff),
+			toolsOff: names(value.toolsOff).filter(tool => !ALWAYS.has(tool)),
+			...(value.allowLiveCloudRead === true ? { allowLiveCloudRead: true } : {})
+		};
 	} catch {
 		return { skillsOff: [], toolsOff: [] };
 	}
+}
+
+export async function setLiveCloudRead(dataRoot: string, allow: boolean): Promise<void> {
+	const current = await readChoices(dataRoot);
+	const next: AgentChoices = {
+		skillsOff: current.skillsOff,
+		toolsOff: current.toolsOff,
+		...(allow ? { allowLiveCloudRead: true } : {})
+	};
+	await writeChoices(dataRoot, next);
 }
 
 export async function writeChoices(dataRoot: string, choices: AgentChoices): Promise<void> {

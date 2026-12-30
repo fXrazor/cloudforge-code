@@ -102,7 +102,7 @@ import { buildModelPicker, openRouterName, pickerModel, type PickerAction, type 
 import { Agents, type AgentsArchitecture } from './agents.ts';
 import { levelName, renderChats, renderContext, type Chat, type ContextUse } from './contextView.ts';
 import { choiceGroups, withFavourite, withRecent, type Choice, type ChoiceGroup } from './chatPickers.ts';
-import { choicesFile, installedSkills, readChoices, withSwitch, writeChoices, type AgentParts, type AgentSwitch, type Breakdown, type Measured } from './agentParts.ts';
+import { choicesFile, installedSkills, readChoices, setLiveCloudRead, withSwitch, writeChoices, type AgentParts, type AgentSwitch, type Breakdown, type Measured } from './agentParts.ts';
 import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
@@ -2014,6 +2014,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			await writeChoices(this.dataRoot(), withSwitch(await readChoices(this.dataRoot()), change));
 			await this.readParts();
 		}).catch(error => { void window.showErrorMessage(l10n.t('The switch could not be saved: {0}', error instanceof Error ? error.message : String(error))); });
+		return this.switching;
+	}
+
+	/** Updates the opt-in `allowLiveCloudRead` flag in `agent-choices.json` so all running MCP agents see it immediately. */
+	async setLiveCloudReadOption(allow: boolean): Promise<void> {
+		this.switching = this.switching.then(async () => {
+			await setLiveCloudRead(this.dataRoot(), allow);
+			await this.readParts();
+		}).catch(error => { void window.showErrorMessage(l10n.t('The live cloud metadata switch could not be saved: {0}', error instanceof Error ? error.message : String(error))); });
 		return this.switching;
 	}
 
@@ -4141,6 +4150,7 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.refreshComments', () => provider.loadComments()),
 		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant()),
 		commands.registerCommand('cloudforge.aiStudio.agentSwitch', (change: AgentSwitch) => provider.agentSwitch(change)),
+		commands.registerCommand('cloudforge.aiStudio.setLiveCloudRead', (allow: boolean) => provider.setLiveCloudReadOption(allow === true)),
 		commands.registerCommand('cloudforge.aiStudio.connection', (action: AiConnectionAction) => provider.connectionAction(action)),
 		commands.registerCommand('cloudforge.aiStudio.useClaude', () => provider.connectClaude()),
 		commands.registerCommand('cloudforge.aiStudio.signInChatGPT', () => provider.signInChatGPT())
