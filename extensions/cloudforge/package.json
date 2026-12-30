@@ -1926,10 +1926,12 @@
 					"id": "cloudforge.learn",
 					"name": "%view.learn%",
 					"visibility": "collapsed"
+				},
+				{
+					"id": "cloudforge.modules",
+					"name": "%view.modules%",
+					"visibility": "collapsed"
 				}
-			],
-			"cloudforge-modules": [
-				{ "id": "cloudforge.modules", "name": "%view.modules%" }
 			],
 			"cloudforge-templates": [
 				{
@@ -3478,11 +3480,6 @@
 					"id": "cloudforge-providers",
 					"title": "%viewContainer.providers%",
 					"icon": "resources/providers/providers-mark.svg"
-				},
-				{
-					"id": "cloudforge-modules",
-					"title": "%view.modules%",
-					"icon": "resources/modules/modules-mark.svg"
 				},
 				{
 					"id": "cloudforge-templates",

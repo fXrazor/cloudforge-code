@@ -3867,7 +3867,7 @@ export function activate(context: ExtensionContext): void {
 			owns: doc => doc.uri.scheme === 'file' && (!!projectControllerRef.current?.current || !!workspace.getWorkspaceFolder(doc.uri)) && architectureOfDocument(doc.uri)?.architectureId === graph.architectureId,
 			add: ref => canvas.placeModule(toCanvasSnapshot(graph, currentArchitectureName), ref)
 		};
-	}, searchModules);
+	});
 
 	const terraformProviders = registerTerraformEditorProviders({
 		getArchitectureOf: architectureOfDocument,

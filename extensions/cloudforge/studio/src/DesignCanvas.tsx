@@ -1008,6 +1008,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 	};
 	const addHere: CanvasAddChoice[] = mode !== 'visual' ? [] : [
 		{ id: 'quick', label: 'Resource or drawing…', shortcut: '/', icon: Plus, run: () => openQuickAdd(contextPoint.current) },
+		...(onModule ? [{ id: 'import-module', label: 'Import module…', icon: Plus, run: () => onModule({
+			provider: quickAddDefaultProvider(architecture.resources.map(item => item.provider)) ?? 'azure',
+			position: contextPoint.current && flow ? flow.screenToFlowPosition(contextPoint.current) : undefined,
+		}) }] : []),
 		{ id: 'note', label: 'Sticky note', shortcut: 'N', icon: StickyNote, run: () => addAt('note') },
 		{ id: 'text', label: 'Text', shortcut: 'T', icon: Type, run: () => addAt('text') },
 		{ id: 'rectangle', label: 'Rectangle', shortcut: 'R', icon: Square, run: () => addAt('shape', 'rectangle') },
