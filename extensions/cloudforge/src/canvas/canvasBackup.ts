@@ -14,7 +14,7 @@ export class CanvasBackupStore {
 	/** Writes per architecture run one after another, so a late write never revives a deleted backup. */
 	private readonly queues = new Map<string, Promise<void>>();
 
-	constructor(storageRoot: Uri) {
+	constructor(storageRoot: Uri, private readonly onFailure: () => void) {
 		this.root = Uri.joinPath(storageRoot, 'canvas-backups');
 	}
 
@@ -23,7 +23,7 @@ export class CanvasBackupStore {
 	}
 
 	private enqueue(key: string, work: () => Promise<void>): Promise<void> {
-		const next = (this.queues.get(key) ?? Promise.resolve()).then(work, work).catch(() => undefined);
+		const next = (this.queues.get(key) ?? Promise.resolve()).then(work, work).catch(this.onFailure);
 		this.queues.set(key, next);
 		return next;
 	}
@@ -33,12 +33,14 @@ export class CanvasBackupStore {
 		const target = this.uri(workspaceId, architectureId);
 		return this.enqueue(target.toString(), async () => {
 			if (!files.length) {
-				await workspace.fs.delete(target, { useTrash: false }).then(undefined, () => undefined);
+				try { await workspace.fs.delete(target, { useTrash: false }); }
+				catch (error) { if ((error as { code?: string }).code !== 'FileNotFound') { throw error; } }
 				return;
 			}
 			const backup: CanvasBackup = { version: 1, workspaceId, architectureId, savedMs: now, files };
 			const text = JSON.stringify(backup);
-			if (text.length > MAX_BACKUP_BYTES) {
+			if (Buffer.byteLength(text, 'utf8') > MAX_BACKUP_BYTES) {
+				this.onFailure();
 				return;
 			}
 			await workspace.fs.createDirectory(this.root);
@@ -55,7 +57,8 @@ export class CanvasBackupStore {
 		try {
 			const bytes = await workspace.fs.readFile(target);
 			return parseCanvasBackup(new TextDecoder().decode(bytes), workspaceId, architectureId);
-		} catch {
+		} catch (error) {
+			if ((error as { code?: string }).code !== 'FileNotFound') { this.onFailure(); }
 			return undefined;
 		}
 	}

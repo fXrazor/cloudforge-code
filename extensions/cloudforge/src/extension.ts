@@ -100,6 +100,7 @@ import { registerModuleLibrary } from './modules/library';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { hasFocusMode, parseFocusState } from './canvas/focusState';
 import { MAX_SAVE_ALL_FILES, type SaveAllFile } from './canvas/protocol';
+import { localBackupScope } from './canvas/canvasBackupModel';
 import { CanvasBackupStore } from './canvas/canvasBackup';
 import { registerRevisionTimeline, registerSessionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
 import { ComponentShelf } from './sketches/componentShelf';
@@ -2947,7 +2948,20 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
-	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
+	let backupWarningShown = false;
+	const canvasBackups = new CanvasBackupStore(context.globalStorageUri, () => {
+		if (backupWarningShown) { return; }
+		backupWarningShown = true;
+		void window.showWarningMessage(l10n.t('CloudForge cannot update local recovery files. Save your work before closing Studio.'));
+	});
+	function backupScope(graph: CanvasGraphSnapshot) {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const folder = controller?.projectFolder();
+		const entry = project?.workspaceId === graph.workspaceId && project.architectures.find(item => item.architectureId === graph.architectureId);
+		return folder && entry && entry.source === 'local' && isPathComponent(entry.displayName)
+			? localBackupScope(folder.toString(), entry.displayName) : graph;
+	}
 	const canvasPictures = new CanvasPictures(context.storageUri && Uri.joinPath(context.storageUri, 'canvas-pictures'));
 	context.subscriptions.push(canvasPictures);
 	const heldBackups = new Set<string>();
@@ -3019,7 +3033,8 @@ export function activate(context: ExtensionContext): void {
 		},
 		onCanvasPicture: (graph, picture) => void canvasPictures.save(`name:${graph.architectureName}`, picture),
 		onCanvasBackup(graph, files, recovered) {
-			const key = graph.workspaceId + '|' + graph.architectureId;
+			const { workspaceId, architectureId } = backupScope(graph);
+			const key = workspaceId + '|' + architectureId;
 			if (heldBackups.has(key)) {
 				// A backup from an earlier session waits for the person: newer edits never replace it.
 				// It goes once its recovered changes are saved.
@@ -3029,20 +3044,21 @@ export function activate(context: ExtensionContext): void {
 				const pending = recoveryTail.get(key);
 				recoveryTail.delete(key);
 				if (pending?.length) {
-					void canvasBackups.update(graph.workspaceId, graph.architectureId, pending);
+					void canvasBackups.update(workspaceId, architectureId, pending);
 					void window.showInformationMessage(l10n.t('Reopen this canvas to review the remaining {0} recovered files.', pending.length));
 					return;
 				}
 				heldBackups.delete(key);
 			}
-			void canvasBackups.update(graph.workspaceId, graph.architectureId, files);
+			void canvasBackups.update(workspaceId, architectureId, files);
 		},
 		async takeCanvasBackup(graph) {
-			const backup = await canvasBackups.read(graph.workspaceId, graph.architectureId);
+			const { workspaceId, architectureId } = backupScope(graph);
+			const backup = await canvasBackups.read(workspaceId, architectureId);
 			if (!backup) {
 				return undefined;
 			}
-			const key = graph.workspaceId + '|' + graph.architectureId;
+			const key = workspaceId + '|' + architectureId;
 			heldBackups.add(key);
 			const names = backup.files.map(file => file.fileName).join(', ');
 			const review = l10n.t('Review and save');
@@ -3059,7 +3075,7 @@ export function activate(context: ExtensionContext): void {
 				if (sure === discard) {
 					heldBackups.delete(key);
 					recoveryTail.delete(key);
-					await canvasBackups.discard(graph.workspaceId, graph.architectureId);
+					await canvasBackups.discard(workspaceId, architectureId);
 				}
 			}
 			// Dismissed: the backup stays and is offered again next time the canvas opens.
@@ -4127,7 +4143,9 @@ export function activate(context: ExtensionContext): void {
 	context.subscriptions.push(
 		workspace.onDidChangeTextDocument(event => {
 			if (event.document.uri.scheme === 'file' && classifySourceBufferKind(event.document.uri.path)) {
-				rememberCleanEditor(event.document);
+				// A reopened editor can deliver the first text delta before its
+				// dirty flag flips. Only a state-only event can mark it clean here.
+				if (!event.contentChanges.length) { rememberCleanEditor(event.document); }
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -8666,7 +8684,13 @@ export function activate(context: ExtensionContext): void {
 			for (const counts of [architectureDiagnosticsById, lintDiagnosticsByArchId, canvasChecksByArchId]) {
 				counts.delete(scope.architectureId);
 			}
-			void canvasBackups.discard(scope.workspaceId, scope.architectureId);
+			if (project) {
+				const stable = localBackupScope(project.toString(), name);
+				heldBackups.delete(stable.workspaceId + '|' + stable.architectureId);
+				recoveryTail.delete(stable.workspaceId + '|' + stable.architectureId);
+				await canvasBackups.discard(stable.workspaceId, stable.architectureId);
+			}
+			await canvasBackups.discard(scope.workspaceId, scope.architectureId);
 			if (deletedId) {
 				await canvas.moveViewState([scope.architectureId, `name:${name}`], deletedId);
 				await canvasPictures.move(`name:${name}`, deletedId);

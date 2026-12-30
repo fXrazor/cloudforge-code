@@ -124,7 +124,7 @@ import { makeRoomForDrawnCopies } from './roomForCopies.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
 import { chooseTheme, workbenchTheme, type CanvasThemeChoice } from './canvasTheme.ts';
 import { runEditCommand } from './editCommand.ts';
-import { buildDraftSavePayload, buildHostViewState, canvasDiffersFromFiles, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, drawsMoreCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, withoutRemovals, withUnsavedRemovals, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { type SaveAllBatchEntry, buildDraftSavePayload, buildHostViewState, canvasDiffersFromFiles, changedFilePayloads, planSaveAllBatch, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, makeRoomForCopies, drawsMoreCopies, placeOnCanvas, refreshPrevious, adoptSavedFiles, withoutRemovals, withUnsavedRemovals, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -643,7 +643,7 @@ export function Studio() {
 	const [organiseBusy, setOrganiseBusy] = useState(false);
 	const movingRef = useRef(false);
 	// Save All is showing unsaved edits recovered from an earlier session, not the canvas's own edits.
-	const recoveringRef = useRef(false);
+	const recoveringRef = useRef<readonly SaveAllBatchEntry[] | undefined>(undefined);
 	const backupSentRef = useRef('');
 	const [adviceDismissed, setAdviceDismissed] = useState(false);
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
@@ -1821,7 +1821,8 @@ export function Studio() {
 					break;
 				}
 				case 'recoverCanvasBackup': {
-					recoveringRef.current = true;
+					recoveringRef.current = incoming.files;
+					directSaveFiles.current = undefined;
 					saveAllDeferredRef.current = [];
 					setSaveAllDeferredFiles([]);
 					setSaveAllFiles(incoming.files.map(file => file.fileName));
@@ -1837,7 +1838,7 @@ export function Studio() {
 					setSaving(false);
 					if (recoveringRef.current) {
 						if (incoming.result.ok) {
-							recoveringRef.current = false;
+							recoveringRef.current = undefined;
 							setSaveAllOpen(false);
 							setSaveAllPreview(null);
 							setSaveAllError(null);
@@ -2469,7 +2470,7 @@ export function Studio() {
 
 	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles, direct = false) => {
 		directSaveFiles.current = undefined;
-		recoveringRef.current = false;
+		recoveringRef.current = undefined;
 		saveAllCheckedRef.current = architecture;
 		// Without the file's declarations a variable change cannot be written; say so rather than drop it.
 		if (hostBaseline && !sourceValuesRef.current?.variables && JSON.stringify(hostBaseline.variables ?? []) !== JSON.stringify(architecture.variables ?? [])) {
@@ -3804,7 +3805,14 @@ export function Studio() {
 				sketchDetail={sketchBecomes}
 				initialName={drawing && sketch?.id && !/^Sketch, /.test(sketch.name) && sketch.name !== 'Recovered drawing' ? sketch.name : undefined}
 				onCreate={createProjectFromSetup} onClose={() => { if (!setupBusy) { setSetupOpen(false); } }} />}
-			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
+			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} recovery={recoveringRef.current} onRefreshPreview={() => {
+				const files = recoveringRef.current;
+				if (!files) { requestSaveAll(); return; }
+				setSaveAllPreview(null);
+				setSaveAllError(null);
+				setSaving(true);
+				hostBridge.post({ type: 'requestSaveAllPreview', files });
+			}} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { if (saving && recoveringRef.current) { return; } recoveringRef.current = undefined; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleRequest && <ModuleImport request={moduleRequest} taken={architecture.resources.filter(r => r.kind === 'module').map(r => r.terraformName ?? r.name)} onClose={() => setModuleProvider(undefined)} onImport={importModule} />}
 			<ControlTips/>
