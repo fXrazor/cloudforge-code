@@ -14,7 +14,7 @@ type Request = { op: string } & Record<string, unknown>;
 
 export function fakeStudy() {
 	const banks = new Map<string, { id: string; name: string; certification: string | null; questions: Map<string, Saved> }>();
-	const imports = new Map<string, { document: string; list: Saved[] }>();
+	const imports = new Map<string, { document: string; list: Saved[]; passages?: string[] }>();
 	const sessions = new Map<string, { id: string; mode: StudyMode; title: string; certification: string | null; finishedAt: string | null; items: Item[] }>();
 	const mine = new Map<string, { note: string; bookmarked: boolean; lab: string | null }>();
 	let next = 0;
@@ -44,25 +44,35 @@ export function fakeStudy() {
 		const item = session?.items[Number(request.index)];
 		const bank = banks.get(String(request.bankId));
 		switch (op) {
-			case 'certifications': return [{ id: 'az-104', provider: 'azure', code: 'AZ-104', name: 'Microsoft Azure Administrator', url: '', objectives: at, domains: [] }];
-			case 'banks': return { banks: [...banks.values()].map(({ id, name, certification, questions }) => ({ id, name, certification, documents: [], questions: questions.size, seen: 0, known: 0, due: 0, flagged: 0, bookmarked: 0, labs: 0, domains: {}, noKey: 0, verified: 0, disputed: 0 })) };
+			case 'certifications': return [{ id: 'az-104', provider: 'azure', code: 'AZ-104', name: 'Microsoft Azure Administrator', url: '', objectives: at, domains: [{ name: 'Networking', min: 20, max: 25, topics: ['subnet', 'nat gateway'] }] }];
+			case 'banks': return { banks: [...banks.values()].map(({ id, name, certification, questions }) => ({ id, name, certification, documents: [...new Set([...questions.values()].map(({ question }) => question.source.document))], questions: questions.size, seen: 0, known: 0, due: 0, flagged: 0, bookmarked: 0, labs: 0, domains: {}, noKey: 0, verified: 0, disputed: 0 })) };
 			case 'sessions': return { sessions: [...sessions.keys()].map(id => { const { items, ...rest } = view(id); return { ...rest, questions: items.length, answered: items.filter(i => i.answer).length }; }) };
 			case 'progress': return { certifications: [] };
 			case 'importText': {
 				const id = `i-${++next}`;
+				if (!String(request.text).startsWith('{')) {
+					imports.set(id, { document: String(request.name), list: [], passages: String(request.text).split('\n\n') });
+					return { importId: id };
+				}
 				const raw = JSON.parse(String(request.text)) as { questions: ({ question: string; options: string[]; answer?: string; explanation?: string } & Partial<StudyQuestion>)[] };
 				imports.set(id, {
 					document: String(request.name), list: raw.questions.map(({ question, options, answer, explanation, ...rest }, i) => ({
 						question: { id: `d-${i + 1}`, kind: 'singleChoice', scenario: '', tables: [], prompt: question, options: options.map((text, n) => ({ id: String.fromCharCode(65 + n), text })), statements: [], figures: [], source: { document: String(request.name), importedAt: at }, confidence: 100, problems: [], ...rest } as StudyQuestion,
-						...(answer ? { key: { answer: { type: 'options', ids: [answer] }, imported: { type: 'options', ids: [answer] }, checked: null, explanation: explanation ?? '', status: 'imported', note: '', evidence: [] } as StudyKey } : {})
+						...(answer ? { key: { answer: { type: 'options', ids: answer.split(', ') }, imported: { type: 'options', ids: answer.split(', ') }, checked: null, explanation: explanation ?? '', status: request.byModel ? 'inferred' : 'imported', note: '', evidence: [] } as StudyKey } : {})
 					}))
 				});
 				return { importId: id };
 			}
 			case 'readImport': {
 				const read = imports.get(String(request.importId))!;
-				return { state: 'ready', document: read.document, total: read.list.length, questions: read.list.map(saved => saved.question), withKey: read.list.filter(saved => saved.key).map(saved => saved.question.id), alreadySaved: {}, certification: { id: 'az-104', confidence: 95 } };
+				return { state: 'ready', document: read.document, total: read.list.length, questions: read.list.map(saved => saved.question), withKey: read.list.filter(saved => saved.key).map(saved => saved.question.id), passages: read.passages?.length ?? 0, alreadySaved: {}, certification: { id: 'az-104', confidence: 95 } };
 			}
+			case 'importPassages': {
+				const read = imports.get(String(request.importId))!;
+				return { document: read.document, passages: (request.places as number[]).map(place => ({ page: place + 1, text: read.passages![place] })) };
+			}
+			case 'questions': return { bankId: bank!.id, name: bank!.name, certification: bank!.certification, questions: [...bank!.questions.values()].map(({ question, key }) => ({ id: question.id, kind: question.kind, text: question.prompt, scenario: question.scenario, number: null, page: null, document: question.source.document, domain: null, caseStudy: null, problems: [], hasKey: !!key, status: key?.status, seen: 0, lastRight: false, flagged: false, bookmarked: false, note: false })) };
+			case 'deleteBank': banks.delete(String(request.bankId)); return {};
 			case 'importKeys': return { keys: Object.fromEntries(imports.get(String(request.importId))!.list.map(({ question, key }) => [question.id, { imported: key?.answer ?? null, note: '' }])) };
 			case 'cancelImport': return {};
 			case 'saveImport': {

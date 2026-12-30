@@ -1,3 +1,4 @@
+import type { CloudImportAnswer, CloudImportRequest } from '../../src/canvas/cloudInventory.ts';
 import type { HostOutboundMessage, StudioHostBridge } from './webviewBridge.ts';
 import type { VariableValue } from './variables.ts';
 
@@ -14,6 +15,8 @@ export interface InputReply {
 	files?: InputFile[];
 	stored?: string[];
 	projectBindings?: string[];
+	/** Where the engine found a value for each declared input. No sources: a plan stops and asks. */
+	review?: { rows?: { name: string; sources: string[] }[] };
 	revision?: string;
 	assigned?: boolean;
 	value?: VariableValue;
@@ -24,6 +27,11 @@ export interface InputReply {
 	} | null;
 	/** `setMany`: the inputs that were written. */
 	saved?: string[];
+	/** `sshKey`: the public half, and whether the pair is new. */
+	publicKey?: string;
+	created?: boolean;
+	/** `saveSshKey`: where the private key went. */
+	path?: string;
 }
 
 type Request = Omit<Extract<HostOutboundMessage, { type: 'studioInput' }>, 'type' | 'requestId' | 'sourceRevision'>;
@@ -46,7 +54,32 @@ export function requestInput(bridge: StudioHostBridge, sourceRevision: string, r
 }
 
 /** Hands pasted Terraform to the host, which plans it, asks the person, and writes it to the .tf files. */
-export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: string, text: string): Promise<{ readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }> {
+export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: string, text: string): Promise<AddedTerraform> {
+	return addedTerraform(bridge, requestId => ({ type: 'addTerraform', requestId, sourceRevision, text }));
+}
+
+/** Asks the host to write the Terraform for resources that are already in the cloud. Nothing is added yet. */
+export function requestCloudImport(bridge: StudioHostBridge, sourceRevision: string, request: CloudImportRequest): Promise<CloudImportAnswer> {
+	const requestId = crypto.randomUUID();
+	return new Promise(resolve => {
+		// Reading can take minutes, and the host always answers.
+		const unsubscribe = bridge.subscribe(message => {
+			if (message.type !== 'cloudImportReview' || message.requestId !== requestId) { return; }
+			unsubscribe();
+			resolve(message.answer);
+		});
+		bridge.post({ type: 'importFromCloud', requestId, sourceRevision, request });
+	});
+}
+
+/** Adds an import that the person reviewed. */
+export function requestAddCloudImport(bridge: StudioHostBridge, sourceRevision: string, reviewId: string): Promise<AddedTerraform> {
+	return addedTerraform(bridge, requestId => ({ type: 'addCloudImport', requestId, sourceRevision, reviewId }));
+}
+
+export interface AddedTerraform { readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
+
+function addedTerraform(bridge: StudioHostBridge, ask: (requestId: string) => Parameters<StudioHostBridge['post']>[0]): Promise<AddedTerraform> {
 	const requestId = crypto.randomUUID();
 	return new Promise(resolve => {
 		// The host waits for a person to confirm, so there is no time limit on this one.
@@ -55,7 +88,7 @@ export function requestAddTerraform(bridge: StudioHostBridge, sourceRevision: st
 			unsubscribe();
 			resolve(message);
 		});
-		bridge.post({ type: 'addTerraform', requestId, sourceRevision, text });
+		bridge.post(ask(requestId));
 	});
 }
 

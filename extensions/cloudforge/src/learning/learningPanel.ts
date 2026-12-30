@@ -10,12 +10,14 @@ import { checkpointBeforeChange, noteHistoryIntent } from '../history/intents';
 import { randomBytes } from 'node:crypto';
 import {
 	commands,
+	ConfigurationTarget,
 	env,
 	EventEmitter,
 	l10n,
 	ThemeIcon,
 	TreeItem,
 	TreeItemCollapsibleState,
+	Uri,
 	ViewColumn,
 	window,
 	workspace,
@@ -31,6 +33,9 @@ import { registerCloudForgeChatParticipant } from './chatParticipant';
 
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
 import { ProposalDiffProvider } from './proposalDiff';
+import { aiConnections } from '../aiStudio/aiConnections.ts';
+import { agentOf } from '../aiStudio/agentsModel.ts';
+import { changeWarning, type ChangeReview } from '../aiStudio/aiStudioModel.ts';
 import { CloudForgeAiManager } from '../ai/providerRuntime';
 import type { AiProviderView } from '../ai/model';
 import {
@@ -45,12 +50,18 @@ import {
 	parseSkillsList,
 	parseTopologyBlueprint,
 	parseTopologyBlueprintList,
+	removedBlocks,
+	touchedBlocks,
 	type LearningMode,
 	type LearningRecord,
+	type AgentPreferenceKey,
+	type AgentPreferences,
+	AGENT_TABS,
 	type LearningStudioTab,
 	type McpGrantSummary,
 	type PinnedSkill,
 	type ProposalDraft,
+	type ProposalFile,
 	type SkillCategory,
 	type StudyGuideGraphNode,
 	type TopologyBlueprintSummary
@@ -62,7 +73,7 @@ export interface LearningGraph {
 	readonly workspaceId: string;
 	readonly architectureId: string;
 	readonly sourceRevision: string;
-	readonly nodes?: readonly StudyGuideGraphNode[];
+	readonly nodes?: readonly (StudyGuideGraphNode & { readonly sourceFile?: string | null })[];
 	readonly edges?: readonly unknown[];
 }
 
@@ -72,6 +83,10 @@ export interface LearningHost {
 	readonly onDidChangeGraph: Event<unknown>;
 	architectureName(): string | undefined;
 	reloadActiveArchitecture(): Promise<void>;
+	/** Changes on the canvas or in an editor that no file has yet. */
+	hasUnsavedWork(): boolean;
+	/** Goes back to a revision of the Restore Center. */
+	restoreTo(ref: { readonly workspaceId: string; readonly architectureId: string }, revisionId: string): Promise<boolean>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -201,9 +216,9 @@ class CloudForgeLearnTreeProvider implements TreeDataProvider<LearnTreeNode>, Di
 				const meta: Record<typeof element.section, { label: string; count: number; icon: string; expanded: boolean }> = {
 					task: { label: this.store.record?.task?.title ?? l10n.t('Learning Task & Notes'), count: reqs.length, icon: 'checklist', expanded: reqs.length > 0 },
 					proposals: { label: l10n.t('Pending Proposals'), count: pending, icon: 'git-pull-request', expanded: pending > 0 },
-					skills: { label: l10n.t('Baked-in Skills'), count: this.store.skills.length, icon: 'book', expanded: false },
+					skills: { label: l10n.t('Skills'), count: this.store.skills.length, icon: 'book', expanded: false },
 					blueprints: { label: l10n.t('Starter Blueprints'), count: this.store.blueprints.length, icon: 'layers', expanded: false },
-					agents: { label: l10n.t('AI Agents & MCP'), count: activeGrants, icon: 'plug', expanded: false }
+					agents: { label: l10n.t('Connect other agents'), count: activeGrants, icon: 'plug', expanded: false }
 				};
 				const cfg = meta[element.section];
 				const item = new TreeItem(
@@ -297,10 +312,17 @@ class CloudForgeLearnTreeProvider implements TreeDataProvider<LearnTreeNode>, Di
 				const rows: LearnTreeNode[] = [
 					{
 						kind: 'agentInfo',
-						label: l10n.t('AI Models & Simple Auth…'),
-						description: l10n.t('local Ollama/LM Studio, custom & cloud'),
+						label: l10n.t('Models and sign-ins'),
+						description: l10n.t('Claude, ChatGPT, API keys, this computer'),
 						command: 'cloudforge.openLearningStudio',
 						tab: 'models'
+					},
+					{
+						kind: 'agentInfo',
+						label: l10n.t('Skills and tokens'),
+						description: l10n.t('what each message costs, and switches'),
+						command: 'cloudforge.openLearningStudio',
+						tab: 'parts'
 					},
 					{
 						kind: 'agentInfo',
@@ -336,7 +358,7 @@ class CloudForgeLearnTreeProvider implements TreeDataProvider<LearnTreeNode>, Di
 	}
 }
 
-export function activateLearning(context: ExtensionContext, host: LearningHost): void {
+export function activateLearning(context: ExtensionContext, host: LearningHost): ChangeReview {
 	const store = new LearningStore(host);
 	const mcp = registerCloudForgeMcpProvider({
 		callService: (method, params) => host.callService(method, params),
@@ -377,12 +399,51 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		renderPanel();
 	}
 
+	function readAgentPreferences(): AgentPreferences {
+		const studio = workspace.getConfiguration('cloudforge.aiStudio');
+		const ai = workspace.getConfiguration('cloudforge.ai');
+		const followUps = studio.get<string>('followUps', 'wait') === 'now' ? 'now' : 'wait';
+		const routing = ai.get<string>('openRouter.routing', 'balanced');
+		return {
+			applyDirectly: studio.get<boolean>('applyDirectly', true),
+			autoApprove: studio.get<boolean>('autoApprove', false),
+			followUps,
+			useDocuments: studio.get<boolean>('useDocuments', true),
+			documentDesigns: studio.get<boolean>('documentDesigns', true),
+			notify: studio.get<boolean>('notify', true),
+			statusBar: studio.get<boolean>('statusBar', true),
+			titleBar: studio.get<boolean>('titleBar', true),
+			subscriptions: studio.get<boolean>('subscriptions', true),
+			startInBackground: studio.get<boolean>('startInBackground', true),
+			autoDiscoverLocal: ai.get<boolean>('autoDiscoverLocal', true),
+			openRouterRouting: routing === 'fastest' || routing === 'cheapest' ? routing : 'balanced',
+			openRouterPrivateOnly: ai.get<boolean>('openRouter.privateOnly', true),
+			openRouterAllowFreeTraining: ai.get<boolean>('openRouter.allowFreeTraining', true)
+		};
+	}
+
+	async function writeAgentPreference(key: AgentPreferenceKey, value: boolean | string): Promise<void> {
+		if (key === 'autoDiscoverLocal') {
+			await workspace.getConfiguration('cloudforge.ai').update('autoDiscoverLocal', value, ConfigurationTarget.Global);
+		} else if (key === 'openRouterRouting') {
+			await workspace.getConfiguration('cloudforge.ai').update('openRouter.routing', value, ConfigurationTarget.Global);
+		} else if (key === 'openRouterPrivateOnly') {
+			await workspace.getConfiguration('cloudforge.ai').update('openRouter.privateOnly', value, ConfigurationTarget.Global);
+		} else if (key === 'openRouterAllowFreeTraining') {
+			await workspace.getConfiguration('cloudforge.ai').update('openRouter.allowFreeTraining', value, ConfigurationTarget.Global);
+		} else {
+			await workspace.getConfiguration('cloudforge.aiStudio').update(key, value, ConfigurationTarget.Global);
+		}
+		renderPanel();
+	}
+
 	function renderPanel(): void {
 		if (!panel) {
 			return;
 		}
 		const graph = host.getGraph();
 		const nonce = randomBytes(16).toString('hex');
+		panel.title = AGENT_TABS.has(activeTab) ? l10n.t('Agent settings') : l10n.t('CloudForge Learning Studio');
 		panel.webview.html = buildLearningStudioHtml({
 			architectureName: host.architectureName(),
 			sourceRevision: graph?.sourceRevision,
@@ -394,6 +455,8 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			blueprints: store.blueprints,
 			grants: store.grants,
 			vscodeAgentEnabled: mcp.enabled,
+			aiConnections: aiConnections.current,
+			aiPreferences: readAgentPreferences(),
 			aiProviders: cachedAiProviders,
 			customModels: aiManager.getCustomModels(),
 			lmProviderEnabled: aiManager.lmProviderEnabled,
@@ -445,38 +508,66 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		void window.showInformationMessage(statusMessage);
 	}
 
-	async function applyProposalGuarded(proposalId: string): Promise<void> {
+	/** Where each applied proposal can go back to, for as long as this window is open. */
+	const undoTo = new Map<string, { readonly checkpoint: string; readonly sourceRevision: string | undefined }>();
+
+	/** `asked` is true when the person already pressed Apply on a card that names the change and its files. */
+	let landing: ((agent: string, addresses: readonly string[]) => void) | undefined;
+
+	/** The files of the architecture as they are now. A file that is not there yet is left out. Undefined when they cannot be read. */
+	async function currentFiles(graph: LearningGraph, names: readonly string[]): Promise<ProposalFile[] | undefined> {
+		const result = await commands.executeCommand<unknown>('_cloudforge.sourceFileUris', graph.workspaceId, graph.architectureId, graph.sourceRevision, names);
+		if (!isRecord(result) || result.ok !== true || !isRecord(result.value)) { return undefined; }
+		const uris = result.value;
+		const files = await Promise.all(names.map(async fileName => {
+			const uri = uris[fileName];
+			const bytes = typeof uri === 'string' && uri.startsWith('file:') ? await workspace.fs.readFile(Uri.parse(uri)).then(bytes => bytes, () => undefined) : undefined;
+			return bytes && { fileName, contents: new TextDecoder().decode(bytes) };
+		}));
+		return files.filter(file => !!file);
+	}
+
+	async function applyProposalGuarded(proposalId: string, asked = false): Promise<'applied' | 'outdated' | 'failed'> {
 		const graph = host.getGraph();
 		const proposal = store.record?.proposals.find(p => p.proposalId === proposalId);
 		if (!graph || !proposal) {
-			return;
+			return 'failed';
 		}
+		if (proposal.baseSourceRevision !== graph.sourceRevision) {
+			await host.reloadActiveArchitecture();
+			if (host.getGraph()?.sourceRevision !== proposal.baseSourceRevision) {
+				void window.showWarningMessage(l10n.t(staleUserMessage(true)));
+				return 'outdated';
+			}
+			return applyProposalGuarded(proposalId, asked);
+		}
+		const before = await currentFiles(graph, proposal.files.map(file => file.fileName)).catch(() => undefined);
+		const removed = removedBlocks(graph.nodes ?? [], proposal.files);
 		const preview = await host.callService<unknown>('previewFocusedSaveBatch', {
 			workspaceId: graph.workspaceId,
 			architectureId: graph.architectureId,
 			expectedSourceRevision: graph.sourceRevision,
-			files: proposal.files.map(file => ({
-				fileName: file.fileName,
-				contents: file.contents
-			}))
+			files: proposal.files.map(file => {
+				// A save keeps what the new text leaves out, unless it knows the text the change started from.
+				const baseContents = before?.find(old => old.fileName === file.fileName)?.contents;
+				return { fileName: file.fileName, contents: file.contents, ...(baseContents ? { baseContents } : { removeAddresses: removed }) };
+			})
 		});
 		if (!preview.ok || !isRecord(preview.value) || typeof preview.value.previewToken !== 'string') {
 			const code = preview.ok ? 'SERVICE_ERROR' : preview.error.code;
 			void window.showErrorMessage(l10n.t('Proposal save preview failed ({0}). Refresh the architecture and try again.', code));
-			return;
+			return code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
 		const fileList = proposal.files.map(f => f.fileName).join(', ');
-		const warning = proposal.findings.length > 0
-			? l10n.t(' Warning: {0} sensitive literal finding(s) were flagged in this proposal.', proposal.findings.length)
-			: '';
+		const warning = changeWarning({ removes: removed, flagged: proposal.findings.length > 0 });
 		const confirmAction = l10n.t('Apply Proposal Changes');
-		const choice = await window.showWarningMessage(
-			l10n.t('Apply "{0}" to {1} ({2})?{3}', proposal.title, host.architectureName() ?? 'architecture', fileList, warning),
+		const choice = asked && !proposal.findings.length ? confirmAction : await window.showWarningMessage(
+			l10n.t('Apply "{0}" to {1} ({2})? {3}', proposal.title, host.architectureName() ?? 'architecture', fileList, warning),
 			{ modal: true },
 			confirmAction
 		);
 		if (choice !== confirmAction) {
-			return;
+			return 'failed';
 		}
 		// Mark accepted while the live source revision still matches baseSourceRevision
 		// (before applyFocusedSaveBatch advances the revision on disk).
@@ -495,18 +586,20 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			}
 			await store.refresh();
 			renderPanel();
-			return;
+			return accepted.error.code === 'STALE_SOURCE' ? 'outdated' : 'failed';
 		}
+		const agent = agentOf(proposal.origin);
+		if (agent && before) { landing?.(agent, touchedBlocks(before, proposal.files)); }
 		// Restore Center: a checkpoint first, then the AI change as one attributable revision.
 		const historyRef = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
-		await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
+		const checkpoint = await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
 		noteHistoryIntent(historyRef, {
 			origin: 'ai',
 			operation: 'ai',
 			authoring: 'generated',
 			label: l10n.t('AI proposal: {0}', proposal.title),
 			description: proposal.summary.slice(0, 600),
-			agent: { source: (proposal.origin || 'agent').slice(0, 80), task: proposal.title.slice(0, 160), outcome: 'applied' },
+			agent: { source: (agent ?? proposal.origin).slice(0, 80), task: proposal.title.slice(0, 160), outcome: 'applied' },
 		});
 		const applied = await host.callService<unknown>('applyFocusedSaveBatch', {
 			workspaceId: graph.workspaceId,
@@ -515,21 +608,24 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			previewToken: preview.value.previewToken
 		});
 		if (!applied.ok) {
+			if (agent) { landing?.(agent, []); }
 			void window.showErrorMessage(l10n.t('Applying proposal changes failed ({0}).', applied.error.code));
 			await store.refresh();
 			renderPanel();
-			return;
+			return 'failed';
 		}
 		statusMessage = l10n.t('Applied "{0}" ({1} file(s)).', proposal.title, proposal.files.length);
 		await host.reloadActiveArchitecture();
+		if (checkpoint) { undoTo.set(proposalId, { checkpoint, sourceRevision: host.getGraph()?.sourceRevision }); }
 		await store.refresh();
 		renderPanel();
+		return 'applied';
 	}
 
-	async function rejectProposal(proposalId: string): Promise<void> {
+	async function rejectProposal(proposalId: string): Promise<boolean> {
 		const graph = host.getGraph();
 		if (!graph) {
-			return;
+			return false;
 		}
 		const reviewed = await host.callService<unknown>('reviewProposal', {
 			workspaceId: graph.workspaceId,
@@ -539,11 +635,12 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		});
 		if (!reviewed.ok) {
 			void window.showErrorMessage(l10n.t('Could not reject proposal ({0}).', reviewed.error.code));
-			return;
+			return false;
 		}
 		statusMessage = l10n.t('Proposal rejected.');
 		await store.refresh();
 		renderPanel();
+		return true;
 	}
 
 	async function proposeBlueprint(blueprintId: string, prefix?: string, region?: string, cidrBaseOctet?: number): Promise<void> {
@@ -818,6 +915,15 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 						return refreshAiViewsAndRender();
 					});
 					break;
+				case 'aiConnection':
+					void commands.executeCommand('cloudforge.aiStudio.connection', msg.action);
+					break;
+				case 'agentSwitch':
+					void commands.executeCommand('cloudforge.aiStudio.agentSwitch', msg.change);
+					break;
+				case 'setPreference':
+					void writeAgentPreference(msg.key, msg.value);
+					break;
 				case 'scanLocalModels':
 					void aiManager.scanLocalRuntimes().then(counts => {
 						statusMessage = l10n.t('Scanned local runtimes: {0} Ollama model(s), {1} LM Studio model(s).', counts.ollama, counts.lmstudio);
@@ -890,6 +996,12 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		commands.registerCommand('cloudforge.agent.explain', () => commands.executeCommand('cloudforge.aiStudio.teach')),
 		diffProvider,
 		aiManager,
+		aiConnections.onDidChange(() => { if (activeTab === 'models' || activeTab === 'parts') { renderPanel(); } }),
+		workspace.onDidChangeConfiguration(event => {
+			if (activeTab === 'preferences' && (event.affectsConfiguration('cloudforge.aiStudio') || event.affectsConfiguration('cloudforge.ai'))) {
+				renderPanel();
+			}
+		}),
 		aiManager.onDidChangeState(() => { void refreshAiViewsAndRender(); }),
 		editorNotesDisposable,
 		treeProvider,
@@ -903,6 +1015,14 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		}),
 		commands.registerCommand('cloudforge.configureAiProviders', () => {
 			openLearningStudio('models');
+		}),
+		commands.registerCommand('_cloudforge.aiProviders', () => aiManager.getProviderViews()),
+		commands.registerCommand('_cloudforge.otherOpenRouterModels', () => aiManager.otherOpenRouterModels()),
+		commands.registerCommand('_cloudforge.addOpenRouterModel', (id: string) => aiManager.addOpenRouterModel(id)),
+		commands.registerCommand('_cloudforge.connectAiProvider', async (providerId: string) => {
+			const result = await aiManager.connectProvider(providerId);
+			if (result) { void window.showInformationMessage(result); }
+			await refreshAiViewsAndRender();
 		}),
 		commands.registerCommand('cloudforge.scanLocalModels', async () => {
 			const counts = await aiManager.scanLocalRuntimes();
@@ -984,4 +1104,61 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 
 	// Load baked-in skills & blueprints once on activation so the sidebar is populated immediately.
 	void store.refresh();
+
+	const find = async (id: string): Promise<ProposalDraft | undefined> => {
+		// The first read can join one that began before the agent stored the change.
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const known = store.record?.proposals.find(p => p.proposalId === id);
+			if (known) { return known; }
+			await store.refresh();
+		}
+		return store.record?.proposals.find(p => p.proposalId === id);
+	};
+	const described = (proposal: ProposalDraft) => ({
+		title: proposal.title, summary: proposal.summary, files: proposal.files.map(file => file.fileName), agent: agentOf(proposal.origin),
+		removes: removedBlocks(host.getGraph()?.nodes ?? [], proposal.files), flagged: proposal.findings.length > 0
+	});
+	return {
+		read: async id => {
+			const proposal = await find(id);
+			return proposal && described(proposal);
+		},
+		show: async (id, file) => {
+			const proposal = await find(id);
+			if (proposal) { await diffProvider.openFileDiff(proposal, file); }
+		},
+		apply: async id => await find(id) ? applyProposalGuarded(id, true) : 'failed',
+		safe: async (id, removals) => {
+			const proposal = await find(id);
+			return !!proposal && !proposal.findings.length && !host.hasUnsavedWork() && (removals || !removedBlocks(host.getGraph()?.nodes ?? [], proposal.files).length);
+		},
+		undo: async id => {
+			const graph = host.getGraph();
+			const back = undoTo.get(id);
+			if (!graph || !back || back.sourceRevision !== graph.sourceRevision) {
+				await commands.executeCommand('cloudforge.restoreCenter.open', graph?.architectureId, back?.checkpoint, !!back);
+				return false;
+			}
+			return host.restoreTo({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, back.checkpoint);
+		},
+		discard: rejectProposal,
+		waiting: async () => {
+			const graph = host.getGraph();
+			if (!graph) { return undefined; }
+			const { workspaceId, architectureId } = graph;
+			const read = await host.callService<unknown>('getLearningRecord', { workspaceId, architectureId });
+			const record = read.ok ? parseLearningRecord(read.value) : undefined;
+			if (!record || host.getGraph()?.architectureId !== architectureId) { return undefined; }
+			const pending = record.proposals.filter(proposal => proposal.status === 'pending');
+			// The list on screen is drawn again only when something came in.
+			if (pending.some(proposal => !store.record?.proposals.some(known => known.proposalId === proposal.proposalId))) { await store.refresh(); }
+			return {
+				architectureId, changes: pending.flatMap(proposal => {
+					const agent = agentOf(proposal.origin);
+					return agent ? [{ ...described(proposal), id: proposal.proposalId, agent, ours: proposal.own === true, asked: proposal.applyAskedAt }] : [];
+				})
+			};
+		},
+		bindLanding: handler => { landing = handler; }
+	};
 }

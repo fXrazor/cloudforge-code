@@ -7,9 +7,10 @@
 // pictures that can be edited in PowerPoint. Without slide frames the whole design is one slide.
 // No DOM here; powerPointFile.ts draws the icons in the browser.
 
+import { withPlainTables } from './schema.ts';
 import { officeFont } from './fonts.ts';
 import { mindBorder, mindBranches, mindCorner, withoutHiddenNodes } from './mindMap.ts';
-import { lineHead, type ArrowHeadId } from './arrowHeads.ts';
+import { lineHead, type ArrowHeadId, type LinePattern } from './arrowHeads.ts';
 import { sceneOrder } from './canvasOperations.ts';
 import { connectionPath } from './connectionGeometry.ts';
 import { connectionEnds } from './designConnections.ts';
@@ -23,12 +24,14 @@ import { lineCrossings, withJumps } from './lineJumps.ts';
 import { inkDefaults } from './ink.ts';
 import type { Architecture, BoardItem, DesignConnection, Resource } from './model.ts';
 import { NOTE_TAG_FONT, NOTE_TAG_TEXT, chipText, noteTagLayout } from './noteTags.ts';
+import { copiesReach, copiesView } from './copies.ts';
 import { containerIconSize, resourceIconSize } from './resourceGeometry.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { isIconContainer, isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
 import { isOpenShape, shapeDefaults, shapeDefinition, shapeTextColor } from './shapes.ts';
 import { slideFrames } from './slideFrames.ts';
 import { writeZip, type ZipEntry } from './zipArchive.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const SLIDE = { width: 12192000, height: 6858000 };
 const INK = '#1d2233';
@@ -129,8 +132,10 @@ function colourXml(value: string | undefined, fallback: string, opacity = 1): st
 	return `<a:solidFill><a:srgbClr val="${hex.toUpperCase()}">${alpha < 1 ? `<a:alpha val="${Math.round(Math.max(0, alpha) * 100000)}"/>` : ''}</a:srgbClr></a:solidFill>`;
 }
 
+const DASHES: Record<LinePattern, string> = { solid: 'solid', dashed: 'dash', dotted: 'sysDot', 'long-dash': 'lgDash', 'dash-dot': 'dashDot', 'dash-dot-dot': 'lgDashDotDot' };
 const HEADS: Record<ArrowHeadId, string> = {
 	'triangle': 'triangle', 'open': 'arrow', 'triangle-hollow': 'triangle', 'circle': 'oval', 'circle-hollow': 'oval', 'diamond': 'diamond', 'diamond-hollow': 'diamond', 'bar': 'none', 'many': 'none',
+	'stealth': 'stealth', 'stealth-hollow': 'stealth', 'needle': 'triangle', 'double': 'triangle', 'open-double': 'arrow', 'half-top': 'arrow', 'half-bottom': 'arrow', 'tail': 'none', 'stop': 'triangle', 'square': 'diamond', 'square-hollow': 'diamond', 'target': 'oval', 'socket': 'none', 'cross': 'none', 'slash': 'none', 'only-one': 'none', 'zero-one': 'none', 'one-many': 'none', 'zero-many': 'none',
 };
 
 interface TextStyle { size: number; colour: string; bold?: boolean; italic?: boolean; underline?: boolean; font?: BoardItem['fontFamily']; align?: 'left' | 'center' | 'right'; anchor?: 'top' | 'middle' | 'bottom'; opacity?: number; insets?: readonly [number, number, number, number]; wrap?: boolean }
@@ -154,9 +159,9 @@ class SlideWriter {
 		return `<a:xfrm${rotation ? ` rot="${Math.round(((rotation % 360) + 360) % 360 * 60000)}"` : ''}${extra}><a:off x="${Math.round((box.x - this.left) * this.scale)}" y="${Math.round((box.y - this.top) * this.scale)}"/><a:ext cx="${this.size(box.width)}" cy="${this.size(box.height)}"/></a:xfrm>`;
 	}
 	private named(name: string, description = '') { return `<p:cNvPr id="${++this.id}" name="${xml(name.slice(0, 120) || 'Element')}"${description ? ` descr="${xml(description)}"` : ''}/>`; }
-	private line(colour: string, width: number, style: BoardItem['strokeStyle'] = 'solid', ends = '', round = true) {
+	private line(colour: string, width: number, style: LinePattern = 'solid', ends = '', round = true) {
 		if (!colour) { return '<a:ln><a:noFill/></a:ln>'; }
-		return `<a:ln w="${Math.max(1, Math.min(20116800, this.size(width)))}"${round ? ' cap="rnd"' : ''}>${colour}<a:prstDash val="${style === 'dashed' ? 'dash' : style === 'dotted' ? 'sysDot' : 'solid'}"/><a:round/>${ends}</a:ln>`;
+		return `<a:ln w="${Math.max(1, Math.min(20116800, this.size(width)))}"${round ? ' cap="rnd"' : ''}>${colour}<a:prstDash val="${DASHES[style]}"/><a:round/>${ends}</a:ln>`;
 	}
 	/** The outline of a path given in a 0-`units` square, stretched to its element. */
 	private geometry(segments: readonly Segment[], width: number, height: number, factor: (point: Point) => Point, open: boolean) {
@@ -263,7 +268,7 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 	const below = item.kind === 'shape' && captionsBelow(item.shape);
 	const inside: TextStyle = { ...style, insets: [inner.insetTop, inner.insetRight, inner.insetBottom, inner.insetLeft] };
 	slide.shape(item.text.split('\n')[0] || { note: 'Sticky note', shape: 'Shape', text: 'Text' }[item.kind], box, {
-		fill: isOpenShape(item.shape) && item.kind === 'shape' ? '' : colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? (item.mind ? mindBorder : item.kind === 'shape' ? 1.5 : 1), dash: item.strokeStyle, ...(mindCorner(item) ? { corner: mindCorner(item) } : {}),
+		fill: isOpenShape(item.shape) && item.kind === 'shape' ? '' : colourXml(fill, 'transparent', opacity), stroke, width: item.strokeWidth ?? (item.mind ? mindBorder(item) : item.kind === 'shape' ? 1.5 : 1), dash: item.strokeStyle, ...(mindCorner(item) ? { corner: mindCorner(item) } : {}),
 		...(item.kind === 'shape' ? { path: shapeDefinition(item.shape).path, open: isOpenShape(item.shape) } : {}),
 	}, turn, item.text && !below ? { value: item.text, style: inside } : undefined);
 	if (item.text && below) {
@@ -277,7 +282,7 @@ function writeItem(slide: SlideWriter, item: BoardItem) {
 }
 
 function writeResource(slide: SlideWriter, architecture: Architecture, resource: Resource) {
-	const { x, y } = resource.positions.visual; const icon = resourceGraphic(resource).icon; const name = resource.label || resource.name; const kind = resourceDefinition(resource).label;
+	const { x, y } = resource.positions.visual; const icon = resourceGraphic(resource).icon; const name = resourceTitle(resource, architecture); const kind = resourceDefinition(resource).label;
 	if (isIconContainer(resource)) {
 		slide.picture(name, icon, { x, y, width: containerIconSize, height: containerIconSize });
 		slide.text(name, name, { x: x + containerIconSize + 8, y: y + 2, width: 260, height: 20 }, { size: 13, colour: TEXT, bold: true, anchor: 'middle' });
@@ -293,8 +298,16 @@ function writeResource(slide: SlideWriter, architecture: Architecture, resource:
 		return;
 	}
 	const size = resourceIconSize(resource);
-	slide.picture(name, icon, { x, y, width: size, height: size });
-	slide.text(name, name, { x: x + size / 2 - 80, y: y + size + 6, width: 160, height: 34 }, { size: 11, colour: TEXT, align: 'center' });
+	const view = copiesView(resource, architecture, size);
+	const one = (label: string, left: number, top: number) => {
+		slide.picture(label, icon, { x: left, y: top, width: size, height: size });
+		slide.text(label, label, { x: left + size / 2 - 80, y: top + size + 6, width: 160, height: 34 }, { size: 11, colour: TEXT, align: 'center' });
+	};
+	if (view?.copies.length) { for (const copy of view.copies) { one(copy.name, x + copy.x, y + copy.y); } } else { one(name, x, y); }
+	if (view) {
+		slide.shape(name + ' copies', { x: view.copies.length ? x + size / 2 - 60 : x + size - 8, y: view.copies.length ? y - 23 : y + size - 12, width: view.text.length * 6 + 16, height: 18 }, { fill: colourXml('#ffffff', '#ffffff'), stroke: colourXml('#7565bd', '#7565bd'), width: 1, corner: 9 }, 0,
+			{ value: view.text, style: { size: 10, colour: '#5b4ba3', bold: true, align: 'center', anchor: 'middle', insets: [0, 0, 0, 0], wrap: false } });
+	}
 }
 
 function elementBox(architecture: Architecture, id: string): Box | undefined {
@@ -303,8 +316,8 @@ function elementBox(architecture: Architecture, id: string): Box | undefined {
 	const resource = architecture.resources.find(entry => entry.id === id);
 	if (!resource) { return undefined; }
 	if (isResourceContainer(resource)) { return { ...resource.positions.visual, ...resourceDimensions(architecture, resource, 'visual') }; }
-	const size = resourceIconSize(resource);
-	return { ...resource.positions.visual, width: size, height: size };
+	const size = resourceIconSize(resource); const reach = copiesReach(resource, architecture, size);
+	return { ...resource.positions.visual, width: size + reach.x, height: size + reach.y };
 }
 
 const middleInside = (box: Box, view: Box) => { const x = box.x + box.width / 2; const y = box.y + box.height / 2; return x >= view.x && x <= view.x + view.width && y >= view.y && y <= view.y + view.height; };
@@ -356,7 +369,7 @@ function writeSlide(architecture: Architecture, view: Box, frame?: BoardItem): {
 
 /** Everything drawn, with a margin, for a design that has no slide frames. */
 function wholeDesign(architecture: Architecture): Box {
-	const boxes = sceneOrder(architecture).flatMap(id => { const box = elementBox(architecture, id); return !box ? [] : architecture.resources.some(resource => resource.id === id) ? [box, { x: box.x + box.width / 2 - 70, y: box.y, width: 140, height: box.height + 40 }] : [box]; });
+	const boxes = sceneOrder(architecture).flatMap(id => { const box = elementBox(architecture, id); return !box ? [] : architecture.resources.some(resource => resource.id === id) ? [box, { x: box.x - 46, y: box.y, width: box.width + 92, height: box.height + 40 }] : [box]; });
 	for (const connection of architecture.connections) {
 		if (connection.origin?.kind !== 'service') { for (const point of lineRoute(architecture, connection)?.points ?? []) { boxes.push({ ...point, width: 0, height: 0 }); } }
 	}
@@ -381,7 +394,7 @@ function themeXml(): string {
 
 /** The slides in order and the icons they use, before the icons have been drawn. */
 export function powerPointSlides(whole: Architecture): { xml: string; pictures: readonly string[] }[] {
-	const architecture = withCardText(withoutHiddenNodes(whole));
+	const architecture = withPlainTables(withCardText(withoutHiddenNodes(whole)));
 	const frames = slideFrames(architecture);
 	return frames.length ? frames.map(frame => writeSlide(architecture, { ...frame.positions.visual, width: frame.width, height: frame.height }, frame)) : [writeSlide(architecture, wholeDesign(architecture))];
 }

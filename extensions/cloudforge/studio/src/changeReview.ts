@@ -19,6 +19,7 @@ import { resourceSourceFile } from './terraformProjection.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { outputSourceFile } from './outputs.ts';
 import { isSensitiveProperty } from './variables.ts';
+import { resourceTitle } from './resourceNaming.ts';
 import type {
 	HostEnginePlanReport,
 	HostEngineValidateReport,
@@ -266,7 +267,7 @@ export function summarizeTargetFileChanges(
 			continue;
 		}
 		const address = resourceIdentity(resource);
-		const label = resource.label || resource.name;
+		const label = resourceTitle(resource, architecture);
 		const base = findBaselineResource(baseline, resource);
 
 		// Preserved unsupported HCL constructs in this target resource
@@ -636,7 +637,7 @@ export function evaluateSaveReadiness(input: SaveReadinessInput): SaveReadiness 
 		return {
 			canSave: false,
 			blockCode: 'UNRESOLVED_CONFLICTS',
-			blockMessage: `${count === 1 ? '1 unresolved same-field source conflict' : `${count} unresolved same-field source conflicts`} must be reviewed before saving.`,
+			blockMessage: `${count === 1 ? '1 unresolved source conflict' : `${count} unresolved source conflicts`} must be reviewed before saving.`,
 			recoveryAction: 'review-conflicts',
 		};
 	}

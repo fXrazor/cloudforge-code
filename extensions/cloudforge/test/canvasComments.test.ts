@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, parseAnswer, parseEdits, readComments, replyToComment, resolveComment } from '../src/aiStudio/canvasComments.ts';
+import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, onlyDraws, parseAnswer, parseEdits, readComments, replyToComment, resolveComment } from '../src/aiStudio/canvasComments.ts';
 import { renderComments } from '../src/aiStudio/aiStudioView.ts';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
 
@@ -56,7 +56,6 @@ test('canvas comments: addresses, panel cards and the pin message', () => {
 
 test('subscriptions: only connected, problem-free accounts add models; env providers never do', async () => {
 	const { allowedModels, modelLabel } = await import('../src/aiStudio/aiStudioModel.ts');
-	const { renderAccounts, renderEngineState } = await import('../src/aiStudio/aiStudioView.ts');
 	const models = [
 		{ providerID: 'cloudforge', id: 'a', name: 'Bridge' },
 		{ providerID: 'claude-agent', id: 'opus', name: 'Opus 5.5' },
@@ -72,10 +71,6 @@ test('subscriptions: only connected, problem-free accounts add models; env provi
 	assert.deepEqual(allowedModels(models, [{ ...accounts[0], problem: { message: 'Not logged in' } }], true).map(m => m.id), ['a']);
 	assert.equal(modelLabel(models[1]), 'Claude · Opus 5.5');
 	assert.equal(modelLabel(models[0]), 'Bridge');
-	const html = renderAccounts(accounts);
-	assert.match(html, /account ok/);
-	assert.match(html, /data-action="signInChatGPT"/);
-	assert.match(renderEngineState({ state: 'ready' }, false, html), /Use your Claude or ChatGPT subscription/);
 });
 
 test('canvas comments: a question keeps the comment and the proposed edits, and says when it fails', async () => {
@@ -113,4 +108,10 @@ test('canvas comments: what the canvas may ask is checked', () => {
 	for (const wrong of [{ text: '' }, { text: 'x'.repeat(2001) }, { prompt: 'x'.repeat(60_001) }, { id: '../x' }, { target: 'a b' }, { requestId: 1.5 }]) { assert.equal(parseWebviewMessage({ ...ask, ...wrong }), undefined, JSON.stringify(wrong).slice(0, 60)); }
 	assert.ok(parseWebviewMessage({ type: 'canvasComment', action: 'applied', id: 'c1' }));
 	assert.equal(parseWebviewMessage({ type: 'canvasComment', action: 'delete', id: 'c1' }), undefined);
+});
+
+test('only a new comment of an agent that just draws goes onto the canvas by itself', () => {
+	const comment = { id: 'c1', target: 'azurerm_subnet.app', text: 'The risks', severity: 'info' as const, author: 'Architect', createdAt: '', resolved: false, replies: [], edits: [{ do: 'add_diagram', mermaid: 'mindmap' }, { do: 'add_board', as: 'b' }, { do: 'edit_board', on: 'b', change: 'change card' }, { do: 'edit_board', on: 'Plan', change: 'add card' }] };
+	const cases = [comment, { ...comment, edits: undefined }, { ...comment, edits: [...comment.edits, { do: 'add_resource' }] }, { ...comment, edits: [{ do: 'edit_board', on: 'b', change: 'delete card' }] }, { ...comment, edits: [null] }, { ...comment, author: 'user' }, { ...comment, resolved: true }];
+	assert.deepEqual(cases.map(onlyDraws), [true, false, false, false, false, false, false]);
 });

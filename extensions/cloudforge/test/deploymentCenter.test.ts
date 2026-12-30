@@ -106,7 +106,7 @@ test('the view escapes service text and shows Deploy only for a reviewed plan', 
 
 // ---- Plan graph (Deployment Studio tab) --------------------------------------------------
 
-import { buildPlanGraph, countCrossings, deploySteps, moduleOf, planTiles, resourceKey, runActivity, serviceOf } from '../src/deploy/deployPlanModel.ts';
+import { buildPlanGraph, COMPACT, countCrossings, MAX_GRAPH_NODES, deploySteps, moduleOf, planTiles, resourceKey, runActivity, serviceOf } from '../src/deploy/deployPlanModel.ts';
 
 const graphPlan = parsePreparedDeployment({
 	status: 'ready', deploymentId: 'a'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', expiresInSeconds: 600,
@@ -142,12 +142,14 @@ test('plan graph: changed resources, direct context, dependencies first', () => 
 	assert.equal(resourceKey('data.azurerm_client_config.current'), undefined);
 	const g = buildPlanGraph(graphPlan, archGraph, { includeContext: true, phase: 'planned' });
 	const byId = new Map(g.nodes.map(n => [n.id, n]));
-	assert.deepEqual([...byId.keys()].sort(), ['api', 'snet', 'vm', 'vnet'], 'reads are skipped; far (two hops) is not context');
+	const dns = 'change:module.dns.azurerm_dns_zone.main';
+	assert.deepEqual([...byId.keys()].sort(), ['api', dns, 'snet', 'vm', 'vnet'], 'reads are skipped; far (two hops) is not context');
 	assert.equal(byId.get('vnet')!.action, 'context');
 	assert.ok(byId.get('vnet')!.x < byId.get('snet')!.x && byId.get('snet')!.x < byId.get('api')!.x, 'dependencies sit left of what needs them');
 	assert.deepEqual(byId.get('api')!.dependsOn, ['azurerm_subnet.app']);
 	assert.deepEqual(byId.get('snet')!.neededBy, ['azurerm_linux_virtual_machine.jump[0]', 'azurerm_linux_web_app.api']);
-	assert.equal(g.operations.find(o => o.address.startsWith('module.'))!.inGraph, false, 'module resources are listed, not drawn');
+	assert.equal(byId.get(dns)!.offCanvas, 'module', 'a resource inside a module has no node on the canvas');
+	assert.equal(g.operations.find(o => o.address.startsWith('module.'))!.node, dns);
 	assert.equal(g.operations.length, 4);
 	const bare = buildPlanGraph(graphPlan, archGraph, { includeContext: false, phase: 'planned' });
 	assert.equal(bare.nodes.some(n => n.action === 'context'), false);
@@ -285,10 +287,48 @@ test('layout: barycenter sweeps remove avoidable crossings; groups collapse into
 	const grouped = buildPlanGraph(graphPlan, archGraph, { includeContext: true, phase: 'planned', groupBy: 'service', collapsed: new Set(['Network']) });
 	const group = grouped.nodes.find(n => n.action === 'group')!;
 	assert.equal(group.id, 'group:Network');
-	assert.equal(group.members, 2, 'subnet and vnet');
+	assert.equal(group.members, 3, 'subnet, vnet and the DNS zone of the module');
 	assert.ok(grouped.groups.find(g => g.key === 'Network')!.collapsed);
 	assert.ok(grouped.edges.every(e => e.source !== e.target), 'no self edges inside a group');
 	assert.ok(grouped.edges.some(e => e.source === 'group:Network' && e.target === 'api'));
+});
+
+test('plan graph: copies share a node with the state of the worst one, and removed resources are drawn', () => {
+	const addresses = [0, 1, 2].map(index => `azurerm_linux_virtual_machine.jump[${index}]`);
+	const plan = parsePreparedDeployment({ status: 'ready', deploymentId: 'd'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', summary: { update: 3, delete: 1 },
+		resourceChanges: [...addresses.map(address => ({ address, actionKind: 'update' })), { address: 'azurerm_storage_account.old', actionKind: 'delete' }] })!;
+	const progress = { deploymentId: 'd'.repeat(32), state: 'running' as const, durationMs: 1, resources: [
+		{ address: addresses[0], action: 'update' as const, status: 'complete' as const }, { address: addresses[1], action: 'update' as const, status: 'errored' as const }], diagnostics: [] };
+	const g = buildPlanGraph(plan, archGraph, { includeContext: false, phase: 'running', progress });
+	const vm = g.nodes.find(n => n.id === 'vm')!;
+	assert.deepEqual([vm.address, vm.addresses, vm.status], ['azurerm_linux_virtual_machine.jump', addresses, 'errored']);
+	assert.deepEqual(vm.tally, { total: 3, done: 1, running: 0, failed: 1 });
+	assert.ok(addresses.every(address => g.operations.find(op => op.address === address)!.node === 'vm'));
+	assert.equal(g.nodes.find(n => n.address === 'azurerm_storage_account.old')!.offCanvas, 'removed');
+});
+
+test('plan graph: a large plan is compact, its blocks do not overlap and what is risky always fits', () => {
+	const groups = Array.from({ length: 20 }, (_, index) => ({ id: 'g' + index, kind: 'resource', resourceType: 'azurerm_resource_group', name: 'g' + index, label: 'g' + index }));
+	const machines = Array.from({ length: 700 }, (_, index) => ({ id: 'm' + index, kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'm' + index, label: 'm' + index }));
+	const large = { nodes: [...groups, ...machines], edges: machines.map((machine, index) => ({ fromId: machine.id, toId: 'g' + index % 20, kind: 'reference' })) };
+	const plan = (count: number) => parsePreparedDeployment({ status: 'ready', deploymentId: 'e'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', summary: { create: count },
+		resourceChanges: machines.slice(0, count).map((machine, index) => ({ address: `${machine.resourceType}.${machine.name}`, actionKind: index === count - 1 ? 'delete' : 'create' })) })!;
+	const g = buildPlanGraph(plan(400), large, { includeContext: true, phase: 'planned' });
+	assert.ok(g.compact && g.levels === 0 && g.nodes.length === 420);
+	const across = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+	g.lanes.forEach((lane, index) => assert.ok(g.lanes.slice(index + 1).every(other => !across(lane, other)), lane.label));
+	const cards = g.nodes.map(node => ({ ...node, width: COMPACT.width, height: COMPACT.height }));
+	cards.forEach((card, index) => assert.ok(cards.slice(index + 1).every(other => !across(card, other)), card.id));
+	for (const node of cards) {
+		const lane = g.lanes.find(item => item.key === node.group)!;
+		assert.ok(node.x >= lane.x && node.x + node.width <= lane.x + lane.width && node.y >= lane.y && node.y + node.height <= lane.y + lane.height, node.id);
+	}
+	const height = Math.max(...g.lanes.map(lane => lane.y + lane.height));
+	assert.ok(g.width / height > 1 && g.width / height < 3, 'about the shape of a screen');
+	const capped = buildPlanGraph({ ...plan(1), changes: machines.map(({ resourceType, name }, index) => ({ address: `${resourceType}.${name}`, actionKind: index === 699 ? 'delete' : 'create' })) }, large, { includeContext: false, phase: 'planned' });
+	assert.equal(capped.nodes.length, MAX_GRAPH_NODES);
+	assert.ok(capped.nodes.some(node => node.action === 'delete'));
+	assert.equal(capped.operations.filter(op => !op.inGraph).length, 100);
 });
 
 test('history keeps events and operations for recent runs and records cancelled plans', () => {
@@ -314,8 +354,8 @@ test('scope blocks: resource group, nearest container, module, provider; ambiguo
 	const node = (id: string, resourceType: string, name: string) => ({ id, kind: 'resource', resourceType, name, label: name });
 	const graph = {
 		nodes: [node('rg', 'azurerm_resource_group', 'main'), node('shared', 'azurerm_resource_group', 'shared'), node('vnet', 'azurerm_virtual_network', 'hub'), node('snet', 'azurerm_subnet', 'app'),
-			node('kv', 'azurerm_key_vault', 'kv'), node('diag', 'azurerm_monitor_diagnostic_setting', 'diag'), node('zone', 'azurerm_dns_zone', 'zone')],
-		edges: [['vnet', 'rg'], ['snet', 'vnet'], ['kv', 'shared'], ['diag', 'vnet'], ['diag', 'kv'], ['zone', 'rg']].map(([fromId, toId]) => ({ fromId, toId, kind: 'reference' })),
+			node('kv', 'azurerm_key_vault', 'kv'), node('diag', 'azurerm_monitor_diagnostic_setting', 'diag')],
+		edges: [['vnet', 'rg'], ['snet', 'vnet'], ['kv', 'shared'], ['diag', 'vnet'], ['diag', 'kv']].map(([fromId, toId]) => ({ fromId, toId, kind: 'reference' })),
 	};
 	const g = buildPlanGraph(plan, graph, { includeContext: true, phase: 'planned' });
 	const groupOf = (id: string) => g.nodes.find(n => n.id === id)?.group;
@@ -324,7 +364,7 @@ test('scope blocks: resource group, nearest container, module, provider; ambiguo
 	assert.equal(groupOf('snet'), 'scope:rg', 'nearest container through the virtual network');
 	assert.equal(groupOf('kv'), 'scope:shared');
 	assert.equal(groupOf('diag'), 'provider:azure', 'two containers equally near: no guess');
-	assert.equal(groupOf('zone'), 'module.dns', 'module addresses win over references');
+	assert.equal(groupOf('change:module.dns.azurerm_dns_zone.zone'), 'module.dns', 'a resource inside a module belongs to the module');
 	const lanes = new Map(g.lanes.map(l => [l.key, l]));
 	assert.equal(lanes.get('scope:rg')!.kind, 'resourceGroup');
 	assert.equal(lanes.get('scope:rg')!.label, 'Resource group · main');
@@ -351,6 +391,9 @@ test('review aids: plan check, risky-change gate, design impact and run stats us
 	const p = plan();
 	assert.equal(planCheck(p).matches, true);
 	assert.equal(planCheck(plan({ summary: { create: 3, update: 1, replace: 1, delete: 0 } })).matches, false, 'a list that misses a change is flagged');
+	const listed = planCheck(p).listed;
+	assert.match(planCheck(plan({ summary: { ...listed, create: listed.create + 200 } })).note!, /^This plan makes \d+ changes and \d+ of them are listed\. Everything it destroys or replaces is listed\.$/);
+	assert.match(planCheck(plan({ summary: { ...listed, delete: listed.delete + 1 } })).note!, /Some of what it destroys or replaces is not listed/);
 	assert.deepEqual(riskyChanges(p), ['azurerm_linux_virtual_machine.vm']);
 	assert.deepEqual(reviewGate(p, new Set()).pending, ['azurerm_linux_virtual_machine.vm']);
 	assert.equal(reviewGate(p, new Set(['azurerm_linux_virtual_machine.vm'])).pending.length, 0);
@@ -380,19 +423,19 @@ test('the sidebar holds Deploy until each risky change is reviewed', async () =>
 	const base: DeploymentCenterState = { phase: 'planned', architectureId: 'arch', now: 0, history: [], checks: [], reviewed: { plan: plan(), architectureId: 'arch', architectureName: 'web', preparedAt: 0 } };
 	const pending = buildDeploymentCenterHtml(base, 'n', 'c');
 	assert.match(pending, /data-action="confirm" disabled/);
-	assert.match(pending, /Review 1 more to deploy/);
+	assert.match(pending, /1 left to review/);
 	assert.match(pending, /data-ack="azurerm_linux_virtual_machine\.vm"/);
-	assert.match(pending, /matching the engine&#39;s summary|matching the engine's summary/);
+	assert.match(pending, /the same number the engine reported/);
 	const done = buildDeploymentCenterHtml({ ...base, acknowledged: ['azurerm_linux_virtual_machine.vm'] }, 'n', 'c');
 	assert.doesNotMatch(done, /data-action="confirm" disabled/);
 	assert.match(done, />Deploy…</);
 });
 
-test('target verification readiness distinguishes Verified, Local-only and Unresolved and blocks unverified cloud runs', () => {
+test('target verification readiness distinguishes verified, no account needed and not verified, and blocks unverified cloud runs', () => {
 	assert.equal(targetStatusBadge('verified'), 'Verified');
-	assert.equal(targetStatusBadge('localOnly'), 'Local-only');
-	assert.equal(targetStatusBadge('unresolved'), 'Unresolved');
-	assert.equal(targetStatusBadge(undefined), 'Unresolved');
+	assert.equal(targetStatusBadge('localOnly'), 'No cloud account needed');
+	assert.equal(targetStatusBadge('unresolved'), 'Not verified');
+	assert.equal(targetStatusBadge(undefined), 'Not verified');
 
 	const base = { architectureName: 'hub', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: [], unlinkedClouds: [] };
 	const unresolvedChecks = readinessChecks({
@@ -400,7 +443,7 @@ test('target verification readiness distinguishes Verified, Local-only and Unres
 		targetSummary: { status: 'unresolved', destinations: [], blockers: [{ code: 'missingLink', message: 'Link azure.west first.' }] },
 	});
 	assert.equal(canPlan(unresolvedChecks), false);
-	assert.match(unresolvedChecks.find(c => c.id === 'accounts')!.label, /Unresolved/);
+	assert.match(unresolvedChecks.find(c => c.id === 'accounts')!.label, /not verified/);
 
 	const localChecks = readinessChecks({
 		...base,
@@ -408,7 +451,7 @@ test('target verification readiness distinguishes Verified, Local-only and Unres
 		targetSummary: { status: 'localOnly', destinations: [{ provider: 'local', providerType: 'random', locations: [], status: 'localOnly', blockers: [] }], blockers: [] },
 	});
 	assert.equal(canPlan(localChecks), true, 'proven local-only roots remain usable even when links are disabled');
-	assert.equal(localChecks.find(c => c.id === 'accounts')!.label, 'Local-only (no cloud providers)');
+	assert.equal(localChecks.find(c => c.id === 'accounts')!.label, 'No cloud account needed');
 
 	const disabledCloudChecks = readinessChecks({
 		...base,
@@ -438,7 +481,7 @@ test('groups provider configurations into expandable Deployment Center rows with
 	const groups = groupTargetDestinations(verification);
 	assert.deepEqual(groups.map(g => [g.label, g.statusBadge, g.rowId]), [
 		['azurerm.west', 'Verified', 'target-row-azurerm-west'],
-		['aws.dr', 'Unresolved', 'target-row-aws-dr'],
+		['aws.dr', 'Not verified', 'target-row-aws-dr'],
 	]);
 
 	const state: DeploymentCenterState = {
@@ -456,10 +499,10 @@ test('groups provider configurations into expandable Deployment Center rows with
 	assert.match(html, /data-focus-row="target-row-aws-dr"/);
 	assert.match(html, /data-action="openFile" data-file="aws\.tf" data-line="10" data-row-id="target-row-aws-dr"/);
 	assert.match(html, /data-action="openCloudAccounts" data-provider="aws" data-row-id="target-row-aws-dr"/);
-	assert.match(html, /Auto-loaded inputs:[\s\S]*terraform\.tfvars/);
+	assert.match(html, /Values are also read from [\s\S]*terraform\.<wbr>tfvars/);
 	assert.match(html, /data-action="selectVarFile"[\s\S]*<option value="west\.tfvars" selected>west<\/option>/);
 	assert.match(html, /Verified/);
-	assert.match(html, /Unresolved/);
+	assert.match(html, /Not verified/);
 	assert.doesNotMatch(html, /local providers only/i);
 
 	assert.deepEqual(parseDeploymentCenterMessage({ type: 'selectVarFile', varFile: 'west.tfvars' }), { type: 'selectVarFile', varFile: 'west.tfvars' });
@@ -488,7 +531,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	assert.equal(canPlan(newChecks), true);
 	const newRow = newChecks.find(c => c.id === 'state')!;
 	assert.equal(newRow.tone, 'ok');
-	assert.match(newRow.label, /New \(local · workspace default/);
+	assert.match(newRow.label, /Nothing is deployed yet/);
 	assert.match(newRow.detail!, /Other environments/i);
 
 	const ownedState = {
@@ -502,14 +545,14 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 	assert.equal(canPlan(ownedChecks), true, 'owned state reuse warns clearly without blocking planning');
 	const ownedRow = ownedChecks.find(c => c.id === 'state')!;
 	assert.equal(ownedRow.tone, 'warn');
-	assert.match(ownedRow.label, /Reuses existing state/);
-	assert.match(ownedRow.detail!, /updates what is already deployed there.*others are not touched/);
+	assert.match(ownedRow.label, /Updates what is already deployed/);
+	assert.match(ownedRow.detail!, /Environment prod\. Other environments .*not touched/);
 
 	for (const [ownershipStatus, code, message, expectedLabel] of [
-		['conflict', 'ownershipConflict', 'This local state belongs to a different CloudForge root or project.', /Ownership conflict/],
-		['unattributed', 'unattributedState', 'Existing local state has no verified CloudForge ownership record and cannot be auto-adopted.', /Unattributed existing state/],
-		['reconciliationRequired', 'reconciliationRequired', 'Previous deployment on this state did not finish cleanly; reconcile the state before planning or applying again.', /Reconciliation required/],
-		['blocked', 'remoteBackend', 'This architecture declares a remote backend. CloudForge deploys with local state only.', /Blocked/],
+		['conflict', 'ownershipConflict', 'This local state belongs to a different CloudForge root or project.', /belongs to another architecture/],
+		['unattributed', 'unattributedState', 'Existing local state has no verified CloudForge ownership record and cannot be auto-adopted.', /did not create this state/],
+		['reconciliationRequired', 'reconciliationRequired', 'Previous deployment on this state did not finish cleanly; reconcile the state before planning or applying again.', /did not finish cleanly/],
+		['blocked', 'remoteBackend', 'This architecture declares a remote backend. CloudForge deploys with local state only.', /cannot be used yet/],
 	] as const) {
 		const blockedChecks = readinessChecks({
 			...base,
@@ -547,7 +590,7 @@ test('local state readiness highlights reuse, blocks conflicts/unattributed/reco
 			stateSummary: ownedState,
 		},
 	}, 'n0nce', 'vscode-resource:');
-	assert.match(plannedHtml, /local · workspace prod · terraform\.tfstate · #2222bbbb/);
+	assert.match(plannedHtml, /local · workspace prod · terraform\.<wbr>tfstate · #2222bbbb/);
 	assert.match(plannedHtml, /OpenTofu 1\.13\.9/);
 	assert.match(plannedHtml, /Other environments/i);
 	assert.match(plannedHtml, /Reuses existing local state/);
@@ -672,7 +715,7 @@ test('Shared Runs renders cross-window list, duplicate-apply block, revision dri
 		},
 	}, 'n0nce', 'vscode-resource:');
 
-	assert.match(reviewHtml, /Shared Runs \(App-Wide\)/);
+	assert.match(reviewHtml, /Shared runs/);
 	assert.match(reviewHtml, /data-action="startSharedRun" disabled/, 'duplicate apply must disable Start shared run');
 	assert.match(reviewHtml, /Open active run \(awaitingApproval\)/);
 	assert.match(reviewHtml, /network-&lt;other&gt;/, 'escapes cross-window run displayName');
@@ -781,6 +824,18 @@ test('Shared Runs renders cross-window list, duplicate-apply block, revision dri
 	assert.match(interruptedHtml, /Reconciliation required \(interrupted\)/);
 	assert.match(interruptedHtml, /Cancellation does not roll back already-applied resources/);
 	assert.match(interruptedHtml, /data-action="startSharedRun">Start shared run/, 'terminal run no longer blocks starting a new run');
+	assert.match(interruptedHtml, /data-action="closeSharedRun">Close/);
+	assert.doesNotMatch(interruptedHtml, /shared-run-item"/, 'a finished run is in the run history, not in the panel');
+});
+
+test('the panel keeps past runs out and leads to the run history', async () => {
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const shared = { type: 'run', runId: 'deployment-run-2', architectureId: 'a', displayName: 'NEXT Project', status: 'succeeded', createdAt: '2026-12-21T10:00:00Z', updatedAt: '2026-12-21T10:01:00Z' } as const;
+	const html = buildDeploymentCenterHtml({ phase: 'idle', now: Date.parse('2026-12-26T10:00:00Z'), history: [], checks: [], coordinator: { runs: [shared], operations: [], events: [] } } as unknown as DeploymentCenterState, 'n0nce', 'vscode-resource:');
+	assert.doesNotMatch(html, /NEXT Project/);
+	assert.match(html, /data-action="history"[^>]*>Run history \(1\)/);
+	assert.match(html, /<details data-keep="shared"><summary>Shared runs<\/summary>/, 'closed while nothing is going on');
+	assert.equal(parseDeploymentCenterMessage({ type: 'history' }), 'history');
 });
 
 // ---- Stage 13 Shared Batches ---------------------------------------------------------------

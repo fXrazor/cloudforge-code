@@ -4,7 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { argumentPathAt, formatIssue, mergeOneOf, mergeValue, oneOfIssues, parseOneOfDiagnostic, parseValueDiagnostic, unmetOneOf, type OneOfRule } from './providerRules.ts';
+import { argumentPathAt, formatIssue, mergeOneOf, mergeValue, oneOfIssues, parseOneOfDiagnostic, parseValueDiagnostic, unmetOneOf, valueRules, type OneOfRule } from './providerRules.ts';
+import { providerValueVersions } from './providerValues.data.ts';
+import { getDef } from './cloudlab-core/catalog/index.ts';
+import { fieldIssue } from './formDefinition.ts';
+import { liveSchemaAttributes } from './liveSchema.ts';
 import type { Resource } from './model.ts';
 
 test('pick-one rules are read from OpenTofu validate diagnostics (SDK and plugin framework wording)', () => {
@@ -38,6 +42,8 @@ test('list members with indexes are parsed whole, and a rule inside a block appl
 	assert.equal(unmet.length, 1);
 	assert.deepEqual(unmet[0].members, ['initialize_params', 'source']);
 	assert.equal(unmet[0].values, resource.blocks[0].values);
+	// A reference to another resource fills an argument in a block too.
+	assert.deepEqual(unmetOneOf({ ...resource, resourceRefs: { '["block","a","source"]': { refs: [{ resourceId: 'disk', attribute: 'id' }] } } }, rule), []);
 });
 
 test('set-together rules (RequiredWith) and one-member groups', () => {
@@ -101,4 +107,36 @@ test('retired resource types: learnt from "Deprecated Resource", hidden from the
 	const resource = { id: 'r', kind: 'generic', provider: 'gcp', name: 'reg', region: 'europe-west2', settings: {}, blocks: [], catalogue: { type: 'google_container_registry', label: 'Container Registry', service: 'x', category: 'Compute', icon: '', fields: [] }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } } as unknown as Resource;
 	const warnings = architectureDiagnostics({ id: 'a', name: 'a', resources: [resource], connections: [], variables: [] } as never).filter(item => item.severity === 'warning' && /Retired/.test(item.message));
 	assert.equal(warnings.length, 1);
+});
+
+test('the values a provider accepts reach the form, in the version that is used', () => {
+	const type = 'azurerm_servicebus_namespace';
+	assert.deepEqual(getDef('azurerm_public_ip')?.attributes.find(item => item.name === 'allocation_method')?.options?.slice().sort(), ['Dynamic', 'Static']);
+	const live = (providerVersion: string, typeName = type, name = 'sku', valueType: 'string' | 'number' = 'string') => liveSchemaAttributes({ kind: 'resource', typeName, providerSource: '', providerVersion, description: '', docsUrl: '', exampleHcl: '', attributes: [{ name, path: name, access: 'optional', valueType, description: '' }], blocks: [], outputs: [] })[0];
+	const asked = providerValueVersions.azurerm;
+	assert.equal(fieldIssue('Fixed', live(asked)), 'Choose a listed value');
+	assert.equal(fieldIssue('Standard', live(asked)), undefined);
+	// A newer one may take more values, and another major version other ones.
+	const newer = live(asked.split('.')[0] + '.9999.0');
+	assert.equal(newer.options, undefined);
+	assert.ok(newer.suggestions?.includes('Standard'));
+	assert.equal(fieldIssue('Fixed', newer), undefined);
+	assert.equal(live('1.0.0').suggestions, undefined);
+	const minutes = live(asked, 'azurerm_virtual_network', 'flow_timeout_in_minutes', 'number');
+	assert.equal(fieldIssue('3', minutes), 'Enter a number from 4 to 30');
+	assert.equal(fieldIssue('4', minutes), undefined);
+});
+
+test('a list in any case, and limits of numbers and texts', () => {
+	const field = { name: 'a', type: 'string' as const, description: '' };
+	assert.equal(fieldIssue('authenticate', { ...field, options: ['AUTHENTICATE'], anyCase: true }), undefined);
+	assert.equal(fieldIssue('authenticate', { ...field, options: ['AUTHENTICATE'] }), 'Choose a listed value');
+	assert.equal(fieldIssue('abcd', { ...field, length: [1, 3] }), 'Enter 1 to 3 characters');
+	assert.equal(fieldIssue('var.long_name', { ...field, length: [1, 3] }), undefined);
+	assert.equal(fieldIssue('0', { ...field, type: 'number', min: 1 }), 'Enter 1 or more');
+	assert.equal(fieldIssue('9', { ...field, type: 'number', max: 8 }), 'Enter 8 or less');
+});
+
+test('an image version is not one of two words', () => {
+	assert.equal(valueRules('azurerm_shared_image_version').name?.options, undefined);
 });

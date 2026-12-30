@@ -41,6 +41,14 @@ export function checkPrompt(question: StudyQuestion, pages: readonly Page[]): st
 /** The same words, whatever the Markdown, quotes or line breaks around them. */
 const words = (text: string) => text.toLowerCase().replaceAll(/\[([^\]]*)\]\([^)]*\)/g, '$1').replaceAll(/[*_`"'“”‘’]/g, '').replaceAll(/\s+/g, ' ').trim();
 
+/** The page a sentence is really on. A few common words prove nothing. */
+export function findQuote(quote: unknown, url: unknown, pages: readonly Page[]): Evidence | undefined {
+	const said = typeof quote === 'string' ? quote.trim() : '';
+	const wanted = words(said);
+	const page = wanted.split(' ').length >= 5 && said.length <= 1000 ? [...pages].sort((a, b) => Number(b.url === url) - Number(a.url === url)).find(page => words(page.text).includes(wanted)) : undefined;
+	return page && { title: page.title, url: page.url, quote: said };
+}
+
 export interface Checked { readonly answer?: StudyAnswer; readonly note: string; readonly evidence: readonly Evidence[] }
 
 /** The model's reply, or undefined when it cannot be used. A quote that is on none of the pages is dropped, and with it the proof. */
@@ -54,13 +62,10 @@ export function readCheck(reply: string, question: StudyQuestion, pages: readonl
 	if (typeof raw !== 'object' || raw === null || !('answer' in raw)) { return undefined; }
 	const answer = parseAnswer(raw.answer, question);
 	if (raw.answer !== null && !answer) { return undefined; }
-	const quote = typeof raw.quote === 'string' ? raw.quote.trim() : '';
-	const wanted = words(quote);
-	// A few common words prove nothing.
-	const page = wanted.split(' ').length >= 5 && quote.length <= 1000 ? [...pages].sort((a, b) => Number(b.url === raw.url) - Number(a.url === raw.url)).find(page => words(page.text).includes(wanted)) : undefined;
+	const found = findQuote(raw.quote, raw.url, pages);
 	return {
 		...(answer ? { answer } : {}),
 		note: typeof raw.why === 'string' ? raw.why.trim().slice(0, 1500) : '',
-		evidence: answer && page ? [{ title: page.title, url: page.url, quote }] : []
+		evidence: answer && found ? [found] : []
 	};
 }

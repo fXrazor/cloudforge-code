@@ -12,10 +12,14 @@
  * preview (`pnpm dev`), `acquireVsCodeApi` is absent and Studio stays in in-memory sample mode.
  */
 
+import type { CanvasEditCommand } from './editCommand.ts';
+import type { CloudImportAnswer, CloudImportRequest, CloudInventory, CloudName } from '../../src/canvas/cloudInventory.ts';
 import type { AzureExistingResourcesPayload } from '../../src/canvas/existingCloudResources.ts';
-import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
+import type { CloudDriftView, PlannedChange } from '../../src/deploy/cloudDrift.ts';
+import type { CloudPageKind } from '../../src/deploy/cloudLinks.ts';
 import type { ResourceDraft } from './resourceDraft.ts';
 import type { HostFormSchema } from './liveSchema.ts';
+import { beginWork, endWork } from './working.ts';
 
 export interface HostNodeSummary {
 	readonly id: string;
@@ -51,18 +55,6 @@ export interface HostGraphSnapshot {
 	readonly nodes: readonly HostNodeSummary[];
 	readonly edges: readonly HostEdgeSummary[];
 	readonly diagnostics: readonly HostDiagnosticSummary[];
-}
-
-export type StudioRestoreScope = 'full' | 'code' | 'canvas' | 'files';
-
-export interface StudioRestorePlan {
-	readonly planToken: string;
-	readonly targetLabel: string;
-	readonly sentence: string;
-	readonly blocked: boolean;
-	readonly fileOperations: readonly { name: string; op: 'create' | 'replace' | 'delete'; addedLines: number; removedLines: number }[];
-	readonly resourceChanges: readonly { address: string; change: string }[];
-	readonly findings: readonly { severity: string; message: string; address?: string; file?: string }[];
 }
 
 export interface HostLiveBufferFileState {
@@ -159,6 +151,8 @@ export interface HostResourceAppearance {
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
 	readonly doc?: { readonly kind: string; readonly body: string };
+	/** A name typed for the canvas only, from before the canvas showed the resource name. */
+	readonly label?: string;
 }
 
 export interface HostGraphViewState {
@@ -704,6 +698,7 @@ export interface HostEnginePlanSummary {
 	readonly delete: number;
 	readonly read: number;
 	readonly noOp: number;
+	readonly import?: number;
 	readonly total: number;
 }
 
@@ -715,7 +710,7 @@ export interface HostEnginePlanResourceChange {
 	readonly name: string;
 	readonly providerName?: string;
 	readonly actions: readonly string[];
-	readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
+	readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp';
 	readonly hasSensitiveAttributes: boolean;
 	readonly changedAttributePaths: readonly string[];
 }
@@ -752,7 +747,9 @@ export interface HostDeploymentView {
 	readonly engineVersion?: string;
 	readonly deploymentId?: string;
 	readonly targets: readonly { readonly provider: string; readonly alias?: string; readonly targetName?: string }[];
-	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' }[];
+	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp' }[];
+	readonly planned?: readonly PlannedChange[];
+	readonly sourceRevision?: string;
 	readonly planDiagnostics: readonly HostDeploymentDiagnostic[];
 	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
 	readonly progress?: HostDeploymentProgress;
@@ -769,6 +766,7 @@ export interface HostEnginePlanReport {
 	readonly durationMs: number;
 	readonly summary: HostEnginePlanSummary;
 	readonly resourceChanges: readonly HostEnginePlanResourceChange[];
+	readonly planned?: readonly PlannedChange[];
 	readonly outputChanges: readonly HostEnginePlanOutputChange[];
 	readonly diagnostics: readonly HostEngineValidateDiagnostic[];
 	readonly truncated: boolean;
@@ -807,36 +805,6 @@ export interface HostEngineInitOfflineReport {
 	readonly summary: string;
 }
 
-/** One saved copy of a .tf file from the recovery history. */
-export interface RecoveryHistoryItem {
-	readonly snapshotId: string;
-	readonly createdAt: number;
-	readonly fileName: string;
-	readonly bytes: number;
-	readonly sha256: string;
-}
-
-/** One Timeline step for the inspector History tab. File names only. No file contents. */
-export interface RecoveryHistoryStep {
-	readonly id: string;
-	readonly at: number;
-	readonly label: string;
-	readonly detail: string;
-	readonly added?: readonly string[];
-	readonly changed?: readonly string[];
-	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
-	readonly tag?: string;
-}
-
-export interface RecoveryHistoryScope {
-	readonly kind: 'architecture' | 'file';
-	readonly title: string;
-	readonly fileName?: string;
-	readonly restore: string;
-	/** `revisions`: Restore Center revisions; the step action opens a restore plan. */
-	readonly source?: 'revisions' | 'operations';
-}
-
 /** FinOps list-price estimate per Terraform address for the saved files (host `costBadges`). */
 export interface HostCostBadges {
 	readonly sourceRevision: string;
@@ -865,6 +833,15 @@ export interface HostCanvasAgentMark {
 	readonly agent: string;
 	readonly colour: number;
 	readonly state: 'working' | 'changed';
+}
+
+/** An agent on this architecture, like a player on a shared board. */
+export interface HostCanvasAgentPlayer {
+	readonly agent: string;
+	readonly colour: number;
+	readonly doing: string;
+	/** The blocks it works on now. */
+	readonly at: readonly string[];
 }
 
 export interface HostCanvasComments {
@@ -915,8 +892,14 @@ export interface HostDeployStateSummary {
 	readonly blockers: readonly HostDeployStateBlocker[];
 }
 
+/** See working.ts. The bridge keeps it for itself. */
+export interface HostWorkDone { readonly type: 'workDone'; readonly work: number }
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
+	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
+	| { readonly type: 'cloudImportReview'; readonly requestId: string; readonly answer: CloudImportAnswer }
+	/** Cloud Accounts and the command palette open the import here. */
+	| { readonly type: 'openCloudImport'; readonly provider?: CloudName }
 	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
@@ -943,18 +926,21 @@ export type HostInboundMessage =
 	| { readonly type: 'resourceValues'; readonly sourceRevision: string; readonly values: unknown }
 	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
-	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly steps?: readonly RecoveryHistoryStep[]; readonly scope?: RecoveryHistoryScope; readonly message?: string }
 	| { readonly type: 'directoryLookup'; readonly architectureId: string; readonly sourceRevision: string; readonly typeName: string; readonly selector: string; readonly version: string }
 	| { readonly type: 'catalogueTypes'; readonly types: readonly { readonly provider: 'azure' | 'aws' | 'gcp' | 'azuread'; readonly dataSources?: readonly string[]; readonly configurationFields?: readonly string[]; readonly version: string; readonly resources: readonly string[]; readonly versions?: readonly string[]; readonly bundled?: boolean }[] }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'costBadges'; readonly data: HostCostBadges | null }
 	| import('../../src/canvas/studioAi.ts').StudioState
+	| { readonly type: 'buildDraft'; readonly data: import('../../src/canvas/studioAi.ts').BuildDraft | null }
+	| { readonly type: 'changeAsks'; readonly data: import('../../src/canvas/studioAi.ts').ChangeAsks }
 	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
-	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[] }
+	| { readonly type: 'canvasAgents'; readonly marks: readonly HostCanvasAgentMark[]; readonly players: readonly HostCanvasAgentPlayer[] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| { readonly type: 'agentCanvas'; readonly requestId: string; readonly agent: string; readonly request: Readonly<Record<string, unknown>> }
+	| import('../../src/documents/pageProtocol.ts').ToCanvasPages
+	| { readonly type: 'pageAnswer'; readonly answer: import('../../src/aiStudio/pageAi.ts').PageAnswer }
 	| { readonly type: 'canvasAnswer'; readonly requestId: number; readonly id?: string; readonly problem?: string }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
@@ -978,6 +964,8 @@ export type HostInboundMessage =
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
+	| { readonly type: 'placeReadyModule'; readonly architectureId: string; readonly reference: import('../../src/modules/reference.ts').ModuleReference }
+	| { readonly type: 'readyModuleMatches'; readonly query: string; readonly matches: string[] }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
 	| { readonly type: 'detectedEngines'; readonly engines: readonly HostDetectedEngine[] }
 	| { readonly type: 'engineValidateReport'; readonly report: HostEngineValidateReport | null; readonly error?: string }
@@ -1002,14 +990,14 @@ export type HostInboundMessage =
 	| { readonly type: 'openExport' }
 	| { readonly type: 'openTemplates' }
 	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
-	| { readonly type: 'studioRestorePlan'; readonly requestId: number; readonly result: { readonly plan?: StudioRestorePlan; readonly choices?: readonly string[]; readonly error?: string } }
-	| { readonly type: 'studioRestoreApplied'; readonly requestId: number; readonly ok: boolean }
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'requestTemplateLayout'; readonly requestId: string; readonly addresses?: readonly string[] }
 	| { readonly type: 'applyTemplateLayout'; readonly architectureId: string; readonly templateName: string; readonly layout: unknown; readonly remaps: Readonly<Record<string, string>>; readonly placement: 'beside' | 'asIs' }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
 	| { readonly type: 'requestSave' }
+	/** Chosen in the Edit menu of the workbench. */
+	| { readonly type: 'editCommand'; readonly command: CanvasEditCommand }
 	| { readonly type: 'architectureRenamed'; readonly ok: boolean; readonly name: string; readonly message?: string }
 	/** A JSON document opened with openJsonGraph was saved in its editor. */
 	| { readonly type: 'jsonDocumentSaved'; readonly nodeId: string; readonly attribute: string; readonly content: string };
@@ -1053,20 +1041,18 @@ export interface HostProjectSetup {
 	readonly layout?: unknown;
 }
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift' | 'explainDesign';
 
 export type HostOutboundMessage =
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
-	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
+	| { readonly type: 'requestCloudResources'; readonly provider: CloudName; readonly region?: string; readonly refresh?: boolean }
+	| { readonly type: 'importFromCloud'; readonly requestId: string; readonly sourceRevision: string; readonly request: CloudImportRequest }
+	/** Writes a reviewed import. Answered with `addTerraformResult`. */
+	| { readonly type: 'addCloudImport'; readonly requestId: string; readonly sourceRevision: string; readonly reviewId: string }
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState' | 'generate' | 'copy' | 'sshKey' | 'saveSshKey'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
-	| { readonly type: 'requestRecoveryHistory' }
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
-	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
-	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
-	| { readonly type: 'requestStudioRestore'; readonly requestId: number; readonly revisionId: string; readonly scope: StudioRestoreScope; readonly files: readonly string[] }
-	| { readonly type: 'applyStudioRestore'; readonly requestId: number; readonly planToken: string }
-	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly key?: number; readonly keep?: true; readonly close?: true; readonly file?: 'save' | 'as'; readonly architecture: unknown }
@@ -1096,14 +1082,15 @@ export type HostOutboundMessage =
 	| { readonly type: 'viewState'; readonly state: HostViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
-	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true }
+	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true; /** The person chose to write a secret in this file. */ readonly allowSecrets?: true }
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'saveAsNewArchitecture'; readonly files: readonly { readonly fileName: string; readonly contents: string }[]; readonly layout: unknown }
-	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[] }
+	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly allowSecrets?: true }[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'searchReadyModules'; readonly query: string }
 	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
@@ -1128,19 +1115,21 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'keepPage'; readonly page: { readonly pageType: string; readonly title: string; readonly body: string; readonly about?: string } }
-	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
+	| import('../../src/documents/pageProtocol.ts').FromCanvasPages
+	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bundle' | 'schema'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
 	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
+	| { readonly type: 'openCloudResource'; readonly address: string; readonly page: CloudPageKind }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */
 	| import('../../src/canvas/studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask' | 'applied' | 'dismiss' | 'stop'; readonly id: string }
 	| { readonly type: 'agentCanvasAnswer'; readonly requestId: string; readonly answer: Readonly<Record<string, unknown>> }
 	| { readonly type: 'canvasAsk'; readonly requestId: number; readonly target: string; readonly text: string; readonly prompt?: string; readonly id?: string }
+	| { readonly type: 'pageAsk'; readonly ask: import('../../src/aiStudio/pageAi.ts').PageAsk } | { readonly type: 'pageStop'; readonly id: string }
 	| { readonly type: 'canvasModel' }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
@@ -1165,7 +1154,7 @@ export interface StudioHostBridge {
 
 let cachedVsCodeApi: VsCodeWebviewApi | null | undefined;
 
-function getVsCodeApi(): VsCodeWebviewApi | null {
+export function getVsCodeApi(): VsCodeWebviewApi | null {
 	if (cachedVsCodeApi !== undefined) {
 		return cachedVsCodeApi;
 	}
@@ -1187,7 +1176,8 @@ export function createHostBridge(): StudioHostBridge {
 	return {
 		isHosted: api !== null,
 		post(message) {
-			api?.postMessage(message);
+			// With a number when somebody clicked for it. The host sends the number back when it is done, see working.ts.
+			const work = api ? beginWork() : undefined; api?.postMessage(work === undefined ? message : { ...message, work });
 		},
 		subscribe(listener) {
 			if (!api || typeof window === 'undefined') {
@@ -1195,6 +1185,7 @@ export function createHostBridge(): StudioHostBridge {
 			}
 			const handle = (event: MessageEvent) => {
 				const data = event.data;
+				if (data?.type === 'workDone') { endWork(data.work); return; }
 				if (data && typeof data === 'object' && typeof (data as { type?: unknown }).type === 'string') {
 					listener(data as HostInboundMessage);
 				}

@@ -21,7 +21,7 @@
  */
 
 import type { LiteralShape } from '../../../../src/canvas/literalSchema.ts';
-import type { AttrDef, AttrType } from './types.ts';
+import { limits, type AttrDef, type AttrType } from './types.ts';
 
 /** AWS mixes SDKv2 and plugin-framework resources, so only these known SDKv2 attributes move. */
 const awsAttributeBlocks = new Set([
@@ -75,6 +75,8 @@ function promote(resourceType: string, attribute: AttrDef, curated: AttrDef | un
 			...(member.shape && !['string', 'number', 'bool'].includes(member.shape.kind) ? { literalShape: member.shape } : {}),
 			...(hint?.required ? { required: true } : {}),
 			...(hint?.options?.length ? { options: [...hint.options] } : {}),
+			...(hint?.itemOptions?.length ? { itemOptions: [...hint.itemOptions] } : {}),
+			...limits(hint),
 			...(hint?.default !== undefined ? { default: hint.default } : {}),
 			...(hint?.placeholder ? { placeholder: hint.placeholder } : {}),
 			...(hint?.refTypes?.length ? { refTypes: [...hint.refTypes] } : {}),

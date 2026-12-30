@@ -12,7 +12,7 @@ import { designEdgePresentation } from './designEdgePresentation.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 
 const node = (type: string, name: string) => ({ id: type + '.' + name, kind: 'resource', resourceType: type, name, label: name, hasSource: true, sourceFile: 'main.tf' });
-const uses = (from: string, ...to: string[]) => to.map(target => ({ fromId: from, toId: target, kind: 'reference' }));
+const uses = (from: string, ...to: string[]) => to.map(target => ({ fromId: target, toId: from, kind: 'reference' }));
 
 function hubSpoke() {
 	const nodes = [
@@ -100,6 +100,12 @@ test('adding a subnet workload refines its visual parent even when the canvas al
 	assert.equal(firewall.parentId, undefined);
 	assert.deepEqual(architecture.resources[0].positions, first.resources[0].positions);
 	assertTidy(architecture);
+});
+
+test('a peering stands in the network it starts from, not in the one it leads to', () => {
+	const hub = hubSpoke();
+	const peering = projectGraphSnapshotToArchitecture({ ...hub, nodes: [...hub.nodes, node('azurerm_virtual_network_peering', 'spoke_to_hub')], edges: [...hub.edges, ...uses('azurerm_virtual_network_peering.spoke_to_hub', 'azurerm_virtual_network.hub', 'azurerm_virtual_network.spoke', 'azurerm_resource_group.spoke')] }).architecture.resources.at(-1)!;
+	assert.equal(visualParentId(peering), 'azurerm_virtual_network.spoke');
 });
 
 test('arranging new resources keeps locked resources still', () => {

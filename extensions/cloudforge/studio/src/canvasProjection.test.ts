@@ -91,7 +91,8 @@ test('an edited node keeps its measured size, so controls anchored to it stay mo
 	const live = { ...node, measured: { width: 120, height: 80 } } as CanvasNode;
 	assert.deepEqual(keepMeasured({ ...node, ariaLabel: 'edited' } as CanvasNode, live).measured, live.measured);
 	assert.equal(keepMeasured(node, undefined), node);
-	assert.equal(keepMeasured({ ...node, style: { ...node.style, width: 999 } } as CanvasNode, live).measured, node.measured, 'a resized node is measured again');
+	assert.deepEqual(keepMeasured({ ...node, style: { width: 999, height: 500 } } as CanvasNode, live).measured, { width: 999, height: 500 }, 'a resized node has its new size at once, so it does not flicker');
+	assert.equal(keepMeasured({ ...node, style: undefined } as CanvasNode, { ...live, style: { width: 1, height: 1 } } as CanvasNode).measured, node.measured, 'without a size of its own it is measured again');
 });
 
 test('a + copy lands beside a copy that is already there, not on top of it', () => {

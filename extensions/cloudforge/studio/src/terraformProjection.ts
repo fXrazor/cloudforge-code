@@ -1,21 +1,23 @@
+import { inputKey, moduleFor, moduleInputs } from './readyModules.ts';
 import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { isSensitiveExpression, isSensitiveProperty } from './variables.ts';
+import { isPlainSecret, isSensitiveExpression, isSensitiveProperty } from './variables.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition, providerRegions } from './fixture.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { collectRefs, emptyProject, isExpr, isRef, type ArchNode, type Project, type Value } from './cloudlab-core/model.ts';
 import { generate, nodeBlock } from './cloudlab-core/terraform.ts';
-import { blockToConfig, parseHcl, type HclBlock } from './cloudlab-core/hcl.ts';
+import { blockToConfig, parseHcl, quote, type HclBlock } from './cloudlab-core/hcl.ts';
 import { bindingKey, boundVariable, variableBindingExpression, regionAttribute, fieldAliases as aliases, type FieldTarget, listEntryExpression } from './fieldBindings.ts';
 import { inheritedReferences, resourceAncestors, resourceById } from './resourceHierarchy.ts';
 import { attributeSyntaxAsBlocks, includeAdditionalTerraform, resourceFromTerraform } from './additionalTerraform.ts';
 import { liveSchemaDefinitionTree, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import { outputFiles, outputsText } from './outputs.ts';
+import { hasNameArgument } from './resourceNaming.ts';
 
 type Binding = { path: string[]; target: 'name' | 'region' | 'setting' | 'block'; key: string; blockId?: string; original: string };
 type Projected = { project: Project; bindings: Map<string, Binding[]> };
@@ -71,6 +73,16 @@ function valueFor(text: string, attr?: Pick<AttrDef, 'type'>): Value {
 	return text;
 }
 
+/**
+ * A secret is written as a reference. Typed text is only written when the person chose that for the field, and
+ * then as text: `${` in a password is not the start of an expression. Any other text becomes the variable `input`.
+ */
+function secretFor(resource: Resource, target: FieldTarget, text: string, input: string): Value {
+	if (!text.trim()) { return ''; }
+	if (isSensitiveExpression(text)) { return { $expr: text.trim() }; }
+	return isPlainSecret(resource, bindingKey(target), text) ? { $expr: quote(text.replace(/\$\{/g, () => '$${')) } : { $expr: 'var.' + input };
+}
+
 /** `prevent_destroy = false` and `create_before_destroy = false` are Terraform's defaults: the form writes nothing. */
 function withoutDefaultLifecycle(block: HclBlock): HclBlock {
 	const blocks = block.blocks.flatMap(child => {
@@ -105,6 +117,16 @@ function projectionNode(resource: Resource): ArchNode {
 	};
 }
 
+/** Whether a file of the design holds a secret that the person chose to write there. */
+export function acceptsSecrets(architecture: Architecture, fileName: string): boolean {
+	return architecture.resources.some(resource => {
+		if (!resource.plainSecrets?.length || resourceSourceFile(resource) !== fileName) { return false; }
+		const typed = (values: Record<string, string>, target: (name: string) => FieldTarget) => Object.entries(values).some(([name, text]) => isPlainSecret(resource, bindingKey(target(name)), text) && !isSensitiveExpression(text));
+		const inBlocks = (blocks: ResourceBlock[]): boolean => blocks.some(block => typed(block.values, name => ({ kind: 'block', blockId: block.id, name })) || inBlocks(block.blocks));
+		return typed(resource.settings, name => ({ kind: 'setting', name })) || inBlocks(resource.blocks);
+	});
+}
+
 /** Compute the legacy generator's input; never keep a second editable Project store. */
 export function projectTerraform(architecture: Architecture, selected?: Resource, liveSchemas?: LiveSchemaMap): Projected {
 	const project = emptyProject(architecture.name); project.id = 'studio-projection';
@@ -115,7 +137,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 	if (releases.size === 1) { project.providerVersions.azuread = '= ' + [...releases][0]; }
 	const bindings = new Map<string, Binding[]>();
 	for (const resource of selected ? [selected] : architecture.resources) {
-		const node = projectionNode(resource); const def = getDef(node.type); const list: Binding[] = [];
+		const node = projectionNode(resource); const def = resource.blockKind === 'data' ? getDataDef(node.type) ?? getDef(node.type) : getDef(node.type); const list: Binding[] = [];
 		const liveSchema = node.type ? liveSchemas?.[schemaKey(node.type, resource.blockKind)] : undefined;
 		const liveAttrs = liveSchema ? liveSchemaDefinitionTree(liveSchema, def?.attributes) : undefined;
 		const resolve = (target: FieldTarget, fallback: Value, attr?: Pick<AttrDef, 'type'>): Value => {
@@ -134,9 +156,19 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 			const binding = resource.fieldBindings?.[key]; const variable = binding && boundVariable(architecture, resource, target);
 			return binding ? { $expr: variable ? variableBindingExpression(variable, binding) : 'var.unresolved_input' } : fallback;
 		};
-		if (resource.kind === 'module') { node.moduleId = 'custom'; node.module = { source: resource.settings.Source ?? '', version: resource.settings.Version === 'Unpinned' ? '' : resource.settings.Version ?? '', inputs: {} }; }
+		if (resource.kind === 'module') {
+			node.moduleId = 'custom';
+			const version = resource.settings.Version;
+			const inputs: Record<string, Value> = moduleInputs(resource);
+			for (const name of Object.keys(moduleFor(resource)?.inputs ?? {})) {
+				const key = inputKey(name);
+				const ref = resource.resourceRefs?.[bindingKey({ kind: 'setting', name: key })]?.refs[0];
+				if (ref) { inputs[name] = { $ref: ref.resourceId, attr: ref.attribute }; }
+			}
+			node.module = { source: resource.settings.Source ?? '', version: version === 'Unpinned' || version === 'Workspace' ? '' : version ?? '', inputs };
+		}
 		else {
-			if (resource.blockKind !== 'data' && node.type!=='azurerm_role_assignment' && !node.type?.startsWith('azuread_') && (def ? def.attributes.some(attr => attr.name === 'name' && !attr.readOnly) : !resource.catalogue?.fields.length || resource.catalogue.fields.some(field => field.name === 'name'))) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
+			if (hasNameArgument(resource)) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
 			const regionField = regionAttribute(resource);
 			if (regionField && (resource.region.trim() || resource.fieldBindings?.[bindingKey({ kind: 'region' })])) { const fixed = def?.attributes.find(attr => attr.name === regionField)?.options; node.config[regionField] = resolve({ kind: 'region' }, fixed?.length === 1 ? fixed[0] : regionCode(resource.region)); list.push({ path: [regionField], target: 'region', key: regionField, original: resource.region }); }
 			for (const [key, text] of Object.entries(resource.settings)) {
@@ -148,8 +180,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 				const liveAttr = liveAttrs ? attribute(liveAttrs, path) : undefined;
 				const attr = liveAttr ?? attribute(def?.attributes, path) ?? resource.catalogue?.fields.find(field => field.name === key);
 				const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive);
-				const sensitiveFallback = isSensitiveExpression(text) ? { $expr: text.trim() } : { $expr: 'var.' + node.name + '_' + path.join('_') };
-				const resolved = resolve({ kind: 'setting', name: key }, sensitive ? sensitiveFallback : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type });
+				const resolved = resolve({ kind: 'setting', name: key }, sensitive ? secretFor(resource, { kind: 'setting', name: key }, text, node.name + '_' + path.join('_')) : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type });
 				// A blank field is unset, not "": Terraform rejects empty names, IDs and SKUs (Form Build Terraform).
 				if (resolved === '') { continue; }
 				set(node.config, path, resolved);
@@ -160,7 +191,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 					const entries = items.filter(block => block.type === type); const repeat = attribute(def?.attributes, [...prefix, type])?.repeat ?? entries.length > 1;
 					const values = entries.map((block, index) => {
 						const path = [...prefix, type, ...(repeat ? [String(index)] : [])]; const value: Record<string, Value> = {};
-						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const liveAttr = liveAttrs ? attribute(liveAttrs, [...path, field]) : undefined; const attr = liveAttr ?? attribute(def?.attributes, [...path, field]); const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive); const sensitiveFallback = isSensitiveExpression(text) ? { $expr: text.trim() } : { $expr: 'var.' + node.name + '_' + [...path, field].join('_') }; value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, sensitive ? sensitiveFallback : valueFor(text, attr), attr); if (value[field] === '') { delete value[field]; continue; } list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
+						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const liveAttr = liveAttrs ? attribute(liveAttrs, [...path, field]) : undefined; const attr = liveAttr ?? attribute(def?.attributes, [...path, field]); const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive); value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, sensitive ? secretFor(resource, { kind: 'block', blockId: block.id, name: key }, text, node.name + '_' + [...path, field].join('_')) : valueFor(text, attr), attr); if (value[field] === '') { delete value[field]; continue; } list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
 						blocks(block.blocks, value, path); return value;
 					}); config[type] = repeat ? values : values[0];
 				}

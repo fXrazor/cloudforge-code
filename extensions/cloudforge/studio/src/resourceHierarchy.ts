@@ -11,6 +11,8 @@ import { forgetReferenceIndex } from './exclusiveReferences.ts';
 import { containerRules, type ContainerRule } from './containerRules.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
+import { resourceTitle } from './resourceNaming.ts';
+import { copiesReach } from './copies.ts';
 
 const containerCache = new WeakMap<Resource, boolean>();
 const isTerraformContainer = (resource: Resource) => resource.blockKind !== 'data' && !!getDef(resourceDefinition(resource).type)?.container;
@@ -142,7 +144,7 @@ export function visualResourcePlacement(architecture: Architecture, child: Resou
 		}
 	}
 	const inheritedParent = semantic.ok ? semantic.parentId : child.parentId;
-	return { ok: true, parentId: inheritedParent, reason: 'Place visually inside ' + (parent.label || parent.name) + (inheritedParent !== parentId ? ' · Terraform inheritance ' + (inheritedParent ? 'from ' + (resourceById(architecture, inheritedParent)?.name ?? inheritedParent) : 'unchanged') : '') };
+	return { ok: true, parentId: inheritedParent, reason: 'Place visually inside ' + (resourceTitle(parent, architecture)) + (inheritedParent !== parentId ? ' · Terraform inheritance ' + (inheritedParent ? 'from ' + (resourceById(architecture, inheritedParent)?.name ?? inheritedParent) : 'unchanged') : '') };
 }
 export type Placement = { ok: boolean; parentId?: string; reason: string };
 export function resourcePlacement(architecture: Architecture, child: Resource, parentId?: string): Placement {
@@ -154,7 +156,7 @@ export function resourcePlacement(architecture: Architecture, child: Resource, p
 	const { parents } = containerRules(child);
 	const candidates = [parent,...resourceAncestors(architecture,parent)];
 	const accepted = candidates.find(candidate=>isTerraformContainer(candidate) && candidate.provider===child.provider && (child.kind==='module' || parents.includes(resourceDefinition(candidate).type)));
-	if (accepted) { return {ok:true,parentId:accepted.id,reason:'Place inside '+(accepted.label||accepted.name)+(accepted.id!==parent.id?' (nearest compatible ancestor)':'')}; }
+	if (accepted) { return {ok:true,parentId:accepted.id,reason:'Place inside '+(resourceTitle(accepted, architecture))+(accepted.id!==parent.id?' (nearest compatible ancestor)':'')}; }
 	return {ok:false,reason:resourceDefinition(child).label+' cannot be placed inside '+resourceDefinition(parent).label+'.'+(parents.length?' Choose '+parents.map(type=>getDef(type)?.displayName??type).join(' or ')+'.':' This resource belongs at the top level.')};
 }
 
@@ -168,7 +170,7 @@ function resourceAtAddress(architecture: Architecture, address: string): Resourc
 	return index.get(address);
 }
 /** A Terraform expression that is exactly one attribute of a resource on the canvas. */
-function referencedResource(architecture: Architecture, value: Value): { source: Resource; attribute: string } | undefined {
+export function referencedResource(architecture: Architecture, value: Value): { source: Resource; attribute: string } | undefined {
 	if (isRef(value)) { const source = resourceById(architecture, value.$ref); return source && { source, attribute: value.attr }; }
 	const match = isExpr(value) ? /^((?:data\.)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*)\.([a-z][a-z0-9_]*)$/.exec(value.$expr.trim()) : null;
 	const source = match ? resourceAtAddress(architecture, match[1]) : undefined;
@@ -343,6 +345,7 @@ export function resourceDimensions(architecture: Architecture, resource: Resourc
 /** Everything a resource covers. A closed container covers its icon and what is in it, wherever that was moved to. */
 function footprint(architecture: Architecture, resource: Resource, mode: DesignMode, visited = new Set<string>()): { x: number; y: number; width: number; height: number } {
 	const at = resource.positions[mode];
+	if (mode === 'visual' && !isResourceContainer(resource)) { const icon = resourceIconSize(resource); const reach = copiesReach(resource, architecture, icon); return { ...at, width: icon + reach.x, height: icon + reach.y }; }
 	if (!isIconContainer(resource, mode) || visited.has(resource.id)) { return { ...at, ...resourceDimensions(architecture, resource, mode, visited) }; }
 	const seen = new Set(visited).add(resource.id); let left = at.x; let top = at.y; let right = at.x + containerIconSize; let bottom = at.y + containerIconSize;
 	for (const child of visualChildren(architecture, resource.id)) {

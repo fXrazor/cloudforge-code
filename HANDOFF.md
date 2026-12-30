@@ -1,38 +1,1205 @@
 # CloudForge Code OSS handoff
 
-## Deploy again after a failed apply, 30 December 2026
+## Studio stays put, VM size stays a variable, and a failed apply can be planned again, 30 December 2026
 
-Branch `fXrazor/fix-cloudforge-studio-canvas`. Not merged. No installer.
+Merged to main on Dale's word. No installer.
 
-- A plan can start again once the apply has stopped, including when virtual machines failed for capacity and the resource group, network and subnets are already there. You do not have to destroy those first. While an apply is still running, Plan stays disabled and says the state lock is held. A refusal from the service that means "already running" is no longer shown as a linked-repository error.
-- If that next plan is refused, the last apply stays on screen.
-- Deployment history is kept when you close CloudForge. A run stays visible after reconnect because the architecture name matches, even when the service mints a new id. Remove drops one run and does not change the cloud. Deleting an architecture or the project removes its runs. Renaming an architecture keeps them under the new name.
-- The workbench Deployment Studio lists every architecture, with the name, the error count and Plan again. The canvas and the activity bar stay on the open architecture. One apply still runs at a time.
-- The workbench glow is a little quieter. Studio keeps its place when a save updates the same architecture, and a thin bar at the top shows while that save is in flight and for a moment after the files land.
-- The local webview bundle under extensions/cloudforge/media/studio was rebuilt. It is gitignored. Reload the window to see the history drawer, the quieter glow, and the thin save bar. Not checked in a running Studio window.
+- The graph in Deployment Studio is the one already there: dependency graph, globe, and the run history page beside them. This change does not replace that graph.
+- A plan can start again once the apply has stopped. Resources already created stay. Change the virtual machine size, then plan again. You do not have to destroy what exists.
+- History stays when you close CloudForge. Runs match the architecture by id or by name. You can delete a run. Deleting an architecture or the project removes its runs. Renaming keeps them.
+- Run history lists every architecture. The canvas and the activity bar stay on the open architecture and only link to that page.
+- Glow a little quieter. A thin 3px bar shows a same-architecture save. The workbench does not rebuild.
+- VM size bound to a variable counts as set. Adding the variable to a .tfvars file does not copy the value into settings.size. The size list loads once per location, and only from the refresh button.
+- A failed run in Run history says you can plan again from the saved files. The activity bar says the same thing once, not twice.
+- Checked: extension type check, 0 errors. Studio tests for the graph refresh, the size list, and the form (99 passed). Extension tests for deployment history and run history (38 passed).
+- Not run: the VS Code electron-main cloudForgeService test, a live Studio window, an installer.
 
-## Deleting a resource no longer reloads Studio, 30 December 2026
+## Fast Workbench Chat 429 recovery, Orca-style provider-rail model picker, and OpenCode-style Agent settings, 30 December 2026
 
-Branch `fXrazor/fix-cloudforge-studio-canvas`. Not merged. No installer.
+Antigravity, branch `fXrazor/workbench-chat-speed-and-opencode-ui` (on `105d3d47204`), paired with `cloudforge-agent` branch `fXrazor/fast-retry-and-status-events` (both draft PRs, none merged, no installer built). Extension only, under `extensions/cloudforge/src/ai/`, `src/aiStudio/`, and `src/learning/`.
 
-- Saving after a delete posts a new graph for the same architecture. Studio keeps the open forms, schemas, camera, theme and inspector. It still rebases the file onto the canvas and follows service ids that moved.
-- Opening a different architecture still rebuilds Studio and restores the saved view.
-- Codex's save work on `codex/live-editing-phase-1` edits the later resource-values rebase, the save handlers, and the editor mirror. This change does not touch those.
-- Checked: `node --test src/graphRefresh.test.ts` in `extensions/cloudforge/studio`. Not checked in the running Studio window.
+- **Eliminated 90–120 s silent 429 freezes in Workbench Chat (`ai/model.ts`, `aiStudio/modelBridge.ts`, `aiStudio/aiStudioModel.ts`, `aiStudio/aiStudioView.ts`, `aiStudio/aiStudio.ts`, paired with `cloudforge-agent`):**
+  - Root cause: `providerRuntime.ts` retried HTTP 429 up to twice (`<= 40s`), then `modelBridge.ts` returned plain HTTP `429`, which caused OpenCode's `ModelRetry` to loop 10 more times over ~84–101 s (`session.retry.scheduled` was not surfaced to the chat UI).
+  - Capped `retryAfterMs` for `429` to 1 fast retry (`<= 3s`) and `5xx`/`408` to `<= 5s`.
+  - `modelBridge.ts:fail` now tags exhausted `429` responses with `type: 'insufficient_quota', code: 'insufficient_quota'` so `@opencode/ai` classifies them as `QuotaExceeded` (non-retryable) and surfaces the error + `[Try again] [Change model]` in ~2 seconds instead of ~90 seconds.
+  - Added a direct **Change model** button right next to **Stop** in the waiting banner (`stopAndChooseModel`), lowered `QUIET_MS` to 25 s, and handled live `retrying` events from `cloudforge-agent` (which also caps `session.retry` to 0 retries on bridged calls and <= 2 retries / 4 s max delay on direct sign-ins).
+- **Removed the VS Code top QuickPick "Choose models" workflow (`learning/model.ts`, `learning/learningPanel.ts`, `ai/providerRuntime.ts`):** Removed the `Choose models` button from OpenRouter, removed the QuickPick handler on connected OpenRouter, and offered the full OpenRouter catalog directly (`offeredModels(..., [], privateOnly)`) so users are never stuck ticking checkboxes out of 374 models.
+- **Orca-style bottom-bar Provider-Rail Model Picker (`aiStudio/chatPickers.ts`, `aiStudio/aiStudio.ts`, `aiStudio/aiStudioView.ts`):** Upgraded the in-composer `#choices` popover with a left 44 px provider icon rail (official monochrome SVGs for All, Claude, ChatGPT/Codex, Google, GitHub, OpenCode, OpenRouter, Vercel, xAI, Mistral, Local), a 1-click **Free (N)** filter pill, maker sub-headings when a provider like OpenRouter is selected, compact context window badges, Favourites & Recent at the top, and a single `"Manage providers…"` footer action. Clicking `Change model` from notices or waiting banners opens this bottom-bar picker directly.
+- **OpenCode-style Agent Settings layout & OpenRouter `:free` privacy control (`learning/model.ts`, `learningPanel.ts`, `ai/openRouter.ts`, `ai/providerRuntime.ts`, `package.json`, `package.nls.json`):** Updated `Providers` and `Preferences` to use OpenCode-inspired page headers, rounded `.surface-card` sections, monochrome provider icons on every row (plus live provider icon on the bottom chat model chip), subtle sidebar icons, and clean `+ Connect` actions without raw URL clutter. Added `cloudforge.ai.openRouter.allowFreeTraining` (default `true`, switchable back off in **Agent settings → Preferences → OpenRouter**) so paid OpenRouter models keep `data_collection: "deny"` while explicitly picked `:free` models skip it unless strict mode is toggled back on.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors); targeted tests `aiProviders.test.ts`, `aiStudio.test.ts`, `modelPicker.test.ts`, `learning.test.ts`, `agentParts.test.ts` (**73 pass, 0 fail**); `cloudforge-agent` `studio.ts` + `cloudforge-plugin/index.ts` parsed cleanly with `esbuild` + `git diff --check`. Not run: full packaged Windows app or `cloudforge-agent` release bundle build.
 
-## VM size variable and size list, 30 December 2026
+## CloudForge Agents <-> Canvas live bridge, click-to-focus, split workspace, and isolated worktrees, 29 December 2026
 
-Branch `fXrazor/fix-cloudforge-studio-canvas`. Not merged. No installer.
+Antigravity, branch `fXrazor/refine-agents-canvas-bridge`, [PR #190](https://github.com/fXrazor/cloudforge-code/pull/190) paired with [cloudforge-backend PR #89](https://github.com/fXrazor/cloudforge-backend/pull/89) (`fXrazor/agents-readonly-canvas-look`), [cloudforge-orca PR #11](https://github.com/fXrazor/cloudforge-orca/pull/11) (`fXrazor/agents-click-to-focus`, `5d56965194f`), and [cloudforge-agent PR #45](https://github.com/fXrazor/cloudforge-agent/pull/45) (`fXrazor/agent-skills-knowledge-and-live`, `3c36004fe2`; no installer built). Extension + Studio canvas focus under `extensions/cloudforge/src/` and `extensions/cloudforge/studio/src/App.tsx`.
 
-- A size bound to `vm_size` stays the variable. The form no longer says "Required input · value not set". If terraform.tfvars (or a stored secret, or a project binding) assigns that name, the chip says "Set in a .tfvars file". Otherwise it says the value is read at plan. The SKU is not copied into the size box.
-- That binding counts toward Required. Generated Terraform stays `size = var.vm_size` even if the settings still hold a SKU such as `Standard_B2s_v2`.
-- While size is a variable, reference, or Terraform expression, the Choose a VM size list is not shown, so picking a SKU cannot replace the variable.
-- The size list loads once per region. Clearing the cache, removing a NIC, or a sign-in check that still matches the linked account does not fetch Azure again. The refresh button does. A sign-in that is a different account still clears the list.
-- Checked: `node --test` on studio `formTiers.test.ts`, `azureVmOfferings.test.ts`, `model.test.ts` (93 passed) and extension `azureVmOfferings.test.ts`, `sidePanel.test.ts` (22 passed). Not checked in the running Studio window.
+- **Fixed "go to an item on the canvas" everywhere (`studio/src/App.tsx`, `src/canvas/canvasPanel.ts`, `src/extension.ts`):** `selectNode` and `openResource` previously updated `selectedId` without panning/zooming the viewport, and `canvasPanel.selectNode()` dropped calls before the webview was ready. Added `pendingFocusId` in `App.tsx` (resolves by node id or Terraform address, closes obstructing overlays, pans/zooms via `flow.fitView` respecting `prefers-reduced-motion`, and pulses the calm 2 s violet outline), queued `pendingSelectNodeId` in `canvasPanel.ts`, emitted live canvas selection changes (`onDidChangeSelection`), and added `revealResource(addressOrId)` in `extension.ts`.
+- **Click-to-focus from CloudForge Agents -> Canvas (`cloudforge-orca` PR #11 + `agentsView.ts` + `aiStudio.ts`):** Clicking any Terraform resource/data/module address (`azurerm_*`, `aws_*`, `google_*`, `kubernetes_*`, `azuread_*`, `module.*`, including indexed forms like `[0]`) inside a CloudForge Agents reply sends `cloudforge-agents-reveal` to CloudForge, opens/focuses the Studio canvas if needed, and pans + highlights that exact block.
+- **Read-only live canvas inspection + less error-prone canvas availability (`agents.ts`, `extension.ts`, paired with `cloudforge-backend#89`):** Background canvas watch answers `cloudforge_live_canvas(op: "look" | "how")` even with Live Editing off and quietly auto-opens the Studio canvas (`preserveFocus: true`) when an agent inspects a closed canvas; `op: "edit"` stays strictly refused until Live Editing is enabled.
+- **Interactive CloudForge Agents strip + fresh-install-safe Agent Picker + Split Workspace + unified Skills switches (`agentsView.ts`, `aiStudio.ts`, `agentsModel.ts`, `agents.ts`):**
+  - Compact contextual bar: **Live editing** toggle with active agent count, **N changes waiting** pill, **Ask about \<selected\>** (now passes rich Turn-1 context: Terraform address, `.tf` file:line, and up to 6 connected graph neighbours via `buildSelectionContext`), **Quick task** dropdown (`Fix issues`, `Review security & cost`, `Tidy & document canvas`, `Work on <selected>`) using Orca's native `agent.launch`, **Agent picker** (`CloudForge Agent` always first + detected external CLIs via `preflight.detectAgents`, hidden on fresh installs when only CloudForge Agent is present), **Split canvas** (`cloudforge.aiStudio.splitWithCanvas`, docks Canvas left in `ViewColumn.One` and Agents right in `ViewColumn.Two`), **Skills** (opens `cloudforge.openLearningStudio('parts')`), and **Workspaces** (`cloudforge.aiStudio.manageWorkspaces`).
+  - Passes `CLOUDFORGE_AGENT_CHOICES_FILE` (`<dataRoot>/agent-choices.json`) and `CLOUDFORGE_SKILLS_DIR` (`<engine.plugin>/skills`) on `mcpServers.add` so external CLIs (`Claude Code`, `Codex`, `Gemini`, `OpenCode`) in CloudForge Agents honor the exact same Skills & Tools switches in real time and can read all 17 bundled Markdown skills via `cloudforge_skill`. Lowers idle canvas watch polling (`POLL_MS`) from 2000 ms to 1200 ms for faster read-only `cloudforge_live_canvas` answers.
+  - Listens for `"created"` live room events in `agents.ts` (`onArchitecturesCreated`) so whenever an agent calls `cloudforge_new_architecture`, the desktop Project Explorer auto-refreshes (`projectControllerRef.current.refresh()`) and shows a one-click toast to open the new architecture on the canvas.
+- **Isolated CloudForge Agents worktree path + safe wipe from disk (`agents.ts`, `agentsModel.ts`, `aiStudio.ts`):** Upstream Orca defaults `workspaceDir` to `~/orca/workspaces` (clashing with standalone Orca) and intentionally leaves folder workspaces on disk on removal. CloudForge Agents now isolates `workspaceDir` on first start to `<CloudForge dataRoot>/agents/workspaces` (separate from standalone Orca AND outside user Terraform folders so Git/`tofu validate` stay clean). The **Workspaces** dialog displays the exact disk path, opens it in Explorer, and lets the user delete + permanently wipe isolated agent worktrees (`worktree.sleep` + `worktree.rm` + `rm -rf`) while strictly refusing to touch protected architecture/project folders (`isIsolatedWorktreePath`).
+  - Added a top-right **Usage** pill (`Usage · N%`) and floating popover (`#usage-pop`, dismissible with `Esc`) in CloudForge Agents (`agentsView.ts`, `aiStudio.ts`) reusing OpenCode's detailed `renderContext` graph (treemap tiles, 3-mode Added / Total / Read-again chart, cache savings, cost, conversation selector, and expandable ledger rows) without reloading the Agents iframe.
+  - Registered `cloudforge_knowledge` in `core` `TOOL_GROUPS` (`agentParts.ts`) and added plain-English `TOOL_LABELS` for `cloudforge_knowledge` and the live multi-agent tools (`aiStudioModel.ts`).
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors), Studio `tsc --noEmit` (0 errors), full extension suite `extensions/cloudforge/test/*.test.ts` (982 pass, 0 fail, 1 skipped), full Studio suite `extensions/cloudforge/studio` `npm test` (1,105 pass, 0 fail), `cloudforge-orca` `edition-host-bridge.ts` transpiled with `esbuild` + `terraformAddressOf` asserted, full `cloudforge-backend` `cargo test --lib` (622 pass, 0 fail, 10 ignored). Not run: packaged Windows app, `cloudforge-orca` `pnpm tc:web`, or live interactive Windows desktop smoke test.
+
+## Agent settings: Sign-in providers (Google AI Ultra, GitHub Copilot, OpenCode), Popular/More providers, and Preferences screen, 29 December 2026
+
+Antigravity, branch `fXrazor/agent-workspace-providers-and-settings` (on `2655126b3a4`), [PR #189](https://github.com/fXrazor/cloudforge-code/pull/189) paired with [cloudforge-agent PR #44](https://github.com/fXrazor/cloudforge-agent/pull/44) (`fXrazor/more-signin-providers`, `56c0023d`, no installer built). Extension only, under `extensions/cloudforge/src/ai/`, `src/aiStudio/`, and `src/learning/`.
+
+- **Sign-in & subscription providers (`aiStudioModel.ts`, `aiConnections.ts`, `aiStudio.ts`, paired with `cloudforge-agent` `packages/cloudforge/src/studio.ts`):** Exposed the three OAuth sign-in providers already built into the OpenCode v2 engine alongside Claude Code and Codex (ChatGPT): **Google AI Ultra plan** (`google-ai-plan`, Gemini Helium / Hydrogen / Neon / Carbon), **GitHub Copilot** (`github-copilot`, GitHub.com and GitHub Enterprise device flow), and **OpenCode** (`opencode`, Zen / Go device flow), plus one-click **Disconnect** for OAuth accounts. All calls are guarded so older engines fail cleanly with an update message.
+- **Refined Providers & sign-ins screen (`ai/model.ts`, `ai/providerRuntime.ts`, `learning/model.ts`):**
+  - Added a **Connected providers** summary card at the top showing active sign-in accounts, API-key providers, and local runtimes in one place.
+  - Added **Vercel AI Gateway** to **Popular providers** and added a violet **"Show more providers"** disclosure with 7 popular OpenAI-compatible cloud providers (**xAI (Grok)**, **Groq**, **Mistral AI**, **DeepSeek**, **Together AI**, **Fireworks AI**, **Cerebras**) backed by encrypted OS SecretStorage.
+- **New Preferences screen in Agent settings (`learning/model.ts`, `learningPanel.ts`):** Added a **Preferences** tab under `Agents` with accessible toggle switches and selectors for 13 existing `cloudforge.aiStudio.*` and `cloudforge.ai.*` settings (direct canvas apply, auto-accept safe permissions, follow-up queue/steer behavior, project document context, generated design docs, notifications, status bar / title bar buttons, subscription sign-ins, background engine warm-up, local Ollama/LM Studio discovery, OpenRouter routing and zero-data-retention privacy), live-synced with VS Code configuration.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors) and full extension suite `extensions/cloudforge/test/*.test.ts`. Paired `cloudforge-agent` verified with `bun test test/studio.test.ts` (3 pass, including live engine check for all 5 sign-in accounts). Not run: packaged Windows app, live browser OAuth sign-in against Google/GitHub/OpenCode, or `cloudforge-agent` binary bundle build.
+
+## Faster agent builds: Workbench fast lane, non-template Turn-1 examples, custom topologies and caching, 29 December 2026
+
+Antigravity, branch `fXrazor/speed-up-agent-builds` (on `2655126b3a4`), [PR #188](https://github.com/fXrazor/cloudforge-code/pull/188) paired with [cloudforge-backend PR #88](https://github.com/fXrazor/cloudforge-backend/pull/88) (`fXrazor/fast-non-template-recall`; no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/`.
+
+- **Audit of the full latency pipeline (desktop + Rust backend + agent plugin):** Confirmed the Rust backend already has a fast (~15 ms) local in-memory semantic vector + keyword index (`all-MiniLM-L6-v2` in `service/src/knowledge/meaning` + precomputed vectors for all 6,065 provider resources in `service/src/knowledge/catalogue`), so no external vector database is needed. The multi-second slowdowns came from five desktop/backend seams:
+  1. **Workbench Chat & Canvas AI now pass `door` (`${bridge.baseURL}/chat/direct`) to `cloudforge-plugin`** (`aiStudio.ts`, `modelBridge.ts`, `directBuild.ts`): subscription models (Claude Code, Codex) in Workbench Chat and Canvas `Ask AI` now get the 1–2 s zero-LLM direct-build fast lane, whole-design fast starts (`planDesign`), and automatic `low` reasoning effort when CloudForge already supplied checked context — without double-applying changes (`step === 'land'` stays owned by Workbench's Undo change card).
+  2. **Expanded keyword/phrase lookup directory (`CALLED` + `ONLY_IN` in `directBuild.ts`)** from 13 to 37 everyday Azure, AWS and Google Cloud resource types (subnets, public IPs, load balancers, NAT gateways, bastion hosts, firewalls, route tables, NICs, managed disks/EBS, Redis, Cosmos DB/DynamoDB, MySQL, Container Apps/Cloud Run/ECS, ACR/ECR/Artifact Registry, Log Analytics/CloudWatch, App Insights, Managed Identity/IAM Role, DNS zones, Service Bus/SQS, Event Hub/SNS, APIM/API Gateway, Front Door/CloudFront, Secrets Manager, plus `"linux ubuntu"` VMs).
+  3. **Workbench Chat `fromLibrary` now attaches checked HCL examples (`examplesText`) in parallel** for named resource types when no whole library design already fits, eliminating extra lookup turns before `cloudforge_build`.
+  4. **Non-template resources & custom multi-resource topologies (`library.ts`, `aiStudio.ts`, paired with `cloudforge-backend`):** `parseOthers` and `othersText` now surface `required` inputs and short HCL `example` snippets returned on `alsoAvailable` (backward-compatible with older backends) and instruct models to call `cloudforge_build` directly instead of burning a `cloudforge_explain_resource` turn. Fixed `DirectLane` `lookup` in `aiStudio.ts` (and `fromLibrary`) so mixed prompts naming both known types (e.g., subnets/VMs) and non-template resources (e.g., Stream Analytics, Data Factory) keep `othersText` alongside `examplesText` (deduplicated against types already present in `examples`) and reuse `cachedRecall`.
+  5. **In-memory 60 s caches (`cachedRecall`, `cachedTemplate` in `aiStudio.ts`)** stop `planDirect`, `fromLibrary`, and `lookup` from repeating IPC/disk template reads on every request.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors) and full extension suite `extensions/cloudforge/test/*.test.ts` (979 pass, 0 fail, 1 skipped, plus targeted re-run of `buildDraft.test.ts` and `directBuild.test.ts`: 21 pass). Not run: packaged Windows app or timed real-model benchmark.
+
+## Agent settings status, CloudForge Agents bridge, and surface clarity, 29 December 2026
+
+Antigravity, branch `fXrazor/fix-agent-bridge-and-status` (on `862f9eb4447`), [draft PR #187](https://github.com/fXrazor/cloudforge-code/pull/187) paired with [cloudforge-orca draft PR #10](https://github.com/fXrazor/cloudforge-orca/pull/10) (`fXrazor/cloudforge-edition-opencode2-fixes`, `35acd218f16`, not merged, no installer built). Extension only, under `extensions/cloudforge/src/aiStudio/` and `src/learning/model.ts`.
+
+- **Full OpenRouter catalog + Auto Router (`openRouter.ts`, `providerRuntime.ts`, `package.nls.json`).** Removed the 12-model / 2-per-maker cap (which cut OpenRouter off alphabetically at `A–C`), stopped dropping `openrouter/auto`, and exposed all tool-capable paid, free, and Auto Router models by default to both Workbench/Canvas AI and `CloudForge Agent` (`opencode2`), with "Choose models" available as an optional filter.
+- **Agent settings no longer says "No model is connected yet." when Claude Code, Codex or Ollama is connected.** `aiStudio.ts` passed `activeModelLabel` (the canvas-comment model) to `aiConnections.update` instead of `selectedModel()` (`modelLabel(chatModel)`).
+- **Unified Agent settings clarity (`aiConnections.ts`, `agentsModel.ts`, `agents.ts`, `aiStudio.ts`, `learning/model.ts`).** Explains that models connected on the page power Workbench AI, Canvas AI (`Ask AI`), and CloudForge Agent (`F`) in the Agents window, and adds a **CloudForge Agents (multi-agent window)** status row showing external CLI agents detected via `preflight.detectAgents` (Claude Code, Codex, Antigravity, OpenCode, etc., each sharing the architecture's CloudForge backend) with an **Open CloudForge Agents** button.
+- **CloudForge Agent (`opencode2`) in CloudForge Agents now gets `OPENCODE_CLAUDE_PATH` on Windows** (`agentsModel.ts`, `agents.ts`, `aiStudio.ts`), matching Workbench AI Studio so npm-installed `claude.cmd` works inside `opencode2`.
+- **Stable loopback port for `modelBridge.ts` (`agents-setup/bridge-port`) and safer multi-window `engine.json` updates.** Reuses the last bridge port when free (falling back to `0` without clobbering the first window's port), prevents a joined window (`server.owned === false`) from overwriting the owning window's `engine.json` / `model-key`, and refreshes `engine.json` when the user changes models or finishes sign-in checks (`useModel`, `waitForAccount`, `connectionAction('check')`).
+- **Paired `cloudforge-orca` Draft PR #10 (`35acd218f16`):** skips `opencode2` in `agentCliUpdate` (check, schedule, and run) under `ORCA_EDITION=cloudforge` because CloudForge ships and updates its own bundled engine, and labels `opencode2` as `CloudForge Agent` in the remaining 4 shared catalogs (`agent-cli-product-names.ts`, `ai-vault-types.ts`, `skill-install-providers.ts`, `commit-message-agent-specs-primary.ts`). Upstream `cloudforge-orca` already delivers CloudForge's architecture-scoped Rust MCP server to `opencode2`, `claude`, `codex`, `opencode`, and `antigravity`.
+- **Live log finding (`wolffish` `ECONNREFUSED`):** `opencode.log` showed `claude-agent` (`sonnet`/`haiku`) getting `ECONNREFUSED` because `~/.claude/settings.json` sets `ANTHROPIC_BASE_URL=http://127.0.0.1:31415` while nothing was listening on `31415`. CloudForge leaves `~/.claude/settings.json` untouched by design.
+- **Checks:** `tsc -p extensions/cloudforge/tsconfig.json --noEmit` (0 errors) and full extension suite `extensions/cloudforge/test/*.test.ts` (979 pass, 0 fail, 1 skipped, including 3 new tests in `agents.test.ts` and updated coverage in `learning.test.ts`). `cloudforge-orca`: all 6 edited TS files parsed cleanly with `esbuild --define:ORCA_EDITION='"cloudforge"'`. Not run: `cloudforge-orca` `pnpm tc:web` / `vitest` / `build:cloudforge-agents`, packaged Windows app, live `orcad` or real model call.
+
+## Modules in the Workbench, 29 December 2026
+
+Codex integrated the canvas changes on main in [desktop 178](https://github.com/fXrazor/cloudforge-code/pull/178) at 8418f8aba656623e3f99642fbfa8f4434f32746e and [backend 84](https://github.com/fXrazor/cloudforge-backend/pull/84) at e73645ffea3333a9ded06d0b45d006ec4bea65e2. No installer was built.
+
+Codex owns integration of [desktop draft 183](https://github.com/fXrazor/cloudforge-code/pull/183), cloudforge-code branch `codex/module-workbench`, checkout `cf-view-git`, source 833c9e1f2633ebe309916a8d359f727526c7f736 on 0377930. Pair with [backend draft 86](https://github.com/fXrazor/cloudforge-backend/pull/86) at 8f308cb2da0475b0f11fe8b7e4b0b4becd205881. Both remain open. See docs/cloudforge/module-library.md.
+
+The extension manifest, activity bar and tab marks, src/modules, extension registration, canvas messages and Studio picker share ten pinned modules across Modules, Library and Quick add. A workspace can remember relative folders and Git commit references. Choose an editable canvas or preview a single undoable insertion into an open Terraform file from that architecture. Personal sources are references only. AI can still only suggest outside modules.
+
+In the isolated cf-module-library-8418f8a validation tree, both TypeScript checks and Studio media staging passed, along with 1,105 Studio tests and 24 focused extension tests. Headless Chrome exercised the built picker with a simulated host. Next, run the two drafts together in a development desktop, add a managed identity to the canvas, complete its form, save, reopen and undo. Repeat in an open .tf file and check cancellation and a saved Git reference after reload.
+
+## Slow start and "service not running", 29 December 2026
+
+Branch `claude/project-thread-94qne8`. Desktop only: the engine, the agent and Orca do not change. Not in an installer.
+
+Dale's CloudForge hung this morning at "Start the service". The installed build (engine `0deba32e`, 27 December) had started in 11 to 13 seconds on 27 and 28 December, so no merge of 28 or 29 December is in it. The logs show two faults:
+
+1. **08:42 to 08:54:** the engine did not answer within 5 seconds (`INITIALIZE_TIMEOUT`, three times). It was never tried again, so the window stayed without an engine. This happened before the extension host ran, so before the AI engine and CloudForge Agents could start.
+2. **10:40 and 10:43:** the engine was ready at once, but reads of recent projects timed out in groups of four, and the extensions never finished starting. Node reads files with four threads. A read on a drive that hangs keeps its thread, also after the caller gave up. Dale has old projects on `Z:`, a drive with known errors. That `Z:` is the drive that hung is inferred: the log lines do not name the file.
+
+Changed:
+
+- `src/main.ts`: 16 file threads (`UV_THREADPOOL_SIZE`) unless it is set already. The extension host and other processes inherit it, terminals too.
+- `src/vs/platform/files/common/driveProbe.ts` (new): one request per drive before several files of it are read. Used by Open Recent and by the recent workspaces of the sessions list. `recentProjects` in `extensions/cloudforge/src/project/places.ts` does the same for the extension. **Do not read a list of recent paths with `Promise.all` without it.**
+- `cloudForgeService.ts`, `cloudForgeServiceChannel.ts`: the engine gets 30 seconds for its first answer, and one that ended is started again at the next request (at most every 2 seconds). It then knows no project until the window opens it again.
+- `controller.ts`: tries once more, then shows a message with **Try Again**. The status bar reports the failure; before, it said there was no CloudForge project. The first startup step gives up its place after 90 seconds, so the next steps run.
+- `src/vs/platform/files/node/startAnswer.ts` (new), used by `windowsMainService.ts` and `backupMainService.ts`: before the first window opens, the desktop looks at the projects of the last session and at those with unsaved changes. That had no limit, so one bad drive could keep every window closed. Each drive now gets 10 seconds, then the project is left out with a message, and it stays in Open Recent. Unsaved changes are kept when a drive does not answer; only a drive that says the project is gone turns them into an empty window, as before. A deleted project answers at once and never waits for the limit. The other startup steps give up their place after 60 seconds.
+- **Anything new that reads a project path before the first window must go through `answerAtStart`.**
+
+No CloudForge work was lost: every merge since 20 December was made again by machine and compared. All 7,968 CloudForge files were still different from plain VS Code after the 1.152 merge, and lines missing after conflicts had been joined or replaced by newer ones.
+
+Checked: the fault and the fix in Electron 45.8.2 on Linux (8 hanging reads: a normal read is blocked before, 1 ms after, in the main process and a child process). The existing tests for backups, windows and workspaces pass on Linux with a stand-in for Electron. Restoring three windows, one of them deleted: 3 ms; with one that never answers: 10 s, and the good one opens. Extension tests, both type checks (one error in `cloudForgeServiceChannel.test.ts` was there before), new tests for each part. Six tests of `cloudForgeServiceChannel.test.ts` need Windows paths and fail on Linux with and without this change. Not run: Windows, the packaged app, ESLint.
+
+Open: our installer has no `node-compile-cache` (the logs say "packaged cache inactive"), because `shouldGenerateNodeCompileCache` wants `product.quality`. With it the start may be faster. It has to be tried on Windows.
+
+## Where everything stands, 29 December 2026, midday
+
+Start here when you take over: Claude, Codex, Antigravity or a person. The OpenCode work, the newest Orca the chat like the newest OpenCode (code 181, agent 42, orca 8), agents that hand work to each other, in the chat and in CloudForge Agents (next section: code 182, agent 43, orca 9), and the ready-made modules on the canvas (code 178, backend 84) are merged. Open: the drafts code 183 and backend 86 for more modules, which Codex works on. Nothing since 27 December 09:55 is in an installer. Pull before you start.
+
+| Repository | Branch and commit | Last pull requests |
+| --- | --- | --- |
+| cloudforge-code | `main`, with 182 | 170 to 182 |
+| cloudforge-backend | `main`, `e73645ff` | 79 to 85 |
+| cloudforge-agent | `dev`, `5502c868` | 38 to 43 |
+| cloudforge-templates | `main`, `f65c8eb7` | none |
+| cloudforge-orca | `main`, `8995bff9` | 7 to 9 |
+
+One agent leads the chat and can hand parts to helpers, several full agents work in CloudForge Agents: read that table in `AGENTS.md` before you add an AI feature.
+
+These belong together. Build an installer from all of them, never from one alone: the desktop sends `allowSecrets`, which an older engine refuses.
+
+The sections of 28 December below were written on their own branches. Where one says "draft", "open", "not merged" or "merge the backend first", that is done. The same goes for the handoff in cloudforge-agent.
+
+Settled while joining, so that nobody undoes it:
+
+- **`${` in a form starts an expression, and `$${` is the plain text.** 173 wrote every `${` as plain text, which would have broken a name like `app-${var.environment}` and the ready values that hold `${jsonencode(...)}` or `${file(...)}`. 174 kept the expression, and that rule stays. `%{` is always plain text, as in 173. The engine gives plain text without its second `$`; `formLiteral` in `resourceValues.ts` puts it back, or the next save would turn it into an expression. The policy editor reads `$${aws:username}` as the policy's own variable.
+- **A typed secret is hidden while it is typed (173) and can be stored sealed or written in the file (174).** A secret list or map has only the sealed way, through a variable of its own type.
+- Decision numbers: 65 and 66 are the outside modules, 67 is the form edits and the own password.
+
+Checked on the joined code, in the cloud: Studio 1,099 tests, extension 941 (1 skipped), both type checks and the Studio build. Agent plugin 18 tests. Backend: see its HANDOFF.md. In Chromium, with the sample design: adding a block, the message with Undo, and a password that is typed. Not run: the Windows app, a real model, the two ways to keep a password after the join.
+
+Test first on Windows: type a password and choose each of the two ways, edit a field of a file that has an error elsewhere, open a data source, add a block and press Undo.
+
+The Studio top bar keeps its height. On a wide window the Export bar stays on the right. On a window 1200 pixels wide or narrower it drops under the CloudForge bar.
+
+## Agents of the chat that work together, 29 December 2026
+
+Pull requests 182 here, 43 in cloudforge-agent and 9 in cloudforge-orca, merged on 29 December. An older engine sends no list of agents and no team, and the chat then looks as before. No installer.
+
+Dale asked for a list of the agents in the chat, hand-overs between them, and a better way from an empty project to a whole one with documents. Decisions 82 to 85, and 86 for CloudForge Agents.
+
+- **CloudForge Agents:** "@" lists the Reviewer, the Writer, the person's own agents and the agent programs on the computer. This panel sends the names of the own agents into the frame (`cloudforge-agents-own` in `src/aiStudio/agentsView.ts`). The rest is in cloudforge-orca (`docs/reference/cloudforge-edition.md`) and in the skill `cloudforge-live-editing` of cloudforge-agent. Tried in the real window on Linux with a stand-in model.
+
+- **List of agents:** the menu in the message box has "Leads this chat" and "Takes a part when you name it". "@" offers the same agents in the side panel and on the canvas. `matesNote` tells the engine whom the person named.
+- **Who does what:** a card in the chat (`src/aiStudio/agentTeam.ts`) with waiting, working, done and the report. The engine sends the team with the tool call, and it is still there when a chat is opened again. On the canvas each agent stands at the block it looks at (`showTeam`).
+- **Whole projects:** the same card shows the Builders and the Writer. The Writer's pages wait beside the change (`takePapers`).
+- **From nothing:** a design that is asked for with nothing open starts in the new architecture by itself (`makeRoom`, `bringWaiting`). When that one is not empty, the message waits in the box as before.
+- **CopilotKit** was looked at and not taken in (decision 85).
+
+Checked in the cloud, joined with the modules of 178: extension 969 tests (2 skipped) and Studio 1,103, both type checks, the chat page in Chromium in light and dark, and the real engine with a stand-in model. Not tried: Windows, a real model. Whether a real model hands over at the right moments is the first thing to look at: the rule is "You lead the other agents of this chat" in `packages/cloudforge-plugin/choices.ts`.
+
+Next: show the text of a page while the Writer writes it, and let the person send a message to one helper while it works.
+
+Test checklist: `agent-team/TEST-CHECKLIST.md` in the project files.
+
+## The chat like the newest OpenCode, 29 December 2026
+
+Pull request 181 here, 42 in cloudforge-agent and 8 in cloudforge-orca. Merged on 29 December. This one needs the agent of the same day: it asks its engine to rename, delete and take pictures. No installer.
+
+Dale asked to bring in what OpenCode offers, and its screens, and on 29 December also side questions, approving by itself as an option, and the same for CloudForge Agents. New in the chat of the workbench:
+
+- **Conversation:** the title of the chat with a menu (rename, copy, save, copy to go on in, go back, delete), steps in one line that opens, "Thought for 26 s", a copy button, and tables. Earlier chats show their steps too.
+- **Chats:** a list beside the chat (clock at the top), all projects, a dot for what is new, rename and delete.
+- **Message box:** "+", pictures (choose, paste, drop), "/" for commands. `cloudforge.aiStudio.followUps` chooses whether a message waits for the answer or goes at once.
+- **Notice** when an answer is ready or a question waits and the chat is not in view (`cloudforge.aiStudio.notify`).
+- **Side questions** (`/btw`, `src/aiStudio/sideQuestions.ts`): a panel beside the chat. The engine refuses every CloudForge tool there that is not on its list of reading tools (`packages/core/src/session/side.ts` in cloudforge-agent). A new tool that only reads has to be added to that list by hand.
+- **Approve by itself** (shield above the message box, `/approve`, setting `cloudforge.aiStudio.autoApprove`, off at first). What still asks: decision 79.
+- **CloudForge Agents**: the board of all agents is on from the start and says who leads whom. That is in cloudforge-orca and works without the other two. "Ask for approval" there ran every command of our agents without asking; the fix is `asksForCommands` in the plugin of cloudforge-agent (decision 81).
+- **Pictures through CloudForge's own models**, only for models that can see (`pictures` in `src/ai/model.ts`).
+
+Where: `src/aiStudio/aiStudioView.ts` (page), `contextView.ts` (list), `aiStudioModel.ts` (steps, pictures, Markdown), `aiStudio.ts` (the rest), `placesView.ts` (`placeNear`: from a folder to its architecture). The canvas uses the same conversation with its own style in `studioAssistant.css`. Why, and what was left out: decisions 74 to 81 in `docs/cloudforge/agent-and-quiz-studio.md`. For users: `docs/cloudforge/user-guide/the-chat.md`.
+
+The script of the chat page is put together from several files in one scope. A name used twice stops the whole page; a test in `aiStudio.test.ts` now catches that.
+
+Checked: 965 tests of the extension (2 skipped), 1,099 of the Studio before the side questions (nothing changed there since), both type checks, the Studio build, 11 of the engine's API, 20 of its plugin, and the page clicked through in Chromium, dark and light, 400 to 1280 pixels wide. CloudForge Agents was built on Linux with this engine and a stand-in model: asking before a command, full access, "/btw", and one agent that starts another and shows on the board. Not tried: Windows, the running app, a real model.
+
+## Export bar drops under on a narrow window, 28 December 2026
+
+Pull request 179. Merged. No installer.
+
+The taller top bar was taken back out. On a wide window the Export bar stays on the right, on the same line as the CloudForge bar.
+
+When the window is 1200 pixels wide or narrower, and still wide enough to show the icon bar (above 580 pixels), the Export bar moves onto the line underneath and stays on the right. The CloudForge bar then uses the full width, so a long architecture name and the warning and issue pills are not squeezed. The panels move down only in that range, so they are not covered by the second line. Below 580 pixels the compact menu is unchanged.
+
+Studio only, `extensions/cloudforge/studio/src/styles.css`. Not opened in the running app. No installer.
+
+## Quiet missing recent-workspace logs in Output > Window, 28 December 2026
+
+Antigravity, branch `fXrazor/fix-missing-recent-workspace` (worktree `E:\Orca\CloudForge-Code\wrasse-2`), merged to `main` (no installer built).
+
+- **Change:** `_isMissingWorkspaceFile` in `src/vs/workbench/contrib/sessions/browser/sessionsRecentWorkspacesService.ts` now logs missing `.code-workspace` entries at `trace` level instead of `info`, matching the rest of `sessions/browser/`. Stale entries stay in **File > Open Recent > More** (for Locate / Recover from History / Remove from List), without printing `[SessionsRecentWorkspaces] A recent workspace no longer exists` into the default **Window** output channel on every startup.
+- **Test:** updated `src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` to assert `warnings: []`, `infos: []`, and `traces: 1`.
+- **Checks:** `corepack pnpm run transpile-client` and `.\scripts\test.bat --run src/vs/workbench/contrib/sessions/test/browser/sessionsRecentWorkspacesService.test.ts` (35 passing). Not run: full typecheck, other suites, packaged Windows installer.
+- **Next:** included in the next Windows installer build alongside the rest of the 28 December `main` commits.
+
+## What fills the chat, earlier chats and how much a model thinks, 28 December 2026
+
+Merged on 29 December: code 177, agent 41, orca 7 and backend 85. No installer. Dale asked for the options of the newest OpenCode app in the workbench chat. Reasons: decisions 68 to 73.
+
+**One agent or several** (decision 73, Dale's word): the chat is one agent, everything with several agents belongs in CloudForge Agents. The table for it is in `AGENTS.md`, and our agents are told which of the two places they are in. Orca is at its version of 28 December (`e299b6c6f8`). Build an installer from all of them together. Checked on Linux with a stand-in model: the server starts, this app's calls and the design run work, and one agent started another that got its task. Not tried: Windows, a real model.
+
+- **Context page** (`src/aiStudio/contextView.ts`). A click on the ring under the message box, then "See what fills it". It shows how full the chat is, a map of the parts, what each call of the model added, and every part in tokens. It sits beside the conversation from 760 px, and over it in the side bar. The switches stay on the page "Skills and tokens" of 27 December.
+- **Earlier chats** have a list with a search and days, instead of an input box and a quick pick. A chat made with a Claude or ChatGPT sign-in opens again: before, only chats with CloudForge's own models did. When its model is gone, the chat opens and goes on with the chosen one.
+- **How much the model thinks** is a choice next to the model, for models that have levels. It is kept for each model.
+- **Models and agents** (`src/aiStudio/chatPickers.ts`) open as a short list above the message box, with a search. Favourites (the star) come first, then the last five models used. Agents say what they are for. The dialog with prices and connections stays behind "All models", with the same favourites.
+- **Send now.** Ctrl+Enter, or the button on a waiting message, gives it to an agent that is at work. The agent reads it before its next step.
+- **An installed OpenCode keeps its CloudForge chats in a file of their own** (decision 72). Dale found chats about an architecture in the official OpenCode app. It stays on offer in CloudForge Agents, like Codex, because Dale wants to connect to the programs on the computer.
+- **An older engine still works**: without `context` the page has no numbers, without `levels` there is no choice.
+- **Checked:** both type checks, 951 extension tests (2 skipped), the Studio build, and the engine bundle on Linux. The page in Chromium, with sample numbers, in dark, light, wide and 260 px. Not tried: Windows, a real model, the canvas menu in a running app.
+- **Possible next:** one list with the chats of all projects. Now it holds those of the open architecture.
+
+## Clearer block-add feedback and calm animation, 28 December 2026
+
+Antigravity, branch `fXrazor/block-add-feedback`, draft pull request (not merged, no installer built). Studio only, under `extensions/cloudforge/studio`.
+
+- **Calm entrance and fading outline.** Newly added blocks enter with a 200 ms movement (`cf-pop`) and a soft violet outline (`cf-added-outline`) that fades over 2 seconds (`styles.css`). The class `.is-just-added` is toggled directly on the matching `.react-flow__node` DOM elements (`DesignCanvas.tsx`), targeting their inner child so React Flow's translate transform is never touched and 2,000-block diagrams incur zero extra node re-renders.
+- **Short confirmation message with Undo, and errors in the same place.** `studio/src/blockAdded.ts` detects genuinely new blocks (matching by both id and Terraform address so PR 137 host rekeys never trigger a false add, and skipping Undo/Redo/history jumps) and writes plain-word messages such as `"Subnet added to Virtual network main"` or `"6 blocks added"`, with an **Undo** button right in `.studio-action-status` (`App.tsx`). Any block that cannot be added shows why in the exact same banner with `role="alert"`.
+- **No jumping canvas.** Uses `showPart` (`fitCanvas.ts`, PR 137): stays completely still when the new block landed in view, and pans minimally when it landed out of view. Replaced unconditional `fitView`/`fitBounds` calls in `addTemplate`, `insertComponent`, `placeDrawing` and `agentCall`.
+- **Screen reader and reduce motion.** A persistent `aria-live="polite"` region announces every confirmation, errors use `role="alert"`, and `prefers-reduced-motion: reduce` disables all animations and passes `duration: 0` to viewport pans (`isReducedMotion()`).
+- **Checks:** Studio `pnpm check`, `pnpm test` (1,082 / 1,082 pass including `blockAdded.test.ts`, `canvasStaysPut.test.ts`, `graphPerformance.test.ts`), `pnpm build`, `scripts/bench-large-diagrams.ts` before/after at 126 and 2,016 resources (no regression: `design canvas nodes` ~38–48 ms at 2,016 resources), and Chromium dark, light, batch-add, Undo, error and reduced-motion checks with screenshots. Not run: the packaged Windows app.
+
+## Every form checked on screen, plus Kubernetes, Entra ID and data sources, 28 December 2026
+
+Antigravity, branch `fXrazor/improve-form-validation-block`, pull request 173 (no installer built). Studio only plus shared `extensions/cloudforge/src/canvas/sensitiveNames.ts`.
+
+What was fixed, in order of how many people meet it:
+- **Numbers now take only numbers** (all 11,730+ number inputs in `SchemaField.tsx`, `LiteralFields.tsx`, `ListEntries.tsx` changed from `type="text"` to `type="number" step="any"`). Also fixed `sensitiveNames.ts` so 45 numeric settings containing "password" or "token" (such as `minimum_password_length`, `max_tokens`, `access_token_validity`) are no longer blocked as secrets.
+- **`${` and `%{` in text, lists and maps keep their exact value** from form to Terraform and back (`cloudlab-core/hcl.ts`). Since the join `${` starts an expression and `$${` is the plain text, see the top.
+- **Data sources now have real forms and keep their settings in Terraform.** Fixed a bug in `cloudlab-core/terraform.ts` where `dataArgs: []` caused every data source to write an empty block, fixed `ResourceFields.tsx` hiding `name` on blocks where `hasNameArgument` is false, and bundled signed schemas for all 1,613 data sources (`azurerm` 399, `aws` 690, `google` 476, `kubernetes` 27, `azuread` 21) in `assets/provider-forms/<provider>/data-sources.json`.
+- **Secrets stay hidden everywhere.** Checked `sensitive` before collection editors in `SchemaField.tsx` (fixing 23 sensitive map/list fields), masked typed plaintext drafts with `type="password"`, propagated sensitivity inside `LiteralFields.tsx`, and typed generated sensitive variables as `map(string)` or `list(string)` when appropriate.
+- **Three-state yes/no and required markers.** Yes/no toggles now show `Not set` / `Yes` / `No` with distinct styling for `Not set`, nested blocks delete the key on `Not set` so nothing is written to Terraform, and all 2,428 required yes/no, list and map inputs now carry `aria-required="true"` (reached by the "Required X/Y" jump button).
+- **Kubernetes and Entra ID forms bundled.** Added `assets/provider-forms/kubernetes` (v3.6.0, 81 resources, 27 data sources) and `assets/provider-forms/azuread` (v3.10.0, 58 resources, 21 data sources) from HashiCorp-signed schemas and official docs, wired into `catalog/index.ts`, `providerCatalogue.ts`, `providerFormShards.ts` and `AccessGrants.tsx`.
+- **Help text filled strictly from official HashiCorp docs.** Fixed `provider-schema-definition.ts` dropping documented attribute descriptions and filled 60,745 missing descriptions (`azurerm` 6,485, `aws` 47,997, `google` 6,263) from the tagged provider repos (`v5.16.0`, `v6.75.0`, `v8.12.0`). Never invented a sentence: ~37,200 remaining gaps in AWS are nested QuickSight `definition` fields that AWS's Terraform docs link out to API docs instead of documenting.
+- **Repeatable schema check and full rendered-form test.** Extended `studio/scripts/compare-provider-coverage.mjs --schemas <dir>` to verify all 4,452 resources and 1,613 data sources (158,358 inputs, 58,706 outputs: 0 mismatches). Added `studio/src/formControls.test.ts` to render all 6,065 forms and verify round-trips.
+
+Checks: Studio `pnpm check`, `pnpm test` (1,082 tests), `pnpm build`, and `compare-provider-coverage.mjs --offline --schemas`. Not run: the packaged Windows app.
+
+## Form edits that did not save, and your own password, 28 December 2026
+
+Claude, branch `claude/project-thread-ebxeii`, paired with the branch of the same name in cloudforge-backend. Merge the engine first: it has to know `allowSecrets`. Not in an installer. Decision 67 in docs/cloudforge/agent-and-quiz-studio.md.
+
+Dale typed a password and it could not be saved, and then saw that other form edits were not saved either. These were separate faults in the live save of the Studio:
+
+| What went wrong | Now |
+| --- | --- |
+| One error on any resource of a file stopped every form edit of that file, and a rename made an old error look new | Only an error that the edit itself brings in holds it, with **Save anyway** (`errorsFromEdit`, `findingKey`) |
+| A variable was saved while the resource edits of the same file were left out, and those counted as saved | They are saved together |
+| A name typed while a save was refreshing lost letters and became a "source conflict", which stopped all later saves | The refresh keeps the name the file had until the values arrive (`createResourceFromNode` in `serviceAdapter.ts`) |
+| A save that came too late, or a reconnect of the engine, dropped the queued edits | It is tried again, up to 3 times, and the queue goes along |
+| A deleted resource paused every later save, and came back on the canvas after the next one | Only the deletion waits for **Review draft** (`withoutRemovals`, `withUnsavedRemovals`, `RETURNING_RESOURCE_FIELDS`) |
+| A password in a file made the engine refuse every save of that file | It refuses only a new one that nobody chose |
+| Kubernetes size and count had two sets of fields after a save, and one of them was never written | One set |
+
+The password field: typed text can be stored sealed or written in the file, `Resource.plainSecrets` holds that choice. Once the file has it, the form forgets the text and says "Set in the file, hidden here". An empty password field no longer asks for a variable that nobody made. `$${` in a text keeps its second `$` on the way back to the file.
+
+Tested: the unit tests of Studio and of the extension, and the real Studio in Chromium against the real engine under Wine. Not tested: the packaged app on Windows.
+
+## Module discovery, 29 December 2026
+
+Codex, desktop draft 178, codex/canvas-modules from 69039b86be0. Worked in the isolated GitHub verification copy described below. ModuleImport and styles now keep search, provider selection, sorting and a review pane together. The Library and Quick add both open it. readyModules and its tests cover alphabetical order, fewest required inputs, provider filtering and search order. The source warning stays beside the Add action. No new Workbench command or change to agent permissions.
+
+Studio type check and 23 focused tests passed. All 1,103 Studio tests passed in five batches. Checked the picker component in Chrome in both themes from 412 to 1280 pixels wide. Verified provider filtering, clearing empty searches, switching modules, opening the resource list, duplicate names and a pinned Azure VM add request. Next, check hosted search with a live workspace and the paired backend. No installer or merge.
+
+## Ready-made modules on the canvas, 29 December 2026
+
+Codex owns integration on codex/canvas-modules. Desktop E:/CF-Code-modules, base efd40f98780, source 78119b9e07a, [draft 178](https://github.com/fXrazor/cloudforge-code/pull/178). Backend E:/CF-Backend-modules, generator ba41a09, tests 3f53ece, [draft 84](https://github.com/fXrazor/cloudforge-backend/pull/84). The earlier suggestions work landed in desktop 172, backend 81 and agent 39. Keep these two canvas drafts open. No installer built.
+
+The extension and canvas protocol route search to the existing agent catalogue. Studio owns the Library and Quick add picker, source review, ModuleFields, reference choices, Terraform projection, file hydration and validation. Regenerate studio/src/moduleCatalogue.json using the paired backend instructions. Only the exact reviewed AWS VPC, Azure VM and Google Cloud network releases get generated forms. Custom Git sources require a full commit. Relative local folders use the workspace version. The external module block for agents is unchanged.
+
+Verified from a fresh GitHub copy in C:/Users/dalep/.codex/cf-modules-verify-78119b9 with the ResourceFields coverage fix in this commit. Both TypeScript checks, all 1102 Studio tests run in batches and 22 focused tests passed. Use this draft as the source of truth while the original E: checkout is unresponsive. In browser preview, added a Google network from Quick add, checked the warning, required inputs and resource list, entered a project ID and verified it and the pinned version in Code. The automated round trip uses a file snapshot fixture. Next verify hosted meaning search and save, reopen and Undo with the running service, including references in both directions. No cloud deployment or external module execution.
+
+## External module suggestions, 28 December 2026
+
+Codex owns integration on codex/module-library. Desktop E:/CF-Code-modules, base 6433d59184a, source 05d5ce676ca, [draft 172](https://github.com/fXrazor/cloudforge-code/pull/172) stacked on 171. Backend E:/CF-Backend-modules, base aea2a14, source ae87866, [draft 81](https://github.com/fXrazor/cloudforge-backend/pull/81) stacked on 80. Agent E:/CF-agent-modules, dev 87328a58dd, workflow guide 871db661e4, [draft 39](https://github.com/fXrazor/cloudforge-agent/pull/39).
+
+AI Studio library.ts takes at most two external suggestions, only with pinned versions, and never treats them as build references. buildDraft.test.ts passed all 12 tests on Node 24.23.0. Decisions 65 and 66 in agent-and-quiz-studio.md. The backend owns collection, recall, detail lookup, form help and all guardrails. The optional externalModules field keeps protocol v1 compatible. The engine skips architectures containing modules. Agent insertion remains blocked.
+
+Next, review the three drafts together and try a module question in a signed-in desktop agent. No full desktop build, installer, cloud deployment or merge.
+
+## Open: errors and warnings in the project graph, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend, after the search by meaning below. Merge the backend first. With an older engine only the open architecture has errors and warnings, and the list says which ones were not checked.
+
+- Two buttons in the picture, errors and warnings. Each leaves only those blocks clear, names them and goes to them. An error is a red disc with a cross, a warning an amber triangle, so the colour is never the only difference. "Errors and warnings" is also a choice under "Colours by".
+- A list "Issues" with, for each: show it in the graph, its form (open architecture only), its line in the code, and give it to an agent. The same signs are in the card, the details, the search and beside each architecture and part.
+- `src/projectGraph/checks.ts` has all the rules, without `vscode`: `placeChecks` joins what the engine found in the files (`checks` in `readProjectGraph`) with the Problems view (OpenTofu, TFLint, the canvas), each once, and finds the block by address or line. `studio/src/documents/graphPainter.ts` draws the signs (`marks`).
+- "Refers to something that is not there" moved from To improve to the errors.
+- Fixed on the way: in a narrow side bar the buttons lay on the name of the first architecture.
+
+Not tried: the Windows app. More than 400 signs in view are drawn small and without a cross, to stay quick.
+
+## Open: search by meaning in the library, 28 December 2026
+
+Claude, branch `claude/project-thread-w3iepi` here and in cloudforge-backend. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decision 60 and the documents around it. Merge the backend first. An older desktop works with it.
+
+**Every type of the providers, same day** (decisions 61 and 62): the engine now knows 6,065 resources and data sources with inputs, outputs and an example. The AI Studio chat gets up to four of them with a message, in `aiStudio/library.ts` (`parseOthers`, `othersText`), when no design of the library already fits. Left to do: ready-made modules (`vector-search/PROMPT-1-ENGINE-CATALOGUE.md` in the project files), and using the engine's sentences for the 94,261 inputs whose form has no help text.
+
+Checked on the way: the captured forms of azurerm 5.16.0, aws 6.75.0 and google 8.12.0 hold all 133,215 inputs and 11,776 outputs of the providers' own schemas, with the right kind, required mark and secret mark. Not checked: how each one looks and behaves on screen. 94,261 inputs have no help text, 86,904 of them in aws. The prompt for that work and for the feedback when a block is added is in the project files (`vector-search/PROMPT-2-DESKTOP-FORMS.md`).
+
+## Agents build without looking things up first, 28 December 2026
+
+Claude, branch `claude/project-thread-ku8ok5` in cloudforge-backend, cloudforge-agent and here (documentation only). Dale reported that an agent took very long because it looked up what CloudForge can do. Cause and fix: decision 59 in docs/cloudforge/agent-and-quiz-studio.md, details at the top of HANDOFF.md in cloudforge-backend. Merge the backend and the agent together. It needs a new installer.
+
+Left open in the earlier work on the agents, most useful first:
+
+1. Measure the agents with real models. Every speed number since 25 December comes from a stand-in model or none. Claude Code and Codex in CloudForge Agents never had the help that CloudForge gives its own agent before a message (`door.ts`).
+2. "Initialize & Download Providers" does not fill the provider store, so designs set up that way are not checked by the engine.
+3. Architectures with modules are not checked by the engine.
+4. 190 types in the library have an example but no written design advice.
+5. From the plan about Pulumi, not approved yet: a plan on request, remote state, `tofu test`.
+6. A first-start page for people without an AI account. Offered on 27 December, not answered.
+
+## Where everything stood, 27 December 2026, evening
+
+Everything finished is merged. Nothing of today is in an installer, and none was built. Pull before you start.
+
+| Repository | Branch | Commit | Pull requests of today, after 10:00 |
+| --- | --- | --- | --- |
+| cloudforge-code | `main` | the merge that brought this section | 153 to 168 |
+| cloudforge-backend | `main` | `0deba32e` | 68 to 77 |
+| cloudforge-agent | `dev` | `87328a58` | 30 to 36, and the join |
+| cloudforge-templates | `main` | `f65c8eb7` | 8 to 10; 10 holds the GitHub Actions updates 2, 3 and 4 |
+| cloudforge-orca | `main` | `ba85f78e` | none, unchanged |
+
+These belong together. Build an installer from all of them, never from one alone.
+
+On Dale's PC all of them are on E:. cloudforge-orca is in `E:\cloudforge-orca` since 27 December. `Z:\orca` is the old copy on the drive with errors: do not build there. The repository was called fXrazor/orca before. How to build its bundle: "Build and package" in docs/cloudforge/agent-and-quiz-studio.md.
+
+| What | Pull requests | Section below |
+| --- | --- | --- |
+| Focus and Zen Mode are one state; the Edit menu, Save and the theme work on the canvas | code 153 | Focus mode is Zen Mode |
+| Project graph, one index for all agents, several architectures by one agent | code 154, backend 68, agent 30 | One index of a project |
+| Session history on the canvas, a larger Restore Center, cleaning up a history | code 155, backend 69 | Session history |
+| Deleted projects are marked, and come back from their history | code 156, backend 70 | Deleted projects |
+| TFLint, checks for every change by an agent, false errors, Modified | code 157, backend 71, agent 31 | TFLint after every change |
+| Skills and tokens in the agent settings, a removal that stayed in the file | code 157, backend 71, agent 31 | Skills and tokens |
+| The AI and CloudForge Agents start in the background | code 158 | The AI starts in the background |
+| Copies of a block get their own room | code 159 | Room for the copies |
+| Every block and template in plain words | code 160, backend 72, templates 8 | Explanations in plain words |
+| Official documentation, links and uses in those explanations, and an index of the user guides | code 162 | Explanations in plain words |
+| CloudForge's own Terraform checks | code 163, backend 74, agent 33 | CloudForge's own Terraform checks |
+| SSH keys and passwords made on the computer, never shown to an agent | code 164, backend 75, agent 34 | SSH keys and passwords |
+| OpenTofu's or Terraform's own `validate` before an agent's change lands | backend 77, agent 36, code 168 | The engine's own validate for agents |
+| The new place and name of cloudforge-orca, with every build step | code 167 | "Build and package" in docs/cloudforge/agent-and-quiz-studio.md |
+
+The sections were written on each branch before the merge. Where one says "Merge the backend first" or expects conflicts, that is done.
+
+Settled while joining, so that nobody undoes it:
+
+- The new tools of 154 are in the switches of 157 (`TOOL_GROUPS` in `aiStudio/agentParts.ts`). Looking things up (`cloudforge_explore`) has no switch. A new tool of the service needs a line there.
+- The agents' rules are the list in `packages/cloudforge-plugin/choices.ts` of cloudforge-agent, no longer in `index.ts`.
+- `historyPanel.test.ts` is gone on purpose: 155 replaced that panel.
+- Decisions 46 and 47 of pull request 158 are 50 and 51 now in docs/cloudforge/agent-and-quiz-studio.md.
+
+Checked on the joined code, in the cloud: Studio 1,079 tests, extension 932 (2 skipped), both type checks and the Studio build. Service channel test: 50 pass and 6 need Windows paths, as before. Backend under Wine: only the 9 tests fail that Wine cannot run. Agent: 96 tests. Not run: the Windows app, a real model, the workbench tests in Chromium after the join.
+
+Still open, most useful first:
+
+1. Try the Windows app with all of this. The checklists are in the project's files, one folder for each piece of work.
+2. On Windows: Generate SSH key, Save private key and the copied password. The clipboard and the rights on the key file could not be tried in the cloud.
+3. Stories in plain words for the other templates, and a signed catalogue release for the 4 online ones that have one.
+
+No pull request is open in any repository.
+
+Old branches, looked at on 27 December. 63 branches in cloudforge-code and cloudforge-backend still hold commits that are not on `main`. Do not merge them: they are weeks behind, and what they brought is on `main` in a newer form (their lines were compared with `main`, and the main features that differed were looked up in today's code; not every line was read). They were not deleted. Two fixes of `codex/provider-setup-readiness` had never come over and are on `main` now, in the Providers view:
+
+- A provider whose fields are known but whose Windows package is missing no longer counts as ready, so Get Ready downloads it (`buildProvidersModel`).
+- A refresh asked for during a load reads again when the load ends. Before, the view could keep the providers of the architecture that was open before (`providersView.ts`).
+
+These stay out:
+
+- cloudforge-backend `claude/project-thread-1x5zzp`: rename a saved resource with a `moved` block. It has no caller, and the Studio keeps the Terraform name once it is saved.
+- cloudforge-backend `copilot/finops-cost-data-contracts`: cost records in the engine. The Studio has its own half (`costData.ts`), and nothing uses the engine's.
+- cloudforge-backend `codex/first-init-mirror-protection`: no provider package can be removed while a first init is choosing versions. A rare case, written for the old engine layout. Worth writing again, not merging.
+- cloudforge-code `fxrazor/broker-window-reload`: a reload of the window restarts the service. It would stop a deployment that is running.
+- cloudforge-code `claude/project-thread-uucbc7`: the patches recovered on 21 December. The useful parts came in with pull request 100.
+
+## The engine's own validate for agents, 27 December 2026, late evening
+
+Claude, branch `claude/project-thread-w3iepi` in cloudforge-backend, cloudforge-agent and here. Dale approved this as the first stage of the plan in the project thread about Pulumi and Terraform SDKs. The work is in cloudforge-backend (its HANDOFF.md has the details); here are only decisions 56 to 58 in docs/cloudforge/agent-and-quiz-studio.md. Merged (backend 77, agent 36, code 168), not in an installer.
+
+Good to know for the desktop: the check uses only providers from the provider store, which "Get Ready" and the Providers view fill. "Initialize & Download Providers" puts them in the project and does not fill the store, so an architecture that was only set up that way is not checked. Letting that command fill the store too is the next step here.
+
+## SSH keys and passwords, 27 December 2026
+
+Claude, branch `claude/project-thread-7cs0jh`, paired with the branches of the same name in cloudforge-backend and cloudforge-agent. Merged, not in an installer. User guide: docs/cloudforge/user-guide/ssh-keys-and-passwords.md. Reasons: decision 55 in docs/cloudforge/agent-and-quiz-studio.md.
+
+- **Studio:** `localCredentials.ts` says which fields take a public key or a password, `CredentialTools.tsx` has the buttons under them, and `StudioInputs.tsx` has them where a variable gets its value. A generated password waits until its variable is in the `.tf` file.
+- **Extension:** `credentials.ts` and `credentialsModel.ts`; the new `studioInput` actions `generate`, `copy`, `sshKey` and `saveSshKey`; SSH keys in the Project Secrets card of Cloud Accounts. The canvas never gets a secret: it receives a public key or a yes.
+- **Script:** `resources/scripts/cloudforge-secrets.ps1` and `.sh`, added to a project with **Add script to project**.
+- **Bug fixed:** `cloudForgeServiceChannel.ts` dropped the environment when a secret was stored or forgotten, so a secret for prod went to the default environment. It also refused `claimState`, so the question whose resources are deployed could not be answered. Secrets stored for an environment before this have to be stored again.
+- **Variable names:** the variable for a password field is now called after its resource (`db_password`, not `password`), so two databases do not share one by accident.
+- **Tests:** Studio, extension and service channel tests pass (6 channel tests need Windows paths). The buttons were tried in Chromium with a stand-in for the service. Not tried: the packaged app, Windows, a real cloud account.
+
+## CloudForge's own Terraform checks, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, pull requests code 163, backend 74 and agent 33. Merged, not in an installer. They also work apart. Dale chose "Build ours, keep TFLint optional". Why and how: decisions 52 to 54 in docs/cloudforge/agent-and-quiz-studio.md.
+
+- `studio/src/providerValues.data.ts` is made by `service/scripts/accepted_values.py` in cloudforge-backend (`--studio`). Do not edit it. `providerRules.ts` joins it with the older learnt rules; per argument the new one wins. `rulesForVersion` decides what counts for the version an architecture uses.
+- The forms got the lists as dropdowns, and limits of numbers and lengths of texts. With the live schema they had no lists at all before, except quick-start ones.
+- Wrong learnt lists are gone: the version of a shared image or gallery application could only be "latest" or "recent", and a few more of that kind.
+- Hand-written forms get the provider's lists at once (`setAttributeEnhancer`). Lambda offered three runtimes until its full definition was loaded, and called Python 3.14 a mistake.
+- Problems shows `DESIGN_CHECK` from the service. `syncCanvasChecks` leaves out what the service already said of the same field.
+- CloudForge no longer offers TFLint by itself. The command and the setting stay.
+- Checked: Studio 1,071 tests, extension 926, type checks, the Studio build, and 52 designs in the preview in Chromium: no new false errors. Not tried: Windows, a real model, the workbench's Problems view.
+- Refresh the lists with a new major version of a provider and before a release: it takes 15 minutes and no account.
+
+## Focus mode is Zen Mode, and the canvas uses the workbench's own functions, 27 December 2026
+
+Claude, branch `claude/project-thread-mmaqe0`. Not in an installer. Reported by Dale: Zen Mode and the Focus button each kept their own state, so after one of them the other did the opposite of what it showed.
+
+- **One state.** `src/vs/workbench/contrib/cloudForge/electron-browser/cloudForgeCanvas.contribution.ts` is the only place that knows it, read from the layout service. The extension follows through `_cloudforge.focusModeChanged` (`src/canvas/focusState.ts`) and keeps nothing itself. Do not add a flag of your own.
+- Focus from the canvas also hides the tabs and uses the full width. It no longer writes `zenMode.showTabs` and `zenMode.centerLayout` into the workspace settings, where they stayed behind when the window closed in focus mode. It survives a reload.
+- A canvas in a window of its own makes that window full screen, instead of putting the main window in Zen Mode. The state goes by editor column.
+- Opening a source file or closing the canvas leaves focus mode only when it was turned on from the canvas. Zen Mode turned on otherwise stays.
+
+The same kind of fault elsewhere:
+
+- **Edit menu** (Undo, Redo, Copy, Cut, Paste, Select All) did nothing on the canvas. It now does what the shortcut does there (`studio/src/editCommand.ts`), and still edits text when a text box has the focus. Ctrl+Y was on the Redo button's label but did not work.
+- **File > Save** did nothing on the canvas. It is now the same as Ctrl+S there. Save All still leaves the canvas alone, because the Restore Center runs it.
+- **Light and dark**: the canvas saved its look on opening and never followed the workbench again. It follows until its own button makes it different (`studio/src/canvasTheme.ts`), so an own theme for the canvas is still possible.
+- **Page panes**: hiding the last pane of a side closed the wrong side after a pane was dragged by its title. The side is now asked of the workbench.
+
+Checked in the cloud: Studio 1,024 and extension 869 tests (1 skipped), type checks, 2 new workbench tests, and the real workbench in Chromium with a stand-in canvas: Focus, Zen Mode, Esc Esc, centered layout, reload, own window, the menus. The Studio build separately for themes and edit commands. Not run: the Windows app. Dragging a page pane was not tried, only the question to the workbench. With `window.titleBarStyle: native` the Edit menu still goes the old way.
+
+## One index of a project for all agents, 27 December 2026
+
+Claude, branch `claude/project-thread-1gclim` in cloudforge-backend (merge first), cloudforge-agent and cloudforge-code. The three belong together. Not in an installer.
+
+Dale wants an agent that builds and documents a design to leave an index, so that the next agent goes on from there and spends little on looking things up.
+
+- Every agent has the tool `cloudforge_explore` now: Studio chat, CloudForge Agents (Orca), Claude Code and Codex, because all of them use the service's tools. One question returns the Terraform and the pages themselves, what they are connected to, and what a change reaches. The `version` in the answer goes straight into `cloudforge_live_edit`.
+- Without a question it is a map: the resources by file, the pages, which agent built what, what waits for a yes, and what is open or has no page yet. The instructions tell an agent to start with it when it takes over work.
+- The service makes it from the files (`service/src/project_index` in cloudforge-backend), so nobody has to keep it up. It is kept outside the project, follows an architecture through rename, delete and restore, and goes when the architecture is deleted for good.
+- In this repository only the name of the tool in the chat is new (`TOOL_LABELS` in `aiStudioModel.ts`), and decision 38 in docs/cloudforge/agent-and-quiz-studio.md.
+
+Second part, the same day. Dale: "build 5 projects and document it", the record has to live and move with the project, learn from Graphify, a graph in the activity bar, and a list of what needs work that other agents can pick up.
+
+- **Several architectures.** CloudForge's own agents make them in the open project, build in each and write a page about each. What belongs to another architecture is not drawn on the open canvas: `architectureIn` in `buildDraft.ts` reads the argument while it is being written, and `elsewhere()` in `aiStudio.ts` keeps its changes, papers and labs away. A message that asks for several puts no ready-made design on the open canvas first (`asksForSeveral`).
+- **The record of the work** is `.cloudforge/work.jsonl` in each architecture. Only the service writes it. Importing a ZIP from CloudForge keeps it (`WORK_FILE` in `projectBundle.ts`).
+- **The project graph** has its own icon in the activity bar, and "Open the graph wide" gives it a tab. It shows the Terraform, pages and notes of every architecture with their links. Search it, colour it by kind of service, architecture, part or agent, follow one item in steps, find the way between two items, open it on the canvas or in its file. Three lists: Details, To improve, Work. A point in To improve goes to the AI Studio with one button: it opens the right architecture and fills the message box, and the person sends it.
+  - Extension: `src/projectGraph/projectGraphModel.ts` (all rules, no `vscode`, tested), `index.ts` (the view and the tab). Webview: `studio/src/projectGraph/`. It draws with the page graph (`PageGraph.tsx`), so a repair there helps both. Data: `readProjectGraph` of the service.
+  - The graph beside a page and the one of the documents stay. They answer another question: what is around this page.
+  - To look at it without the app: `node build.ts` in `extensions/cloudforge/studio`, serve `dist` and open `project-graph.html` (`?dark`, `?wide`, or `?real` with an answer of the service saved as `dist/project-graph.json`).
+
+Third part, the same day. Dale sent two pictures of network graphs: go on with the design, look whether another library is better for large graphs.
+
+- **The engine stays our own, rewritten.** `studio/src/documents/graphLayout.ts` moves the dots (flat arrays and a grid) and `graphPainter.ts` draws them (one path for all dots or lines of a colour, nothing outside the window). `PageGraph.tsx` has the camera, mouse and keyboard. The documents graph and the graph beside a page use the same three files. Why no library, with the numbers: decision 42 in docs/cloudforge/agent-and-quiz-studio.md.
+- **The look.** Round dots, larger with more links, lines in the colour of the busier end, a chosen item with its links in red. Pages and notes are rings. Names come with the zoom: architectures, then the busiest item of each part, then the rest. Colours are in `studio/src/projectGraph/itemLooks.ts`; a test checks their contrast on light and dark.
+- **Exploring.** Click a colour below the graph to see only that. Shift and click a second item, or Find the way to, for the shortest way between two (`wayBetween`, which avoids resource groups). Details starts with what most is connected to (`busiest`). Arrow keys, + and -, 0 and Escape work.
+- The service sends up to 20,000 items now, or about 5 MB. Before, it was 4,000.
+- To look at a large one: put a graph as `dist/<name>.json` and open `project-graph.html?real=<name>`.
+
+Fourth part, the same day. Dale sent a Cosmograph picture and a video of a 3D knowledge graph: better controls, a 2D and 3D switch, zoom in closer, titles on and off.
+
+- **2D and 3D are one picture seen by one camera.** `studio/src/documents/graphCamera.ts` places every dot on the screen; 2D is the same camera straight in front of a flat layout. So names, the chosen item, the way between two and the colour filter work in both. No WebGL and no new library: decision 43. 2D is what opens first.
+- **3D is flown through, as in Dale's video.** Shapes are flat, filled and always face the eye, with a sign of their kind inside (`graphGlyphs.ts`). Dale does not want balls or rings. A shape and its name are as large as they are near and slide past the eye; a line stays while one passes its end (`View.line`). The wheel flies to the pointer (`View.flown`), also past what was looked at, but not out at the far side. W, A, S, D, Q and E fly, a drag turns, Shift and drag moves.
+- **Room.** `roomFor` in `graphLayout.ts` keeps items apart: Dale said they were clumped together. What much is connected to gets longer links.
+- **Lights.** Small dots run along the links, from what refers to what it refers to (`GraphPainter.lights`). They have their own canvas, so a graph at rest is not drawn again for them. In 2D only what is chosen or pointed at has them. "Moving lights on links" turns them off, and so does the system's setting for less motion.
+- **Pointing at an item** leaves only its links and shows a card: kind, name, where it is, how much it refers to and is used by, what is open, who changed it last. The card has "Go to code" and "Go to canvas", or "Open page". It waits while the pointer is on its way to it (`reaches` in `PageGraph.tsx`), and after a click it stays.
+- **A click on a block shows it in the code**, marked for a moment. The graph keeps the keyboard, and from a tab the code comes beside it. `blockLines` finds the block by its name, because the file may have changed. A double click goes close and opens nothing. "A click shows the code" in the settings turns it off.
+- **Pages are sheets of paper**, all in one colour, with a sign for their type. The type comes from the folder (`typeAt` in `pageTypes.ts`), so a page of a type outside its folder has the plain sign. The service would have to send the type to do better. Notes on the canvas are squares.
+- **Sections.** "Go into" in Details, a click on an architecture's name, a double click on its ground or a click on the small map goes into it: the rest gets faint and Details takes it apart (`sectionOf` in `projectGraphModel.ts`). Its parts work the same. Escape goes back one step.
+- **Controls** are one panel in both graphs (`graphControls.tsx`): view, titles Off, Main or All and their size, size of dots by links or by what a change reaches (`reaches`), dots, lines, arrows, spacing. Keys: 2, 3, T, +, -, 0, arrows, Escape.
+- Above 6,000 items the smallest dots are squares while the picture moves, and round again when it stops.
+- Not built: words on the lines, such as `subnet_id`. The service would have to send with each link which argument makes it.
+- Not built: a timeline of changes as in Cosmograph. Items have `changed.at`, so it is possible.
+
+Not tried: the Windows app, and a real model that chooses the tools by itself.
+
+What another agent can improve next, most useful first (the list for the service is in its own HANDOFF.md):
+
+1. Run "build 5 projects and document it" with a real model, and look at the tokens and at what stays open at the end.
+2. An agent cannot arrange or annotate the canvas of an architecture that is not open (`cloudforge_live_canvas`). Its drawing is laid out by itself when it is opened. Flow diagrams for made architectures are in their page, not on their canvas.
+3. The findings of Validate and of the review rules are not on the To improve list yet.
+4. A part of the graph cannot be folded into one dot yet. That would help above about 5,000 items, where a whole architecture is a cloud.
+5. The graph itself has no list for a screen reader. Search and the Details list are the way there now.
+
+## Session history on the canvas, a larger Restore Center, 27 December 2026
+
+Claude, branch `claude/project-thread-ttk5ws` in cloudforge-code and cloudforge-backend. Merge the backend first. Not in an installer.
+
+Dale: the canvas had a session undo and saved history in one panel, which is confusing. Now the canvas has only this session, laid out like the History panel of Photoshop, and the Restore Center has everything saved. The full story is section 11.19 of docs/cloudforge/restore-center.md.
+
+- Canvas: `studio/src/SessionHistory.tsx`, `sessionChanges.ts`, `stepLabels.ts`. Removed: `HistoryPanel`, `SessionSteps`, `StudioRestoreDialog`, `historyGraph`, `historyPanelRows` and their messages in `canvas/protocol.ts` and `canvasPanel.ts`. The Studio keeps one message, `openRestoreCenter`.
+- Restore Center: `src/history/revisionDetails.ts` (lines, canvas map, stored blocks, trail of a resource), `planPutBlock` in `bringBack.ts`, new messages in `restoreCenterPanel.ts`, the page in `restoreCenterPage.ts`, command `cloudforge.restoreCenter.cleanUp`.
+- Side bar: `src/history/historyExplorerPage.ts` (new, the page) and `historyExplorer.ts`. A row opens its details under itself. Layout changes say what they did, and changes to only the view no longer make a revision. New architecture from a revision: `src/history/newArchitecture.ts`. The story is section 11.20 of restore-center.md.
+- Service methods `planHistoryCleanup` and `applyHistoryCleanup` go through `cloudForgeService.contribution.ts`, `cloudForgeService.ts` and `cloudForgeServiceChannel.ts`. An older service answers that it does not know them; the rest keeps working.
+- Checks (cloud): Studio 1,019 and extension 890 tests pass, both type checks are clean, the service channel test has the same 6 Windows-path failures as before, and the canvas history, the Restore Center and the side bar were driven in Chromium in light and dark with a made-up history. Not run: the Windows app, a real history, a full Code OSS compile.
+- Limits: the trail of a resource covers the loaded pages, a renamed block has no single restore, there is no clean-up for a whole project at once, and an edited copy cannot be put back over the original in one step.
+- Next: run the checklist in the project files, `history-redesign/TEST-CHECKLIST.md`, in the Windows app.
+
+## Deleted projects in the recent list, and getting them back, 27 December 2026
+
+Claude, branch `claude/project-thread-lnsb4s` here and in cloudforge-backend. Merge the backend first. Not in an installer. Dale's log was full of `[SessionsRecentWorkspaces] Could not read recent workspace folders` for projects that are no longer on disk, with an `OverlayWebview has been disposed` error.
+
+- **Warnings**: the sessions list read every recent workspace file again at each change of the history. A file that is gone is now told once, at info level, and is not an error.
+- **Open Recent** (`missingRecents.ts`, `windowActions.ts`): an entry that is gone says "Not found", with Locate and Remove. Choosing it offers Locate, Recover from History and Remove from List. With two or more there is a button to remove them all. Nothing leaves the list by itself, because a drive can be disconnected. The check waits at most 400 ms and looks only at local entries.
+- **Recover a Deleted Project...** (`cloudforge.recoverProject`, `project/recovery.ts`): the service's histories outlive a project folder deleted in File Explorer. The command makes a new project from them, with its canvas and history. State, variable values, secrets, module subfolders and documents are not in a history. The dialogue says so, because deploying without the state would create running resources a second time.
+- **OverlayWebview**: a custom editor closed while its input resolved still claimed the disposed webview. `webviewEditor.ts` checks for that now.
+
+Checked in the cloud: 871 extension tests, 37 workbench tests in Chromium, the service channel test (48 of 54 pass; the other 6 need Windows paths and fail on `main` too), extension type check. The core type check shows only errors outside this change: `cloudForgeServiceChannel.test.ts` line 1930, and Electron typings that were not installed here. Not run: ESLint, the Windows app, a real deleted project.
+
+Likely small conflicts with #155 and backend #69 in the history files, `controller.ts` and the method lists: keep both sides. User guide: docs/cloudforge/user-guide/deleted-projects.md. Test checklist: project files `deleted-projects/TEST-CHECKLIST.md`.
+
+## Skills and tokens in the agent settings, and a removal that stayed in the file, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent, in the same pull requests as the TFLint work below (code 157, backend 71, agent 31). Merged, not in an installer. Each works alone, but the token savings and the removal need all three. Dale asked what uses the tokens, for switches, a graph and fewer tabs.
+
+- **Bug: "Remove X" said "On the canvas" and the block stayed in the file.** Decision 49. `applyProposalGuarded` in `learningPanel.ts`; `focused_save.rs` in the service. The question before a suggested change on the Learning page now names what is taken out.
+- **Skills and tokens** is a new page in the agent settings: a bar of what a message carries, a switch for each skill and tool, all installed ones always listed. `aiStudio/agentParts.ts`, decisions 46 and 47. The chat's meter has a button to it.
+- The page's list is in two groups, Learning and Agents, and its tab is called "Agent settings" when it shows those.
+- **The Agents window shows its name instead of one lone tab** (`AgentsWindowTitle` in `cloudForgeAiStudio.contribution.ts`). The tabs inside the page stay: they are the conversations. Only type-checked, because this container cannot start the workbench.
+- Fewer tokens: about 9,800 before the first word became about 8,900. A question about a large design gets the names of its main resources, not every block.
+- Checked: extension 875 tests, type checks, the page in Chromium in light and dark, and the real engine, service and extension together with a stand-in model (build, change, comment, remove, switches in mid-conversation). Not tried: Windows, a real model.
+- Next, decided by Dale: CloudForge's own Terraform checks. Done, see the section above.
+
+## TFLint after every change, false errors and Modified, 27 December 2026
+
+Claude, branch `claude/project-thread-qoejzb` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged, not in an installer.
+
+- False errors: the form said "Set one of http_listener or listener" for a listener in a `dynamic` block. The canvas does not show such blocks, nor lines the service hides, and the checks took them as missing. `Resource.setInFile` now names what is only in the file (`resourceValues.ts`); it is never written. Data sources were asked for the arguments of the resource, and an ARN of a policy that AWS manages was refused. In the 50 built-in templates 25 errors became 0.
+- A block from a file showed CloudForge's example for an argument the file leaves out, such as the address range 10.20.0.0/16 on a network with an address pool. It shows none now.
+- Modified compared objects, not content, so an icon that loaded late could switch it on. It now follows what a save would write, as the dot on the tab does (`canvasDiffersFromFiles`). The case Dale saw, right after opening, could not be repeated with the 50 templates.
+- "Save paused" stayed after Undo took back the edit that caused it. It goes away now.
+- TFLint runs by itself 1.5 seconds after a change (`lintAfterChange` in `extension.ts`, `lint/tflintSetup.ts`), and the command "Set Up TFLint" installs it with winget and fetches the cloud rules. It also finds TFLint outside PATH. Setting: `cloudforge.lint.automatic`. Why and how: decisions 44 and 45 in docs/cloudforge/agent-and-quiz-studio.md.
+- Checked: Studio 1026 tests, extension 870, type checks of both, TFLint itself on a sample. Not tried: Windows, the set-up command (winget, and the rules from GitHub, which this cloud machine cannot reach), a real model.
+- `scripts/hosted-refresh-verify.mjs` stops at `.selection-caption`, which the Studio no longer has. It did so before this work.
+
+## The AI starts in the background, 27 December 2026
+
+Claude, branch `claude/project-thread-jz3hjv` in cloudforge-code only. Not in an installer. Dale does not want to wait for the agents after switching to them.
+
+- `extension.ts` calls `cloudforge.aiStudio.prepare` after the startup steps, or after 30 seconds. `prepare()` in `aiStudio.ts` starts the engine, then `Agents.getReady()` starts the server and lists the open architecture. Nothing is shared and no chat opens before the window does.
+- Another architecture while nobody looks at the AI: the old engine stops at once, the new one starts when the person stays 1.5 seconds.
+- The AI Studio button in the status bar spins, warns or shows its usual icon, and the tooltip names both parts (`readiness.ts`).
+- `agentsServer.ts`: windows that open together, and a reload while the old server still closes, used to end in a stack trace ("already owns the data root"). Now the later one waits and joins. A window that joined notices when the server is gone and starts its own.
+- Setting `cloudforge.aiStudio.startInBackground` (on). Less than 2 GB free: starts when opened.
+- Decisions 50 and 51 and the times are in docs/cloudforge/agent-and-quiz-studio.md.
+
+Checked in the cloud: the extension's tests and its type check, and AI Studio's own code with the real engine and the real server (start, change of architecture, two windows, reload, close). Not tried: the Windows app, a real model. To improve next: the page of CloudForge Agents needs 2 to 3.5 seconds of its own, in the web client of cloudforge-orca. Test checklist: project files `background-start/TEST-CHECKLIST.md`.
+
+## Room for the copies of a block, 27 December 2026
+
+Claude, branch `claude/project-thread-9htdkr`, not in an installer. Reported by Dale from the template "app-gateway-waf-hub": the two copies of `app-https-only` lay on `allow-https-from-gateway`.
+
+Cause: since 151 every copy of a block with `count` or `for_each` is drawn, but a template's `layout.json` has one place per block, with rows 120 apart. A canvas saved before 151 has the same fault.
+
+- `studio/src/roomForCopies.ts` moves whole rows down and whole columns right, inside a box first and then around it. It does nothing where no copy lies on anything.
+- It runs when a template is laid out, and when the values arrive on a canvas nobody has arranged (`layoutOrigin: 'template'`). A template added to an existing design moves only its own blocks, and that design keeps its own `layoutOrigin`.
+- A canvas a person arranged is not moved. There "Make room for copies" is in the right-click menu under Arrange, only while copies lie on something. Undo takes it back.
+- A data source that `layout.json` leaves out now takes a free place in its box. Before, it could stretch a resource group over its neighbours.
+- `scripts/template-layout.ts` now counts copies too: 107 problems in the 78 templates before, 3 after. The 3 are empty subnets without a size in `hub-spoke-private-dns` and `vpc-service-controls` and have nothing to do with copies.
+- Checked in the cloud: 1,024 Studio tests, type check, and the template in Chromium with a stand-in host (values before and after the layout, both kinds of saved canvas, the menu). Not run: the Windows app.
+
+## Explanations in plain words, 27 December 2026
+
+Claude, branch `claude/project-thread-us5ke6` in cloudforge-code, cloudforge-backend and cloudforge-templates (160, 72 and 8, merged). Not in an installer.
+
+Dale does not understand most blocks of a design and asked for breakdown documents that grow. There is one dictionary of block types in everyday words (`extensions/cloudforge/src/learning/plainWords`), read by every screen. Its README says where it shows, how to add to it and how to write.
+
+- "?" in the bar of a selected block: what it is, why there are several, whether the design needs it.
+- Tab "Explained simply" in the Template Library, for every template, online ones too.
+- Page `docs/explained/What is in <architecture>.md`, command "Explain This Design in Plain Words". A new architecture from a template gets it at once. An update rewrites only "The blocks".
+- A template tells its own story in `learning.plain` (`like`, `steps`), and why a block is there in `learning.notes`. 15 built-in and 4 online templates have a story. The others show the dictionary and their notes.
+- Checks (cloud): Studio and extension tests, both type checks, the service's template tests under Wine, popover and library tab in Chromium, light and dark. Not run: the Windows app, the page inside a real project.
+- Second round, same day, same branch, cloudforge-code only. Dale found "Do I need it?" too vague and wants the official documentation, with links, Terraform included. `officialPages.ts` holds the provider's page for 392 of the 395 types, most with one sentence word for word. The popover, the library tab and the project page show it with a link to the Terraform provider's page. "Do I need it here?" now names the blocks that use the block (`studio/src/doINeedIt.ts`).
+- **Documentation hub, later.** Dale wants a proper hub that explains how to use CloudForge. [docs/cloudforge/user-guide/README.md](docs/cloudforge/user-guide/README.md) is its starting point: ready guides, guides to write with their source, and the facts it can read from code. Keep that page current with every change a user notices.
+- `node src/learning/plainWords/checkOfficialPages.ts` opens all pages and compares the sentences. Microsoft passed (95 of 95 pages). AWS was compared through AWS's own documentation service. Google and Kubernetes were read once through a page reader, and no Terraform Registry link was opened: that needs a normal internet connection.
+- Open: stories for the other templates; a catalogue release, signed on Dale's PC, for the 4 online ones. The network rules on the `endpoints` subnet of `app-gateway-waf-hub` had no effect; cloudforge-templates 9 fixed that (version 1.1.1). Not deployed to Azure.
+
+## Merged on 27 December 2026
+
+Pull requests 146 to 151 of cloudforge-code are on `main`, 65 and 66 of cloudforge-backend on `main`, and 25 to 28 of cloudforge-agent on `dev`. They belong together: build an installer from all three. Where two of them touched the same text, the agents now ask in the chat (148) and also name the numbers (151). Decisions 33 to 35 of 151 became 35 to 37 in docs/cloudforge/agent-and-quiz-studio.md.
+
+## Studio AI asks before a change, and uses the same sign-ins, 27 December 2026
+
+Claude, branch `claude/project-thread-tcgbya` in cloudforge-code, cloudforge-agent and cloudforge-backend. The three belong together. Not in an installer.
+
+Dale saw no Apply in the Studio while the agent said "press Apply", and the Studio AI answered "Claude Code is not logged in".
+
+Why Apply was missing: the change replaced a Linux VM by a Windows VM, so it took a block out and could not land by itself. For those the desktop only showed a message in the corner of the main window, which goes away. The Studio showed nothing, and a change that waited before a restart was never offered again.
+
+- `studio/src/ChangeAsk.tsx` is a dialogue on the canvas. It names what is taken out and stays until it is answered. Data: message `changeAsks`, from `showAsks()` in `aiStudio.ts`. Without an open canvas the old message comes.
+- In the chat the change is a question. `plainAnswer()` takes a bare yes or no without a model.
+- In CloudForge Agents a yes in the chat works through the new tool `cloudforge_apply_change`: the service sets `applyAskedAt`, and `agentChanges.ts` carries it out.
+- `own` on a proposal says that CloudForge started the agent. It replaces the guess from the agent's name, so Claude Code and Codex in CloudForge Agents land their changes too.
+
+Why the login was asked for: the engine starts Claude Code without user settings, and Dale's sign-in is a gateway in those settings. CloudForge Agents reads them. The engine now takes the connection settings, and only those, from the same file (`own-sign-in.ts` in cloudforge-agent), and uses the Claude account chosen in CloudForge Agents. When an account is not signed in, the chat goes on with another connected model or offers the agent settings.
+
+Checked in the cloud: 865 tests of the extension, 985 of the Studio, type checks of both, the dialogue and the chat in Chromium in light and dark, the service tests under Wine, and the real engine with the real Claude Code and a stand-in gateway in `settings.json` (fails with Dale's message before, answers now). Not tried: the Windows app, a real model, a second Claude account.
+
+Known limits: in CloudForge Agents the desktop cannot check that the yes really came from the person, so only the instructions of the agent and Undo guard that. A separate Codex account chosen there is not followed. The decisions are 33 and 34 in docs/cloudforge/agent-and-quiz-studio.md. Test checklist: project files `studio-ai-apply/TEST-CHECKLIST.md`.
+
+## Variable values and the header count, 27 December 2026
+
+Branch `claude/project-thread-69iqna`, not in an installer. Reported by Dale from the installed app.
+
+- **"This workspace is no longer active in this window"** had nothing to do with the workspace. `_cloudforge.openSourceLocation` was called without a line and column. Command arguments cross from the extension host as JSON, so `undefined` arrived as `null`, the check refused it, and it answered `SCOPE_DENIED`. Every "Open source" without a line and column failed like this. See `cloudForgeSourcePosition.ts`. When you add a command with optional arguments, accept `null`.
+- **Set value on a secret** opened the `.tf` file (and hit the fault above) instead of asking for the secret. It now opens the variable's card and asks at once.
+- **Inputs that were not undeclared**: `variableUses` counted `<resource>_<field>` for each sensitive field, also when the field already read another variable. It now follows `projectTerraform`.
+- **"No errors" with inputs missing**: the header only counted findings, and the Variables panel worked its two lists out alone. Both now read `studio/src/inputFindings.ts`, and so do Issues and Problems. Undeclared is an error, without a value is a warning with its own text in the header. These findings never hold back a save.
+- Storing or removing an input refreshes Deployment Center.
+- Checks (cloud): Studio 990 tests and extension 857 tests pass, both `tsc` clean, before and after compared in Chromium with a stand-in host. Not run: the Windows app, the workbench unit test `cloudForgeSourcePosition.test.ts` (its function was run alone), a full Code OSS compile.
+- Not looked into: why saving `main.tf` paused "to prevent removal" in that project. The guard stops an automatic save that would take blocks out of the file. Review draft shows which.
+- Limit: with `.tf.json` files, or a file that does not parse, undeclared inputs are not reported, because Studio cannot see every declaration.
+
+## Unfinished work, 26 December 2026
+
+Start here when you take over. Look at the state of each pull request again.
+
+### Merged on 26 December, all four repositories
+
+Dale asked to merge everything. Nothing of the list below waits on a PC any more.
+
+| What | Where |
+| --- | --- |
+| AI edits the canvas directly, large designs start from the library, blocks are drawn while an agent writes them, names and colours for agents, model picker, mind maps and boards from a design, display name | code `claude/project-thread-dun4ng` with #137, cloudforge-backend, cloudforge-agent #22 and cloudforge-orca #6 from branches with the same name |
+| Canvas edits survive changes in the files, a refresh with a long undo list is fast | code #141 |
+| Diagrams grow when resized, boards are renamed where they stand | code #135 |
+| Contents, folders and a Zettelkasten for documents | code #139, cloudforge-agent #21 |
+| Protected project packages | code #140, cloudforge-backend #62 |
+
+cloudforge-agent `dev` now also has the OpenCode version of 25 December, which Dale took over from the original. Our tests and `bun run smoke` pass with it on Windows.
+
+The GitHub Actions updates cloudforge-templates #2, #3 and #4 were merged on 27 December.
+
+### Merged on 26 December, evening
+
+Dale asked to merge everything and to build a new installer.
+
+| What | Where |
+| --- | --- |
+| Ask AI on the canvas and in pages, pages of the project on the canvas, search by meaning, `@` in the chat, database diagrams (ERD), feedback on clicks, the bar and the line menu in pages, more arrows, the password in the project list | code 143, cloudforge-agent 23 |
+| The AI adds a flow diagram and pages when it builds a design | code 144, cloudforge-agent 24 |
+| Run history on a page of its own, only for the open project | code 145, cloudforge-backend 64 |
+
+### Not in the installed app
+
+The newest installer is from 24 December 21:34 (code 505cd022, backend 3ac0931e, agent 6d11de6e). Nothing merged since is in it: the table above, company rules and quota (code 133, backend 57), the cloud import in four steps and for large accounts (code 134 and 136, backend 58 and 59), safer stored data (backend 60 and 61). Do not build or install before Dale asks. A build needs cloudforge-code, cloudforge-backend, cloudforge-agent and CloudForge Orca together.
+
+### Forms: the region a resource ends up in, 27 December
+
+The live lists (VM sizes and prices, VM images, disk types, AKS and PostgreSQL versions, and the AWS and Google ones) were missing for every resource that takes its region from another one, such as `location = azurerm_resource_group.main.location`. `resource.region` only holds a region typed on the resource itself. Use `resourceRegion(architecture, resource)` (`studio/src/resourceRegion.ts`) wherever a region is needed: it follows references, containers and variables.
+
+- Without a known region the form says so and links to the resource that should have one.
+- Then a "Look in" region (`LookupRegion` in ResourceFields.tsx) still fills the lists. It starts at the default region, or the region the rest of the design shares, and never changes the design. "Set on <group>" writes it to the resource that decides (`regionOwner`); it is not offered when a variable or expression decides. Do not take that message away: on 24 December it was, and a missing region then looked like lost features.
+- A value picked from a live list replaces the variable, reference or expression of the field (`pickedValuePatch`). Before, the pick had no effect.
+- "Save paused" names the resource and field that hold the save, with Show field.
+- Checked all form pull requests since 20 December (92, 94, 96, 97, 100, 104, 110, 122, 124) and every merge of the form files: all are in main. One label went back to an older version in merge 78acfbe2 ("Use inherited ..."), and is repaired.
+- Not tried: the Windows app, and a real Azure account.
+
+### Never tried
+
+Everything since 21 December was tested with unit tests, Chromium, Wine and stand-ins. Still open, most important first:
+
+1. The Windows app itself: open a project, edit, save, restore, delete and bring back.
+2. One real deployment, a drift check and an import from a real cloud account.
+3. AI chat and CloudForge Agents with Claude and ChatGPT signed in, and with an OpenRouter key. OpenCode's free models were tried in a development copy.
+4. Sharing a project with a real GitHub account, a real PDF in Quiz Studio, a real PowerPoint.
+
+Each area has a checklist in the project's files (folders named after the work, `TEST-CHECKLIST*.md`).
+
+### Waits for a decision by Dale
+
+- OpenCode's free models in CloudForge. They are off on purpose (`OPENCODE_DISABLE_FREE_MODELS`, `provider.use opencode` denied), because prompts with the design go to OpenCode's own service. They worked in a test copy with both rules lifted.
+- Live sharing between people. It needs a hosted service and accounts.
+- The next feature after the cloud import. Ideas on the list: a timer that cleans up labs, who changed a resource, agents that can read what the account already has.
+- The checks of cloudforge-agent wait for runners that we do not have, so they never run. They could move to GitHub's own runners.
+- Before an installer goes to other people: the Agents bundle holds Anthropic's Claude Agent SDK, which is not open source. Check its terms.
+
+### Known limits
+
+- Deploy takes local state only. An architecture imports from one linked subscription.
+- draw.io import reads the first page. Pasted CloudFormation becomes a drawing, not Terraform.
+- Do not add prices for each resource to the canvas again. Dale had them removed.
+
+## A form for database tables in the side panel, 27 December 2026
+
+Dale asked for a form editor for the columns of a diagram, with the options of WanderD and Supabase, from our own components. WanderD is closed source: only its ideas were used, no code.
+
+- **Form.** `TableForm.tsx` takes the place of the table settings in the side panel. On top: which table (with the number of columns) and New table. Then the name and a row for each column: grip to drag (or Alt+Up and Alt+Down), key, name, type. The arrow unfolds a column: primary key, not null, unique, auto number, array, default with the usual values for its type, points at, what happens on delete and on key change, note, duplicate, delete. Below: used by, indexes, header colour, what the table shows, note, show as SQL or DBML. A list of values has only names, notes and order.
+- **One set of fields.** `ColumnName`, `ColumnType` and `ColumnRules` also make the small panel beside a column on the canvas. The old options panel of a table (`TablePanel`) is gone.
+- **Opening.** The pencil on a table and on the bar opens the form (`openTableForm` in `App.tsx`), and moves the canvas when the panel would lie over the table. With the form open, a click on a column unfolds it there, otherwise the small panel opens. Clicking another table shows that table, but Issues, History and Deploy stay as they are.
+- **Writing.** Text is written on Enter or on leaving the field, so it is one undo step; Escape takes it back. Everything goes through the same `table`, `relate` and `relation` commands as before, so the canvas, the form, SQL and DBML stay the same thing. A name that is used twice is marked, not refused.
+- **Where.** `tableHost.ts` (what a table knows of the others, and how to open its form), `columnTypes.ts` with its test (types, default values, free names).
+- **Not checked:** Windows, the whole app. **Not built:** checks, computed columns, and changing a live database.
+
+## Tables keep their shape, canvas under the panels, refresh turns, 27 December 2026
+
+Claude, branch `claude/project-thread-pvnjhu` of cloudforge-code, with new text for two canvas abilities in cloudforge-agent on a branch with the same name. Either can be merged first. Not in an installer.
+
+- **Tables.** A database table or a Kanban board can no longer be turned into another shape, note or text, by hand or by the AI: `convertItem` in `canvasOperations.ts` leaves them alone, also in a mixed selection. The side panel shows the settings of a table instead (`TableAppearance` in `TableCard.tsx`): name, header colour with a free choice, what it shows. The bar has the header colour too, for several tables at once. `style` with a `fill` sets the header. `headerTextColor` in `shapes.ts` makes the text dark on a light header.
+- **Canvas under the panels.** The canvas stopped at an edge beside each panel, so a blank strip showed around the side panels and the AI panel. It keeps its box, so fitting and stored positions are as before, but what is drawn and the grid go on under the panels, and the gaps can be clicked and dragged. The rules start at `.is-floating > .studio-body` in `styles.css`. Do not move or widen `.react-flow__pane` itself: it holds the drawings. Up to 200 elements all are drawn; above that only the visible ones, so a drawing that is wholly in a gap can be missing there.
+- **Refresh.** The refresh icon starts to turn at once and stops after whole turns of 0.8 s (`TURN` in `working.ts`). A quick refresh only showed the pulse of the click before. With reduced motion in Windows the icon faded in and out; refresh icons now turn there too, slowly.
+- **Limit.** A table that was turned into a shape before this change has lost its columns. Undo brings it back, otherwise delete the shape and draw the table again.
+
+Checked: type check, all Studio tests, Chromium in light and dark with both side panels and the AI panel. Not checked: Windows and the whole app.
+
+## The page editor works like Capacities, 27 December 2026
+
+Claude, branch `claude/project-thread-wb40cx`, with a small pull request in cloudforge-agent. Not in an installer. Dale sent screenshots of Capacities and asked for the same behaviour, better, in place of what we had. Our own code; nothing was taken from Capacities.
+
+- **Select text**: `PageStrip.tsx`, a bar above the text with bold, italic, strikethrough, underline, further out and in, link, code, formula, colours, insert below, link to a page or resource, and AI. It waits until the mouse is let go; Esc sends it away.
+- **Colours**: `ColourPanel.tsx`, with search, the last one used (Ctrl+Shift+H) and 18 colours each for letters and background. `pageColours.ts` is the only table of colours. After a change there, paste what `colourRules` writes into `styles.css`; a test compares them. The seven old names still work. An older CloudForge shows the eleven new names as plain tags in the text.
+- **Choose a block** with the six dots or Ctrl+/: the block menu opens, and `PageDock.tsx` appears at the bottom of the tab or panel. `blockChoice.ts` holds what is chosen (a plugin), so it stays chosen through colours, moves and another kind. With a block chosen: arrows go to the next one, Shift+arrows take more, Ctrl+Shift+arrows move, Ctrl+D, Ctrl+G, Backspace, Enter back to the text, Esc lets go.
+- **Group** is new: `<!-- group -->` … `<!-- /group -->` in the Markdown. Ctrl+Shift+G lets go of it.
+- **Removed**: the bar that was always at the bottom, the old strip over text and the round colour buttons. Moving blocks to a page or a card of their own is now under Turn into.
+- **Italic was saved but could not be seen**: `font-synthesis: none` on `:root`, and our fonts have no slanted letters. `.markdown` now has `font-synthesis: style`. The same holds for any other text in the Studio.
+- The encrypted page (`secureViewer.ts`) had no rules for coloured letters; it has them now.
+- Checked: type check, 991 Studio tests, the editor in Chromium in light and dark, as a tab and in the panel beside the canvas. Not checked: Windows, the whole app, a real AI model.
+
+## The right number of things, well laid out, 27 December 2026
+
+Claude, branch `claude/project-thread-cr7a5p` in cloudforge-code, cloudforge-agent and cloudforge-backend. The three belong together; the service goes first. Not in an installer.
+
+Dale asked for 5 virtual machines and saw 1. Three causes, all fixed:
+
+1. The agent wrote `count = 5` and the canvas drew such a block as one icon. Now it draws every copy with its own name, and a tag ×5 (`copies.ts`; `hclValue.ts` works the number out, also from a variable). More than 12 copies are shown as 12 and the tag. A number that is only known after a plan, or comes from a local, shows ×n.
+2. CloudForge dropped the number before a design was built: the library has one machine in its design, and nobody compared. `cloudforge_build` now takes `quantities`, makes one block that many times with its network cards, and holds a design back once when there are fewer than asked.
+3. The agent edited main.tf itself and said that the board was not updated. Agents in the Agents window only read the short text of the MCP server. It now says first: use CloudForge's tools, and leave `.cloudforge/canvas.json` alone, because Studio keeps it.
+
+What is new for layout:
+
+- `placeInContainer` in `serviceAdapter.ts`: more of the same goes under what is there, in the same columns. Nothing that stands moves, as before.
+- `layOut.ts`: "Lay out by connections" under Arrange in the right-click menu, and `lay_out` for agents. For one box it arranges what is in it and moves the neighbours aside; for several elements it arranges those. Only when somebody asks: a saved canvas is never rearranged by itself.
+- `boardQuality.ts` measures what is hard to read. Agents get it as `layout` with op look, and after an edit that made something worse, each with the edit that fixes it (`agentCanvas.ts`).
+- The preview of a design shows ×5 and the boxes that will grow.
+
+The service has a new part, `service/src/design/`: facts of 120 resource types that the provider schemas do not have (name rules, what goes with it, one for each), and checks for names, shared network cards and overlapping subnets. How it works: "The right number, and a design that reads well" in docs/cloudforge/agent-and-quiz-studio.md.
+
+Tested: Studio 996, extension 860, agent plugin and context 70, service tests under Wine, Chromium with stand-in messages. 190 designs with one part made three times were validated by OpenTofu with the real providers. Not tried: Windows, the whole app, a real model. Pull requests 146 to 150 were open at the same time; expect small conflicts in this file, `canvas-abilities.json` and `aiStudio.ts`.
+
+## Database diagrams, feedback on clicks and the bar in pages, 26 December 2026
+
+Claude, branch `claude/project-thread-sqguli`, the same pull requests as the two sections below. Not in an installer.
+
+### Database diagrams (ERD)
+
+Compared: dbdiagram, DrawSQL, ChartDB, drawDB, Azimutt, Mermaid. What we took is the idea that the drawing and the text are one thing, dragging one column onto another to relate them, and reading several kinds of SQL. ChartDB and drawDB are AGPL: never copy their code. `@dbml/core` is Apache-2.0 but 37 MB, so the reader is our own; it was only used to check our text.
+
+- A table is a `BoardItem` with `table`, a relation is a connection with `relation {from, to, many, onDelete, onUpdate}`; the source is the side with the foreign key. The ends of the line come from the columns (`schema.ts`), so do not set them by hand. Height follows the columns, only the width can be dragged.
+- `schemaText.ts` reads and writes DBML, SQL (PostgreSQL, MySQL, SQL Server, SQLite) and Mermaid `erDiagram`. `schemaDrawing.ts` puts text on the canvas and merges it: a table that is alone on both sides counts as renamed. `TableCard.tsx`, `SchemaPanel.tsx` (the live text beside the canvas) and `RelationMenu.tsx` are what people see.
+- Ways in: the library tile Database (ERD), four templates, pasting or dropping SQL, DBML or `.mmd`, Export menu, and the AI with `write_schema`, `edit_table` and `tidy_tables` in `canvasAbilities.ts`.
+- In pages: `/erd` or Insert puts in a `dbml` block that is drawn (`schemaPicture.ts`), and Draw on the canvas makes it real tables. The document of an architecture has the diagram with a table of every column.
+- It describes a database. It does not connect to one, and it makes no migration scripts.
+
+### Feedback on clicks
+
+`working.ts`: a click pulses; a message to the desktop part carries a `work` number, and the button shows that it works from 120 ms until `workDone` comes back, at least 450 ms and at most 3 minutes. A refresh icon turns at once and for whole turns. `Loading.tsx` is the one loading line. Everything is still with reduced motion.
+
+### The bar in pages
+
+Dale likes the bar and the line menu of Capacities; ours is built from scratch.
+
+- Replaced on 27 December, see the section above. `PageDock.tsx`: a bar at the bottom of every page. At a caret it has the look of the text and Insert; with several blocks chosen it changes to Turn into, Colour, Tag, Move, Copy, Delete. It replaces the old bar at the top. Shift+click on the six dots chooses the blocks up to there.
+- `pageMenu.tsx`: the menus, with rows that open more beside them. `pageMoves.ts`: tags, and blocks as a page of their own.
+- Only in CloudForge: blocks move to a page of their own or a new work item (documents), or a card beside it (canvas), and leave a link. The text goes only after the new page is written, message `split` in `pageProtocol.ts`.
+
+Checked: type checks, 984 Studio tests and 846 of the extension, our SQL and DBML with real PostgreSQL 16, SQLite and `@dbml/core`, Chromium in light and dark. Not checked: Windows, the whole app, a real AI model, and `split` in a real VS Code.
+
+## A diagram and documents with a design, 26 December 2026
+
+Claude, branch `claude/project-thread-0m6l5d`. Dale: when the AI builds an architecture, it should be able to draw diagrams and add fitting documents too.
+
+- **What the person sees.** Ask for a design, and the answer ends with a card "Documents and diagram". On Apply the pages go into the project's documents, with a card for each and the flow diagram on the canvas. Discard drops them. Undo takes them back, except a page somebody changed in the meantime. When the message names the documents ("with a runbook"), those are written; "without docs" switches it off for that message, the setting `cloudforge.aiStudio.documentDesigns` for all.
+- **How.** The model writes `<page type="…" title="…">` blocks at the end of its answer, after the build call. No extra tool and no extra turn, and it works with every model. `src/aiStudio/designPapers.ts` decides when, tells the model how, and reads the pages. `aiStudio.ts` holds them until the change is applied (`takePapers`, `papersFollow`, `filePapers`, `withdrawPapers`). `src/documents/index.ts` writes and withdraws the files. The canvas edit `add_card` takes `file`, the path of a page of the project.
+- **CloudForge Agents.** They have file tools, so they get skill text instead: "Pages that go with a design" in `cloudforge-documentation`, and the last step of the workflow `build-architecture`.
+- **Fixed on the way.** "Build a web shop with a flowchart" was taken for a drawing only, so nothing was built (`src/canvas/drawingRequest.ts`).
+- **Limits.** Design Step by Step does not write pages. Local models and the Teach agent write them only when asked.
+- **Tested** with unit tests and the Studio in Chromium. Not with Windows, the whole app or a real model.
+
+## Search by meaning, `@` in the chat, the line menu, arrows and the password, 26 December 2026
+
+Claude, the same branches as the section below, and the same pull requests. An older engine or desktop part works with a newer one: what it lacks is left out. Ideas came from AFFiNE and Capacities; no code was taken from them.
+
+- Chat: `@` in either chat lists project pages, canvas notes and elements (`mentionAt`, `mentionsFor` in `src/canvas/studioAi.ts`). A page that is added goes along whole up to 12,000 characters, 40,000 for all of them. The rest of the documents still come in as passages.
+- How full the chat is: `ChatMeter.tsx`, from the engine's own count (`usage` in cloudforge-agent `packages/cloudforge/src/studio.ts`). Sum up now and Start a new chat are in its menu. After a summary the engine's context starts at the summary, so `conversation()` reads the whole chat for the person, and the desktop part sends the map and the pages again.
+- Search by meaning: `src/documents/meaning.ts` with the model in `search/` (4.1 MB, MIT, English only, `search/README.md` says how it was made). `passages.ts` joins it with the word search. On 24 made-up pages, questions with other words than the page: 8 of 20 found with words only, 16 of 20 together. Same words: 10 of 10 both ways. `media/` is build output and ignored by Git, so do not put such files there.
+- Pages: `pageLines.ts` has the rules for a line, which is a block or one item of a list. The + adds below (Alt adds above), the six dots open Turn into, colours, columns, move, duplicate and copy, and dragging to the right edge of a block puts the line beside it. The handle has to stay in the page during a drag, or the drag stops.
+- New in the Markdown, all readable elsewhere: columns `<!-- columns 2 1 -->`, `<!-- column -->`, `<!-- /columns -->`; formulas `$x$` and a `math` code block; diagrams in a `mermaid` code block; another page with `![[Page#Heading]]` alone on a line. mermaid and katex load only when a page needs them.
+- Arrows: `studio/src/arrowHeads.ts` has 28 line ends in three groups and 6 line styles, also in draw.io import and PowerPoint export. An older version shows an unknown end as a plain arrow. Lines from 9 to 12 px could be chosen but were dropped; that is fixed.
+- Password: Protect Project with a Password is a lock in the Projects list, in the right-click menus and on the project page. It saves the encrypted `.cfpackage` from the section on protected packages. The project folder on this computer stays open and unlocked. Locking the folder itself is not built.
+- Checked: type checks, 1,805 unit tests in the extension and 74 in the engine, Chromium in light and dark, `canvasLink.ts` in a real VS Code on Linux. Not checked: the whole CloudForge app, Windows, a real AI model, the lock buttons in the app.
+
+## Ask AI on the canvas, and project pages on the canvas, 26 December 2026
+
+Claude, branch `claude/project-thread-sqguli`, with a skill text on the cloudforge-agent branch of the same name. Either can be merged first. Not in an installer. Ideas came from AFFiNE, Capacities and Notion; no code was taken from them.
+
+- Ask AI is on the toolbar of every item. `studio/src/askAi.ts` decides which questions fit the selection, `AskAi.tsx` puts the box beside it. Continue in Chat tags the items; the tags are sent as context with each message.
+- In pages (`studio/src/pageEditor`): Ask AI on selected text with Replace, Insert Below and Try Again, text and background colours, toggles, several blocks at once.
+- Decided by Dale: a page is one file of the project, and a canvas card shows that file. The card holds a copy of the text in `doc.body` so that search and exports can read it, with the path in `doc.file`. The file wins. `src/documents/canvasLink.ts` is the host side, `studio/src/projectPages.ts` the Studio side.
+- A write names the text it started from. If the file says something else by then, the write is refused and the card shows the file. A card that never showed the current file, for example a pasted one, never writes. While a page is saved, its canvas hears nothing of it, or slow saves would bring older words back.
+- The property `architecture` holds one name or a list. Renaming an architecture renames it in the pages. Deleting one keeps the pages, marks the name as deleted, and offers to keep the notes that were only on its canvas.
+- What the AI gets: a short map of the documents (`documentMap`), sent when it changed, and the passages that fit the question (`passages.ts`). The search is on words and on meaning, on the computer itself, so no text goes to an embedding service (see the section above). Tagged items, linked pages and pages of the open architecture count more.
+- Checked: type checks, unit tests, Chromium in light and dark, and `canvasLink.ts` with `documentsView.ts` inside a real VS Code 1.151 on Linux. Not checked: the whole CloudForge app, Windows, a real AI model.
+
+## Run history in the Deployment Center, 26 December 2026
+
+Claude, branch `claude/project-thread-2wzws2` in this repository and cloudforge-backend. Merge the backend first; both are needed. Not in an installer, not tried in the Windows app.
+
+- The side panel shows active shared runs only, and one line with the last run and "Run history (N)". That opens the **Run history** page of the Deployment Studio (`studio/src/deployPlan/RunHistory.tsx`, rows and details from `src/deploy/runHistory.ts`): find, filter, details, delete.
+- The coordinator keeps the runs of every project on the PC. The broker (`cloudForgeServiceChannel.ts`) asks the window's own service for the open project's architectures (`identifyDeploymentArchitectures`) and lists and deletes only those. A page can never name architectures itself. Closing the app still lists every run, to cancel active ones.
+- The id is a hash of the folder's identity, so runs follow a moved or restored architecture, and a new project in the same place does not get the old runs.
+- Deleting removes the record only, never cloud resources, state or files. Runs that are active, interrupted or need reconciliation stay. A batch goes only when all its architectures are in the open project.
+
+## Unsaved canvas edits survive changes in the files, 25 December 2026
+
+Claude, branch `claude/project-thread-5v0zrg`, on top of `claude/project-thread-dun4ng`. Only this repository. Not in an installer. It is step 1 of the design "Live canvas sync for CloudForge", which takes ideas from tldraw's documentation and none of its code.
+
+- A resource, variable or output that was edited on the canvas and then deleted in the files stays, and Studio asks: "Keep it" or "Delete it". Before, the edit was gone and undo was empty. Keeping it writes the block again with the next save. Only what a save writes counts as an edit, so something that was just moved still goes.
+- While the question is open, `withUndecided` (`studio/src/sourceConflicts.ts`) puts the old block back into the base of each refresh. A block that is cut in one file and pasted into another therefore gets the canvas edit back, merged field by field. Use `refreshConflicts` for a new kind of refresh; it returns the conflicts and the base.
+- Variables, outputs, lines and drawings merge field by field, as resources did (`historyRebase.ts`). A field that both sides changed is a question for variables and outputs. For lines and drawings the canvas wins.
+- `openConflicts`: undo of the edit takes the question away, redo brings it back.
+- `acknowledgeSaved`: typing on while a save lands is not a conflict with your own save.
+- Fixed on the way: a new name for a resource that was not saved yet gave a false conflict on every refresh, because the graph arrives with the Terraform name first.
+- The other way round, something deleted on the canvas and changed in the files comes back without a question, as before.
+- A refresh with a long undo list is fast (own commit). Undo steps stay whole states, but they share their entries: `snapshotRebaser` works out once what the refresh changed, and `remember` merges or renames each entry once for all steps. With 100 steps, in a cloud container: 1,000 resources from about 450 ms to 45 ms, 2,000 from about 870 ms to 110 ms. So never write into an entry of an architecture that is in the history; make a copy. What undo does is unchanged: 30,000 random histories gave the same result with the old and the new code.
+- Decided by Dale on 25 December: Ctrl+Z keeps taking back the latest edit, also when an agent made it. No separate undo for agents. The next step of the design is sending differences only; it is not started.
+- Checked: type check, all Studio unit tests, and the three ways out in Chromium with made-up messages. Not tested: the Windows app.
+
+## Protected project packages, 25 December 2026
+
+Claude, branch `claude/project-thread-96r7ea`, paired with the cloudforge-backend branch of the same name. Merge the backend first; an older engine does not know these methods. User guide: docs/cloudforge/user-guide/protected-package.md.
+
+- File menu, the Projects view menu and the start page: Save Project as Protected Package, Open Protected Package. One `.cfpackage` file, encrypted with a password.
+- `extensions/cloudforge/src/sharing/projectPackage.ts` has the questions, `packageModel.ts` the pure rules. The Rust service does all encryption.
+- `cloudForgeServiceChannel.ts`: Electron main shows the save and open dialogs, so the extension never sends a path. The chosen package is remembered for the window, so a wrong password asks only for the password.
+- Double-click needs the file association in `build/win32/code.iss`, so a new installer. Windows then shows the open dialog on that file, which is one more click.
+- Share Project now also keeps `*.cfpackage` out of Git.
+- Checked: type checks, all extension tests, the broker tests (the 6 that need Windows paths fail here, as before). Not checked: the windows and questions in the app itself, real Windows, the installer.
+- Idea, not started: add the rules that keep `.tfvars` and state out of Git when a project is made, not only in Share Project.
+
+## A display name again, 25 December 2026
+
+Dale asked for the separate names back, because people who only want another word on the canvas would rename, and so replace, the real resource. This changes "One name per resource" of 24 December.
+
+- The form has "Name" (in the cloud) and below it "Display name" (`resource.label`, canvas only). The Terraform name stays in the details of the form.
+- `resourceTitle` shows the display name if there is one, otherwise the name in the cloud (`cloudName`). Pointing at a block shows the name in the cloud. An address sent by the service still does not count as a display name.
+- Double-click in the technical graph changes the display name only. Before it changed the real name.
+- When an AI renames a resource it still changes the name in the cloud, with the warning, and a display name follows.
+
+## Agents on the canvas, as on a shared board, 25 December 2026
+
+Dale asked for "multiplayer boards" as in Miro: a fleet of agents that edits one architecture at the same time, and that you can see doing it.
+
+- Every agent has an arrow on the canvas with its name and colour (`AgentPlayers.tsx`). It goes past each block of a change and waits at the last. The list on the right names everyone who works on the architecture; a click follows that agent until you move the canvas yourself.
+- The host sends `players` next to `marks` in the `canvasAgents` message (`canvasPlayers` in agentsModel.ts). An agent stands at what it changed last, or at what it claimed since. One that only looked around goes again. What an agent drew is known by the canvas only, so App.tsx keeps that (`agentDrew`).
+- In a team build of the AI chat (`cloudforge_project`) every Builder has an arrow, and its blocks have its colour. `teamOf` in buildDraft.ts reads from the plan who writes which address.
+- While agents work, new blocks fade in one after another (`LiveAgentPlayers`), containers first. This does not wait for the news of who changed them, because the design can arrive first. With reduced motion in Windows nothing moves.
+- A block has no name tag while the arrow of its agent is on the canvas, and the hint about organising main.tf waits until the agents are done, because it covered the news.
+- Tried in a development copy: three agents on a free model built a network, storage and monitoring on one architecture at the same time, then added more in one edit each, without errors. The team build was tried with a scripted model, because the AI chat has no free model.
+- #137 is merged into this branch, so blocks that were there already stay where they are: none moved in a development copy when a second agent added four blocks.
+- With #137 the top bar said "Modified" after every change from outside, though nobody had edited. `placeOnCanvas` hands `rebaseHistory` a copy of the base, which it compared by identity, so the canvas kept its own order of blocks. It compares the contents now.
+- Live editing still ends when CloudForge closes. Editing together with a person on another computer does not exist.
+
+## Mind maps and Kanban boards from a design, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a small change in cloudforge-agent. Dale: like in Miro, the AI can be asked for a mind map or a Kanban board based on the design.
+
+- "Make a mind map of this design" and "make a Kanban board from this design" need no model. `designDrawingAsked` (`src/canvas/drawingRequest.ts`) recognises the question in the AI chat, the canvas box and CloudForge Agents, and `designDrawing` (`studio/src/designDrawings.ts`) draws it: the map by provider category and container, the board with a card for every resource. Agents have the same as the canvas edit `draw_design`.
+- For any other drawing, such as the risks or a flowchart, the model answers with Mermaid text and CloudForge puts it on the canvas as editable elements. `studio/src/mermaid.ts` reads `mindmap` and `kanban` too.
+- An agent without live editing can only leave its drawing as edits in a canvas comment, where it waited for Apply. A new comment whose edits only add to the drawing (`onlyDraws` in canvasComments.ts) now goes onto the canvas at once. It follows `applyDirectly`, and it does not happen while an agent that a person connected themself has access. Edits that change a resource or something that was there already still wait for Apply.
+- The view moves to a new drawing, and Undo takes it back.
+- A board stops growing at 1000 high and its columns scroll. A picture or an export still shows every card.
+- Known limits: a mind map holds 300 nodes. Sequence diagrams are drawn as flowcharts. The agent still writes "Press Apply" when its drawing has landed. The ability list in cloudforge-agent (`canvas-abilities.json`) must go along, or agents do not know `draw_design`.
+- Checked in a development copy of the Windows app, on a design with 55 blocks: the mind map, the board and Undo in the AI chat, the mind map and a flowchart in CloudForge Agents, and a board that the free model Big Pickle made there. All extension and Studio tests pass. Not tested: Claude and ChatGPT, and the last small change to the height of a board whose cards have notes, which only the tests cover.
+
+## A wide model picker, and changes from CloudForge Agents land by themselves, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Dale: the list of models at the top of the window is too small for so many models, and the free models may be used for testing.
+
+- `src/aiStudio/modelPicker.ts` draws the picker: search, sources with counts (all, free, on this computer, each provider), and models by maker with context size and price. `pickModel` in aiStudio.ts opens it for the chat, the canvas box, the helper model and comments on the canvas. Only an offered value is accepted.
+- An extension cannot open an editor as a dialog, so `_cloudforge.moveToDialog` (`cloudForgeAiStudio.contribution.ts`) moves the page into the workbench's modal editor part.
+- The picker shows all models of a connected OpenRouter account. Choosing one that the model lists leave out adds it to `cloudforge.ai.openRouter.models` and waits until the engine has it (`addModel`).
+- Claude, ChatGPT and other models that the engine calls itself do not pass our model bridge, so nothing noticed what they made in the Agents window: a change waited until somebody pressed Refresh. `agentChanges.ts` now looks every 2 seconds while CloudForge Agents runs. A safe change by CloudForge's own agent goes onto the canvas with Undo, following `applyDirectly`. Everything else gives a message with Put on Canvas and Show Change. That includes every change while an agent that a person connected themself has access, because such an agent was promised only to propose.
+- `STUDIO_ACTION` in `src/canvas/protocol.ts` missed `chooseModel` and `changeUndo`, so the model button and Undo did nothing in the chat on the canvas. A new button there needs its action in that list.
+- Warnings in the AI chat had grey text on amber. They now take the text colour that belongs to the background.
+- Known limit: the agent still writes "waiting for your Apply" when its change has landed, because the service answers it before the change lands.
+- Checked in a development copy of the Windows app: choosing from the chat and from the canvas box, Escape, a free model that built a key vault (on the canvas 25 seconds after asking), and Undo. The picker page alone was checked in Edge with OpenRouter's public list of 398 models, dark and light. All extension tests pass. Not tested: a connected OpenRouter account, so adding a model there is untried, the pickers for the helper model and for comments in the app, and changes made with Claude or ChatGPT.
+
+## Choose a project and architecture in one list, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a change in CloudForge Orca. Dale: opening the agents app must be a case of choosing a project and an architecture and building there, with the canvas always linked.
+
+- `src/project/places.ts` finds the projects (the open one and up to 20 opened before) and `src/aiStudio/placesView.ts` draws the one list for the Agents window and the AI chat. A page can only choose what its list offers.
+- Another project opens in its own window, or comes to the front when it is open already. `openPlace` leaves the choice in `globalState` for that window (`cloudforge.nextPlace`, 5 minutes); `arrive` there opens the architecture and then the agents or the chat.
+- The Agents window follows the open architecture (`followAgents`), and the canvas follows a click in its left list. That click needs CloudForge Orca with `cloudforge-agents-place`; with an older build only the list works. What CloudForge itself brought to the front comes back once as an echo (`brought` in agents.ts) and is not a choice.
+- Every Agents page shares one server, so bringing something to the front moves the pages of other CloudForge windows too. Such a window says so, and gets its own architecture back when it has the focus.
+- The columns of a project go to its main window (`_cloudforge.applyEditorGrid`, `_cloudforge.readEditorGrid`). `vscode.setEditorLayout` uses the window in front, so the Agents window got the columns, and a project could be saved with empty ones.
+- Known limits: clicking an architecture of another project in the left list does not open that project. Live editing is allowed for each architecture, so it is off after a switch. Architectures shared before stand outside a project in the left list until they are opened again.
+- Checked in a development copy of the Windows app with two projects: both lists, the left list, another project closed and open, a restart. All extension tests pass. Not tested: "Open another project…", "New architecture…" and "New project…" from the list, a window without a project.
+
+## Every agent has its own name and colour, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`, with a change in the service (`fXrazor/cloudforge-backend`, `service/src/live/mod.rs`, same branch name). Dale: agents that edit need a random name and colour, and it must say which agent made an edit.
+
+- The service gives each agent process a random part for its name ("Claude Otter", "CloudForge Pelican"). It is on live edits, on proposals (`origin` is `mcp:<name>`), in the history and in the answer of `cloudforge_build`. With an older service the desktop shows the name of the shared access instead.
+- `AGENT_COLOURS` in `agentsModel.ts` has twelve colours; `agentColour` starts from the name and skips colours in use. `studio/src/styles.css` has the same list and a test compares them.
+- A proposal that goes onto the canvas is marked too, also without live editing: `applyProposalGuarded` compares the files before and after (`touchedBlocks`) and tells `Agents.landing` just before the files change.
+- Chats of one CloudForge Agent process share a name, because they share one connection to the service.
+
+## Plain build requests without a model, 25 December 2026
+
+Claude, branch `claude/project-thread-dun4ng`. Dale: "build a VM" in CloudForge Agents took minutes, also with small models.
+
+- `src/aiStudio/directBuild.ts`: a message that asks for one resource and nothing else ("build an azure vm", "add a key vault") is answered in the model bridge, without a model. It takes the resource and what it needs from the library, uses the resource group and subnet that are there, and makes the `cloudforge_build` call itself. Anything it is not sure about goes to the model: extra wishes, a second network, a name that would be there twice.
+- `DirectLane` puts a stored change on the canvas when the person asked for it, under the same rules as the chat (`cloudforge.aiStudio.applyDirectly`, no findings, nothing removed, no unsaved work).
+- Other build requests in the Agents window get what the library has for the resources they name. What is added to a message stays in later requests, or a model on this computer reads the whole conversation again.
+- `OPENCODE_DISABLE_AGENTS_SKILLS` keeps the person's own skills for other tools out of the instructions. An agent chat that was open before keeps its long instructions; a new chat has the short ones.
+- ChatGPT and Claude subscriptions do not go through the bridge. They get the shorter instructions, not the direct build.
+
+## The canvas stays put when the design updates, 25 December 2026
+
+Claude, branch `claude/project-thread-qxp1vx`, only this repository. Dale: the canvas refreshes or moves when the design is updated.
+
+- The service numbers resources by address, so one added resource renumbers the ones after it. `shownUnderNewIds` in `studio/src/glide.ts` matches what is shown to the new ids by address; before, every element slid in from a neighbour's place. Never compare two versions of the canvas by id alone.
+- `placeOnCanvas` in `serviceAdapter.ts`: places are not in the files, so on a refresh the canvas decides them, for both sides of the rebase. New resources are laid out beside what is on the canvas now, not beside the last save.
+- `liveProjection`: going from unsaved text to saved files is one step now (the refresh that follows), and the file baseline gets the same new ids as the canvas.
+- The view: `showPart` in `fitCanvas.ts` moves it only as far as needed to show what was added (templates, pasted Terraform). An AI draft leaves the view alone when something is drawn already; the bar has a Show button. On an empty canvas it follows, animated.
+- Panning and zooming are saved on their own, and a refresh of the same architecture no longer applies the host's older copy of the view or of the side panel.
+- Known: a container that grew for unsaved text that is then thrown away keeps its larger size.
+- Checked: type check, all Studio tests (new: `canvasStaysPut.test.ts`), and each case in Chromium with simulated host messages, before and after. `scripts/hosted-refresh-verify.mjs` stops at the selection caption, on main too. Not tested: the Windows app.
+
+## Diagrams grow when they are resized, 25 December 2026
+
+Claude, branch `claude/project-thread-f4xxo7`. Studio only. Dale: a tree diagram kept its size and only shifted when its corner was dragged, unlike Miro.
+
+- Cause: a mind-map node is always as big as its text. The resize command set the box, then `settleMindMaps` sized it to the unchanged text again. `scaleMindNodes` in `studio/src/mindMap.ts` now scales the text, and `mind.scale` (saved on every node) scales padding, corners and the room around it. New nodes take the scale of their parent.
+- Resizing several elements also scales the text of shapes, line labels, bends and loose line ends. Notes that size their own text, frame titles, and the borders and lines of ordinary shapes stay as they are.
+- `DesignCanvas` shows the real result while a corner is dragged (`resizePreview`), from the same command as when it is let go. Nothing is written until then, and it is one undo step.
+- Same width or height leaves mind-map nodes alone; it used to shift them.
+- Checked: type check, all Studio unit tests, dragging in Chromium. Not tested: the Windows app.
+
+## Boards are renamed where they stand, 25 December 2026
+
+Claude, same branch and pull request as above. Dale: a Kanban board could only be called "Kanban board". Renaming was a double-click that nothing mentioned.
+
+- `studio/src/InlineName.tsx` is the one field for names on a board: click the name of a selected board, double-click it, or use the pencil. Column names use it too. Lane titles in swimlanes also open with a click.
+- The selection bar shows the name of a board or of swimlanes instead of what it is.
+- Edit from the keyboard or the menu now renames a Kanban board (`editToken`); before, it did nothing.
+
+## Documents: layout, contents, folders and Zettelkasten, 25 December 2026
+
+Claude, branch `claude/project-thread-2ix1ig`, paired with a skill text change on the cloudforge-agent branch of the same name (either can merge first). Dale asked for a better layout of the Markdown documents, a Zettelkasten, a table of contents from the headings, and directories. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- `studio/src/documents/Contents.tsx` makes the contents from the headings of the open page. Nothing is written to the file.
+- `src/documents/zettelkasten.ts` holds the rules: Luhmann numbers (1, 1a, 1a1), the note tree and the box. A note's parent is its `follows` property, else its number. The number is the property `id`, given in `documentActions.create`. `studio/src/documents/Notes.tsx` draws it.
+- Folders: `documentIndex.ts` lists real folders, empty ones too. Rename, drag and move all go through `relocate` in `documentActions.ts`, which rewrites links with `relinkPage` in `pageModel.ts`. A page name used twice gets a link with its folder.
+- `plainScalar` puts quotes around a value such as `1e2`, which YAML reads as a number.
+- Checked: type checks, all Extension and Studio tests, the pages in Chromium in light and dark, and the built extension in VS Code 1.151.1 on Linux (new folder, rename and drag of a folder with a page open, move, make permanent, continue). Not tested: deleting a folder, the Windows app. Not in an installer.
+- Next: Dale tries it, then merge.
+
+## Import from large cloud accounts, 25 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale has thousands of resources in Azure and asked for better discovery, an easy selection and a scope. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- `studio/src/cloudImport.ts`: `cloudFacets` (filters with counts), `cloudGroups` by group, type or region, and `alsoUsed`, which finds resources that the reviewed Terraform names by ID but that were not picked. It needs no extra question to the cloud.
+- `CloudImportDialog.tsx`: groups start closed above 60 rows and show 100 rows at a time, so 4,000 resources open in under 0.2 seconds.
+- Limits: 10,000 rows and 500 resources at once. 500 is in four places: `cloudInventory.ts`, `cloudForgeServiceChannel.ts`, `cloud_import/mod.rs` and the protocol file. `planPastedTerraform` has wider limits for text from the cloud.
+- Dale pointed to Terraform's query files (`.tfquery.hcl`). Checked with the provider schemas: AzureRM 5.16 lists 61 of our 224 Azure types, and `azurerm_virtual_network` needs a resource group for each question. Not in OpenTofu 1.13. So the list stays on Azure Resource Graph.
+- One architecture imports from the linked subscription only. Importing from several needs provider aliases with a link of their own (`setCloudConnection` with `alias`); not built.
+- Checked: type checks, all Studio and extension tests, the broker tests (the 6 that need Windows paths fail here, as before), the window in Chromium with 4,248 resources, light and dark. Not tested: the Windows app, a real cloud account.
+
+## Import from the cloud in four steps, 25 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Dale: bringing in resources from a cloud account must work properly and have a clear workflow. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- `studio/src/CloudImportDialog.tsx` has the steps Account, Resources, Review and Deploy. It stays mounted while it is closed, because reading goes on; it opens again when the review is ready. `turn` starts it again.
+- Reading and adding are now two messages. `importFromCloud` is answered with `cloudImportReview` and writes nothing. `addCloudImport` names the review by its id; the host keeps the Terraform (`cloudImports` in extension.ts) and refuses when the files changed. The native confirmation is only for pasted Terraform now.
+- Also opened from the library, from Cloud Accounts and by the command `cloudforge.importFromCloud`, which takes a cloud as its argument.
+- Decided again after looking at the documentation: Terraform's own import blocks stay the base. `terraform query` is not in OpenTofu and lists 23 of the 40 Azure types that we had. Terraformer was archived in March 2026. Azure Export for Terraform is Azure only; the backend uses its table of types.
+- Checked: type checks, all Studio and extension unit tests, the window in Chromium. The Terraform from the real AzureRM provider and a stand-in for Azure went through this code and was deployed: 9 imported, 0 changed. Not tested: the Windows app, a real cloud account.
+
+## Company rules and quota before a deployment, 24 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. Not in the installer of 24 December. User guide: docs/cloudforge/user-guide/check-before-deploying.md.
+
+- `src/deploy/planChecks.ts`: checks what the service sends and has all the wording. Findings join the plan's `diagnostics`, so Studio, Deployment Studio and the log show them without changes there.
+- A plan can now have the status `denied`: no token, nothing to approve. The Deploy panel then lists the rules that stop it.
+- `checkLimits` in extension.ts asks for the quota after the plan is shown. It never holds up or stops a deployment.
+- Command `cloudforge.deploy.companyRules` (`src/deploy/companyRules.ts`) adds `resources/policies` to a project and opens the settings. It never overwrites rules. `company.schema.json` gives help in the editor. A new setting must be in all three files; a test checks that.
+- When you change `company.rego`, try it with the real engine (Regorus, in the backend). It is stricter than Open Policy Agent in two places: a function without a body needs `:= true`, and patterns have no `\d`.
+- Checked: type checks, all extension tests, the broker tests (the 6 that need Windows paths fail here, as before), the ready-made rules with Regorus, and the panel in Chromium. Not tested: the Windows app, a real cloud account.
+
+## One look for the screens built apart, 24 December 2026
+
+Claude, branch `claude/project-thread-vud3p7`, only this repository. Dale asked for more refinement of the interface before the next installer.
+
+- `studio/src/controls.css`, last block: where the chat bar and its suggestions sit. The container for its size rules is `.canvas-shell`; the bar is not inside `main.canvas`. It no longer covers the zoom buttons, also on a narrow canvas.
+- Connection dots of the selected element are drawn once more above everything (`PortsAbove` in `ResourceNode.tsx`), so an item on top does not hide them. A line released on the middle of an element connects to it; before, it opened the menu for a new element.
+- `StudioTheme` and the editor theme `auto` (`editor-appearance.ts`): the code editor follows the light or dark look of Studio. A theme somebody chose stays.
+- Explanations moved from the panels into tooltips or closed sections: form, code, variables, outputs, issues, next step, relationships. The cost block in the technical workspace is gone. Components and Modules are two buttons in the library.
+- Agent settings: grouped as "With an API key", "On this computer" and "Added by hand". The tabs are now "Skills" and "Connect other agents".
+- Template Library: one row of filters, the guide is closed, "Open templates folder" is only on the shelves. Deployment Studio: one toolbar row; Fit is with the zoom buttons.
+- Checked: type checks, all Studio and extension unit tests, and each screen in Chromium. Not tested: the Windows app. The CloudForge Agents window is in another repository and did not change.
+
+## Import from the cloud, 24 December 2026
+
+Claude, branch `claude/project-thread-0kg46x`, paired with the cloudforge-backend branch of the same name. Merge the backend first. User guide: docs/cloudforge/user-guide/import-from-the-cloud.md.
+
+- Studio: `studio/src/CloudImportDialog.tsx` with its rules in `cloudImport.ts`. Opened from the Export menu, and from the prompt bar while the design is empty. Messages `requestCloudResources` and `importFromCloud`; the second is answered with `addTerraformResult`, like pasted Terraform.
+- Host: `src/canvas/cloudInventory.ts` checks both directions. The text from the service goes through the same path as pasted Terraform (`confirmTerraform` in extension.ts), with `fromCloud`, which keeps the `import` blocks and puts each one under its resource, also when the name had to change.
+- `import` is an action of its own in the plan, the deployment views and the technical graph. Before, a plan with only imports was shown as "no changes" and could not be deployed.
+- Fixed: "Use an existing Azure resource" never worked in the app. The broker (`cloudForgeServiceChannel.ts`) refused every resource type, because its check did not allow the slash in `Microsoft.Compute/disks`.
+- Checked: type checks, all Studio unit tests, the broker tests (the 6 that need Windows paths fail here, as before) and the window in Chromium, light and dark. Not tested: the Windows app, a real cloud account.
+
+## Whole projects, OpenRouter, own agents, CloudForge Orca, 24 December 2026
+
+Claude, branch `claude/project-thread-w3qze1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/cloudforge-orca, documentation only there). Not in an installer. Code, agent and backend belong together. Background: docs/cloudforge/extending-our-agents.md (how to extend both forks) and agent-and-quiz-studio.md, decisions 24 to 30.
+
+- Dale: our OpenCode and Orca must stay easy to build on, OpenRouter's models and useful agents belong in, and an agent asked for it builds a project from start to finish, fast.
+- `cloudforge_project` (agent, `cloudforge-plugin/project.ts`) starts one Builder per part at the same time. The service keeps parts and joins them (`live/parts.rs`). After a mistake only the wrong blocks are sent again.
+- The canvas draws all Builders at once (`buildDraft.ts` follows several calls). A Builder's call must be settled with `isPart`, otherwise parts wipe each other's drawing.
+- `src/ai/openRouter.ts`: list with prices read from OpenRouter, routing, only providers that keep nothing. Helper model for the Builders in Agent settings.
+- New Troubleshooter agent. Agents a person adds are Markdown files in `my-agents`; they can switch tools off, never on.
+- Asked to build with nothing open, the chat offers a new architecture or project and puts the request in its message box.
+- The fork of Orca is now called CloudForge Orca in documentation. Users still see "CloudForge Agents". Internal names stay, for merging. The GitHub repository gets its new name from Dale; the old address keeps working.
+- Speed with a stand-in model: a web shop with 25 resources 37 s before, 21 s now; with one mistake 74 s before, 27 s now.
+- Not checked: the Windows app, a real model, a real OpenRouter key.
+
+## What a deployment changes, before it runs, 24 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, paired with the cloudforge-backend branch of the same name (both belong together). Merged in the evening of 24 December (code 121, backend 52), not in an installer. User guide: docs/cloudforge/user-guide/deployment-changes.md.
+
+- The service returns `planned`: the old and new value of each setting. `src/deploy/cloudDrift.ts` reads it strictly (`parsePlanned`), `studio/src/deployChanges.ts` picks the newest answer (check of the cloud, deployment plan or preview) and turns it into a list. Values are not written to workspace storage: `extension.ts` takes `planned` off before it saves a running deployment.
+- Technical view: the `plan` overlay is "Changes before deployment" now. Cards show the first settings with old and new value (`cardLines`, `lineText`), the list beside it is `studio/src/changes/ChangesPanel.tsx`. The same panel holds Keep and Ignore from `CloudChanges.tsx`. The exported image shows the values too. No new window, on Dale's wish.
+- Deployment Studio (`deployPlanModel.ts`, `deployPlan/`): more than 36 nodes gives small cards in blocks side by side (`placeBeside`), up to 600 nodes. Copies of a resource are one node. Resources in modules and resources that are no longer in the design are drawn; before, they were only in the list. Three expectations in `test/deploymentCenter.test.ts` changed for that.
+- `planCheck` has a `note` when a plan has more changes than are listed. It is shown above the graph.
+- `cloudLinks.ts` builds the links to the Azure, AWS and Google pages of a resource. The addresses follow the providers' documentation and were not tried with a real account.
+- Checked in a browser with a made-up design of 209 resources and a plan of 369 changes, light and dark. Not tested: the Windows app, a real cloud account.
+
+## Template Library for work, deployment guides, questions written by AI, 24 December 2026
+
+Claude, branch `claude/project-thread-7u02f9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (backend 51, agent 16, code 120), not in an installer. Background: docs/cloudforge/template-library-2.md and agent-and-quiz-studio.md, decisions 22 and 23.
+
+- Dale: no built-in question bank, the AI writes the questions, a PDF can become a bank, and the library is for quick starts and work with facts from the cloud documentation.
+- `src/learning/questionWriter.ts` writes and checks questions; `src/aiStudio/studyFlow.ts` drives it. `quiz.ts` keeps only scoring helpers.
+- 88 templates, 8 of them new. Every one that is not a lab was compared with the official pages; the list is in template-library-2.md.
+- `src/templates/templateGuide.ts` writes the deployment guide. `activateDocuments` has `guide()` and `open()` for it; it never overwrites a page.
+- Library: work templates first, study labs on their own shelf, a "Deployment guide" tab.
+- Studio starts new Azure machines with `Standard_B2s_v2`: new subscriptions cannot create `Standard_B2s` since July 2026.
+- Checks: type check; extension tests for the library, guides, documents, quiz and AI Studio; all Studio unit tests; the library and the guide page in Chromium. Not run: the Windows app, a real model, a real deployment of a template.
+
+## One name per resource, 24 December 2026
+
+Changed on 25 December: a display name exists again, see above.
+
+Claude, branch `claude/project-thread-8kjjr9` in cloudforge-code, cloudforge-backend and cloudforge-agent. Merged 24 December (code 124, backend 54, agent 18), not in an installer.
+
+- The canvas, the form and every list show one name: the name in the cloud (`resourceTitle` in studio/src/resourceNaming.ts). Do not use `resource.label` or `resource.name` for display. The separate canvas label is gone from the form.
+- The Terraform identifier stays a separate value in code. It is made from the name in lower case with underscores (`identifierFromName`), unique per type, follows the name until the resource is saved, and is fixed after that. It shows only in code and details.
+- A name written as an expression shows its value when that is known before a plan, otherwise the identifier. A resource without a name argument shows a similar argument (display_name, bucket, the AWS Name tag), otherwise the identifier.
+- A canvas label typed earlier is kept in the view state. The form offers "Use as the name" or "Forget it".
+- The service sends the Terraform address as `label` for every node. Studio took it for a typed label, so it hid the real name and overwrote typed labels on every refresh. It is ignored now.
+- Files of catalogue types filled `settings.name` as well as the name, which gave two Name fields and let the old name win over a rename. There is one place now.
+- Renaming in the technical graph changes the real name. It used to change only the label.
+- The build and edit tools of the service and the canvas abilities of the agents describe the same rule.
+
+Not checked: the Windows app, a real model, a real plan after a rename.
+
+## Shorter resource forms, 24 December 2026
+
+Claude, branch `claude/project-thread-8ny4e3`, code only. Merged 24 December (code 122), not in an installer.
+
+- A field never prints its provider description. The help icon has it (first sentence on hover, all of it with the documentation link on click). Only problems, risks and suggestions show under a field. Keep it that way for new fields: pass text in the definition, not as a paragraph.
+- A value Terraform works out is one row: what it uses, and Edit. `FieldEditorDialog.tsx` holds the row and the window with the expression, the builder, other resources, Edit in Terraform and Use my own value. `expressionSummary` in terraformExpression.ts writes the row.
+- The window is for the side panel only. In the large configuration form (`FullFormContext`) the same editor is part of the form, under each row, and nothing opens on top.
+- Additional configuration lists only what the form cannot show.
+- "Use an existing ... from Azure" is offered only where the resource is the value itself. Principal ID offers managed identities; Scope asks which type first (`existingCloudKinds`). Choosing one for a field written in Terraform now removes the old expression; before, that expression silently won.
+- Required progress counts fields filled by Terraform code, a variable, a reference or the container.
+
+Checked in the browser preview, light and dark, with a made-up list of Azure resources. Not checked: the Windows app and a real Azure listing.
+
+## Agents' changes stay visible, and a chat that is ready, 24 December 2026, evening
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code only. Not in an installer.
+
+- What an agent changed stays on the line at the top of the canvas until the person closes it. Before, it went after 15 seconds with the marks on the blocks. `followEdits` in `studio/src/liveChanges.ts` keeps the design before and after the change, from the file baseline and not from unsaved work.
+- The code view of a changed block marks the changed lines and can show the old code (`CodePanel.tsx`, `marked` in `CodeEditor.tsx`). The marks go as soon as the text differs from what the agent left.
+- A click on a variable or output in that line goes to it. The clock button opens History, where a change can be undone.
+- The permission to read an architecture is asked once per architecture and model and kept in the workspace state (`allowedModels`). The command "Forget Which AI Models May Read My Architectures" takes all of them back.
+- The engine starts 1.5 s after an architecture opens, only where a model already has that permission. Nothing is sent to a model by that.
+
+Not checked: Windows, the packaged app, real agents working together with this version.
+
+## CloudForge Agents window: no strip, the workbench's theme, 24 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code and fXrazor/cloudforge-orca. Both belong together: with only one of them the window works, but starts in Orca's own colours. Merged in the evening of 24 December (code 126, orca 4), not in an installer.
+
+- Dale: the strip at the top goes, and the window must open in the theme of the workbench, not white first.
+- The strip (architecture, agents, changes, Undo, Live editing, Stop) is gone from `agentsView.ts`. The window title names the architecture and says when live editing is on. Live editing is a button in the tab row. Restore Center and Stop All Agents (or Disconnect, when another CloudForge window owns the server) are in the row's "…" menu. The commands are `cloudforge.aiStudio.agents*`, their conditions the context keys set in `renderAgentsWindow`.
+- White start: Orca's web client painted nothing until its settings had arrived, 2.5 s in the measurement. The page now hands its `--vscode-*` colours over with the address (`THEME_COLORS`), and Orca paints them first (`lib/edition/edition-host-theme.ts`). Until the interface is connected, a cover in the workbench's colours says "Opening CloudForge Agents…".
+- A theme change reaches an open window. A theme someone picked in the window's own settings wins, also for the terminal.
+
+Checked with the real server in Chromium: Tokyo Night on a light system, Tokyo Night Light on a dark system, and a change of theme while open; no white frame after the page has loaded. Extension type check and its AI Studio and agents tests pass. Not checked: the buttons in the real workbench window, Windows.
+
+## The canvas chat, and sign-ins found by themselves, 24 December 2026, afternoon
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code and cloudforge-agent. Both belong together. Merged 24 December, 19:46 (code 125, agent 19), not in an installer.
+
+- The bar at the bottom of the canvas says "What shall we work on today?" and opens the chat in place. It no longer draws the first match on Enter. Drawing or pasting without AI is offered under the message and needs a click.
+- The bar and the AI button open the same chat (`studio/src/StudioAssistant.tsx`): a box in place, or a panel beside the canvas. The choice is remembered. Agents in the CloudForge Agents window show what they change on a line at the top (`AgentNews.tsx`), with a link to the code, variable or output.
+- The chats no longer hold anything about connections. Sign-ins, models and problems with the AI are on one page, "Agent settings" (Learning Studio, command `cloudforge.configureAiProviders`). `src/aiStudio/aiConnections.ts` carries the state there.
+- Claude Code and Codex sign-ins on the computer are used without asking (`Studio.connectLocal` in cloudforge-agent). The setting `cloudforge.aiStudio.subscriptions` turns that off. Codex's `auth.json` is read, never changed: using its refresh token would sign the person out of Codex. An API key saved in Codex is not used, because it is billed per use.
+- Design step by step starts with the brief. Its "Connect your AI" page and connection test are gone.
+
+Not checked: Windows, a real Codex or Claude account, a Codex that keeps its sign-in in the system keychain (then "Sign in with ChatGPT" is needed).
+
+## Three AI surfaces and fast building, 24 December 2026
+
+Claude, branch `claude/project-thread-ocdvmd` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/cloudforge-orca). Merged 24 December, 14:57 (code 123, agent 17, backend 53, orca 3), not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, decisions 14 to 17 and "Building speed".
+
+- Building took four model calls before a change could be applied. It takes one now: `cloudforge_build` in the service. Measured with a stand-in model: 22.0 s before, 13.6 s when the model writes everything, 2.8 s when it uses the library.
+- The library (templates, saved architectures, their blocks) is kept in memory by the service, and every entry has a reference the model can use in a build. AI Studio sends the fitting ones with the first message.
+- The engine did not publish a tool's text while it was written, so the canvas could only draw at the end. Fixed in cloudforge-agent, `publish-stream-event.ts`.
+- Studio AI is the same chat as AI Studio, beside the design on wide screens. A design is drawn while it is written, then Apply or Discard.
+- The Agents tab is gone from AI Studio. CloudForge Agents is a window of its own (title bar button, command `cloudforge.aiStudio.agents`). Do not show the name Orca to users.
+- Design with AI (the guided design) is kept, but no longer starts by itself.
+
+Not checked: Windows, the packaged application, moving the Agents panel into its own window in the real workbench, a real model. `batch_cancellation_preserves_succeeded_and_dependency_failure_blocks_downstream` fails under Wine, also without these changes.
+
+## Everything merged, 24 December 2026, 10:00
+
+Merged and on GitHub, not in an installer. Where an entry of 24 December below says "not merged", this one is right.
+
+- cloudforge-code `main` a3eae90d: pull requests 115 (deployment and validation screens), 116 (project file), 117 (panes beside a page), 118 (AI Studio and agents), and the canvas and form fixes of `claude/project-thread-dun4ng`.
+- cloudforge-backend `main` bacd0eeb (50), cloudforge-agent `dev` b79790d0 (14, then the commit that keeps a user's own `~/.agents` skills out of the engine), fXrazor/cloudforge-orca `main` c0644e0f (2). An installer needs all four repositories together.
+- Checked on the merged code: the extension's type check, its AI Studio, agent, quiz and project file tests, and one change from the chat through **Apply to architecture** with the real engine and the real service (Wine), up to the written `.tf` file. The model's answers in that run were a script.
+- Still not checked: the Windows app, Claude or ChatGPT signed in.
+
+## AI Studio and agents work again, 24 December 2026
+
+Claude, branch `claude/project-thread-u99pc1` in cloudforge-code, cloudforge-agent, cloudforge-backend and CloudForge Orca (fXrazor/cloudforge-orca). Merged, not in an installer. All four belong together. Background: docs/cloudforge/agent-and-quiz-studio.md, "From a message to a changed file".
+
+What was wrong in the installed app of 23 December, each found in its logs or reproduced:
+
+- The Agents tab's server never started: `require is not defined in ES module scope`. Fixed in the Orca bundle (`orcad/package.json`). The branch `claude/project-thread-dun4ng` writes a package.json one folder higher in `package-win32-x64.ps1`; both may stay.
+- Agents could reach CloudForge's tools only by writing a program for OpenCode's `execute` tool. The engine config denies it now (cloudforge-agent, `packages/cloudforge/src/engine.ts`).
+- Local models never answered: Ollama's OpenAI address refuses a request over 4,096 tokens, and the thinking of a model was thrown away. `providerRuntime.ts` uses Ollama's own `/api/chat` with a context that fits, and `localTools` halves what a local model has to read.
+- A chat often went to OpenCode's Build agent, because its list came before CloudForge's agents had loaded (`chosenAgent`).
+- A question from an agent was never shown, so it waited for ever. It is a card now, as are requests of helper agents.
+- A change an agent sent for review was only visible in Learning Studio. It is a card in the chat with Apply, Compare and Discard, and the agent hears what became of it.
+- A refused change came back to the agent as "Invalid params". The service says what is wrong now (cloudforge-backend, `mcp_feedback.rs`, `mcp_server.rs`).
+- An architecture without files had no folder, so its agent did not start. Claude Code and Codex installed with npm were not found on Windows.
+
+`build/cloudforge/checkAiStudio.ts` starts the engine and the Agents server from the staged application before the installer is made. Packaging stops when one does not work.
+
+Checked on Linux with the real engine, the real service under Wine and a real 1.7 billion parameter model in Ollama; only VS Code was a stand-in. Not checked: the Windows app, the Agents server on Windows, Claude or ChatGPT signed in.
+
+## Panes beside a page, as in Obsidian, 24 December 2026
+
+Claude, branch `claude/project-thread-4k12dp`, code only. Not merged, not installed. User guide: docs/cloudforge/user-guide/project-documents.md.
+
+- Links, Outline and Graph are real views of the workbench now (container `cloudforge-page` in the secondary side bar), not a panel inside the page. VS Code moves, resizes, hides and remembers them. Do not build a second layout system inside the page.
+- extensions/cloudforge/src/documents/pagePanes.ts follows the page in front. pageAround.ts (no `vscode` import) finds links and mentions with the sentence around them, turns a name into a link and reads the outline. graphSettings.ts checks the graph settings; they are kept in the workspace, one set for the pane and one for the project graph.
+- The views have no `when`: with one, the side came back empty after a reload. The secondary side bar is `hidden` by default for that reason too (`workbench.secondarySideBar.defaultVisibility` in workbench.contribution.ts and themeMainServiceImpl.ts). The first page of a project opens the panes once.
+- VS Code's own named layouts (`workbench.namedLayouts.enabled`, experimental, off) also keep where views are. Left off; the user guide says how to turn it on.
+- New: links to a heading (`[[Page#Heading]]`), a preview when the pointer rests on a link (LinkPreview.tsx, message `peek`), the list of documents by tag.
+- Fixed on the way: links on a page that is read-only did nothing.
+- `studio/documents.html` has stand-in docks (preview/PreviewPanes.tsx), only for the browser preview.
+- Checked in VS Code 1.151 on Linux with a small extension around this code, and in the browser preview. Not tested: the CloudForge app itself, Windows, the core tests under src/vs.
+
+## Project file (.cfproject), 24 December 2026
+
+Claude, branch `claude/project-thread-19nwwk`. Desktop only, the service is unchanged. Not merged, not in an installer. User guide: docs/cloudforge/user-guide/project-file.md.
+
+- One file per project, beside the `.code-workspace` file. Double-click opens the project with its tabs, editor grid and side bars. Format: extensions/cloudforge/src/projectFile/projectFile.ts and windowLayout.ts (no `vscode` import, tests in test/projectFile.test.ts). It holds names and layout only.
+- `src/vs/platform/windows/electron-main/cloudForgeProjectFile.ts` turns the file into its workspace before a window exists, so there is no second window. A file without its project beside it opens as a custom editor, and `projectFiles.ts` finds the project by id, offers to clone it, or asks for the folder.
+- `cloudForgeWindowLayout.contribution.ts` reads and sets the side bars and panel (`_cloudforge.readWindowLayout`, `_cloudforge.applyWindowLayout`), which extensions cannot do.
+- The layout of this computer is in workspaceState. The file replaces it only when the file changed elsewhere; in Git only on the first open. In Git the file is written on **Save Project File** only.
+- Canvas layouts now also go to `<architecture>/.cloudforge/canvas.json` without Git, through the existing `SharedLayouts`, unless `cloudforge.projectFile.autoSave` is off.
+- A page that should come back with the project is one line in `LAYOUT_PAGES` (windowLayout.ts).
+- On a first run the window opens before extension file types are known, so a lone `.cfproject` or `.cfsketch` showed as text. `takeOverTextTabs` handles both.
+- build/win32/code.iss registers `.cfproject` the same way as `.cfsketch`.
+- Checked in this app, built from source on Linux with a stand-in for the Rust service: save, reopen from the file, copied folder, lone file. Not run: Windows, the installer, the real service, cloning.
+
+## Deployment and validation screens, 24 December 2026
+
+Claude, branch `claude/project-thread-3fbrv8`, off main a6de407a. Not merged, not installed. Layout and wording only: what is checked, planned, reviewed or deployed did not change.
+
+- Studio Deploy panel: `studio/src/DeployPanel.tsx`, wording and list order in `studio/src/deployCopy.ts`. Issues panel: `studio/src/IssuesPanel.tsx` and `NextStepGuidanceCard.tsx`. Their styles are one block at the end of `studio/src/editor-refinement.css` (14, 13 and 12 px, a container query for narrow panels); the older rules for them are gone, so change that block and do not add another.
+- Deployment Center side bar: `src/deploy/deploymentCenterHtml.ts` and the texts in `deploymentCenterModel.ts`. Each fact is shown once. The checks, environment and engine are under "Before you deploy"; accounts and state are under "Where it deploys". Addresses wrap (`breakable`) instead of being cut. 'Local-only' is now 'No cloud account needed', 'Unresolved' is 'Not verified'.
+- Deployment Studio tab: `studio/src/deployPlan`. Smallest text is 12 px. The minimap and the colour key hide on a small canvas. A failed run opens "Errors and warnings".
+- Checked: studio type check and studio tests (880 pass), the extension tests that touch deployment (150 pass), and pictures at 240 to 1600 px, dark and light, with made-up data.
+- Not run: the full extension type check and build (no VS Code dependencies in the container), the Windows app, a real deployment.
+- Next: Dale tries it with the checklist (project files, deploy-layout/TEST-CHECKLIST.md).
 
 ## Everything merged, 23 December 2026, 20:15
 
-Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.
+Merged together on Dale's word: code #111, #112, #113, backend #47, #49, agent #10, #12. Merge order was backend, agent, code. An installer needs all three at these versions plus the Agents bundle from fXrazor/cloudforge-orca. Nothing of this has run in the Windows app yet; the test checklists are named in the entries below.
 
 ## Changes made in the cloud (drift check), 23 December 2026
 
@@ -125,7 +1292,7 @@ Claude, branch `claude/project-thread-c6nssm` here and in cloudforge-backend. Me
 
 ## Agents tab and Quiz tab in AI Studio (Phase II), 23 December 2026
 
-Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/orca. Merged on 23 December (backend 48, agent 13, orca 1, code 114), not installed.
+Claude, branch `claude/project-thread-u99pc1` here, in cloudforge-backend, in cloudforge-agent and in fXrazor/cloudforge-orca. Merged on 23 December (backend 48, agent 13, orca 1, code 114), not installed.
 
 Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided design stays, what is extended and what is replaced (Dale: "overwrite what needs to be overwritten but keep what is needed"), where everything is, the decisions, the trust boundaries, limits and measurements. The service methods are in docs/protocol/cloudforge-service-v1.md in the backend.
 
@@ -134,7 +1301,7 @@ Read first: docs/cloudforge/agent-and-quiz-studio.md. It says what of the guided
 - **Quiz tab**: question banks from PDF, text, Markdown, CSV and JSON; guided study, practice and exam; hints, answers checked against official pages, the chat as tutor beside the question, a practice architecture for questions about what can be connected with what; progress for each certification and domain.
 - **CloudForge Superpower** (`cloudforge_superpower` in cloudforge-context): picks one of seven workflows and gives the model one step at a time.
 - The desktop's allow-lists refused `searchKnowledge`, `listAzureExistingResources` and `deleteArchitecture`, so the documentation lookup, "use an existing resource" and deleting an architecture failed without a message. Fixed here. PR 113 changes the same lists; keep both sides when they meet.
-- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in fXrazor/orca and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
+- **Installer**: build the Agents tab's folder on Windows with `pnpm run build:cloudforge-agents` in CloudForge Orca (fXrazor/cloudforge-orca) and pass it as `-AgentStudioDir` to build/cloudforge/package-win32-x64.ps1. Without it the tab says it is not installed. Orca needs Node 24.
 - Open pull requests that touch the same lines: 112 (`DesignCanvas.tsx`, the test list in studio/package.json) and 113 (`cloudForgeService.ts`, its channel and its contribution).
 - Checks: extension type check and 666 tests, Studio type check and 834 tests, service 547 tests under Wine (9 fail only there, as before), context package 52, plugin 6, Orca's own `check:changed`. Seen in Chromium with the real service, server and agent engine, and stand-ins for VS Code.
 - Desktop core: the tests of the service channel ran on Linux, 43 pass and 6 fail on Windows paths, the same 6 as on main. The core type check was not run.

@@ -6,7 +6,9 @@ import type { Architecture, Provider, Resource, ResourceBlock } from './model.ts
 import type { VariableDefinition } from './variables.ts';
 import { resourceDefinition } from './fixture.ts';
 import { bindingKey, bindingTarget, fieldTargetPath } from './fieldBindings.ts';
+import { dynamicBlockConfigured, setOnlyInFile } from './additionalTerraform.ts';
 import { resourceAncestors } from './resourceHierarchy.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type Ipv4Range = { start: number; end: number; prefix: number; aligned: boolean };
 export type Ipv6Range = { start: bigint; end: bigint; prefix: number; aligned: boolean };
@@ -524,7 +526,8 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 		if (!rule) { continue; }
 		const set = addressRanges(resource, architecture).some(item => item.value.trim()) || resource.terraformExtras?.attrs[rule.field] !== undefined
 			|| Object.keys(resource.fieldBindings ?? {}).some(key => key.includes(rule.field) || /address/i.test(key))
-			|| resource.blocks.some(block => block.type === 'ip_address_pool') || resource.terraformExtras?.blocks.some(block => block.type === 'ip_address_pool');
+			|| resource.blocks.some(block => block.type === 'ip_address_pool') || resource.terraformExtras?.blocks.some(block => block.type === 'ip_address_pool')
+			|| setOnlyInFile(resource, rule.field) || dynamicBlockConfigured(resource, 'ip_address_pool');
 		if (!set) { out.push({ resourceId: resource.id, severity: 'error', message: rule.label + ' is required: enter a range such as ' + rule.example + ' (or add an IP address pool).', path: rule.field }); }
 	}
 	// Inline blocks: blank list entries and inline subnets without a name are rejected by Terraform.
@@ -567,11 +570,11 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 			for (let j = i + 1; j < subnets.length; j++) {
 				for (const a of subnets[i].items) {
 					const b = subnets[j].items.find(other => other.range!.start <= a.range!.end && other.range!.end >= a.range!.start);
-					if (b) { out.push({ resourceId: subnets[j].subnet.id, severity: 'error', message: 'Subnet range ' + b.value + ' overlaps ' + a.value + ' in ' + (subnets[i].subnet.label || subnets[i].subnet.name) + '. Subnets in one network need separate ranges.', path: path(subnets[j].subnet, b.name) }); }
+					if (b) { out.push({ resourceId: subnets[j].subnet.id, severity: 'error', message: 'Subnet range ' + b.value + ' overlaps ' + a.value + ' in ' + resourceTitle(subnets[i].subnet, architecture) + '. Subnets in one network need separate ranges.', path: path(subnets[j].subnet, b.name) }); }
 				}
 				for (const a of subnets[i].items6) {
 					const b = subnets[j].items6.find(other => other.ipv6!.start <= a.ipv6!.end && other.ipv6!.end >= a.ipv6!.start);
-					if (b) { out.push({ resourceId: subnets[j].subnet.id, severity: 'error', message: 'IPv6 subnet range ' + b.value + ' overlaps ' + a.value + ' in ' + (subnets[i].subnet.label || subnets[i].subnet.name) + '. Subnets in one network need separate ranges.', path: path(subnets[j].subnet, b.name) }); }
+					if (b) { out.push({ resourceId: subnets[j].subnet.id, severity: 'error', message: 'IPv6 subnet range ' + b.value + ' overlaps ' + a.value + ' in ' + resourceTitle(subnets[i].subnet, architecture) + '. Subnets in one network need separate ranges.', path: path(subnets[j].subnet, b.name) }); }
 				}
 			}
 		}
@@ -592,7 +595,7 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 					out.push({
 						resourceId: second.id,
 						severity: 'error',
-						message: 'Peered network range ' + b.value + ' overlaps ' + a.value + ' in ' + (first.label || first.name) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
+						message: 'Peered network range ' + b.value + ' overlaps ' + a.value + ' in ' + (resourceTitle(first, architecture)) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
 						path: path(second, b.name),
 					});
 				}
@@ -603,7 +606,7 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 					out.push({
 						resourceId: second.id,
 						severity: 'error',
-						message: 'Peered IPv6 network range ' + b6.value + ' overlaps ' + a.value + ' in ' + (first.label || first.name) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
+						message: 'Peered IPv6 network range ' + b6.value + ' overlaps ' + a.value + ' in ' + (resourceTitle(first, architecture)) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
 						path: path(second, b6.name),
 					});
 				}
@@ -620,7 +623,7 @@ export function addressHint(architecture: Architecture | undefined, resource: Re
 	if (!architecture || !RANGE_FIELDS.includes(path)) { return undefined; }
 	if (isNetwork(resource)) {
 		const subnets = networkSubnets(architecture, resource);
-		const used = subnets.flatMap(subnet => addressRanges(subnet, architecture).filter(item => item.value).map(item => item.value + ' (' + (subnet.label || subnet.name) + ')'));
+		const used = subnets.flatMap(subnet => addressRanges(subnet, architecture).filter(item => item.value).map(item => item.value + ' (' + (resourceTitle(subnet, architecture)) + ')'));
 		const next = nextFreeRange(architecture, resource);
 		return { text: 'The whole address range of this network, for example 10.20.0.0/16. Each subnet takes a smaller range inside it.' + (used.length ? ' In use: ' + used.join(', ') + '.' : ' No subnets yet.') + (next ? ' Next free /24: ' + next + '.' : '') };
 	}
@@ -700,7 +703,7 @@ export function networkAddressPlan(
 				prefix: item.range!.prefix,
 				cidr: item.value,
 				resourceId: subnet.id,
-				resourceName: subnet.label || subnet.name,
+				resourceName: resourceTitle(subnet, architecture),
 			}))
 	);
 	const reserved = PROVIDER_SUBNET_LIMITS[network.provider]?.reserved ?? 5;

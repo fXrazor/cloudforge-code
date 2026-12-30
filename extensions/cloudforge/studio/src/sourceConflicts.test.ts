@@ -4,15 +4,20 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createHistory, historyReducer, type Architecture, type Resource } from './model.ts';
+import { createHistory, historyReducer, type Architecture, type History, type Resource } from './model.ts';
 import { rebaseHistory, rebaseSnapshot } from './historyRebase.ts';
 import {
+	acknowledgeSaved,
 	applyConflictResolutions,
 	detectRebaseConflicts,
 	formatConflictValue,
 	isSensitiveConflictField,
+	openConflicts,
 	reconcilePendingConflicts,
+	refreshConflicts,
+	type SourceFieldConflict,
 } from './sourceConflicts.ts';
+import type { VariableDefinition } from './variables.ts';
 
 function storageResource(overrides: Partial<Resource> = {}): Resource {
 	return {
@@ -178,4 +183,114 @@ test('reconcilePendingConflicts updates stale conflicts on newer refreshes and c
 	assert.equal(next[0].fieldPath, 'settings.account_tier');
 	assert.equal(next[0].sourceValue, 'Archive');
 	assert.equal(next[0].sourceRevision, 'rev-2');
+});
+
+const variable = (patch: Partial<VariableDefinition> = {}): VariableDefinition => ({ id: 'var-size', name: 'size', type: 'string', description: 'Old text', sensitive: false, defaultValue: 'small', ...patch });
+
+/** What the app does with a refresh. */
+function refresh(history: History, conflicts: readonly SourceFieldConflict[], base: Architecture, incoming: Architecture, rekey = new Map<string, string>()) {
+	const next = refreshConflicts(conflicts, history.present, base, incoming, 'rev', rekey);
+	return { conflicts: next.conflicts, history: historyReducer(history, { type: 'rebase', architecture: incoming, base: next.base, rekey, preserveConflicts: true }) };
+}
+
+test('an edited resource that is deleted in the files stays until the user decides', () => {
+	const base = makeArch([storageResource({ hasSource: true }), storageResource({ id: 'node-2', name: 'media' })]);
+	const edited = historyReducer(createHistory(base), { type: 'update', id: 'node-1', patch: { region: 'westus2' } });
+	// The service numbers by position, so the other resource takes over the id.
+	const files = makeArch([storageResource({ id: 'node-1', name: 'media' })]);
+	const rekey = new Map([['node-1', 'node-1~stale'], ['node-2', 'node-1']]);
+	const first = refresh(edited, [], base, files, rekey);
+	assert.deepEqual(first.conflicts.map(item => [item.scope, item.resourceId]), [['deleted', 'node-1~stale']]);
+	assert.deepEqual(first.history.present.resources.map(item => [item.id, item.name, item.region]).sort(), [['node-1', 'media', 'eastus'], ['node-1~stale', 'logs', 'westus2']]);
+	assert.equal(first.history.present.resources.find(item => item.name === 'logs')!.hasSource, undefined);
+
+	// Another refresh asks the same, and undo of the edit takes the question away.
+	const again = refresh(first.history, first.conflicts, files, structuredClone(files));
+	assert.equal(again.conflicts.length, 1);
+	assert.equal(again.history.present.resources.length, 2);
+	const undone = historyReducer(again.history, { type: 'undo' });
+	assert.equal(undone.present.resources.length, 1);
+	assert.equal(openConflicts(again.conflicts, undone.present).length, 0);
+	assert.equal(openConflicts(again.conflicts, historyReducer(undone, { type: 'redo' }).present).length, 1);
+
+	const deleted = historyReducer(again.history, { type: 'resolveSourceConflicts', conflicts: again.conflicts });
+	assert.deepEqual(deleted.present.resources.map(item => item.name), ['media']);
+	assert.equal(historyReducer(deleted, { type: 'undo' }).present.resources.length, 2);
+
+	// "Keep it": no question any more, and later refreshes leave it alone.
+	const kept = refresh(again.history, [], files, structuredClone(files));
+	assert.equal(kept.conflicts.length, 0);
+	assert.equal(kept.history.present.resources.length, 2);
+});
+
+test('a block that is cut and pasted keeps the unsaved edit and takes the other changes of the files', () => {
+	const base = makeArch([storageResource()]);
+	const edited = historyReducer(createHistory(base), { type: 'update', id: 'node-1', patch: { region: 'westus2' } });
+	const empty = makeArch([]);
+	const cut = refresh(edited, [], base, empty);
+	assert.equal(cut.conflicts.length, 1);
+	const pasted = refresh(cut.history, cut.conflicts, empty, makeArch([storageResource({ settings: { account_tier: 'Standard', account_replication_type: 'GRS' } })]));
+	assert.equal(pasted.conflicts.length, 0);
+	assert.equal(pasted.history.present.resources[0].region, 'westus2');
+	assert.equal(pasted.history.present.resources[0].settings.account_replication_type, 'GRS');
+});
+
+test('a resource that was only moved, or not edited, still goes when the files delete it', () => {
+	const base = makeArch([storageResource()]);
+	const moved = historyReducer(createHistory(base), { type: 'move', id: 'node-1', mode: 'visual', position: { x: 900, y: 900 } });
+	const next = refresh(moved, [], base, makeArch([]));
+	assert.equal(next.conflicts.length, 0);
+	assert.equal(next.history.present.resources.length, 0);
+});
+
+test('variables and outputs merge field by field, and ask about the same field', () => {
+	const output = { id: 'out-1', name: 'url', value: 'one', description: '' };
+	const base: Architecture = { ...makeArch([]), variables: [variable()], outputs: [output] };
+	const mine: Architecture = { ...base, variables: [variable({ description: 'Typed on the canvas' })], outputs: [{ ...output, description: 'Mine' }] };
+	const files: Architecture = { ...base, variables: [variable({ defaultValue: 'large' })], outputs: [{ ...output, value: 'two' }] };
+	const merged = refresh(createHistory(mine), [], base, files);
+	assert.equal(merged.conflicts.length, 0);
+	assert.deepEqual(merged.history.present.variables, [variable({ description: 'Typed on the canvas', defaultValue: 'large' })]);
+	assert.deepEqual(merged.history.present.outputs, [{ ...output, description: 'Mine', value: 'two' }]);
+
+	const other: Architecture = { ...base, variables: [variable({ description: 'Typed in the file' })] };
+	const asked = refresh(createHistory(mine), [], base, other);
+	assert.deepEqual(asked.conflicts.map(item => [item.owner, item.fieldPath, item.studioValue, item.sourceValue]), [['variable', 'description', 'Typed on the canvas', 'Typed in the file']]);
+	assert.equal(asked.history.present.variables![0].description, 'Typed on the canvas');
+	const taken = historyReducer(asked.history, { type: 'resolveSourceConflicts', conflicts: asked.conflicts });
+	assert.equal(taken.present.variables![0].description, 'Typed in the file');
+
+	const gone = refresh(createHistory(mine), [], base, { ...base, variables: [], outputs: [] });
+	assert.deepEqual(gone.conflicts.map(item => [item.owner, item.scope]), [['variable', 'deleted'], ['output', 'deleted']]);
+	assert.equal(gone.history.present.variables!.length, 1);
+	const dropped = historyReducer(gone.history, { type: 'resolveSourceConflicts', conflicts: gone.conflicts });
+	assert.deepEqual([dropped.present.variables, dropped.present.outputs], [[], []]);
+});
+
+test('a sensitive variable never shows its value in a conflict', () => {
+	const base: Architecture = { ...makeArch([]), variables: [variable({ sensitive: true })] };
+	const [conflict] = detectRebaseConflicts({ ...base, variables: [variable({ sensitive: true, defaultValue: 'a' })] }, base, { ...base, variables: [variable({ sensitive: true, defaultValue: 'b' })] });
+	assert.equal(conflict.sensitive, true);
+});
+
+test('typing on while a save lands is not a conflict with your own save', () => {
+	const base: Architecture = { ...makeArch([]), variables: [variable()] };
+	const saved: Architecture = { ...base, variables: [variable({ description: 'First' })] };
+	const present: Architecture = { ...base, variables: [variable({ description: 'First and more' })] };
+	const next = refresh(createHistory(present), [], acknowledgeSaved(base, saved, saved), saved);
+	assert.equal(next.conflicts.length, 0);
+	assert.equal(next.history.present.variables![0].description, 'First and more');
+	// A save that did not write the variable changes nothing: the edit stays an edit.
+	assert.deepEqual(acknowledgeSaved(base, saved, base).variables, base.variables);
+});
+
+test('a source value that is back to what it was before the edit is no conflict', () => {
+	const base = makeArch([storageResource()]);
+	const studio = makeArch([storageResource({ name: 'renamed' })]);
+	// The graph arrives first and only knows the Terraform name.
+	const graph = makeArch([storageResource({ name: 'store' })]);
+	const first = refreshConflicts([], studio, base, graph);
+	assert.equal(first.conflicts.length, 1);
+	assert.equal(refreshConflicts(first.conflicts, studio, graph, base).conflicts.length, 0);
+	assert.equal(refreshConflicts(first.conflicts, studio, graph, makeArch([storageResource({ name: 'third' })])).conflicts[0].sourceValue, 'third');
 });

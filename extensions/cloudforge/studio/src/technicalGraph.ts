@@ -17,6 +17,8 @@ import { resourceDefinition } from './fixture.ts';
 import { classifyResourceType, infrastructureLayers, resourceIntelligence, type InfrastructureLayer, type RelationshipCategory } from './providerKnowledge.ts';
 import { documentedHubSpokes, infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceAddress, terraformIdentifier } from './resourceHierarchy.ts';
+import { resourceTitle } from './resourceNaming.ts';
+import { resourceRegion } from './resourceRegion.ts';
 import {
 	detectTechnicalGraphPatterns,
 	summarizeGraphBoundaries,
@@ -227,7 +229,7 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
 	const relationships: InfrastructureRelationship[] = infrastructureRelationships(architecture);
 	const byId = new Map(architecture.resources.map(resource => [resource.id, resource]));
 	const fileByAddress = new Map((fileValues ?? []).map(item => [item.address, item]));
-	const labelOf = (id: string) => { const resource = byId.get(id); return resource ? resource.label || resource.name : id; };
+	const labelOf = (id: string) => { const resource = byId.get(id); return resource ? resourceTitle(resource, architecture) : id; };
 	const isScopeResource = (resource: Resource) => scopeTypes.has(resourceDefinition(resource).type) || resource.kind === 'group';
 	const edges: GraphEdge[] = relationships.map(link => {
 		const source = byId.get(link.source);
@@ -271,10 +273,10 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
 			const fields = [...new Set(edge.evidence.map(item => item.field))];
 			return fields.map(field => ({ id: portId(resource.id, field, edge.source), field, peer: edge.source, peerLabel: labelOf(edge.source), category: edge.category, edgeId: edge.id }));
 		});
-		const region = resource.region?.trim();
+		const region = resourceRegion(architecture, resource);
 		const zone = (resource.settings?.zone ?? resource.settings?.availability_zone ?? resource.settings?.zones ?? '').trim();
 		return {
-			id: resource.id, label: resource.label || resource.name, name: resource.name, address: safeAddress(resource), type: definition.type, typeLabel: definition.label, icon: definition.icon,
+			id: resource.id, label: resourceTitle(resource, architecture), name: resource.name, address: safeAddress(resource), type: definition.type, typeLabel: definition.label, icon: definition.icon,
 			provider: definition.type.startsWith('kubernetes_') ? 'kubernetes' : resource.provider, layer: graphLayer(resource), reviewStatus: profile.reviewStatus,
 			region: { value: region || 'Unknown', known: !!region },
 			...(zone && zone.length <= 64 ? { zone } : {}),
@@ -535,7 +537,7 @@ export function applyWaves(snapshot: TechnicalGraphSnapshot): Record<string, num
 	return wave;
 }
 
-export type PlanAction = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
+export type PlanAction = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp';
 export interface NodeOverlay {
 	readonly errors: number;
 	readonly warnings: number;
@@ -547,7 +549,7 @@ export interface NodeOverlay {
 	readonly inside?: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number };
 }
 type PlanChangeInput = { address: string; moduleAddress?: string; mode?: string; actionKind: PlanAction; changedAttributePaths: readonly string[]; hasSensitiveAttributes: boolean };
-const actionRank: Record<PlanAction, number> = { delete: 5, replace: 4, create: 3, update: 2, read: 1, noOp: 0 };
+const actionRank: Record<PlanAction, number> = { delete: 5, replace: 4, create: 3, update: 2, import: 1, read: 1, noOp: 0 };
 
 /**
  * Join diagnostics by resource id and plan changes by Terraform address (root module only; an

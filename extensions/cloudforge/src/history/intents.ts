@@ -8,7 +8,7 @@ import type { ArchitectureRef, RecordIntent } from './revisionService.ts';
 
 interface Handlers {
 	note(ref: ArchitectureRef, intent: RecordIntent): void;
-	checkpoint(ref: ArchitectureRef, label: string): Promise<void>;
+	checkpoint(ref: ArchitectureRef, label: string): Promise<string | undefined>;
 }
 
 let handlers: Handlers | undefined;
@@ -23,7 +23,7 @@ export function noteHistoryIntent(ref: ArchitectureRef, intent: RecordIntent): v
 	handlers?.note(ref, intent);
 }
 
-/** Records a checkpoint of the architecture as it is now, before a large change. */
-export async function checkpointBeforeChange(ref: ArchitectureRef, label: string): Promise<void> {
-	await handlers?.checkpoint(ref, label);
+/** Records a checkpoint of the architecture as it is now, before a large change. Gives the revision to go back to. */
+export async function checkpointBeforeChange(ref: ArchitectureRef, label: string): Promise<string | undefined> {
+	return handlers?.checkpoint(ref, label);
 }

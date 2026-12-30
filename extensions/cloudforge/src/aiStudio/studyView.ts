@@ -9,7 +9,6 @@
 
 import { escapeHtml } from '../agent/agentModel.ts';
 import { domainLevel, editOf, KIND_NAMES, PROBLEM_TEXT, weakDomains, type Certification, type QuestionEdit, type StudyBank, type StudyMode, type StudyQuestion } from '../learning/study.ts';
-import { EXAM_NAMES } from '../learning/templateLearning.ts';
 import type { ThreadPart } from './aiStudioModel.ts';
 import type { Draft, StudyState } from './studyFlow.ts';
 import { button, MODE_TEXT, origin, questionBody, renderResults, renderSession, sessionBar, sessionList, short, STATUS_TEXT } from './studyQuestionView.ts';
@@ -37,17 +36,16 @@ function home(state: StudyState): ThreadPart[] {
 	const about = [certification, state.profile.goal === 'exam' ? 'for the exam' : state.profile.goal === 'work' ? 'for work' : '', state.profile.hints === true ? 'hints first' : ''].filter(part => part).join(', ');
 	const parts: ThreadPart[] = [{
 		key: 'intro', html: `<h2>What do you want to study?</h2><p class="muted">${about ? `Studying: ${escapeHtml(about)}. ${button('studyProfile', 'Change', { kind: 'link' })}` : `Tell the tutor once what you study for, and it takes that into account. ${button('studyProfile', 'Set it up', { kind: 'link' })}`}</p>`
-			+ `<div class="actions">${button('studyImport', 'Import questions…', { kind: 'primary', title: 'PDF, text, Markdown, CSV or JSON. They stay on this computer.' })}${button('studyPaste', 'Paste questions')}<span class="narrowonly">${button('studyWide', 'Open beside the canvas', { title: 'With room for the list, the question and the tutor' })}</span></div>`
+			+ `<div class="actions">${button('studyImport', 'Import a PDF or notes…', { title: 'PDF, text, Markdown, CSV or JSON, with or without questions in it. It is read on this computer.' })}${button('studyPaste', 'Paste questions')}<span class="narrowonly">${button('studyWide', 'Open beside the canvas', { title: 'With room for the list, the question and the tutor' })}</span></div>`
 	}];
+	parts.push(writeForm(state));
 	if (open.length) {
 		parts.push({ key: 'open', html: `<section><h3>Go on where you were</h3>${open.map(session => `<div class="line"><div><strong>${escapeHtml(session.title)}</strong><span class="muted">${MODE_TEXT[session.mode].name}, ${session.answered} of ${session.questions} answered</span></div>${button('studyResume', 'Continue', { id: session.id })}</div>`).join('')}</section>` });
 	}
 	parts.push({
 		key: 'banks', html: `<section><h3>Your questions</h3>${state.banks.length ? `<div class="cards">${state.banks.map(bank => bankCard(bank, state.certifications)).join('')}</div>`
-			: '<p class="muted">Nothing here yet. Import a document with questions, or start with one of CloudForge\'s own quizzes below.</p>'}</section>`
+			: '<p class="muted">Nothing here yet. Have new questions written above, or import a document: with questions, or with notes to write questions from.</p>'}${state.oldBanks ? `<p class="muted small">The questions CloudForge used to bring are not shown any more. ${button('studyRemoveOld', 'Remove them', { kind: 'link' })}</p>` : ''}</section>`
 	});
-	const own = [...state.labs.map(lab => [`lab:${lab.id}`, /^lab\b/i.test(lab.name) ? lab.name : `Lab: ${lab.name}`] as const), ...(state.architecture ? [['architecture', `This architecture: ${state.architecture}${state.model ? ` (written by ${state.model})` : ' (connect a model first)'}`] as const] : []), ...Object.entries(EXAM_NAMES).map(([id, name]) => [`exam:${id}`, name] as const)];
-	parts.push({ key: 'own', html: `<section data-form><h3>A quiz from CloudForge</h3><div class="line pickone">${select('source', 'About', own, state.labs.length ? own[0][0] : `exam:${state.profile.certification && EXAM_NAMES[state.profile.certification] ? state.profile.certification : Object.keys(EXAM_NAMES)[0]}`)}${button('studyQuick', 'Start')}</div><p class="muted small">Practice questions written by CloudForge, matched to the published skills. They are not real exam questions.</p></section>` });
 	const tried = state.progress.flatMap(({ id, domains }) => domains.some(domain => domain.tried) ? [{ id, domains }] : []);
 	if (tried.length) {
 		parts.push({
@@ -61,6 +59,27 @@ function home(state: StudyState): ThreadPart[] {
 		parts.push({ key: 'finished', html: `<section><h3>Earlier results</h3>${finished.map(session => `<div class="line"><div><strong>${escapeHtml(session.title)}</strong><span class="muted">${MODE_TEXT[session.mode].name}, ${day(session.startedAt)}</span></div><span>${session.result!.right} of ${session.result!.marked}</span>${button('studyResume', 'Review', { id: session.id })}</div>`).join('')}</section>` });
 	}
 	return parts;
+}
+
+const countAndLevel = () => select('count', 'How many', [['5', '5'], ['10', '10'], ['20', '20'], ['40', '40']], '10') + select('level', 'Level', [['exam', 'As hard as the exam'], ['harder', 'Harder than the exam']], 'exam');
+
+/** New questions, about anything. Nothing here comes with CloudForge. */
+function writeForm(state: StudyState): ThreadPart {
+	const { screen, profile } = state;
+	const sources: (readonly [string, string])[] = [
+		...state.certifications.filter(c => !c.retired).map(c => [`exam:${c.id}`, `${c.code}: ${c.name}`] as const),
+		...(state.architecture ? [['architecture', `This architecture: ${state.architecture}`] as const] : []),
+		...state.labs.map(lab => [`lab:${lab.id}`, /^lab\b/i.test(lab.name) ? lab.name : `Lab: ${lab.name}`] as const),
+		['topic', 'Only the topic I type'],
+	];
+	const wanted = (screen.at === 'home' && screen.source) || (profile.certification ? `exam:${profile.certification}` : state.architecture ? 'architecture' : sources[0][0]);
+	// A template that is not in this architecture can be asked about from the library.
+	if (wanted.startsWith('lab:') && !sources.some(([id]) => id === wanted)) { sources.push([wanted, 'The lab from the library']); }
+	return {
+		key: 'write', html: `<section class="form" data-form><h3>New questions, written by AI</h3><div class="pair">${select('source', 'About', sources, wanted)}<label class="field"><span>Topic (optional)</span><input id="study-topic" data-field="topic" maxlength="200" placeholder="Such as private endpoints or NAT gateways"></label></div><div class="pair">${countAndLevel()}</div>`
+			+ `<div class="actions">${state.model ? button('studyWrite', 'Write questions', { kind: 'primary', off: !!state.busy }) : '<button type="button" class="primary" data-action="configureModels">Connect a model</button>'}</div>`
+			+ `<p class="muted small">${state.model ? `${escapeHtml(state.model)} writes different questions each time, from the official documentation. ` : 'A model writes different questions each time, from the official documentation. '}Each one is answered a second time without its key, and dropped when the answers differ.</p></section>`
+	};
 }
 
 function weight(state: StudyState, certification: string, domain: string): string {
@@ -143,11 +162,16 @@ function review(state: StudyState, draft: Draft): ThreadPart[] {
 	];
 	const bank = state.banks.find(bank => bank.id === draft.bankId);
 	const guess = draft.certification;
+	const write = draft.passages ? `<h3>Write new questions from it</h3><p class="muted">${state.model ? `${escapeHtml(state.model)} reads parts of the document and writes questions about them. Each answer has the sentence and the page it comes from.` : 'A model can read parts of the document and write questions about them. Connect one first.'}</p><div class="pair">${countAndLevel()}</div><div class="actions">${state.model ? button('studyWriteFrom', 'Write questions', { kind: questions.length ? undefined : 'primary', off: !!state.busy }) : '<button type="button" data-action="configureModels">Connect a model</button>'}${questions.length ? '' : button('studyHome', 'Cancel')}</div>` : '';
+	const naming = select('certification', 'Certification', [['', 'None, or something else'], ...state.certifications.map(c => [c.id, `${c.code}: ${c.name}`] as const)], bank?.certification ?? guess?.id ?? state.profile.certification ?? '', guess && !bank ? `Suggested from the document (${guess.confidence}% sure). Change it if that is wrong.` : 'It sorts the questions into the domains of the exam.')
+		+ (bank ? `<input type="hidden" data-field="bank" value="${escapeHtml(bank.id)}"><p>They are added to <strong>${escapeHtml(bank.name)}</strong>.</p>` : `<label class="field"><span>Name</span><input id="study-name" data-field="name" maxlength="120" value="${escapeHtml(draft.document.replace(/\.(pdf|txt|md|markdown|csv|json)$/i, ''))}"></label>`);
+	if (!questions.length) {
+		return [{ key: 'review', html: `<h2>${escapeHtml(draft.document)}</h2><p>There are no questions in this document, but there is text to write them from.</p><div class="form" data-form>${naming}${write}</div>` }];
+	}
 	const head = `<h2>${escapeHtml(draft.document)}</h2><dl class="facts">${facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`
-		+ `<div class="form" data-form>${select('certification', 'Certification', [['', 'None, or something else'], ...state.certifications.map(c => [c.id, `${c.code}: ${c.name}`] as const)], bank?.certification ?? guess?.id ?? state.profile.certification ?? '', guess && !bank ? `Suggested from the questions (${guess.confidence}% sure). Change it if that is wrong.` : 'It sorts the questions into the domains of the exam.')}`
-		+ (bank ? `<input type="hidden" data-field="bank" value="${escapeHtml(bank.id)}"><p>They are added to <strong>${escapeHtml(bank.name)}</strong>.</p>` : `<label class="field"><span>Name</span><input id="study-name" data-field="name" maxlength="120" value="${escapeHtml(draft.document.replace(/\.(pdf|txt|md|markdown|csv|json)$/i, ''))}"></label>`)
+		+ `<div class="form" data-form>${naming}`
 		+ (known === questions.length ? '<p>You have all of these already, so there is nothing to save. Your progress on them is unchanged.</p>' : '')
-		+ `<div class="actions">${button('studySaveImport', `Save ${count(wanted, 'question')}`, { kind: 'primary', off: !wanted })}${button('studyHome', 'Cancel')}${draft.keys ? '' : button('studyKeys', 'Show the answer keys', { title: 'They stay hidden, so you do not see the answers before you study.' })}</div></div>`;
+		+ `<div class="actions">${button('studySaveImport', `Save ${count(wanted, 'question')}`, { kind: 'primary', off: !wanted })}${button('studyHome', 'Cancel')}${draft.keys ? '' : button('studyKeys', 'Show the answer keys', { title: 'They stay hidden, so you do not see the answers before you study.' })}</div>${write}</div>`;
 	const others = questions.filter(question => !look.includes(question));
 	const shown = draft.all ? others : others.slice(0, 20);
 	return [

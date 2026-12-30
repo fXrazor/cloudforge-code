@@ -7,6 +7,7 @@
 // Stage 4 (offline validation runner), and Stage 5 (guarded Terraform draft save) JSON-RPC
 // responses into sanitized Architecture Canvas view models. Zero runtime `vscode` or DOM imports.
 
+import { parsePlanned } from '../deploy/cloudDrift.ts';
 import type { LiteralMember, LiteralShape } from './literalSchema.ts';
 import { staleUserMessage } from './staleRefresh.ts';
 import type {
@@ -1106,7 +1107,11 @@ export function parseSaveAllApply(value: unknown): SaveAllApplyResult | undefine
 }
 
 /** Message for a failed canvas save. SCOPE_DENIED means the canvas holds ids the service no longer grants. */
-export function draftSaveErrorMessage(code: string): DraftSaveError {
+/** `applying`: the preview was accepted, so the file name is right. What is left to refuse is a secret nobody chose to write. */
+export function draftSaveErrorMessage(code: string, applying = false): DraftSaveError {
+	if (applying && code === 'INVALID_PARAMS') {
+		return { code, message: 'Nothing was saved, because a password or key would be written in the file as plain text. Choose how to keep it in its field in the form.' };
+	}
 	switch (code) {
 		case 'SCOPE_DENIED':
 			return {
@@ -2210,7 +2215,7 @@ export function parseSchemaPreview(value: unknown, resourceId: string, providerV
 // ============================================================================
 
 const PLAN_ACTIONS: ReadonlySet<string> = new Set(['no-op', 'create', 'read', 'update', 'delete']);
-const PLAN_ACTION_KINDS: ReadonlySet<string> = new Set<CanvasEnginePlanActionKind>(['create', 'update', 'replace', 'delete', 'read', 'no-op']);
+const PLAN_ACTION_KINDS: ReadonlySet<string> = new Set<CanvasEnginePlanActionKind>(['create', 'update', 'replace', 'delete', 'read', 'import', 'no-op']);
 const MAX_PLAN_RESOURCE_CHANGES = 500;
 const MAX_PLAN_OUTPUT_CHANGES = 200;
 const MAX_PLAN_CHANGED_PATHS = 64;
@@ -2236,6 +2241,7 @@ function parsePlanSummary(value: unknown): CanvasEnginePlanSummary | undefined {
 		delete: value.delete,
 		read: value.read,
 		noOp: value.noOp,
+		...(isNonNegativeInt(value.import) && value.import ? { import: value.import } : {}),
 		total: value.total,
 	};
 }
@@ -2308,7 +2314,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 	for (const item of value.resourceChanges.slice(0, MAX_PLAN_RESOURCE_CHANGES)) {
 		if (
 			!isRecord(item) ||
-			!isNonEmptyString(item.address, 256) ||
+			!isNonEmptyString(item.address, 512) ||
 			(item.mode !== 'managed' && item.mode !== 'data') ||
 			!isNonEmptyString(item.typeName, 128) ||
 			!isNonEmptyString(item.name, 128) ||
@@ -2327,7 +2333,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 		}
 		resourceChanges.push({
 			address: item.address,
-			...(isNonEmptyString(item.moduleAddress, 256) ? { moduleAddress: item.moduleAddress } : {}),
+			...(isNonEmptyString(item.moduleAddress, 512) ? { moduleAddress: item.moduleAddress } : {}),
 			mode: item.mode,
 			typeName: item.typeName,
 			name: item.name,
@@ -2355,6 +2361,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 		});
 	}
 
+	const planned = parsePlanned(value.planned);
 	const diagnostics = parseValidateDiagnostics(value.diagnostics, MAX_PLAN_DIAGNOSTICS);
 	const formatVersion = isNonEmptyString(value.formatVersion, 32) ? value.formatVersion : undefined;
 	const cloudTargets: CanvasPlanCloudTarget[] = [];
@@ -2382,6 +2389,7 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 		durationMs: value.durationMs,
 		summary,
 		resourceChanges,
+		...(planned ? { planned } : {}),
 		outputChanges,
 		diagnostics,
 		truncated: value.truncated || value.resourceChanges.length > MAX_PLAN_RESOURCE_CHANGES || value.outputChanges.length > MAX_PLAN_OUTPUT_CHANGES,
@@ -2413,7 +2421,7 @@ export function formatEnginePlanReportText(report: CanvasEnginePlanReport, archi
 	}
 	if (report.status === 'planned') {
 		const s = report.summary;
-		lines.push(`Summary: +${s.create} create · ~${s.update} update · +/-${s.replace} replace · -${s.delete} delete · ${s.read} read · ${s.noOp} no-op (${s.total} total)`);
+		lines.push(`Summary: +${s.create} create · ~${s.update} update · +/-${s.replace} replace · -${s.delete} delete · ${s.read} read · ${s.noOp} no-op${s.import ? ` · ${s.import} import` : ''} (${s.total} total)`);
 		if (report.resourceChanges.length > 0) {
 			lines.push('', 'Resource changes:');
 			for (const rc of report.resourceChanges) {

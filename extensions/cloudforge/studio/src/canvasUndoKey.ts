@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Ctrl+Z / Ctrl+Shift+Z for unsaved canvas edits.
+ *  Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for unsaved canvas edits.
  *
  *  The workbench webview shell listens on the bubble path, calls preventDefault for undo and
  *  redo, and asks the host to run document.execCommand('undo'). That command edits text fields.
@@ -23,8 +23,10 @@ export function canvasUndoFromKey(event: {
 	if (event.defaultPrevented || event.inField || event.readOnlyCanvas || event.altKey) {
 		return undefined;
 	}
-	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-		return event.shiftKey ? 'redo' : 'undo';
+	if (event.ctrlKey || event.metaKey) {
+		const key = event.key.toLowerCase();
+		if (key === 'z') { return event.shiftKey ? 'redo' : 'undo'; }
+		if (key === 'y' && !event.shiftKey) { return 'redo'; }
 	}
 	return undefined;
 }

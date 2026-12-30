@@ -9,9 +9,11 @@
  * Electron main; this extension never sees the confirmation token.
  */
 
+import { parsePlanned, type PlannedChange } from './cloudDrift.ts';
+import { parsePlanNeeds, parsePlanRules, ruleDiagnostics, type PlanNeed, type PlanRules } from './planChecks.ts';
 import { parseEnvironmentStates, type EnvironmentStates } from './environmentState.ts';
 
-export type DeploymentActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
+export type DeploymentActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'noOp';
 
 export type TargetVerificationStatus = 'verified' | 'localOnly' | 'unresolved';
 
@@ -139,19 +141,26 @@ export interface DeploymentDiagnostic {
 }
 
 export interface PreparedDeployment {
-	readonly status: 'ready' | 'noChanges' | 'failed';
+	/** `denied`: a company rule stops it, so there is nothing to approve. */
+	readonly status: 'ready' | 'noChanges' | 'failed' | 'denied';
 	readonly destroy: boolean;
 	readonly deploymentId?: string;
 	readonly planDigest?: string;
 	readonly engine: string;
 	readonly engineVersion: string;
-	readonly summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number };
+	readonly summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number; /** Resources that are already in the cloud and only join the state. */ readonly import?: number };
 	readonly changes: readonly { readonly address: string; readonly actionKind: DeploymentActionKind }[];
+	/** The old and new value of each setting. Only for reading, and never stored. */
+	readonly planned?: readonly PlannedChange[];
 	readonly targets: readonly DeploymentTarget[];
 	readonly targetVerification?: TargetVerification;
 	readonly inputSummary?: DeploymentInputSummary;
 	readonly stateSummary?: StateSummary;
+	/** The findings of the company rules included. */
 	readonly diagnostics: readonly DeploymentDiagnostic[];
+	readonly rules?: PlanRules;
+	/** Machines that count against a limit of the cloud. */
+	readonly needs?: readonly PlanNeed[];
 	readonly expiresInSeconds?: number;
 	/** How long plan + show took in the service. */
 	readonly durationMs?: number;
@@ -227,7 +236,7 @@ export interface DeploymentProgress {
 	readonly cursorGap?: boolean;
 }
 
-const actionKinds: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'noOp']);
+const actionKinds: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'import', 'noOp']);
 const states: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted']);
 const resourceStatuses: ReadonlySet<string> = new Set(['running', 'complete', 'errored']);
 const verificationStatuses: ReadonlySet<string> = new Set(['verified', 'localOnly', 'unresolved']);
@@ -594,7 +603,7 @@ export function stripSignedInFromVerification(verification: TargetVerification |
 
 /** Strictly parses a `prepareDeployment` reply. A token, if one slipped through, is dropped. */
 export function parsePreparedDeployment(value: unknown): PreparedDeployment | undefined {
-	if (!isRecord(value) || (value.status !== 'ready' && value.status !== 'noChanges' && value.status !== 'failed')) {
+	if (!isRecord(value) || (value.status !== 'ready' && value.status !== 'noChanges' && value.status !== 'failed' && value.status !== 'denied')) {
 		return undefined;
 	}
 	const ready = value.status === 'ready';
@@ -610,9 +619,12 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 				: [];
 		})
 		: [];
+	const planned = parsePlanned(value.planned);
 	const targetVerification = parseTargetVerification(value.targetVerification);
 	const inputSummary = parseInputSummary(value.inputSummary);
 	const stateSummary = parseStateSummary(value.stateSummary);
+	const rules = parsePlanRules(value.rules);
+	const needs = parsePlanNeeds(value.needs);
 	return {
 		status: value.status,
 		destroy: value.destroy === true,
@@ -620,13 +632,16 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 		...(typeof value.planDigest === 'string' && /^[0-9a-f]{64}$/.test(value.planDigest) ? { planDigest: value.planDigest } : {}),
 		engine: value.engine === 'openTofu' ? 'OpenTofu' : 'Terraform',
 		engineVersion: text(value.engineVersion, 32) ?? '',
-		summary: { create: count(summary.create), update: count(summary.update), replace: count(summary.replace), delete: count(summary.delete) },
+		summary: { create: count(summary.create), update: count(summary.update), replace: count(summary.replace), delete: count(summary.delete), ...(count(summary.import) ? { import: count(summary.import) } : {}) },
 		changes,
+		...(planned ? { planned } : {}),
 		targets: parseTargets(value.cloudTargets),
 		...(targetVerification ? { targetVerification } : {}),
 		...(inputSummary ? { inputSummary } : {}),
 		...(stateSummary ? { stateSummary } : {}),
-		diagnostics: parseDiagnostics(value.diagnostics),
+		diagnostics: [...ruleDiagnostics(rules), ...parseDiagnostics(value.diagnostics)],
+		...(rules ? { rules } : {}),
+		...(needs.length ? { needs } : {}),
 		...(typeof value.expiresInSeconds === 'number' ? { expiresInSeconds: count(value.expiresInSeconds) } : {}),
 		...(typeof value.durationMs === 'number' ? { durationMs: count(value.durationMs) } : {}),
 	};
@@ -737,6 +752,9 @@ export interface DeploymentView {
 	readonly inputSummary?: DeploymentInputSummary;
 	readonly stateSummary?: StateSummary;
 	readonly changes: PreparedDeployment['changes'];
+	readonly planned?: PreparedDeployment['planned'];
+	/** The saved files that were planned. */
+	readonly sourceRevision?: string;
 	readonly planDiagnostics: readonly DeploymentDiagnostic[];
 	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
 	readonly progress?: Omit<DeploymentProgress, 'events' | 'truncated'> & { readonly events: readonly CanvasDeploymentEvent[]; readonly truncated: boolean };
@@ -747,7 +765,7 @@ export function viewForPlan(base: DeploymentView, plan: PreparedDeployment, now:
 	const safeVerification = stripSignedInFromVerification(plan.targetVerification);
 	return {
 		...base,
-		stage: plan.status === 'failed' ? 'planFailed' : plan.status === 'noChanges' || !plan.deploymentId ? 'noChanges' : 'awaitingApproval',
+		stage: plan.status === 'failed' || plan.status === 'denied' ? 'planFailed' : plan.status === 'noChanges' || !plan.deploymentId ? 'noChanges' : 'awaitingApproval',
 		engine: plan.engine,
 		engineVersion: plan.engineVersion,
 		...(plan.deploymentId ? { deploymentId: plan.deploymentId } : {}),
@@ -756,6 +774,7 @@ export function viewForPlan(base: DeploymentView, plan: PreparedDeployment, now:
 		...(plan.inputSummary ? { inputSummary: plan.inputSummary } : {}),
 		...(plan.stateSummary ? { stateSummary: plan.stateSummary } : {}),
 		changes: plan.changes,
+		...(plan.planned ? { planned: plan.planned } : {}),
 		planDiagnostics: plan.diagnostics,
 		times: { ...base.times, planFinished: now },
 	};
@@ -835,7 +854,7 @@ export function formatPreparedDeployment(prepared: PreparedDeployment, architect
 		if (prepared.inputSummary.autoFiles.length) { inputParts.push(`auto-loaded: ${prepared.inputSummary.autoFiles.join(', ')}`); }
 		if (inputParts.length) { lines.push(`Inputs: ${inputParts.join(' · ')}`); }
 	}
-	lines.push(`Changes: ${prepared.summary.create} to create, ${prepared.summary.update} to update, ${prepared.summary.replace} to replace, ${prepared.summary.delete} to destroy`);
+	lines.push(`Changes: ${prepared.summary.create} to create, ${prepared.summary.update} to update, ${prepared.summary.replace} to replace, ${prepared.summary.delete} to destroy${prepared.summary.import ? `, ${prepared.summary.import} to import` : ''}`);
 	if (prepared.planDigest) {
 		lines.push(`Plan digest: ${prepared.planDigest}`);
 	}

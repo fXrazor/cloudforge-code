@@ -1,0 +1,19 @@
+{
+	"company": {
+		"allowed_regions": [],
+		"required_tags": [],
+		"allowed_vm_sizes": [],
+		"no_public_storage": true,
+		"no_remote_access_from_internet": true,
+		"never_delete": [
+			"azurerm_mssql_database",
+			"azurerm_mysql_flexible_server",
+			"azurerm_postgresql_flexible_server",
+			"azurerm_cosmosdb_account",
+			"aws_db_instance",
+			"aws_rds_cluster",
+			"aws_dynamodb_table",
+			"google_sql_database_instance"
+		]
+	}
+}

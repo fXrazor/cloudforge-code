@@ -5,7 +5,9 @@
 
 import assert from 'assert';
 import type * as electron from 'electron';
+import * as sinon from 'sinon';
 import { Emitter, Event } from '../../../base/common/event.js';
+import { join } from '../../../base/common/path.js';
 import { URI } from '../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
 import { NullLogService } from '../../../platform/log/common/log.js';
@@ -72,9 +74,10 @@ const fabrikamWindow: FakeWindow = {
 	resolved: resolved(fabrikamWorkspace, [URI.file('D:\\Work\\Fabrikam'), URI.file('D:\\Work\\fabrikam-network')])
 };
 
-function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly defaultFolder?: string; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
+function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly defaultFolder?: string; readonly saveTo?: string; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
 	const services = new Map<number, FakeService>();
 	const dialogs: electron.OpenDialogOptions[] = [];
+	const saveDialogs: electron.SaveDialogOptions[] = [];
 	const messageBoxes: electron.MessageBoxOptions[] = [];
 	const pending = [...windows];
 	const broker = new CloudForgeServiceBroker(
@@ -97,6 +100,10 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 				dialogs.push(dialogOptions);
 				return options.picked ? { canceled: false, filePaths: [...options.picked] } : { canceled: true, filePaths: [] };
 			},
+			showSaveDialog: async dialogOptions => {
+				saveDialogs.push(dialogOptions);
+				return { canceled: options.saveTo === undefined, filePath: options.saveTo ?? '' };
+			},
 			showMessageBox: async boxOptions => {
 				messageBoxes.push(boxOptions);
 				if (Array.isArray(options.confirm)) {
@@ -115,11 +122,58 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 	);
 	const call = (windowId: number, method: string, params: unknown) => broker.call<CloudForgeCallResult>(`window:${windowId}`, method, params);
 	const callsByWindow = () => Object.fromEntries([...services].map(([id, service]) => [id, service.calls]));
-	return { broker, call, callsByWindow, dialogs, messageBoxes };
+	return { broker, call, callsByWindow, dialogs, saveDialogs, messageBoxes };
 }
 
 suite('CloudForgeServiceChannel', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('keeps the environment a secret belongs to, and never takes a made secret from the window', () => {
+		const base = { workspaceId, architectureId: 'architecture-1', expectedSourceRevision: 'a'.repeat(64), name: 'db_password' };
+		const input = (params: Record<string, unknown>) => validateCloudForgeServiceParams('studioInput', { ...base, ...params });
+		const file = 'prod.tfvars';
+		for (const kept of [
+			{ action: 'store', value: 'typed', file }, { action: 'store', value: 'typed' },
+			{ action: 'forget', file }, { action: 'forget' },
+			{ action: 'generate', value: 24, file }, { action: 'generate', value: 32 },
+			{ action: 'copy', file }, { action: 'copy' },
+			{ action: 'claimState', value: true, file }, { action: 'claimState', value: false, file },
+		]) {
+			assert.deepStrictEqual(input(kept), { ...base, ...kept });
+		}
+		for (const refused of [
+			{ action: 'store', value: 'typed', file: '../prod.tfvars' }, { action: 'forget', file: 'main.tf' }, { action: 'copy', file: 'a/b.tfvars' },
+			{ action: 'generate', value: 8 }, { action: 'generate', value: 65 }, { action: 'generate', value: 24.5 }, { action: 'generate', value: 'chosen by the window' }, { action: 'generate' },
+			{ action: 'claimState', value: true }, { action: 'claimState', value: 'yes', file },
+		]) {
+			assert.strictEqual(input(refused), undefined, JSON.stringify(refused));
+		}
+
+		const accepted: readonly [string, Record<string, unknown>][] = [
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'ed25519' }],
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'rsa4096' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1', passphrase: 'a phrase' }],
+			['generateProjectSecret', { workspaceId, varName: 'db_password', label: 'Database', length: 32 }],
+			['copyProjectSecret', { workspaceId, secretId: 'sec_1' }],
+		];
+		for (const [method, params] of accepted) {
+			assert.deepStrictEqual(validateCloudForgeServiceParams(method as CloudForgeServiceMethod, params), params);
+		}
+		const rejected: readonly [string, Record<string, unknown>][] = [
+			['createSshKey', { workspaceId, name: '../id_rsa', algorithm: 'ed25519' }],
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'dsa' }],
+			['createSshKey', { workspaceId, name: 'web_vm', algorithm: 'ed25519', path: 'C:\\' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1', passphrase: '' }],
+			['saveSshKeyFile', { workspaceId, secretId: 'sec_1', path: 'C:\\Windows' }],
+			['generateProjectSecret', { workspaceId, varName: 'db_password', label: 'Database', length: 32, value: 'mine' }],
+			['generateProjectSecret', { workspaceId, varName: 'db password', label: 'Database', length: 32 }],
+			['copyProjectSecret', { workspaceId }],
+		];
+		for (const [method, params] of rejected) {
+			assert.strictEqual(validateCloudForgeServiceParams(method as CloudForgeServiceMethod, params), undefined, method + JSON.stringify(params));
+		}
+	});
 
 	test('accepts the delete, restore and permanent delete requests only in their exact form', () => {
 		const architectureId = 'architecture-1';
@@ -240,10 +294,27 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('answerLiveCanvas', { workspaceId, architectureId, id: 3, answer: { text: 'x'.repeat(70_000) } }), undefined);
 		const search = { query: 'Which subnets can this NSG use?', mode: 'online', cacheMegabytes: 20, tokens: 1000 };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('searchKnowledge', search), search);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('recallLibrary', { query: 'linux vm' }), { query: 'linux vm' });
+		assert.strictEqual(validateCloudForgeServiceParams('recallLibrary', { query: 'x'.repeat(6001) }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, mode: 'https://example.com' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('searchKnowledge', { ...search, query: 'x'.repeat(6001) }), undefined);
-		assert.deepStrictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: 'azurerm_subnet' }), { workspaceId, resourceType: 'azurerm_subnet' });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: 'Microsoft.Compute/disks' }), { workspaceId, resourceType: 'Microsoft.Compute/disks' });
 		assert.strictEqual(validateCloudForgeServiceParams('listAzureExistingResources', { workspaceId, resourceType: '--query' }), undefined);
+		const item = { type: 'aws_vpc', id: 'vpc-1', name: 'Shop' };
+		const listing = { workspaceId, architectureId: workspaceId, provider: 'aws', region: 'eu-west-1' };
+		const importing = { ...listing, expectedSourceRevision: 'a'.repeat(64), items: [item] };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listCloudResources', listing), listing);
+		assert.strictEqual(validateCloudForgeServiceParams('listCloudResources', { ...listing, provider: 'azure' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('generateCloudImport', importing), importing);
+		const need = { region: 'uksouth', size: 'Standard_D2s_v5', count: 2, spot: false };
+		const limits = { workspaceId, provider: 'azure', needs: [need] };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudLimits', limits), limits);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudLimits', { ...limits, needs: [] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudLimits', { ...limits, needs: [{ ...need, size: 'a&b' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: [] }), undefined);
+		assert.ok(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: Array(500).fill(item) }));
+		assert.strictEqual(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: Array(501).fill(item) }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('generateCloudImport', { ...importing, items: [{ ...item, id: 'a"\n}' }] }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId }), { workspaceId, architectureId });
 		assert.strictEqual(validateCloudForgeServiceParams('deleteArchitecture', { workspaceId, architectureId, path: 'x' }), undefined);
 	});
@@ -337,12 +408,38 @@ suite('CloudForgeServiceChannel', () => {
 		assert.ok(validateCloudForgeServiceParams('nameHistoryRevision', { ...scope, revisionId: revision, name: null }));
 		assert.deepStrictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', scope), scope);
 		assert.strictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', { ...scope, repair: true }), undefined);
+		const cleanup = { ...scope, what: ['layout', 'daily'], beforeMs: 1_700_000_000_000, utcOffsetMinutes: -120 };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('planHistoryCleanup', cleanup), cleanup);
+		assert.ok(validateCloudForgeServiceParams('planHistoryCleanup', { ...scope, revisionIds: [revision] }));
+		for (const bad of [{}, { what: [] }, { what: ['cloud'] }, { what: ['all'], revisionIds: [revision] }, { revisionIds: ['../x'] }, { what: ['all'], beforeMs: -1 }]) {
+			assert.strictEqual(validateCloudForgeServiceParams('planHistoryCleanup', { ...scope, ...bad }), undefined, JSON.stringify(bad));
+		}
+		assert.ok(validateCloudForgeServiceParams('applyHistoryCleanup', { ...scope, cleanupToken: `clean-${revision}` }));
+		assert.strictEqual(validateCloudForgeServiceParams('applyHistoryCleanup', { ...scope, cleanupToken: `hist-${revision}` }), undefined);
+	});
+
+	test('recovering a deleted project takes a name and histories, never a path', () => {
+		const historyId = '0123456789abcdef0123456789abcdef';
+		const params = { name: 'Shop', historyIds: [historyId], location: 'documents' };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listLostProjects', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('listLostProjects', { path: 'C:\\' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('recoverLostProject', params), params);
+		for (const bad of [{ name: '..' }, { historyIds: [] }, { historyIds: ['../x'] }, { location: 'C:\\' }, { parentPath: 'C:\\' }]) {
+			assert.strictEqual(validateCloudForgeServiceParams('recoverLostProject', { ...params, ...bad }), undefined, JSON.stringify(bad));
+		}
 	});
 
 	test('accepts summarizeArchitectures with only the workspace id', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('summarizeArchitectures', { workspaceId }), { workspaceId });
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeArchitectures', {}), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeArchitectures', { workspaceId, architectureId: `${workspaceId}-architecture-1` }), undefined);
+	});
+
+	test('accepts readProjectGraph with the workspace id and the stamp of the graph that is shown', () => {
+		assert.deepStrictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId }), { workspaceId });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, known: '0123456789abcdef' }), { workspaceId, known: '0123456789abcdef' });
+		assert.strictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, known: '../up' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('readProjectGraph', { workspaceId, path: 'C:\\' }), undefined);
 	});
 
 	test('resolves the project scope from the window, never from the request', async () => {
@@ -422,6 +519,28 @@ suite('CloudForgeServiceChannel', () => {
 		await broker.stop();
 	});
 
+	test('starts the service of a window again after it ended', async () => {
+		const now = sinon.useFakeTimers({ now: 10_000, toFake: ['Date'] });
+		try {
+			let made = 0;
+			const broker = new CloudForgeServiceBroker('C:\\app', new NullLogService(),
+				{ onDidOpenWindow: Event.None, onDidDestroyWindow: Event.None, getWindows: () => [contosoWindow], getWindowById: () => ({ openedWorkspace: contosoWindow.openedWorkspace, win: null }) },
+				{ resolveLocalWorkspace: async () => contosoWindow.resolved },
+				{ showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true, filePath: '' }), showMessageBox: async () => ({ response: 0, checkboxChecked: false }) },
+				() => {
+					const first = ++made === 1;
+					return Object.assign(new FakeService(() => { if (first) { throw new CloudForgeServiceError('SERVICE_UNAVAILABLE'); } return {}; }), { ended: first });
+				});
+			const ask = async () => { const result = await broker.call<CloudForgeCallResult>('window:1', 'listDeletedArchitectures', { workspaceId }); return result.ok ? 'ok' : result.error.code; };
+			const early = await ask();
+			now.tick(3_000);
+			assert.deepStrictEqual([early, await ask(), await ask(), made], ['SERVICE_UNAVAILABLE', 'ok', 'ok', 2]);
+			await broker.stop();
+		} finally {
+			now.restore();
+		}
+	});
+
 	test('refuses calls from unknown windows', async () => {
 		const { broker, call, callsByWindow } = createBroker([contosoWindow]);
 		const result = await call(9, 'openProject', {});
@@ -477,6 +596,52 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(dialogs.length, 1);
 		const unknown = await call(1, 'createProject', { name: 'Shop', location: 'C:\\Windows' });
 		assert.deepStrictEqual(unknown.ok ? 'ok' : unknown.error.code, 'INVALID_PARAMS');
+		await broker.stop();
+	});
+
+	test('saves a protected package only where the native dialog says', async () => {
+		const request = { workspaceId, suggestedName: 'Shop', password: 'correct horse battery', includeSecrets: true, includeValues: false, includeState: true };
+		const { broker, call, callsByWindow, saveDialogs } = createBroker([contosoWindow], { saveTo: 'D:\\Out\\Shop', reply: () => ({ fileName: 'Shop.cfpackage' }) });
+		const refused = await Promise.all([
+			{ ...request, destinationPath: 'C:\\x.cfpackage' }, { ...request, password: 'short' }, { ...request, suggestedName: '..\\x' }, { ...request, includeState: 1 },
+		].map(params => call(1, 'saveProjectPackage', params)));
+		assert.deepStrictEqual(refused.map(result => result.ok ? 'ok' : result.error.code), refused.map(() => 'INVALID_PARAMS'));
+		const saved = await call(1, 'saveProjectPackage', request);
+		// The dialog can return a name without its extension.
+		assert.deepStrictEqual(saved, { ok: true, value: { fileName: 'Shop.cfpackage', file: URI.file('D:\\Out\\Shop.cfpackage').toString() } });
+		assert.strictEqual(saveDialogs[0].defaultPath, 'Shop.cfpackage');
+		const { suggestedName, ...rest } = request;
+		assert.deepStrictEqual(callsByWindow()[1].map(({ method, params }) => ({ method, params })), [{ method: 'saveProjectPackage', params: { ...rest, destinationPath: 'D:\\Out\\Shop.cfpackage' } }]);
+		await broker.stop();
+	});
+
+	test('opens the protected package that was chosen in the same window, also after a wrong password', async () => {
+		let tries = 0;
+		const { broker, call, callsByWindow, dialogs } = createBroker([contosoWindow, fabrikamWindow], {
+			picked: ['D:\\In\\Shop.cfpackage'],
+			defaultFolder: 'C:\\Users\\dale\\Documents\\CloudForge',
+			reply: () => {
+				if (tries++ === 0) { throw new CloudForgeServiceError('WRONG_PASSWORD'); }
+				return { folderName: 'Shop', workspaceFileName: 'Shop.code-workspace', displayName: 'Shop', secretsNotSaved: [] };
+			}
+		});
+		const open = (window: number, password: string) => call(window, 'openProjectPackage', { password, location: 'documents' });
+		const early = await open(1, 'correct horse battery');
+		assert.strictEqual(early.ok ? 'ok' : early.error.code, 'INVALID_STATE');
+		const badHint = await call(1, 'chooseProjectPackage', { near: 'C:\\Windows\\notes.txt' });
+		assert.strictEqual(badHint.ok ? 'ok' : badHint.error.code, 'INVALID_PARAMS');
+		assert.deepStrictEqual(await call(1, 'chooseProjectPackage', { near: 'D:\\In\\Shop.cfpackage' }), { ok: true, value: { fileName: 'Shop.cfpackage' } });
+		assert.strictEqual(dialogs[0].defaultPath, 'D:\\In\\Shop.cfpackage');
+		const wrong = await open(1, 'correct horse batterx');
+		assert.strictEqual(wrong.ok ? 'ok' : wrong.error.code, 'WRONG_PASSWORD');
+		const right = await open(1, 'correct horse battery');
+		assert.ok(right.ok);
+		assert.strictEqual((right.value as { workspaceFile: string }).workspaceFile, URI.file(join('C:\\Users\\dale\\Documents\\CloudForge', 'Shop', 'Shop.code-workspace')).toString());
+		assert.strictEqual(dialogs.length, 1);
+		assert.deepStrictEqual(callsByWindow()[1][1].params, { packagePath: 'D:\\In\\Shop.cfpackage', parentPath: 'C:\\Users\\dale\\Documents\\CloudForge', password: 'correct horse battery' });
+		// Another window has chosen nothing.
+		const other = await open(2, 'correct horse battery');
+		assert.strictEqual(other.ok ? 'ok' : other.error.code, 'INVALID_STATE');
 		await broker.stop();
 	});
 
@@ -1782,6 +1947,10 @@ suite('CloudForgeServiceChannel', () => {
 			['coordinatorPollRun', { runId: 'run-1', afterSeq: -1 }],
 			['coordinatorPollRun', { runId: 'run-1', afterSeq: 0, maxEvents: 513 }],
 			['coordinatorCancelRun', { runId: 'run-1', force: true }],
+			['coordinatorListRuns', { architectureIds: ['injected'] }],
+			['coordinatorDeleteRuns', {}],
+			['coordinatorDeleteRuns', { runIds: ['run-1'], architectureIds: ['injected'] }],
+			['coordinatorDeleteRuns', { runIds: ['bad\ncontrol'] }],
 			['registerDeploymentScope', { projectRootPath: 'C:\\x', architectureRootPath: 'C:\\x', expectedSourceRevision: revision }],
 			['revokeDeploymentScope', { scopeId: 'deployment-scope-1' }],
 		];
@@ -1840,6 +2009,12 @@ suite('CloudForgeServiceChannel', () => {
 				const entry = {
 					stopped: false,
 					service: new FakeService((method, params) => {
+						if (method === 'openProject') {
+							return { kind: 'project', workspaceId, architectures: [] };
+						}
+						if (method === 'identifyDeploymentArchitectures') {
+							return { workspaceId: params.workspaceId, architectures: [{ architectureId, deploymentArchitectureId: 'coord-arch-1' }] };
+						}
 						if (method === 'readArchitecture') {
 							return {
 								workspaceId: params.workspaceId,
@@ -1943,10 +2118,18 @@ suite('CloudForgeServiceChannel', () => {
 				},
 			]);
 
+			// A window without an open project has no runs to list; with one it asks for that project's runs only.
+			assert.deepStrictEqual(await broker.call<CloudForgeCallResult>('window:2', 'coordinatorListRuns', { limit: 50 }), { ok: true, value: { entries: [] } });
+			assert.strictEqual(coordinatorService.calls.some(c => c.method === 'listDeploymentRuns'), false);
+			assert.strictEqual((await broker.call<CloudForgeCallResult>('window:2', 'openProject', {})).ok, true);
+
 			// Window 2 shares the exact same coordinator instance and sees the same runs.
 			const listed = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorListRuns', { limit: 50 });
 			const got = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorGetRun', { runId: 'deployment-run-1', operationLimit: 25 });
 			const polled = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorPollRun', { runId: 'deployment-run-1', afterSeq: 0, maxEvents: 100 });
+			assert.deepStrictEqual(coordinatorService.calls.find(c => c.method === 'listDeploymentRuns')?.params, { limit: 50, architectureIds: ['coord-arch-1'] });
+			assert.strictEqual((await broker.call<CloudForgeCallResult>('window:2', 'coordinatorDeleteRuns', { runIds: ['deployment-run-3'] })).ok, true);
+			assert.deepStrictEqual(coordinatorService.calls.find(c => c.method === 'deleteDeploymentRuns')?.params, { runIds: ['deployment-run-3'], batchIds: [], architectureIds: ['coord-arch-1'] });
 			assert.deepStrictEqual([listed.ok, got.ok, polled.ok], [true, true, true]);
 			assert.strictEqual(coordinatorCreated, 1, 'Windows must share one app-scoped coordinator.');
 

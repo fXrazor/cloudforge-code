@@ -52,11 +52,13 @@ export function visiblePortCount(node: GraphNode, expanded: boolean): { shown: n
 	const total = node.ports.length; if (expanded || total <= graphMetrics.rowLimit) { return { shown: total, hidden: 0 }; }
 	return { shown: graphMetrics.rowLimit - 1, hidden: total - (graphMetrics.rowLimit - 1) };
 }
-export function graphNodeSize(node: GraphNode, expanded: boolean, compact: boolean): GraphSize {
+/** `body` is the height of what the card shows in place of its inputs. */
+export function graphNodeSize(node: GraphNode, expanded: boolean, compact: boolean, body?: number): GraphSize {
 	if (compact) { return { width: graphMetrics.width, height: graphMetrics.compactHeight }; }
+	const extraChips = Math.max(0, chipRowCount(node) - 1);
+	if (body !== undefined) { return { width: graphMetrics.width, height: graphMetrics.header + extraChips * graphMetrics.chipRow + body }; }
 	const { shown, hidden } = visiblePortCount(node, expanded);
 	const rows = shown + (hidden ? 1 : 0);
-	const extraChips = Math.max(0, chipRowCount(node) - 1);
 	return { width: graphMetrics.width, height: graphMetrics.header + extraChips * graphMetrics.chipRow + (rows ? rows * graphMetrics.row + graphMetrics.footer : 0) };
 }
 
@@ -93,11 +95,11 @@ function centreHubs(band: string[], snapshot: TechnicalGraphSnapshot): string[] 
 
 /** `auto` opens gaps that many lines cross; a number scales all spacing (100 = default). */
 export type GraphSpacing = 'auto' | number;
-interface Options { layout: GraphLayoutKind; expanded: ReadonlySet<string>; compact: boolean; pins: Readonly<Record<string, Position>>; visible?: ReadonlySet<string>; edges: readonly GraphEdge[]; spacing?: GraphSpacing; /** Extra vertical stretch in percent (100 = none). */ height?: number; /** Tree only: subtrees folded under these ids. */ collapsed?: ReadonlySet<string> }
+interface Options { layout: GraphLayoutKind; expanded: ReadonlySet<string>; compact: boolean; pins: Readonly<Record<string, Position>>; visible?: ReadonlySet<string>; edges: readonly GraphEdge[]; spacing?: GraphSpacing; /** Extra vertical stretch in percent (100 = none). */ height?: number; /** Tree only: subtrees folded under these ids. */ collapsed?: ReadonlySet<string>; /** Cards that show something else than their inputs: its height, by card. */ bodies?: ReadonlyMap<string, number> }
 
 export function layoutTechnicalGraph(snapshot: TechnicalGraphSnapshot, options: Options): GraphLayoutResult {
 	const nodes = snapshot.nodes.filter(node => !options.visible || options.visible.has(node.id));
-	const sizes: Record<string, GraphSize> = Object.fromEntries(nodes.map(node => [node.id, graphNodeSize(node, options.expanded.has(node.id), options.compact)]));
+	const sizes: Record<string, GraphSize> = Object.fromEntries(nodes.map(node => [node.id, graphNodeSize(node, options.expanded.has(node.id), options.compact, options.bodies?.get(node.id))]));
 	const result = options.layout === 'tree' ? treeLayout(nodes, sizes, options.collapsed) : gridLayout(snapshot, nodes, sizes, options.edges, options.layout === 'scopes');
 	// The tidy tree has no card rows for density gaps; only an explicit percentage scales it.
 	spread(result, options.edges, options.layout === 'tree' && options.spacing === 'auto' ? 100 : options.spacing ?? 'auto', options.height ?? 100);

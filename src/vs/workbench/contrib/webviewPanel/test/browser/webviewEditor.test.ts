@@ -62,4 +62,29 @@ suite('WebviewEditor', () => {
 			restored: anchor === container,
 		}, { inline: true, expanded: true, ownerUnchanged: true, restored: true });
 	});
+
+	test('an input that is closed while it resolves does not claim its disposed webview', async () => {
+		const disposables = store.add(new DisposableStore());
+		const instantiationService = workbenchInstantiationService(undefined, disposables);
+		const container = append(mainWindow.document.body, $('.webview-editor-test'));
+		disposables.add(toDisposable(() => container.remove()));
+		let claims = 0;
+		const webview = new class extends mock<IOverlayWebview>() {
+			override get container(): HTMLElement { throw new Error('OverlayWebview has been disposed'); }
+			override readonly onDidFocus = Event.None;
+			override claim() { claims++; }
+			override release() { }
+			override dispose() { }
+		};
+		const input = disposables.add(instantiationService.createInstance(class extends WebviewInput {
+			override async resolve() {
+				this.dispose();
+				return null;
+			}
+		}, { viewType: 'test', providedId: undefined, name: 'Test', iconPath: undefined }, webview));
+		const editor = disposables.add(instantiationService.createInstance(WebviewEditor, new TestEditorGroupView(1)));
+		editor.create(container);
+		await editor.setInput(input, undefined, {}, CancellationToken.None);
+		assert.strictEqual(claims, 0);
+	});
 });

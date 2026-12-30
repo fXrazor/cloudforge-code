@@ -33,3 +33,7 @@ A model needs seconds to answer, so a faster index would not be felt. A SQLite F
 ## Consequences
 
 A new question needs the internet. The servers can change or limit requests: tool names are read from each server, a failing source is left alone for a minute, and older copies are used and marked.
+
+## Update, 28 December 2026: the library is searched by meaning, still without a database
+
+This decision is about official documentation and still holds. For the template library Dale asked about a vector database. A trial showed that the word search found 8 of 25 requests in everyday words. A small model in the engine finds most of them, and about 400 texts need no database. Decision 60 in `agent-and-quiz-studio.md` has the reasons.

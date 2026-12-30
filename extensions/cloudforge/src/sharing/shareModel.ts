@@ -161,6 +161,8 @@ const IGNORE_RULES = [
 	'*.pfx',
 	'*.p12',
 	'*.key',
+	'# Protected packages can hold secrets, and a weak password can be guessed.',
+	'*.cfpackage',
 	'# Repositories cloned into this project are shared from their own address.',
 	'/repos/',
 	'.cloudforge-staging-*',
@@ -193,6 +195,7 @@ export function keepLocalReason(relativePath: string): string | undefined {
 	if (name.endsWith('.tfplan')) { return 'Plan files may hold secrets'; }
 	if (name === '.env' || (name.startsWith('.env.') && !/\.(example|sample|template)$/.test(name))) { return 'Environment values may hold secrets'; }
 	if (/\.(pem|pfx|p12|key)$/.test(name)) { return 'Private key or certificate'; }
+	if (name.endsWith('.cfpackage')) { return 'Protected package'; }
 	if (name === '.terraformrc' || name === 'terraform.rc') { return 'Terraform sign-in settings'; }
 	if (/^crash(\..*)?\.log$/.test(name)) { return 'Crash log'; }
 	if (name.startsWith('.cloudforge-staging-') || name.startsWith('.cloudforge-save-')) { return 'Unfinished save'; }

@@ -6,17 +6,21 @@
 // What an agent in Agent Studio may do on the drawing while the person watches: look where everything stands, look up
 // an edit, and carry edits out as one step. Terraform goes through the service's own live editing, with its checks.
 
+import { boardProblems, type BoardProblem } from './boardQuality.ts';
 import { canvasAbilities, describeAbility, findAbilities } from './canvasAbilities.ts';
 import { applyEdits, drawingName, elementKind, elementName, type EditSetup } from './canvasEdits.ts';
 import { componentBoxes } from './components.ts';
+import { copiesOf } from './copies.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
 import { boardText } from './kanban.ts';
+import { relationText, schemaOf } from './schemaDrawing.ts';
+import { toDbml } from './schemaText.ts';
 import type { Architecture } from './model.ts';
 import { visualAncestors } from './resourceHierarchy.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import type { HostCanvasAgentMark } from './webviewBridge.ts';
 
-export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown } }
+export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown; /** Bring the result into view. */ readonly show?: unknown } }
 export interface AgentCanvasResult { readonly answer: Readonly<Record<string, unknown>>; /** The drawing afterwards, when something changed. */ readonly architecture?: Architecture; readonly note?: string; readonly touched?: readonly string[] }
 
 /** What fits in an answer to an agent. */
@@ -28,18 +32,40 @@ export function agentRef(architecture: Architecture, id: string): string {
 	const resource = architecture.resources.find(item => item.id === id); return resource ? resourceIdentity(resource) : id;
 }
 
+/** What is hard to read, in words, and the edit that usually puts it right. */
+function told(architecture: Architecture, problem: BoardProblem): { readonly problem: string; readonly fix: string } {
+	const say = (id: string) => `“${elementName(architecture, id)}” (${agentRef(architecture, id)})`; const resource = architecture.resources.find(item => item.id === problem.id); const parent = resource && visualAncestors(architecture, resource)[0];
+	const both = resource && architecture.resources.some(item => item.id === problem.with); const layOut = (on: string | readonly string[]) => JSON.stringify({ do: 'lay_out', on });
+	const nudge = JSON.stringify({ do: 'move', on: agentRef(architecture, problem.id), near: agentRef(architecture, problem.with), side: 'right' });
+	switch (problem.kind) {
+		case 'overlap': return { problem: `${say(problem.id)} lies on ${say(problem.with)}.`, fix: both ? layOut(parent ? agentRef(architecture, parent.id) : [agentRef(architecture, problem.id), agentRef(architecture, problem.with)]) : nudge };
+		case 'outside': return { problem: `${say(problem.id)} sticks out of ${say(problem.with)}.`, fix: both ? layOut(agentRef(architecture, problem.with)) : JSON.stringify({ do: 'fit_frame', on: agentRef(architecture, problem.with) }) };
+		case 'title': return { problem: `${say(problem.id)} covers the title of ${say(problem.with)}.`, fix: layOut(agentRef(architecture, problem.with)) };
+		case 'crossed': {
+			const line = architecture.connections.find(item => item.id === problem.with); const from = line && endpointElementId(line.source); const to = line && endpointElementId(line.target);
+			return { problem: `The line ${from && to ? `from ${say(from)} to ${say(to)} ` : ''}runs through ${say(problem.id)}.`, fix: from && to ? `Move ${agentRef(architecture, problem.id)} out of the way, or ${JSON.stringify({ do: 'line', from: agentRef(architecture, from), to: agentRef(architecture, to), route: 'elbow' })}` : 'Move it out of the way.' };
+		}
+	}
+}
+
+/** The check that every answer carries, so that an agent sees what a person would see at once. */
+function readable(architecture: Architecture, problems: readonly BoardProblem[], about = 'the drawing') {
+	return problems.length ? { hardToRead: problems.length, first: problems.slice(0, 8).map(problem => told(architecture, problem)) } : { hardToRead: 0, note: `Nothing in ${about} overlaps, sticks out of its box or lies under a line.` };
+}
+
 function look(architecture: Architecture, words: string, marks: readonly HostCanvasAgentMark[], selected: readonly string[]) {
 	const boxes = new Map(componentBoxes(architecture).map(box => [box.id, box])); const held = new Map(marks.filter(mark => mark.state === 'working').map(mark => [mark.address, mark.agent]));
 	const wanted = words.toLowerCase().split(/[\s,]+/).filter(Boolean); const locked = new Set([...architecture.resources, ...architecture.items].filter(item => item.canvasLocked).map(item => item.id));
 	const rows = [...architecture.resources, ...architecture.items].filter(item => !('kind' in item && item.kind === 'ink' && 'path' in item)).flatMap(item => {
 		const box = boxes.get(item.id); if (!box) { return []; }
 		const resource = architecture.resources.find(entry => entry.id === item.id); const drawing = resource ? undefined : architecture.items.find(entry => entry.id === item.id)!;
-		const parent = resource ? visualAncestors(architecture, resource)[0]?.id : architecture.items.find(entry => entry.kind === 'frame' && entry.members.includes(item.id))?.id; const ref = agentRef(architecture, item.id);
-		const row = { on: ref, name: elementName(architecture, item.id).slice(0, 80), kind: drawing ? drawingName(drawing) : elementKind(architecture, item.id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), ...(parent ? { in: agentRef(architecture, parent) } : {}), ...(locked.has(item.id) ? { locked: true } : {}), ...(held.has(ref) ? { heldBy: held.get(ref) } : {}), ...(drawing?.kanban ? { board: boardText(drawing.kanban).slice(0, 4_000) } : {}) };
+		const parent = resource ? visualAncestors(architecture, resource)[0]?.id : architecture.items.find(entry => entry.kind === 'frame' && entry.members.includes(item.id))?.id; const ref = agentRef(architecture, item.id); const copies = resource && copiesOf(resource, architecture);
+		const row = { on: ref, name: elementName(architecture, item.id).slice(0, 80), kind: drawing ? drawingName(drawing) : elementKind(architecture, item.id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), ...(copies ? { copies: copies.total ?? 'known after a plan' } : {}), ...(parent ? { in: agentRef(architecture, parent) } : {}), ...(locked.has(item.id) ? { locked: true } : {}), ...(held.has(ref) ? { heldBy: held.get(ref) } : {}), ...(drawing?.kanban ? { board: boardText(drawing.kanban).slice(0, 4_000) } : {}), ...(drawing?.table ? { table: toDbml(schemaOf(architecture, [drawing.id])).trim().slice(0, 4_000) } : {}) };
 		const said = `${row.on} ${row.name} ${row.kind}`.toLowerCase(); return !wanted.length || wanted.some(word => said.includes(word)) ? [row] : [];
 	});
-	const lines = architecture.connections.flatMap(link => { const from = endpointElementId(link.source); const to = endpointElementId(link.target); return from && to ? [{ from: agentRef(architecture, from), to: agentRef(architecture, to), ...(link.label ? { label: link.label.slice(0, 80) } : {}) }] : []; }).slice(0, 200);
-	const answer = (count: number) => ({ design: architecture.name, axes: 'x grows to the right, y grows downwards; x and y are the top left corner', selected: selected.slice(0, 20).map(id => agentRef(architecture, id)), elements: rows.slice(0, count), lines, ...(count < rows.length ? { more: `${rows.length - count} more elements. Use words to narrow the list down.` } : {}) });
+	const lines = architecture.connections.flatMap(link => { const from = endpointElementId(link.source); const to = endpointElementId(link.target); return from && to ? [{ from: agentRef(architecture, from), to: agentRef(architecture, to), ...(link.label ? { label: link.label.slice(0, 80) } : {}), ...(link.relation ? { relation: relationText(architecture, link) } : {}) }] : []; }).slice(0, 200);
+	const shown = new Set(rows.map(row => row.on)); const layout = readable(architecture, boardProblems(architecture).filter(problem => !wanted.length || [problem.id, problem.with].some(id => shown.has(agentRef(architecture, id)))), wanted.length ? 'what is listed' : undefined);
+	const answer = (count: number) => ({ design: architecture.name, axes: 'x grows to the right, y grows downwards; x and y are the top left corner', selected: selected.slice(0, 20).map(id => agentRef(architecture, id)), layout, elements: rows.slice(0, count), lines, ...(count < rows.length ? { more: `${rows.length - count} more elements. Use words to narrow the list down.` } : {}) });
 	let count = Math.min(rows.length, 400); while (count > 1 && JSON.stringify(answer(count)).length > answerLimit) { count = Math.floor(count * 0.7); }
 	return answer(count);
 }
@@ -61,12 +87,14 @@ export function agentOnCanvas(architecture: Architecture, call: AgentCanvasCall,
 			const changed = [...result.touched, ...[...before].filter(id => !after.has(id))]; const holder = marks.find(mark => mark.state === 'working' && mark.agent !== call.agent && changed.some(id => agentRef(architecture, id) === mark.address));
 			if (holder) { return refuse(`${holder.agent} is working on ${holder.address}. Leave it where it is, or try again when it is released.`); }
 			if (result.architecture === architecture) { return refuse('It already looks like that.'); }
-			const boxes = new Map(componentBoxes(result.architecture).map(box => [box.id, box]));
+			const boxes = new Map(componentBoxes(result.architecture).map(box => [box.id, box])); const key = (problem: BoardProblem) => `${problem.kind} ${problem.id} ${problem.with}`; const known = new Set(boardProblems(architecture).map(key));
+			const worse = boardProblems(result.architecture).filter(problem => !known.has(key(problem)));
 			return {
 				architecture: result.architecture, touched: result.touched, note: text(call.request.note, 160) || result.lines[0]?.text || 'Changed the drawing',
 				answer: {
 					applied: true, done: result.lines.map(line => line.text).slice(0, 40), touched: result.touched.slice(0, 60).map(id => agentRef(result.architecture, id)),
 					now: result.touched.slice(0, 40).flatMap(id => { const box = boxes.get(id); return box ? [{ on: agentRef(result.architecture, id), x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }] : []; }),
+					...(worse.length ? { layout: { ...readable(result.architecture, worse), note: 'This edit made these places hard to read. Put them right with one more edit.' } } : {}),
 					note: 'Shown on the canvas. The person can take it back with one undo.'
 				}
 			};

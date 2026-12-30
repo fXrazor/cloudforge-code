@@ -15,6 +15,7 @@
 import { memo, useMemo, useState } from 'react';
 import type { Action, Architecture, Provider } from '../model.ts';
 import { regionPatch } from '../regionMatch.ts';
+import { resourceTitle } from '../resourceNaming.ts';
 import type { GraphEdge, NodeOverlay, TechnicalGraphSnapshot } from '../technicalGraph.ts';
 import { PROVIDER_NAMES, resolveRegion, type GlobeProvider } from './cloudRegions.ts';
 import { DeploymentGlobe, type ProviderFilter } from './DeploymentGlobe.tsx';
@@ -76,7 +77,7 @@ export const TechnicalGlobe = memo(function TechnicalGlobe({ architecture, snaps
 			return <>
 				{isDefault ? <span className="is-current">Default region for new {PROVIDER_NAMES[target.provider]} resources</span>
 					: <button type="button" onClick={() => onEdit({ type: 'setDefaultRegion', provider: STUDIO_PROVIDER[target.provider], region: value })} title={'New ' + PROVIDER_NAMES[target.provider] + ' resources start in ' + target.name}>Use as default {PROVIDER_NAMES[target.provider]} region</button>}
-				{movable ? <button type="button" onClick={() => onEdit({ type: 'update', id: selectedResource!.id, patch: regionPatch(selectedResource!.settings, attribute, value) })} title={'Changes ' + (selectedResource!.label || selectedResource!.name) + "'s region to " + target.name + '. Undo reverts it.'}>Move {selectedResource!.label || selectedResource!.name} here</button> : null}
+				{movable ? <button type="button" onClick={() => onEdit({ type: 'update', id: selectedResource!.id, patch: regionPatch(selectedResource!.settings, attribute, value) })} title={'Changes ' + resourceTitle(selectedResource!, architecture) + "'s region to " + target.name + '. Undo reverts it.'}>Move {resourceTitle(selectedResource!, architecture)} here</button> : null}
 			</>;
 		}} />;
 });

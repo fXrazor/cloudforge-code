@@ -115,11 +115,11 @@ export function stageTimeline(input: StageInput): StageRow[] {
 		const startedAt = input.planStartedAt;
 		return {
 			...base,
-			status: plan.status === 'failed' ? 'failed' : 'done',
+			status: plan.status === 'failed' || plan.status === 'denied' ? 'failed' : 'done',
 			...(startedAt ? { startedAt } : {}),
 			...(input.preparedAt ? { endedAt: input.preparedAt } : {}),
 			...(plan.durationMs !== undefined ? { durationMs: plan.durationMs } : {}),
-			note: plan.status === 'failed' ? 'The plan failed' : `${plan.engine} ${plan.engineVersion}`.trim(),
+			note: plan.status === 'failed' ? 'The plan failed' : plan.status === 'denied' ? 'Stopped by a company rule' : `${plan.engine} ${plan.engineVersion}`.trim(),
 		};
 	})();
 

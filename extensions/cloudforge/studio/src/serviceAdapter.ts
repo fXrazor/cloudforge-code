@@ -19,22 +19,29 @@
 import { parseDoc } from './elementDocs.ts';
 import { nodeAddress, resourceAddresses } from './resourceIdentity.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
+import { withoutBlocks } from './cloudlab-core/hcl.ts';
 import { catalogueIconFor } from './catalogue.ts';
 import { coreIcon } from './coreIcons.ts';
 import type { Architecture, DesignConnection, Position, Provider, Resource, ResourceBlock, ResourceKind } from './model.ts';
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
+import { fieldAliases } from './fieldBindings.ts';
 import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
+import { resourceCanvasBounds, type CanvasBounds } from './resourceBounds.ts';
+import { copiesOf, copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
+import { rebaseSnapshot } from './historyRebase.ts';
 import { containerRules } from './containerRules.ts';
 import { drawnDimensions, fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
-import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
+import { acceptsSecrets, projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { undeclaredInputs } from './inputFindings.ts';
 import { variableTerraformEdits } from './projectFiles.ts';
 import type { FileVariable } from './resourceValues.ts';
 import { restoreBoard, serializeBoard } from './boardState.ts';
 import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
+import { displayName } from './resourceNaming.ts';
 import type {
 	HostCloudRegionsPayload,
 	HostEngineValidateReport,
@@ -63,6 +70,8 @@ export interface ProjectedGraphResult {
 	readonly status: 'complete' | 'partial';
 	/** Old resource ID -> new opaque node ID when a refresh shifts Rust node IDs or adopts newly saved canvas nodes. */
 	readonly idRemap: Readonly<Record<string, string>>;
+	/** Resources that had no place on the canvas yet, neither open nor saved. */
+	readonly unplaced: ReadonlySet<string>;
 }
 
 const KNOWN_TYPE_TO_KIND: Readonly<Record<string, ResourceKind>> = {
@@ -192,6 +201,11 @@ function friendlyLabelForType(resourceType: string): string {
 		.join(' ');
 }
 
+/** A display-name key ("Size") and its Terraform argument ("size") are one setting: keep the argument, so the form lists it once. */
+function oneSettingPerArgument<T>(settings: Record<string, T>): Record<string, T> {
+	return Object.fromEntries(Object.entries(settings).filter(([key]) => !Object.hasOwn(fieldAliases, key) || !Object.hasOwn(settings, fieldAliases[key])));
+}
+
 function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Position, preserved?: Resource, defaultProvider: Provider = 'azure'): Resource {
 	const provider = inferProvider(node.resourceType, defaultProvider);
 	const isModule = node.kind === 'module';
@@ -251,15 +265,19 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(isData ? { blockKind: 'data' as const } : {}),
 		...(catalogue ? { catalogue } : {}),
 		provider,
-		name: node.name,
+		// The graph only knows the Terraform name. The `name` argument follows with the values, and what the file said last
+		// stands until then: without it, a name that is being typed would look changed on both sides.
+		name: preserved?.terraformName === node.name ? preserved.name : node.name,
 		terraformName: node.name,
 		...(node.sourceFile ? { sourceFile: node.sourceFile } : preserved?.sourceFile ? { sourceFile: preserved.sourceFile } : {}),
 		...(node.sourceLine !== undefined ? { sourceLine: node.sourceLine } : preserved?.sourceLine !== undefined ? { sourceLine: preserved.sourceLine } : {}),
-		...(node.label && node.label !== node.name ? { label: node.label } : {}),
+		...(preserved?.label ? { label: preserved.label } : {}),
 		region: preserved?.region ?? '',
-		settings: { ...defaultSettings, ...preservedSettings },
+		settings: oneSettingPerArgument({ ...defaultSettings, ...preservedSettings }),
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
+		...(preserved?.setInFile ? { setInFile: [...preserved.setInFile] } : {}),
+		...(preserved?.plainSecrets ? { plainSecrets: [...preserved.plainSecrets] } : {}),
 		...(preserved?.meta ? { meta: structuredClone(preserved.meta) } : {}),
 		...(preserved?.fieldBindings ? { fieldBindings: structuredClone(preserved.fieldBindings) } : {}),
 		...(preserved?.resourceRefs ? { resourceRefs: structuredClone(preserved.resourceRefs) } : {}),
@@ -307,23 +325,7 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 	return containerRules(child).parents.includes(parentType);
 }
 
-interface CanvasBounds { left: number; top: number; right: number; bottom: number }
-
-/** Icon, label, and container rect actually drawn for a resource. */
-function resourceCanvasBounds(resource: Resource): CanvasBounds {
-	const { x, y } = resource.positions.visual;
-	if (isResourceContainer(resource)) {
-		const width = resource.containerSize?.width ?? LAYOUT.minContainerWidth;
-		const height = resource.containerSize?.height ?? LAYOUT.emptyHeight;
-		return { left: x, top: y, right: x + width, bottom: y + height };
-	}
-	const icon = resourceIconSize(resource);
-	const labelWidth = Math.max(LAYOUT.cellWidth, icon + 108);
-	const left = x + icon / 2 - labelWidth / 2;
-	return { left, top: y - LAYOUT.iconTop, right: left + labelWidth, bottom: y + icon + LAYOUT.labelHeight };
-}
-
-function unionBounds(resources: readonly Resource[], items: Architecture['items'] = []): CanvasBounds | undefined {
+function unionBounds(architecture: Pick<Architecture, 'variables'>, resources: readonly Resource[], items: Architecture['items'] = []): CanvasBounds | undefined {
 	let bounds: CanvasBounds | undefined;
 	const include = (left: number, top: number, right: number, bottom: number) => {
 		if (![left, top, right, bottom].every(Number.isFinite)) {
@@ -334,7 +336,7 @@ function unionBounds(resources: readonly Resource[], items: Architecture['items'
 			: { left, top, right, bottom };
 	};
 	for (const resource of resources) {
-		const box = resourceCanvasBounds(resource);
+		const box = resourceCanvasBounds(resource, architecture);
 		include(box.left, box.top, box.right, box.bottom);
 	}
 	for (const item of items) {
@@ -368,7 +370,7 @@ function arrangeNewCluster(architecture: Architecture, members: readonly Resourc
 		resources: members.map(resource => structuredClone(resource)),
 		items: [],
 	}, { origin: { x: 0, y: 0 }, refineContainers: false }).resources : [];
-	const box = unionBounds(resources);
+	const box = unionBounds(architecture, resources);
 	return box ? { resources, box } : undefined;
 }
 
@@ -400,14 +402,16 @@ const shared = (a: CanvasBounds, b: CanvasBounds) => Math.max(0, Math.min(a.righ
 
 /**
  * Where a new cluster goes in a box that already holds something. Nothing that is there moves, so the box may only
- * grow over empty canvas: first a free place inside it, beside or below what it holds; then growing to the right or
- * down, whichever covers less of the boxes around it.
+ * grow over empty canvas: more of the same goes under what is there already, in the same columns, so a second machine
+ * stands under the first; then a free place inside it, beside or below what it holds; then growing to the right or down,
+ * whichever covers less of the boxes around it.
  */
-function placeInContainer(architecture: Architecture, container: Resource, size: { readonly width: number; readonly height: number }, preserved: readonly Resource[], byId: ReadonlyMap<string, Resource>): Position {
+function placeInContainer(architecture: Architecture, container: Resource, cluster: NonNullable<ReturnType<typeof arrangeNewCluster>>, preserved: readonly Resource[], byId: ReadonlyMap<string, Resource>): Position {
+	const size = { width: cluster.box.right - cluster.box.left, height: cluster.box.bottom - cluster.box.top };
 	// Measured without the newcomers, which have no place yet.
 	const standing: Architecture = { ...architecture, resources: [...preserved] };
 	const boxOf = (resource: Resource): CanvasBounds => {
-		if (!isResourceContainer(resource)) { return resourceCanvasBounds(resource); }
+		if (!isResourceContainer(resource)) { return resourceCanvasBounds(resource, architecture); }
 		const { x, y } = resource.positions.visual;
 		const { width, height } = drawnDimensions(standing, resource, 'visual');
 		return { left: x, top: y, right: x + width, bottom: y + height };
@@ -426,10 +430,20 @@ function placeInContainer(architecture: Architecture, container: Resource, size:
 	const beside = { x: content.right + LAYOUT.columnGap, y: Math.max(origin.y, content.top) };
 	const below = { x: Math.max(origin.x, content.left), y: content.bottom + LAYOUT.rowGap };
 	const slots = [beside, ...[origin.y, ...inside.map(area => area.bottom + LAYOUT.rowGap)].sort((a, b) => a - b).flatMap(y => [origin.x, ...inside.map(area => area.right + LAYOUT.rowGap)].sort((a, b) => a - b).map(x => ({ x, y })))];
+	/** Under its own kind, when everything new has its kind here. A column stops before the box gets much taller than wide. */
+	const under = (): Position | undefined => {
+		const kinds = new Map<string, Resource[]>();
+		for (const resource of preserved) { if (visualParentId(resource) === container.id && !isResourceContainer(resource)) { const { type } = resourceDefinition(resource); kinds.set(type, [...kinds.get(type) ?? [], resource]); } }
+		const pairs = cluster.resources.map(resource => ({ resource, like: isResourceContainer(resource) ? undefined : kinds.get(resourceDefinition(resource).type) }));
+		if (!pairs.every(pair => pair.like)) { return undefined; }
+		const [first] = [...pairs].sort((a, b) => a.resource.positions.visual.x - b.resource.positions.visual.x || a.resource.positions.visual.y - b.resource.positions.visual.y);
+		const x = Math.max(own.left, Math.min(...first.like!.map(resource => resource.positions.visual.x)) - (first.resource.positions.visual.x - cluster.box.left));
+		const above = inside.filter(area => area.left < x + size.width && area.right > x);
+		const spot = { x, y: Math.max(origin.y, ...above.map(area => area.bottom + LAYOUT.rowGap)) };
+		const all = union(inside.reduce(union), at(spot));
+		return all.bottom - all.top > Math.max(LAYOUT.foldWidth, (all.right - all.left) * 2) ? undefined : spot;
+	};
 	const slot = slots.find(spot => spot.x >= origin.x && spot.y >= origin.y && fits(spot) && free(spot));
-	if (slot) {
-		return slot;
-	}
 	/** How much this box, grown around the cluster, would newly cover of what stands around it, and so on outwards. */
 	const covers = (spot: Position): number => {
 		let covered = 0;
@@ -449,7 +463,11 @@ function placeInContainer(architecture: Architecture, container: Resource, size:
 		}
 		return covered;
 	};
-	return covers(below) < covers(beside) ? below : beside;
+	const same = under();
+	if (same && covers(same) === 0) {
+		return same;
+	}
+	return slot ?? (covers(below) < covers(beside) ? below : beside);
 }
 
 /**
@@ -502,8 +520,7 @@ export function layoutNewResources(architecture: Architecture, preservedIds: Rea
 		}
 		const cluster = arrangeNewCluster(architecture, members);
 		if (cluster) {
-			const size = { width: cluster.box.right - cluster.box.left, height: cluster.box.bottom - cluster.box.top };
-			placeNewCluster(architecture, cluster, placeInContainer(architecture, container, size, preserved, byId));
+			placeNewCluster(architecture, cluster, placeInContainer(architecture, container, cluster, preserved, byId));
 			// What is placed now is in the way of the next cluster.
 			preserved.push(...members);
 		}
@@ -513,7 +530,7 @@ export function layoutNewResources(architecture: Architecture, preservedIds: Rea
 		return;
 	}
 	const freeIds = new Set(free.map(resource => resource.id));
-	const occupied = unionBounds(architecture.resources.filter(resource => !freeIds.has(resource.id)), architecture.items);
+	const occupied = unionBounds(architecture, architecture.resources.filter(resource => !freeIds.has(resource.id)), architecture.items);
 	placeNewCluster(architecture, arrangeNewCluster(architecture, free), occupied
 		? { x: occupied.right + LAYOUT.columnGap, y: occupied.top }
 		: { x: 60, y: 60 });
@@ -757,6 +774,8 @@ export function projectGraphSnapshotToArchitecture(
 
 	// Collect candidate container parents from graph edges (both directions checked against schema rules).
 	const candidateParents = new Map<string, Resource[]>();
+	/** What each resource uses: a service edge runs from the used resource to its user. */
+	const used = new Map<string, Set<string>>();
 	const addCandidate = (childId: string, parent: Resource) => {
 		const list = candidateParents.get(childId) ?? [];
 		if (!list.some(item => item.id === parent.id)) {
@@ -772,6 +791,7 @@ export function projectGraphSnapshotToArchitecture(
 		if (!a || !b || a.id === b.id) {
 			continue;
 		}
+		used.set(b.id, (used.get(b.id) ?? new Set()).add(a.id));
 		if (canDirectlyContain(b, a)) {
 			addCandidate(a.id, b);
 		}
@@ -836,7 +856,10 @@ export function projectGraphSnapshotToArchitecture(
 		// A summary edge carries no source field. It may suggest diagram nesting, but cannot
 		// establish inherited Terraform fields or ownership (e.g. a location-only RG reference).
 		if (resource.visualParentId !== undefined) { continue; }
-		const candidates = (candidateParents.get(resource.id) ?? []).slice().sort((a, b) => containerSpecificity(b) - containerSpecificity(a));
+		const named = candidateParents.get(resource.id) ?? [];
+		// A peering names two networks: its own is the one whose resource group it names as well.
+		const own = (candidate: Resource) => Number(!!candidateParents.get(candidate.id)?.some(box => used.get(resource.id)?.has(box.id)));
+		const candidates = named.slice().sort((a, b) => containerSpecificity(b) - containerSpecificity(a) || own(b) - own(a));
 		for (const candidate of candidates) {
 			if (visualResourcePlacement(baseArch, resource, candidate.id).ok) {
 				resource.visualParentId = candidate.id;
@@ -940,7 +963,84 @@ export function projectGraphSnapshotToArchitecture(
 		sourceRevision: snapshot.sourceRevision,
 		status: snapshot.status,
 		idRemap: idRemapRecord,
+		unplaced: new Set(resources.filter(resource => !preservedIds.has(resource.id)).map(resource => resource.id)),
 	};
+}
+
+/** A copy of the architecture with every resource where `places` has it. */
+function withPlaces(architecture: Architecture, places: Architecture): Architecture {
+	const byId = new Map(places.resources.map(resource => [resource.id, resource]));
+	return {
+		...architecture, resources: architecture.resources.map(resource => {
+			const at = byId.get(resource.id);
+			if (!at) { return { ...resource }; }
+			const { containerSize: _size, ...rest } = resource;
+			return { ...rest, positions: structuredClone(at.positions), ...(at.containerSize ? { containerSize: { ...at.containerSize } } : {}) };
+		})
+	};
+}
+
+const drawnCopies = (resource: Resource | undefined, architecture: Architecture) => resource ? copiesOf(resource, architecture)?.keys.length ?? 1 : 1;
+
+/** Whether a block is drawn more often than before. */
+export function drawsMoreCopies(after: Architecture, before: Architecture): boolean {
+	const earlier = new Map(before.resources.map(resource => [resource.id, resource]));
+	return after.resources.some(resource => !isResourceContainer(resource) && drawnCopies(resource, after) > drawnCopies(earlier.get(resource.id), before));
+}
+
+/** Blocks that make more copies than before, and whose new copies would lie on what stands beside them. Only these get a new place. */
+function crowdedCopies(before: Architecture, after: Architecture): Set<string> {
+	const earlier = new Map(before.resources.map(resource => [resource.id, resource])); const crowded = new Set<string>();
+	for (const resource of after.resources) {
+		if (resource.canvasLocked || isResourceContainer(resource) || !earlier.has(resource.id) || drawnCopies(resource, after) <= drawnCopies(earlier.get(resource.id), before)) { continue; }
+		const parent = visualParentId(resource); const own = resourceCanvasBounds(resource, after);
+		const beside = after.resources.filter(other => other.id !== resource.id && visualParentId(other) === parent).map(other => {
+			if (!isResourceContainer(other)) { return resourceCanvasBounds(other, after); }
+			const { x, y } = other.positions.visual; const { width, height } = drawnDimensions(after, other, 'visual');
+			return { left: x, top: y, right: x + width, bottom: y + height };
+		});
+		if (beside.some(area => shared(own, area) > 0)) { crowded.add(resource.id); }
+	}
+	return crowded;
+}
+
+/**
+ * How many copies a block makes is in its values, which arrive after the blocks themselves got their places. What was
+ * placed a moment ago is placed again with the room the copies need; anything else only moves when its new copies would
+ * lie on something. `before` is the same architecture without the values. A canvas that was just opened is shown as it
+ * was saved: there is nothing to compare the number of copies with, so only what is new on it is placed.
+ */
+export function makeRoomForCopies(architecture: Architecture, before: Architecture, unplaced: ReadonlySet<string>, opened = false): Architecture {
+	const earlier = new Map(before.resources.map(resource => [resource.id, resource]));
+	const grown = architecture.resources.filter(resource => !isResourceContainer(resource) && drawnCopies(resource, architecture) > drawnCopies(earlier.get(resource.id), before));
+	if (!grown.length) { return architecture; }
+	const moving = opened ? new Set<string>() : crowdedCopies(before, architecture);
+	if (grown.some(resource => unplaced.has(resource.id))) { for (const id of unplaced) { moving.add(id); } }
+	if (architecture.resources.every(resource => moving.has(resource.id) && unplaced.has(resource.id))) {
+		return fitResourceContainers(arrangeArchitecture(architecture, { refineContainers: true, origin: { x: 60, y: 60 } }));
+	}
+	const next = { ...architecture, resources: architecture.resources.map(resource => ({ ...resource })) };
+	for (const id of [...moving]) { if (next.resources.some(resource => resource.id === id && resource.canvasLocked)) { moving.delete(id); } }
+	if (moving.size) { layoutNewResources(next, new Set(next.resources.filter(resource => !moving.has(resource.id)).map(resource => resource.id))); }
+	return fitResourceContainers(next);
+}
+
+/**
+ * A refresh is projected from what the files said last, which knows only the places of the last save. The person may
+ * have moved things since, and places are not in the files, so the canvas decides: what is on it stays where it is, and
+ * what is new gets its place beside it. Both sides of the rebase get those places, so it moves nothing by itself.
+ * `present` and `base` still have the ids from before the refresh; `rekey` gives them the new ones.
+ */
+export function placeOnCanvas(incoming: Architecture, base: Architecture, present: Architecture, unplaced: ReadonlySet<string>, rekey: (architecture: Architecture) => Architecture = architecture => architecture): { readonly architecture: Architecture; readonly base: Architecture } {
+	const standing = rekey(present);
+	const here = new Set(standing.resources.map(resource => resource.id));
+	let canvas = withPlaces(rebaseSnapshot(standing, rekey(base), incoming, { preserveConflicts: true }), standing);
+	const crowded = crowdedCopies(standing, canvas);
+	if (crowded.size || canvas.resources.some(resource => !here.has(resource.id))) {
+		layoutNewResources(canvas, new Set(canvas.resources.filter(resource => !crowded.has(resource.id) && (here.has(resource.id) || !unplaced.has(resource.id))).map(resource => resource.id)));
+		canvas = fitResourceContainers(canvas);
+	}
+	return { architecture: withPlaces(incoming, canvas), base: withPlaces(base, present) };
 }
 
 export interface HostDiagnostic extends Diagnostic {
@@ -982,6 +1082,10 @@ export function projectHostDiagnostics(
 	validationRun?: HostValidationRun | null,
 	engineValidateReport?: HostEngineValidateReport | null
 ): HostDiagnostic[] {
+	// Findings about files that have changed since are history. They stay out until the check runs again.
+	const current = <T>(report: T | null | undefined, revision: string | undefined) => !snapshot || !revision || revision === snapshot.sourceRevision ? report : undefined;
+	validationRun = current(validationRun, validationRun?.capturedRevision);
+	engineValidateReport = current(engineValidateReport, engineValidateReport?.sourceRevision);
 	const out: HostDiagnostic[] = [];
 	const fallbackResourceId = architecture.resources[0]?.id ?? '';
 
@@ -1023,7 +1127,13 @@ export function projectHostDiagnostics(
 	}
 
 	if (engineValidateReport) {
+		// Studio checks the inputs itself, once for each variable. The engine names one for every place that uses it.
+		const undeclared = new Set(engineValidateReport.diagnostics.length ? undeclaredInputs(architecture) : []);
 		engineValidateReport.diagnostics.forEach((diag, index) => {
+			const input = /^Reference to undeclared input variable/i.test(diag.summary) ? /variable (?:with the name )?"([^"]+)"/.exec(diag.detail ?? '')?.[1] : undefined;
+			if (input && undeclared.has(input)) {
+				return;
+			}
 			const location = diag.filename ? `${diag.filename}${diag.line ? ':' + diag.line : ''}` : undefined;
 			out.push({
 				id: `cli:${engineValidateReport.engine}:${index}:${diag.summary}`,
@@ -1153,7 +1263,7 @@ export function buildDraftSavePayload(
 	selectedResourceId?: string,
 	snapshot?: HostGraphSnapshot | null,
 	baseline?: Architecture | null
-): { readonly fileName: string; readonly contents: string; readonly baseContents?: string } & SourceChanges {
+): { readonly fileName: string; readonly contents: string; readonly baseContents?: string; /** The person chose to write a secret in this file. */ readonly allowSecrets?: true } & SourceChanges {
 	const safeName = fileName && /^[A-Za-z0-9._-]+\.tf$/i.test(fileName) && !fileName.startsWith('.')
 		? fileName
 		: defaultTargetTfFile(architecture, selectedResourceId);
@@ -1172,6 +1282,7 @@ export function buildDraftSavePayload(
 	return {
 		fileName: safeName,
 		contents,
+		...(acceptsSecrets(architecture, safeName) ? { allowSecrets: true as const } : {}),
 		...withOutputRenames(sourceChanges(architecture, snapshot, safeName), architecture, baseline, safeName),
 		// What the canvas generated for this file when it loaded it: the service then applies only
 		// what changed since, so canvas defaults never overwrite values in the file.
@@ -1231,6 +1342,25 @@ export function adoptSavedFiles(baseline: Architecture, saved: Architecture, fil
 	return { ...baseline, resources };
 }
 
+/**
+ * What a live save wrote when it left deletions for the person to review: the deleted resources are still in
+ * the file, so the next baseline keeps them and the canvas goes on showing them as deleted and not saved.
+ */
+export function withUnsavedRemovals(saved: Architecture, baseline: Architecture, fileName: string): Architecture {
+	const known = new Set(saved.resources.map(resource => resource.id));
+	const removed = baseline.resources.filter(resource => !known.has(resource.id) && resourceSourceFile(resource) === fileName);
+	return removed.length ? { ...saved, resources: [...saved.resources, ...removed] } : saved;
+}
+
+/**
+ * A save that leaves the deletions out: they wait for the person's review. The text the canvas loaded must not have
+ * those blocks either, or the service sees that the draft misses them and still takes it as a deletion.
+ */
+export function withoutRemovals<T extends DraftSavePayload>(payload: T): T {
+	if (!payload.removeAddresses.length) { return payload; }
+	return { ...payload, removeAddresses: [], ...(payload.baseContents ? { baseContents: withoutBlocks(payload.baseContents, new Set(payload.removeAddresses)) } : {}) };
+}
+
 export type DraftSavePayload = ReturnType<typeof buildDraftSavePayload>;
 
 /**
@@ -1257,6 +1387,7 @@ export interface SaveAllBatchEntry {
 	readonly removeAddresses?: readonly string[];
 	readonly renames?: readonly { readonly from: string; readonly to: string }[];
 	readonly baseContents?: string;
+	readonly allowSecrets?: true;
 }
 
 export function changedFilePayloads(
@@ -1282,14 +1413,25 @@ export function changedFilePayloads(
 		if (!edit && contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
 			continue;
 		}
+		const allowed = acceptsSecrets(architecture, fileName) ? { allowSecrets: true as const } : {};
 		payloads.push(edit ? {
+			...allowed,
 			fileName, renames: changes.renames,
 			contents: [contents, ...edit.contents].filter(Boolean).join('\n\n'),
 			baseContents: [baseContents, ...edit.base].filter(Boolean).join('\n\n'),
 			removeAddresses: [...changes.removeAddresses, ...edit.removeAddresses]
-		} : { fileName, contents, ...changes, baseContents });
+		} : { ...allowed, fileName, contents, ...changes, baseContents });
 	}
 	return payloads;
+}
+
+/** Whether the canvas may hold Terraform the files do not have. An edit counts as one until it has been compared with the files. */
+export function canvasDiffersFromFiles(
+	present: Architecture,
+	baseline: Architecture | null | undefined,
+	checked: { readonly present?: Architecture; readonly baseline?: Architecture | null; readonly dirty: boolean },
+): boolean {
+	return !!baseline && present !== baseline && (checked.present !== present || checked.baseline !== baseline || checked.dirty);
 }
 
 /**
@@ -1312,6 +1454,7 @@ export function planSaveAllBatch(
 		...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
 		...(payload.renames.length ? { renames: payload.renames } : {}),
 		...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
+		...(payload.allowSecrets ? { allowSecrets: true as const } : {}),
 	}));
 	for (const addition of additions) {
 		const index = files.findIndex(file => file.fileName.toLowerCase() === addition.fileName.toLowerCase());
@@ -1383,6 +1526,7 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 			...(resource.containerFill ? { containerFill: resource.containerFill } : {}),
 			...(resource.containerBorder ? { containerBorder: resource.containerBorder } : {}),
 			...(resource.doc ? { doc: { ...resource.doc } } : {}),
+			...(displayName(resource, architecture) ? { label: displayName(resource, architecture)!.slice(0, 200) } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
@@ -1404,6 +1548,7 @@ function withAppearance(resource: Resource, look: HostResourceAppearance, idByAd
 		...(look.containerFill ? { containerFill: look.containerFill } : {}),
 		...(look.containerBorder ? { containerBorder: look.containerBorder } : {}),
 		...(parseDoc(look.doc) ? { doc: parseDoc(look.doc) } : {}),
+		...(look.label ? { label: look.label } : {}),
 	};
 }
 
@@ -1411,7 +1556,7 @@ export function buildHostViewState(params: {
 	readonly libraryProvider?: Provider;
 	readonly architecture: Architecture;
 	readonly mode: 'visual' | 'technical';
-	readonly theme: 'light' | 'dark';
+	readonly theme: 'workbench' | 'light' | 'dark';
 	readonly selectedId: string;
 	readonly focusedWorkspaceOpen: boolean;
 	readonly inspectorOpen: boolean;

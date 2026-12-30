@@ -125,13 +125,18 @@ export function shapeDefaults(id: ShapeId | undefined, ink: string): { fill: str
 	return isOpenShape(id) ? { fill: 'transparent', stroke: ink } : 'solid' in shapeDefinition(id) ? { fill: ink, stroke: ink } : { fill: '#eef2ff', stroke: '#7565bd' };
 }
 
-export function shapeTextColor(fill: string): string {
+function luminance(fill: string): number {
 	const channels = /^#[0-9a-f]{6}$/i.test(fill) ? fill.slice(1).match(/../g)!.map(value => {
 		const channel = parseInt(value, 16) / 255;
 		return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
 	}) : [1, 1, 1];
-	return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722 > 0.179 ? '#000000' : '#ffffff';
+	return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
 }
+
+export function shapeTextColor(fill: string): string { return luminance(fill) > 0.179 ? '#000000' : '#ffffff'; }
+
+/** Bold text on a coloured bar: white for as long as it can be read there (3:1). */
+export function headerTextColor(fill: string): string { return luminance(fill) > 0.3 ? '#1d2233' : '#ffffff'; }
 
 /** Colours new shapes are added with, picked in the shapes panel. White with a dark outline reads on both themes. */
 export const shapeLooks = [

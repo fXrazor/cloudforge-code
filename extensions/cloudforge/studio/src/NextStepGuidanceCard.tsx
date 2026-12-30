@@ -7,17 +7,17 @@ import { ArrowRight, Compass, Info, TriangleAlert } from 'lucide-react';
 import type { GuidanceAction, GuidanceEvidenceClass, GuidanceFreshness, NextStepGuidance } from './nextStepGuidance.ts';
 
 const EVIDENCE_LABELS: Record<GuidanceEvidenceClass, string> = {
-	'source-fact': 'Source fact',
-	'schema-fact': 'Schema fact',
-	'local-check': 'Local check',
-	'engine-result': 'Engine result',
+	'source-fact': 'From the files',
+	'schema-fact': 'From the provider',
+	'local-check': 'Design check',
+	'engine-result': 'Engine check',
 	'unavailable': 'Unavailable',
 };
 
 const FRESHNESS_LABELS: Record<GuidanceFreshness, string> = {
-	'current': 'Current',
-	'provisional-buffer': 'Live unsaved',
-	'stale': 'Stale',
+	'current': 'Up to date',
+	'provisional-buffer': 'Not saved yet',
+	'stale': 'Out of date',
 	'unavailable': 'Unavailable',
 };
 
@@ -39,7 +39,17 @@ export function NextStepGuidanceCard({ guidance, onAction }: NextStepGuidanceCar
 
 	return (
 		<section className={'guidance-card' + toneClass} aria-label="Source-backed next step">
-			<div className="guidance-meta">
+			<h4>{guidance.title}</h4>
+			<p className="guidance-why">{guidance.why}</p>
+			{guidance.action && onAction && (
+				<div className="guidance-actions">
+					<button type="button" className="quiet-button" onClick={() => onAction(guidance.action!)}>
+						<span>{guidance.action.label}</span>
+						<ArrowRight size={13} aria-hidden="true" />
+					</button>
+				</div>
+			)}
+			<div className="guidance-meta" title={guidance.doesNotEstablish + ' (' + guidance.sourceIdentity + ')'}>
 				<span className="guidance-badge is-evidence">
 					{guidance.freshness === 'stale'
 						? <TriangleAlert size={11} aria-hidden="true" />
@@ -51,19 +61,7 @@ export function NextStepGuidanceCard({ guidance, onAction }: NextStepGuidanceCar
 				<span className={'guidance-badge is-freshness-' + guidance.freshness}>
 					{FRESHNESS_LABELS[guidance.freshness]}
 				</span>
-				<code className="guidance-source-id">{guidance.sourceIdentity}</code>
 			</div>
-			<h4>{guidance.title}</h4>
-			<p className="guidance-why">{guidance.why}</p>
-			<small className="guidance-boundary">{guidance.doesNotEstablish}</small>
-			{guidance.action && onAction && (
-				<div className="guidance-actions">
-					<button type="button" className="quiet-button" onClick={() => onAction(guidance.action!)}>
-						<span>{guidance.action.label}</span>
-						<ArrowRight size={13} aria-hidden="true" />
-					</button>
-				</div>
-			)}
 		</section>
 	);
 }

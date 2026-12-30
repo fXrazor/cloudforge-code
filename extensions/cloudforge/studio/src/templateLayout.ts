@@ -11,13 +11,15 @@
 // brings drawings, design connectors and groups along. Pure; no React.
 
 import type { Architecture, BoardItem, DesignConnection, Position, Resource } from './model.ts';
-import { parseDoc, type ElementDoc } from './elementDocs.ts';
+import { ownText, parseDoc, type ElementDoc } from './elementDocs.ts';
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { LAYOUT } from './autoLayout.ts';
+import { makeRoomForDrawnCopies } from './roomForCopies.ts';
 import { restoreBoard, type Board } from './boardState.ts';
-import { isResourceContainer, visualResourcePlacement } from './resourceHierarchy.ts';
+import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+import { layoutNewResources } from './serviceAdapter.ts';
 
 export const TEMPLATE_LAYOUT_VERSION = '1.0.0';
 const MAX_RESOURCES = 2000;
@@ -127,13 +129,13 @@ export function buildTemplateLayout(architecture: Architecture, addresses?: Read
 			entry.icon = resource.iconOverride.icon;
 		}
 		if (resource.doc) {
-			entry.doc = resource.doc;
+			entry.doc = ownText(resource).doc;
 		}
 		resources[address] = entry;
 	}
 
 	const items: TemplateLayoutItem[] = keptItems.map(item => {
-		const { positions, members, canvasLocked: _locked, ...rest } = item;
+		const { positions, members, canvasLocked: _locked, ...rest } = ownText(item);
 		const memberEndpoints = members.map(endpoint).filter((value): value is string => value !== undefined);
 		return {
 			...rest,
@@ -296,6 +298,17 @@ function clearOfLayout(resources: readonly Resource[], placed: ReadonlySet<strin
 }
 
 /**
+ * The same for what the graph put inside a box of the layout: its old place is often far outside that box, which would
+ * then stretch over its neighbours. It takes a free place in the box instead.
+ */
+function besideInBox(current: Architecture, resources: readonly Resource[], placed: ReadonlySet<string>): Resource[] {
+	const strays = new Set(resources.filter(resource => !placed.has(resource.id) && placed.has(visualParentId(resource) ?? '')).map(resource => resource.id));
+	const next = resources.map(resource => strays.has(resource.id) ? { ...resource } : resource);
+	if (strays.size) { layoutNewResources({ ...current, resources: next }, new Set(next.filter(resource => !strays.has(resource.id)).map(resource => resource.id))); }
+	return next;
+}
+
+/**
  * Lays a template's layout over the resources it added. Only those resources, and the drawings,
  * connectors and groups the layout brings, change; everything already on the canvas stays put.
  */
@@ -403,7 +416,7 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 	resources = resources.map((resource, index) => placedIds.has(resource.id) && resource.visualParentId && !visualResourcePlacement(projected, resource, resource.visualParentId).ok
 		? { ...resource, visualParentId: current.resources[index].visualParentId }
 		: resource);
-	if (options.placement === 'asIs') { resources = clearOfLayout(resources, placedIds, layout); }
+	if (options.placement === 'asIs') { resources = clearOfLayout(besideInBox(current, resources, placedIds), placedIds, layout); }
 
 	if (layout.board) {
 		// A sketch fills an empty architecture, so its drawings keep their own ids.
@@ -465,16 +478,19 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 			.filter(group => group.members.length > 0),
 	];
 
+	const laid: Architecture = {
+		...current,
+		resources,
+		items: [...current.items, ...items],
+		connections,
+		// Q21: a template laid these resources out, so a defective saved layout may be repaired on reopen. Beside
+		// something that was there already, the canvas is still arranged by whoever arranged that.
+		...(current.items.length || current.resources.some(resource => !placedIds.has(resource.id)) && options.placement === 'beside' ? {} : { layoutOrigin: 'template' as const }),
+		...(groups.length ? { groups } : {}),
+	};
 	return {
-		architecture: {
-			...current,
-			resources,
-			items: [...current.items, ...items],
-			connections,
-			// Q21: a template laid these resources out, so a defective saved layout may be repaired on reopen.
-			layoutOrigin: 'template',
-			...(groups.length ? { groups } : {}),
-		},
+		// A layout knows one place per block. The values may already say that a block is made several times.
+		architecture: makeRoomForDrawnCopies(laid, options.placement === 'beside' ? placedIds : undefined),
 		placed: placedIds.size,
 		missing,
 	};

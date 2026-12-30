@@ -2,6 +2,7 @@ import type { Dispatch } from 'react';
 import { ExternalLink, RotateCcw, X } from 'lucide-react';
 import type { Action, Architecture, DependencyStyle } from './model.ts';
 import { LineStyleControls } from './ConnectionTools.tsx';
+import { AskAiButton } from './AskAi.tsx';
 
 /** The style a derived dependency line is drawn with: its own override over the '*' default. */
 export function dependencyStyle(architecture: Architecture, id: string): DependencyStyle {
@@ -22,6 +23,7 @@ export function DependencyTools({ architecture, dependency, at, dispatch, onOpen
 	return <section className="connection-tools line-bar dependency-tools nodrag nopan" role="toolbar" style={{ left: at.left, top: at.top }} aria-label="Edit dependency line"
 		title={'Dependency ' + name(dependency.source) + ' → ' + name(dependency.target) + ' (' + dependency.fields.join(', ') + '). Drawn from a Terraform reference; its look never changes the code.'}
 		onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+		<AskAiButton architecture={architecture} ids={[dependency.source, dependency.target]}/>
 		<span className="line-bar-caption" title={dependency.fields.join(', ')}>{name(dependency.source)} → {name(dependency.target)}</span>
 		<span className="line-bar-divider" aria-hidden="true"/>
 		<LineStyleControls prefix="Dependency" value={style} fallbackColour="#8a8fa3" defaultPattern="dotted" onChange={patch => update(patch)}/>

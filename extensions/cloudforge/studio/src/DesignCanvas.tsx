@@ -13,7 +13,7 @@ import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, canConnectEndpoints, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
+import { applyCanvasCommand, canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, normaliseRotation, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, freeDrawingSpot, type ResizeAnchor, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
 import { boxAt, elementsAt, nextBeneath } from './canvasHit.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, marqueeSkips, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
@@ -49,18 +49,23 @@ import { blockArrowBox, lineToolStyle, type LineTool } from './lineTools.ts';
 import { CanvasGrid } from './CanvasGrid.tsx';
 import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
 import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
+import { isReducedMotion } from './blockAdded.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
 import { AgentMarks } from './AgentMarks.tsx';
+import { LiveAgentPlayers } from './AgentPlayers.tsx';
 import { CloudChangeMarks } from './CloudChanges.tsx';
 import { ObjectDimensions } from './ObjectDimensions.tsx';
 import { MindBranches } from './MindBranches.tsx';
 import { MindMapMenu } from './MindMapMenu.tsx';
-import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, type MindCommand, type MindDrop, type MindPlace, type MindTemplate } from './mindMap.ts';
+import { settleTables } from './schema.ts';
+import { dropChanges, hiddenMindIds, mindDrop, MindIndex, mindMapItems, mindNeighbour, mindTemplates, outlineFromText, settleMindMaps, type MindCommand, type MindDrop, type MindPlace, type MindTemplate } from './mindMap.ts';
 import { DrawingPins, OpenDoc } from './DocCard.tsx';
 import { lineCrossings } from './lineJumps.ts';
 import { ShapeMenu } from './ShapeMenu.tsx';
+import { BuildDraftView } from './BuildDraftView.tsx';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
+import type { ModuleRequest } from './ModuleImport.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
 import { quickAddDefaultProvider, rememberQuickAdd, type QuickAddChoice } from './quickAdd.ts';
 import {
@@ -68,15 +73,17 @@ import {
 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
-import { glideAt, planGlide } from './glide.ts';
+import { glideAt, planGlide, shownUnderNewIds } from './glide.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
 import { CanvasNodeCache, designCanvasNodes, keepMeasured } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
 import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews, drawingPins } from './canvasComments.ts';
-import type { HostCanvasAgentMark, HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
+import type { HostCanvasAgentMark, HostCanvasAgentPlayer, HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 import { AlignCenterVertical, Ban, Boxes, Grid3x3, Grip, KeyRound, LayoutGrid, Magnet, Map as MapIcon, MessageSquare, Moon, Palette, Ruler, SquareDashed, Sun, Tag, Workflow, MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Presentation, Component as ComponentIcon, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, Keyboard, SlidersHorizontal, Square, LayoutTemplate, NotebookPen, Undo2, Redo2, BookOpen, TriangleAlert } from 'lucide-react';
+import { resourceTitle } from './resourceNaming.ts';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -164,7 +171,7 @@ const canvasShortcuts = [
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
 export const DesignCanvas = memo(function DesignCanvas({
-	canvasComments, agentMarks, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate
+	onModule, buildDraft, canvasComments, agentMarks, agentPlayers, cloudDrift, onOpenCloudChanges, onCanvasComment, onOpenPatterns, onAddReady, presenting, onStopPresenting, canUndo, canRedo, onPlaceDrawing, onDiagrams, costBadges, costRevision, architecture: saved, design, activeView, onOpenView, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onViewMoved, onSaveComponent, onMakePage, onOpenComponents, onPlaceComponent, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, penSettings, onPenSettings, onSaveSelectionAsTemplate, addedPulse, onAddProblem
 }: {
 	/** What the canvas shows: all of the design, or the part a saved view picks. */
 	architecture: Architecture;
@@ -189,6 +196,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onMakePage: (ids: string[]) => void;
 	onSaveComponent: (ids: string[]) => void; onOpenComponents: () => void; onPlaceComponent: (id: string, position: { x: number; y: number }) => void;
 	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string, slide?: boolean) => string | undefined;
+	onModule?: (request: ModuleRequest) => void;
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
  onAddCatalogue: (type:string, provider:Provider, position:Position, parentId?: string) => void;
 	/** Pen preset lives in App so it survives the Configuration view unmounting this canvas. */
@@ -201,7 +209,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 	costRevision?: string;
 	/** AI Studio comment pins (presentation only), and what a click on one does. */
 	canvasComments?: HostCanvasComments | null;
+	/** What the AI is writing, drawn over the canvas until the person applies it. */
+	buildDraft?: import('../../src/canvas/studioAi.ts').BuildDraft;
 	agentMarks?: readonly HostCanvasAgentMark[];
+	agentPlayers?: readonly HostCanvasAgentPlayer[];
 	cloudDrift?: CloudDriftView;
 	onOpenCloudChanges?: () => void;
 	onCanvasComment?: (commentId: string) => void;
@@ -212,12 +223,22 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onPlaceDrawing: (text: string, at: Position) => boolean;
 	/** Opens the library's diagrams. */
 	onDiagrams?: () => void;
+	/** Newly added element ids to highlight with a calm entrance and fading outline (no node re-renders). */
+	addedPulse?: { readonly ids: readonly string[]; readonly token: number };
+	/** Called when a block could not be added on the canvas (shown in the same status place). */
+	onAddProblem?: (reason: string) => void;
 }) {
 	const dispatch = useCallback((action: Action) => {
 		// A line someone draws is as thick as the last one they set.
 		const drawn = action.type === 'connect' || action.type === 'connectEndpoints' ? { ...action, style: { width: storedLineWidth(), ...('style' in action ? action.style : {}) } } : action;
 		return dispatchCanvasAction(mode, editArchitecture, drawn);
 	}, [mode, editArchitecture]);
+	/** While a corner of the selection is dragged, the canvas shows the design as it would be when let go. */
+	const [resizePreview, setResizePreview] = useState<{ scale: number; anchor: ResizeAnchor }>(); const resizing = useRef(false); if (resizePreview) { resizing.current = true; }
+	const architecture = useMemo(() => {
+		if (!resizePreview) { return saved; }
+		return settleTables(saved, settleMindMaps(saved, applyCanvasCommand(saved, { kind: 'resize', ids: selectedIds, mode, ...resizePreview })));
+	}, [saved, resizePreview, selectedIds, mode]);
 	const [nodes, setNodes] = useNodesState<CanvasNode>([]);
 	const openDoc = useContext(OpenDoc);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
@@ -340,9 +361,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 		if (!needle) { return [] as { kind: 'element' | 'connection'; id: string; label: string }[]; }
 		return [
 			...architecture.resources.filter(resource => {
-				const hay = [resource.label, resource.name, resource.terraformName, resource.catalogue?.type, resource.catalogue?.label, resource.kind].filter(Boolean).join(' ').toLowerCase();
+				const hay = [resourceTitle(resource, architecture), resource.label, resource.name, resource.terraformName, resource.catalogue?.type, resource.catalogue?.label, resource.kind].filter(Boolean).join(' ').toLowerCase();
 				return hay.includes(needle);
-			}).map(resource => ({ kind: 'element' as const, id: resource.id, label: resource.label || resource.name })),
+			}).map(resource => ({ kind: 'element' as const, id: resource.id, label: resourceTitle(resource, architecture) })),
 			...architecture.items.filter(item => item.text.toLowerCase().includes(needle)).map(item => ({ kind: 'element' as const, id: item.id, label: item.text })),
 			...architecture.connections.filter(link => (link.label ?? '').toLowerCase().includes(needle)).map(link => ({ kind: 'connection' as const, id: link.id, label: link.label ?? '' })),
 		];
@@ -394,7 +415,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const canvas = live.current.flow; const node = canvas?.getInternalNode(id); const area = bounds.current; if (!canvas || !node || !area) { return; }
 		const { x, y, zoom } = canvas.getViewport(); const { x: left, y: top } = node.internals.positionAbsolute; const width = node.measured.width ?? 120; const height = node.measured.height ?? 40; const edge = 70;
 		const dx = Math.max(edge - (left * zoom + x), Math.min(0, area.clientWidth - edge - ((left + width) * zoom + x))); const dy = Math.max(edge - (top * zoom + y), Math.min(0, area.clientHeight - edge - ((top + height) * zoom + y)));
-		if (dx || dy) { void canvas.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 160 }); }
+		if (dx || dy) { void canvas.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: isReducedMotion() ? 0 : 160 }); }
 	})); }, []);
 	/** Add a mind-map node and start typing in it, as in Miro. */
 	const onMindAdd = useCallback((of: string, as: MindPlace, side?: 'left' | 'right') => {
@@ -413,22 +434,46 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// diagram is not re-measured and re-laid out after every edit.
 	const pushedNodes = useRef(new Map<string, CanvasNode>());
 	const shownNodes = useRef(nodes); shownNodes.current = nodes;
+	const addresses = useMemo(() => new Map(architecture.resources.map(resource => [resource.id, resourceIdentity(resource)])), [architecture.resources]);
+	const shownAddresses = useRef<ReadonlyMap<string, string>>(addresses);
 	useEffect(() => {
-		const pushed = pushedNodes.current; const shown = shownNodes.current;
-		const glide = shown[0]?.data.mode === displayNodes[0]?.data.mode && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches ? planGlide(shown, displayNodes) : undefined;
+		const pushed = pushedNodes.current; const shown = shownUnderNewIds(shownNodes.current, shownAddresses.current, addresses); shownAddresses.current = addresses;
+		const glide = !resizing.current && shown[0]?.data.mode === displayNodes[0]?.data.mode && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches ? planGlide(shown, displayNodes) : undefined;
 		const put = (elapsed: number) => (node: CanvasNode) => { const position = glide && !node.dragging && glideAt(glide, node.id, elapsed); return position ? { ...node, position } : node; };
 		setNodes(current => {
 			const live = new Map(current.map(node => [node.id, node]));
 			return displayNodes.map(node => pushed.get(node.id) === node ? live.get(node.id) ?? node : keepMeasured(node, live.get(node.id))).map(put(0));
 		});
 		pushedNodes.current = new Map(displayNodes.map(node => [node.id, node]));
+		// The size it was let go at is already on the canvas, so that change does not glide either.
+		if (!resizePreview) { resizing.current = false; }
 		if (!glide) { return; }
 		let frame = 0; let from: number | undefined;
 		const step = (now: number) => { from ??= now; const elapsed = now - from; setNodes(current => current.map(put(elapsed))); if (elapsed < glide.ms) { frame = requestAnimationFrame(step); } else { frame = 0; } };
 		frame = requestAnimationFrame(step);
 		// The next change starts from where things belong, not from halfway.
 		return () => { if (frame) { cancelAnimationFrame(frame); setNodes(current => current.map(put(glide.ms))); } };
-	}, [displayNodes, setNodes]);
+	}, [displayNodes, setNodes, addresses]);
+	// Highlight newly added blocks directly on their DOM nodes so 2,000-block diagrams pay zero React re-renders.
+	useEffect(() => {
+		if (!addedPulse?.ids.length || isReducedMotion()) { return undefined; }
+		const root = bounds.current;
+		if (!root) { return undefined; }
+		const marked: HTMLElement[] = [];
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const frame = requestAnimationFrame(() => {
+			for (const id of addedPulse.ids) {
+				const element = root.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+				if (!element) { continue; }
+				element.classList.remove('is-just-added');
+				void element.offsetWidth;
+				element.classList.add('is-just-added');
+				marked.push(element);
+			}
+			timer = setTimeout(() => { for (const element of marked) { element.classList.remove('is-just-added'); } }, 2050);
+		});
+		return () => { cancelAnimationFrame(frame); if (timer) { clearTimeout(timer); } for (const element of marked) { element.classList.remove('is-just-added'); } };
+	}, [addedPulse]);
 	// Only the drop-target container gets a new object; every other node keeps its identity, so React Flow
 	// does not rebuild 1,000 internal nodes on each drag step.
 	const flowNodes = useMemo(() => {
@@ -617,13 +662,14 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const maxX = clientWidth - canvasFitInsets.right - (pair.x + pair.width) * viewport.zoom;
 		const minY = canvasFitInsets.top - pair.y * viewport.zoom;
 		const maxY = clientHeight - canvasFitInsets.bottom - (pair.y + pair.height) * viewport.zoom;
+		const duration = isReducedMotion() ? 0 : 180;
 		if (minX > maxX || minY > maxY) {
-			void flow.setViewport(getViewportForBounds(pair, clientWidth, clientHeight, 0.1, viewport.zoom, canvasFitPadding), { duration: 180 });
+			void flow.setViewport(getViewportForBounds(pair, clientWidth, clientHeight, 0.1, viewport.zoom, canvasFitPadding), { duration });
 			return;
 		}
 		const x = Math.max(minX, Math.min(maxX, viewport.x));
 		const y = Math.max(minY, Math.min(maxY, viewport.y));
-		if (x !== viewport.x || y !== viewport.y) { void flow.setViewport({ x, y, zoom: viewport.zoom }, { duration: 180 }); }
+		if (x !== viewport.x || y !== viewport.y) { void flow.setViewport({ x, y, zoom: viewport.zoom }, { duration }); }
 	}
 
 	/** A new sticky note or text box opens straight into typing, as in Miro. */
@@ -705,6 +751,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 		}
 		else if (action === 'delete') { repeatStep.current = null; dispatch({ type: 'canvas', command: { kind: 'delete', ids } }); }
 		else if (action === 'lock' || action === 'unlock') { dispatch({ type: 'canvas', command: { kind: 'lock', ids, locked: action === 'lock' } }); }
+		else if (action === 'layOut') { dispatch({ type: 'canvas', command: { kind: 'layOut', ids } }); }
+		else if (action === 'makeRoom') { dispatch({ type: 'canvas', command: { kind: 'makeRoom' } }); }
 		else if (action === 'group') { dispatch({ type: 'canvas', command: { kind: 'group', ids, id: crypto.randomUUID() } }); }
 		else if (action === 'ungroup') { dispatch({ type: 'canvas', command: { kind: 'ungroup', ids } }); }
 		else if (action === 'frameSelection') {
@@ -788,7 +836,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		// Referenced from outside its container: moving it about must not drop the reference.
 		if(!into&&resource.parentId&&resource.visualParentId===null){return undefined;}
 		const placement=visualResourcePlacement(architecture,resource,into);const leaves=!into&&from?from.id:undefined;
-		const reason=!placement.ok?placement.reason:from&&into===from.id?'Stays in '+(from.label||from.name):leaves?'Leaves '+(from!.label||from!.name):placement.reason;
+		const reason=!placement.ok?placement.reason:from&&into===from.id?'Stays in '+(resourceTitle(from, architecture)):leaves?'Leaves '+(resourceTitle(from!, architecture)):placement.reason;
 		return {...placement,reason,target:into,leaves,visualParentId:into??null};
 	}
 	function commitDrag(moved: CanvasNode[], event?:{clientX:number;clientY:number;altKey?:boolean;ctrlKey?:boolean;metaKey?:boolean}) {
@@ -966,7 +1014,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		{ id: 'frame', label: 'Frame', icon: Frame, run: () => addAt('frame') },
 	];
 	// Miro-style "+" handles on every side of one selected note, shape or text box.
-	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
+	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && !item.table && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 	// The <main> must stay the direct child of the menu: its right-click handler goes to that child.
 	return (
 		<DrawingPins.Provider value={pins}><CanvasActionMenu addHere={addHere} under={underPointer} onPick={id => { setSelectedConnectionId(''); pick(id, false, false); }} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
@@ -1032,8 +1080,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}}
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
 			onDrop={event => {
-				event.preventDefault(); if (mode !== 'visual') { return; }
-    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio|html?)$/i.test(entry.name));
+				event.preventDefault(); if (mode !== 'visual') { onAddProblem?.('Switch to Architecture to add blocks.'); return; }
+    const file = [...event.dataTransfer.files].find(entry => entry.type === 'image/svg+xml' || /\.(?:svg|drawio|dio|html?|sql|dbml|mmd)$/i.test(entry.name));
     if (file && flow) { const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }); void file.text().then(text => onPlaceDrawing(text, point)); return; }
     const ready = event.dataTransfer.getData('application/x-cloudforge-ready');
     if (ready && ready.length < 80 && flow) { onAddReady(ready, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })); return; }
@@ -1110,6 +1158,16 @@ export const DesignCanvas = memo(function DesignCanvas({
 						onSelectionChange([]); setSelectedConnectionId(id); setShowConnections(true); return;
 					}
 					if (mode !== 'visual' || state.isValid || state.toNode || !state.fromNode || state.fromHandle?.type !== 'source' || !flow || !area || !(client && (event.target as Element | null)?.closest?.('.react-flow__pane, .container-border-hit.is-filled'))) { return; }
+					// Released on the middle of an element, away from its dots: connect to that element. A container counts by its heading only, a frame is canvas.
+					const hit = event.target as Element; const over = hit.closest<HTMLElement>('.react-flow__node');
+					const inFrame = architecture.items.some(item => item.id === over?.dataset.id && item.kind === 'frame');
+					if (over?.dataset.id && !inFrame && (!over.querySelector('.resource-container') || hit.closest('.resource-container-heading'))) {
+						const target = over.dataset.id;
+						if (canConnect(architecture, state.fromNode.id, target)) {
+							dispatch(sourcePort ? { type: 'connectEndpoints', id: crypto.randomUUID(), source: elementEndpoint(state.fromNode.id, sourcePort), target: elementEndpoint(target) } : { type: 'connect', source: state.fromNode.id, target });
+						}
+						return;
+					}
 					setConnectorDrop({ source: state.fromNode.id, sourcePort, point: flow.screenToFlowPosition({ x: client.clientX, y: client.clientY }), left: Math.min(client.clientX - area.left + 8, area.width - 196), top: Math.min(client.clientY - area.top - 12, area.height - 236) });
 				}}
 				isValidConnection={connection => mode === 'visual' && !freeDrop.current && canConnect(architecture, connection.source, connection.target)}
@@ -1176,13 +1234,14 @@ export const DesignCanvas = memo(function DesignCanvas({
 				nodesDraggable={mode === 'visual' && !hand} nodesConnectable={mode === 'visual'} selectionOnDrag={!hand} selectionMode={SelectionMode.Partial}
 				elevateNodesOnSelect={false}
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
-				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
+				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements={flowNodes.length > 200}
 			>
-				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
+				<CanvasDetail target={bounds} /><CanvasGrid grid={grid} />{dimensions && mode === 'visual' && selectedIds.length > 0 && <ObjectDimensions ids={selectedIds}/>}{!!agentMarks?.length && !presenting && <AgentMarks architecture={architecture} marks={agentMarks} players={mode === 'visual' ? agentPlayers : undefined}/>}{!!agentPlayers?.length && mode === 'visual' && !presenting && !buildDraft?.team && <LiveAgentPlayers architecture={architecture} players={agentPlayers}/>}{!!cloudDrift?.resources.length && onOpenCloudChanges && !presenting && <CloudChangeMarks architecture={architecture} drift={cloudDrift} onOpen={onOpenCloudChanges}/>}
+				{buildDraft && mode === 'visual' && !presenting && <BuildDraftView draft={buildDraft} architecture={architecture}/>}
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && <MindBranches items={architecture.items} drag={mindDrag} onPick={hand || pen || presenting ? undefined : (id, add) => { setSelectedConnectionId(''); onSelectionChange(add ? [...new Set([...selectedIds, id])] : [id]); bounds.current?.focus({ preventScroll: true }); }}/>}
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} onDuplicate={() => run('duplicate')} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
-				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
+				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onPreview={setResizePreview} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
 				{copyHandles && !mindDrag && <ConnectedCopyHandles id={selectedIds[0]} only={mindSides(architecture.items, selectedIds[0])} onSpawn={direction => {
 					const source = architecture.items.find(item => item.id === selectedIds[0]);
 					if (source) { spawnConnected(source, direction); }
@@ -1242,7 +1301,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 					if (inside.length) { setPen(false); setSelectedConnectionId(''); onSelectionChange(expandGroups(architecture, inside)); }
 				}}/>}
 			{creatingConnection ? <ConnectionCreate architecture={architecture} selectedId={connectionSourceId} dispatch={dispatch} onClose={() => { setCreatingConnection(false); bounds.current?.querySelector<HTMLButtonElement>('[aria-label="Connect elements"]')?.focus(); }}/> : null}
-			{quickAdd && <QuickAdd at={quickAdd} containerName={architecture.resources.find(item => item.id === quickAdd.containerId)?.name} defaultProvider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onPick={pickQuickAdd} onClose={() => { setQuickAdd(undefined); bounds.current?.focus({ preventScroll: true }); }} />}
+			{quickAdd && <QuickAdd onModule={onModule ? request => { onModule({ ...request, position: quickAdd.point }); setQuickAdd(undefined); } : undefined} at={quickAdd} containerName={architecture.resources.find(item => item.id === quickAdd.containerId)?.name} defaultProvider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onPick={pickQuickAdd} onClose={() => { setQuickAdd(undefined); bounds.current?.focus({ preventScroll: true }); }} />}
 			{findOpen && <div className="canvas-find-bar nodrag nopan" role="search" aria-label="Find on canvas">
 				<Search size={14} aria-hidden="true" />
 				<input ref={findInput} aria-label="Find on canvas" placeholder="Find resource, note, shape or frame…" value={findQuery}

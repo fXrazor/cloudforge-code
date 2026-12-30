@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// AI Studio, Agents tab: starts, stops and talks to Orca's server. Node only, so the tests can run a real one.
+// CloudForge Agents: starts, stops and talks to Orca's server. Node only, so the tests can run a real one.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -17,6 +17,13 @@ import { agentLink, agentsLayout, engineStamp, loopbackUrl, parseReady, parseRun
 const START_TIMEOUT_MS = 90_000;
 const STOP_TIMEOUT_MS = 8_000;
 const CALL_TIMEOUT_MS = 20_000;
+/** How often a window looks whether the server of another window is still there. */
+const WATCH_MS = 5_000;
+/** Two windows that open together start it at the same moment. The later one waits this long for the first, then tries again. */
+const JOIN_MS = 10_000;
+const JOIN_TRIES = 3;
+/** What the server says when another one has its data folder. */
+const TAKEN = /OrcadInstanceLockError|already owns the data root/;
 const MAX_REPLY = 8 * 1024 * 1024;
 /** The version of Orca's task rules this client was written for. The server refuses any other. */
 const ORCHESTRATION_CONTRACT = 1;
@@ -42,21 +49,21 @@ export function rpc<T = unknown>(runtime: Runtime, method: string, params: Recor
 			if (error) { reject(error); } else { resolve(value as T); }
 		};
 		socket.setEncoding('utf8');
-		socket.setTimeout(timeoutMs, () => finish(new Error(`Agent Studio did not answer in time (${method}).`)));
-		socket.once('error', () => finish(new Error('Agent Studio is not running.')));
-		socket.once('close', () => finish(new Error(`Agent Studio closed the connection (${method}).`)));
+		socket.setTimeout(timeoutMs, () => finish(new Error(`CloudForge Agents did not answer in time (${method}).`)));
+		socket.once('error', () => finish(new Error('CloudForge Agents is not running.')));
+		socket.once('close', () => finish(new Error(`CloudForge Agents closed the connection (${method}).`)));
 		const contract = method.startsWith('orchestration.') ? { orchestrationContractVersion: ORCHESTRATION_CONTRACT, orchestrationRequestId: id } : {};
 		socket.once('connect', () => socket.write(JSON.stringify({ id, authToken: runtime.authToken, method, params, ...contract }) + '\n'));
 		socket.on('data', (chunk: string) => {
 			received += chunk;
-			if (received.length > MAX_REPLY) { finish(new Error(`Agent Studio sent too much (${method}).`)); return; }
+			if (received.length > MAX_REPLY) { finish(new Error(`CloudForge Agents sent too much (${method}).`)); return; }
 			for (let end = received.indexOf('\n'); end >= 0; end = received.indexOf('\n')) {
 				const line = received.slice(0, end);
 				received = received.slice(end + 1);
 				let reply: { id?: unknown; ok?: unknown; result?: T; error?: { code?: unknown; message?: unknown } };
 				try { reply = JSON.parse(line); } catch { continue; }
 				if (reply?.id !== id || typeof reply.ok !== 'boolean') { continue; }
-				if (reply.ok) { finish(undefined, reply.result); } else { finish(new Error(`Agent Studio refused ${method}: ${String(reply.error?.message ?? reply.error?.code ?? 'unknown').slice(0, 200)}`)); }
+				if (reply.ok) { finish(undefined, reply.result); } else { finish(new Error(`CloudForge Agents refused ${method}: ${String(reply.error?.message ?? reply.error?.code ?? 'unknown').slice(0, 200)}`)); }
 				return;
 			}
 		});
@@ -113,7 +120,7 @@ function serverFor(runtime: Runtime, child: ChildProcess | undefined, first: str
 			}
 			const offer = await call<{ webClientUrl?: unknown }>('pairing.createOffer', { scope: 'runtime', address: runtime.address });
 			const url = loopbackUrl(offer?.webClientUrl);
-			if (!url) { throw new Error('Agent Studio did not give an address.'); }
+			if (!url) { throw new Error('CloudForge Agents did not give an address.'); }
 			return url;
 		},
 		async stop() {
@@ -126,13 +133,51 @@ function serverFor(runtime: Runtime, child: ChildProcess | undefined, first: str
 	};
 }
 
+const answers = (runtime: Runtime) => rpc(runtime, 'status.get', {}, 3_000).then(() => true, () => false);
+
+/** The server that another CloudForge window runs on the same data. */
+async function join(dataDir: string): Promise<AgentsServer | undefined> {
+	const runtime = await readRuntime(dataDir);
+	return runtime && await answers(runtime) ? joinedServer(runtime) : undefined;
+}
+
+/** It ends with the window that started it, and nothing tells this window, so it looks. One missed answer is not the end. */
+function joinedServer(runtime: Runtime): AgentsServer {
+	let over: (said: string) => void = () => undefined;
+	const closed = new Promise<string>(resolve => { over = resolve; });
+	let left = false;
+	const look = (missed: number) => {
+		setTimeout(async () => {
+			if (left) { return; }
+			if (await answers(runtime)) { look(0); } else if (missed) { over(''); } else { look(1); }
+		}, missed ? 1_000 : WATCH_MS).unref();
+	};
+	look(0);
+	return { ...serverFor(runtime, undefined, undefined, closed), async stop() { left = true; } };
+}
+
 /** Starts the server, or joins the one another CloudForge window already runs on the same data. */
 export async function startAgents(layout: AgentsLayout, dataDir: string, base: NodeJS.ProcessEnv, timeoutMs = START_TIMEOUT_MS): Promise<AgentsServer> {
 	await mkdir(dataDir, { recursive: true, mode: 0o700 });
-	const running = await readRuntime(dataDir);
-	if (running && await rpc(running, 'status.get', {}, 3_000).then(() => true, () => false)) {
-		return serverFor(running, undefined, undefined, new Promise(() => undefined));
+	for (let attempt = 1; ; attempt++) {
+		const running = await join(dataDir);
+		if (running) { return running; }
+		try {
+			return await launchAgents(layout, dataDir, base, timeoutMs);
+		} catch (error) {
+			if (!(error instanceof Error) || !TAKEN.test(error.message)) { throw error; }
+			// Another window is starting it, or still closing it after a reload.
+			for (const until = Date.now() + JOIN_MS; Date.now() < until;) {
+				await new Promise(resolve => setTimeout(resolve, 500));
+				const other = await join(dataDir);
+				if (other) { return other; }
+			}
+			if (attempt === JOIN_TRIES) { throw new Error('CloudForge Agents is already running, but it does not answer. Close the other CloudForge windows and try again.'); }
+		}
 	}
+}
+
+async function launchAgents(layout: AgentsLayout, dataDir: string, base: NodeJS.ProcessEnv, timeoutMs: number): Promise<AgentsServer> {
 	// The views of the last run are gone, so nothing that signed in then may sign in now.
 	await rm(path.join(dataDir, 'orca-devices.json'), { force: true });
 	const portFile = path.join(dataDir, 'cloudforge-port');
@@ -147,18 +192,18 @@ export async function startAgents(layout: AgentsLayout, dataDir: string, base: N
 	const closed = new Promise<string>(resolve => child.once('exit', () => resolve(said.trim())));
 	const failed = new Promise<never>((_, reject) => child.once('error', reject));
 	const ready = new Promise<{ url: string; port: number }>((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error('Agent Studio did not start in time.')), timeoutMs);
+		const timer = setTimeout(() => reject(new Error('CloudForge Agents did not start in time.')), timeoutMs);
 		// The reader stays attached, so later output never fills the pipe.
 		createInterface({ input: child.stdout! }).on('line', line => {
 			const value = parseReady(line);
 			if (value) { clearTimeout(timer); resolve(value); }
 		});
-		void closed.then(message => { clearTimeout(timer); reject(new Error(message || 'Agent Studio stopped while it was starting.')); });
+		void closed.then(message => { clearTimeout(timer); reject(new Error(message || 'CloudForge Agents stopped while it was starting.')); });
 	});
 	try {
 		const { url, port } = await Promise.race([ready, failed]);
 		const runtime = await readRuntime(dataDir);
-		if (!runtime) { throw new Error('Agent Studio started without its local connection.'); }
+		if (!runtime) { throw new Error('CloudForge Agents started without its local connection.'); }
 		await writeFile(portFile, String(port), 'utf8').catch(() => undefined);
 		return serverFor(runtime, child, url, closed);
 	} catch (error) {
@@ -185,6 +230,6 @@ export async function linkEngine(exe: string, dataRoot: string, platform: NodeJS
 	// An agent that still runs keeps the old file open. Then the old engine stays until it is closed.
 	const moved = await rename(next, target).then(() => true, () => false);
 	if (moved) { await writeFile(marker, stamp, 'utf8'); } else { await rm(next, { force: true }); }
-	if (!existsSync(target)) { throw new Error('CloudForge Agent could not be prepared for Agent Studio.'); }
+	if (!existsSync(target)) { throw new Error('CloudForge Agent could not be prepared for CloudForge Agents.'); }
 	return target;
 }

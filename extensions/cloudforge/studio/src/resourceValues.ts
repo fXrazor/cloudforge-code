@@ -14,17 +14,20 @@ import { withInferredReferenceTypes } from './referenceInference.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
-import { bindingKey, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { bindingKey, fieldPath, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { hasNameArgument } from './resourceNaming.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
 import { hasTerraformExtras, pruneTerraformExtras, PROVIDER_REFERENCE, type TerraformExtraBody } from './additionalTerraform.ts';
-import { variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
+import { isPlainSecret, isSensitiveExpression, variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
 import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
 import { layoutNewResources } from './serviceAdapter.ts';
 import { fitResourceContainers, resourceById } from './resourceHierarchy.ts';
 import { containerRules } from './containerRules.ts';
 import { liveSchemaDefinitionTree, type LiveSchemaMap } from './liveSchema.ts';
+
+import { inputKey, moduleFor } from './readyModules.ts';
 
 export type FileValue =
 	| { readonly kind: 'literal'; readonly value: unknown }
@@ -33,6 +36,8 @@ export type FileValue =
 
 export interface FileBlockValues {
 	readonly name: string;
+	/** `dynamic "rule"` has the name `dynamic` and the label `rule`. */
+	readonly labels?: readonly string[];
 	readonly attributes: Readonly<Record<string, FileValue>>;
 	readonly blocks: readonly FileBlockValues[];
 }
@@ -287,6 +292,16 @@ function valueAt(values: { attributes: Readonly<Record<string, FileValue>>; bloc
 }
 
 /** Canvas text for a file literal, keeping `original` when it already means the same value. */
+/**
+ * Text of the file as a form holds it. In a form `${` starts an expression, and `$${` is the plain text. The service
+ * gives the plain text without its second "$", and saving it like that would turn it into an expression.
+ */
+function formLiteral(value: unknown): unknown {
+	if (typeof value === 'string') { return value.replace(/(?<!\$)\$\{/g, () => '$${'); }
+	if (Array.isArray(value)) { return value.map(formLiteral); }
+	return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, formLiteral(item)])) : value;
+}
+
 function textFor(value: unknown, original: string): string | undefined {
 	if (value === null || value === undefined) {
 		return undefined;
@@ -418,12 +433,16 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		// Attributes the files set last time and no longer set were deleted in code: forget them.
 		const before = address ? previousByAddress.get(address) : undefined;
 		if (before && resource.kind !== 'module') {
+			// A name that is gone from the file, or is an expression now, leaves the Terraform name.
+			if (before.attributes.name?.kind === 'literal' && file.attributes.name?.kind !== 'literal' && next.terraformName && next.name !== next.terraformName) { next.name = next.terraformName; touched = true; }
 			for (const attribute of Object.keys(before.attributes)) {
 				if (Object.hasOwn(file.attributes, attribute) || attribute === 'name' || attribute === 'location' || attribute === 'region') {
 					continue;
 				}
 				const key = (bindings.get(resource.id) ?? []).find(binding => binding.target === 'setting' && binding.path.length === 1 && binding.path[0] === attribute)?.key ?? attribute;
 				const id = bindingKey({ kind: 'setting', name: key });
+				// A field that was emptied on the canvas stays in the form, ready for its next value.
+				if (next.settings[key] === '' && !next.fieldBindings?.[id] && !next.resourceRefs?.[id]) { continue; }
 				if (next.settings[key] !== undefined) { delete next.settings[key]; touched = true; }
 				if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; touched = true; }
 				if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; touched = true; }
@@ -452,12 +471,40 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 			}
 		};
 		if (resource.kind === 'module') {
+			if (!file.attributes.version && next.settings.Version) { next.settings.Version = ''; touched = true; }
 			for (const [setting, attribute] of [['Source', 'source'], ['Version', 'version']] as const) {
 				const value = literal([attribute]);
 				if (typeof value === 'string' && value !== next.settings[setting]) {
 					next.settings[setting] = value;
 					touched = true;
 				}
+			}
+			const item = moduleFor(next);
+			if (item) {
+				next.provider = item.provider;
+				next.settings['Source type'] = 'Registry';
+				const refs = { ...next.resourceRefs };
+				const hidden: string[] = [];
+				for (const name of Object.keys(item.inputs)) {
+					const key = inputKey(name);
+					const id = bindingKey({ kind: 'setting', name: key });
+					delete refs[id];
+					delete next.settings[key];
+					const field = file.attributes[name];
+					if (!field) { continue; }
+					if (field.kind === 'redacted') { hidden.push(id); continue; }
+					if (field.kind === 'literal') { next.settings[key] = JSON.stringify(field.value); continue; }
+					const parts = field.text.trim().split('.');
+					const attribute = parts.pop()!;
+					const resourceId = idByAddress.get(parts.join('.'));
+					if (resourceId && /^[\w-]+$/.test(attribute)) {
+						refs[id] = { refs: [{ resourceId, attribute }] };
+					} else { next.settings[key] = '=' + field.text; }
+				}
+				next.resourceRefs = Object.keys(refs).length ? refs : undefined;
+				next.setInFile = hidden.length ? hidden : undefined;
+				touched ||= next.provider !== resource.provider || JSON.stringify(next.settings) !== JSON.stringify(resource.settings)
+					|| JSON.stringify(next.resourceRefs) !== JSON.stringify(resource.resourceRefs) || JSON.stringify(next.setInFile) !== JSON.stringify(resource.setInFile);
 			}
 		} else {
 			const findBlock = (blocks: ResourceBlock[], id: string): ResourceBlock | undefined => {
@@ -506,8 +553,26 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 					}
 				}
 			}
+			// A new block starts with example values, such as an address space. One from a file that leaves the argument out has none.
+			for (const [key, example] of Object.entries(resourceDefinition(resource).defaults)) {
+				const path = fieldPath(key);
+				if ((path.length === 1 || resource.kind !== 'cluster') && next.settings[key] === example && !valueAt(file, path)) {
+					delete next.settings[key];
+					touched = true;
+				}
+			}
 			// Catalogue resources use attribute names as setting keys: add literal fields the file sets.
 			for (const field of resource.catalogue?.fields ?? []) {
+				if (field.name === 'name' && hasNameArgument(resource)) {
+					// The name has one place. A copy among the settings would win over a later rename.
+					const value = literal(['name']);
+					if (typeof value === 'string' && (value !== next.name || next.settings.name !== undefined)) {
+						next.name = value;
+						delete next.settings.name;
+						touched = true;
+					}
+					continue;
+				}
 				if (next.settings[field.name] !== undefined) {
 					continue;
 				}
@@ -519,20 +584,32 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 			}
 		}
 		// Definitions can arrive after source values. Reconcile the actual source paths once known.
-		// Labelled/dynamic bodies are excluded: this protocol does not carry their labels.
+		// Bodies with a label (`dynamic`) stay in the file only; `setInFile` says that they are there.
 		if (resource.kind !== 'module') {
 			const resourceType = resourceDefinition(resource).type;
 			const liveSchema = resourceType ? liveSchemas?.[schemaKey(resourceType, resource.blockKind)] : undefined;
-			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : resource.blockKind === 'data' ? undefined : getDef(resourceType)?.attributes;
+			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : (resource.blockKind === 'data' ? getDataDef(resourceType) : getDef(resourceType))?.attributes;
 			if (definitions) {
 				const existingBindings = bindings.get(resource.id) ?? [];
+				const setInFile: string[] = [];
 				const transfer = (source: Pick<FileResourceValues, 'attributes' | 'blocks'>, fields: readonly AttrDef[], previous: readonly ResourceBlock[], oldExtras: TerraformExtraBody | undefined, blockId?: string): { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } => {
 					const result: { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } = { values: {}, blocks: [], extras: structuredClone(oldExtras ?? { attrs: {}, blocks: [] }) };
+					const hidden = [...Object.entries(source.attributes).filter(([, value]) => value.kind === 'redacted').map(([name]) => name), ...source.blocks.filter(block => block.name === 'dynamic' && block.labels?.[0]).map(block => block.labels![0])];
+					setInFile.push(...hidden.map(name => bindingKey(blockId ? { kind: 'block', blockId, name } : { kind: 'setting', name })));
 					for (const definition of fields.filter(field => field.type !== 'block' && !field.readOnly).map(field => withInferredReferenceTypes(resourceDefinition(resource).type, field)!)) {
 						const field = source.attributes[definition.name];
-						if (!field || field.kind === 'redacted') { continue; }
+						if (!field) { continue; }
 						const key = !blockId ? existingBindings.find(binding => binding.path.length === 1 && binding.path[0] === definition.name && binding.target === 'setting')?.key ?? definition.name : definition.name;
 						const target: FieldTarget = blockId ? { kind: 'block', blockId, name: definition.name } : definition.name === 'name' ? { kind: 'name' } : ['location', 'region'].includes(definition.name) ? { kind: 'region' } : { kind: 'setting', name: key };
+						if (field.kind === 'redacted') {
+							// The file holds the secret now. Studio lets go of the typed text, so that a later save
+							// never writes it over a secret that was changed in the file.
+							const id = bindingKey(target);
+							const held = target.kind === 'block' ? previous.find(block => block.id === blockId)?.values[key] : target.kind === 'setting' ? next.settings[key] : undefined;
+							if (held && isPlainSecret(resource, id, held) && !isSensitiveExpression(held)) { result.values[key] = ''; }
+							if (!setInFile.includes(id)) { setInFile.push(id); }
+							continue;
+						}
 						const clearBinding = () => { const id = bindingKey(target); if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; } if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; } };
 						// The file sets this field with an expression, so a value the canvas held for it (a palette
 						// default such as 10.20.1.0/24) is not what Terraform uses. Blank it, or the canvas shows,
@@ -548,6 +625,15 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 							if (target.kind === 'setting' || target.kind === 'block') { result.values[key] = ''; }
 						};
 						if (field.kind === 'expression' && typeof field.text === 'string' && field.text.length < 128 * 1024) {
+							const moduleRef = /^module\.([\w-]+)\.([\w-]+)$/.exec(field.text.trim());
+							const moduleId = moduleRef && idByAddress.get('module.' + moduleRef[1]);
+							if (moduleRef && moduleId && architecture.resources.some(r => r.id === moduleId && r.kind === 'module')) {
+								clearBinding();
+								keepBoundField();
+								next.resourceRefs = { ...next.resourceRefs, [bindingKey(target)]: { refs: [{ resourceId: moduleId, attribute: moduleRef[2] }] } };
+								delete result.extras.attrs[definition.name];
+								continue;
+							}
 							const reference = variableReference(field.text);
 							if (reference && variableIdByName.has(reference.name)) { clearBinding(); keepBoundField(); next.fieldBindings = { ...next.fieldBindings, [bindingKey(target)]: reference.path.length ? { variableId: variableIdByName.get(reference.name)!, path: reference.path } : { variableId: variableIdByName.get(reference.name)! } }; delete result.extras.attrs[definition.name]; continue; }
 							try {
@@ -568,7 +654,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 						} else if (field.kind === 'literal') {
 							clearBinding();
 							delete result.extras.attrs[definition.name];
-							const text = textFor(field.value, blockId ? previous.find(block => block.id === blockId)?.values[key] ?? '' : next.settings[key] ?? '');
+							const text = textFor(formLiteral(field.value), blockId ? previous.find(block => block.id === blockId)?.values[key] ?? '' : next.settings[key] ?? '');
 							if (text !== undefined) {
 								if (!blockId && definition.name === 'name') { next.name = text; }
 								else if (!blockId && ['location', 'region'].includes(definition.name)) { if (!next.region || regionCode(next.region) !== regionCode(text)) { next.region = providerRegions[resource.provider].find(item => regionCode(item) === regionCode(text)) ?? text; } }
@@ -608,8 +694,19 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 				};
 				const transferred = transfer(file, definitions, next.blocks, next.terraformExtras);
 				next.settings = { ...next.settings, ...transferred.values }; next.blocks = transferred.blocks;
+				// A new cluster starts with the size and count of its node pool as fields of their own. Once the file has
+				// the pool as a block, those fields would show beside it, and an edit in them would never be written.
+				for (const key of Object.keys(next.settings)) {
+					const path = fieldPath(key);
+					if (path.length === 1 || !next.blocks.some(block => block.type === path[0])) { continue; }
+					const id = bindingKey({ kind: 'setting', name: key });
+					delete next.settings[key];
+					if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; }
+					if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; }
+				}
 				next.terraformExtras = pruneTerraformExtras({ ...next, terraformExtras: transferred.extras }, next.blocks);
 				if (!hasTerraformExtras(next.terraformExtras)) { delete next.terraformExtras; }
+				if (setInFile.length) { next.setInFile = setInFile; } else { delete next.setInFile; }
 				touched ||= JSON.stringify(next) !== JSON.stringify(resource);
 			}
 		}

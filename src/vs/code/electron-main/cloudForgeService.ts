@@ -16,7 +16,8 @@ const maxHeaderBytes = 4 * 1024;
 // Matches the service limit: up to an 8 MiB ZIP import payload fits after JSON escaping.
 const maxRequestBytes = 12 * 1024 * 1024;
 const maxResponseBytes = 8 * 1024 * 1024;
-const initializeTimeoutMs = 5000;
+// Right after Windows starts, or while an antivirus reads the new program, the first answer can take much longer than usual.
+const initializeTimeoutMs = 30_000;
 const requestTimeoutMs = 30000;
 const shutdownTimeoutMs = 1500;
 const maxPendingRequests = 64;
@@ -53,8 +54,10 @@ export function cloudForgeServiceEnvironment(source: NodeJS.ProcessEnv): Record<
 /** Methods the broker may send after `initialize`. */
 export type CloudForgeServiceMethod =
 	| 'openWorkspace' | 'chooseTerraformRoot' | 'selectArchitecture' | 'readArchitecture'
+	| 'previewProjectPackage' | 'saveProjectPackage' | 'chooseProjectPackage' | 'openProjectPackage'
+	| 'listLostProjects' | 'recoverLostProject'
 	| 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile'
-	| 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'installGit'
+	| 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'deleteArchitecture' | 'summarizeArchitectures' | 'readProjectGraph' | 'installGit'
 	| 'previewArchitectureDelete' | 'listDeletedArchitectures' | 'restoreDeletedArchitecture' | 'discardDeletedArchitecture' | 'previewProjectDelete' | 'purgeProjectData'
 	| 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot'
 	| 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft'
@@ -62,8 +65,8 @@ export type CloudForgeServiceMethod =
 	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'studioInput' | 'readResourceValues' | 'projectEphemeralSnapshot'
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
 	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts' | 'listLiveCloudRegions' | 'listCloudIdentities'
-	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret'
-	| 'inspectDependencies' | 'listCloudRegions' | 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions' | 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones' | 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listAwsVpcs' | 'listGcpNetworks' | 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets' | 'readModule'
+	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret' | 'generateProjectSecret' | 'copyProjectSecret' | 'createSshKey' | 'saveSshKeyFile'
+	| 'inspectDependencies' | 'listCloudRegions' | 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions' | 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones' | 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAzureExistingResources' | 'listCloudResources' | 'generateCloudImport' | 'checkCloudLimits' | 'listAwsVpcs' | 'listGcpNetworks' | 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets' | 'readModule'
 	| 'diffCatalogueSnapshots' | 'auditExportReadiness' | 'exportPortableBundle'
 	| 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal'
 	| 'detectEngines' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
@@ -73,17 +76,20 @@ export type CloudForgeServiceMethod =
 	| 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal'
 	| 'agentArchitectureBrief' | 'agentReadResource' | 'agentReadFile' | 'agentDescribeSchema' | 'agentSearchTypes' | 'agentVerifyChangeSet'
-	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant' | 'setMcpGrantLive' | 'renewMcpGrant' | 'readLiveAgents' | 'answerLiveCanvas' | 'searchKnowledge' | 'study' | 'importStudyDocument'
+	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant' | 'setMcpGrantLive' | 'renewMcpGrant' | 'readLiveAgents' | 'answerLiveCanvas' | 'searchKnowledge' | 'recallLibrary' | 'study' | 'importStudyDocument'
 	| 'listTemplates' | 'getTemplateDetails' | 'checkTemplateCompatibility' | 'listTemplateSources' | 'templateStorePath' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage'
 	| 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
-	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
+	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory' | 'planHistoryCleanup' | 'applyHistoryCleanup';
+
+/** Methods the broker sends to a window's service for itself; a window cannot call them. */
+export type CloudForgeBrokerMethod = 'identifyDeploymentArchitectures';
 
 /** Stage 13 run and batch methods sent only to the app-scoped deployment coordinator process. */
 export type CloudForgeCoordinatorMethod =
 	| 'registerDeploymentScope' | 'revokeDeploymentScope'
 	| 'startDeploymentRun' | 'startDeploymentBatch' | 'approveDeploymentPlan'
-	| 'listDeploymentRuns' | 'getDeploymentRun' | 'pollDeploymentRun' | 'cancelDeploymentRun';
+	| 'listDeploymentRuns' | 'getDeploymentRun' | 'pollDeploymentRun' | 'cancelDeploymentRun' | 'deleteDeploymentRuns';
 
 export class CloudForgeServiceError extends Error {
 	constructor(readonly code: string, readonly kind?: string) {
@@ -240,6 +246,12 @@ function frameRequest(id: string, method: string, params: Record<string, unknown
 	return Buffer.concat([Buffer.from('Content-Length: ' + body.length + '\r\n\r\n'), body]);
 }
 
+/** Refinements of INVALID_STATE that keep their own code. */
+const refinedStateErrors: ReadonlySet<string> = new Set([
+	'RECOVERY_REQUIRED', 'RESTORE_BLOCKED', 'HISTORY_BUSY', 'STILL_DEPLOYED',
+	'WRONG_PASSWORD', 'PACKAGE_DAMAGED', 'SECRET_UNREADABLE', 'FILE_IN_USE', 'DISK_FULL',
+]);
+
 /** Maps a JSON-RPC error object to a fixed code. Service messages are never passed on. */
 export function safeServiceError(error: unknown): CloudForgeServiceError {
 	if (!isRecord(error)) {
@@ -251,7 +263,7 @@ export function safeServiceError(error: unknown): CloudForgeServiceError {
 		case -32002: return new CloudForgeServiceError('SERVICE_COMMIT_MISMATCH', 'SERVICE_COMMIT_MISMATCH');
 		// Restore Center refinements of INVALID_STATE / WORKSPACE_UNAVAILABLE keep their own code, so the
 		// desktop can say "interrupted restore" or "rolled back" instead of a generic failure.
-		case -32003: return kind === 'RECOVERY_REQUIRED' || kind === 'RESTORE_BLOCKED' || kind === 'HISTORY_BUSY' || kind === 'STILL_DEPLOYED' ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE');
+		case -32003: return kind !== undefined && refinedStateErrors.has(kind) ? new CloudForgeServiceError(kind, kind) : new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE');
 		// Deploy refusals share this code. A running apply is INVALID_STATE; a scope check stays SCOPE_DENIED.
 		case -32004: return kind === 'INVALID_STATE'
 			? new CloudForgeServiceError('INVALID_STATE', 'INVALID_STATE')
@@ -404,6 +416,11 @@ export class CloudForgeServiceProcess {
 		private readonly extraArgs: readonly string[] = []
 	) { }
 
+	/** It did not start, or it stopped by itself. It never comes back: a new one has to be made. */
+	get ended(): boolean {
+		return this.stopping;
+	}
+
 	start(): Promise<void> {
 		return this.startPromise ??= this.startCore();
 	}
@@ -485,7 +502,7 @@ export class CloudForgeServiceProcess {
 		}
 	}
 
-	async call(method: CloudForgeServiceMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
+	async call(method: CloudForgeServiceMethod | CloudForgeBrokerMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
 		await this.startPromise;
 		const child = this.child;
 		if (!this.ready || this.stopping || !child || !this.responseReader) {

@@ -6,13 +6,14 @@
 // Plain names for canvas undo steps, for the session step list (a Photoshop-style History).
 
 import type { Architecture, Edit, History, HistoryStepMeta } from './model.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const ITEM_NAMES: Record<string, string> = { frame: 'frame', note: 'sticky note', text: 'text', shape: 'shape', ink: 'drawing', icon: 'icon' };
 
 function nameOf(architecture: Architecture, id: string): string {
 	const resource = architecture.resources.find(item => item.id === id);
 	if (resource) {
-		return resource.label || resource.name || 'resource';
+		return resourceTitle(resource, architecture);
 	}
 	const item = architecture.items.find(entry => entry.id === id);
 	if (item) {
@@ -32,7 +33,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 		case 'move': case 'moveItem': return `Moved ${nameOf(before, action.id)}`;
 		case 'placeResource': return `Placed ${nameOf(before, action.id)}`;
 		case 'resizeContainer': case 'resizeResource': case 'resizeItem': return `Resized ${nameOf(before, action.id)}`;
-		case 'add': return `Added ${action.resource.label || action.resource.name || 'resource'}`;
+		case 'add': return `Added ${resourceTitle(action.resource, before)}`;
 		case 'insert': case 'mergeArchitecture': return `Added ${action.architecture.resources.length + action.architecture.items.length} items`;
 		case 'applyContent': return action.label ?? 'Applied a layout';
 		case 'delete': case 'deleteItem': return `Deleted ${nameOf(before, action.id)}`;
@@ -62,6 +63,13 @@ export function describeEdit(action: Edit, before: Architecture): string {
 				case 'kanban': return { add: 'Added a card', addMany: 'Added cards', card: 'Changed a card', move: 'Moved a card', remove: 'Deleted a card', addColumn: 'Added a column', column: 'Changed a column', moveColumn: 'Moved a column', removeColumn: 'Deleted a column' }[command.edit.op];
 				case 'kanbanTake': return 'Put sticky notes on a board';
 				case 'kanbanOut': return 'Took a card off a board';
+				case 'table': return { add: 'Added a column', column: 'Changed a column', move: 'Moved a column', remove: 'Deleted a column', table: 'Changed a table', index: 'Added an index', removeIndex: 'Deleted an index' }[command.edit.op];
+				case 'relate': return 'Related two tables';
+				case 'relation': return 'Changed a relation';
+				case 'schema': return 'Changed the database diagram';
+				case 'tidyTables': return 'Tidied the tables';
+				case 'layOut': return many(before, command.ids, 'Laid out');
+				case 'makeRoom': return 'Made room for copies';
 				case 'doc': return command.title !== undefined ? 'Renamed a page' : command.doc ? 'Wrote documentation' : 'Removed documentation';
 				case 'insertOnLine': return 'Put a shape on a connector';
 				case 'mind': return { add: 'Added a mind-map node', reparent: 'Moved a mind-map branch', detach: 'Split a mind map', collapse: 'Folded a mind-map branch', foldAll: 'Folded a mind map', step: 'Moved a mind-map node', map: 'Changed a mind map', weight: 'Changed the thickness of mind-map lines', tidy: 'Tidied a mind map', shape: 'Changed mind-map nodes', outline: 'Added mind-map branches' }[command.edit.op];
@@ -109,8 +117,12 @@ export function architectureAt(history: Pick<History, 'past' | 'present' | 'futu
 export interface SessionPin {
 	readonly id: string;
 	readonly label: string;
+	/** The step it was taken after. */
+	readonly after?: string;
 	readonly at: number;
 	readonly architecture: Architecture;
+	/** What it looked like, as a picture address. Empty when there was nothing to draw. */
+	readonly picture?: string;
 }
 
 export const MAX_SESSION_PINS = 20;
@@ -122,9 +134,21 @@ export function pinStep(pins: readonly SessionPin[], history: Pick<History, 'pas
 		return pins;
 	}
 	const row = sessionStepRows(history).find(item => item.index === index);
-	const pin: SessionPin = { id: `pin-${now}-${index}`, label: row?.label ?? 'Canvas', at: now, architecture };
+	const pin: SessionPin = { id: `pin-${now}-${index}`, label: `Snapshot ${1 + Math.max(0, ...pins.map(item => Number(/^Snapshot (\d+)$/.exec(item.label)?.[1] ?? 0)))}`, ...(row ? { after: row.label } : {}), at: now, architecture };
 	return [pin, ...pins].slice(0, MAX_SESSION_PINS);
 }
+
+/** What sort of change a step was, for its icon. Read from the label, so steps from any source have one. */
+export function stepKind(label: string): StepKind {
+	return STEP_KINDS.find(([pattern]) => pattern.test(label))?.[1] ?? 'edit';
+}
+
+export type StepKind = 'start' | 'add' | 'remove' | 'move' | 'size' | 'line' | 'style' | 'text' | 'code' | 'variable' | 'return' | 'edit';
+const STEP_KINDS: readonly (readonly [RegExp, StepKind])[] = [
+	[/^Start of session/, 'start'], [/^Went back/, 'return'], [/code of/, 'code'], [/variables|outputs/, 'variable'], [/connector|connected|relation|related/i, 'line'],
+	[/^(Added|Duplicated|Placed|Made|Put)/, 'add'], [/^(Deleted|Removed|Erased|Took)/, 'remove'], [/^(Moved|Laid|Tidied|Applied a layout|Brought|Sent)/, 'move'],
+	[/^(Resized|Fitted|Rotated)/, 'size'], [/^(Styled|Showed|Tagged)/, 'style'], [/^(Renamed|Edited text|Wrote)/, 'text'],
+];
 
 /** The session step list, newest first, ending with "Start of session". */
 export function sessionStepRows(history: Pick<History, 'past' | 'future' | 'steps'>): SessionStepRow[] {

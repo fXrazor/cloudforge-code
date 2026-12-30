@@ -6,14 +6,14 @@
 import type * as electron from 'electron';
 import { Event } from '../../base/common/event.js';
 import { Schemas } from '../../base/common/network.js';
-import { dirname, isAbsolute, join } from '../../base/common/path.js';
+import { dirname, isAbsolute, join, win32 } from '../../base/common/path.js';
 import { URI } from '../../base/common/uri.js';
 import type { IServerChannel } from '../../base/parts/ipc/common/ipc.js';
 import { localize } from '../../nls.js';
 import type { ILogService } from '../../platform/log/common/log.js';
 import type { ICodeWindow } from '../../platform/window/electron-main/window.js';
 import { hasWorkspaceFileExtension, isSingleFolderWorkspaceIdentifier, isWorkspaceIdentifier, type IResolvedWorkspace } from '../../platform/workspace/common/workspace.js';
-import { CloudForgeServiceError, CloudForgeServiceProcess, type CloudForgeCoordinatorMethod, type CloudForgeServiceMethod } from './cloudForgeService.js';
+import { CloudForgeServiceError, CloudForgeServiceProcess, type CloudForgeBrokerMethod, type CloudForgeCoordinatorMethod, type CloudForgeServiceMethod } from './cloudForgeService.js';
 
 export interface CloudForgeCallSuccess {
 	readonly ok: true;
@@ -37,7 +37,8 @@ export type CloudForgeCoordinatorCommand =
 	| 'coordinatorListRuns'
 	| 'coordinatorGetRun'
 	| 'coordinatorPollRun'
-	| 'coordinatorCancelRun';
+	| 'coordinatorCancelRun'
+	| 'coordinatorDeleteRuns';
 
 const cloudForgeCoordinatorCommands: ReadonlySet<string> = new Set<CloudForgeCoordinatorCommand>([
 	'coordinatorStartRun',
@@ -47,6 +48,7 @@ const cloudForgeCoordinatorCommands: ReadonlySet<string> = new Set<CloudForgeCoo
 	'coordinatorGetRun',
 	'coordinatorPollRun',
 	'coordinatorCancelRun',
+	'coordinatorDeleteRuns',
 ]);
 
 const activeCoordinatorRunStatuses: ReadonlySet<string> = new Set([
@@ -61,17 +63,19 @@ const coordinatorShutdownRpcTimeoutMs = 3000;
 
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
+	'previewProjectPackage', 'saveProjectPackage', 'chooseProjectPackage', 'openProjectPackage',
+	'listLostProjects', 'recoverLostProject',
 	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'installGit',
+	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'deleteArchitecture', 'summarizeArchitectures', 'readProjectGraph', 'installGit',
 	'previewArchitectureDelete', 'listDeletedArchitectures', 'restoreDeletedArchitecture', 'discardDeletedArchitecture', 'previewProjectDelete', 'purgeProjectData',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
+	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAzureExistingResources', 'listCloudResources', 'generateCloudImport', 'checkCloudLimits', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts', 'listLiveCloudRegions', 'listCloudIdentities',
-	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
+	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret', 'generateProjectSecret', 'copyProjectSecret', 'createSshKey', 'saveSshKeyFile',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
 	'detectEngines', 'runEngineValidate', 'runEnginePlan', 'runEngineFmt',
@@ -81,17 +85,17 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
-	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'renewMcpGrant', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'study', 'importStudyDocument',
+	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant', 'setMcpGrantLive', 'renewMcpGrant', 'readLiveAgents', 'answerLiveCanvas', 'searchKnowledge', 'recallLibrary', 'study', 'importStudyDocument',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
-	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory'
+	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory', 'planHistoryCleanup', 'applyHistoryCleanup'
 ]);
 
 /** What Quiz Studio can ask for in one `study` request. */
 const studyOperations: ReadonlySet<string> = new Set([
-	'certifications', 'importText', 'readImport', 'importKeys', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
+	'certifications', 'importText', 'readImport', 'importKeys', 'importPassages', 'cancelImport', 'saveImport', 'banks', 'deleteBank', 'questions', 'question', 'editQuestion', 'deleteQuestion', 'figure', 'check',
 	'startSession', 'sessions', 'session', 'answer', 'flag', 'hint', 'reveal', 'finish', 'progress', 'remember'
 ]);
 /** Below the service's own limit of 2 MiB for a request. */
@@ -101,6 +105,8 @@ const maxLiveCanvasAnswerChars = 60 * 1024;
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;
+/** Reading and encrypting up to 1 GB, or the way back, also on a slow drive. */
+const projectPackageTimeoutMs = 15 * 60 * 1000;
 /** Stage 9B `runEnginePlan` allows 60 s for `plan` + 30 s for `show -json`; the broker waits 120 s. */
 // A cloud plan first runs up to three 25 s sign-in checks, then plan (60 s) and show (30 s).
 const enginePlanTimeoutMs = 3 * 60 * 1000;
@@ -108,6 +114,12 @@ const enginePlanTimeoutMs = 3 * 60 * 1000;
 const prepareDeploymentTimeoutMs = 13 * 60 * 1000;
 /** Stage 15 `startDeployment` checks sign-in again before the apply starts in the background. */
 const startDeploymentTimeoutMs = 2 * 60 * 1000;
+/** `listCloudResources` reads one inventory; a signed-in Azure user needs the CLI for a token first. */
+const cloudInventoryTimeoutMs = 90 * 1000;
+/** `checkCloudLimits` stops by itself after 45 s, and reports that as an answer. */
+const cloudLimitsTimeoutMs = 60 * 1000;
+/** `generateCloudImport` stops starting new plans after 12 min; the last one can take 8 min, and it may download a provider before that. */
+const cloudImportTimeoutMs = 30 * 60 * 1000;
 /** Stage 10 `runEngineInitOffline` allows 120 s; the broker waits 125 s. */
 const engineInitOfflineTimeoutMs = 125 * 1000;
 /** Stage 10 `extractProviderSchemaFromMirror` allows 120 s init + 120 s schema; the broker waits 245 s. */
@@ -159,6 +171,11 @@ const serviceErrorMessages: Readonly<Record<string, string>> = {
 	RESTORE_BLOCKED: 'This restore has conflicts that must be resolved first.',
 	RESTORE_ROLLED_BACK: 'The restore could not finish, so every file it changed was put back.',
 	HISTORY_BUSY: 'Another CloudForge window is updating this history. Try again in a moment.',
+	WRONG_PASSWORD: 'That password does not open this package.',
+	PACKAGE_DAMAGED: 'This is not a CloudForge project package, or the file is damaged.',
+	SECRET_UNREADABLE: 'A saved secret of this project cannot be read on this computer.',
+	FILE_IN_USE: 'A file of this project is in use by another program.',
+	DISK_FULL: 'There is not enough space on that drive.',
 	STILL_DEPLOYED: 'Resources are still deployed. Destroy them before deleting their files for good.',
 	IDEMPOTENCY_CONFLICT: 'This deployment request key was already used with different inputs.',
 	PLAN_MISMATCH: 'The deployment plan changed and must be reviewed again before approving.',
@@ -264,6 +281,19 @@ function isOpaqueId(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value);
 }
 
+/** The name of a Terraform variable or of an SSH key. It becomes part of a file name, so nothing else is allowed. */
+function isProjectSecretName(value: unknown): value is string {
+	return typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value) && !value.startsWith('TF_VAR_');
+}
+
+function isProjectSecretLabel(value: unknown): value is string {
+	return typeof value === 'string' && value.length >= 1 && value.length <= 120 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function isPasswordLength(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 16 && value <= 64;
+}
+
 const historyRevisionId = /^[0-9a-f]{32}$/;
 const historyFileName = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,200}\.tf(\.json)?$/i;
 const maxHistoryCanvasBytes = 1536 * 1024;
@@ -299,6 +329,30 @@ export function validateHistoryParams(method: string, value: Record<string, unkn
 		}
 		case 'verifyArchitectureHistory':
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) ? scope : undefined;
+		case 'planHistoryCleanup': {
+			const { what, beforeMs, utcOffsetMinutes, revisionIds } = value;
+			const whole = (number: unknown, low: number, high: number) => number === undefined || (typeof number === 'number' && Number.isInteger(number) && number >= low && number <= high);
+			const list = (items: unknown, allowed: (item: string) => boolean, max: number) => items === undefined || (Array.isArray(items) && items.length > 0 && items.length <= max && items.every(item => typeof item === 'string' && allowed(item)));
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'what', 'beforeMs', 'utcOffsetMinutes', 'revisionIds']) ||
+				(what === undefined) === (revisionIds === undefined) ||
+				!list(what, item => ['layout', 'checkpoints', 'daily', 'all'].includes(item), 4) ||
+				!list(revisionIds, item => historyRevisionId.test(item), 5000) ||
+				!whole(beforeMs, 0, Number.MAX_SAFE_INTEGER) || !whole(utcOffsetMinutes, -840, 840)
+			) {
+				return undefined;
+			}
+			return {
+				...scope,
+				...(what === undefined ? {} : { what }),
+				...(revisionIds === undefined ? {} : { revisionIds }),
+				...(beforeMs === undefined ? {} : { beforeMs }),
+				...(utcOffsetMinutes === undefined ? {} : { utcOffsetMinutes })
+			};
+		}
+		case 'applyHistoryCleanup':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'cleanupToken']) && typeof value.cleanupToken === 'string' && /^clean-[0-9a-f]{32}$/.test(value.cleanupToken)
+				? { ...scope, cleanupToken: value.cleanupToken } : undefined;
 		case 'getHistoryRevision':
 		case 'readHistoryCanvas':
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId']) && revision('revisionId') ? { ...scope, revisionId: value.revisionId } : undefined;
@@ -457,6 +511,13 @@ function isEphemeralRelativePath(value: unknown): value is string {
 }
 
 /** A local absolute Windows path with a drive letter. UNC and device paths are refused. */
+const packageExtension = '.cfpackage';
+
+/** The service checks the same limits. */
+function isPackagePassword(value: unknown): value is string {
+	return typeof value === 'string' && value.length <= 2048 && [...value].length >= 12 && [...value].length <= 1024;
+}
+
 function isLocalPath(value: string): boolean {
 	return value.length > 0 && value.length <= maxPathLength && /^[a-zA-Z]:\\/.test(value) && !value.includes('\0');
 }
@@ -604,6 +665,42 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(value.expectedSourceRevision === undefined ? {} : { expectedSourceRevision: value.expectedSourceRevision })
 			};
 		}
+		case 'previewProjectPackage': {
+			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'saveProjectPackage': {
+			// The password is passed through once and never logged. The place comes from the native save dialog.
+			const { workspaceId, suggestedName, password, includeSecrets, includeValues, includeState } = value;
+			if (!hasOnlyKeys(value, ['workspaceId', 'suggestedName', 'password', 'includeSecrets', 'includeValues', 'includeState']) || !isOpaqueId(workspaceId) || !isPathComponent(suggestedName) || !isPackagePassword(password)
+				|| typeof includeSecrets !== 'boolean' || typeof includeValues !== 'boolean' || typeof includeState !== 'boolean') {
+				return undefined;
+			}
+			return { workspaceId, suggestedName, password, includeSecrets, includeValues, includeState };
+		}
+		case 'chooseProjectPackage': {
+			// `near` only sets where the native dialog starts: the person still picks the file there.
+			const near = value.near;
+			if (!hasOnlyKeys(value, ['near']) || (near !== undefined && (typeof near !== 'string' || !isLocalPath(near) || !near.toLowerCase().endsWith(packageExtension)))) {
+				return undefined;
+			}
+			return near === undefined ? {} : { near };
+		}
+		case 'openProjectPackage': {
+			if (!hasOnlyKeys(value, ['password', 'location']) || !isPackagePassword(value.password) || (value.location !== 'documents' && value.location !== 'choose')) {
+				return undefined;
+			}
+			return { password: value.password, location: value.location };
+		}
+		case 'listLostProjects':
+			return hasOnlyKeys(value, []) ? {} : undefined;
+		case 'recoverLostProject': {
+			const { name, historyIds, location } = value;
+			if (!hasOnlyKeys(value, ['name', 'historyIds', 'location']) || !isPathComponent(name) || (location !== 'documents' && location !== 'choose') ||
+				!Array.isArray(historyIds) || !historyIds.length || historyIds.length > 128 || !historyIds.every(id => typeof id === 'string' && historyRevisionId.test(id))) {
+				return undefined;
+			}
+			return { name, historyIds, location };
+		}
 		case 'createProject': {
 			// `location` says where, never a path: 'documents' is Documents\CloudForge, anything else asks with the native picker.
 			if (!hasOnlyKeys(value, ['name', 'location']) || !isPathComponent(value.name) || (value.location !== undefined && value.location !== 'documents' && value.location !== 'choose')) {
@@ -728,6 +825,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		}
 		case 'summarizeArchitectures': {
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'readProjectGraph': {
+			return hasOnlyKeys(value, ['workspaceId', 'known']) && isOpaqueId(value.workspaceId) && (value.known === undefined || typeof value.known === 'string' && /^[0-9a-f]{16}$/.test(value.known))
+				? { workspaceId: value.workspaceId, ...(value.known !== undefined ? { known: value.known } : {}) } : undefined;
 		}
 		case 'deleteArchitecture': {
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.architectureId)
@@ -1214,12 +1315,63 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			};
 		}
 		case 'listAzureExistingResources': {
-			if (typeof value.resourceType !== 'string' || !/^azurerm_[a-z0-9_]{1,96}$/.test(value.resourceType)) {
+			if (typeof value.resourceType !== 'string' || !/^Microsoft\.[A-Za-z]{1,48}\/[A-Za-z]{1,48}$/.test(value.resourceType)) {
 				return undefined;
 			}
 			const { resourceType, ...scope } = value;
 			const rest = validateCloudForgeServiceParams('listAzureResourceGroups', scope);
 			return rest && { ...rest, resourceType };
+		}
+		case 'checkCloudLimits': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'provider', 'needs']) || !isOpaqueId(value.workspaceId)
+				|| typeof value.provider !== 'string' || !cloudProviders.has(value.provider)
+				|| !Array.isArray(value.needs) || !value.needs.length || value.needs.length > 100) {
+				return undefined;
+			}
+			const needs: { region: string; size: string; count: number; spot: boolean }[] = [];
+			for (const need of value.needs) {
+				if (!isRecord(need) || !hasOnlyKeys(need, ['region', 'size', 'count', 'spot'])
+					|| typeof need.region !== 'string' || !/^[A-Za-z0-9-]{0,64}$/.test(need.region)
+					|| typeof need.size !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(need.size)
+					|| typeof need.count !== 'number' || !Number.isSafeInteger(need.count) || need.count < 1 || need.count > 10_000
+					|| typeof need.spot !== 'boolean') {
+					return undefined;
+				}
+				needs.push({ region: need.region, size: need.size, count: need.count, spot: need.spot });
+			}
+			return { workspaceId: value.workspaceId, provider: value.provider, needs };
+		}
+		case 'listCloudResources':
+		case 'generateCloudImport': {
+			const generate = method === 'generateCloudImport';
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'provider', 'region', ...(generate ? ['expectedSourceRevision', 'engine', 'items'] : [])])
+				|| !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)
+				|| typeof value.provider !== 'string' || !cloudProviders.has(value.provider)
+				|| (value.region !== undefined && (value.provider !== 'aws' || typeof value.region !== 'string' || !/^[a-z0-9-]{1,32}$/.test(value.region)))) {
+				return undefined;
+			}
+			const scope = { workspaceId: value.workspaceId, architectureId: value.architectureId, provider: value.provider, ...(value.region !== undefined ? { region: value.region } : {}) };
+			if (!generate) {
+				return scope;
+			}
+			const { expectedSourceRevision, engine, items } = value;
+			if (typeof expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(expectedSourceRevision)
+				|| (engine !== undefined && engine !== 'openTofu' && engine !== 'terraform')
+				|| !Array.isArray(items) || !items.length || items.length > 500) {
+				return undefined;
+			}
+			const checked: { type: string; id: string; name: string }[] = [];
+			for (const item of items) {
+				if (!isRecord(item) || !hasOnlyKeys(item, ['type', 'id', 'name'])
+					|| typeof item.type !== 'string' || !/^(?:azurerm|aws|google)_[a-z0-9_]{1,96}$/.test(item.type)
+					// The ID goes into Terraform between quotes.
+					|| typeof item.id !== 'string' || !item.id || item.id.length > 1024 || /[\u0000-\u001f\u007f"\\$%`<>]/.test(item.id)
+					|| typeof item.name !== 'string' || item.name.length > 256) {
+					return undefined;
+				}
+				checked.push({ type: item.type, id: item.id, name: item.name });
+			}
+			return { ...scope, expectedSourceRevision, ...(engine !== undefined ? { engine } : {}), items: checked };
 		}
 		case 'listAzureResourceGroups':
 		case 'listAzureKeyVaults': {
@@ -1281,10 +1433,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			if (!hasOnlyKeys(value, ['workspaceId', 'varName', 'label', 'secretType', 'value']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
-			if (typeof value.varName !== 'string' || !/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value.varName) || value.varName.startsWith('TF_VAR_')) {
-				return undefined;
-			}
-			if (typeof value.label !== 'string' || value.label.length < 1 || value.label.length > 120 || /[\u0000-\u001f\u007f]/.test(value.label)) {
+			if (!isProjectSecretName(value.varName) || !isProjectSecretLabel(value.label)) {
 				return undefined;
 			}
 			if (value.secretType !== 'password' && value.secretType !== 'apiKey' && value.secretType !== 'token' && value.secretType !== 'privateKey' && value.secretType !== 'connectionString' && value.secretType !== 'generic') {
@@ -1301,10 +1450,33 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				value: value.value,
 			};
 		}
-		case 'deleteProjectSecret': {
+		case 'deleteProjectSecret':
+		case 'copyProjectSecret': {
 			return hasOnlyKeys(value, ['workspaceId', 'secretId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.secretId)
 				? { workspaceId: value.workspaceId, secretId: value.secretId }
 				: undefined;
+		}
+		case 'generateProjectSecret': {
+			// The service makes the password and keeps it. No value passes through here in either direction.
+			if (!hasOnlyKeys(value, ['workspaceId', 'varName', 'label', 'length']) || !isOpaqueId(value.workspaceId) || !isProjectSecretName(value.varName) || !isProjectSecretLabel(value.label) || !isPasswordLength(value.length)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, varName: value.varName, label: value.label, length: value.length };
+		}
+		case 'createSshKey': {
+			return hasOnlyKeys(value, ['workspaceId', 'name', 'algorithm']) && isOpaqueId(value.workspaceId) && isProjectSecretName(value.name) && (value.algorithm === 'ed25519' || value.algorithm === 'rsa4096')
+				? { workspaceId: value.workspaceId, name: value.name, algorithm: value.algorithm }
+				: undefined;
+		}
+		case 'saveSshKeyFile': {
+			// The passphrase is passed through once to encrypt the file and never logged.
+			if (!hasOnlyKeys(value, ['workspaceId', 'secretId', 'passphrase']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.secretId)) {
+				return undefined;
+			}
+			if (value.passphrase !== undefined && (typeof value.passphrase !== 'string' || value.passphrase.length < 1 || value.passphrase.length > 1024)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, secretId: value.secretId, ...(value.passphrase === undefined ? {} : { passphrase: value.passphrase }) };
 		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':
@@ -1339,9 +1511,12 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				!isOpaqueId(workspaceId) || !isOpaqueId(architectureId) || typeof expectedSourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSourceRevision) ||
 				typeof name !== 'string' || !/^[A-Za-z_][\w-]{0,127}$/.test(name)) { return undefined; }
 			const base = { workspaceId, architectureId, expectedSourceRevision, action, name };
-			if (action === 'inventory' && file !== undefined) { return isVarFileName(file) ? { ...base, file } : undefined; }
-			if (action === 'inventory' || action === 'forget') { return base; }
-			if (action === 'store') { return typeof value.value === 'string' && value.value.length <= 1800 ? { ...base, value: value.value } : undefined; }
+			// Secrets, the review and the state belong to the environment this file names. Without it the service would use the default one.
+			const environment = file === undefined ? base : isVarFileName(file) ? { ...base, file } : undefined;
+			if (action === 'inventory' || action === 'forget' || action === 'copy') { return environment; }
+			if (action === 'store') { return environment && typeof value.value === 'string' && value.value.length <= 1800 ? { ...environment, value: value.value } : undefined; }
+			if (action === 'generate') { return environment && isPasswordLength(value.value) ? { ...environment, value: value.value } : undefined; }
+			if (action === 'claimState') { return file !== undefined && environment && typeof value.value === 'boolean' ? { ...environment, value: value.value } : undefined; }
 			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
 			if (action === 'read') { return { ...base, file }; }
 			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }
@@ -1822,6 +1997,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'applyHistoryRestore':
 		case 'recoverHistoryRestore':
 		case 'verifyArchitectureHistory':
+		case 'planHistoryCleanup':
+		case 'applyHistoryCleanup':
 			return validateHistoryParams(method, value);
 		case 'listRecoverySnapshots':
 		case 'recoverUpgradeJournal': {
@@ -2456,6 +2633,9 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			// `path` is broker-owned: it comes from the Electron-main native picker only.
 			return hasOnlyKeys(value, []) ? {} : undefined;
 		}
+		case 'recallLibrary': {
+			return hasOnlyKeys(value, ['query']) && typeof value.query === 'string' && value.query.length <= 6000 ? { query: value.query } : undefined;
+		}
 		case 'searchKnowledge': {
 			return hasOnlyKeys(value, ['query', 'mode', 'cacheMegabytes', 'tokens']) && typeof value.query === 'string' && value.query.trim().length > 0 && value.query.length <= 6000
 				&& (value.mode === 'online' || value.mode === 'offline' || value.mode === 'off') && isCount(value.cacheMegabytes, 200) && isCount(value.tokens, 6000)
@@ -2712,6 +2892,17 @@ export function validateCloudForgeCoordinatorParams(command: string, value: unkn
 				...(value.maxEvents === undefined ? {} : { maxEvents: value.maxEvents }),
 			};
 		}
+		case 'coordinatorDeleteRuns': {
+			const { runIds = [], batchIds = [] } = value;
+			if (
+				!hasOnlyKeys(value, ['runIds', 'batchIds']) || !Array.isArray(runIds) || !Array.isArray(batchIds) ||
+				runIds.length + batchIds.length < 1 || runIds.length + batchIds.length > 200 ||
+				!runIds.every(isOpaqueId) || !batchIds.every(isOpaqueId)
+			) {
+				return undefined;
+			}
+			return { runIds, batchIds };
+		}
 		case 'coordinatorCancelRun': {
 			const hasRunId = value.runId !== undefined;
 			const hasBatchId = value.batchId !== undefined;
@@ -2789,6 +2980,10 @@ export interface ICloudForgeRequestContext {
 	pickExportDestination?(): Promise<string | undefined>;
 	/** Opens a native template package `.zip` picker owned by the calling window. `undefined` when cancelled. */
 	pickTemplatePackage?(): Promise<string | undefined>;
+	/** Opens a native save dialog for a project package. `undefined` when cancelled. */
+	pickPackageDestination?(suggestedName: string): Promise<string | undefined>;
+	/** The package the person last chose in this window with `chooseProjectPackage`. */
+	chosenPackage?(): string | undefined;
 	/** A document with questions, for Quiz Studio. */
 	pickStudyDocument?(): Promise<string | undefined>;
 }
@@ -2805,7 +3000,8 @@ export type CloudForgeResolvedRequest =
  */
 export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, params: Record<string, unknown>, context: ICloudForgeRequestContext): Promise<CloudForgeResolvedRequest> {
 	switch (method) {
-		case 'createProject': {
+		case 'createProject':
+		case 'recoverLostProject': {
 			const parentPath = params.location === 'documents' && context.defaultProjectsFolder
 				? await context.defaultProjectsFolder() ?? await context.pickParentFolder()
 				: await context.pickParentFolder();
@@ -2815,7 +3011,28 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
 			if (!isLocalPath(parentPath)) {
 				return { kind: 'failure', code: 'SCOPE_DENIED' };
 			}
-			return { kind: 'call', params: { parentPath, name: params.name } };
+			return { kind: 'call', params: { parentPath, name: params.name, ...(method === 'recoverLostProject' ? { historyIds: params.historyIds } : {}) } };
+		}
+		case 'saveProjectPackage': {
+			const { suggestedName, ...rest } = params;
+			const destinationPath = await context.pickPackageDestination?.(suggestedName as string);
+			if (destinationPath === undefined) {
+				return { kind: 'failure', code: 'CANCELLED' };
+			}
+			return isLocalPath(destinationPath) ? { kind: 'call', params: { ...rest, destinationPath } } : { kind: 'failure', code: 'SCOPE_DENIED' };
+		}
+		case 'openProjectPackage': {
+			const packagePath = context.chosenPackage?.();
+			if (packagePath === undefined) {
+				return { kind: 'failure', code: 'INVALID_STATE' };
+			}
+			const parentPath = params.location === 'documents' && context.defaultProjectsFolder
+				? await context.defaultProjectsFolder() ?? await context.pickParentFolder()
+				: await context.pickParentFolder();
+			if (parentPath === undefined) {
+				return { kind: 'failure', code: 'CANCELLED' };
+			}
+			return isLocalPath(parentPath) ? { kind: 'call', params: { packagePath, parentPath, password: params.password } } : { kind: 'failure', code: 'SCOPE_DENIED' };
 		}
 		case 'adoptProject': {
 			const nameParam = typeof params.name === 'string' ? { name: params.name } : {};
@@ -2910,7 +3127,7 @@ export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, 
  * Adds the new workspace file's location to a `createProject` result, so the desktop can open
  * it. The broker joins only names it validated onto the folder the user picked.
  */
-function completeCreateProject(value: unknown, parentPath: unknown): unknown {
+function completeCreateProject(value: unknown, parentPath: unknown): { readonly folderName: string; readonly workspaceFileName: string; readonly workspaceFile: string } {
 	if (!isRecord(value) || typeof parentPath !== 'string' || !isPathComponent(value.folderName) || !isPathComponent(value.workspaceFileName) || !hasWorkspaceFileExtension(value.workspaceFileName)) {
 		throw new CloudForgeServiceError('SERVICE_ERROR');
 	}
@@ -2940,9 +3157,11 @@ function safeFailure(error: unknown): CloudForgeCallFailure {
 
 /** The part of a sidecar process the broker uses. */
 export interface ICloudForgeServiceConnection {
+	/** It did not start, or it stopped by itself, and will not answer again. */
+	readonly ended?: boolean;
 	start(): Promise<void>;
 	stop(): Promise<void>;
-	call(method: CloudForgeServiceMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
+	call(method: CloudForgeServiceMethod | CloudForgeBrokerMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
 }
 
 /** The part of the windows main service the broker uses. */
@@ -2959,6 +3178,7 @@ export interface ICloudForgeWorkspaces {
 
 export interface ICloudForgeDialogs {
 	showOpenDialog(options: electron.OpenDialogOptions, window?: electron.BrowserWindow): Promise<electron.OpenDialogReturnValue>;
+	showSaveDialog?(options: electron.SaveDialogOptions, window?: electron.BrowserWindow): Promise<electron.SaveDialogReturnValue>;
 	showMessageBox?(options: electron.MessageBoxOptions, window?: electron.BrowserWindow): Promise<electron.MessageBoxReturnValue>;
 }
 
@@ -3252,13 +3472,19 @@ interface IWindowProjectMetadata {
 	readonly architectureNames: ReadonlyMap<string, string>;
 }
 
+/** A service that ends at once, such as one with a damaged program file, is not started again more often than this. */
+const serviceRestartPauseMs = 2_000;
+
 export class CloudForgeServiceBroker implements IServerChannel<string> {
 	private readonly services = new Map<number, ICloudForgeServiceConnection>();
+	private readonly serviceStarts = new Map<number, number>();
 	private readonly pendingDeployments = new Map<number, IPendingDeployment>();
 	private readonly windowScopes = new Map<number, IWindowCoordinatorScope>();
 	private readonly windowBatchScopes = new Map<number, Set<string>>();
 	private readonly windowWorkspaceIds = new Map<number, string>();
 	private readonly windowRepositories = new Map<number, Map<string, number>>();
+	/** The package each window chose, so a mistyped password does not mean choosing the file again. */
+	private readonly windowPackages = new Map<number, string>();
 	private readonly windowMetadata = new Map<number, IWindowProjectMetadata>();
 	private coordinator: ICloudForgeServiceConnection | undefined;
 	private coordinatorStartPromise: Promise<void> | undefined;
@@ -3287,7 +3513,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		const windowId = /^window:(?<id>[1-9][0-9]*)$/.exec(ctx)?.groups?.id;
 		const id = windowId ? Number(windowId) : undefined;
 		const window = id !== undefined ? this.windowsMainService.getWindowById(id) : undefined;
-		const service = id !== undefined && window ? this.services.get(id) : undefined;
+		const service = id !== undefined && window ? this.liveService(id) : undefined;
 		if (!window || !service) {
 			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
 		}
@@ -3315,6 +3541,14 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			}
 			params = { ...params, confirmationToken: pending.token };
 		}
+		if (method === 'chooseProjectPackage') {
+			const path = await this.pickPackage(params.near as string | undefined, window.win ?? undefined);
+			if (path === undefined || !isLocalPath(path)) {
+				return safeFailure(new CloudForgeServiceError(path === undefined ? 'CANCELLED' : 'SCOPE_DENIED')) as T;
+			}
+			this.windowPackages.set(id!, path);
+			return { ok: true, value: { fileName: win32.basename(path) } } as T;
+		}
 		try {
 			const request = await resolveCloudForgeRequest(method, params, {
 				resolveScope: () => resolveCloudForgeWindowScope(window.openedWorkspace, configPath => this.workspacesManagementMainService.resolveLocalWorkspace(configPath)),
@@ -3325,6 +3559,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				pickMirrorArchive: () => this.pickMirrorArchive(window.win ?? undefined),
 				pickExportDestination: () => this.pickExportDestination(window.win ?? undefined),
 				pickTemplatePackage: () => this.pickTemplatePackage(window.win ?? undefined),
+				pickPackageDestination: name => this.pickPackageDestination(name, window.win ?? undefined),
+				chosenPackage: () => this.windowPackages.get(id!),
 				pickStudyDocument: () => this.pickStudyDocument(window.win ?? undefined)
 			});
 			if (request.kind === 'failure') {
@@ -3332,12 +3568,20 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			}
 			const timeoutMs = method === 'installGit'
 				? installGitTimeoutMs
+				: method === 'saveProjectPackage' || method === 'openProjectPackage'
+					? projectPackageTimeoutMs
 				: method === 'runEnginePlan'
 					? enginePlanTimeoutMs
 					: method === 'prepareDeployment' || method === 'checkCloudDrift'
 						? prepareDeploymentTimeoutMs
 						: method === 'startDeployment'
 							? startDeploymentTimeoutMs
+							: method === 'generateCloudImport'
+								? cloudImportTimeoutMs
+								: method === 'listCloudResources'
+									? cloudInventoryTimeoutMs
+							: method === 'checkCloudLimits'
+								? cloudLimitsTimeoutMs
 					: method === 'runEngineInitOffline' || method === 'runEngineInit'
 						? engineInitOfflineTimeoutMs
 						: method === 'extractProviderSchemaFromMirror'
@@ -3352,8 +3596,12 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 											? downloadOnlineTemplatePackageTimeoutMs
 											: undefined;
 			let value = await service.call(method, request.params, timeoutMs);
-			if (method === 'createProject') {
+			if (method === 'createProject' || method === 'recoverLostProject') {
 				value = completeCreateProject(value, request.params.parentPath);
+			} else if (method === 'openProjectPackage' && isRecord(value)) {
+				value = { ...value, ...completeCreateProject(value, request.params.parentPath) };
+			} else if (method === 'saveProjectPackage' && isRecord(value)) {
+				value = { ...value, file: URI.file(request.params.destinationPath as string).toString() };
 			} else if (method === 'adoptProject' && typeof request.params.projectPath === 'string' && isRecord(value)) {
 				const workspaceFile = isPathComponent(value.workspaceFileName) && hasWorkspaceFileExtension(value.workspaceFileName)
 					? URI.file(join(request.params.projectPath, value.workspaceFileName)).toString()
@@ -3396,6 +3644,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		this.windowBatchScopes.clear();
 		this.windowWorkspaceIds.clear();
 		this.windowRepositories.clear();
+		this.windowPackages.clear();
 		this.windowMetadata.clear();
 		const services = [...this.services.values()];
 		this.services.clear();
@@ -3515,6 +3764,26 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			...(projectName ? { projectName } : {}),
 			...(architectureName ? { architectureName } : {}),
 		};
+	}
+
+	/** The coordinator's ids for the architectures that the window's open project has now. */
+	private async deploymentArchitectureIds(windowId: number, service: ICloudForgeServiceConnection): Promise<string[]> {
+		const workspaceId = this.windowWorkspaceIds.get(windowId);
+		if (workspaceId === undefined) {
+			return [];
+		}
+		const value = await service.call('identifyDeploymentArchitectures', { workspaceId });
+		if (!isRecord(value) || !Array.isArray(value.architectures)) {
+			throw new CloudForgeServiceError('SERVICE_ERROR');
+		}
+		const ids = new Set<string>();
+		for (const architecture of value.architectures) {
+			if (!isRecord(architecture) || !isOpaqueId(architecture.deploymentArchitectureId)) {
+				throw new CloudForgeServiceError('SERVICE_ERROR');
+			}
+			ids.add(architecture.deploymentArchitectureId);
+		}
+		return [...ids];
 	}
 
 	private trackWindowBatchScope(windowId: number, scopeId: string): void {
@@ -3714,8 +3983,18 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 					return { ok: true, value };
 				}
 				case 'coordinatorListRuns': {
+					// The coordinator keeps the runs of every project on this computer; a window lists only its own.
+					const architectureIds = await this.deploymentArchitectureIds(windowId, service);
+					if (architectureIds.length === 0) {
+						return { ok: true, value: { entries: [] } };
+					}
 					const coordinator = await this.ensureCoordinator();
-					return { ok: true, value: await coordinator.call('listDeploymentRuns', params) };
+					return { ok: true, value: await coordinator.call('listDeploymentRuns', { ...params, architectureIds }) };
+				}
+				case 'coordinatorDeleteRuns': {
+					const architectureIds = await this.deploymentArchitectureIds(windowId, service);
+					const coordinator = await this.ensureCoordinator();
+					return { ok: true, value: await coordinator.call('deleteDeploymentRuns', { ...params, architectureIds }) };
 				}
 				case 'coordinatorGetRun': {
 					const coordinator = await this.ensureCoordinator();
@@ -3983,6 +4262,31 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		return result.filePaths[0];
 	}
 
+	private async pickPackageDestination(name: string, window: electron.BrowserWindow | undefined): Promise<string | undefined> {
+		const result = await this.dialogMainService.showSaveDialog?.({
+			title: localize('cloudForge.savePackage', "Save as Protected Package"),
+			buttonLabel: localize('cloudForge.savePackageHere', "Save Package"),
+			defaultPath: name + packageExtension,
+			filters: [{ name: localize('cloudForge.packageFilter', "CloudForge Protected Package"), extensions: [packageExtension.slice(1)] }],
+			properties: ['createDirectory', 'showOverwriteConfirmation']
+		}, window);
+		if (!result || result.canceled || !result.filePath) {
+			return undefined;
+		}
+		return result.filePath.toLowerCase().endsWith(packageExtension) ? result.filePath : result.filePath + packageExtension;
+	}
+
+	private async pickPackage(near: string | undefined, window: electron.BrowserWindow | undefined): Promise<string | undefined> {
+		const result = await this.dialogMainService.showOpenDialog({
+			title: localize('cloudForge.openPackage', "Open Protected Package"),
+			buttonLabel: localize('cloudForge.openPackageButton', "Open Package"),
+			...(near === undefined ? {} : { defaultPath: near }),
+			filters: [{ name: localize('cloudForge.packageFilter', "CloudForge Protected Package"), extensions: [packageExtension.slice(1)] }],
+			properties: ['openFile']
+		}, window);
+		return result.canceled || result.filePaths.length !== 1 ? undefined : result.filePaths[0];
+	}
+
 	private async pickStudyDocument(window: electron.BrowserWindow | undefined): Promise<string | undefined> {
 		const result = await this.dialogMainService.showOpenDialog({
 			title: localize('cloudForge.pickStudyDocument', "Choose a Document with Questions"),
@@ -4002,13 +4306,30 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		}
 		const service = this.createService(this.appRoot, this.logService);
 		this.services.set(windowId, service);
+		this.serviceStarts.set(windowId, Date.now());
 		void service.start();
+	}
+
+	/**
+	 * The service of a window. One that ended is replaced, so that a slow or failed start does not leave the window without
+	 * a service until CloudForge is closed. The new one knows no project yet: the window opens it again.
+	 */
+	private liveService(windowId: number): ICloudForgeServiceConnection | undefined {
+		const service = this.services.get(windowId);
+		if (!service?.ended || this.stopped || Date.now() - (this.serviceStarts.get(windowId) ?? 0) < serviceRestartPauseMs) {
+			return service;
+		}
+		this.logService.warn('[CloudForge Service] Starting again after it ended');
+		this.stopWindow(windowId);
+		this.startWindow(windowId);
+		return this.services.get(windowId);
 	}
 
 	private stopWindow(windowId: number): void {
 		this.pendingDeployments.delete(windowId);
 		this.windowWorkspaceIds.delete(windowId);
 		this.windowRepositories.delete(windowId);
+		this.windowPackages.delete(windowId);
 		this.windowMetadata.delete(windowId);
 		this.revokeWindowScopes(windowId);
 		const service = this.services.get(windowId);

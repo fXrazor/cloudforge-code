@@ -6,6 +6,8 @@ import { MakeRealMenu } from './BlockTools.tsx';
 import { blocks } from './blocks.ts';
 import { ArrowDownToLine, ArrowUpToLine, BookmarkPlus, BoxSelect, BringToFront, ChevronRight, ClipboardPaste, Copy, CopyPlus, Focus, Frame, Group, Layers, LayoutGrid, Lock, LockKeyhole, LockOpen, Maximize2, Network, Paintbrush, SendToBack, Sparkles, Trash2, Ungroup, X, type LucideIcon, SquareDashed, SquareX, Presentation, Component as ComponentIcon, BookOpenText } from 'lucide-react';
 import { OpenComments, OpenDoc } from './DocCard.tsx';
+import { AskAiButton } from './AskAi.tsx';
+import { WhatIsThis } from './WhatIsThis.tsx';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Fragment, useContext, type Dispatch, type ReactNode } from 'react';
 import type { MindPlace } from './mindMap.ts';
@@ -16,13 +18,19 @@ import { elementTitle } from './canvasHit.ts';
 import { AppearanceStrip, ContainerColours, StripMenu } from './AppearanceStrip.tsx';
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, FlipHorizontal2, FlipVertical2, Scaling } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack } from 'lucide-react';
+import { HeaderColours } from './TableForm.tsx';
+import { TableContext } from './tableHost.ts';
+import { tableColours } from './schema.ts';
+import { SquarePen, FileCode2, MessageSquarePlus, Check, MoreHorizontal, NotebookPen, Pencil, PanelRight, SquareStack, Workflow } from 'lucide-react';
+import { canLayOut } from './layOut.ts';
+import { copiesNeedRoom } from './roomForCopies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
 import { selectionUnits } from './selectionGeometry.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
-export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
+export type SelectionAction = 'makePage' | 'copy' | 'paste' | 'duplicate' | 'copyStyle' | 'pasteStyle' | 'layOut' | 'makeRoom' | 'selectSimilar' | 'selectConnected' | 'frameSelection' | 'fitFrame' | 'delete' | 'lock' | 'unlock' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'fit' | 'edit' | 'selectAll' | 'clear' | 'saveAsTemplate' | 'saveAsComponent' | `align-${string}` | `size-${string}`;
 /** The alignment grid, row by row: across then down, each ending with its even spacing. */
 const alignChoices = [
 	['left', 'Align left', AlignStartVertical], ['center', 'Align horizontal centres', AlignCenterVertical], ['right', 'Align right', AlignEndVertical], ['horizontal', 'Equal horizontal gaps', AlignHorizontalDistributeCenter],
@@ -57,6 +65,8 @@ export function selectionActions(architecture: Architecture, ids: string[], hasC
 		{ id: 'saveAsComponent', label: 'Save as component', enabled: !!selected.length, section: 'structure', icon: ComponentIcon },
 		...(canSaveTemplate ? [{ id: 'saveAsTemplate' as const, label: 'Save selection as template…', enabled: architecture.resources.some(resource => ids.includes(resource.id)), section: 'structure' as const, icon: BookmarkPlus }] : []),
 		{ id: 'align-tidy', label: 'Tidy up spacing', enabled: units > 1 && editable, section: 'arrange', icon: LayoutGrid },
+		...(canLayOut(architecture, ids) ? [{ id: 'layOut' as const, label: 'Lay out by connections', enabled: true, section: 'arrange' as const, icon: Workflow }] : []),
+		...(copiesNeedRoom(architecture, ids) ? [{ id: 'makeRoom' as const, label: 'Make room for copies', enabled: true, section: 'arrange' as const, icon: LayoutGrid }] : []),
 		{ id: 'front', label: 'Bring to front', enabled: editable, shortcut: 'Ctrl+Shift+]', section: 'arrange', icon: BringToFront }, { id: 'forward', label: 'Bring forward', enabled: editable, shortcut: 'Ctrl+]', section: 'arrange', icon: ArrowUpToLine },
 		{ id: 'backward', label: 'Send backward', enabled: editable, shortcut: 'Ctrl+[', section: 'arrange', icon: ArrowDownToLine }, { id: 'back', label: 'Send to back', enabled: editable, shortcut: 'Ctrl+Shift+[', section: 'arrange', icon: SendToBack },
 		{ id: 'fit', label: 'Zoom to selection', enabled: !!selected.length, shortcut: 'Shift+2', section: 'view', icon: Focus },
@@ -120,6 +130,21 @@ export function resizable(architecture: Architecture, ids: string[], mode: Desig
 	return items.length + icons.length;
 }
 
+/** For tables: how they look and lie, and the way to their SQL. */
+function TableTools({ tables, dispatch }: { tables: readonly Architecture['items'][number][]; dispatch: Dispatch<Action> }) {
+ const { openText, openForm } = useContext(TableContext); const ids = tables.map(item => item.id);
+ const colour = tables[0].table!.colour ?? tableColours[0];
+ return <>
+  <StripMenu label="Header colour" tip="Header colour" trigger={<span className="strip-dot" style={{ background: colour }}/>}><HeaderColours value={colour} onPick={fill => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch: { fill } } })}/></StripMenu>
+  {tables.length === 1 && <button className="strip-button" aria-label="Edit table" data-tip="Edit the table in a form" onClick={() => openForm(ids[0])}><SquarePen size={16}/></button>}
+  <button className="strip-button" aria-label="Show as SQL or DBML" data-tip="As text: DBML or SQL" onClick={() => openText(ids)}><FileCode2 size={16}/></button>
+  {tables.length > 1 && <button className="strip-button" aria-label="Tidy the tables" data-tip="Lay the tables out by their relations" onClick={() => dispatch({ type: 'canvas', command: { kind: 'tidyTables', ids } })}><LayoutGrid size={16}/></button>}
+ </>;
+}
+
+/** A name that leaves room for the buttons beside it. */
+const shortName = (name: string) => name.length > 32 ? name.slice(0, 31).trimEnd() + '…' : name;
+
 export function SelectionControls({ architecture, ids, dispatch, run, hasClipboard, hasStyleClipboard = false, canSaveTemplate = false, mode, onInspect, onMindAdd, container }: {
  architecture: Architecture; ids: string[]; dispatch: Dispatch<Action>; run: (action: SelectionAction) => void; hasClipboard: boolean; hasStyleClipboard?: boolean; canSaveTemplate?: boolean;
  mode: DesignMode; onInspect: (id: string) => void; onMindAdd?: (of: string, as: MindPlace) => void; container: HTMLElement | null;
@@ -135,16 +160,19 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  const frames = drawings.filter(item => item.kind === 'frame'); const slides = frames.length > 0 && frames.every(item => item.slide);
  const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
  const units = selectionUnits(architecture, ids).length;
- const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? 'Kanban board' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource?.label || resource?.name || 'Resource');
+ const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? (first.lanes ? shortName(first.text) || 'Swimlanes' : first.slide ? 'Slide' : 'Frame') : first.block ? blocks[first.block].label : first.card ? 'Documentation' : first.kanban ? shortName(first.text) || 'Kanban board' : first.table ? shortName(first.text) || 'Table' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource ? resourceTitle(resource, architecture) : 'Resource');
  return <section className="selection-controls nodrag nopan" aria-label="Selection controls" aria-keyshortcuts="Alt+F10"
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
-  {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
+  {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || (first?.kind === 'shape' && !first.card && !first.kanban && !first.table) || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
+   {mode === 'visual' && <AskAiButton architecture={architecture} ids={ids}/>}
+   {resource && <WhatIsThis resource={resource} architecture={architecture}/>}
    {!locked && resource && <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>}
    {!locked && mode === 'visual' && <MakeRealMenu architecture={architecture} ids={ids} container={container}/>}
    {!locked && allDrawings && drawings.every(item => item.mind) && mode === 'visual' && <MindTools items={architecture.items} ids={ids} dispatch={dispatch} onAdd={onMindAdd}/>}
-   {!locked && allDrawings && !drawings.every(item => item.card || item.kanban) && <AppearanceStrip item={first} items={architecture.items} ids={ids} dispatch={dispatch}/>}
+   {!locked && allDrawings && !drawings.every(item => item.card || item.kanban || item.table) && <AppearanceStrip item={first} items={architecture.items} ids={ids} dispatch={dispatch}/>}
    {!locked && mode === 'visual' && realBoxes.length > 0 && realBoxes.length === selected.length && <ContainerColours boxes={realBoxes} dispatch={dispatch}/>}
+   {mode === 'visual' && !locked && drawings.some(item => item.table) && <TableTools tables={drawings.filter(item => item.table)} dispatch={dispatch}/>}
    {allDrawings && !locked && <button className="strip-button" aria-label="Duplicate" data-tip="Duplicate (Ctrl+D)" onClick={() => run('duplicate')}><CopyPlus size={16}/></button>}
    {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}
    {mode === 'visual' && !locked && boxes.length > 0 && <button className="strip-button" aria-label={plain ? 'Show box' : 'Show just the icon'} aria-pressed={plain} data-tip={plain ? 'Show the box' : 'Just the icon, no box'} onClick={() => dispatch({ type: 'canvas', command: { kind: 'containerStyle', ids: boxes.map(item => item.id), icon: !plain } })}>{plain ? <SquareDashed size={16}/> : <SquareX size={16}/>}</button>}
@@ -162,7 +190,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
    {selected.length > 1 && mode === 'visual' && selected.some(item => 'kind' in item && item.kind === 'note') && <button className="strip-button" aria-label="Make a page from this" data-tip="Make one page from these" onClick={() => run('makePage')}><NotebookPen size={16}/></button>}
    {(selected.length > 1 || resource) && mode === 'visual' && <button className="strip-button" aria-label="Save as component" data-tip="Save as a reusable component" onClick={() => run('saveAsComponent')}><ComponentIcon size={16}/></button>}
    {selected.length === 1 && mode === 'visual' && !(first?.kind === 'ink') && <button className="strip-button" aria-label="Documentation" data-tip={selected[0].doc ? 'Open its page' : 'Write documentation'} aria-pressed={!!selected[0].doc} onClick={() => openDoc(selected[0].id)}><BookOpenText size={16}/></button>}
-   {selected.length === 1 && mode === 'visual' && openComments && <button className="strip-button" aria-label="Comment or ask AI" data-tip="Comment, or ask the AI to change it" onClick={() => openComments(selected[0].id)}><MessageSquarePlus size={16}/></button>}
+   {selected.length === 1 && mode === 'visual' && openComments && <button className="strip-button" aria-label="Comment" data-tip="Leave a comment here" onClick={() => openComments(selected[0].id)}><MessageSquarePlus size={16}/></button>}
    {!locked && mode === 'visual' && <DropdownMenu.Root modal={false}><DropdownMenu.Trigger className="strip-button" aria-label="Arrange" data-tip="Bring to front or send to back"><Layers size={16}/></DropdownMenu.Trigger><DropdownMenu.Portal container={container}>
     <DropdownMenu.Content className="canvas-context-menu" aria-label="Arrange" sideOffset={8} collisionPadding={12}>{selectionActions(architecture, ids, false).filter(action => layerActions.includes(action.id)).map(action => { const Icon = action.icon; return <DropdownMenu.Item key={action.id} className="canvas-context-item" disabled={!action.enabled} onSelect={() => run(action.id)}><Icon size={15} aria-hidden="true"/><span className="menu-label">{action.label}</span><Shortcut keys={action.shortcut}/></DropdownMenu.Item>; })}</DropdownMenu.Content>
    </DropdownMenu.Portal></DropdownMenu.Root>}
@@ -176,7 +204,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
 					<DropdownMenu.Item className="canvas-context-item" disabled={!visualParentId(resource)} onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: null, mode: 'visual' })}>Canvas</DropdownMenu.Item>
 					{architecture.resources.filter(parent => parent.id !== resource.id && isResourceContainer(parent)).map(parent =>
 						<DropdownMenu.Item key={parent.id} className="canvas-context-item" disabled={visualParentId(resource) === parent.id || !visualResourcePlacement(architecture, resource, parent.id).ok}
-							onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: parent.id, mode: 'visual' })}>{parent.label || parent.name}</DropdownMenu.Item>)}
+							onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: parent.id, mode: 'visual' })}>{resourceTitle(parent, architecture)}</DropdownMenu.Item>)}
 				</DropdownMenu.SubContent>
 			</DropdownMenu.Portal>
 		</DropdownMenu.Sub>}

@@ -7,12 +7,13 @@
 // open and not saved yet counts with the text in the editor.
 
 import { EventEmitter, FileType, RelativePattern, Uri, workspace, type Disposable, type TextDocument } from 'vscode';
-import { listOf, propertyOf } from './pageModel.ts';
-import { mentionsOf, pageLibrary, readFile, type PageSummary, type ReadFile } from './pageLibrary.ts';
-import type { PageNames } from './pageModel.ts';
+import { folderOf, listOf, propertyOf } from './pageModel.ts';
+import { pageAround, type PageAround } from './pageAround.ts';
+import { pageLibrary, readFile, type PageSummary, type ReadFile } from './pageLibrary.ts';
+import type { PageHeading, PageNames } from './pageModel.ts';
 
-const PAGES = '**/*.{md,markdown}'; const LEFT_OUT = '**/{node_modules,.git,.terraform,.terragrunt-cache,.venv,venv,vendor,dist,out,build,target}/**';
-const skipped = /(?:^|\/)(?:node_modules|\.git|\.terraform|\.terragrunt-cache|\.venv|venv|vendor|dist|out|build|target)\//; const MAX_FILES = 3000; const MAX_BYTES = 1_000_000;
+const PAGES = '**/*.{md,markdown}'; const LEFT_OUT = '**/{node_modules,.git,.cloudforge-deleted,.terraform,.terragrunt-cache,.venv,venv,vendor,dist,out,build,target}/**';
+const skipped = /(?:^|\/)(?:node_modules|\.git|\.cloudforge-deleted|\.terraform|\.terragrunt-cache|\.venv|venv|vendor|dist|out|build|target)\//; const MAX_FILES = 3000; const MAX_BYTES = 1_000_000; const MAX_FOLDERS = 500; const MAX_DEPTH = 8;
 
 /** The folder for documents, inside the project. */
 export function documentsFolder(): string {
@@ -25,16 +26,17 @@ export class DocumentIndex implements Disposable {
 	private readonly changed = new EventEmitter<void>(); readonly onDidChange = this.changed.event; private readonly parts: Disposable[] = [this.changed]; private timer: ReturnType<typeof setTimeout> | undefined; private scanning = 0; private homeFolder: Uri | undefined;
 	/** Done once every file has been read for the first time. */ ready: Promise<void>;
 	/** There are more pages than CloudForge lists. */ full = false;
+	private made: readonly string[] = []; private folderWatch: Disposable | undefined; private folderTimer: ReturnType<typeof setTimeout> | undefined; private watched = '';
 
 	constructor() {
 		const watcher = workspace.createFileSystemWatcher(PAGES); const project = workspace.createFileSystemWatcher('**/cloudforge.project.json');
 		const later = (document: TextDocument) => { if (this.isPage(document.uri)) { this.put(document.uri, document.getText()); } };
 		this.parts.push(watcher, project, watcher.onDidCreate(uri => { void this.read(uri); }), watcher.onDidChange(uri => { void this.read(uri); }), watcher.onDidDelete(uri => { this.drop(uri); }), project.onDidCreate(() => { void this.findHome(); }), project.onDidDelete(() => { void this.findHome(); }),
 			workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length) { later(event.document); } }), workspace.onDidChangeWorkspaceFolders(() => { this.ready = this.scan(); }),
-			workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cloudforge.documents')) { this.tell(); } }));
+			workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cloudforge.documents')) { void this.readFolders(); this.tell(); } }));
 		this.ready = this.scan();
 	}
-	dispose(): void { clearTimeout(this.timer); this.scanning++; for (const part of this.parts) { part.dispose(); } }
+	dispose(): void { clearTimeout(this.timer); clearTimeout(this.folderTimer); this.folderWatch?.dispose(); this.scanning++; for (const part of this.parts) { part.dispose(); } }
 
 	private isPage(uri: Uri) { const path = this.pathOf(uri); return !!path && /\.(?:md|markdown)$/i.test(path) && !skipped.test(path); }
 	pathOf(uri: Uri): string | undefined { return workspace.getWorkspaceFolder(uri) ? workspace.asRelativePath(uri, (workspace.workspaceFolders?.length ?? 0) > 1) : undefined; }
@@ -51,6 +53,27 @@ export class DocumentIndex implements Disposable {
 
 	private async findHome(): Promise<void> {
 		const found = await workspace.findFiles('**/cloudforge.project.json', LEFT_OUT, 20); const nearest = found.sort((a, b) => a.path.length - b.path.length)[0]; const next = nearest && Uri.joinPath(nearest, '..'); if (next?.toString() !== this.homeFolder?.toString()) { this.homeFolder = next; this.tell(); }
+		await this.readFolders();
+	}
+
+	/** Every folder that holds a page, and the ones below the documents folder that are still empty. */
+	get folders(): readonly string[] {
+		const all = new Set(this.made); for (const { path } of this.pages) { for (let folder = folderOf(path); folder && !all.has(folder); folder = folderOf(folder)) { all.add(folder); } } return [...all].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+	}
+	/** Reads which folders there are. Pictures and page templates have folders of their own, which are not for pages. */
+	async readFolders(): Promise<void> {
+		const top = this.folder; const root = this.uriOf(top); if (!root) { this.made = []; return; } this.watchFolders(root); const found: string[] = [];
+		const read = async (path: string, depth: number): Promise<void> => {
+			const uri = this.uriOf(path); if (!uri || depth > MAX_DEPTH || found.length >= MAX_FOLDERS) { return; } let inside: [string, FileType][]; try { inside = await workspace.fs.readDirectory(uri); } catch { return; } found.push(path);
+			for (const [name, type] of inside) { const next = path + '/' + name; if (type === FileType.Directory && name[0] !== '.' && !skipped.test(next + '/') && next !== top + '/assets' && next !== top + '/templates') { await read(next, depth + 1); } }
+		};
+		await read(top, 0); if (this.folder !== top || found.join('\n') === this.made.join('\n')) { return; }
+		// A folder that moved or went away brings no news of the files in it, so they are read again.
+		const first = !this.made.length; this.made = found; this.tell(); if (!first) { void this.scan(); }
+	}
+	private watchFolders(root: Uri): void {
+		if (this.watched === root.toString()) { return; } this.watched = root.toString(); this.folderWatch?.dispose(); const watcher = workspace.createFileSystemWatcher(new RelativePattern(root, '**'), false, true, false); this.folderWatch = watcher;
+		const later = () => { clearTimeout(this.folderTimer); this.folderTimer = setTimeout(() => { void this.readFolders(); }, 300); }; watcher.onDidCreate(later); watcher.onDidDelete(later);
 	}
 	private async scan(): Promise<void> {
 		const run = ++this.scanning; await this.findHome(); const found: Uri[] = []; for (const folder of workspace.workspaceFolders ?? []) { if (found.length <= MAX_FILES) { found.push(...await workspace.findFiles(new RelativePattern(folder, PAGES), LEFT_OUT, MAX_FILES + 1 - found.length)); } } if (run !== this.scanning) { return; }
@@ -68,6 +91,8 @@ export class DocumentIndex implements Disposable {
 		const path = this.pathOf(uri); if (!path) { return; } const before = this.files.get(path); if (!before && this.files.size >= MAX_FILES || text.length > MAX_BYTES) { return; }
 		if (before?.text === text && (!times || before.updated === times.updated)) { return; } this.files.set(path, readFile({ path, text, created: times?.created ?? before?.created ?? Date.now(), updated: times?.updated ?? Date.now() })); this.uris.set(path, uri); this.tell();
 	}
+	/** Reads pages that were only just made, so that they are there before the news of them arrives. */
+	async knows(paths: readonly string[]): Promise<void> { await Promise.all(paths.map(path => { const uri = this.files.has(path) ? undefined : this.uriOf(path); return uri && this.read(uri); })); }
 	private drop(uri: Uri): void { const path = this.pathOf(uri); if (path && this.files.delete(path)) { this.uris.delete(path); this.tell(); } }
 	private tell(): void { this.built = undefined; clearTimeout(this.timer); this.timer = setTimeout(() => this.changed.fire(), 150); }
 
@@ -84,7 +109,8 @@ export class DocumentIndex implements Disposable {
 	page(path: string): PageSummary | undefined { return this.library && this.byPath.get(path); }
 	find(name: string, from = ''): PageSummary | undefined { const path = this.names.find({ kind: 'page', target: name, wiki: true }, from); return path === undefined ? undefined : this.page(path); }
 	text(path: string): string | undefined { return this.files.get(path)?.text; }
-	mentions(page: PageSummary): string[] { return mentionsOf(page, [...this.files.values()], this.pages); }
+	around(page: PageSummary): PageAround { return pageAround(page, this.files, this.pages, this.names); }
+	headings(path: string): readonly PageHeading[] { return this.files.get(path)?.read.headings ?? []; }
 	/** The project's own start for a type of page, from `docs/templates`. */
 	template(label: string): string | undefined { const wanted = `${this.folder}/templates/${label}.md`.toLowerCase(); return [...this.files.values()].find(file => file.path.toLowerCase() === wanted)?.text; }
 }

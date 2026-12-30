@@ -34,7 +34,26 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 - Use the Node version in `.nvmrc` and pnpm version in `package.json`. Install dependencies only when needed, with `corepack pnpm install --frozen-lockfile`. Never share `node_modules` across worktrees.
 - Use Context7 for current library, framework, SDK, API, and CLI documentation: resolve the library ID first, then query the specific concept. Source-only review of this fork can use the pinned implementation directly.
 - Follow the upstream validation guidance below. Run the smallest checks appropriate to the change; documentation work does not require rebuilding Code OSS. Distinguish newly verified results from results inherited from another handoff.
+- When you change what CloudForge's AI agents can do or how they edit the canvas, update their guides in the same change: see [When agents can do something new](docs/cloudforge/extending-our-agents.md#when-agents-can-do-something-new).
 - Update `HANDOFF.md` with the branch/worktree, source revision, files changed, checks, remaining gaps, and exact next action. Product releases also record the Rust commit, protocol version, extension inventory, and installer checksum.
+
+## One agent or several: where AI work belongs
+
+Decided by the owner on 28 December 2026. Read this before you add or move an AI feature.
+
+| Place | Job | Engine | Code |
+| --- | --- | --- | --- |
+| Chat in the workbench and the bar on the canvas | One agent leads: questions, building, changes, pages. It can give parts to the Reviewer, the Writer and others, who read and report | CloudForge Agent (our OpenCode) | `extensions/cloudforge/src/aiStudio`, `cloudforge-agent` |
+| Quiz | A feature of the same engine | CloudForge Agent | `src/aiStudio/study*` |
+| CloudForge Agents window | Everything with several agents: teams, Codex and Claude Code beside ours, one agent leading others, tasks that wait for each other, worktrees | CloudForge Orca | `cloudforge-orca`, `src/aiStudio/agents*.ts` |
+
+- **Orchestration goes into CloudForge Agents and uses what Orca has.** Do not write a second task list, agent team, supervisor or scheduler for the chat. The chat points to the window instead.
+- **The chat hands over parts, one level deep** (owner, 29 December 2026, decision 82). `cloudforge_ask_agents` runs up to four helpers that read and report. Only the leading agent changes the design. Do not let helpers edit, run commands or hand on.
+- `cloudforge_project` is not orchestration. One agent writes the parts of one request at the same time, and one change comes out. Keep it that small.
+- The programs a person has installed (OpenCode, Codex, Claude Code) connect in CloudForge Agents. Do not switch them off.
+- People see the name "CloudForge Agents", never "Orca".
+
+Reasons: decisions 73 and 82 in [agent-and-quiz-studio.md](docs/cloudforge/agent-and-quiz-studio.md). How the forks are kept up to date: [extending-our-agents.md](docs/cloudforge/extending-our-agents.md).
 
 ## Build, upgrade, and installer staging (`E:\CFStage`)
 

@@ -9,16 +9,18 @@
  */
 import type { Resource, ResourceBlock } from './model.ts';
 import { providerRuleData } from './providerRules.data.ts';
-import { bindingKey } from './fieldBindings.ts';
-import { extraFieldValue } from './additionalTerraform.ts';
+import { providerValues, providerValueVersions } from './providerValues.data.ts';
+import { bindingKey, type FieldTarget } from './fieldBindings.ts';
+import { dynamicBlockConfigured, extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
 import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { limits } from './cloudlab-core/catalog/types.ts';
 import { applyQuickStart } from './quickStartDefaults.ts';
 
 /** Members are argument or block paths from the resource root, without list indexes (e.g. `site_config.application_stack`). */
 /** `together`: the provider's RequiredWith ("all of … must be specified"): once one member is set, all must be. A one-member group is simply required. */
 export interface OneOfRule { readonly members: readonly string[]; readonly exactly: boolean; readonly together?: boolean }
 /** A value rule for one argument (path without indexes, e.g. `sku.tier`): allowed values, or the shape the provider checks. */
-export interface ValueRule { readonly options?: readonly string[]; readonly itemOptions?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string }
+export interface ValueRule { readonly options?: readonly string[]; readonly itemOptions?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string; readonly min?: number; readonly max?: number; readonly length?: readonly [number, number]; readonly anyCase?: boolean }
 export interface ProviderRuleSet { readonly provider: string; readonly version: string; readonly oneOf: Readonly<Record<string, readonly OneOfRule[]>>; readonly values?: Readonly<Record<string, Readonly<Record<string, ValueRule>>>>; readonly retired?: Readonly<Record<string, string>> }
 
 /** Resource types the provider marks deprecated or retiring (Dale, 6 Dec: hidden from the palette; existing ones get a warning). */
@@ -69,29 +71,43 @@ export function mergeOneOf(into: Record<string, OneOfRule[]>, type: string, rule
 	return true;
 }
 
-/** Scopes a rule applies in: the resource root, or each instance of the block that holds all its members. */
-function scopes(resource: Resource, rule: OneOfRule): { prefix: string[]; values: Record<string, string>; blocks: ResourceBlock[]; root: boolean }[] {
+/** Scopes a rule applies in: the resource root (no `blockId`), or each instance of the block that holds all its members. */
+function scopes(resource: Resource, rule: OneOfRule): { prefix: string[]; values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string }[] {
 	const paths = rule.members.map(member => member.split('.'));
 	const prefix: string[] = [];
 	for (let index = 0; paths.every(path => path.length > index + 1) && paths.every(path => path[index] === paths[0][index]); index++) { prefix.push(paths[0][index]); }
-	let level: { values: Record<string, string>; blocks: ResourceBlock[]; root: boolean }[] = [{ values: resource.settings, blocks: resource.blocks, root: true }];
-	for (const type of prefix) { level = level.flatMap(scope => scope.blocks.filter(block => block.type === type).map(block => ({ values: block.values, blocks: block.blocks, root: false }))); }
+	let level: { values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string }[] = [{ values: resource.settings, blocks: resource.blocks }];
+	for (const type of prefix) { level = level.flatMap(scope => scope.blocks.filter(block => block.type === type).map(block => ({ values: block.values, blocks: block.blocks, blockId: block.id }))); }
 	return level.map(scope => ({ ...scope, prefix }));
 }
 
-function present(resource: Resource, scope: { values: Record<string, string>; blocks: ResourceBlock[]; root: boolean }, relative: string[]): boolean {
+type Scope = { values: Record<string, string>; blocks: ResourceBlock[]; blockId?: string };
+
+/**
+ * How sure it is that an argument or block is set. `maybe` is written in the file, but Terraform decides whether it
+ * is there: a `dynamic` block can come out empty, and an expression can be null. That is enough to call it set, and
+ * not enough to say that it collides with another one.
+ */
+function presence(resource: Resource, scope: Scope, relative: string[]): 'set' | 'maybe' | undefined {
 	const [head, ...rest] = relative;
-	if (rest.length) { return scope.blocks.some(block => block.type === head && present(resource, { values: block.values, blocks: block.blocks, root: false }, rest)); }
-	if ((scope.values[head] ?? '').trim() !== '' && scope.values[head] !== '[]') { return true; }
-	if (scope.blocks.some(block => block.type === head)) { return true; }
-	if (scope.root) {
-		if (extraFieldValue(resource, { kind: 'setting', name: head }) !== undefined) { return true; }
-		const key = bindingKey({ kind: 'setting', name: head });
-		if (resource.fieldBindings?.[key] || resource.resourceRefs?.[key]) { return true; }
-		if (resource.terraformExtras?.blocks?.some(block => block.type === head)) { return true; }
+	const inDynamic = dynamicBlockConfigured(resource, head, scope.blockId);
+	if (rest.length) {
+		const inner = scope.blocks.filter(block => block.type === head).map(block => presence(resource, { values: block.values, blocks: block.blocks, blockId: block.id }, rest));
+		return inner.includes('set') ? 'set' : inner.includes('maybe') || inDynamic ? 'maybe' : undefined;
 	}
-	return false;
+	if ((scope.values[head] ?? '').trim() !== '' && scope.values[head] !== '[]') { return 'set'; }
+	if (scope.blocks.some(block => block.type === head)) { return 'set'; }
+	const target: FieldTarget = scope.blockId ? { kind: 'block', blockId: scope.blockId, name: head } : { kind: 'setting', name: head };
+	const key = bindingKey(target);
+	const extra = extraFieldValue(resource, target);
+	if (extra !== undefined) { return /\bnull\b/.test(JSON.stringify(extra)) ? 'maybe' : 'set'; }
+	if (resource.resourceRefs?.[key]) { return 'set'; }
+	// A variable can be null too: `source_image_id = var.image` beside a dynamic source_image_reference.
+	if (resource.fieldBindings?.[key]) { return 'maybe'; }
+	if (!scope.blockId && resource.terraformExtras?.blocks?.some(block => block.type === head)) { return 'set'; }
+	return inDynamic || setOnlyInFile(resource, head, scope.blockId) ? 'maybe' : undefined;
 }
+const present = (resource: Resource, scope: Scope, relative: string[]): boolean => presence(resource, scope, relative) !== undefined;
 
 /** Places where a pick-one rule has no member set: the values and blocks to fill there, and the members relative to it. */
 export function unmetOneOf(resource: Resource, rule: OneOfRule): { prefix: string[]; values: Record<string, string>; blocks: ResourceBlock[]; members: string[] }[] {
@@ -104,7 +120,7 @@ export function unmetTogether(resource: Resource, rule: OneOfRule): { prefix: st
 	if (!rule.together) { return []; }
 	return scopes(resource, rule).flatMap(scope => {
 		const relative = rule.members.map(member => member.split('.').slice(scope.prefix.length));
-		const set = relative.filter(path => present(resource, scope, path)).map(path => path.join('.'));
+		const set = relative.filter(path => presence(resource, scope, path) === 'set').map(path => path.join('.'));
 		const missing = relative.filter(path => !present(resource, scope, path)).map(path => path.join('.'));
 		return set.length && missing.length ? [{ prefix: scope.prefix, values: scope.values, blocks: scope.blocks, set, missing }] : [];
 	});
@@ -118,19 +134,37 @@ export function oneOfIssues(resource: Resource, type: string, missingCheckedElse
 		for (const scope of scopes(resource, rule)) {
 			const relative = rule.members.map(member => member.split('.').slice(scope.prefix.length));
 			const set = relative.filter(path => present(resource, scope, path));
+			const sure = set.filter(path => presence(resource, scope, path) === 'set');
 			const names = relative.map(path => path.join('.'));
 			const where = scope.prefix.length ? scope.prefix.join('.') + '.' : '';
 			const list = names.length === 1 ? names[0] : names.length === 2 ? names.join(' or ') : names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
 			if (!set.length) { if (!missingCheckedElsewhere) { issues.push(where + names[0] + (names.length === 1 ? ': Required' : ': Set one of ' + list)); } }
-			else if (rule.exactly && set.length > 1) { issues.push(where + set[0].join('.') + ': Set only one of ' + list); }
+			else if (rule.exactly && sure.length > 1) { issues.push(where + sure[0].join('.') + ': Set only one of ' + list); }
 		}
 	}
 	return issues;
 }
 
+/** What the providers answered when asked for every argument (providerValues.data.ts), and beside it the shapes learnt before. */
 export function valueRules(type: string): Readonly<Record<string, ValueRule>> {
-	for (const set of providerRuleData) { const rules = set.values?.[type]; if (rules) { return rules; } }
-	return {};
+	const learnt = providerRuleData.find(set => set.values?.[type])?.values?.[type] ?? {};
+	const asked = providerValues[type] ?? {};
+	return Object.fromEntries([...new Set([...Object.keys(learnt), ...Object.keys(asked)])].map(path => {
+		const { options, itemOptions, ...shape } = learnt[path] ?? {};
+		return [path, asked[path] ? { ...(asked[path].options ? {} : { ...(options ? { options } : {}), ...(itemOptions ? { itemOptions } : {}) }), ...shape, ...asked[path] } : learnt[path]];
+	}));
+}
+
+/**
+ * The rule for one argument of the provider version that an architecture really uses. A newer provider may take more
+ * values, and one of another major version other ones, so there the list only suggests, or is left out.
+ */
+export function rulesForVersion(type: string, version: string): { readonly rules: Readonly<Record<string, ValueRule>>; readonly sure: boolean } {
+	const parts = (text: string) => text.split('.').map(part => Number.parseInt(part, 10) || 0);
+	const [used, asked] = [parts(version), parts(providerValueVersions[type.split('_')[0]] ?? '')];
+	if (used[0] !== asked[0]) { return { rules: {}, sure: false }; }
+	const at = used.findIndex((part, index) => part !== (asked[index] ?? 0));
+	return { rules: providerValues[type] ?? {}, sure: at < 0 || used[at] < (asked[at] ?? 0) };
 }
 
 /** A value rule from a validate diagnostic: allowed values, an Azure id shape (with the validator's example), an ARN or an IAM member. */
@@ -177,11 +211,25 @@ export function mergeValue(into: Record<string, Record<string, ValueRule>>, type
 	return true;
 }
 
+/** Whether a value is in the list, as the provider compares it. */
+export const listed = (value: string, options: readonly string[], anyCase?: boolean): boolean => options.includes(value) || !!anyCase && options.some(option => option.toLowerCase() === value.toLowerCase());
+
+/** What is wrong with the size of a literal value: a number outside its limits, or a text of the wrong length. */
+export function limitIssue(value: string, attribute: Pick<AttrDef, 'type' | 'min' | 'max' | 'length'>): string | undefined {
+	const { min, max, length } = attribute;
+	if (attribute.type === 'number' && Number.isFinite(Number(value)) && (Number(value) < (min ?? -Infinity) || Number(value) > (max ?? Infinity))) { return min === undefined ? 'Enter ' + max + ' or less' : max === undefined ? 'Enter ' + min + ' or more' : 'Enter a number from ' + min + ' to ' + max; }
+	if (attribute.type === 'string' && length && !looksLikeExpression(value) && ([...value].length < length[0] || [...value].length > length[1])) { return length[0] === length[1] ? 'Enter exactly ' + length[0] + ' characters' : 'Enter ' + length[0] + ' to ' + length[1] + ' characters'; }
+	return undefined;
+}
+
+/** Where the list belongs: the values of a text, or each item of a list. For a map the provider means its keys, which the form does not check. */
+export const withValues = (type: AttrDef['type'], values: string[]): Pick<AttrDef, 'options' | 'itemOptions'> => type === 'list' ? { itemOptions: values } : type === 'map' || type === 'json' || type === 'block' ? {} : { options: values };
+
 /** Fold value rules into loaded provider forms, so fields get their allowed values, formats and examples. */
 const enhance = (attributes: AttrDef[], rules: Readonly<Record<string, ValueRule>>, prefix: string): AttrDef[] => attributes.map(attribute => {
 	const rule = rules[prefix + attribute.name];
 	const options = (rule?.options ?? rule?.itemOptions)?.filter(Boolean);
-	const next = rule ? { ...attribute, ...(options ? (attribute.type === 'list' ? { itemOptions: [...options] } : { options: [...options] }) : {}), ...(rule.format ? { format: rule.format } : {}), ...(rule.example ? { example: rule.example, placeholder: attribute.placeholder ?? rule.example } : {}) } : attribute;
+	const next = rule ? { ...attribute, ...(options ? withValues(attribute.type, [...options]) : {}), ...limits(rule), ...(rule.format ? { format: rule.format } : {}), ...(rule.example ? { example: rule.example, placeholder: attribute.placeholder ?? rule.example } : {}) } : attribute;
 	return next.children ? { ...next, children: enhance(next.children, rules, prefix + attribute.name + '.') } : next;
 });
 /** Formats every provider uses by naming convention, before anything is learnt: AWS *_arn(s), Google IAM members. */
@@ -198,7 +246,7 @@ const requiredByRule = (type: string, attributes: AttrDef[]): AttrDef[] => {
 };
 setAttributeEnhancer((type, attributes) => { const rules = valueRules(type); return applyQuickStart(type, requiredByRule(type, conventions(type, Object.keys(rules).length ? enhance(attributes, rules, '') : attributes))); });
 
-const looksLikeExpression = (value: string) => /^(var|local|data|module)\.|^[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_]|\$\{/.test(value.trim());
+export const looksLikeExpression = (value: string) => /^(var|local|data|module)\.|^[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_]|\$\{/.test(value.trim());
 
 /** Format check for one literal value (lists are checked item by item). */
 export function formatIssue(value: string, attribute: Pick<AttrDef, 'format' | 'example' | 'type'>): string | undefined {
@@ -207,7 +255,7 @@ export function formatIssue(value: string, attribute: Pick<AttrDef, 'format' | '
 	if (attribute.type === 'list') { try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) { items = parsed.filter((item): item is string => typeof item === 'string'); } } catch { return undefined; } }
 	for (const item of items) {
 		if (looksLikeExpression(item)) { continue; }
-		if (attribute.format === 'arn' && !/^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(\d{12})?:.+/.test(item)) { return 'Enter an ARN, for example arn:aws:iam::123456789012:role/name'; }
+		if (attribute.format === 'arn' && !/^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(\d{12}|aws)?:.+/.test(item)) { return 'Enter an ARN, for example arn:aws:iam::123456789012:role/name'; }
 		if (attribute.format === 'iam-member' && !/^(allUsers|allAuthenticatedUsers|(user|serviceAccount|group|domain|principal|principalSet|deleted:user|deleted:serviceAccount|deleted:group|projectOwner|projectEditor|projectViewer):\S+)$/.test(item)) { return 'Enter a member such as user:name@example.com or serviceAccount:name@project.iam.gserviceaccount.com'; }
 		if (attribute.format === 'arm-id') {
 			const shape = (text: string) => text.split('/').map((part, index) => index % 2 === 1 ? part.toLowerCase() : '*').join('/');

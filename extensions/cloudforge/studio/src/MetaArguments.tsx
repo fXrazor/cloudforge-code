@@ -8,6 +8,7 @@ import type { Action, Architecture, Resource, ResourceMeta } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { ignoreChangesIssue, metaExpressionIssue, resourceProviderName, tidyMeta } from './metaArguments.ts';
 import { PROVIDER_REFERENCE } from './additionalTerraform.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 /**
  * Brainboard's "Extra attributes": Terraform meta-arguments every resource accepts. Values that
@@ -65,7 +66,7 @@ export function MetaArguments({ resource, architecture, dispatch, fieldNames, on
 						{!!meta.dependsOn?.length && <ul className="meta-chips" aria-label="Resources this waits for">{meta.dependsOn.map(id => { const target = nameOf(id); return <li key={id}><span>{target ? target.name : 'Missing resource'}</span><small>{target ? resourceDefinition(target).type : id}</small><button type="button" aria-label={'Stop waiting for ' + (target?.name ?? id)} onClick={() => write({ ...meta, dependsOn: meta.dependsOn?.filter(item => item !== id) })}><X size={12} aria-hidden="true" /></button></li>; })}</ul>}
 						<select aria-label="Add a resource this waits for" value="" disabled={!others.length} onChange={event => { if (event.target.value) { write({ ...meta, dependsOn: [...meta.dependsOn ?? [], event.target.value] }); } }}>
 							<option value="">{others.length ? 'Wait for another resource…' : 'No other resources on the canvas'}</option>
-							{others.map(item => <option key={item.id} value={item.id}>{item.name} · {resourceDefinition(item).type}</option>)}
+							{others.map(item => <option key={item.id} value={item.id}>{resourceTitle(item, architecture)} · {resourceDefinition(item).type}</option>)}
 						</select>
 						<small className="field-help">Only for a dependency Terraform cannot see. A reference (such as subnet_id) already orders resources.</small>
 					</>}

@@ -1,0 +1,44 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"title": "Company rules",
+	"type": "object",
+	"properties": {
+		"company": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"allowed_regions": {
+					"type": "array",
+					"items": { "type": "string" },
+					"description": "Regions that may be used, for example \"uksouth\" or \"eu-west-2\". Empty: every region.",
+					"examples": [["uksouth", "ukwest"], ["eu-west-2"], ["europe-west2"]]
+				},
+				"required_tags": {
+					"type": "array",
+					"items": { "type": "string" },
+					"description": "Tags (labels in Google Cloud) that every resource needs, for example \"owner\". Empty: none.",
+					"examples": [["owner", "environment"]]
+				},
+				"allowed_vm_sizes": {
+					"type": "array",
+					"items": { "type": "string" },
+					"description": "Sizes of virtual machines that may be used. * stands for anything, for example \"Standard_B*\". Empty: every size.",
+					"examples": [["Standard_B*", "Standard_D2s_v5"], ["t3.*"], ["e2-*"]]
+				},
+				"no_public_storage": {
+					"type": "boolean",
+					"description": "Stop storage that anybody on the internet can read."
+				},
+				"no_remote_access_from_internet": {
+					"type": "boolean",
+					"description": "Stop firewall rules that open SSH (22) or Remote Desktop (3389) to the whole internet."
+				},
+				"never_delete": {
+					"type": "array",
+					"items": { "type": "string" },
+					"description": "Terraform types that a deployment must not delete or rebuild, for example \"aws_db_instance\" or \"*_sql_*\"."
+				}
+			}
+		}
+	}
+}

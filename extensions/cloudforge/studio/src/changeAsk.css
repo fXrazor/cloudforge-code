@@ -1,0 +1,26 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.change-ask { position: absolute; top: 112px; left: 50%; z-index: 30; box-sizing: border-box; display: grid; gap: 8px; width: min(420px, calc(100% - 32px)); padding: 14px 16px; transform: translateX(-50%); border: 1px solid var(--accent); border-radius: 14px; background: var(--panel-solid); box-shadow: 0 10px 34px #09092438; color: var(--text); font-size: 13px; animation: change-ask-in .18s ease; }
+.canvas-shell:has(> .studio-assistant.is-side) .change-ask { left: calc(50% - 195px); }
+.change-ask header { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.change-ask header > svg { flex: none; color: var(--accent); }
+.change-ask-agent { padding: 1px 8px; border-radius: 7px; background: var(--agent, var(--accent-solid)); color: #fff; font-weight: 600; }
+.change-ask-count { margin-left: auto; }
+.change-ask-later { display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -6px -4px auto; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); }
+.change-ask-count + .change-ask-later { margin-left: 2px; }
+.change-ask h2 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.change-ask p { max-height: 96px; margin: 0; overflow: auto; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.change-ask .change-ask-warning { display: flex; gap: 7px; color: var(--text); }
+.change-ask-warning svg { flex: none; margin-top: 2px; color: #b7791f; }
+.change-ask footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.change-ask footer button { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 13px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--text); font-size: 13px; }
+.change-ask button:hover:not(:disabled) { background: var(--hover); }
+.change-ask footer button.primary, .change-ask footer button.primary:hover { border-color: transparent; background: var(--accent-solid); color: var(--on-accent, #fff); }
+.change-ask button:disabled { opacity: .65; }
+.change-ask-spin { animation: change-ask-spin 1s linear infinite; }
+@keyframes change-ask-in { from { opacity: 0; } }
+@keyframes change-ask-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .change-ask, .change-ask-spin { animation: none; } }

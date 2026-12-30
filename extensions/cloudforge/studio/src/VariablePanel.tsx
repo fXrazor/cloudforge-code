@@ -5,6 +5,7 @@
 import { EnvironmentTable } from './EnvironmentTable.tsx';
 import { validationFailure, validationRuleIssue } from './variableValidation.ts';
 import { VariableImport } from './VariableImport.tsx';
+import { inputHasValue, inputsWithoutValue, undeclaredInputs } from './inputFindings.ts';
 import { InputContext, InputEditor } from './StudioInputs.tsx';
 import { useContext, useEffect, useId, useRef, useState, type Dispatch } from 'react';
 import { ArrowLeft, Plus, Search, LockKeyhole, Download, Copy, MapPin, Variable } from 'lucide-react';
@@ -18,6 +19,7 @@ import { acceptsAzureRegionInput } from './fieldBindings.ts';
 import type { HostCloudRegionsPayload } from './webviewBridge.ts';
 import type { VariableProvenanceSummary } from './variableProvenance.ts';
 import type { FileVariable } from './resourceValues.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const displayValue = (value: VariableValue | undefined) => value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
 
@@ -63,7 +65,7 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 			{targets.length > 0 && <section className="variable-value-section">
 				<label className="variable-enable"><input type="checkbox" checked={bind} onChange={event => setBind(event.target.checked)} />Bind selected Azure resources ({targets.length})</label>
 				{bind && <><p className="configurator-help">Replaces the region setting on these resources.</p>
-					<ul className="configurator-help variable-resource-uses" aria-label="Resources to bind" tabIndex={0}>{targets.map(resource => <li key={resource.id}>{resource.label || resource.name}</li>)}</ul></>}
+					<ul className="configurator-help variable-resource-uses" aria-label="Resources to bind" tabIndex={0}>{targets.map(resource => <li key={resource.id}>{resourceTitle(resource, architecture)}</li>)}</ul></>}
 			</section>}
 			{selectedIds.length > targets.length && <p className="configurator-help">Only selected resources with an editable Azure location can be bound here.</p>}
 		</div>
@@ -109,16 +111,16 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 	const [valueText, setValueText] = useState('');
 	const [error, setError] = useState('');
 	const filtered = variables.filter(variable => (variable.name + ' ' + variable.description).toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'sensitive' && variable.sensitive || filter === 'required' && variable.defaultValue === undefined && !inputs?.inventory.stored?.includes(variable.name) && !inputs?.inventory.projectBindings?.includes(variable.name) && !inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name)) || filter === 'referenced' && uses.has(variable.name))).sort((a,b) => { const order = sort.startsWith('name') ? a.name.localeCompare(b.name) : (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''); return (sort.endsWith('desc') ? -order : order) || a.name.localeCompare(b.name); });
-	const missing = [...uses.keys()].filter(name => !variables.some(variable => variable.name === name));
+	const missing = undeclaredInputs(architecture, fileVariables, uses);
 	/** A renamed or retyped variable leaves its old name behind; offer the declared one it most likely means. */
 	const repointed = (name: string) => {
 		const to = similarVariable(name, variables.map(variable => variable.name));
 		const resources = to ? architecture.resources.flatMap(resource => { const next = repointVariable(resource, name, to); return next === resource ? [] : [next]; }) : [];
 		return to && resources.length ? { to, resources } : undefined;
 	};
-	const hasValue = (variable: VariableDefinition) => variable.defaultValue !== undefined || !!inputs?.inventory.stored?.includes(variable.name) || !!inputs?.inventory.projectBindings?.includes(variable.name) || !!inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name));
+	const hasValue = (variable: VariableDefinition) => inputHasValue(variable, inputs?.inventory ?? {}, fileVariables, planFile);
 	// Inputs a deploy would stop and ask for: required, used, and set nowhere Terraform loads by itself.
-	const needsValue = inputs?.inventory.files ? variables.filter(variable => !hasValue(variable) && uses.has(variable.name)) : [];
+	const needsValue = inputsWithoutValue(architecture, inputs?.inventory, fileVariables, planFile, uses);
 	const sourceOnly = (variable: VariableDefinition) => {
 		const entry = provenanceByName.get(variable.name);
 		return entry?.file && (entry.duplicate || entry.sensitive || entry.ephemeral || (entry.typeLabel !== variable.type && entry.typeLabel !== 'any') || entry.defaultStatus === 'expression-default' || !/^[A-Za-z0-9._-]+\.tf$/i.test(entry.file)) ? entry.file : undefined;
@@ -130,6 +132,17 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		setEditing(variable); setError(''); setDefaultSet(variable.defaultValue !== undefined); setValueSet(variable.value !== undefined);
 		setDefaultText(displayValue(variable.defaultValue)); setValueText(displayValue(variable.value));
 	}
+	/** A protected input has its declaration in code, and its value here: open its card and ask for the secret. */
+	function setInputValue(variable: VariableDefinition) {
+		if (!sourceOnly(variable)) { edit(variable); return; }
+		setQuery(''); setFilter('all'); setSecretFor(variable.id);
+	}
+	useEffect(() => {
+		if (!secretFor || editing) { return; }
+		const card = list.current?.querySelector('[data-variable-id="' + CSS.escape(secretFor) + '"]')?.closest('article');
+		card?.querySelectorAll<HTMLDetailsElement>('.variable-more').forEach(item => { item.open = true; });
+		card?.scrollIntoView({ block: 'center' });
+	}, [secretFor, editing]);
 	/** Saves the declaration; true when it was accepted. */
 	function save(): boolean {
 		if (!editing) { return false; }
@@ -163,7 +176,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		}} />; }
 	if (editing) {
 		const useIds = uses.get(variables.find(variable => variable.id === editing.id)?.name ?? editing.name);
-		return <VariableConfigurator fileName={provenanceByName.get(editing.name)?.file ?? 'variables.tf'} variable={editing} saved={variables.find(variable => variable.id === editing.id)} variables={variables} isNew={!variables.some(variable => variable.id === editing.id)} usedBy={architecture.resources.filter(resource => useIds?.has(resource.id)).map(resource => ({ id: resource.id, label: resource.label || resource.name }))}
+		return <VariableConfigurator fileName={provenanceByName.get(editing.name)?.file ?? 'variables.tf'} variable={editing} saved={variables.find(variable => variable.id === editing.id)} variables={variables} isNew={!variables.some(variable => variable.id === editing.id)} usedBy={architecture.resources.filter(resource => useIds?.has(resource.id)).map(resource => ({ id: resource.id, label: resourceTitle(resource, architecture) }))}
 		defaultSet={defaultSet} valueSet={valueSet} defaultText={defaultText} valueText={valueText} error={error}
 		onChange={value=>{setEditing(value);setError('');}} onDefaultSet={value=>{setDefaultSet(value);setError('');}} onValueSet={value=>{setValueSet(value);setError('');}}
 		onDefaultText={value=>{setDefaultText(value);setError('');}} onValueText={value=>{setValueText(value);setError('');}} onSave={save} declared={!!fileVariables?.some(item => item.name === editing.name.trim() && item.sensitive === editing.sensitive)} autoStore={secretFor === editing.id}
@@ -173,7 +186,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		<header><h2>Variables <span className="faint">{variables.length}</span></h2><span className="spacer"/><button aria-label="Import variables" title="Import .tf or .tfvars variables" onClick={() => setImporting(true)}><Download size={16}/></button><button aria-label="Create variable" title="Create variable" onClick={() => edit({ id: crypto.randomUUID(), name: '', type: 'string', description: '', sensitive: false })}><Plus size={16} /></button></header>
 				{variables.length>0&&<label className="lab-search"><Search size={14} /><input aria-label="Search variables" placeholder="Search variables" value={query} onChange={event => setQuery(event.target.value)} /></label>}
   {variables.length>0&&<div className="variable-list-options"><select aria-label="Sort variables" value={sort} onChange={event => setSort(event.target.value)}><option value="name-asc">Name asc</option><option value="name-desc">Name desc</option><option value="updated-asc">Last updated asc</option><option value="updated-desc">Last updated desc</option></select><select aria-label="Filter variables" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All variables</option><option value="sensitive">Sensitive</option><option value="required">Required inputs</option><option value="referenced">Referenced</option></select></div>}
-		<details className="variable-provenance-guide" open={!variables.length || undefined}>
+		<details className="variable-provenance-guide">
 			<summary><span>How variables work</span></summary>
 			<div className="variable-provenance-body">
 				<ol className="provenance-tiers">
@@ -185,9 +198,9 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 				<small>Deleting a variable removes its block from the .tf file when the project saves. A variable in use has to be replaced first.</small>
 			</div>
 		</details>
-		<button type="button" className="quiet-button" data-region-input onClick={() => { returnFocus.current = 'azure-region'; setAddingRegion(true); }}><MapPin size={14} aria-hidden="true" />Add Azure region</button>
-		<EnvironmentTable variables={variables} planFile={planFile} onPlanFile={onPlanFile}/>
-		{provenance && (
+		<div className="variable-actions"><button type="button" className="quiet-button" data-region-input onClick={() => { returnFocus.current = 'azure-region'; setAddingRegion(true); }}><MapPin size={14} aria-hidden="true" />Add Azure region</button>
+		{variables.length > 0 && <EnvironmentTable variables={variables} planFile={planFile} onPlanFile={onPlanFile}/>}</div>
+		{provenance && variables.length > 0 && (
 			<details className="variable-provenance-guide">
 				<summary>
 					<span>Input sources &amp; precedence</span>
@@ -230,11 +243,11 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 		})}
 		{needsValue.length > 0 && <div className="variable-discovery variable-needs-value" role="group" aria-label="Inputs that need a value">
 			<p><strong>{needsValue.length} input{needsValue.length === 1 ? ' needs' : 's need'} a value before deploying.</strong> Open one to type its value; it is saved to terraform.tfvars, or kept as a secret.</p>
-			<ul>{needsValue.map(variable => <li key={variable.id}><code title={'var.' + variable.name}>{variable.name}</code><button onClick={() => edit(variable)}>Set value</button></li>)}</ul>
+			<ul>{needsValue.map(variable => <li key={variable.id}><code title={'var.' + variable.name}>{variable.name}</code><button aria-label={'Set value of ' + variable.name} onClick={() => setInputValue(variable)}>Set value</button></li>)}</ul>
 		</div>}
 		{missing.length > 0 && <div className="variable-discovery" role="group" aria-label="Undeclared inputs">
 			<p><strong>{[...new Set(missing)].length} input{[...new Set(missing)].length === 1 ? '' : 's'} used but not declared.</strong> Declare each one to choose its type, or use a variable you already have.</p>
-			<ul>{[...new Set(missing)].map(name => { const fix = repointed(name); return <li key={name}><code title={'var.' + name}>{name}</code><button onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button>{fix && <button title={'Change var.' + name + ' to var.' + fix.to} onClick={() => dispatch({ type: 'applyResourceCode', resources: fix.resources })}>Use {fix.to}</button>}</li>; })}</ul>
+			<ul>{[...new Set(missing)].map(name => { const fix = repointed(name); return <li key={name}><code title={'var.' + name}>{name}</code><button data-address={'var.' + name} onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button>{fix && <button title={'Change var.' + name + ' to var.' + fix.to} onClick={() => dispatch({ type: 'applyResourceCode', resources: fix.resources })}>Use {fix.to}</button>}</li>; })}</ul>
 		</div>}
 		<div className="variable-list">
 		{filtered.map(variable => {
@@ -249,7 +262,7 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : !canSecret ? 'Sensitive' : inputs?.inventory.stored?.includes(variable.name) ? 'Sensitive · secret stored' : 'Sensitive · click to set the secret') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? (inputs?.inventory.files && !hasValue(variable) ? 'Needs a value' : 'Required, no default') : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
 			return <article className={'variable-card' + (meta?.duplicate ? ' is-duplicate' : '')} key={variable.id}>
 				<div className="variable-row">
-					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={event => {
+					<button className="variable-open" data-variable-id={variable.id} data-address={'var.' + variable.name} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={event => {
 						// Its declaration is edited in code, so opening the file would not help set the secret.
 						if (!canSecret) { edit(variable); return; }
 						const card = event.currentTarget.closest('article')!;
@@ -271,16 +284,16 @@ export function VariablePanel({ planFile, onPlanFile, onNavigate, architecture, 
 							{meta.ephemeral && <span className="provenance-chip is-warning">ephemeral</span>}
 						</div>
 					)}
-					{meta?.file && !meta.duplicate && inputs && <InputEditor key={inputs.scope + variable.name} variable={variable} ephemeral={meta.ephemeral} />}
+					{meta?.file && !meta.duplicate && inputs && <InputEditor key={inputs.scope + variable.name} variable={variable} ephemeral={meta.ephemeral} autoStore={secretFor === variable.id} onAutoStore={() => setSecretFor(undefined)} />}
 					{onNavigate && useCount > 0 && <div className="input-destination"><span>Used by</span>
-						{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{item.label || item.name}</button>)}
+						{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{resourceTitle(item, architecture)}</button>)}
 					</div>}
 					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={!!blocked} title={blocked ?? (useCount ? 'Replace its ' + useCount + ' use' + (useCount === 1 ? '' : 's') + ' with the value, then delete' : 'Delete variable')} onClick={() => { if (useCount && confirmDelete !== variable.id) { setConfirmDelete(variable.id); return; } setConfirmDelete(undefined); dispatch({ type: 'deleteVariable', id: variable.id, inline: useCount > 0 }); }}>{!useCount ? 'Delete' : confirmDelete === variable.id ? 'Confirm: inline ' + useCount + ' & delete' : 'Replace uses & delete'}</button></footer>
 				</details> : null}
 			</article>;
 		})}
 		</div>
-		{!variables.length && <div className="variable-empty"><Variable size={24}/><h3>Define once, reuse in your resources</h3><p>An input keeps shared settings, such as a region, consistent across the architecture.</p><div className="variable-empty-example"><span>Example input</span><code>deployment_region</code><span>Example value</span><code>uksouth</code></div><p>Choose <strong>Variable</strong> beside a resource field to connect an input.</p><button onClick={()=>edit({id:crypto.randomUUID(),name:'',type:'string',description:'',sensitive:false})}><Plus size={15}/>Create your first variable</button></div>}
+		{!variables.length && <div className="variable-empty"><Variable size={24}/><h3>Define once, reuse in your resources</h3><p>For a setting that several resources share, such as a region.</p><button onClick={()=>edit({id:crypto.randomUUID(),name:'',type:'string',description:'',sensitive:false})}><Plus size={15}/>Create your first variable</button></div>}
 		{variables.length > 0 && !filtered.length && <p role="status">No matching variables.</p>}
 	</section>;
 }

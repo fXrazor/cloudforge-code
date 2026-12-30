@@ -53,9 +53,11 @@ if (stageMedia) {
 	await rm(output, { recursive: true, force: true });
 }
 await mkdir(output, { recursive: true });
+await cp(path.join(directory, 'src/moduleCatalogue.json'), path.join(output, 'moduleCatalogue.json'));
 if (!stageMedia) {
 	await cp(path.join(directory, 'index.html'), path.join(output, 'index.html'));
 	await cp(path.join(directory, 'documents.html'), path.join(output, 'documents.html'));
+	await cp(path.join(directory, 'project-graph.html'), path.join(output, 'project-graph.html'));
 }
 await copyStudioAssets(output, stageMedia);
 // The shipped webview and the production preview fetch provider forms one service at a time.
@@ -63,7 +65,7 @@ if (stageMedia || production) {
 	await shardProviderForms(path.join(output, 'assets'));
 }
 const build = await context({
-	entryPoints: { studio: path.join(directory, 'src/preview.tsx'), 'deploy-plan': path.join(directory, 'src/deployPlan/main.tsx'), documents: path.join(directory, 'src/documents/main.tsx'), ...(stageMedia ? {} : { 'documents-preview': path.join(directory, 'src/documents/preview/preview.tsx') }) },
+	entryPoints: { modules: path.join(directory, 'src/moduleLibrary.tsx'), studio: path.join(directory, 'src/preview.tsx'), 'deploy-plan': path.join(directory, 'src/deployPlan/main.tsx'), documents: path.join(directory, 'src/documents/main.tsx'), 'project-graph': path.join(directory, 'src/projectGraph/main.tsx'), ...(stageMedia ? {} : { 'documents-preview': path.join(directory, 'src/documents/preview/preview.tsx'), 'project-graph-preview': path.join(directory, 'src/projectGraph/preview.tsx') }) },
 	outdir: output,
 	bundle: true,
 	// The globe (three.js) loads as its own chunk the first time it opens.

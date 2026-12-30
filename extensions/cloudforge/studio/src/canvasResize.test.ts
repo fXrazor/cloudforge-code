@@ -4,6 +4,8 @@
 
 import { textWidth } from './drawingTextFit.ts';
 import { marqueeSkips } from './selectionGeometry.ts';
+import { diagramDrawing } from './diagramTemplates.ts';
+import { parseItem } from './drawingItems.ts';
 import type { Resource } from './model.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -138,4 +140,65 @@ test('a marquee takes a closed group as an icon, but not a frame whose box is on
 
 test('wide fonts are estimated wider than the default face', () => {
 	assert.ok(textWidth('resource group', 20, 'Arial Black') > textWidth('resource group', 20));
+});
+
+const mapBounds = (items: BoardItem[]) => boundsOf(items);
+const tree = (id: string) => { let count = 0; const drawing = diagramDrawing(id, () => id + '-' + ++count)!; return drawing; };
+
+test('a tree diagram grows as a whole: text, boxes and the room between them, from every corner', () => {
+	for (const id of ['work-breakdown', 'logic-tree', 'mind-map']) {
+		const { items } = tree(id); const ids = items.map(entry => entry.id); const before = mapBounds(items);
+		for (const anchor of resizeAnchors) {
+			for (const scale of [0.5, 2, 4]) {
+				const start = createHistory(board(items)); const h = historyReducer(start, { type: 'canvas', command: { kind: 'resize', ids, mode: 'visual', scale, anchor } }); const after = mapBounds(h.present.items);
+				assert.ok(Math.abs(after.width / before.width - scale) < scale * 0.02 && Math.abs(after.height / before.height - scale) < scale * 0.02, `${id} × ${scale}: ${after.width / before.width} by ${after.height / before.height}`);
+				const [want, got] = [resizeAnchorPoint(before, anchor), resizeAnchorPoint(after, anchor)]; assert.ok(Math.abs(want.x - got.x) < 0.2 && Math.abs(want.y - got.y) < 0.2, `${id} keeps its ${anchor} corner`);
+				h.present.items.forEach((entry, at) => assert.equal(entry.fontSize, (items[at].fontSize ?? 20) * scale));
+				assert.equal(h.past.length, 1); assert.deepEqual(historyReducer(h, { type: 'undo' }).present.items, items);
+			}
+		}
+	}
+});
+
+test('a resized tree keeps its size when it is edited, saved or added to', () => {
+	const { items } = tree('work-breakdown'); const root = items[0];
+	let h = historyReducer(createHistory(board(items)), { type: 'canvas', command: { kind: 'resize', ids: items.map(entry => entry.id), mode: 'visual', scale: 2 } });
+	const big = h.present.items;
+	h = historyReducer(h, { type: 'canvas', command: { kind: 'mind', edit: { op: 'tidy', id: root.id } } });
+	assert.deepEqual(h.present.items, big, 'tidying has nothing to do');
+	assert.deepEqual(big.map(entry => parseItem(JSON.parse(JSON.stringify(entry)))), big, 'the size survives a save');
+	h = historyReducer(h, { type: 'canvas', command: { kind: 'mind', edit: { op: 'add', id: 'new', of: items[2].id, as: 'sibling' } } });
+	const added = h.present.items.find(entry => entry.id === 'new')!;
+	assert.deepEqual([added.mind?.scale, added.fontSize], [2, big[2].fontSize]);
+});
+
+test('folded nodes grow with the tree, and one branch can be made larger by itself', () => {
+	const { items } = tree('work-breakdown'); const main = items.find(entry => entry.mind?.parent === items[0].id)!; const below = items.filter(entry => entry.mind?.parent === main.id);
+	let h = historyReducer(createHistory(board(items)), { type: 'canvas', command: { kind: 'mind', edit: { op: 'collapse', id: main.id, on: true } } });
+	h = historyReducer(h, { type: 'canvas', command: { kind: 'resize', ids: items.filter(entry => !below.includes(entry)).map(entry => entry.id), mode: 'visual', scale: 2 } });
+	h = historyReducer(h, { type: 'canvas', command: { kind: 'mind', edit: { op: 'collapse', id: main.id, on: false } } });
+	assert.ok(Math.abs(mapBounds(h.present.items).width / mapBounds(items).width - 2) < 0.04);
+	const branch = historyReducer(createHistory(board(items)), { type: 'canvas', command: { kind: 'resize', ids: [main.id, ...below.map(entry => entry.id)], mode: 'visual', scale: 2 } }).present.items;
+	assert.deepEqual(branch[0].positions, items[0].positions, 'the centre stays where it is');
+	assert.ok(branch.find(entry => entry.id === main.id)!.height > main.height * 1.9);
+	assert.equal(branch.find(entry => entry.id !== main.id && entry.mind?.parent === items[0].id)!.height, items.find(entry => entry.id !== main.id && entry.mind?.parent === items[0].id)!.height);
+});
+
+test('several diagrams resized together keep their places, with text, line labels and bends', () => {
+	const first = tree('org-chart'); const second = tree('data-flow'); const move = (at: { x: number; y: number }) => ({ x: at.x + 1200, y: at.y + 100 });
+	const items = [...first.items, ...second.items.map(entry => ({ ...entry, positions: { visual: move(entry.positions.visual), technical: move(entry.positions.technical) } }))];
+	const connections = second.connections.map((link, at) => at ? link : { ...link, waypoint: { x: 1400, y: 90 } }); const before = mapBounds(items);
+	const { present } = historyReducer(createHistory({ ...board(items), connections }), { type: 'canvas', command: { kind: 'resize', ids: items.map(entry => entry.id), mode: 'visual', scale: 2 } });
+	const place = (x: number, from: number) => from + (x - from) * 2;
+	present.items.slice(first.items.length).forEach((entry, at) => {
+		const was = items[first.items.length + at]; assert.ok(Math.abs(entry.positions.visual.x - place(was.positions.visual.x, before.x)) <= 1 && Math.abs(entry.positions.visual.y - place(was.positions.visual.y, before.y)) <= 1); assert.equal(entry.fontSize, was.fontSize! * 2);
+	});
+	const map = mapBounds(present.items.slice(0, first.items.length)); const wasMap = mapBounds(first.items); assert.ok(Math.abs(map.x - place(wasMap.x, before.x)) < 1 && Math.abs(map.y - place(wasMap.y, before.y)) < 1);
+	assert.deepEqual(present.connections[0].waypoint, { x: Math.round(place(1400, before.x)), y: Math.round(place(90, before.y)) });
+	assert.equal(present.connections[0].labelFontSize, 22);
+});
+
+test('matching sizes leaves mind-map nodes alone instead of shifting them', () => {
+	const { items } = tree('work-breakdown'); const h = createHistory(board(items));
+	assert.equal(historyReducer(h, { type: 'canvas', command: { kind: 'resize', ids: items.map(entry => entry.id), mode: 'visual', match: 'size' } }), h);
 });

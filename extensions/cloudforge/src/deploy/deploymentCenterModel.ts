@@ -13,6 +13,7 @@
 import { isStateSummaryBlocked, type DeploymentActionKind, type DeploymentDiagnostic, type DeploymentEvent, type DeploymentInputSummary, type DeploymentProgress, type DeploymentState, type PreparedDeployment, type StateSummary, type TargetBlocker, type TargetDestinationOperations, type TargetVerification, type TargetVerificationStatus } from './deployment.ts';
 import { MAX_COORDINATOR_BATCH_CHILDREN, type CoordinatorBatchSnapshot, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorRunSnapshot, type CoordinatorRunSummary } from './coordinatorClient.ts';
 import { redact } from './deployObservability.ts';
+import type { CloudLimits } from './planChecks.ts';
 import { isEnvironmentUndecided, type EnvironmentStates } from './environmentState.ts';
 
 export type DeploymentPhase = 'idle' | 'planning' | 'planned' | 'confirming' | 'running' | 'finished';
@@ -46,11 +47,11 @@ export interface ReadinessInput {
 	readonly linkedAccountsDisabled?: boolean;
 }
 
-export function targetStatusBadge(status: TargetVerificationStatus | undefined): 'Verified' | 'Local-only' | 'Unresolved' {
+export function targetStatusBadge(status: TargetVerificationStatus | undefined): 'Verified' | 'No cloud account needed' | 'Not verified' {
 	switch (status) {
 		case 'verified': return 'Verified';
-		case 'localOnly': return 'Local-only';
-		default: return 'Unresolved';
+		case 'localOnly': return 'No cloud account needed';
+		default: return 'Not verified';
 	}
 }
 
@@ -64,7 +65,7 @@ export interface TargetConfigGroup {
 	readonly classification?: string;
 	readonly directoryOnly?: boolean;
 	readonly status: TargetVerificationStatus;
-	readonly statusBadge: 'Verified' | 'Local-only' | 'Unresolved';
+	readonly statusBadge: 'Verified' | 'No cloud account needed' | 'Not verified';
 	readonly accountLabel?: string;
 	readonly directoryOrRole?: string;
 	readonly locations: readonly string[];
@@ -219,7 +220,10 @@ export type DeploymentCenterAction =
 	| 'export'
 	| 'startSharedRun'
 	| 'refreshSharedRuns'
+	| 'closeSharedRun'
+	| 'history'
 	| 'chooseEngine'
+	| 'companyRules'
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'openFile'; readonly file: string; readonly line?: number; readonly rowId?: string }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google'; readonly rowId?: string }
@@ -232,7 +236,7 @@ export type DeploymentCenterAction =
 	| { readonly type: 'startSharedBatch'; readonly children: readonly { readonly architectureId: string; readonly dependsOn?: string }[] }
 	| { readonly type: 'forgetRun'; readonly runId: string };
 
-const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns', 'chooseEngine']);
+const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns', 'closeSharedRun', 'history', 'chooseEngine', 'companyRules']);
 const VALID_ROW_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const HEX_64 = /^[0-9a-f]{64}$/;
 
@@ -270,7 +274,7 @@ export function parseDeploymentCenterMessage(raw: unknown): DeploymentCenterActi
 		return undefined;
 	}
 	if (SIMPLE_CENTER_ACTIONS.has(message.type)) {
-		return message.type as 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'startSharedRun' | 'refreshSharedRuns' | 'chooseEngine';
+		return message.type as 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'startSharedRun' | 'refreshSharedRuns' | 'closeSharedRun' | 'history' | 'chooseEngine' | 'companyRules';
 	}
 	const rowId = typeof message.rowId === 'string' && VALID_ROW_ID.test(message.rowId) ? message.rowId : undefined;
 	switch (message.type) {
@@ -392,17 +396,17 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 			checks.push({
 				id: 'accounts',
 				tone: 'block',
-				label: 'Unresolved · Linked cloud accounts disabled',
-				detail: 'Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.',
+				label: 'Linked cloud accounts are turned off',
+				detail: 'Turn on the setting cloudforge.plan.useLinkedCloudAccounts so CloudForge can check which account it deploys to. Architectures without a cloud provider still work.',
 			});
 		} else if (summary.status === 'unresolved' || hasInputErrors) {
 			const firstReason = summary.blockers[0]?.message
 				?? (input.inputConflicts?.length ? `Conflicting inputs: ${input.inputConflicts[0]}` : undefined)
 				?? (input.inputMissing?.length ? `Missing required inputs: ${input.inputMissing.join(', ')}` : undefined)
-				?? 'Resolve target blockers before planning.';
-			checks.push({ id: 'accounts', tone: 'block', label: 'Unresolved deployment targets', detail: firstReason });
+				?? 'Fix the problems below before you plan.';
+			checks.push({ id: 'accounts', tone: 'block', label: 'Cloud account not verified', detail: firstReason });
 		} else if (summary.status === 'localOnly') {
-			checks.push({ id: 'accounts', tone: 'ok', label: 'Local-only (no cloud providers)' });
+			checks.push({ id: 'accounts', tone: 'ok', label: 'No cloud account needed' });
 		} else {
 			const label = input.linkedAccounts.length
 				? `Verified · ${input.linkedAccounts.join(' · ')}`
@@ -412,7 +416,7 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 	} else if (input.linkedAccounts.length) {
 		checks.push({ id: 'accounts', tone: input.unlinkedClouds.length ? 'warn' : 'ok', label: input.linkedAccounts.join(' · '), ...(input.unlinkedClouds.length ? { detail: `No linked account for ${input.unlinkedClouds.join(', ')}: link it in Cloud Accounts to verify the target.` } : {}) });
 	} else {
-		checks.push({ id: 'accounts', tone: 'warn', label: 'No linked cloud account', detail: input.unlinkedClouds.length ? `Unverified target for ${input.unlinkedClouds.join(', ')}. Link an account in Cloud Accounts to verify it.` : 'Target verification pending.' });
+		checks.push({ id: 'accounts', tone: 'warn', label: 'No linked cloud account', detail: input.unlinkedClouds.length ? `Link an account for ${input.unlinkedClouds.join(', ')} in Cloud Accounts, so CloudForge can check where it deploys.` : 'Checked when you plan.' });
 	}
 	const stateSummary = input.stateSummary;
 	if (stateSummary) {
@@ -420,38 +424,38 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 			checks.push({
 				id: 'state',
 				tone: 'warn',
-				label: 'Local state · Whose resources are deployed?',
+				label: 'Whose resources are deployed?',
 				detail: 'This architecture was deployed before each environment had its own state. CloudForge asks once, when you plan, whether those resources are this environment.',
 			});
 		} else if (isStateSummaryBlocked(stateSummary)) {
 			const statusLabel = stateSummary.ownershipStatus === 'reconciliationRequired'
-				? 'Reconciliation required'
+				? 'The last run did not finish cleanly'
 				: stateSummary.ownershipStatus === 'conflict'
-					? 'Ownership conflict'
+					? 'The state belongs to another architecture'
 					: stateSummary.ownershipStatus === 'unattributed'
-						? 'Unattributed existing state'
-						: 'Blocked';
-			const reason = stateSummary.blockers[0]?.message ?? 'Resolve local state blockers before planning.';
+						? 'CloudForge did not create this state'
+						: 'The state cannot be used yet';
+			const reason = stateSummary.blockers[0]?.message ?? 'Fix this before you plan.';
 			const context = stateSummary.stateLabel !== 'unavailable' ? ` (${stateSummary.stateLabel})` : '';
 			checks.push({
 				id: 'state',
 				tone: 'block',
-				label: `Local state · ${statusLabel}`,
+				label: statusLabel,
 				detail: `${reason}${context}`,
 			});
 		} else if (stateSummary.ownershipStatus === 'owned') {
 			checks.push({
 				id: 'state',
 				tone: 'warn',
-				label: `Local state · Reuses existing state (${stateSummary.stateLabel})`,
-				detail: `Workspace ${stateSummary.workspace}. The plan updates what is already deployed there. Every environment has its own state, so the others are not touched.`,
+				label: 'Updates what is already deployed',
+				detail: `Environment ${stateSummary.workspace}. Other environments have their own state and are not touched.`,
 			});
 		} else {
 			checks.push({
 				id: 'state',
 				tone: 'ok',
-				label: `Local state · New (${stateSummary.stateLabel})`,
-				detail: `Workspace ${stateSummary.workspace}. Nothing is deployed there yet. Other environments are not touched.`,
+				label: 'Nothing is deployed yet',
+				detail: `Environment ${stateSummary.workspace} starts with a new state. Other environments are not touched.`,
 			});
 		}
 	}
@@ -474,6 +478,8 @@ export interface ReviewedPlan {
 	readonly targetVerification?: TargetVerification;
 	readonly inputSummary?: DeploymentInputSummary;
 	readonly stateSummary?: StateSummary;
+	/** What the clouds said about the vCPUs left. Arrives after the plan. */
+	readonly limits?: readonly CloudLimits[];
 }
 
 /** Seconds left before the service drops the saved plan, or undefined when it did not say. */
@@ -484,10 +490,10 @@ export function secondsLeft(reviewed: ReviewedPlan, now: number): number | undef
 	return Math.max(0, Math.floor((reviewed.preparedAt + reviewed.plan.expiresInSeconds * 1000 - now) / 1000));
 }
 
-export const ACTION_ORDER: readonly DeploymentActionKind[] = ['create', 'update', 'replace', 'delete', 'read', 'noOp'];
+export const ACTION_ORDER: readonly DeploymentActionKind[] = ['create', 'update', 'replace', 'delete', 'import', 'read', 'noOp'];
 
 export const ACTION_LABEL: Readonly<Record<DeploymentActionKind, string>> = {
-	create: 'Create', update: 'Update', replace: 'Replace', delete: 'Destroy', read: 'Read', noOp: 'No change',
+	create: 'Create', update: 'Update', replace: 'Replace', delete: 'Destroy', read: 'Read', import: 'Import', noOp: 'No change',
 };
 
 export interface ChangeGroup {
@@ -504,7 +510,7 @@ export function groupChanges(plan: PreparedDeployment): ChangeGroup[] {
 		list.push(change.address);
 		byAction.set(change.actionKind, list);
 	}
-	const order: readonly DeploymentActionKind[] = ['delete', 'replace', 'create', 'update', 'read', 'noOp'];
+	const order: readonly DeploymentActionKind[] = ['delete', 'replace', 'create', 'update', 'import', 'read', 'noOp'];
 	return order.filter(action => byAction.has(action)).map(action => ({ action, label: ACTION_LABEL[action], addresses: [...byAction.get(action)!].sort() }));
 }
 
@@ -555,7 +561,7 @@ export const MAX_RUNS = 30;
 
 const ID_RE = /^[0-9a-f]{32}$/;
 const RUN_STATES: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted', 'lost', 'cancelled']);
-const ACTIONS: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'noOp']);
+const ACTIONS: ReadonlySet<string> = new Set(ACTION_ORDER);
 const EVENT_KINDS: ReadonlySet<string> = new Set(['stage', 'resource', 'progress', 'provisioner', 'diagnostic', 'summary', 'outputs']);
 
 function storedOperations(value: unknown): RunRecord['operations'] {
@@ -901,6 +907,8 @@ export interface PlanCheck {
 	/** The same counts taken from the listed resource operations. */
 	readonly listed: Counts;
 	readonly matches: boolean;
+	/** What the person has to know when the list is not all of it. */
+	readonly note?: string;
 }
 
 /** Re-counts the listed operations and compares them with the engine's summary, so a list that misses changes is visible. */
@@ -910,7 +918,15 @@ export function planCheck(plan: PreparedDeployment): PlanCheck {
 		if (change.actionKind in listed) { listed[change.actionKind as keyof Counts]++; }
 	}
 	const summary = { ...plan.summary };
-	return { summary, listed, matches: (Object.keys(listed) as (keyof Counts)[]).every(k => listed[k] === summary[k]) };
+	const matches = (Object.keys(listed) as (keyof Counts)[]).every(k => listed[k] === summary[k]);
+	if (matches) { return { summary, listed, matches }; }
+	const total = (counts: Counts) => counts.create + counts.update + counts.replace + counts.delete;
+	const risky = listed.delete === summary.delete && listed.replace === summary.replace;
+	return {
+		summary, listed, matches,
+		note: `This plan makes ${total(summary)} changes and ${total(listed)} of them are listed. ` + (!risky ? 'Some of what it destroys or replaces is not listed. Read the whole plan in a terminal before you deploy.'
+			: summary.delete + summary.replace ? 'Everything it destroys or replaces is listed.' : 'It destroys and replaces nothing.'),
+	};
 }
 
 /** Addresses a plan replaces or destroys. A destroy plan is reviewed as a whole in its own flow, so it has none here. */

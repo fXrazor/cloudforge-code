@@ -138,7 +138,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0; }
 [hidden] { display: none !important; }
 .quiet.tall { height: 32px; }
 .thumb { flex: none; width: 72px; aspect-ratio: 16 / 10; border: 1px solid var(--cf-border); border-radius: 6px; overflow: hidden; background: var(--vscode-editor-background); }
-.end { margin-top: 40px; display: flex; justify-content: flex-end; }
+.end { margin-top: 40px; display: flex; gap: 8px; justify-content: flex-end; }
 @media (max-width: 760px) { body { padding: 16px 12px 24px; } .details-body { grid-template-columns: minmax(0, 1fr); } h1 { font-size: 18px; line-height: 26px; } }
 @media (hover: none) { .card-delete { opacity: 1; } }
 </style>
@@ -180,7 +180,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0; }
 		<p class="meta">Kept with their files, state, canvas and history until you delete them permanently. To go back to an earlier version of an architecture that is still here, use the Restore Center.</p>
 		<ul class="rows" id="deleted-rows"></ul>
 	</section>
-	<div class="end"><button class="quiet danger" id="delete-project" type="button">Delete Project…</button></div>
+	<div class="end"><button class="quiet" id="protect-project" type="button" title="Save the whole project as one encrypted file that opens only with your password">Protect with a Password…</button><button class="quiet danger" id="delete-project" type="button">Delete Project…</button></div>
 </div>
 </main>
 <script nonce="${nonce}">
@@ -429,6 +429,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0; }
 	}
 	document.getElementById('new').addEventListener('click', () => vscode.postMessage({ type: 'newArchitecture' }));
 	document.getElementById('templates').addEventListener('click', () => vscode.postMessage({ type: 'openTemplates' }));
+	document.getElementById('protect-project').addEventListener('click', () => vscode.postMessage({ type: 'protectProject' }));
 	document.getElementById('delete-project').addEventListener('click', () => vscode.postMessage({ type: 'deleteProject' }));
 	document.getElementById('refresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
 	vscode.postMessage({ type: 'ready' });

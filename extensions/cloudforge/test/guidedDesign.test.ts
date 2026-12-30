@@ -116,24 +116,18 @@ test('connection, questions, brief transfer and stale context never leak files o
 			html = flow.html();
 		}
 	);
-	await flow.action('test');
 	await flow.send('A <private> app using azurerm_resource_group.site');
 	await flow.action('choice', '0');
 	await flow.action('confirm');
 	assert.match(html, /&lt;private&gt;/);
 	assert.deepEqual(methods, []);
 	assert.ok(prompts.every((p) => !p.includes('private_type') && !p.includes('secret.tf')));
-	assert.ok(prompts[1].includes('azurerm_resource_group'));
-	assert.ok(!prompts[1].includes('.site'));
+	assert.ok(prompts[0].includes('azurerm_resource_group'));
+	assert.ok(!prompts[0].includes('.site'));
 	const saved = flow.saveBrief();
 	assert.ok(saved);
-	const reconnect = new GuidedFlow(host, () => 'Other', async (prompt) => {
-		assert.equal(prompt, 'Reply with OK.');
-		return 'OK';
-	}, () => {}, saved);
-	assert.match(reconnect.html(), /Test connection/);
-	assert.doesNotMatch(reconnect.html(), /Staff/);
-	await reconnect.action('test');
+	// Another model goes on with the brief at once. Nothing is sent before the person shares it.
+	const reconnect = new GuidedFlow(host, () => 'Other', async () => { throw Error('unexpected'); }, () => {}, saved);
 	assert.match(reconnect.html(), /Check your brief/);
 	assert.match(reconnect.html(), /Staff/);
 	assert.match(reconnect.html(), /Share and preview/);
@@ -159,19 +153,16 @@ test('connection, questions, brief transfer and stale context never leak files o
 	assert.deepEqual(methods, ['agentDescribeSchema']);
 });
 
-test('a cancelled connection cannot advance after a late response', async () => {
-	const deferred = Promise.withResolvers<string>();
-	const flow = new GuidedFlow(
-		{ architectureName: () => undefined } as never,
-		() => 'local',
-		() => deferred.promise,
-		() => {}
-	);
-	const pending = flow.action('test');
-	flow.cancel();
-	deferred.resolve('OK');
-	await pending;
-	assert.match(flow.html(), /Connect your AI/);
+test('without a model it points to the agent settings, and goes on as soon as there is one', () => {
+	let model: string | undefined;
+	const flow = new GuidedFlow({ architectureName: () => undefined, getGraph: () => undefined } as never, () => model, async () => '', () => {});
+	assert.match(flow.html(), /No AI is connected yet/);
+	assert.match(flow.html(), /data-action="configureModels"/);
+	assert.equal(flow.acceptsText, false);
+	model = 'Claude Code';
+	assert.match(flow.html(), /What do you want to build/);
+	assert.doesNotMatch(flow.html(), /Test connection|Connect your AI|guide-provider/);
+	assert.equal(flow.acceptsText, true);
 });
 
 test('latest explicit address range supersedes a previous answer', () => {
@@ -272,7 +263,6 @@ test('a pending proposal must match the current draft, its revision and all six 
 		() => {}
 	);
 	const draftId = () => flow.html().match(/data-action="guide-submit" data-id="([^"]+)"/)?.[1];
-	await flow.action('test');
 	await flow.send('A test application');
 	await flow.send('Staff');
 	await flow.action('confirm');
@@ -292,21 +282,4 @@ test('a pending proposal must match the current draft, its revision and all six 
 	assert.equal(visible, false);
 	assert.deepEqual(calls.slice(-2), ['agentVerifyChangeSet', 'submitProposal']);
 	assert.match(flow.html(), /pending-1/);
-});
-
-test('guided connection names both CLIs and refuses a nonempty error as a successful probe', async () => {
-	const flow = new GuidedFlow(
-		{ architectureName: () => undefined } as never,
-		() => 'Claude Code',
-		async prompt => {
-			assert.equal(prompt, 'Reply with OK.');
-			return 'Authentication failed';
-		},
-		() => {}
-	);
-	assert.match(flow.html(), /native:claude/);
-	assert.match(flow.html(), /native:codex/);
-	await flow.action('test');
-	assert.match(flow.html(), /Expected OK/);
-	assert.equal(flow.acceptsText, false);
 });

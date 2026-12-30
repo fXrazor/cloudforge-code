@@ -31,7 +31,9 @@ test('context prioritises late selections and dependencies while bounding a thou
 test('canvas only accepts bounded scoped Studio requests', () => {
 	const message = { type: 'studioRequest', scope: 'x', version: 1, action: 'send', value: 'test' };
 	assert.deepEqual(parseWebviewMessage(message), message);
-	for (const change of [{ value: 'x'.repeat(8001) }, { version: NaN }, { action: 'permission' }, { scope: null }]) {
+	// Buttons that the conversation shows on the canvas too.
+	assert.deepEqual(['chooseModel', 'changeUndo', 'changeApply', 'retry'].filter(action => !parseWebviewMessage({ ...message, action })), []);
+	for (const change of [{ value: 'x'.repeat(8001) }, { version: NaN }, { action: 'agentsStart' }, { fields: { a: 1 } }, { answer: 3 }, { scope: null }]) {
 		assert.equal(parseWebviewMessage({ ...message, ...change }), undefined);
 	}
 });

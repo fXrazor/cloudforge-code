@@ -16,7 +16,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { runWithFakedTimers } from '../../../../../base/test/common/timeTravelScheduler.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { FileChangesEvent, IFileContent, IFileService, IFileSystemProviderRegistrationEvent, IFileSystemWatcher } from '../../../../../platform/files/common/files.js';
+import { FileChangesEvent, FileOperationError, FileOperationResult, IFileContent, IFileService, IFileSystemProviderRegistrationEvent, IFileSystemWatcher } from '../../../../../platform/files/common/files.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
@@ -53,6 +53,8 @@ suite('SessionsRecentWorkspacesService', () => {
 		const reads: { uri: URI; sizeLimit?: number; token?: CancellationToken }[] = [];
 		const removed: URI[][] = [];
 		const warnings: string[] = [];
+		const infos: string[] = [];
+		const traces: string[] = [];
 		let recents = initialRecents;
 		let lookup = initialLookup;
 		let fileProviderAvailable = true;
@@ -71,7 +73,7 @@ suite('SessionsRecentWorkspacesService', () => {
 			getProvider: <T extends ISessionsProvider>(id: string) => providers.find(provider => provider.id === id) as T | undefined,
 			getProviders: () => [...providers],
 		}));
-		instantiationService.stub(ILogService, upcastPartial<ILogService>({ warn: message => warnings.push(message) }));
+		instantiationService.stub(ILogService, upcastPartial<ILogService>({ warn: message => warnings.push(message), info: message => infos.push(message), trace: message => traces.push(message) }));
 		instantiationService.stub(IFileService, upcastPartial<IFileService>({
 			onDidChangeFileSystemProviderRegistrations: fileProvidersChanged.event,
 			hasProvider: () => fileProviderAvailable,
@@ -99,7 +101,7 @@ suite('SessionsRecentWorkspacesService', () => {
 		}));
 		const service = disposables.add(instantiationService.createInstance(SessionsRecentWorkspacesService));
 		return {
-			service, storage, reads, removed, warnings, changed, fileProvidersChanged, watched, unwatched,
+			service, storage, reads, removed, warnings, infos, traces, changed, fileProvidersChanged, watched, unwatched,
 			changeFile: (uri: URI) => fileChanges.fire(upcastPartial<FileChangesEvent>({ affects: (resource: URI) => extUri.isEqual(resource, uri) })),
 			ready: () => waitForState(service.historyLoadState, state => state !== 'loading'),
 			refresh(entries = recents) {
@@ -478,6 +480,21 @@ suite('SessionsRecentWorkspacesService', () => {
 		}, {
 			folders: [remoteFolder.toString(), URI.parse('vscode-remote://ssh-remote+test/home/repository').toString()],
 			state: 'error', warningCount: 1,
+		});
+	});
+
+	test('a workspace that no longer exists is told once and is not an error, however often the history is read', async () => {
+		const gone = new DeferredPromise<string>();
+		gone.p.catch(() => { });
+		gone.error(new FileOperationError('Unable to resolve nonexistent file', FileOperationResult.FILE_NOT_FOUND));
+		const harness = createHarness([recentWorkspace(), { folderUri: firstFolder }], new Map([[extUri.getComparisonKey(workspaceFile), gone]]));
+		await harness.ready();
+		harness.refresh();
+		await harness.ready();
+		assert.deepStrictEqual({
+			entries: snapshot(harness.service), state: harness.service.historyLoadState.get(), warnings: harness.warnings, infos: harness.infos, traces: harness.traces.length, reads: harness.reads.length, removed: harness.removed,
+		}, {
+			entries: [{ uri: firstFolder.toString(), source: 'vscode', checked: false }], state: 'loaded', warnings: [], infos: [], traces: 1, reads: 2, removed: [],
 		});
 	});
 

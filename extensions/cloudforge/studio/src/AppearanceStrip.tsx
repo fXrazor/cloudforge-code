@@ -16,7 +16,7 @@ const alignIcons = { left: AlignLeft, center: AlignCenter, right: AlignRight } a
 const nextAlign = { left: 'center', center: 'right', right: 'left' } as const;
 
 /** A strip button that opens a small panel below; closes on outside click, Escape or a second click. */
-export function StripMenu({ label, tip, trigger, children, wide }: { label: string; tip: string; trigger: ReactNode; children: ReactNode; wide?: boolean }) {
+export function StripMenu({ label, tip, trigger, children, wide, fromLeft }: { label: string; tip: string; trigger: ReactNode; children: ReactNode; wide?: boolean; /** For a button at the start of the bar: the panel opens to the right, so it stays clear of the toolbar. */ fromLeft?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const root = useRef<HTMLDivElement>(null);
 	const panel = useRef<HTMLDivElement>(null);
@@ -42,7 +42,7 @@ export function StripMenu({ label, tip, trigger, children, wide }: { label: stri
 	}, [open]);
 	return <div ref={root} className="strip-menu" data-open={open || undefined} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); root.current?.querySelector<HTMLButtonElement>('button')?.focus(); } }}>
 		<button type="button" className="strip-button" aria-label={label} aria-haspopup="true" aria-expanded={open} data-tip={open ? undefined : tip} onClick={() => setOpen(value => !value)}>{trigger}</button>
-		{open && <div ref={panel} className={'strip-panel nowheel' + (wide ? ' is-wide' : '')} role="group" aria-label={label}>{children}</div>}
+		{open && <div ref={panel} className={'strip-panel nowheel' + (wide ? ' is-wide' : '') + (fromLeft ? ' is-from-left' : '')} role="group" aria-label={label}>{children}</div>}
 	</div>;
 }
 
@@ -74,7 +74,7 @@ function FontSize({ item, onChange }: { item: BoardItem; onChange: (size: number
 	const value = item.fontSize ?? (item.kind === 'note' ? undefined : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16);
 	const from = value ?? 16; const up = sizes.find(size => size > from); const down = [...sizes].reverse().find(size => size < from);
 	return <div className="strip-stepper">
-		<StripMenu label="Element font size" tip="Font size" trigger={<span className="strip-size-value">{value ?? 'Auto'}</span>}>
+		<StripMenu label="Element font size" tip="Font size" trigger={<span className="strip-size-value">{value === undefined ? 'Auto' : Math.round(value)}</span>}>
 			<div className="strip-list">
 				{item.kind === 'note' && <button type="button" className="strip-list-item" aria-pressed={value === undefined} onClick={() => onChange(undefined)}>Auto</button>}
 				{sizes.map(size => <button key={size} type="button" className="strip-list-item" aria-pressed={value === size} onClick={() => onChange(size)}>{size}</button>)}
@@ -106,7 +106,7 @@ export function AppearanceStrip({ item, items, ids, dispatch }: { item: BoardIte
 		</div>;
 	}
 	if (item.kind === 'icon') { return <div className="appearance-strip" role="group" aria-label="Icon appearance">{more}</div>; }
-	const convertible = !item.mind && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text');
+	const convertible = !item.mind && !item.table && !item.kanban && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text');
 	const shapeLook = shapeDefaults(item.shape, '#1d2233');
 	const defaultFill = item.kind === 'note' ? '#fff0b5' : item.kind === 'shape' ? shapeLook.fill : '#eef2ff';
 	const fill = item.fill ?? (item.kind === 'text' || item.kind === 'frame' ? 'transparent' : defaultFill);

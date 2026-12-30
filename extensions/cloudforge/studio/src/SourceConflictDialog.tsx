@@ -92,7 +92,7 @@ export function SourceConflictDialog({
 							{conflicts.length === 1 ? '1 source conflict to review' : `${conflicts.length} source conflicts to review`}
 						</h2>
 						<p id="source-conflict-description">
-							Both your Studio draft and Terraform source changed the same field. Studio kept your draft value until you choose a side.
+							You and the Terraform files changed the same thing. Your version stays on the canvas until you choose.
 						</p>
 					</div>
 				</div>
@@ -111,20 +111,20 @@ export function SourceConflictDialog({
 									<div>
 										<strong>{conflict.resourceLabel}</strong>
 										<span className="source-conflict-meta">
-											<code>{conflict.resourceType}</code> · <code>{conflict.fieldPath}</code>
+											<code>{conflict.resourceType}</code>{conflict.scope !== 'deleted' && <> · <code>{conflict.fieldPath}</code></>}
 											{conflict.sourceRevision ? ` · rev ${conflict.sourceRevision.slice(0, 8)}` : ''}
 										</span>
 									</div>
 									<div className="source-conflict-item-actions">
-										<button type="button" className="quiet-button" onClick={() => onKeepStudio(conflict.id)}>
-											Keep Studio
+										<button type="button" className={conflict.scope === 'deleted' ? 'primary-button' : 'quiet-button'} onClick={() => onKeepStudio(conflict.id)}>
+											{conflict.scope === 'deleted' ? 'Keep it' : 'Keep Studio'}
 										</button>
-										<button type="button" className="primary-button" onClick={() => onUseSource(conflict)}>
-											Use Source
+										<button type="button" className={conflict.scope === 'deleted' ? 'quiet-button' : 'primary-button'} onClick={() => onUseSource(conflict)}>
+											{conflict.scope === 'deleted' ? 'Delete it' : 'Use Source'}
 										</button>
 									</div>
 								</div>
-								<div className="source-conflict-values">
+								{conflict.scope === 'deleted' ? <p className="field-help">You changed this on the canvas, and it was deleted in the files. Keep it, and your next save writes it again.</p> : <div className="source-conflict-values">
 									<div className="source-conflict-value">
 										<span>Studio draft (currently on canvas)</span>
 										<code>{formatConflictValue(conflict.studioValue, conflict.sensitive)}</code>
@@ -133,14 +133,14 @@ export function SourceConflictDialog({
 										<span>Terraform source</span>
 										<code>{formatConflictValue(conflict.sourceValue, conflict.sensitive)}</code>
 									</div>
-								</div>
+								</div>}
 							</li>
 						))}
 					</ul>
 				)}
 			</div>
 			<footer className="draft-save-footer source-conflict-footer">
-				<p className="field-help">Using Source records one undoable step in Studio history. Keeping Studio does not write files until you Save.</p>
+				<p className="field-help">Nothing is written to the files until you save. Undo takes back what you take from the files.</p>
 				<div className="source-conflict-footer-actions">
 					<button type="button" className="quiet-button" onClick={onClose}>
 						Decide later

@@ -3,12 +3,17 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { cardFromNote, editKanban, withKanban, type KanbanEdit } from './kanban.ts';
+import { editTable, parseRelation, relate, relationHeads, tableColours, tableItem, tableWidth, type Relation, type RelationEnd, type TableEdit } from './schema.ts';
+import { mergeSchema, tidyTables } from './schemaDrawing.ts';
+import { layOut } from './layOut.ts';
+import { makeRoomForDrawnCopies } from './roomForCopies.ts';
+import type { Schema } from './schemaText.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import { relinked } from './pageLinks.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { editLanes, type LaneEdit } from './swimlanes.ts';
 import { connectionPath } from './connectionGeometry.ts';
-import { applyMindCommand, MindIndex, spreadMindStyle, type MindCommand, type MindNode } from './mindMap.ts';
+import { applyMindCommand, MindIndex, scaleMindNodes, spreadMindStyle, type MindCommand, type MindNode } from './mindMap.ts';
 import type { VariableDefinition } from './variables.ts';
 import { slideBox } from './slideFrames.ts';
 import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
@@ -17,12 +22,14 @@ import { normaliseTagLabel, noteTagLimits, sameTag, type NoteTag } from './noteT
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, visualParentId, containedDescendants, isIconContainer, openedBox } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
-import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type EndpointPort } from './connectionEndpoints.ts';
+import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type DesignEndpoint, type EndpointPort } from './connectionEndpoints.ts';
 import { connectionAnchor, connectionEnds } from './designConnections.ts';
-import { projectResize, resizeAnchors, resizeLimits, type ResizeAnchor, type ResizeBox } from './resizeGeometry.ts';
+import { projectResize, resizeAnchorPoint, resizeAnchors, resizeBounds, resizeLimits, type ResizeAnchor, type ResizeBox } from './resizeGeometry.ts';
 export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } from './resizeGeometry.ts';
 
+import { drawingTargetFontSize, fontLimits } from './drawingTextFit.ts';
 import { isFont } from './fonts.ts';
+import { identifierFromName } from './resourceNaming.ts';
 
 export type TextAppearance = Pick<BoardItem, 'fontSize' | 'bold' | 'italic' | 'underline' | 'textColor' | 'fontFamily' | 'textAlign' | 'verticalAlign' | 'fill' | 'opacity' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>;
 export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
@@ -63,10 +70,24 @@ export type CanvasCommand =
 	| { kind: 'kanbanTake'; id: string; notes: string[]; column: string }
 	/** A card dragged out of its board becomes a sticky note. */
 	| { kind: 'kanbanOut'; id: string; card: string; item: BoardItem }
+	/** One change to a database table. */
+	| { kind: 'table'; id: string; edit: TableEdit }
+	/** Join two tables, or (with `at`) a table and a new one that is made there. */
+	| { kind: 'relate'; id: string; from: RelationEnd; to: RelationEnd; at?: Position; /** A line that this one takes the place of. */ instead?: string }
+	/** Change what a relation is, or which columns it joins. */
+	| { kind: 'relation'; id: string; patch: { [Key in keyof Relation]?: Relation[Key] | undefined } }
+	/** Make the tables on the canvas say what a schema says. Tables keep their place; `only` are the ones that may go. */
+	| { kind: 'schema'; schema: Schema; only: readonly string[]; /** New ids start with this. */ seed: string; at: Position; /** The text cannot hold colours and notes, so the ones that are there stay. */ loose?: boolean }
+	/** Lay tables out by their relations. */
+	| { kind: 'tidyTables'; ids: readonly string[] }
+	/** Lays resources out by what uses what: the contents of one container, or several elements among themselves. */
+	| { kind: 'layOut'; ids: readonly string[] }
+	/** Moves what the copies of repeating blocks lie on. */
+	| { kind: 'makeRoom' }
 	/** Put a new shape in the middle of a line, which becomes two lines. */
 	| { kind: 'insertOnLine'; connectionId: string; newConnectionId: string; item: BoardItem }
 	/** Write, replace or (without `doc`) remove the page of one element, or retitle a drawing. */
-	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string }
+	| { kind: 'doc'; id: string; doc?: ElementDoc; title?: string; /** A project page becomes a note of this canvas again. */ unlink?: true }
 	/** Mind-map edits; the map lays itself out again afterwards. */
 	| { kind: 'mind'; edit: MindCommand }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
@@ -180,7 +201,7 @@ export function resizeTargets(architecture: Architecture, ids: string[], mode: D
 export function resizeSelectionBoxes(architecture: Architecture, ids: string[], mode: DesignMode): ResizeBox[] {
 	const { items, icons } = resizeTargets(architecture, ids, mode);
 	return [
-		...items.map(item => ({ id: item.id, ...item.positions[mode], width: item.width, height: item.height, min: resizeLimits.minItem, max: resizeLimits.maxItem })),
+		...items.map(item => ({ id: item.id, ...item.positions[mode], width: item.width, height: item.height, min: item.mind ? 1 : resizeLimits.minItem, max: resizeLimits.maxItem })),
 		...icons.map(icon => ({ id: icon.id, ...icon.positions.visual, width: resourceIconSize(icon), height: resourceIconSize(icon), min: iconSizeLimits.min, max: iconSizeLimits.max }))
 	];
 }
@@ -345,7 +366,13 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				|| patch.fill !== undefined && patch.fill !== 'transparent' && !/^#[0-9a-f]{6}$/i.test(patch.fill)) { return architecture; }
 			let changed = false;
 			const items = architecture.items.map(item => {
-				if (!editable.has(item.id) || Object.entries(patch).every(([key, value]) => item[key as keyof BoardItem] === value)) { return item; }
+				if (!editable.has(item.id)) { return item; }
+				if (item.table) {
+					// Of a table only the header takes a colour, and it always has one.
+					const colour = patch.fill; if (!colour || colour === 'transparent' || colour === (item.table.colour ?? tableColours[0])) { return item; }
+					changed = true; return { ...item, table: { ...item.table, colour } };
+				}
+				if (Object.entries(patch).every(([key, value]) => item[key as keyof BoardItem] === value)) { return item; }
 				changed = true;
 				const next = { ...item, ...patch };
 				if (Object.hasOwn(patch, 'fontSize') && patch.fontSize === undefined) { delete next.fontSize; }
@@ -426,14 +453,16 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			if (!command.match && (scale === undefined || !Number.isFinite(scale) || scale < resizeLimits.minScale || scale > resizeLimits.maxScale || scale === 1)) { return architecture; }
 			// Containers fit their children and technical-view cards have fixed widths, so only drawings and visual icons resize.
 			const { items, icons } = resizeTargets(architecture, command.ids, command.mode);
-			if (items.length + icons.length < (command.match ? 2 : 1)) { return architecture; }
+			// A mind-map node is as big as its text, so it cannot be given the size of another element.
+			const matched = items.filter(item => !item.mind);
+			if (command.match ? matched.length + icons.length < 2 : !items.length && !icons.length) { return architecture; }
 			const clampItem = (value: number) => Math.round(Math.max(resizeLimits.minItem, Math.min(resizeLimits.maxItem, value)));
 			const clampIcon = (value: number) => Math.round(Math.max(iconSizeLimits.min, Math.min(iconSizeLimits.max, value)));
 			const itemPatch = new Map<string, Partial<BoardItem>>(); const iconPatch = new Map<string, { iconSize: number; position?: Position }>();
 			if (command.match) {
-				const width = Math.max(...items.map(item => item.width), ...icons.map(resourceIconSize));
-				const height = Math.max(...items.map(item => item.height), ...icons.map(resourceIconSize));
-				for (const item of items) { itemPatch.set(item.id, { ...(command.match !== 'height' ? { width: clampItem(width) } : {}), ...(command.match !== 'width' ? { height: clampItem(height) } : {}) }); }
+				const width = Math.max(...matched.map(item => item.width), ...icons.map(resourceIconSize));
+				const height = Math.max(...matched.map(item => item.height), ...icons.map(resourceIconSize));
+				for (const item of matched) { itemPatch.set(item.id, { ...(command.match !== 'height' ? { width: clampItem(width) } : {}), ...(command.match !== 'width' ? { height: clampItem(height) } : {}) }); }
 				const side = command.match === 'height' ? height : command.match === 'width' ? width : Math.max(width, height);
 				for (const icon of icons) { iconPatch.set(icon.id, { iconSize: clampIcon(side) }); }
 			} else {
@@ -441,8 +470,9 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (!projection) { return architecture; }
 				const boxes = new Map(projection.boxes.map(box => [box.id, box]));
 				for (const item of items) {
+					if (item.mind) { continue; }
 					const box = boxes.get(item.id)!; const position = { x: box.x, y: box.y };
-					itemPatch.set(item.id, { width: box.width, height: box.height, positions: { visual: position, technical: position } });
+					itemPatch.set(item.id, { width: box.width, height: box.height, positions: { visual: position, technical: position }, ...scaledText(item, scale!) });
 				}
 				for (const icon of icons) { const box = boxes.get(icon.id)!; iconPatch.set(icon.id, { iconSize: box.width, position: { x: box.x, y: box.y } }); }
 			}
@@ -459,7 +489,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (patch.iconSize === resourceIconSize(resource) && position.x === resource.positions.visual.x && position.y === resource.positions.visual.y) { return resource; }
 				changed = true; return { ...resource, iconSize: patch.iconSize, positions: { visual: position, technical: position } };
 			});
-			return changed ? fitResourceContainers({ ...architecture, items: nextItems, resources: nextResources }) : architecture;
+			if (command.match) { return changed ? fitResourceContainers({ ...architecture, items: nextItems, resources: nextResources }) : architecture; }
+			const fixed = resizeAnchorPoint(resizeBounds(resizeSelectionBoxes(architecture, command.ids, command.mode))!, command.anchor ?? 'top-left');
+			const scaled = scaleMindNodes(nextItems, new Set(items.filter(item => item.mind).map(item => item.id)), scale!, fixed, command.anchor ?? 'top-left');
+			if (!changed && scaled === nextItems) { return architecture; }
+			const connections = scaledConnections(architecture.connections, new Set([...items, ...icons].map(item => item.id)), scale!, fixed);
+			return fitResourceContainers({ ...architecture, items: [...scaled], resources: nextResources, connections });
 		}
 		case 'duplicate': {
 			const fragment = command.fragment; const idMap = command.idMap;
@@ -470,8 +505,9 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const offset = (positions: Record<DesignMode, Position>) => Object.fromEntries(Object.entries(positions).map(([mode, position]) => [mode, { x: position.x + dx, y: position.y + dy }])) as Record<DesignMode, Position>;
 			const resources = structuredClone(fragment.resources).map(resource => {
 				let index = 1; let name = command.keepNames ? resource.name : resource.name + '-copy'; while (names.has(name)) { name = resource.name + (command.keepNames ? '-' : '-copy-') + ++index; } names.add(name);
-				const base = (resource.terraformName ?? resource.name).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[0-9-])/, '_');
-				let terraformName = command.keepNames ? base : base + '_copy'; index = 1; while (terraformNames.has(terraformName)) { terraformName = base + (command.keepNames ? '_' : '_copy_') + ++index; } terraformNames.add(terraformName);
+				// A copy is a new resource: its identifier is made from its new name, as for any other new resource.
+				const base = command.keepNames ? (resource.terraformName ?? resource.name).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[0-9-])/, '_') : identifierFromName(name);
+				let terraformName = base; index = 1; while (terraformNames.has(terraformName)) { terraformName = base + '_' + ++index; } terraformNames.add(terraformName);
 				const cloneBlocks = (blocks: ResourceBlock[]): ResourceBlock[] => blocks.map(block => ({ ...block, id: idMap[resource.id] + ':' + block.id, blocks: cloneBlocks(block.blocks) }));
 				if (resource.terraformExtras) {
 					// Extra Terraform is already deep-cloned with the resource. Retarget its
@@ -489,11 +525,11 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				if (resource.meta?.dependsOn) {
 					resource.meta.dependsOn = resource.meta.dependsOn.map(id => idMap[id] ?? id);
 				}
-				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
+				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, hasSource: undefined, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
 			});
 			// Copied pages and board cards link to the copies of what was copied with them.
 			const copies = new Map([...fragment.items.map(item => [item.id, idMap[item.id]] as const), ...fragment.resources.map((resource, index) => [resourceIdentity(resource), resourceIdentity(resources[index])] as const)]);
-			const docs = <T extends { doc?: ElementDoc }>(element: T): T => element.doc ? { ...element, doc: { ...element.doc, body: relinked(element.doc.body, copies) } } : element;
+			const docs = <T extends { doc?: ElementDoc }>(element: T): T => element.doc && !element.doc.file ? { ...element, doc: { ...element.doc, body: relinked(element.doc.body, copies) } } : element;
 			const items = structuredClone(fragment.items).map(docs).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean), ...(item.mind ? { mind: copiedMind(item.mind, idMap, !!command.keepNames) } : {}), ...(item.kanban ? { kanban: { ...item.kanban, cards: item.kanban.cards.map(card => card.about && copies.has(card.about) ? { ...card, about: copies.get(card.about)! } : card) } } : {}) }));
 			const groups = (fragment.groups ?? []).map(group => ({ ...group, id: idMap[group.id], members: group.members.map(id => idMap[id]).filter(Boolean) })).filter(group => group.id && group.members.length > 1);
 			const connections = fragment.connections.flatMap(link => {
@@ -572,11 +608,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const convertible = new Set(['note', 'shape', 'text']);
 			let changed = false;
 			const items = architecture.items.map(item => {
-				if (!editable.has(item.id) || !convertible.has(item.kind)) { return item; }
+				// Tables and boards are more than a shape: another shape would lose their columns, cards and relations.
+				if (!editable.has(item.id) || !convertible.has(item.kind) || item.table || item.kanban) { return item; }
 				const nextShape = command.targetKind === 'shape' ? (command.shape ?? item.shape ?? 'rectangle') : undefined;
 				if (item.kind === command.targetKind && item.shape === nextShape) { return item; }
 				changed = true;
-				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block; delete next.kanban;
+				const next: BoardItem = { ...item, kind: command.targetKind }; delete next.card; delete next.block;
 				if (nextShape) { next.shape = nextShape; } else { delete next.shape; }
 				if (command.targetKind === 'note' && (!next.fill || next.fill === 'transparent')) { next.fill = '#fff0b5'; }
 				if (command.targetKind === 'text' && next.fill === '#fff0b5') { next.fill = 'transparent'; }
@@ -653,11 +690,35 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const next = { ...architecture, items: architecture.items.map(item => item === board ? withKanban(board, kanban) : item) };
 			return notes.length ? applyCanvasCommand(next, { kind: 'delete', ids: notes.map(note => note.id) }) : command.kind === 'kanbanOut' ? applyCanvasCommand(next, { kind: 'addItems', items: [command.item] }) : next;
 		}
+		case 'table': {
+			const item = architecture.items.find(entry => entry.id === command.id && entry.table && !entry.canvasLocked); const table = item?.table && editTable(item.table, command.edit); if (!item?.table || !table) { return architecture; }
+			// A table grows with its longest row, and keeps a width someone gave it.
+			const width = item.width <= tableWidth(item.text, item.table) + 1 ? tableWidth(item.text, table) : Math.max(item.width, tableWidth(item.text, table));
+			return { ...architecture, items: architecture.items.map(entry => entry === item ? { ...item, table, width } : entry) };
+		}
+		case 'relate': {
+			if (!command.at) { return relate(command.instead ? { ...architecture, connections: architecture.connections.filter(line => line.id !== command.instead) } : architecture, command.id, command.from, command.to) ?? architecture; }
+			if (byId.has(command.to.table)) { return architecture; } const taken = new Set(architecture.items.flatMap(item => item.table ? [item.text.toLowerCase()] : [])); let name = 'new_table'; for (let count = 2; taken.has(name); count++) { name = 'new_table_' + count; }
+			const made = applyCanvasCommand(architecture, { kind: 'addItems', items: [tableItem(name, { columns: [{ id: command.to.table + '-id', name: 'id', type: 'integer', pk: true, auto: true }] }, command.to.table, command.at)] }); return relate(made, command.id, command.from, command.to) ?? architecture;
+		}
+		case 'relation': {
+			const line = architecture.connections.find(entry => entry.id === command.id); const relation = line?.relation && parseRelation({ ...line.relation, ...command.patch }); if (!line?.relation || !relation || JSON.stringify(relation) === JSON.stringify(line.relation)) { return architecture; }
+			const from = architecture.items.find(item => item.id === endpointElementId(line.source))?.table; const same = relation.many === line.relation.many && relation.from.join() === line.relation.from.join();
+			return { ...architecture, connections: architecture.connections.map(entry => entry === line ? { ...line, relation, ...(same ? {} : relationHeads(from, relation)) } : entry) };
+		}
+		case 'schema': return mergeSchema(architecture, command.schema, command);
+		case 'layOut': return layOut(architecture, command.ids);
+		case 'makeRoom': return makeRoomForDrawnCopies(architecture);
+		case 'tidyTables': {
+			const positions = tidyTables(architecture, command.ids); if (!Object.keys(positions).length) { return architecture; } const moved = applyCanvasCommand(architecture, { kind: 'move', mode: 'visual', positions, fit: false });
+			// Bends were made for the old places.
+			return { ...moved, connections: moved.connections.map(line => { if (!line.relation || !line.waypoint && !line.points || !connectionElementIds(line).every(id => positions[id])) { return line; } const { waypoint: _waypoint, points: _points, ...plain } = line; return plain; }) };
+		}
 		case 'doc': {
 			const write = <T extends { id: string; doc?: ElementDoc }>(element: T): T => {
 				if (element.id !== command.id) { return element; }
 				if (command.title !== undefined) { return 'text' in element ? { ...element, text: command.title } : element; }
-				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc }; } else { delete next.doc; } return next;
+				const next = { ...element }; if (command.doc) { next.doc = { ...command.doc, ...(element.doc?.file && !command.doc.file && !command.unlink ? { file: element.doc.file } : {}) }; } else { delete next.doc; } return next;
 			};
 			return byId.has(command.id) ? { ...architecture, resources: architecture.resources.map(write), items: architecture.items.map(write) } : architecture;
 		}
@@ -684,6 +745,25 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			return { ...architecture, items: [...architecture.items, ...command.items], layerOrder: [...sceneOrder(architecture), ...command.items.map(item => item.id)] };
 		}
 	}
+}
+
+/** The text of a drawing that is resized with others grows with it. A note that sizes its own text and a frame's title do not need it. */
+function scaledText(item: BoardItem, scale: number): Partial<BoardItem> {
+	if (item.kind === 'ink' || item.fontSize === undefined && (item.kind === 'note' || item.kind === 'frame')) { return {}; }
+	return { fontSize: Math.min(fontLimits.max, Math.max(fontLimits.min, Math.round(drawingTargetFontSize(item) * scale * 100) / 100)) };
+}
+
+/** Lines between resized elements: their labels grow, and their bends and loose ends keep their place among the elements. */
+function scaledConnections(connections: Architecture['connections'], ids: ReadonlySet<string>, scale: number, fixed: Position): Architecture['connections'] {
+	const about = (at: Position) => ({ x: Math.round(fixed.x + (at.x - fixed.x) * scale), y: Math.round(fixed.y + (at.y - fixed.y) * scale) });
+	const end = (at: DesignEndpoint): DesignEndpoint => at.kind === 'point' ? { ...at, position: about(at.position) } : at;
+	return connections.map(link => {
+		const ends = connectionElementIds(link); if (!ends.length || !ends.every(id => ids.has(id))) { return link; }
+		return {
+			...link, source: end(link.source), target: end(link.target), ...(link.waypoint ? { waypoint: about(link.waypoint) } : {}), ...(link.points ? { points: link.points.map(about) } : {}),
+			...(link.label ? { labelFontSize: Math.min(fontLimits.max, Math.max(fontLimits.min, Math.round((link.labelFontSize ?? 11) * scale * 100) / 100)) } : {}),
+		};
+	});
 }
 
 /** depends_on without the deleted resources; an emptied meta disappears. */

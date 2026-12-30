@@ -10,10 +10,11 @@ import { schemaKey } from './liveSchema.ts';
 // and the outputs are written as `output` blocks in the file that already holds them (else
 // outputs.tf). Pure: no React or host access.
 
+import { moduleOutputs } from './readyModules.ts';
 import type { Architecture, OutputDefinition, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
-import { getDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef } from './cloudlab-core/catalog/index.ts';
 import { liveSchemaOutputs, type LiveSchemaMap } from './liveSchema.ts';
 import { isSensitiveProperty } from './variables.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
@@ -146,10 +147,10 @@ export interface ExportedAttribute {
 
 /** What a resource exports: `id`, the provider's computed attributes, then its arguments. */
 export function exportedAttributes(resource: Resource, liveSchemas?: LiveSchemaMap): ExportedAttribute[] {
-	if (resource.kind === 'module') { return []; }
+	if (resource.kind === 'module') { return moduleOutputs(resource); }
 	const type = resourceDefinition(resource).type;
 	const live = liveSchemas?.[schemaKey(type, resource.blockKind)];
-	const def = getDef(type);
+	const def = resource.blockKind === 'data' ? getDataDef(type) ?? getDef(type) : getDef(type);
 	// Arguments the configuration sets; anything else a resource exports is known after apply.
 	const argumentNames = new Set<string>([
 		...(live?.attributes ?? []).filter(attribute => attribute.access !== 'computedOnly').map(attribute => attribute.name),

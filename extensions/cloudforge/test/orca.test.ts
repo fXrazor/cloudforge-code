@@ -45,7 +45,7 @@ function runtime() {
 test('only active local contexts are selectable and offline runtime does not fall back', async () => {
 	const local = { ...context, hostId: 'local' };
 	assert.deepEqual(await localContexts(async () => ({ worktrees: [local, { ...local, hostId: 'remote' }, { ...local, isArchived: true }] })), [context]);
-	await assert.rejects(localContexts(async () => { throw new Error('offline'); }), /Open the Orca desktop app.*No run was started/);
+	await assert.rejects(localContexts(async () => { throw new Error('offline'); }), /Open CloudForge Agents.*No run was started/);
 });
 
 test('Orca releases roles in order, receives no prompts and closes the owned terminal once', async () => {
@@ -140,7 +140,7 @@ for (const failure of ['provider', 'stale', 'rejected', 'offline']) {
 		await flow.action('confirm');
 		await flow.action('orca');
 		await flow.action('role', 'Reviewer');
-		assert.match(flow.html(), /Share and run with Orca/);
+		assert.match(flow.html(), /Share and run with CloudForge Agents/);
 		await flow.action('team');
 		assert.deepEqual(providers, failure === 'offline' ? [] : failure === 'rejected' ? ['codex', 'codex', 'claude'] : ['codex']);
 		assert.deepEqual(service, failure === 'rejected' ? ['agentDescribeSchema'] : []);

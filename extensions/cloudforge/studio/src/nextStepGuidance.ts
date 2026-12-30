@@ -11,7 +11,7 @@ import { schemaKey } from './liveSchema.ts';
 
 import type { Architecture, Resource } from './model.ts';
 import { isStaleDiagnostic, type Diagnostic } from './diagnostics.ts';
-import type { SourceFieldConflict } from './sourceConflicts.ts';
+import { conflictName, type SourceFieldConflict } from './sourceConflicts.ts';
 import type { LiveProjectionState } from './liveProjectionState.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { hasTerraformExtras } from './additionalTerraform.ts';
@@ -122,14 +122,14 @@ export function evaluateArchitectureGuidance(input: ArchitectureGuidanceInput): 
 	// 1. Unresolved same-field conflicts always take highest priority
 	if (input.pendingConflicts.length > 0) {
 		const count = input.pendingConflicts.length;
-		const fields = input.pendingConflicts.slice(0, 3).map(c => `${c.resourceLabel}.${c.fieldPath}`).join(', ');
+		const fields = input.pendingConflicts.slice(0, 3).map(conflictName).join(', ');
 		return {
 			id: 'arch-conflicts',
 			evidenceClass: 'source-fact',
 			freshness: 'stale',
 			sourceIdentity: diskId,
 			title: count === 1 ? 'Review 1 source conflict before saving' : `Review ${count} source conflicts before saving`,
-			why: `Both Studio and Terraform source changed the same field(s) (${fields}${count > 3 ? ` and ${count - 3} more` : ''}). Both values are preserved until you choose which to keep.`,
+			why: `Both Studio and the Terraform files changed the same thing (${fields}${count > 3 ? ` and ${count - 3} more` : ''}). Both values are preserved until you choose which to keep.`,
 			doesNotEstablish: 'No files have been overwritten and no validation or plan has run.',
 			action: { kind: 'review-conflicts', label: 'Review conflicts' },
 		};
@@ -319,15 +319,15 @@ export function evaluateResourceGuidance(input: ResourceGuidanceInput): NextStep
 	const diskId = shortRev(input.diskSourceRevision);
 
 	// 1. Resource-specific same-field conflict
-	const resourceConflicts = input.pendingConflicts.filter(c => c.resourceId === resource.id);
+	const resourceConflicts = input.pendingConflicts.filter(c => !c.owner && c.resourceId === resource.id);
 	if (resourceConflicts.length > 0) {
 		return {
 			id: `res-conflict-${resource.id}`,
 			evidenceClass: 'source-fact',
 			freshness: 'stale',
 			sourceIdentity: `${fileName} · ${diskId}`,
-			title: `Resolve ${resourceConflicts.length} field conflict${resourceConflicts.length === 1 ? '' : 's'} on this resource`,
-			why: `Competing Studio and Terraform source values exist for ${resourceConflicts.map(c => c.fieldPath).join(', ')}.`,
+			title: `Resolve ${resourceConflicts.length} source conflict${resourceConflicts.length === 1 ? '' : 's'} on this resource`,
+			why: `Studio and the Terraform files disagree about ${resourceConflicts.map(conflictName).join(', ')}.`,
 			doesNotEstablish: 'Neither version has been overwritten.',
 			action: { kind: 'review-conflicts', label: 'Review conflicts' },
 		};

@@ -36,17 +36,17 @@ export const providers: Record<ProviderId, ProviderInfo> = {
   },
   azuread: {
     id: "azuread", label: "Microsoft Entra ID", source: "hashicorp/azuread",
-    defaultConstraint: "~> 3.0", verifiedAgainst: "Use the selected project lock and schema",
+    defaultConstraint: "~> 3.0", verifiedAgainst: "v3.10.0 (generated schema capture, assets/provider-forms/azuread)",
     repo: "terraform-provider-azuread", docsDir: "docs/resources",
   },
   kubernetes: {
     id: "kubernetes",
     label: "Kubernetes",
     source: "hashicorp/kubernetes",
-    defaultConstraint: "~> 2.38",
-    verifiedAgainst: "not verified (no local repository)",
-    repo: "",
-    docsDir: "",
+    defaultConstraint: "~> 3.0",
+    verifiedAgainst: "v3.6.0 (generated schema capture, assets/provider-forms/kubernetes)",
+    repo: "terraform-provider-kubernetes",
+    docsDir: "docs/resources",
   },
 };
 
@@ -92,12 +92,16 @@ export const resources: ResourceDef[] = [
 const byType = new Map(resources.map((r) => [r.type, r]));
 export const getDef = (type: string | undefined) =>
   type ? (formSchemas.get(type) ?? generated.get(type) ?? byType.get(type)) : undefined;
+export const getDataDef = (type: string | undefined) =>
+  type ? (formDataSchemas.get(type) ?? generatedData.get(type)) : undefined;
 
 // CloudForge's selected imported schema supplies field types to both forms and HCL projection.
 // It cannot introduce inferred placement, inheritance or provider authorization rules.
 const formSchemas = new Map<string, ResourceDef>();
+const formDataSchemas = new Map<string, ResourceDef>();
 export function clearFormAttributes(type?: string): void {
-  if (type) formSchemas.delete(type); else formSchemas.clear();
+  if (type) { formSchemas.delete(type); formDataSchemas.delete(type); }
+  else { formSchemas.clear(); formDataSchemas.clear(); }
   changed();
 }
 export function registerFormAttributes(type: string, provider: ProviderId, attributes: AttrDef[]): void {
@@ -135,8 +139,8 @@ export interface CatalogEntry {
   shard?: string;
 }
 
-type IndexedProvider = Exclude<ProviderId, "kubernetes" | "azuread">;
-export const indexedProviders: IndexedProvider[] = ["azurerm", "aws", "google"];
+type IndexedProvider = ProviderId;
+export const indexedProviders: IndexedProvider[] = ["azurerm", "aws", "google", "azuread", "kubernetes"];
 
 /** Reads a file below the catalogue root (a URL in the browser, a file in tests and scripts). */
 export type CatalogReader = (path: string) => Promise<unknown>;
@@ -147,7 +151,11 @@ let reader: CatalogReader = async (path) => {
 };
 /** Adds provider rules learnt outside the schema (allowed values, value formats) to loaded definitions. */
 let attributeEnhancer: (type: string, attributes: AttrDef[]) => AttrDef[] = (_type, attributes) => attributes;
-export const setAttributeEnhancer = (enhance: (type: string, attributes: AttrDef[]) => AttrDef[]) => { attributeEnhancer = enhance; };
+export const setAttributeEnhancer = (enhance: (type: string, attributes: AttrDef[]) => AttrDef[]) => {
+  attributeEnhancer = enhance;
+  // The hand-written forms are used until the full definition is loaded, and their lists are shorter than the provider's.
+  for (const [type, def] of byType) byType.set(type, { ...def, attributes: enhance(type, def.attributes) });
+};
 /** Re-apply the enhancer to loaded definitions after its rules changed (Form Build Terraform --learn-rules). */
 export function refreshEnhancedDefinitions(): void { for (const [type, def] of generated) { generated.set(type, { ...def, attributes: attributeEnhancer(type, def.attributes) }); } changed(); }
 export const setCatalogReader = (r: CatalogReader) => {
@@ -155,12 +163,14 @@ export const setCatalogReader = (r: CatalogReader) => {
 };
 
 const generated = new Map<string, ResourceDef>();
+const generatedData = new Map<string, ResourceDef>();
 const entries = new Map<string, CatalogEntry>();
 const indexVersions: Partial<Record<IndexedProvider, string>> = {};
 /** Documentation service (and category) of hand-written types, from the provider index. */
 const curatedService = new Map<string, { service: string; category: string }>();
 const indexLoads = new Map<IndexedProvider, Promise<void>>();
 const shardLoads = new Map<string, Promise<void>>();
+const dataLoads = new Map<IndexedProvider, Promise<void>>();
 const failures = new Map<string, string>();
 let revision = 0;
 const listeners = new Set<() => void>();
@@ -186,7 +196,6 @@ const providerOfType = (type: string): IndexedProvider | undefined =>
 
 /** Load the light search index of one provider (once). */
 export function loadProviderIndex(provider: ProviderId): Promise<void> {
-  if (provider === "kubernetes" || provider === "azuread") return Promise.resolve();
   const existing = indexLoads.get(provider);
   if (existing) return existing;
   const load = (async () => {
@@ -213,18 +222,53 @@ export function loadProviderIndex(provider: ProviderId): Promise<void> {
   return load;
 }
 
-/** Make sure the full definitions of these types are loaded. Unknown types are ignored. */
-export async function ensureTypes(types: Iterable<string | undefined>): Promise<void> {
-  const wanted = [...new Set([...types].filter((t): t is string => !!t && !generated.has(t)))];
+/** Make sure the full definitions of these data sources are loaded. Unknown types are ignored. */
+export async function ensureDataTypes(types: Iterable<string | undefined>): Promise<void> {
+  const wanted = [...new Set([...types].filter((t): t is string => !!t && !generatedData.has(t)))];
   if (!wanted.length) return;
+  const provs = [...new Set(wanted.map(providerOfType).filter((p): p is IndexedProvider => !!p))];
+  await Promise.all(
+    provs.map((provider) => {
+      let load = dataLoads.get(provider);
+      if (!load) {
+        load = (async () => {
+          try {
+            const data = (await reader(`${provider}/data-sources.json`)) as { dataSources: ResourceDef[] };
+            for (const def of data.dataSources ?? []) {
+              generatedData.set(def.type, { ...def, attributes: attributeEnhancer(def.type, def.attributes), generated: true });
+            }
+            failures.delete(`${provider}/data-sources`);
+            changed();
+          } catch (e) {
+            dataLoads.delete(provider);
+            failures.set(`${provider}/data-sources`, `${provider}/data-sources: ${(e as Error).message}`);
+            changed();
+          }
+        })();
+        dataLoads.set(provider, load);
+      }
+      return load;
+    }),
+  );
+}
+
+/** Make sure the full definitions of these types are loaded. Prefix with `data.` to load data sources. Unknown types are ignored. */
+export async function ensureTypes(types: Iterable<string | undefined>): Promise<void> {
+  const raw = [...types].filter((t): t is string => !!t);
+  const dataWanted = raw.filter((t) => t.startsWith("data.")).map((t) => t.slice(5));
+  const wanted = [...new Set(raw.filter((t) => !t.startsWith("data.") && !generated.has(t)))];
+  const tasks: Promise<void>[] = [];
+  if (dataWanted.length) tasks.push(ensureDataTypes(dataWanted));
+  if (!wanted.length) { await Promise.all(tasks); return; }
   await Promise.all([...new Set(wanted.map(providerOfType).filter((p): p is IndexedProvider => !!p))].map(loadProviderIndex));
   const shards = new Set<string>();
   for (const t of wanted) {
     const e = entries.get(t);
     if (e?.shard) shards.add(`${e.provider}/${e.shard}`);
   }
-  await Promise.all(
-    [...shards].map((key) => {
+  await Promise.all([
+    ...tasks,
+    ...[...shards].map((key) => {
       let load = shardLoads.get(key);
       if (!load) {
         load = (async () => {
@@ -248,7 +292,7 @@ export async function ensureTypes(types: Iterable<string | undefined>): Promise<
       }
       return load;
     }),
-  );
+  ]);
 }
 
 /** Resource types named in Terraform text (resource and data blocks), to load before importing. */

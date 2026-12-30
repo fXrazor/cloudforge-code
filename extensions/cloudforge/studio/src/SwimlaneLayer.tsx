@@ -10,13 +10,14 @@ import { laneBoxes, laneTitleSize, type LaneEdit } from './swimlanes.ts';
 
 /** The lanes inside a swimlane frame: titles to edit, edges to drag, and lanes to add, move or remove. */
 export function SwimlaneLayer({ item, selected, editable, dispatch }: { item: BoardItem; selected: boolean; editable: boolean; dispatch: Dispatch<Action> }) {
-	const [naming, setNaming] = useState<number>(); const [sizing, setSizing] = useState<{ at: number; by: number }>(); const drag = useRef<{ from: number; scale: number }>(undefined); const cancelled = useRef(false);
+	const [naming, setNaming] = useState<number>(); const [sizing, setSizing] = useState<{ at: number; by: number }>(); const drag = useRef<{ from: number; scale: number }>(undefined); const cancelled = useRef(false); const wasSelected = useRef(false);
 	const rows = item.lanes!.direction === 'rows'; const lanes = laneBoxes(item); const edit = (change: LaneEdit) => dispatch({ type: 'canvas', command: { kind: 'lanes', id: item.id, edit: change } });
 	const finish = (at: number, title: string) => { setNaming(undefined); if (!cancelled.current && title.trim() !== lanes[at].title) { edit({ op: 'title', at, title: title.trim() }); } cancelled.current = false; };
 	const Before = rows ? ChevronUp : ChevronLeft; const After = rows ? ChevronDown : ChevronRight;
 	return <div className={'swimlanes is-' + item.lanes!.direction} style={{ '--lane-title': laneTitleSize + 'px', '--lane-line': item.strokeColor ?? 'var(--frame-border)' } as CSSProperties}>
 		{lanes.map(lane => <div key={lane.index} className="swimlane" style={{ left: lane.x, top: lane.y, width: lane.width, height: lane.height }}>
-			<div className="swimlane-title" title={editable ? 'Double-click to rename' : undefined} onDoubleClick={event => { event.stopPropagation(); if (editable) { setNaming(lane.index); } }}>
+			<div className="swimlane-title" title={editable ? 'Click to rename' : undefined} onPointerDown={() => { wasSelected.current = selected; }}
+				onClick={event => { if (editable && wasSelected.current && !event.shiftKey && !event.ctrlKey && !event.metaKey) { setNaming(lane.index); } }} onDoubleClick={event => { event.stopPropagation(); if (editable) { setNaming(lane.index); } }}>
 				{naming === lane.index
 					? <input className="nodrag nopan" aria-label="Lane title" autoFocus maxLength={120} defaultValue={lane.title} onFocus={event => event.target.select()} onBlur={event => finish(lane.index, event.target.value)}
 						onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.currentTarget.blur(); } else if (event.key === 'Escape') { cancelled.current = true; event.currentTarget.blur(); } }}/>

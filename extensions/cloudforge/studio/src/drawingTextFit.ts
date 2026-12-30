@@ -8,6 +8,8 @@ import { noteTagLayout } from './noteTags.ts';
 
 export const DRAWING_LINE_HEIGHT = 1.35;
 export const DRAWING_MIN_FONT = 8;
+/** How small and large text can get when a selection is resized; the font size list has a narrower choice. */
+export const fontLimits = { min: 2, max: 512 };
 export const DRAWING_PLACEHOLDER = 'Double-click to add text';
 
 /** Sticky notes and shapes keep their text in the middle until someone aligns it, as in Miro; other drawings start top left. */
@@ -35,7 +37,9 @@ export function textWidth(text: string, size: number, fontFamily?: BoardItem['fo
 }
 
 /** The padding round the text of a mind-map node. */
-export const mindPadding = (item: Pick<BoardItem, 'mind'>) => item.mind?.shape ? { x: 16, y: 9 } : { x: 6, y: 5 };
+export const mindPadding = (item: Pick<BoardItem, 'mind'>) => { const scale = mindScale(item); return item.mind?.shape ? { x: 16 * scale, y: 9 * scale } : { x: 6 * scale, y: 5 * scale }; };
+/** How much larger than at first a mind-map node was made. */
+export const mindScale = (item: Pick<BoardItem, 'mind'>) => item.mind?.scale ?? 1;
 
 /** The text of a mind-map node broken into lines of about 28 characters, whatever the text size. */
 export function mindTextLines(item: Pick<BoardItem, 'kind' | 'text' | 'fontSize' | 'fontFamily' | 'bold' | 'width' | 'height'>): string[] {

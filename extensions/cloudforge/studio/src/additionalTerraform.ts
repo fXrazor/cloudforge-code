@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { withInferredReferenceTypes } from './referenceInference.ts';
 import { key, parseHcl, quote, type HclBlock } from './cloudlab-core/hcl.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
@@ -102,6 +102,18 @@ export function extraFieldValue(resource: Resource, target: FieldTarget): Value 
 	return visit(resource.terraformExtras);
 }
 
+/** HCL text of an expression kept from the files, or undefined for references and objects. */
+export function valueText(value: Value | undefined): string | undefined {
+	if (value === undefined || value === null) { return undefined; }
+	if (typeof value === 'string') { return JSON.stringify(value); }
+	if (typeof value === 'number' || typeof value === 'boolean') { return String(value); }
+	if (Array.isArray(value)) {
+		const items = value.map(valueText);
+		return items.every((item): item is string => item !== undefined) ? '[' + items.join(', ') + ']' : undefined;
+	}
+	return typeof value === 'object' && '$expr' in value && typeof value.$expr === 'string' ? value.$expr : undefined;
+}
+
 /** The same field with a new Terraform expression; the field must already be configured in Terraform. */
 export function withExtraFieldValue(resource: Resource, target: FieldTarget, expression: string): TerraformExtraBody | undefined {
 	const body = resource.terraformExtras;
@@ -146,6 +158,20 @@ export function withoutExtraFieldValue(resource: Resource, target: FieldTarget):
 	return hasTerraformExtras(next) ? next : null;
 }
 
+/** The patch for a value picked from a list. It replaces the variable, reference or Terraform code the field was set with, which would otherwise win. */
+export function pickedValuePatch(resource: Resource, name: string, value: string): Pick<Resource, 'settings'> & Partial<Pick<Resource, 'fieldBindings' | 'resourceRefs' | 'terraformExtras'>> {
+	const target: FieldTarget = { kind: 'setting', name };
+	const key = bindingKey(target);
+	const without = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([item]) => item !== key));
+	const extras = withoutExtraFieldValue(resource, target);
+	return {
+		settings: { ...resource.settings, [name]: value },
+		...(resource.fieldBindings?.[key] ? { fieldBindings: without(resource.fieldBindings) } : {}),
+		...(resource.resourceRefs?.[key] ? { resourceRefs: without(resource.resourceRefs) } : {}),
+		...(extras !== undefined ? { terraformExtras: extras ?? undefined } : {}),
+	};
+}
+
 export function pruneTerraformExtras(resource: Resource, blocks: readonly ResourceBlock[]): TerraformExtraBody | undefined {
 	const ids = new Set<string>();
 	const collect = (items: readonly ResourceBlock[]) => { for (const block of items) { ids.add(block.id); collect(block.blocks); } };
@@ -154,7 +180,13 @@ export function pruneTerraformExtras(resource: Resource, blocks: readonly Resour
 	return resource.terraformExtras ? prune(resource.terraformExtras) : undefined;
 }
 
+/** The `.tf` file sets this argument or block with something the canvas cannot show, such as a `dynamic` block. */
+export function setOnlyInFile(resource: Resource, name: string, blockId?: string): boolean {
+	return !!resource.setInFile?.includes(bindingKey(blockId ? { kind: 'block', blockId, name } : { kind: 'setting', name }));
+}
+
 export function dynamicBlockConfigured(resource: Resource, type: string, parentBlockId?: string): boolean {
+	if (setOnlyInFile(resource, type, parentBlockId)) { return true; }
 	const at = (body: TerraformExtraBody | undefined): TerraformExtraBody | undefined => {
 		if (!parentBlockId) { return body; }
 		for (const block of body?.blocks ?? []) { if (block.resourceBlockId === parentBlockId) { return block.body; } const found = atNested(block.body); if (found) { return found; } }
@@ -210,7 +242,8 @@ export function attributeSyntaxAsBlocks(source: HclBlock, definitions: readonly 
 
 /** New literal fields/blocks go into forms; only expressions/unknown schema structure stay sparse. */
 export function resourceFromTerraform(resource: Resource, block: HclBlock, baseline: HclBlock, schema?: HostFormSchema, architecture?: Architecture): Resource {
-	const attributes = schema ? liveSchemaDefinitionTree(schema, getDef(block.labels[0])?.attributes) : getDef(block.labels[0])?.attributes ?? [];
+	const baseAttrs = (resource.blockKind === 'data' ? getDataDef(block.labels[0]) : getDef(block.labels[0]))?.attributes;
+	const attributes = schema ? liveSchemaDefinitionTree(schema, baseAttrs) : baseAttrs ?? [];
 	const next: Resource = { ...resource, settings: { ...resource.settings }, blocks: [], fieldBindings: { ...resource.fieldBindings }, resourceRefs: { ...resource.resourceRefs } };
 	const before = baseline;
 	const convert = (source: HclBlock, definitions: readonly AttrDef[], previous: readonly ResourceBlock[], old: HclBlock | undefined, prefix: string, blockId?: string): { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } => {
@@ -241,7 +274,7 @@ export function resourceFromTerraform(resource: Resource, block: HclBlock, basel
 				continue;
 			}
 			if (!definition) { throw new Error('This meta-argument needs its typed form definition before applying a literal value.'); }
-			if (isSensitiveProperty(name, definition.sensitive) && typeof value === 'string' && value !== '') { throw new Error('Use a sensitive variable for ' + fullPath + '; literal secrets are not applied from this editor.'); }
+			if (isSensitiveProperty(name, definition.sensitive) && typeof value === 'string' && value !== '' && !resource.plainSecrets?.includes(binding)) { throw new Error('Type the value of ' + fullPath + ' in its field in the form. There you choose whether it is stored sealed or written in the file.'); }
 			const valid = definition.type === 'json' ? true : definition.type === 'string' ? typeof value === 'string' : definition.type === 'number' ? typeof value === 'number' && Number.isFinite(value) : definition.type === 'bool' ? typeof value === 'boolean' : definition.type === 'list' ? Array.isArray(value) : definition.type === 'map' ? value !== null && typeof value === 'object' && !Array.isArray(value) : false;
 			if (!valid) { throw new Error(fullPath + ' needs a ' + definition.type + ' value.'); }
 			const issue = literalIssue(value, definition.literalShape, fullPath);

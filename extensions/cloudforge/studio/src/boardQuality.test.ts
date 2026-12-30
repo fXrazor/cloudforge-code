@@ -11,7 +11,7 @@ import type { Architecture, BoardItem, DesignConnection } from './model.ts';
 import { projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
 
 const node = (type: string, name: string) => ({ id: `${type}.${name}`, kind: 'resource' as const, resourceType: type, name, label: name, hasSource: true, sourceFile: 'main.tf' });
-const uses = (from: string, ...to: string[]) => to.map(target => ({ fromId: from, toId: target, kind: 'reference' as const }));
+const uses = (from: string, ...to: string[]) => to.map(target => ({ fromId: target, toId: from, kind: 'reference' as const }));
 const RG = 'azurerm_resource_group.'; const NSG = 'azurerm_network_security_group.'; const VNET = 'azurerm_virtual_network.';
 const snapshot = (nodes: ReturnType<typeof node>[], edges: ReturnType<typeof uses>) => ({ workspaceId: 'w', architectureId: 'a', architectureName: 'A', sourceRevision: '1'.repeat(64), status: 'complete' as const, nodes, edges, diagnostics: [] });
 const point = (x: number, y: number) => ({ visual: { x, y }, technical: { x, y } });

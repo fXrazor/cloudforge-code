@@ -8,13 +8,19 @@
 // Trust boundary: Webviews never receive or send filesystem paths or process commands.
 
 import { MAX_PASTED_TERRAFORM } from '../templates/pastedTerraform.ts';
+import { isAwsRegion, isCloudName, parseCloudImportRequest, type CloudImportRequest, type CloudImportAnswer, type CloudInventory, type CloudName } from './cloudInventory.ts';
 import { knownArmType, type AzureExistingResourcesPayload } from './existingCloudResources.ts';
 import type { FormSchema } from './schemaForm';
-import { keptPage, type KeptPage } from '../documents/pageProtocol.ts';
+import { pageAskId, parsePageAsk, type PageAnswer, type PageAsk } from '../aiStudio/pageAi.ts';
+import { canvasFile } from '../documents/canvasPages.ts';
+import { fromCanvasPages, type FromCanvasPages, type ToCanvasPages } from '../documents/pageProtocol.ts';
 import type { ValidationRun } from './validationRunner';
-import type { CloudDriftView } from '../deploy/cloudDrift';
+import type { CloudDriftView, PlannedChange } from '../deploy/cloudDrift';
+import type { CloudPageKind } from '../deploy/cloudLinks';
 import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
+import { parseCanvasTags } from './studioAi.ts';
+import { SSH_KEY_NAME, SSH_PUBLIC_KEY, type SshKeyAlgorithm } from '../credentialsModel.ts';
 
 /** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
 export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
@@ -61,16 +67,27 @@ export interface CanvasComments {
 /** What the agents in Agent Studio are doing to this architecture now. Drawn over the canvas, never part of it. */
 export interface CanvasAgents {
 	readonly marks: readonly CanvasAgentMark[];
+	readonly players: readonly CanvasAgentPlayer[];
 	/** Terraform addresses agents renamed, so a block keeps its place under its new name. */
 	readonly renamed: readonly (readonly [string, string])[];
 }
 export interface CanvasAgentMark {
 	readonly address: string;
 	readonly agent: string;
-	/** 0 to 5: every agent has its own colour. */
+	/** An index in `AGENT_COLOURS`: every agent has its own colour. */
 	readonly colour: number;
 	/** `working`: it holds the block, so no other agent changes it. `changed`: it changed the block just now. */
 	readonly state: 'working' | 'changed';
+}
+
+/** An agent on this architecture, like a player on a shared board. */
+export interface CanvasAgentPlayer {
+	readonly agent: string;
+	readonly colour: number;
+	/** What it says it is doing. */
+	readonly doing: string;
+	/** The addresses it works on now: what it changed last, or what it claimed after that. */
+	readonly at: readonly string[];
 }
 
 /** What an agent asks of the open drawing. The Studio checks and carries it out. */
@@ -105,12 +122,16 @@ export const canvasCommentActions = ['open', 'resolve', 'ask', 'applied', 'dismi
 export type CanvasCommentAction = typeof canvasCommentActions[number];
 
 export type CanvasViewMode = 'visual' | 'technical';
+export const canvasEditCommands = ['undo', 'redo', 'selectAll', 'copy', 'cut', 'paste'] as const;
+export type CanvasEditCommand = typeof canvasEditCommands[number];
+export const isCanvasEditCommand = (value: unknown): value is CanvasEditCommand => (canvasEditCommands as readonly unknown[]).includes(value);
+
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
 export type CanvasGridMode = 'lines' | 'dots' | 'none';
 export type ArchitectureLayer = 'infrastructure' | 'platforms' | 'applications' | 'security' | 'operations';
 export type CanvasFrameColor = 'blue' | 'emerald' | 'amber' | 'violet' | 'slate';
 export type CanvasAnnotationColor = 'amber' | 'blue' | 'emerald' | 'rose';
-export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle';
+export type ExportFormat = 'svg' | 'png' | 'pptx' | 'markdown' | 'html' | 'bicep' | 'arm' | 'cloudformation' | 'k8s' | 'bundle' | 'schema';
 
 export const ARCHITECTURE_LAYERS: readonly ArchitectureLayer[] = [
 	'infrastructure',
@@ -240,6 +261,8 @@ export interface SaveAllFile {
 	readonly removeAddresses?: readonly string[];
 	readonly renames?: readonly { readonly from: string; readonly to: string }[];
 	readonly baseContents?: string;
+	/** The person chose to write a secret in this file as it is. */
+	readonly allowSecrets?: true;
 }
 
 export interface SaveAllPreviewFile {
@@ -695,7 +718,7 @@ export interface CanvasEngineValidateReport {
 	readonly truncated: boolean;
 }
 
-export type CanvasEnginePlanActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'no-op';
+export type CanvasEnginePlanActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'import' | 'no-op';
 
 export interface CanvasEnginePlanSummary {
 	readonly create: number;
@@ -704,6 +727,7 @@ export interface CanvasEnginePlanSummary {
 	readonly delete: number;
 	readonly read: number;
 	readonly noOp: number;
+	readonly import?: number;
 	readonly total: number;
 }
 
@@ -737,6 +761,8 @@ export interface CanvasEnginePlanReport {
 	readonly durationMs: number;
 	readonly summary: CanvasEnginePlanSummary;
 	readonly resourceChanges: readonly CanvasEnginePlanResourceChange[];
+	/** The old and new value of each setting, against the last saved state. */
+	readonly planned?: readonly PlannedChange[];
 	readonly outputChanges: readonly CanvasEnginePlanOutputChange[];
 	readonly diagnostics: readonly CanvasEngineValidateDiagnostic[];
 	readonly truncated: boolean;
@@ -953,7 +979,9 @@ export interface CanvasResourceAppearance {
 	readonly containerFill?: string;
 	readonly containerBorder?: string;
 	/** The page of documentation written on it. */
-	readonly doc?: { readonly kind: string; readonly body: string };
+	readonly doc?: { readonly kind: string; readonly body: string; /** The project page it shows. */ readonly file?: string };
+	/** The display name, typed for the canvas only. */
+	readonly label?: string;
 }
 
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
@@ -1056,14 +1084,15 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const validDimension = (dimension: unknown): dimension is number => typeof dimension === 'number' && Number.isFinite(dimension) && dimension > 0 && dimension <= 1_000_000;
 		const containerSize = isRecord(size) && validDimension(size.width) && validDimension(size.height) ? { width: size.width, height: size.height } : undefined;
 		const page = raw.doc;
-		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body } : undefined;
+		const doc = isRecord(page) && typeof page.kind === 'string' && /^[a-z]{1,16}$/.test(page.kind) && typeof page.body === 'string' && page.body.length <= MAX_DOC_CHARS && documentation + page.body.length <= MAX_ALL_DOC_CHARS ? { kind: page.kind, body: page.body, ...(canvasFile(page.file) ? { file: page.file } : {}) } : undefined;
 		documentation += doc?.body.length ?? 0;
 		const containerStyle = raw.containerStyle === 'icon' ? raw.containerStyle : undefined;
 		const colour = (hex: unknown) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : undefined;
 		const containerFill = colour(raw.containerFill);
 		const containerBorder = colour(raw.containerBorder);
-		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}) };
+		const canvasName = sanitizeShortText(raw.label, 200);
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize || containerStyle || containerFill || containerBorder || doc || canvasName) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}), ...(containerStyle ? { containerStyle } : {}), ...(containerFill ? { containerFill } : {}), ...(containerBorder ? { containerBorder } : {}), ...(doc ? { doc } : {}), ...(canvasName ? { label: canvasName } : {}) };
 			count++;
 		}
 	}
@@ -1138,37 +1167,6 @@ export interface CanvasNotice {
 	readonly message: string;
 }
 
-export interface CanvasRecoverySnapshot {
-	readonly snapshotId: string;
-	/** Unix time in milliseconds. */
-	readonly createdAt: number;
-	readonly fileName: string;
-	readonly bytes: number;
-	readonly sha256: string;
-}
-
-/** One Timeline step shown in the inspector. File names only. No file contents. */
-export interface CanvasHistoryStep {
-	readonly id: string;
-	readonly at: number;
-	readonly label: string;
-	readonly detail: string;
-	readonly added?: readonly string[];
-	readonly changed?: readonly string[];
-	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
-	readonly tag?: string;
-}
-
-/** Which graph the inspector is showing. A file graph is one file inside one architecture. */
-export interface CanvasHistoryScope {
-	readonly kind: 'architecture' | 'file';
-	readonly title: string;
-	readonly fileName?: string;
-	readonly restore: string;
-	/** `revisions`: steps are Restore Center revisions; the action opens a restore plan, not a one-step undo. */
-	readonly source?: 'revisions' | 'operations';
-}
-
 /** One row of the canvas session step list, mirrored to the Timeline. */
 export interface CanvasSessionStep {
 	readonly index: number;
@@ -1217,14 +1215,19 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 }
 
 export type ExtensionToWebviewMessage =
+	/** What a click asked for is done, so its control stops moving. */
+	| { readonly type: 'workDone'; readonly work: number }
 	/** What became of pasted Terraform. `addresses` are the resources that are now in the architecture. */
+	| { readonly type: 'cloudResources'; readonly data: CloudInventory }
+	| { readonly type: 'cloudImportReview'; readonly requestId: string; readonly answer: CloudImportAnswer }
+	/** Cloud Accounts and the command palette open the import here. */
+	| { readonly type: 'openCloudImport'; readonly provider?: CloudName }
 	| { readonly type: 'addTerraformResult'; readonly requestId: string; readonly ok: boolean; readonly message: string; readonly addresses?: readonly string[] }
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
-	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope; readonly message?: string }
 	| {
 		readonly type: 'graph';
 		readonly graph: CanvasGraphSnapshot;
@@ -1353,11 +1356,16 @@ export type ExtensionToWebviewMessage =
 	/** Open AI Studio and user comments pinned to resources; `null` hides the pins. Never part of undo history. */
 	| import('./studioAi.ts').StudioState
 	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
+	| { readonly type: 'buildDraft'; readonly data: import('./studioAi.ts').BuildDraft | null }
+	| { readonly type: 'changeAsks'; readonly data: import('./studioAi.ts').ChangeAsks }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
-	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks'] }
+	| { readonly type: 'canvasAgents'; readonly marks: CanvasAgents['marks']; readonly players: CanvasAgents['players'] }
 	/** An agent looks at the drawing or changes it, while the person's live switch is on. */
 	| ({ readonly type: 'agentCanvas'; readonly requestId: string } & AgentCanvasCall)
 	| ({ readonly type: 'canvasAnswer' } & CanvasAnswer)
+	| { readonly type: 'pageAnswer'; readonly answer: PageAnswer }
+	/** Project pages that this canvas shows. */
+	| ToCanvasPages
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1443,6 +1451,8 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
+	| { readonly type: 'placeReadyModule'; readonly architectureId: string; readonly reference: import('../modules/reference').ModuleReference }
+	| { readonly type: 'readyModuleMatches'; readonly query: string; readonly matches: string[] }
 	| {
 		readonly type: 'moduleInspection';
 		readonly modulePath: readonly string[];
@@ -1508,8 +1518,6 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'openTemplates';
 	}
 	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
-	| { readonly type: 'studioRestorePlan'; readonly requestId: number; readonly result: unknown }
-	| { readonly type: 'studioRestoreApplied'; readonly requestId: number; readonly ok: boolean }
 	| {
 		readonly type: 'exportResult';
 		readonly ok: boolean;
@@ -1518,6 +1526,11 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'focusModeChanged';
 		readonly active: boolean;
+	}
+	| {
+		/** Chosen in the Edit menu of the workbench. The page does what the shortcut does there. */
+		readonly type: 'editCommand';
+		readonly command: CanvasEditCommand;
 	}
 	| {
 		/** Ctrl+S / Cmd+S while the Studio has focus: save the canvas changes to the Terraform files. */
@@ -1561,26 +1574,31 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment' | 'checkCloudDrift' | 'explainDesign';
 
 export type WebviewToExtensionMessage =
 	/** Terraform pasted in the Studio, to join the .tf files as real resources. The host plans it and asks first. */
 	| { readonly type: 'addTerraform'; readonly requestId: string; readonly sourceRevision: string; readonly text: string }
+	| { readonly type: 'requestCloudResources'; readonly provider: CloudName; readonly region?: string; readonly refresh?: boolean }
+	/** Answered with `cloudImportReview`. Nothing is written. */
+	| { readonly type: 'importFromCloud'; readonly requestId: string; readonly sourceRevision: string; readonly request: CloudImportRequest }
+	/** Writes a reviewed import. Answered with `addTerraformResult`. */
+	| { readonly type: 'addCloudImport'; readonly requestId: string; readonly sourceRevision: string; readonly reviewId: string }
 	/** Several public values for one variables file, confirmed once. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'setMany'; name: string; file: string; revision: string; values: Readonly<Record<string, unknown>>; value?: undefined }
 	/** Whose resources are the ones deployed before each environment had its own state? The host asks the person. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'claimState'; name: string; file: string; revision?: undefined; value?: undefined }
-	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory' | 'copy'; name: string; file?: string; revision?: string; value?: unknown }
+	/** Has the service make and keep a password of this length. The answer never holds it, and neither does the one to `copy`. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'generate'; name: string; file?: string; revision?: undefined; value: 24 | 32 }
+	/** Has the service make an SSH key pair called `name`. Answered with the public half. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'sshKey'; name: string; file?: undefined; revision?: undefined; value: SshKeyAlgorithm }
+	/** Saves the private half of a public key in the person's .ssh folder. The host asks for a passphrase. */
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'saveSshKey'; name: string; file?: undefined; revision?: undefined; value: string }
 	| { readonly type: 'ready' }
-	| { readonly type: 'requestRecoveryHistory' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
-	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
-	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
-	| { readonly type: 'requestStudioRestore'; readonly requestId: number; readonly revisionId: string; readonly scope: 'full' | 'code' | 'canvas' | 'files'; readonly files: readonly string[] }
-	| { readonly type: 'applyStudioRestore'; readonly requestId: number; readonly planToken: string }
 	/** Compare one saved step's file with the file on disk. No step id opens the current file. */
-	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	/** Save with no architecture open: create one from the drawn files and keep the canvas layout. */
@@ -1604,7 +1622,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'canvasChecks'; readonly findings: readonly CanvasCheckFinding[] }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
-	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true }
+	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true; readonly allowSecrets?: true }
 	/** `auto`: written by Studio Auto mode, so history groups a typing session into one revision. */
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
@@ -1612,6 +1630,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'searchReadyModules'; readonly query: string }
 	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
@@ -1641,8 +1660,11 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
 	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
-	/** A page of the canvas that becomes a Markdown file among the project documents. */
-	| { readonly type: 'keepPage'; readonly page: KeptPage }
+	/** Pages of the canvas that are, or become, files among the project documents. */
+	| FromCanvasPages
+	/** The writing help inside a page. */
+	| { readonly type: 'pageAsk'; readonly ask: PageAsk }
+	| { readonly type: 'pageStop'; readonly id: string }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. `file` saves to its file, or asks for one. */
@@ -1666,6 +1688,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
 	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
+	/** The resource in its cloud portal, or the log there that says who changed it. */
+	| { readonly type: 'openCloudResource'; readonly address: string; readonly page: CloudPageKind }
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
 	| import('./studioAi.ts').StudioRequest
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
@@ -1868,6 +1892,7 @@ export function isValidExportFileName(value: unknown, format: ExportFormat): val
 		case 'markdown': return lower.endsWith('.md');
 		case 'html': return lower.endsWith('.html');
 		case 'bundle': return lower.endsWith('.zip');
+		case 'schema': return /\.(?:sql|dbml|mmd)$/.test(lower);
 		case 'bicep': return lower.endsWith('.bicep');
 		case 'arm': return lower.endsWith('.json');
 		case 'cloudformation':
@@ -2293,20 +2318,6 @@ export function isOpaqueRecoveryId(value: unknown): value is string {
 	return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 }
 
-/** A Timeline step id: a snapshot id, or an operation id such as `op-` or `trash-`. */
-export function isHistoryStepId(value: unknown): value is string {
-	return typeof value === 'string' && value.length > 0 && value.length <= 80 && /^[A-Za-z0-9_-]+$/.test(value);
-}
-
-function isHistoryCompareFile(value: unknown): value is string {
-	return typeof value === 'string'
-		&& /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(value)
-		&& !value.includes('..')
-		&& !value.toLowerCase().includes('.tfstate')
-		&& !value.toLowerCase().endsWith('.lock.hcl')
-		&& /\.(tf\.json|tf|tofu|tfvars)$/i.test(value);
-}
-
 /**
  * A VM size list belongs to the open architecture, not to one file revision.
  * Removing a NIC changes the source revision and must not throw the list away.
@@ -2328,40 +2339,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 	switch (value.type) {
 		case 'ready':
 			return { type: 'ready' };
-		case 'requestRecoveryHistory':
-			return { type: 'requestRecoveryHistory' };
 		case 'openRestoreCenter':
 			if (value.revisionId !== undefined && (typeof value.revisionId !== 'string' || !/^[0-9a-f]{32}$/.test(value.revisionId))) {
 				return undefined;
 			}
 			return { type: 'openRestoreCenter', ...(typeof value.revisionId === 'string' ? { revisionId: value.revisionId } : {}) };
-		case 'restoreRecoverySnapshot':
-			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
-		case 'revertHistoryStep':
-			return isHistoryStepId(value.stepId) ? { type: 'revertHistoryStep', stepId: value.stepId } : undefined;
-		case 'requestStudioRestore': {
-			const { requestId, revisionId, scope, files } = value;
-			return typeof requestId === 'number' && Number.isSafeInteger(requestId) && typeof revisionId === 'string' && /^[0-9a-f]{32}$/.test(revisionId)
-				&& (scope === 'full' || scope === 'code' || scope === 'canvas' || scope === 'files')
-				&& Array.isArray(files) && files.length <= 256 && files.every(file => typeof file === 'string' && /^[A-Za-z0-9][A-Za-z0-9._ -]{0,200}\.tf(\.json)?$/i.test(file) && !file.includes('..'))
-				? { type: 'requestStudioRestore', requestId, revisionId, scope, files } : undefined;
-		}
-		case 'applyStudioRestore':
-			return typeof value.requestId === 'number' && Number.isSafeInteger(value.requestId) && typeof value.planToken === 'string' && /^hist-[0-9a-f]{32}$/.test(value.planToken)
-				? { type: 'applyStudioRestore', requestId: value.requestId, planToken: value.planToken } : undefined;
-		case 'compareHistoryFile': {
-			if (!isHistoryCompareFile(value.fileName)) {
-				return undefined;
-			}
-			if (value.stepId !== undefined && !isHistoryStepId(value.stepId)) {
-				return undefined;
-			}
-			return {
-				type: 'compareHistoryFile',
-				fileName: value.fileName,
-				...(value.stepId === undefined ? {} : { stepId: value.stepId }),
-			};
-		}
 		case 'refresh':
 			return { type: 'refresh' };
 		case 'toggleFocusMode':
@@ -2395,15 +2377,39 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& typeof value.text === 'string' && value.text.trim().length > 0 && value.text.length <= MAX_PASTED_TERRAFORM
 				? { type: 'addTerraform', requestId: value.requestId, sourceRevision: value.sourceRevision, text: value.text }
 				: undefined;
+		case 'requestCloudResources':
+			return isCloudName(value.provider) && (value.region === undefined || (value.provider === 'aws' && isAwsRegion(value.region)))
+				? { type: value.type, provider: value.provider, ...(value.region !== undefined ? { region: value.region } : {}), ...(value.refresh === true ? { refresh: true } : {}) }
+				: undefined;
+		case 'importFromCloud': {
+			const request = isRecord(value.request) ? parseCloudImportRequest(value.request) : undefined;
+			return request && typeof value.requestId === 'string' && /^[\w-]{1,64}$/.test(value.requestId) && typeof value.sourceRevision === 'string' && /^[a-f0-9]{64}$/.test(value.sourceRevision)
+				? { type: value.type, requestId: value.requestId, sourceRevision: value.sourceRevision, request }
+				: undefined;
+		}
+		case 'addCloudImport':
+			return typeof value.requestId === 'string' && /^[\w-]{1,64}$/.test(value.requestId) && typeof value.sourceRevision === 'string' && /^[a-f0-9]{64}$/.test(value.sourceRevision)
+				&& typeof value.reviewId === 'string' && /^[a-f0-9]{24}$/.test(value.reviewId)
+				? { type: value.type, requestId: value.requestId, sourceRevision: value.sourceRevision, reviewId: value.reviewId }
+				: undefined;
 		case 'studioInput': {
 			const { requestId, sourceRevision, name, file, action, revision } = value;
 			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||
 				typeof sourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(sourceRevision) ||
 				typeof name !== 'string' || !/^[a-zA-Z_][\w-]{0,127}$/.test(name)) { return undefined; }
 			const base = { type: 'studioInput' as const, requestId, sourceRevision, name };
-			if (action === 'store' || action === 'forget' || action === 'inventory') {
-				if (value.value !== undefined || file !== undefined && (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))) { return undefined; }
-				return { ...base, action, ...(file ? { file } : {}) };
+			if (action === 'sshKey') { return file === undefined && SSH_KEY_NAME.test(name) && (value.value === 'ed25519' || value.value === 'rsa4096') ? { ...base, action, value: value.value } : undefined; }
+			if (action === 'saveSshKey') { return file === undefined && typeof value.value === 'string' && SSH_PUBLIC_KEY.test(value.value) ? { ...base, action, value: value.value } : undefined; }
+			if (action === 'generate') {
+				return (value.value === 24 || value.value === 32) && (file === undefined || typeof file === 'string' && /^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))
+					? { ...base, action, value: value.value, ...(file ? { file } : {}) } : undefined;
+			}
+			if (action === 'store' || action === 'forget' || action === 'inventory' || action === 'copy') {
+				// The person can type a secret in a field and have it sealed. Without a value the host asks for it.
+				const typed = action === 'store' && value.value !== undefined;
+				if (typed ? typeof value.value !== 'string' || !value.value.trim() || value.value.length > 1800 || value.value.includes('\0') : value.value !== undefined) { return undefined; }
+				if (file !== undefined && (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file))) { return undefined; }
+				return { ...base, action, ...(file ? { file } : {}), ...(typed ? { value: value.value } : {}) };
 			}
 			if (action === 'claimState') { return typeof file === 'string' && /^[\w-][\w.-]{0,230}\.tfvars(\.json)?$/.test(file) && value.value === undefined ? { ...base, action, file } : undefined; }
 			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
@@ -2498,6 +2504,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return {
 					type: 'requestDraftSavePreview', fileName: value.fileName, contents: value.contents,
 					...(value.focusedOnly === true ? { focusedOnly: true } : {}),
+					...(value.allowSecrets === true ? { allowSecrets: true } : {}),
 					...(typeof base === 'string' ? { baseContents: base } : {}),
 					...(Array.isArray(remove) && remove.length ? { removeAddresses: [...remove as string[]] } : {}),
 					...(Array.isArray(renames) && renames.length ? { renames: (renames as { from: string; to: string }[]).map(({ from, to }) => ({ from, to })) } : {}),
@@ -2542,6 +2549,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 					...(parsed.baseContents !== undefined ? { baseContents: parsed.baseContents } : {}),
 					...(parsed.removeAddresses ? { removeAddresses: parsed.removeAddresses } : {}),
 					...(parsed.renames ? { renames: parsed.renames } : {}),
+					...(parsed.allowSecrets ? { allowSecrets: true as const } : {}),
 				});
 			}
 			if (total > MAX_SAVE_ALL_CHARS) {
@@ -2592,6 +2600,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'requestModule', modulePath };
 		}
+		case 'searchReadyModules':
+			return typeof value.query === 'string' && value.query.length <= 300 && Object.keys(value).length === 2
+				? { type: 'searchReadyModules', query: value.query } : undefined;
 		case 'requestLiveRegions':
 			return (value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google') && Object.keys(value).length === 2
 				? { type: 'requestLiveRegions', provider: value.provider } : undefined;
@@ -2702,10 +2713,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return value.engine ? { type: 'requestEngineInitOffline', engine: value.engine } : { type: 'requestEngineInitOffline' };
 		}
-		case 'keepPage': {
-			const page = keptPage(value.page);
-			return page && { type: 'keepPage', page };
-		}
+		case 'pageAsk': { const ask = parsePageAsk(value.ask); return ask && { type: 'pageAsk', ask }; }
+		case 'pageStop': return pageAskId(value.id) ? { type: 'pageStop', id: value.id } : undefined;
+		case 'canvasPages': case 'canvasPageWrite': case 'canvasPageRename': case 'canvasPageOpen': case 'canvasPagePick': case 'keepPage': return fromCanvasPages(value);
 		case 'exportArtifact': {
 			if (
 				value.format !== 'svg'
@@ -2718,6 +2728,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.format !== 'cloudformation'
 				&& value.format !== 'k8s'
 				&& value.format !== 'bundle'
+				&& value.format !== 'schema'
 			) {
 				return undefined;
 			}
@@ -2781,6 +2792,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.action !== 'exportPortableBundle'
 				&& value.action !== 'upgradeProvider'
 				&& value.action !== 'openProviderLibrary'
+				&& value.action !== 'explainDesign'
 				&& value.action !== 'openTemplateLibrary'
 				&& value.action !== 'saveAsTemplate'
 				&& value.action !== 'deployArchitecture'
@@ -2862,6 +2874,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return { type: 'selectVarFile' };
 			}
 			return isValidVarFileName(value.varFile) ? { type: 'selectVarFile', varFile: value.varFile } : undefined;
+		case 'openCloudResource':
+			return typeof value.address === 'string' && value.address.length > 0 && value.address.length <= 512 && (value.page === 'resource' || value.page === 'activity') ? { type: 'openCloudResource', address: value.address, page: value.page } : undefined;
 		case 'openCloudAccounts': {
 			const provider = value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google' ? value.provider : undefined;
 			if (value.provider !== undefined && value.provider !== '' && !provider) {
@@ -2870,10 +2884,13 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'openCloudAccounts', ...(provider ? { provider } : {}) };
 		}
 		case 'studioRequest': {
-			const { scope, action, value: payload, version } = value;
-			if (typeof scope !== 'string' || scope.length > 2048 || typeof action !== 'string' || !/^(open|close|selection|model|send|stop|guide-[a-z]+|configureModels)$/.test(action)
+			const { scope, action, value: payload, version, answer, fields } = value;
+			const tags = value.tags === undefined ? [] : parseCanvasTags(value.tags);
+			if (!tags) { return undefined; }
+			if (typeof scope !== 'string' || scope.length > 2048 || typeof action !== 'string' || !STUDIO_ACTION.test(action)
+				|| answer !== undefined && (typeof answer !== 'string' || answer.length > 8000) || fields !== undefined && !isAnswerFields(fields)
 				|| typeof payload !== 'string' || payload.length > 8000 || typeof version !== 'number' || !Number.isSafeInteger(version)) { return undefined; }
-			return { type: 'studioRequest', scope, action, value: payload, version };
+			return { type: 'studioRequest', scope, action, value: payload, version, ...(answer === undefined ? {} : { answer }), ...(fields === undefined ? {} : { fields }), ...(tags.length ? { tags } : {}) };
 		}
 		case 'canvasComment':
 			return canvasCommentActions.includes(value.action as CanvasCommentAction) && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
@@ -2922,6 +2939,16 @@ function isValidVarFileName(value: unknown): value is string {
 		&& !value.includes('..')
 		&& !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
 		&& /\.tfvars(\.json)?$/i.test(value);
+}
+
+/** What the chat on the canvas can ask for. Its page is drawn by the extension, which checks every id again. */
+const STUDIO_ACTION = /^(open|close|selection|model|send|stop|guide|guide-[a-z]+|new|history|continue|branch|rewind|permission|question|questionSkip|changeShow|changeApply|changeDiscard|changeLater|changeUndo|restoreCenter|retry|quick|up|remove|resumeQueue|examStep|quizNew|quizLab|readyOpen|openDocument|papersOpen|papersAdd|comment[A-Z][a-z]+|configureModels|chooseModel|restart|openSide|mentions|compactChat|showContext|sendNow)$/;
+
+function isAnswerFields(value: unknown): value is Readonly<Record<string, string | readonly string[]>> {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }
+	const text = (item: unknown) => typeof item === 'string' && item.length <= 4000;
+	const entries = Object.entries(value);
+	return entries.length <= 40 && entries.every(([key, item]) => key.length <= 200 && (text(item) || Array.isArray(item) && item.length <= 40 && item.every(text)));
 }
 
 export interface GuidedPreview {

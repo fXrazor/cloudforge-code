@@ -21,9 +21,11 @@
 import type { Architecture, Resource } from './model.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
+import { copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { endpointElementId } from './connectionEndpoints.ts';
-import { inheritedDependencies, isResourceContainer, visualAncestors, visualParentId } from './resourceHierarchy.ts';
+import { drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, visualAncestors, visualParentId } from './resourceHierarchy.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export const LAYOUT = {
 	/** Width of a resource cell: the 140px label under the icon plus a little air. */
@@ -64,9 +66,8 @@ export function layoutPairs(architecture: Architecture): LayoutPair[] {
 		if (!seen.has(key)) { seen.add(key); pairs.push([before, after]); }
 	};
 	for (const connection of architecture.connections) {
-		const source = endpointElementId(connection.source); const target = endpointElementId(connection.target);
-		// A Terraform edge runs from the referencing resource to the one it references.
-		if (connection.origin?.kind === 'service') { add(target, source); } else { add(source, target); }
+		// A Terraform edge comes from the used resource as well (`orientServiceEdgesForCanvas`).
+		add(endpointElementId(connection.source), endpointElementId(connection.target));
 	}
 	for (const dependency of inheritedDependencies(architecture)) { add(dependency.source, dependency.target); }
 	return pairs;
@@ -152,14 +153,18 @@ interface Laid {
 	readonly children: Map<string, { x: number; y: number }>;
 }
 
-function leafBox(resource: Resource): Box {
-	const icon = resourceIconSize(resource);
-	return { width: Math.max(LAYOUT.cellWidth, icon + 108), height: LAYOUT.iconTop + icon + LAYOUT.labelHeight };
+/** The cell of one icon and its name. */
+const cellWidth = (icon: number) => Math.max(LAYOUT.cellWidth, icon + 108);
+
+/** A block that repeats takes the room of all its copies. The first one stands in the top left cell. */
+function leafBox(resource: Resource, architecture: Architecture): Box {
+	const icon = resourceIconSize(resource); const reach = copiesReach(resource, architecture, icon);
+	return { width: cellWidth(icon) + reach.x, height: LAYOUT.iconTop + icon + LAYOUT.labelHeight + reach.y };
 }
 
 function categoryKey(resource: Resource): string {
 	const type = typeOf(resource);
-	return (isResourceContainer(resource) ? '0' : '1') + (getDef(type)?.category ?? 'zz') + ' ' + type + ' ' + (resource.label || resource.name);
+	return (isResourceContainer(resource) ? '0' : '1') + (getDef(type)?.category ?? 'zz') + ' ' + type + ' ' + (resourceTitle(resource));
 }
 
 /**
@@ -342,6 +347,38 @@ function arrangeItems(
 	return { positions, width, height };
 }
 
+/**
+ * Places for a few elements that stand in the same container, by what uses what. Each keeps its size, and a container
+ * keeps its contents as they are. The group stays where its top left corner was.
+ */
+export function arrangeTogether(architecture: Architecture, ids: readonly string[], pairs: readonly LayoutPair[] = layoutPairs(architecture)): Map<string, { x: number; y: number }> {
+	const members = architecture.resources.filter(resource => ids.includes(resource.id));
+	const box = (resource: Resource): Box => {
+		if (!isResourceContainer(resource)) { return leafBox(resource, architecture); }
+		const drawn = drawnDimensions(architecture, resource, 'visual');
+		return isIconContainer(resource) ? { width: cellWidth(drawn.width), height: LAYOUT.iconTop + drawn.height + LAYOUT.labelHeight } : drawn;
+	};
+	/** From the corner of a cell to the icon in it. A box fills its cell. */
+	const inset = (resource: Resource) => {
+		if (isResourceContainer(resource) && !isIconContainer(resource)) { return { x: 0, y: 0 }; }
+		const icon = isResourceContainer(resource) ? drawnDimensions(architecture, resource, 'visual').width : resourceIconSize(resource);
+		return { x: Math.round((cellWidth(icon) - icon) / 2), y: LAYOUT.iconTop };
+	};
+	const owner = new Map<string, string>(); const chosen = new Set(ids); const boxes = new Map(members.map(member => [member.id, box(member)]));
+	const anchors = new Map<string, Map<string, { x: number; y: number }>>(members.map(member => { const size = boxes.get(member.id)!; return [member.id, new Map([[member.id, { x: size.width / 2, y: size.height / 2 }]])]; }));
+	for (const resource of architecture.resources) {
+		const top = chosen.has(resource.id) ? resource : visualAncestors(architecture, resource).find(parent => chosen.has(parent.id)); if (!top) { continue; }
+		owner.set(resource.id, top.id); if (top === resource) { continue; }
+		const icon = resourceIconSize(resource) / 2; const from = top.positions.visual; const at = resource.positions.visual;
+		anchors.get(top.id)?.set(resource.id, { x: at.x - from.x + icon, y: at.y - from.y + icon });
+	}
+	const links = pairs.flatMap(([before, after]) => { const from = owner.get(before); const to = owner.get(after); return from && to && from !== to ? [{ from, fromAnchor: before, to, toAnchor: after }] : []; });
+	const { positions } = arrangeItems(members.map(member => ({ id: member.id, box: boxes.get(member.id)!, key: categoryKey(member), anchors: anchors.get(member.id)! })), links);
+	const corner = (axis: 'x' | 'y') => Math.min(...members.map(member => member.positions.visual[axis] - inset(member)[axis]));
+	const origin = { x: corner('x'), y: corner('y') };
+	return new Map(members.map(member => { const at = positions.get(member.id)!; const by = inset(member); return [member.id, { x: Math.round(origin.x + at.x + by.x), y: Math.round(origin.y + at.y + by.y) }]; }));
+}
+
 export interface ArrangeOptions {
 	/** Top-left corner for the arranged diagram. Default: where the resources start now, or 60,60. */
 	readonly origin?: { x: number; y: number };
@@ -379,8 +416,8 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 	const layout = (resource: Resource): Laid => {
 		const known = laid.get(resource.id); if (known) { return known; }
 		if (!isResourceContainer(resource)) {
-			const box = leafBox(resource);
-			const result: Laid = { box, anchors: new Map([[resource.id, { x: box.width / 2, y: LAYOUT.iconTop + resourceIconSize(resource) / 2 }]]), children: new Map() };
+			const box = leafBox(resource, architecture); const icon = resourceIconSize(resource);
+			const result: Laid = { box, anchors: new Map([[resource.id, { x: cellWidth(icon) / 2, y: LAYOUT.iconTop + icon / 2 }]]), children: new Map() };
 			laid.set(resource.id, result); return result;
 		}
 		const inside = children.get(resource.id) ?? [];
@@ -425,7 +462,7 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 	const place = (resource: Resource, x: number, y: number) => {
 		const result = laid.get(resource.id)!;
 		const icon = isResourceContainer(resource) ? 0 : resourceIconSize(resource);
-		const position = isResourceContainer(resource) ? { x, y } : { x: x + Math.round((result.box.width - icon) / 2), y: y + LAYOUT.iconTop };
+		const position = isResourceContainer(resource) ? { x, y } : { x: x + Math.round((cellWidth(icon) - icon) / 2), y: y + LAYOUT.iconTop };
 		const updated: Resource = { ...resource, positions: { visual: { ...position }, technical: { ...position } }, ...(isResourceContainer(resource) ? { containerSize: { ...result.box } } : {}) };
 		next.set(resource.id, updated);
 		for (const child of children.get(resource.id) ?? []) {

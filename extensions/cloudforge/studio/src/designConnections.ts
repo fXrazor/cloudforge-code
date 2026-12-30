@@ -10,10 +10,11 @@ import { floatingAnchors, type ElementBox } from './connectionGeometry.ts';
 import { isFloating } from './designEdgePresentation.ts';
 import type { DesignConnection } from './model.ts';
 import type { Position as SidePosition } from '@xyflow/react';
+import { resourceTitle } from './resourceNaming.ts';
 
 export function connectableElements(architecture: Architecture) {
 	return [
-		...architecture.resources.map(resource => ({ id: resource.id, label: resource.label || resource.name, kind: 'resource' })),
+		...architecture.resources.map(resource => ({ id: resource.id, label: resourceTitle(resource, architecture), kind: 'resource' })),
 		...architecture.items.filter(item => item.kind !== 'frame').map(item => ({ id: item.id, label: item.text || 'Untitled ' + item.kind, kind: item.kind }))
 	];
 }

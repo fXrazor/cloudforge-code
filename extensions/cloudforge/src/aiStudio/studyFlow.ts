@@ -11,7 +11,8 @@
 import { asData } from '../learning/asData.ts';
 import { conceptHints, findConcept, solve, wordHint } from '../learning/conceptRules.ts';
 import { labConcept } from '../learning/studyLab.ts';
-import { MAX_QUESTIONS, parseAgentQuiz, parseModelQuiz, parseQuizSource, pickQuestions, quizPrompt, type QuizQuestion } from '../learning/quiz.ts';
+import { agreed, BATCH, keyOf, MAX_WRITTEN, onlyKnown, pickShapes, pickSubject, readWritten, secondLookPrompt, writePrompt, writtenDocument, type Assignment, type Level, type Written } from '../learning/questionWriter.ts';
+import { parseAgentQuiz, parseQuizSource, shuffled, type QuizQuestion, type QuizSource } from '../learning/quiz.ts';
 import {
 	answerText, complete, IMPORT_FAILURES, isRecord, parseAnswer, parseProfile, profileText, questionText, quizDocument, readEdit, weakDomains,
 	type BankQuestions, type Certification, type CertificationProgress, type ImportState, type SessionSummary, type StudyAnswer, type StudyBank, type StudyItem, type StudyMode, type StudyPick, type StudyProfile, type StudyQuestion, type StudySession
@@ -23,16 +24,16 @@ export interface StudyHost {
 	call<T>(op: string, params?: Record<string, unknown>): Promise<T>;
 	/** Lets the person choose a document and starts reading it; undefined when they changed their mind. */
 	importFile(): Promise<{ readonly importId: string } | undefined>;
-	/** Official documentation for a text. */
-	pages(query: string): Promise<readonly Page[]>;
+	/** Official documentation for a text; `tokens` asks for more of it than the tutor gets. */
+	pages(query: string, tokens?: number): Promise<readonly Page[]>;
 	confirm(message: string, yes: string): Promise<boolean>;
 	/** The model that writes questions and checks answers, by name. */
 	model(): string | undefined;
 	ask(prompt: string, signal: AbortSignal): Promise<string>;
 	labs(): readonly { readonly id: string; readonly name: string }[];
 	architecture(): { readonly name: string; readonly addresses: readonly string[]; readonly relations: readonly string[] } | undefined;
-	/** Questions of one template, or of every template mapped to an exam. */
-	templateQuestions(source: { readonly template: string } | { readonly exam: string }): Promise<{ readonly name: string; readonly questions: readonly QuizQuestion[] }>;
+	/** What a template teaches, to write questions about. */
+	lab(template: string): Promise<{ readonly name: string; readonly about: string; readonly exam?: string } | undefined>;
 	/** Sends a message to the chat beside the question. */
 	tutor(message: string): Promise<void>;
 	/** Builds a practice architecture from the question on the canvas, with the answer in it once that was shown. False when nothing was built. */
@@ -54,6 +55,8 @@ export interface Draft {
 	readonly questions: readonly StudyQuestion[];
 	readonly withKey: ReadonlySet<string>;
 	readonly alreadySaved: Readonly<Record<string, string>>;
+	/** Parts of its own text that questions can be written about. */
+	readonly passages: number;
 	readonly certification?: { readonly id: string; readonly confidence: number };
 	readonly changes: ReadonlyMap<string, DraftChange>;
 	/** Only once the person asked to see them. */
@@ -63,7 +66,9 @@ export interface Draft {
 }
 
 export type Screen =
-	| { readonly at: 'home' | 'profile' }
+	/** `source` is what the form for new questions starts with. */
+	| { readonly at: 'home'; readonly source?: QuizSource }
+	| { readonly at: 'profile' }
 	| { readonly at: 'paste'; readonly bankId?: string }
 	| { readonly at: 'start'; readonly bankId: string; readonly mode: StudyMode; readonly pick: StudyPick; readonly domain?: string }
 	| { readonly at: 'reading'; readonly importId: string; readonly bankId?: string; readonly pages: number; readonly of: number }
@@ -78,6 +83,8 @@ export interface StudyState {
 	readonly problem?: string;
 	readonly done?: string;
 	readonly banks: readonly StudyBank[];
+	/** Banks with the questions CloudForge used to bring. */
+	readonly oldBanks: number;
 	readonly sessions: readonly SessionSummary[];
 	readonly progress: readonly CertificationProgress[];
 	readonly certifications: readonly Certification[];
@@ -96,10 +103,31 @@ export interface StudyState {
 }
 
 const POLL_MS = 400;
+/** Enough pages to write five questions from; a check of one answer needs less. */
+const WRITING_TOKENS = 4000;
+const PASSAGES_AT_ONCE = 3;
+/** What the built-in question banks of December 2026 were called. CloudForge brings no questions of its own any more. */
+const BUILT_IN = 'Written by CloudForge';
+const byCloudForge = (bank: StudyBank) => !!bank.documents?.length && bank.documents.every(name => name === BUILT_IN);
+
+/** Where new questions come from and go to. */
+interface Writing {
+	readonly bank: string;
+	readonly bankId?: string;
+	readonly certification?: string;
+	readonly count: number;
+	/** What the next five are about. Undefined when there is nothing more to ask about. */
+	next(): Promise<Omit<Assignment, 'before' | 'shapes' | 'level'> | undefined>;
+	readonly level: Level;
+	readonly known?: ReadonlySet<string>;
+}
 const str = (value: unknown, limit = 20_000): string => typeof value === 'string' ? value.slice(0, limit).trim() : '';
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : typeof value === 'string' && value ? [value] : [];
 const place = (item: StudyItem) => `${item.bankId}/${item.question?.id}`;
 type Fields = Readonly<Record<string, unknown>>;
+const starts = (scenario: string, question: string) => `${scenario} ${question}`.replaceAll(/\s+/g, ' ').trim().slice(0, 160);
+const countOf = (value: unknown) => Math.min(MAX_WRITTEN, Math.max(1, Math.round(Number(value)) || 10));
+const levelOf = (value: unknown): Level => value === 'harder' ? 'harder' : 'exam';
 
 export class StudyFlow {
 	private screen: Screen = { at: 'home' };
@@ -130,7 +158,7 @@ export class StudyFlow {
 		const item = this.item;
 		const hints = item?.question ? this.hintsOf(item) : [];
 		return {
-			screen: this.screen, busy: this.busy, problem: this.problem, done: this.done, banks: this.banks, sessions: this.sessions, progress: this.progress,
+			screen: this.screen, busy: this.busy, problem: this.problem, done: this.done, banks: this.banks.filter(bank => !byCloudForge(bank)), oldBanks: this.banks.filter(byCloudForge).length, sessions: this.sessions, progress: this.progress,
 			certifications: this.certifications, profile: this.profile, model: this.host.model(), labs: this.host.labs(),
 			architecture: this.host.architecture()?.addresses.length ? this.host.architecture()?.name : undefined,
 			draftAnswer: this.drafts.get(this.draftKey)?.answer ?? item?.answer ?? undefined,
@@ -274,12 +302,13 @@ export class StudyFlow {
 		return next;
 	}
 
-	// ----- quizzes CloudForge or a model writes: they become questions in a bank, so there is one engine
+	// ----- new questions: they become questions in a bank, so there is one engine
 
-	/** Opens the tab at a template's own quiz, or where it was. */
+	/** Opens the tab with new questions about a template, or where it was. */
 	async quizFor(template?: string): Promise<void> {
 		await this.open();
-		if (template) { await this.quick(`lab:${template}`); }
+		const source = template && parseQuizSource(`lab:${template}`);
+		if (source) { await this.writeAbout(source, '', 5, 'exam'); }
 	}
 
 	/** A question pasted in the chat, into the import review. */
@@ -295,42 +324,149 @@ export class StudyFlow {
 		const quiz = parseAgentQuiz(value, this.random);
 		if (!quiz) { return; }
 		await this.open();
-		await this.run('Opening your quiz…', () => this.take(quiz.title, quiz.note, quiz.questions, true));
+		await this.run('Opening your quiz…', () => this.take(quiz.title, quiz.note, quiz.questions));
 	}
 
-	private async quick(value: string): Promise<void> {
-		const source = parseQuizSource(value);
-		if (!source) { return; }
-		if (source !== 'architecture') {
-			const id = source.slice(source.indexOf(':') + 1);
-			return this.run('Opening the questions…', async () => {
-				const { name, questions } = await this.host.templateQuestions(source.startsWith('lab:') ? { template: id } : { exam: id });
-				if (!questions.length) { throw new Error('There are no questions for this yet. Choose something else.'); }
-				const exam = source.startsWith('exam:');
-				// An exam's bank gets every question, so the practice after this one has new ones.
-				await this.take(exam ? `CloudForge questions: ${name}` : name, 'Written by CloudForge', exam ? questions : pickQuestions(questions, MAX_QUESTIONS, this.random), false, exam ? { certification: id, count: 10 } : {});
-			});
-		}
-		const architecture = this.host.architecture();
+	private async writeAbout(source: QuizSource, topic: string, count: number, level: Level): Promise<void> {
 		const model = this.host.model();
-		if (!architecture?.addresses.length) { this.problem = 'Open an architecture with resources first.'; this.host.changed(); return; }
-		if (!model) { this.problem = 'Connect a model first, or choose a lab or an exam. Those questions need no model.'; this.host.changed(); return; }
-		if (!await this.host.confirm(`Send the resource names and connections of ${architecture.name} to ${model} to write a quiz? No Terraform text or values are sent.`, 'Write the quiz')) { return; }
-		await this.run(`${model} is writing questions about ${architecture.name}…`, async signal => {
-			const { questions } = parseModelQuiz(await this.host.ask(quizPrompt({ count: 10, ...architecture }), signal), new Set(architecture.addresses));
-			if (signal.aborted) { return; }
-			if (questions.length < 3) { throw new Error(`${model} did not return usable questions. Try again, or choose another model.`); }
-			await this.take(`Quizzes about ${architecture.name}`, `Written by ${model}`, questions, true);
-		}, true);
+		const say = (problem: string) => { this.go({ at: 'home', source }); this.problem = problem; this.host.changed(); };
+		if (!model) { return say('Connect a model first. It writes the questions, new ones each time.'); }
+		if (source === 'topic' && !topic) { return say('Type a topic first, such as private endpoints.'); }
+		const architecture = source === 'architecture' ? this.host.architecture() : undefined;
+		if (source === 'architecture') {
+			if (!architecture?.addresses.length) { return say('Open an architecture with resources first.'); }
+			if (!await this.host.confirm(`Send the resource names and connections of ${architecture.name} to ${model} to write questions? No Terraform text or values are sent.`, 'Write questions')) { return; }
+		}
+		await this.write(async (): Promise<Writing> => {
+			const id = source.slice(source.indexOf(':') + 1);
+			const lab = source.startsWith('lab:') ? await this.host.lab(id) : undefined;
+			const certification = this.certifications.find(c => c.id === (source.startsWith('exam:') ? id : lab?.exam));
+			if (source.startsWith('lab:') && !lab) { throw new Error('This template could not be read. Choose something else.'); }
+			const topics = topic ? [topic] : undefined;
+			const search = (query: string) => this.host.pages(query, WRITING_TOKENS);
+			const common = { count, level, ...(certification ? { certification: certification.id } : {}) };
+			if (lab) { return { ...common, bank: `${lab.name}: written by AI`, next: async () => ({ about: `the lab "${lab.name}"`, material: lab.about, topics, domains: certification?.domains.map(d => d.name), pages: await search(`${topic} ${lab.name}. ${lab.about}`.trim()) }) }; }
+			if (architecture) {
+				const types = [...new Set(architecture.addresses.map(address => address.replace(/^data\./, '').split('.')[0]))];
+				return {
+					...common, bank: `${architecture.name}: written by AI`, known: new Set(architecture.addresses),
+					next: async () => ({ about: `the architecture "${architecture.name}"`, material: [`Resources: ${architecture.addresses.slice(0, 200).join(', ')}`, architecture.relations.length ? `Connections: ${architecture.relations.slice(0, 200).join('; ')}` : ''].filter(line => line).join('\n'), topics, pages: await search(`${topic} ${shuffled(types, this.random).slice(0, 3).join(' ').replaceAll('_', ' ')}`.trim()) })
+				};
+			}
+			if (!certification) { return { ...common, bank: `${topic}: written by AI`, next: async () => ({ about: topic, topics, pages: await search(topic) }) }; }
+			return {
+				...common, bank: `${certification.code}: written by AI`,
+				next: async () => {
+					const subject = topic ? undefined : pickSubject(certification, this.progress, this.random);
+					const about = topics ?? subject?.topics ?? [];
+					return { about: `the exam ${certification.code}, ${certification.name}`, topics: about, domains: subject ? [subject.domain] : certification.domains.map(d => d.name), pages: await search(`${certification.name}: ${about.join(', ')}${subject ? ` (${subject.domain})` : ''}`) };
+				}
+			};
+		});
 	}
 
-	private async take(name: string, document: string, questions: readonly QuizQuestion[], byModel: boolean, options: { certification?: string; count?: number } = {}): Promise<void> {
+	/** New questions about the document under review. What was found in it stays there to be saved. */
+	private async writeFromDocument(draft: Draft, fields: Fields): Promise<void> {
+		const model = this.host.model();
+		if (!model) { this.problem = 'Connect a model first. It writes the questions from your document.'; this.host.changed(); return; }
+		const count = countOf(fields.count);
+		if (!await this.host.confirm(`Send parts of ${draft.document} to ${model} to write ${count} questions? The rest of the document stays on this computer.`, 'Write questions')) { return; }
+		const certification = str(fields.certification, 40);
+		const places = shuffled(Array.from({ length: draft.passages }, (_, i) => i), this.random);
+		let at = 0;
+		const written = await this.write(async () => ({
+			bank: str(fields.name, 160) || draft.document, bankId: draft.bankId, count, level: levelOf(fields.level), ...(certification ? { certification } : {}),
+			next: async () => {
+				// A short document is gone through again: the questions so far are named, so new ones differ.
+				if (at >= places.length * 3) { return undefined; }
+				const these = [...new Set(Array.from({ length: PASSAGES_AT_ONCE }, () => places[at++ % places.length]))];
+				const { passages } = await this.host.call<{ passages: { page: number; text: string }[] }>('importPassages', { importId: draft.importId, places: these });
+				return {
+					about: `what the document "${draft.document}" says`, domains: this.certifications.find(c => c.id === certification)?.domains.map(d => d.name),
+					pages: passages.map(({ page, text }, i) => ({ title: /\.pdf$/i.test(draft.document) ? `Page ${page} of ${draft.document}` : draft.document, url: `document:${these[i]}`, text }))
+				};
+			}
+		}), draft.questions.length === 0);
+		if (written && this.screen.at === 'review') { this.screen = { at: 'review', draft: { ...this.screen.draft, bankId: written } }; this.host.changed(); }
+	}
+
+	/**
+	 * Has the model write questions, five at a time, until there are enough. Each five are saved once they are checked,
+	 * so Stop keeps what is there. Gives back the bank they went to.
+	 */
+	private async write(plan: () => Promise<Writing>, open = true): Promise<string | undefined> {
+		const model = this.host.model()!;
+		let bankId: string | undefined;
+		await this.run(`${model} is writing questions…`, async signal => {
+			const work = await plan();
+			await this.refresh();
+			bankId = work.bankId ?? this.banks.find(bank => bank.name === work.bank && !bank.damaged)?.id;
+			const before = bankId ? (await this.host.call<BankQuestions>('questions', { bankId })).questions.map(row => starts(row.scenario, row.text)) : [];
+			const made: string[] = [];
+			let unproven = 0;
+			let failed: unknown;
+			// A small model gets a few more tries, never an endless loop.
+			for (let left = Math.ceil(work.count / BATCH) * 2 + 1; left > 0 && made.length < work.count && !signal.aborted; left--) {
+				this.busy = { text: `${model} is writing questions: ${made.length} of ${work.count} written and checked…`, stop: true };
+				this.host.changed();
+				const next = await work.next();
+				if (!next || signal.aborted) { break; }
+				const assignment: Assignment = { ...next, level: work.level, before: before.slice(-30), shapes: pickShapes(Math.min(BATCH, work.count - made.length), this.random) };
+				let good: Written[];
+				try {
+					const written = readWritten(await this.host.ask(writePrompt(assignment, this.random), signal), assignment, this.random).filter(question => !work.known || onlyKnown(question, work.known));
+					good = written.length && !signal.aborted ? agreed(await this.host.ask(secondLookPrompt(written, assignment.pages, assignment.material), signal), written).slice(0, work.count - made.length) : [];
+				} catch (error) {
+					// What was saved before stays; a model that does not answer twice will not the third time.
+					if (failed || signal.aborted) { break; }
+					failed = error;
+					continue;
+				}
+				if (!good.length || signal.aborted) { continue; }
+				const saved = await this.keep(good, `Written by ${model}`, { name: work.bank, bankId, certification: work.certification });
+				bankId = saved.bankId;
+				made.push(...saved.ids);
+				unproven += good.filter(question => !question.evidence).length;
+				before.push(...good.map(question => starts(question.scenario, question.question)));
+			}
+			if (!made.length) {
+				if (signal.aborted) { return; }
+				throw failed ?? new Error(`${model} wrote no question that held up when it was checked. Try again, choose another topic, or a larger model.`);
+			}
+			await this.refresh();
+			const less = made.length < work.count ? ` ${work.count - made.length} fewer than asked: the others did not hold up when they were checked, or you stopped.` : '';
+			const loose = unproven ? ` No official page was found for ${unproven === made.length ? 'them' : unproven}, so those answers are the model's own view.` : '';
+			// Stop ends the writing, not the quiz.
+			if (this.screen.at !== 'home' && this.screen.at !== 'review') { return; }
+			if (open) { await this.begin({ mode: this.profile.hints ? 'guided' : 'practice', banks: [bankId], questions: made }); }
+			this.done = open ? less + loose && `${made.length} new questions.${less}${loose}` : `${made.length} new questions saved in "${work.bank}".${less}${loose} The questions found in the document are still here to save.`;
+		}, true);
+		return bankId;
+	}
+
+	/** Puts written questions in a bank, with the sentence that settles each one where that is on an official page. */
+	private async keep(questions: readonly Written[], document: string, to: { readonly name: string; readonly bankId?: string; readonly certification?: string }): Promise<{ readonly bankId: string; readonly ids: readonly string[] }> {
+		const { importId } = await this.host.call<{ importId: string }>('importText', { name: document.slice(0, 200), text: writtenDocument(questions), byModel: true });
+		const read = await this.host.call<ImportState>('readImport', { importId });
+		const drafts = read.state === 'ready' ? read.questions : [];
+		const known = to.certification && this.certifications.some(c => c.id === to.certification) ? { certification: to.certification } : {};
+		const saved = await this.host.call<{ bankId: string; questionIds: Record<string, string> }>('saveImport', { importId, name: to.name.slice(0, 160), ...known, ...(to.bankId ? { bankId: to.bankId } : {}) });
+		for (const [i, question] of questions.entries()) {
+			const id = drafts.length === questions.length ? saved.questionIds[drafts[i].id] : undefined;
+			if (id && question.evidence?.url.startsWith('https://')) {
+				// The question is good without this mark, so a failure here is not worth losing it for.
+				await this.host.call('check', { bankId: saved.bankId, questionId: id, answer: keyOf(question), note: '', evidence: [question.evidence] }).catch(() => undefined);
+			}
+		}
+		return { bankId: saved.bankId, ids: Object.values(saved.questionIds) };
+	}
+
+	private async take(name: string, document: string, questions: readonly QuizQuestion[]): Promise<void> {
 		await this.refresh();
-		const { importId } = await this.host.call<{ importId: string }>('importText', { name: document.slice(0, 200), text: quizDocument(questions), byModel });
-		const known = options.certification && this.certifications.some(c => c.id === options.certification) ? { certification: options.certification } : {};
+		const { importId } = await this.host.call<{ importId: string }>('importText', { name: document.slice(0, 200), text: quizDocument(questions), byModel: true });
 		const bank = this.banks.find(bank => bank.name === name && !bank.damaged);
-		const saved = await this.host.call<{ bankId: string; questionIds: Record<string, string> }>('saveImport', { importId, name: name.slice(0, 160), ...known, ...(bank ? { bankId: bank.id } : {}) });
-		await this.begin({ mode: this.profile.hints ? 'guided' : 'practice', banks: [saved.bankId], ...(options.count ? { pick: bank?.seen ? 'weak' : 'all', count: options.count, shuffle: true } : { questions: Object.values(saved.questionIds) }) });
+		const saved = await this.host.call<{ bankId: string; questionIds: Record<string, string> }>('saveImport', { importId, name: name.slice(0, 160), ...(bank ? { bankId: bank.id } : {}) });
+		await this.begin({ mode: this.profile.hints ? 'guided' : 'practice', banks: [saved.bankId], questions: Object.values(saved.questionIds) });
 	}
 
 	private async begin(plan: Record<string, unknown>): Promise<void> {
@@ -364,7 +500,7 @@ export class StudyFlow {
 				const alreadySaved = read.alreadySaved ?? {};
 				this.screen = {
 					at: 'review', draft: {
-						importId, bankId, document: read.document, questions, withKey: new Set(read.withKey), alreadySaved, ...(read.certification ? { certification: read.certification } : {}),
+						importId, bankId, document: read.document, questions, withKey: new Set(read.withKey), alreadySaved, passages: read.passages ?? 0, ...(read.certification ? { certification: read.certification } : {}),
 						// The same question twice is saved once. The service sees to that too; here it is said.
 						changes: new Map(questions.flatMap(q => alreadySaved[q.id] || q.problems.includes('duplicate') ? [[q.id, { skip: true }]] : []))
 					}
@@ -503,7 +639,15 @@ export class StudyFlow {
 				return;
 			}
 			case 'studyStop': this.working?.abort(); this.busy = undefined; if (screen.at === 'reading') { this.go({ at: 'home' }); } break;
-			case 'studyQuick': return this.quick(id ?? str(fields.source, 200));
+			case 'studyWrite': {
+				const source = parseQuizSource(fields.source);
+				return source ? this.writeAbout(source, str(fields.topic, 200), countOf(fields.count), levelOf(fields.level)) : undefined;
+			}
+			case 'studyRemoveOld': {
+				const old = this.banks.filter(byCloudForge);
+				if (!old.length || !await this.host.confirm(`Delete the ${old.reduce((sum, bank) => sum + bank.questions, 0)} questions CloudForge used to bring, with your progress on them? This cannot be undone.`, 'Delete')) { return; }
+				return this.run(undefined, async () => { for (const bank of old) { await this.host.call('deleteBank', { bankId: bank.id }); } await this.home(); });
+			}
 			case 'studyStart': if (id) { this.go({ at: 'start', bankId: id, mode: this.profile.hints === false ? 'practice' : 'guided', pick: str(fields.pick) as StudyPick || 'all' }); } break;
 			case 'studyMode': if (screen.at === 'start') { this.screen = { ...screen, mode: id as StudyMode }; } break;
 			case 'studyBegin': if (screen.at === 'start') { return this.run(undefined, () => this.begin(this.plan(screen.bankId, fields))); } return;
@@ -573,6 +717,7 @@ export class StudyFlow {
 				return true;
 			}
 			case 'studySaveImport': await this.save(fields); return true;
+			case 'studyWriteFrom': await this.writeFromDocument(draft, fields); return true;
 			case 'studyHome': void this.host.call('cancelImport', { importId: draft.importId }).catch(() => undefined); return false;
 			default: return false;
 		}

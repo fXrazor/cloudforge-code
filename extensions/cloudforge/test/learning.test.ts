@@ -19,7 +19,10 @@ import {
 	parseMcpGrantsList,
 	parseSkillsList,
 	parseTopologyBlueprint,
-	parseTopologyBlueprintList
+	parseTopologyBlueprintList,
+	renderAiConnections,
+	removedBlocks,
+	touchedBlocks
 } from '../src/learning/model.ts';
 
 test('parses baked-in skills list and rejects malformed entries', () => {
@@ -411,6 +414,8 @@ test('validates AI Models & Auth studio messages and renders models tab', () => 
 	assert.deepEqual(parseLearningStudioMessage({ type: 'switchTab', tab: 'models' }), { type: 'switchTab', tab: 'models' });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'connectAiProvider', providerId: 'github-models' }), { type: 'connectAiProvider', providerId: 'github-models' });
 	assert.deepEqual(parseLearningStudioMessage({ type: 'scanLocalModels' }), { type: 'scanLocalModels' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'aiConnection', action: 'check' }), { type: 'aiConnection', action: 'check' });
+	assert.equal(parseLearningStudioMessage({ type: 'aiConnection', action: 'rm' }), undefined);
 	assert.deepEqual(parseLearningStudioMessage({
 		type: 'addCustomModel',
 		id: 'qwen2.5-coder:14b',
@@ -475,4 +480,119 @@ test('validates AI Models & Auth studio messages and renders models tab', () => 
 	assert.ok(html.includes('Scan Ollama &amp; LM Studio'));
 	assert.ok(html.includes('Qwen Local'));
 	assert.ok(html.includes('id="custom-model-form"'));
+});
+
+test('the agent settings show each sign-in, what is wrong with it, and why the AI did not start', () => {
+	const claude = { id: 'claude' as const, providerID: 'claude-agent', name: 'Claude', connected: true };
+	const ready = renderAiConnections({ engine: { state: 'ready' }, accounts: [claude], subscriptions: true, model: 'Claude · <Opus>' });
+	assert.match(ready, /Claude Code<\/strong> <span[^>]*>Connected/);
+	assert.match(ready, /Codex \(ChatGPT\)<\/strong> <span[^>]*>Not connected/);
+	assert.match(ready, /data-id="signInChatGPT"/);
+	assert.doesNotMatch(ready, /<Opus>|claudeLogin/);
+	const broken = renderAiConnections({ engine: { state: 'failed', message: '<port>' }, accounts: [{ ...claude, problem: { message: 'Run <x>' } }], subscriptions: true });
+	assert.match(broken, /&lt;port&gt;/);
+	assert.match(broken, /Run &lt;x&gt;/);
+	assert.match(broken, /data-id="claudeLogin"/);
+	assert.doesNotMatch(renderAiConnections({ engine: { state: 'ready' }, accounts: [], subscriptions: false }), /signInChatGPT/);
+	const agents = renderAiConnections({ engine: { state: 'ready' }, accounts: [], subscriptions: true, helper: 'Fast <one>', ownAgents: ['cost-adviser', '<x>'], agentsState: 'ready', detectedAgents: ['Claude Code', 'Codex', '<bad>'] });
+	assert.match(agents, /Fast &lt;one&gt;/);
+	assert.match(agents, /cost-adviser, &lt;x&gt;\./);
+	assert.match(agents, /CloudForge Agents \(multi-agent window\)<\/strong> <span[^>]*>Ready/);
+	assert.match(agents, /Claude Code, Codex, &lt;bad&gt;/);
+	assert.match(agents, /data-id="openAgents"/);
+	assert.match(ready, /The model of the chat/);
+	assert.match(ready, /Google AI Ultra plan<\/strong>.*data-id="signInGoogle"/);
+	assert.match(ready, /GitHub Copilot<\/strong>.*data-id="signInCopilot"/);
+	assert.match(ready, /OpenCode<\/strong>.*data-id="signInOpenCode"/);
+	const googleConnected = renderAiConnections({
+		engine: { state: 'ready' },
+		accounts: [{ id: 'google', providerID: 'google-ai-plan', name: 'Google AI Ultra plan', connected: true, label: 'dale@example.com' }],
+		subscriptions: true
+	});
+	assert.match(googleConnected, /Google AI Ultra plan<\/strong> <span[^>]*>Connected/);
+	assert.match(googleConnected, /Signed in as dale@example\.com/);
+	assert.match(googleConnected, /data-id="disconnectGoogle"/);
+});
+
+test('providers view groups connected, popular, and more providers, and preferences validates settings', () => {
+	const html = buildLearningStudioHtml({
+		activeTab: 'models',
+		skillCategoryFilter: 'all',
+		skills: [],
+		blueprints: [],
+		grants: [],
+		vscodeAgentEnabled: true,
+		aiConnections: {
+			engine: { state: 'ready' },
+			accounts: [{ id: 'opencode', providerID: 'opencode', name: 'OpenCode', connected: true, label: 'CloudForge' }],
+			subscriptions: true
+		},
+		aiProviders: [
+			{ id: 'openrouter', name: 'OpenRouter', kind: 'cloud', baseUrl: 'https://openrouter.ai/api/v1', apiFormat: 'openai', authKind: 'apiKey', enabled: true, connected: true, authDetail: 'Stored', modelCount: 374, description: 'Router', popular: true },
+			{ id: 'vercel-ai-gateway', name: 'Vercel AI Gateway', kind: 'cloud', baseUrl: 'https://ai-gateway.vercel.sh/v1', apiFormat: 'openai', authKind: 'apiKey', enabled: true, connected: false, authDetail: 'Not connected', modelCount: 0, description: 'Gateway', popular: true },
+			{ id: 'groq', name: 'Groq', kind: 'cloud', baseUrl: 'https://api.groq.com/openai/v1', apiFormat: 'openai', authKind: 'apiKey', enabled: true, connected: false, authDetail: 'Not connected', modelCount: 0, description: 'Groq', popular: false }
+		]
+	}, 'nonce-prov');
+	assert.match(html, /<h3>Connected providers<\/h3>/);
+	assert.match(html, /<h3>Popular providers<\/h3>/);
+	assert.match(html, /Show more providers \(1\)/);
+	assert.ok(html.includes('Vercel AI Gateway'));
+	assert.ok(html.includes('Groq'));
+	assert.ok(html.includes('class="surface-card"'));
+	assert.ok(html.includes('class="prov-icon"'));
+	assert.ok(!html.includes('chooseOpenRouterModels') && !html.includes('Choose models'));
+	assert.equal(parseLearningStudioMessage({ type: 'chooseOpenRouterModels' }), undefined);
+
+	const prefsHtml = buildLearningStudioHtml({
+		activeTab: 'preferences',
+		skillCategoryFilter: 'all',
+		skills: [],
+		blueprints: [],
+		grants: [],
+		vscodeAgentEnabled: true,
+		aiPreferences: {
+			applyDirectly: false,
+			autoApprove: true,
+			followUps: 'now',
+			useDocuments: true,
+			documentDesigns: false,
+			notify: true,
+			statusBar: true,
+			titleBar: false,
+			subscriptions: true,
+			startInBackground: true,
+			autoDiscoverLocal: false,
+			openRouterRouting: 'fastest',
+			openRouterPrivateOnly: true,
+			openRouterAllowFreeTraining: true
+		}
+	}, 'nonce-prefs');
+	assert.match(prefsHtml, /<h3>Agent behavior<\/h3>/);
+	assert.match(prefsHtml, /data-key="autoApprove" data-value="false"/);
+	assert.match(prefsHtml, /<option value="now" selected>/);
+	assert.match(prefsHtml, /<option value="fastest" selected>/);
+
+	assert.deepEqual(parseLearningStudioMessage({ type: 'switchTab', tab: 'preferences' }), { type: 'switchTab', tab: 'preferences' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: true }), { type: 'setPreference', key: 'autoApprove', value: true });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'now' }), { type: 'setPreference', key: 'followUps', value: 'now' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' }), { type: 'setPreference', key: 'openRouterRouting', value: 'cheapest' });
+	assert.deepEqual(parseLearningStudioMessage({ type: 'setPreference', key: 'openRouterAllowFreeTraining', value: false }), { type: 'setPreference', key: 'openRouterAllowFreeTraining', value: false });
+	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'followUps', value: 'invalid' }), undefined);
+	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'autoApprove', value: 'yes' }), undefined);
+	assert.equal(parseLearningStudioMessage({ type: 'setPreference', key: 'enginePath', value: '/tmp' }), undefined);
+});
+
+test('a change that drops a block of a changed file is noticed', () => {
+	const nodes = [
+		{ resourceType: 'azurerm_subnet', name: 'app', sourceFile: 'main.tf' }, { resourceType: 'azurerm_subnet', name: 'db', sourceFile: 'main.tf' },
+		{ resourceType: 'azurerm_key_vault', name: 'kv', sourceFile: 'vault.tf' }, { resourceType: null, name: 'net', sourceFile: 'main.tf' }
+	];
+	assert.deepEqual(removedBlocks(nodes, [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {}\n# resource "azurerm_subnet" "db" {}\n' }]), ['azurerm_subnet.db']);
+	assert.deepEqual(removedBlocks(nodes, [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {}' }, { fileName: 'db.tf', contents: 'resource "azurerm_subnet" "db" {}' }]), []);
+});
+
+test('a proposal marks only the blocks it adds or changes', () => {
+	const before = [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {\n  name = "a"\n}\nresource "azurerm_subnet" "db" {\n  name = "b"\n}\n' }];
+	const after = [{ fileName: 'main.tf', contents: 'resource "azurerm_subnet" "app" {\n  name = "a"\n}\nresource "azurerm_subnet" "db" {\n  name = "c"\n}\nvariable "size" {}\n' }, { fileName: 'kv.tf', contents: 'resource "azurerm_key_vault" "kv" {}\n' }];
+	assert.deepEqual(touchedBlocks(before, after), ['azurerm_subnet.db', 'var.size', 'azurerm_key_vault.kv']);
 });

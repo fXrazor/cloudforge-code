@@ -6,6 +6,7 @@ import { sceneOrder } from './canvasOperations.ts';
 import { blocks } from './blocks.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import type { Architecture, Position } from './model.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export type HitBox = { x: number; y: number; width: number; height: number };
 
@@ -33,7 +34,7 @@ const kindNames = { note: 'Sticky note', frame: 'Frame', shape: 'Shape', ink: 'P
 /** Name and kind for a list the person picks from. */
 export function elementTitle(architecture: Architecture, id: string): { name: string; kind: string } {
 	const resource = architecture.resources.find(item => item.id === id);
-	if (resource) { return { name: resource.label || resource.name, kind: isResourceContainer(resource) ? 'Container' : 'Resource' }; }
+	if (resource) { return { name: resourceTitle(resource, architecture), kind: isResourceContainer(resource) ? 'Container' : 'Resource' }; }
 	const item = architecture.items.find(entry => entry.id === id);
 	const kind = !item ? '' : item.block ? blocks[item.block].label : item.kind === 'frame' && item.slide ? 'Slide' : kindNames[item.kind];
 	const text = item?.text.replace(/\s+/g, ' ').trim() ?? '';

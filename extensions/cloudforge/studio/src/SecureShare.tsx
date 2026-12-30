@@ -53,7 +53,7 @@ export function SendDocument({ architecture, only, picture, onFile, onClose }: {
 			<label htmlFor={id}>Password</label>
 			<div className="secure-row"><input id={id} type="text" value={password} spellCheck={false} autoComplete="off" autoCapitalize="none" minLength={minPassword} aria-describedby={id + '-help'} onChange={event => { setPassword(event.target.value); setSaved(false); }}/><button type="button" className="quiet-button" onClick={copy}>{copied ? <Check size={14}/> : <ClipboardCopy size={14}/>}{copied ? 'Copied' : 'Copy'}</button><button type="button" className="quiet-button" onClick={() => { setPassword(newPassword()); setSaved(false); }}><RefreshCw size={14}/>New</button></div>
 			<p id={id + '-help'} className="secure-help">Send the password another way than the file, for example by phone. CloudForge does not keep it, and nobody can recover it.</p>
-			<footer><p role="status">{problem || (saved ? 'Keep the file somewhere you can send it from, and give the password separately.' : '')}</p><button type="button" className="quiet-button" onClick={onClose}>{saved ? 'Done' : 'Cancel'}</button><button type="submit" className="primary-button" disabled={busy}><LockKeyhole size={14}/>{busy ? 'Encrypting…' : 'Save encrypted file'}</button></footer>
+			<footer><p role="status">{problem || (saved ? 'Keep the file somewhere you can send it from, and give the password separately.' : '')}</p><button type="button" className="quiet-button" onClick={onClose}>{saved ? 'Done' : 'Cancel'}</button><button type="submit" className="primary-button" aria-busy={busy || undefined} disabled={busy}><LockKeyhole size={14}/>{busy ? 'Encrypting…' : 'Save encrypted file'}</button></footer>
 		</form> : <p className="secure-body">There are no written pages in this design yet. Add a documentation card, or write a page on any element.</p>}
 	</Box>;
 }
@@ -68,6 +68,6 @@ export function OpenDocument({ text, onAdd, onClose }: { text: string; onAdd: (p
 	</Box> : <Box title="Open an encrypted document" about="Enter the password you were given. The file is opened on this computer." onClose={onClose}>
 		<form className="secure-body" onSubmit={event => { void open(event); }}><label htmlFor={id}>Password</label><input id={id} type={shown ? 'text' : 'password'} value={password} autoFocus required spellCheck={false} autoComplete="off" onChange={event => setPassword(event.target.value)}/>
 			<label className="secure-picture"><input type="checkbox" checked={shown} onChange={event => setShown(event.target.checked)}/>Show password</label>
-			<footer><p role="alert">{problem}</p><button type="button" className="quiet-button" onClick={onClose}>Cancel</button><button type="submit" className="primary-button" disabled={busy || !password.trim()}>{busy ? 'Opening…' : 'Open'}</button></footer></form>
+			<footer><p role="alert">{problem}</p><button type="button" className="quiet-button" onClick={onClose}>Cancel</button><button type="submit" className="primary-button" aria-busy={busy || undefined} disabled={busy || !password.trim()}>{busy ? 'Opening…' : 'Open'}</button></footer></form>
 	</Box>;
 }

@@ -2,13 +2,15 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Loading } from './Loading.tsx';
+import { useContext, useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, FileSymlink } from 'lucide-react';
 import { BlockTiles, matchingBlocks } from './BlockTools.tsx';
 import { loadCatalogue, paletteEntries } from './catalogue.ts';
 import { docIcons } from './DocCard.tsx';
 import { docKindIds, docKinds } from './elementDocs.ts';
 import { libraryIconPath, loadIconLibrary, searchIcons, type LibraryIcon } from './iconLibrary.ts';
+import { PickProjectPage } from './projectPages.ts';
 import type { CatalogueEntry, Provider } from './model.ts';
 
 const clouds: readonly { id: Provider; label: string }[] = [{ id: 'azure', label: 'Azure' }, { id: 'aws', label: 'AWS' }, { id: 'gcp', label: 'Google Cloud' }];
@@ -20,8 +22,8 @@ function Pack({ title, open, onToggle, children }: { title: string; open: boolea
 
 /** Documentation cards, for the top of the drawer. */
 export function DocPack({ needle, onReady }: { needle: string; onReady: (id: string) => void }) {
-	const [open, setOpen] = useState(true); const kinds = docKindIds.filter(id => ('documentation document ' + docKinds[id].card).toLowerCase().includes(needle)); if (!kinds.length) { return null; }
-	return <Pack title="Documentation" open={open || !!needle} onToggle={() => setOpen(value => !value)}><div className="doc-grid">{kinds.map(id => { const Icon = docIcons[id]; return <button key={id} type="button" aria-label={'Add ' + docKinds[id].card} title={docKinds[id].card + ' · click to add, or drag'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-ready', 'card:' + id)} onClick={() => onReady('card:' + id)} style={{ '--doc': docKinds[id].colour } as React.CSSProperties}><Icon size={16}/>{docKinds[id].label}</button>; })}</div></Pack>;
+	const onProjectPage = useContext(PickProjectPage); const [open, setOpen] = useState(true); const page = !!onProjectPage && 'project page document existing'.includes(needle); const kinds = docKindIds.filter(id => ('documentation document ' + docKinds[id].card).toLowerCase().includes(needle)); if (!kinds.length && !page) { return null; }
+	return <Pack title="Documentation" open={open || !!needle} onToggle={() => setOpen(value => !value)}><div className="doc-grid">{kinds.map(id => { const Icon = docIcons[id]; return <button key={id} type="button" aria-label={'Add ' + docKinds[id].card} title={docKinds[id].card + ' · click to add, or drag'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-ready', 'card:' + id)} onClick={() => onReady('card:' + id)} style={{ '--doc': docKinds[id].colour } as React.CSSProperties}><Icon size={16}/>{docKinds[id].label}</button>; })}{page && <button type="button" aria-label="Show a project page" title="Put a page of the project documents on the canvas" onClick={onProjectPage}><FileSymlink size={16}/>Project page…</button>}</div></Pack>;
 }
 
 /** Cloud-neutral blocks, for a design whose cloud is not chosen yet. */
@@ -47,7 +49,7 @@ export function CloudPacks({ needle, first, onResource, onIcon, onProvider, onIc
 			// Well-known services first, one tile for each picture.
 			const seen = new Set<string>(); const tiles = [...found].sort((a, b) => Number(!!b.curated) - Number(!!a.curated) || a.label.length - b.label.length).filter(entry => !seen.has(entry.icon) && !!seen.add(entry.icon)).slice(0, shown);
 			return <Pack key={cloud.id} title={cloud.label} open={!!needle || open.has(cloud.id)} onToggle={() => toggle(cloud.id)}>
-				{all ? <div className="pack-grid">{tiles.map(entry => <button key={entry.type} type="button" aria-label={'Add ' + entry.label} title={entry.label + ' · a real ' + entry.type + ' resource'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-catalogue', JSON.stringify({ provider: cloud.id, type: entry.type }))} onClick={() => onResource(entry, cloud.id)}><img src={'./assets/' + entry.icon} alt="" draggable={false}/></button>)}</div> : <p role="status">Loading…</p>}
+				{all ? <div className="pack-grid">{tiles.map(entry => <button key={entry.type} type="button" aria-label={'Add ' + entry.label} title={entry.label + ' · a real ' + entry.type + ' resource'} draggable onDragStart={event => event.dataTransfer.setData('application/x-cloudforge-catalogue', JSON.stringify({ provider: cloud.id, type: entry.type }))} onClick={() => onResource(entry, cloud.id)}><img src={'./assets/' + entry.icon} alt="" draggable={false}/></button>)}</div> : <Loading>Loading…</Loading>}
 				{found.length > tiles.length && <button type="button" className="pack-more" onClick={() => onProvider(cloud.id)}>+{(found.length - tiles.length).toLocaleString()} resources</button>}
 			</Pack>;
 		})}

@@ -8,6 +8,7 @@ import type { Action, Architecture, OutputDefinition, Resource } from './model.t
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { attributeExpression, directAttribute, exportedAttributes, type ExportedAttribute, OUTPUT_NAME, outputExpressionIssue, outputFindings, outputNameFor, outputsFor, outputSourceFile, newOutputFile } from './outputs.ts';
 import { fieldLabel } from './fieldLabel.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const QUICK = 6;
 
@@ -26,7 +27,7 @@ export function ResourceOutputs({ resource, architecture, dispatch, liveSchemas,
 	const available = attributes.filter(attribute => !used.has(attribute.name));
 	const quick = available.slice(0, QUICK);
 	const findings = outputFindings(architecture, liveSchemas);
-	const label = resource.label || resource.name;
+	const label = resourceTitle(resource, architecture);
 	const add = (attribute: string) => {
 		const exported = attributes.find(item => item.name === attribute.split(/[.[]/)[0]);
 		const what = isModule ? 'Output ' + attribute + ' of module ' + label + '.' : undefined;

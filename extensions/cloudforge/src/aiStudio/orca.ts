@@ -20,12 +20,12 @@ export interface OrcaOptions {
 }
 
 function invalid(): never {
-	throw new Error('Orca returned an unexpected response. Check the local run before trying again.');
+	throw new Error('CloudForge Agents returned an unexpected response. Check the local run before trying again.');
 }
 
 export function localOrca(args: string[]): Promise<Record<string, unknown>> {
 	const exe = process.env.ORCA_CLI_COMMAND || (process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin', 'orca.exe'));
-	if (!exe || !isAbsolute(exe)) { throw new Error('Install the local Orca desktop application first.'); }
+	if (!exe || !isAbsolute(exe)) { throw new Error('CloudForge Agents is not installed. It ships with the CloudForge installer.'); }
 	return new Promise((resolve, reject) => {
 		// Do not abort a mutation mid-flight. Wait for its receipt so we can clean up the owned terminal.
 		execFile(exe, [...args, '--environment', 'local', '--json'], {
@@ -38,7 +38,7 @@ export function localOrca(args: string[]): Promise<Record<string, unknown>> {
 					return;
 				}
 			} catch { /* Do not expose raw terminal output. */ }
-			reject(new Error('Orca did not confirm ' + args.slice(0, 2).join(' ') + '. Check local Orca for unfinished work before retrying.'));
+			reject(new Error('CloudForge Agents did not confirm ' + args.slice(0, 2).join(' ') + '. Check CloudForge Agents for unfinished work before retrying.'));
 		});
 	});
 }
@@ -73,7 +73,7 @@ export function builtInOrca(call: Call): typeof localOrca {
 				const { task } = await ask('orchestration.taskUpdate', { id: flag('id'), status: flag('status'), ...owner });
 				return { taskId: task?.id, status: task?.status };
 			}
-			default: throw new Error('Unknown Orca command.');
+			default: throw new Error('Unknown CloudForge Agents command.');
 		}
 	};
 }
@@ -83,12 +83,12 @@ export async function localContexts(cli = localOrca): Promise<Coordinator[]> {
 	try {
 		({ worktrees } = await cli(['worktree', 'list']));
 	} catch {
-		throw new Error('Could not list local workspaces. Open the Orca desktop app and try Coordinate with Orca again. No run was started.');
+		throw new Error('Could not list local workspaces. Open CloudForge Agents and try again. No run was started.');
 	}
 	if (!Array.isArray(worktrees)) { invalid(); }
 	const choices = worktrees.filter(w => w?.hostId === 'local' && !w.isArchived && !w.isBare &&
 		typeof w.id === 'string' && w.id && typeof w.path === 'string' && w.path).map(w => ({ id: w.id, path: w.path }));
-	if (!choices.length) { throw new Error('Open a local workspace in Orca first.'); }
+	if (!choices.length) { throw new Error('Open an architecture in CloudForge Agents first.'); }
 	return choices;
 }
 
@@ -137,7 +137,7 @@ export class OrcaRun {
 		signal.throwIfAborted();
 		if (runId !== this.run || roles[this.index] !== role || !Array.isArray(tasks) || tasks.length !== 1 ||
 			tasks[0]?.id !== this.tasks[this.index] || tasks[0]?.status !== 'ready') {
-			throw new Error('Orca did not release the expected ' + role + ' task. Check the run in Orca.');
+			throw new Error('CloudForge Agents did not release the expected ' + role + ' task. Check the run in CloudForge Agents.');
 		}
 	}
 
@@ -170,6 +170,6 @@ export class OrcaRun {
 			const { close } = await this.cli(['terminal', 'close', '--terminal', handle]);
 			if (!close || typeof close !== 'object' || !('handle' in close) || close.handle !== handle || !('ptyKilled' in close) || close.ptyKilled !== true) { incomplete = true; }
 		} catch { incomplete = true; }
-		if (incomplete) { throw new Error('Check Orca for unfinished tasks or a remaining CloudForge Studio terminal. Run ' + this.run); }
+		if (incomplete) { throw new Error('Check CloudForge Agents for unfinished tasks or a remaining CloudForge Studio terminal. Run ' + this.run); }
 	}
 }

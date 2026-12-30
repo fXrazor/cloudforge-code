@@ -68,7 +68,7 @@ export function graphPresentationReducer(state: GraphPresentation, action: Graph
 	}
 }
 
-const editablePatchKeys = new Set(['label', 'name', 'terraformName', 'region', 'settings', 'blocks']);
+const editablePatchKeys = new Set(['name', 'terraformName', 'region', 'settings', 'blocks']);
 /**
  * Graph View may edit a resource's configuration (names, fields, bindings) but never its placement.
  * Moves, reparenting, resizing, creation, deletion, connections and history jumps are refused.

@@ -1,16 +1,17 @@
+import { moduleFor, inputKey } from './readyModules.ts';
 import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
-import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { getDataDef, getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
 import { bindingKey, bindingTarget, fieldDefinition, fieldTargetPath, resourceRefBindingIssue, variableBindingIssue, hasRefBinding } from './fieldBindings.ts';
 import { inheritedReference } from './resourceHierarchy.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, type LiveSchemaMap } from './liveSchema.ts';
-import { dynamicBlockConfigured, extraFieldValue } from './additionalTerraform.ts';
-import { formatIssue, oneOfIssues } from './providerRules.ts';
+import { dynamicBlockConfigured, extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
+import { formatIssue, limitIssue, listed, looksLikeExpression, oneOfIssues } from './providerRules.ts';
 import { literalIssue } from '../../src/canvas/literalSchema.ts';
 
 export interface BlockDefinition {
@@ -48,15 +49,17 @@ export function requiredBlockInstances(definitions: readonly BlockDefinition[], 
 /** Merge live version-matched Rust FormSchema, curated metadata, and imported primitive descriptors. */
 export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap): AttrDef[] {
 	const typeName = resourceDefinition(resource).type;
-	const curated = resource.blockKind === 'data' ? [] : getDef(typeName)?.attributes.filter(field => field.type !== 'block' && !field.readOnly) ?? [];
+	const dataDef = resource.blockKind === 'data' ? getDataDef(typeName) : undefined;
+	const curated = (resource.blockKind === 'data' ? dataDef : getDef(typeName))?.attributes.filter(field => field.type !== 'block' && !field.readOnly) ?? [];
 	const live = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const base = live ? liveSchemaAttributes(live, curated) : curated;
 	const fields = new Map(base.map(field => [field.name, field]));
 	// Provider catalogue fields fill the gaps; a required one is kept even beside a curated definition (Form Build Terraform).
-	for (const field of live ? [] : getDef(typeName)?.schemaVersion ? (resource.catalogue?.fields ?? []).filter(item => item.required) : resource.catalogue?.fields ?? []) {
+	for (const field of live ? [] : (resource.blockKind === 'data' ? dataDef : getDef(typeName))?.schemaVersion ? (resource.catalogue?.fields ?? []).filter(item => item.required) : resource.catalogue?.fields ?? []) {
 		if (!fields.has(field.name)) { fields.set(field.name, { ...field, description: field.description ?? '' }); }
 	}
-	return [...fields.values()];
+	// The catalogue describes the resource. A data source without its own schema cannot reuse resource required flags.
+	return resource.blockKind === 'data' && !live && !dataDef ? [...fields.values()].map(field => ({ ...field, required: false })) : [...fields.values()];
 }
 
 /** Local shape checks only. Expressions and provider constraints require Terraform. */
@@ -65,9 +68,10 @@ export function fieldIssue(value: string, attribute?: AttrDef): string | undefin
 	if (/^var\.[A-Za-z_][A-Za-z0-9_-]*$/.test(value)) { return undefined; }
 	if (attribute?.type === 'number' && !Number.isFinite(Number(value))) { return 'Enter a finite number'; }
 	if (attribute?.type === 'bool' && !['true', 'false'].includes(value)) { return 'Choose true or false'; }
-	if (attribute?.options?.length && !attribute.options.includes(value)) { return 'Choose a listed value'; }
+	if (attribute?.options?.length && !listed(value, attribute.options, attribute.anyCase)) { return 'Choose a listed value'; }
+	if (attribute) { const issue = limitIssue(value, attribute); if (issue) { return issue; } }
 	if (attribute?.format) { const issue = formatIssue(value, attribute); if (issue) { return issue; } }
-	if (attribute?.itemOptions?.length && attribute.type === 'list') { try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) { const wrong = parsed.find(item => typeof item === 'string' && !attribute.itemOptions!.includes(item)); if (wrong !== undefined) { return 'Each item must be one of ' + attribute.itemOptions.join(', '); } } } catch { /* the list check below reports it */ } }
+	if (attribute?.itemOptions?.length && attribute.type === 'list') { try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) { const wrong = parsed.find(item => typeof item === 'string' && !looksLikeExpression(item) && !listed(item, attribute.itemOptions!, attribute.anyCase)); if (wrong !== undefined) { return 'Each item must be one of ' + attribute.itemOptions.join(', '); } } } catch { /* the list check below reports it */ } }
 	if (attribute?.type === 'json') { try { return literalIssue(JSON.parse(value), attribute.literalShape); } catch { return 'Enter a JSON value'; } }
 	if (attribute?.type === 'list' || attribute?.type === 'map') {
 		try { const parsed: unknown = JSON.parse(value); if (attribute.type === 'list' ? !Array.isArray(parsed) : !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return 'Enter a JSON ' + (attribute.type === 'list' ? 'array' : 'object'); } const issue = literalIssue(parsed, attribute.literalShape); if (issue) { return issue; } }
@@ -78,11 +82,25 @@ export function fieldIssue(value: string, attribute?: AttrDef): string | undefin
 
 export function resourceFormIssues(resource: Resource, variables?: import('./variables.ts').VariableDefinition[], architecture?: Architecture, liveSchemas?: LiveSchemaMap): string[] {
 	const issues: string[] = [];
+	const module = moduleFor(resource);
+	if (module) {
+		for (const [name, input] of Object.entries(module.inputs)) {
+			const key = inputKey(name);
+			const id = bindingKey({ kind: 'setting', name: key });
+			const ref = resource.resourceRefs?.[id]?.refs[0];
+			if (ref && architecture && !architecture.resources.some(r => r.id === ref.resourceId)) {
+				issues.push(name + ': The referenced resource is missing.');
+			} else if (input.required && !ref && !resource.settings[key] && !resource.setInFile?.includes(id)) {
+				issues.push(name + ': A value is required.');
+			}
+		}
+		return issues;
+	}
 	for (const [key, binding] of Object.entries(resource.fieldBindings ?? {})) { const target = bindingTarget(key); const issue = variableBindingIssue(binding, variables ?? [], target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
 	for (const [key, binding] of Object.entries(resource.resourceRefs ?? {})) { const target = bindingTarget(key); const issue = resourceRefBindingIssue(binding, architecture, resource, target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
 	if (resource.catalogue || liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]) {
 		for (const field of editableFields(resource, liveSchemas)) {
-			if (extraFieldValue(resource, {kind:'setting',name:field.name}) !== undefined) { continue; }
+			if (extraFieldValue(resource, {kind:'setting',name:field.name}) !== undefined || setOnlyInFile(resource, field.name)) { continue; }
 			if (['name', 'location', 'region'].includes(field.name)) { continue; }
 			if(architecture&&inheritedReference(architecture,resource,[field.name])){continue;}
 			const key = bindingKey({kind:'setting',name:field.name});
@@ -98,7 +116,7 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 			matching.forEach((block, index) => {
 				const prefix = path + definition.type + '[' + (index + 1) + '].';
 				for (const field of definition.attributes ?? []) {
-					if (extraFieldValue(resource, {kind:'block',blockId:block.id,name:field.name}) !== undefined) { continue; }
+					if (extraFieldValue(resource, {kind:'block',blockId:block.id,name:field.name}) !== undefined || setOnlyInFile(resource, field.name, block.id)) { continue; }
 					if(architecture&&inheritedReference(architecture,resource,fieldTargetPath(resource,{kind:'block',blockId:block.id,name:field.name}),block.id)){continue;}
 					const key = bindingKey({kind:'block',blockId:block.id,name:field.name});
 					const issue = resource.fieldBindings?.[key] || hasRefBinding(resource.resourceRefs?.[key]) ? undefined : fieldIssue(block.values[field.name] ?? '', field);
@@ -110,15 +128,16 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 	};
 	visit(resource.blocks, additionalBlocks(resource, liveSchemas), '');
 	// Pick-one groups the provider enforces in code (networks and subnets get a friendlier message from networkAddressing).
+	// They are learnt for resources: a data source of the same type asks for other arguments.
 	const typeName = resourceDefinition(resource).type;
-	issues.push(...oneOfIssues(resource, typeName, typeName === 'azurerm_virtual_network' || typeName === 'azurerm_subnet'));
+	if (resource.blockKind !== 'data') { issues.push(...oneOfIssues(resource, typeName, typeName === 'azurerm_virtual_network' || typeName === 'azurerm_subnet')); }
 	return issues;
 }
 
 /** Prefer live version-matched Rust FormSchema when connected; fall back to curated bundled definitions. */
 export function additionalBlocks(resource: Resource, liveSchemas?: LiveSchemaMap): BlockDefinition[] {
 	const typeName = resourceDefinition(resource).type;
-	const schema = resource.blockKind === 'data' ? undefined : getDef(typeName);
+	const schema = resource.blockKind === 'data' ? getDataDef(typeName) : getDef(typeName);
 	const live = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	if (live) {
 		return liveSchemaBlocks(live, schema?.attributes ?? []).filter(block => !(block.type === 'default_node_pool' && Object.hasOwn(resource.settings, 'Node count')));

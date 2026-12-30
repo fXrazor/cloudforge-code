@@ -56,6 +56,22 @@ function onlyAdds(result: PastedPlan, existing = EXISTING) {
 	}
 }
 
+test('keeps import blocks of resources from the cloud under their resource', () => {
+	const text = 'resource "aws_vpc" "main" {\n  cidr_block = "10.0.0.0/16"\n}\n\nresource "aws_subnet" "a" {\n  vpc_id = aws_vpc.main.id\n}\n\nimport {\n  to = aws_vpc.main\n  id = "vpc-1"\n}\n\nimport {\n  to = aws_subnet.a\n  id = "subnet-1"\n}\n';
+	const existing = [{ fileName: 'main.tf', contents: 'resource "aws_vpc" "main" {\n}\n' }];
+	const planned = planPastedTerraform({ architectureName: 'a', existing, text, fromCloud: true });
+	assert.ok(!('problem' in planned));
+	const main = planned.plan.files.map(file => file.contents).join('\n');
+	// The name was taken, so the import follows the new one.
+	const renamed = planned.addresses[0];
+	assert.notEqual(renamed, 'aws_vpc.main');
+	assert.match(main, new RegExp(`resource "aws_vpc" "${renamed.split('.')[1]}" \\{[^}]*\\}\\n\\nimport \\{\\n  to = ${renamed.replace('.', '\\.')}\\n  id = "vpc-1"\\n\\}`));
+	assert.match(main, /import \{\n  to = aws_subnet\.a\n  id = "subnet-1"\n\}/);
+	assert.ok(!planned.notes.some(note => note.includes('left out')));
+	const pasted = planPastedTerraform({ architectureName: 'a', existing, text });
+	assert.ok(!('problem' in pasted) && !pasted.plan.files.some(file => file.contents.includes('import {')));
+});
+
 test('text that is not Terraform is left alone, and broken Terraform says where it is broken', () => {
 	assert.equal(readPastedTerraform('a resource for the team {'), undefined);
 	assert.equal(readPastedTerraform('users to front door to aks'), undefined);

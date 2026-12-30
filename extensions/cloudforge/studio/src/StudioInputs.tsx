@@ -1,28 +1,69 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { environmentName } from './environments.ts';
 import { publicKeyFingerprint, requestInput, type InputReply } from './inputFiles.ts';
+import { GenerateSshKey } from './CredentialTools.tsx';
 import { parseVariableInput } from './variableInputs.ts';
 import { hclValue, isSensitiveProperty, type VariableDefinition, type VariableValue } from './variables.ts';
 import type { HostGraphSnapshot, StudioHostBridge } from './webviewBridge.ts';
 
-export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, active: boolean, /** The environment in use: secrets and the review belong to it. */ environmentFile?: string) {
+/** A value on its way to Windows Credential Manager. It is dropped once it is stored. */
+export interface Seal { readonly scope: string; readonly name: string; readonly value: string; readonly state: 'waiting' | 'storing' | 'stored' | 'failed'; readonly error?: string }
+
+export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, /** The environment in use: secrets and the review belong to it. */ environmentFile?: string) {
 	const scope = graph ? graph.workspaceId + '/' + graph.architectureId : '';
 	const [snapshot, setSnapshot] = useState<{ scope: string; inventory: InputReply }>();
 	const inventory: InputReply = snapshot?.scope === scope ? snapshot.inventory : {};
 	const [generation, setGeneration] = useState(0);
 	const request = useCallback((action: Parameters<typeof requestInput>[2]) => requestInput(bridge, graph!.sourceRevision, action), [bridge, graph]);
 	useEffect(() => {
-		if (!graph || !active) { return; }
+		if (!graph) { return; }
 		let current = true;
 		void request({ action: 'inventory', name: 'inputs', ...(environmentFile ? { file: environmentFile } : {}) }).then(reply => { if (current) { setSnapshot({ scope, inventory: reply }); } });
 		return () => { current = false; };
-	}, [request, active, generation, graph, scope, environmentFile]);
-	return graph ? { inventory, request, environmentFile, refresh: () => setGeneration(n => n + 1), scope } : null;
+	}, [request, generation, graph, scope, environmentFile]);
+	// The host answers only the tab in use, so a tab that was behind another one asks again when it comes to the front.
+	const known = !!inventory.files;
+	useEffect(() => {
+		if (known) { return; }
+		const ask = () => setGeneration(n => n + 1);
+		window.addEventListener('focus', ask);
+		return () => window.removeEventListener('focus', ask);
+	}, [known]);
+	// A value typed in a field waits here until its variable is in the .tf file, also when another resource is opened meanwhile.
+	const [seals, setSeals] = useState<readonly Seal[]>([]);
+	const change = useCallback((seal: Seal, patch: Partial<Seal>) => setSeals(all => all.map(item => item === seal ? { ...item, ...patch } : item)), []);
+	const next = seals.find(item => item.state === 'waiting' && item.scope === scope && inventory.review?.rows?.some(row => row.name === item.name));
+	useEffect(() => {
+		if (!next) { return; }
+		const storing: Seal = { ...next, state: 'storing' };
+		setSeals(all => all.map(item => item === next ? storing : item));
+		void request({ action: 'store', name: next.name, value: next.value, ...(environmentFile ? { file: environmentFile } : {}) }).then(reply => {
+			change(storing, reply.error ? { state: 'failed', error: reply.error } : { state: 'stored', value: '' });
+			if (!reply.error) { setGeneration(n => n + 1); }
+		});
+	}, [next, request, environmentFile, change]);
+	const seal = useCallback((name: string, value: string) => setSeals(all => [...all.filter(item => item.name !== name || item.scope !== scope), { scope, name, value, state: 'waiting' }]), [scope]);
+	const retrySeal = useCallback((name: string) => setSeals(all => all.map(item => item.name === name && item.scope === scope ? { ...item, state: 'waiting' } : item)), [scope]);
+	return graph ? { inventory, request, environmentFile, refresh: () => setGeneration(n => n + 1), scope, seal, retrySeal, sealOf: (name: string) => seals.find(item => item.name === name && item.scope === scope) } : null;
+}
+
+/** Secrets belong to the environment in use, not to the file a public value goes to. */
+const ofEnvironment = (action: string): boolean => ['store', 'forget', 'generate', 'copy'].includes(action);
+const copied = 'Copied. Copy something else when you have used it.';
+const isPublicKeyName = (name: string): boolean => /public_?key/i.test(name);
+const keyNameOf = (name: string): string => name.replace(/_?(?:ssh_?)?public_?key$/i, '') || name;
+
+/** The service makes the password and keeps it. It is never shown here. */
+function PasswordButtons({ disabled, onGenerate }: { disabled?: boolean; onGenerate: (length: 24 | 32) => void }) {
+	return <>
+		<button type="button" disabled={disabled} title="24 letters, digits and hyphens, stored without being shown" onClick={() => onGenerate(24)}>Generate password</button>
+		<button type="button" disabled={disabled} title="32 letters, digits and hyphens, stored without being shown" onClick={() => onGenerate(32)}>Longer password</button>
+	</>;
 }
 
 export const InputContext = createContext<ReturnType<typeof useStudioInputs>>(null);
 
-export function InputEditor({ variable, ephemeral }: { variable: VariableDefinition; ephemeral?: boolean }) {
+export function InputEditor({ variable, ephemeral, autoStore, onAutoStore }: { variable: VariableDefinition; ephemeral?: boolean; /** Open, and ask for the secret straight away. */ autoStore?: boolean; onAutoStore?: () => void }) {
 	const context = useContext(InputContext)!;
 	const { request, inventory, refresh, environmentFile } = context;
 	const { name, type } = variable;
@@ -36,7 +77,7 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 	const [modified, setModified] = useState(false);
 	const [status, setStatus] = useState('');
 	const [busy, setBusy] = useState(false);
-	const [ssh, setSsh] = useState(/public_?key/i.test(name));
+	const [ssh, setSsh] = useState(isPublicKeyName(name));
 	const [review, setReview] = useState<{ value?: VariableValue; fingerprint?: string }>();
 	const destination = files.find(item => item.file === file);
 	const changed = !!read && (destination?.revision ?? 'missing') !== read.revision;
@@ -58,9 +99,18 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 		return () => { current = false; };
 	}, [destination?.revision, file, name, modified, protectedInput, request]);
 
-	async function run(action: 'read' | 'store' | 'forget' | 'set' | 'clear') {
+	const canStore = !projectBound && !ephemeral && !!variable.sensitive && type === 'string' && variable.defaultValue === undefined;
+	const [open, setOpen] = useState(false);
+	useEffect(() => {
+		if (!autoStore) { return; }
+		onAutoStore?.();
+		setOpen(true);
+		if (canStore && inventory.files) { void run('store'); }
+	}, [autoStore]);
+
+	async function run(action: 'read' | 'store' | 'forget' | 'set' | 'clear' | 'generate' | 'copy', length?: 24 | 32) {
 		setBusy(true);
-		const reply = await request({ action, name, file: action === 'store' || action === 'forget' ? environmentFile : file || undefined, revision: read?.revision, value: action === 'set' ? review?.value : undefined });
+		const reply = await request({ action, name, ...(ofEnvironment(action) ? { file: environmentFile, value: length } : { file: file || undefined, revision: read?.revision, value: action === 'set' ? review?.value : undefined }) });
 		setBusy(false);
 		if (reply.error) { setStatus(reply.error); return; }
 		if (reply.revision) {
@@ -69,7 +119,7 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 			setText(!reply.assigned ? '' : typeof reply.value === 'string' ? reply.value : JSON.stringify(reply.value));
 		}
 		setReview(undefined);
-		setStatus(action === 'read' ? (reply.assigned ? 'Loaded from ' + file : 'No assignment in this file.') : action === 'forget' ? 'Binding removed.' : action === 'store' ? 'Protected input stored.' : 'Saved to ' + file);
+		setStatus(action === 'read' ? (reply.assigned ? 'Loaded from ' + file : 'No assignment in this file.') : action === 'forget' ? 'Binding removed.' : action === 'store' ? 'Protected input stored.' : action === 'generate' ? 'Made and stored a password.' : action === 'copy' ? copied : 'Saved to ' + file);
 		refresh();
 	}
 	async function preview() {
@@ -86,13 +136,15 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 	if (projectBound && !stored) {
 		return <p className="input-destination">Managed in Project Secrets</p>;
 	}
-	return <details className="input-destination">
+	return <details className="input-destination" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
 		<summary>{protectedInput ? (stored ? 'Protected · stored' : 'Protected input') : sources.length ? 'Assignments · ' + sources.map(item => item.file).join(', ') : 'Set in .tfvars'}</summary>
 		<fieldset disabled={busy || !inventory.files}>
 			{protectedInput ? <>
-				{!projectBound && !ephemeral && variable.sensitive && type === 'string' && variable.defaultValue === undefined
+				{canStore
 					? <button type="button" onClick={() => run('store')}>{stored ? 'Replace secret' : 'Set secret'}</button>
 					: <p>Declare a sensitive string without a default in Terraform to bind a secret.</p>}
+				{canStore && <PasswordButtons onGenerate={length => run('generate', length)}/>}
+				{stored && <button type="button" onClick={() => run('copy')}>Copy secret</button>}
 				{stored && <button type="button" onClick={() => run('forget')}>Forget secret</button>}
 				<p>Local to this Windows account and {environmentFile ? 'environment ' : 'workspace '}<strong>{environmentFile ? environmentName(environmentFile) : inventory.environment ?? '…'}</strong>.{environmentFile ? ' Every environment has its own secret.' : ''} Terraform may retain values in plans and state.</p>
 				{sources.length > 0 && <p role="alert">Check file assignments in {sources.map(item => item.file).join(', ')} before running.</p>}
@@ -117,6 +169,7 @@ export function InputEditor({ variable, ephemeral }: { variable: VariableDefinit
 								setModified(true); setText(event.target.value); setStatus('');
 							}} />
 						</label>}
+						{ssh && type === 'string' && <GenerateSshKey name={keyNameOf(name)} algorithm="ed25519" onStatus={setStatus} onKey={key => { setReview(undefined); setModified(true); setText(key); }}/>}
 						<button type="button" disabled={changed} onClick={preview}>Review assignment</button>
 						{read.assigned && <button type="button" disabled={changed} onClick={() => { setModified(true); setReview({}); }}>Remove assignment</button>}
 						{review && !changed && <>
@@ -169,20 +222,20 @@ export function DeployValueField({ variable, ephemeral, pending, autoStore, onAu
 	}, [autoStore, pending, request]);
 	if (!context) { return <p className="configurator-help">Open the architecture in CloudForge to set the value Terraform uses when deploying.</p>; }
 	if (context.inventory.projectBindings?.includes(name) && !stored) { return <p className="configurator-help">Set in Project Secrets.</p>; }
-	async function run(action: 'set' | 'clear' | 'store' | 'forget', value?: VariableValue) {
+	async function run(action: 'set' | 'clear' | 'store' | 'forget' | 'generate' | 'copy', value?: VariableValue) {
 		setBusy(true);
-		const reply = await request!({ action, name, file: action === 'store' || action === 'forget' ? context!.environmentFile : file, revision: read?.revision, value });
+		const reply = await request!({ action, name, ...(ofEnvironment(action) ? { file: context!.environmentFile } : { file, revision: read?.revision }), value });
 		setBusy(false);
 		if (reply.error) { setStatus(reply.error); return; }
 		if (reply.revision) { setRead(reply); }
-		setStatus(action === 'set' ? 'Saved to ' + file + '.' : action === 'clear' ? 'Removed from ' + file + '.' : action === 'store' ? context!.environmentFile ? 'Secret stored for ' + environmentName(context!.environmentFile) + '.' : 'Secret stored for this architecture.' : 'Secret forgotten.');
+		setStatus(action === 'set' ? 'Saved to ' + file + '.' : action === 'clear' ? 'Removed from ' + file + '.' : action === 'copy' ? copied : action === 'store' || action === 'generate' ? context!.environmentFile ? 'Secret stored for ' + environmentName(context!.environmentFile) + '.' : 'Secret stored for this architecture.' : 'Secret forgotten.');
 		context!.refresh();
 	}
 	if (protectedInput) {
 		const canStore = !ephemeral && variable.sensitive && variable.type === 'string' && variable.defaultValue === undefined;
 		return <div className="deploy-value">
 			<p className="configurator-help">{stored ? 'A secret is stored for this input. ' : ''}Secrets are never written to files. {canStore ? 'Set one here and CloudForge passes it to Terraform when you deploy' + (context.environmentFile ? ' ' + environmentName(context.environmentFile) : '') + '.' : ephemeral ? 'Enter it when you deploy, or set TF_VAR_' + name + '.' : 'Enter it when you deploy, or set TF_VAR_' + name + '.'}</p>
-			{canStore && <div className="deploy-value-actions"><button type="button" disabled={busy || pending} onClick={() => run('store')}>{pending ? 'Saving the declaration…' : stored ? 'Replace secret' : 'Set secret'}</button>{stored && <button type="button" disabled={busy} onClick={() => run('forget')}>Forget secret</button>}</div>}
+			{canStore && <div className="deploy-value-actions"><button type="button" disabled={busy || pending} onClick={() => run('store')}>{pending ? 'Saving the declaration…' : stored ? 'Replace secret' : 'Set secret'}</button>{!pending && <PasswordButtons disabled={busy} onGenerate={length => run('generate', length)}/>}{stored && <button type="button" disabled={busy} onClick={() => run('copy')}>Copy secret</button>}{stored && <button type="button" disabled={busy} onClick={() => run('forget')}>Forget secret</button>}</div>}
 			<span role="status" className="configurator-help">{busy ? 'Working…' : pending ? 'The secret box opens once the declaration is in the .tf file.' : status}</span>
 		</div>;
 	}
@@ -204,6 +257,7 @@ export function DeployValueField({ variable, ephemeral, pending, autoStore, onAu
 			: <input id={'deploy-value-' + name} value={text} disabled={!read || busy} spellCheck={false} placeholder={read ? 'Value used when deploying' : status ? 'Not available' : 'Loading…'} onChange={event => { setText(event.target.value); setStatus(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }} />}
 		<div className="deploy-value-actions">
 			<button type="button" className="primary-button" disabled={!read || busy || !text.trim()} onClick={save}>Save to {file}</button>
+			{variable.type === 'string' && isPublicKeyName(name) && <GenerateSshKey name={keyNameOf(name)} algorithm="ed25519" disabled={!read || busy} onKey={setText} onStatus={setStatus}/>}
 			{read?.assigned && <button type="button" disabled={busy} onClick={() => run('clear')}>Remove</button>}
 		</div>
 		<span role="status" className="configurator-help">{busy ? 'Working…' : status || (read ? (read.assigned ? 'Set in ' + file + '. Terraform loads it automatically.' : 'Not set yet. Terraform loads ' + file + ' automatically.') : '')}</span>

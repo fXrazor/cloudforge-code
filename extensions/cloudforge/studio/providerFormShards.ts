@@ -13,7 +13,7 @@ type IndexEntry = [string, string, string, string, string, unknown, string];
 interface ProviderIndex { version: string; entries: IndexEntry[]; curated?: unknown }
 interface ProviderResources { provider: string; version: string; resources: { type: string }[] }
 
-export const shardedProviders = ['azurerm', 'aws', 'google'] as const;
+export const shardedProviders = ['azurerm', 'aws', 'google', 'azuread', 'kubernetes'] as const;
 
 /** File name for a documentation service, such as `App Service` to `app-service`. */
 export function shardSlug(service: string): string {

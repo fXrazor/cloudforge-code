@@ -34,3 +34,16 @@ export function fieldHelpLinks(definition: { helpUrl?: string; tutorialUrl?: str
 	const tutorial = safeHttpsUrl(definition?.tutorialUrl);
 	return { ...(docs ? { docs } : {}), ...(tutorial ? { tutorial } : {}) };
 }
+
+/** A provider description as text and code pieces, so `backticks` never show as typed. */
+export function descriptionParts(text: string): readonly { readonly text: string; readonly code: boolean }[] {
+	return text.split(/(`[^`]+`)/).filter(Boolean).map(piece => /^`[^`]+`$/.test(piece) ? { text: piece.slice(1, -1), code: true } : { text: piece, code: false });
+}
+
+/** The first sentence of a description without its examples, short enough for a tooltip. */
+export function helpTip(text: string | undefined): string | undefined {
+	const plain = (text ?? '').replace(/[,;(]?\s*\b(?:such as|for example|e\.g\.),?\s+`[\s\S]*$/i, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
+	const sentence = /^.*?[.!?](?=\s+[A-Z]|$)/.exec(plain)?.[0] ?? plain;
+	if (!sentence) { return undefined; }
+	return sentence.length <= 140 ? sentence : sentence.slice(0, 140).replace(/\s+\S*$/, '') + '…';
+}

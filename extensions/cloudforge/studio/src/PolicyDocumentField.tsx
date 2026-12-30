@@ -7,6 +7,7 @@ import { BookOpen, CircleX, Code2, Network, Pencil, ShieldCheck, TriangleAlert }
 import type { Action, Architecture, Resource } from './model.ts';
 import { applyPolicy, policyFindings, parameterMismatch, readPolicy, type Json, type PolicyKind } from './policyDocuments.ts';
 import { templatesFor, type PolicyTemplate } from './policyTemplates.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 const PolicyEditor = lazy(() => import('./PolicyEditor.tsx').then(module => ({ default: module.PolicyEditor })));
 
@@ -35,7 +36,7 @@ export function PolicyDocumentField({ resource, attribute, kind, architecture, d
 	const errors = findings.filter(finding => finding.level === 'error').length;
 	const apply = (next: Json | undefined, template?: PolicyTemplate) => dispatch({ type: 'update', id: resource.id, patch: applyPolicy(resource, attribute, next, template) });
 	const document = ['aws-iam', 'azure-policy-rule', 'gcp-iam'].includes(kind.dialect);
-	const visualize = onVisualize && value !== undefined ? () => onVisualize(kind.label + ' · ' + resource.name, value, attribute) : undefined;
+	const visualize = onVisualize && value !== undefined ? () => onVisualize(kind.label + ' · ' + resourceTitle(resource, architecture), value, attribute) : undefined;
 	return (
 		<div className="policy-field">
 			<div className="policy-field-head">
@@ -55,7 +56,7 @@ export function PolicyDocumentField({ resource, attribute, kind, architecture, d
 			</div>
 			<Suspense fallback={null}>{editing && <PolicyEditor resource={resource} attribute={attribute} kind={kind} architecture={architecture} initial={value} startOn={editing}
 				companion={companion?.state === 'json' ? { attribute: 'parameters', value: companion.value } : undefined}
-				onApply={apply} onVisualize={onVisualize ? next => onVisualize(kind.label + ' · ' + resource.name, next, attribute) : undefined} onClose={() => setEditing(undefined)} />}</Suspense>
+				onApply={apply} onVisualize={onVisualize ? next => onVisualize(kind.label + ' · ' + resourceTitle(resource, architecture), next, attribute) : undefined} onClose={() => setEditing(undefined)} />}</Suspense>
 		</div>
 	);
 }

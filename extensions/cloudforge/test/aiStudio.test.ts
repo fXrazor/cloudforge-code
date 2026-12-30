@@ -8,9 +8,11 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import {
+	asksForChange, changeWarning, plainAnswer,
+	asksForDesign,
 	BRIDGE_KEY_ENV,
 	BridgeStream,
-	answerPermission,
+	answerPermission, answerQuestion, questionAnswer, waitsForPerson,
 	applyEvent,
 	architectureFolder,
 	bearerMatches,
@@ -22,6 +24,11 @@ import {
 	engineContext,
 	engineLayout,
 	parseBridgeRequest,
+	chatMarkdown,
+	groupSteps,
+	parsePictures,
+	stepsText,
+	thoughtText,
 	sessionTitle,
 	toolLabel,
 	toolSubject,
@@ -29,11 +36,14 @@ import {
 	type Transcript,
 	bridgeFailure,
 	bridgeUsage,
-	conversationKey,
+	localTools,
+	modelAdvice,
+	preferredModel,
 	recoveryDelay,
 	threadDelta
 } from '../src/aiStudio/aiStudioModel.ts';
-import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
+import { conversationKey } from '../src/canvas/studioAi.ts';
+import { COMMANDS, QUICK_ACTIONS, buildStudioHtml, commandsFor, renderChatTitle, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
 
 test('engine layout matches what the cloudforge-agent bundle step writes', () => {
 	const win = engineLayout('C:\\CloudForge\\cloudforge-agent', 'win32');
@@ -162,13 +172,14 @@ test('transcript follows one session through text, tools, permissions and idle',
 		{ type: 'idle', sessionID: 's1' }
 	];
 	for (const event of events) {
-		t = applyEvent(t, event);
+		t = applyEvent(t, event, 1000);
 	}
 	assert.equal(t.busy, false);
 	assert.equal(t.items.length, 3);
 	const tool = t.items[0];
 	assert.ok(tool.kind === 'tool' && tool.name === 'cloudforge_brief' && tool.status === 'done' && tool.output === '7 resources');
-	assert.deepEqual(t.items[1], { kind: 'assistant', id: 'm1', text: 'It has seven resources.', reasoning: 'Look at the brief.' });
+	assert.deepEqual(t.items[1], { kind: 'assistant', id: 'm1', text: 'It has seven resources.', reasoning: 'Look at the brief.', began: 1000, thought: 0 });
+	assert.ok(t.items[2].kind === 'permission' && t.items[2].answer === 'over', 'nobody can answer it any more');
 	t = answerPermission(t, 'p1', 'reject');
 	assert.ok(t.items[2].kind === 'permission' && t.items[2].answer === 'reject');
 	t = applyEvent(t, { type: 'disconnected', message: 'exit 1' });
@@ -176,9 +187,36 @@ test('transcript follows one session through text, tools, permissions and idle',
 	assert.equal(applyEvent(emptyTranscript, { type: 'busy', sessionID: 's1' }), emptyTranscript, 'no session, nothing changes');
 });
 
+test('a question is answered by a click, by own words or not at all, and never outlives its turn', () => {
+	const region = { key: 'q0', title: 'Region', text: 'Which <region>?', options: [{ value: 'UK South', label: 'UK South', description: 'London' }, { value: 'West Europe', label: 'West Europe' }], multiple: false };
+	const zones = { key: 'q1', text: 'Which zones?', options: [{ value: '1', label: '1' }, { value: '2', label: '2' }], multiple: true };
+	assert.deepEqual(questionAnswer([region], { q0: 'UK South' }), { q0: 'UK South' });
+	assert.deepEqual(questionAnswer([region], { q0: 'UK South', 'q0-own': ' France ' }), { q0: 'France' }, 'own words win over the option');
+	assert.equal(questionAnswer([region], { q0: 'Mars', 'q0-own': ' ' }), undefined, 'only an offered option counts');
+	assert.deepEqual(questionAnswer([region, zones], { q1: ['1', '2'], 'q1-own': '3' }), { q1: ['1', '2', '3'] });
+	const asked = applyEvent({ ...emptyTranscript, sessionID: 's1', busy: true }, { type: 'question', sessionID: 's1', askedBy: 's2', id: 'f"1', questions: [region] });
+	assert.ok(waitsForPerson(asked));
+	const card = renderStudioItem(asked.items[0]);
+	assert.ok(card.includes('Which &lt;region&gt;?') && card.includes('data-answer="West Europe"') && !card.includes('f"1') && /own answer/.test(card));
+	assert.match(renderStudioItem({ kind: 'question', id: 'f', questions: [region, zones], state: 'waiting' }), /type="radio"[^]*type="checkbox"[^>]*data-many/);
+	const answered = applyEvent(answerQuestion(asked, 'f"1', { q0: 'UK South' }), { type: 'answered', sessionID: 's1', id: 'f"1', skipped: false });
+	assert.ok(!waitsForPerson(answered) && /Answered/.test(renderStudioItem(answered.items[0])) && renderStudioItem(answered.items[0]).includes('<strong>UK South</strong>'));
+	const stopped = applyEvent(applyEvent(asked, { type: 'permission', sessionID: 's1', id: 'p', action: 'shell', resources: [] }), { type: 'idle', sessionID: 's1' });
+	assert.ok(!waitsForPerson(stopped) && stopped.items.every(item => !renderStudioItem(item).includes('data-action')), 'nothing left to press after the turn');
+});
+
+test('a model on this computer is offered what the chat needs, and a coding agent keeps everything', () => {
+	const names = (tools: string[], live: boolean) => localTools(tools.map(name => ({ name })), live).map(tool => tool.name);
+	const architect = ['question', 'read', 'shell', 'subagent', 'cloudforge_brief', 'cloudforge_path', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs', 'cloudforge_cloudforge_get_guide', 'cloudforge_cloudforge_live_edit'];
+	assert.deepEqual(names(architect, false), ['question', 'read', 'cloudforge_brief', 'cloudforge_cloudforge_submit_proposal', 'cloudforge_cloudforge_search_docs']);
+	assert.ok(names(architect, true).includes('cloudforge_cloudforge_live_edit'), 'the Agents tab edits live');
+	assert.deepEqual(names([...architect, 'edit'], false), [...architect, 'edit']);
+});
+
 test('tool labels read as plain English, MCP prefixes included', () => {
 	assert.equal(toolLabel('cloudforge_search'), 'Searched the architecture');
 	assert.equal(toolLabel('cloudforge_cloudforge_submit_proposal'), 'Sent a change for review');
+	assert.equal(toolLabel('cloudforge_cloudforge_explore'), 'Looked it up in the project');
 	assert.equal(toolLabel('cloudforge_preview_provider_upgrade'), 'Preview provider upgrade');
 	assert.equal(toolSubject({ query: 'hub network\nmore' }), 'hub network');
 	assert.equal(toolSubject('x'), undefined);
@@ -193,11 +231,24 @@ test('panel HTML escapes model and tool text', () => {
 	assert.ok(user.includes('&lt;i&gt;'));
 	const permission = renderStudioItem({ kind: 'permission', id: 'p"1', action: 'bash', resources: ['rm -rf <x>'] });
 	assert.ok(permission.includes('run a command') && permission.includes('&lt;x&gt;') && !permission.includes('p"1'));
-	assert.ok(renderEngineState({ state: 'missing', searched: ['<dir>'] }, false).includes('&lt;dir&gt;'));
+	const asks = (action: string) => /wants to ([^<]+)</.exec(renderStudioItem({ kind: 'permission', id: 'p', action, resources: [] }))![1];
+	assert.deepEqual([asks('shell'), asks('cloudforge_cloudforge_submit_proposal'), asks('other_tool')], ['run a command', 'use CloudForge: submit proposal', 'use other tool']);
+	// A chat never explains a connection problem itself. It links to the agent settings.
+	for (const state of [{ state: 'missing', searched: ['<dir>'] }, { state: 'failed', message: 'port 1 refused' }, { state: 'ready' }] as const) {
+		const html = renderEngineState(state, false);
+		assert.match(html, /data-action="configureModels"/);
+		assert.doesNotMatch(html, /dir|refused|subscription|sign in with|Test connection|scan/i);
+	}
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
-	assert.match(renderEngineState({ state: 'ready' }, false), /data-action="scanLocalModels"/);
 	const page = buildStudioHtml('NONCE', 'vscode-resource:');
 	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
+	// The page is put together from several files: one name used twice stops all of it.
+	for (const [, script] of page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) { assert.doesNotThrow(() => new Function(script)); }
+});
+
+test('only a request to change something counts as one', () => {
+	for (const text of ['add a subnet', 'Please connect the VM to the database', 'yes, do it', 'Yes.', 'can you remove the public IP?', 'ok now make it private']) { assert.ok(asksForChange(text), text); }
+	for (const text of ['what is a subnet?', 'why add a firewall?', 'how do I connect a VM?', 'explain this', 'yes but why?', 'is it safe to remove the gateway?']) { assert.ok(!asksForChange(text), text); }
 });
 
 test('quick actions show only with an architecture and name real agents', () => {
@@ -262,9 +313,33 @@ test('a turn that ends badly stops its spinners and can be tried again', () => {
 		const after = applyEvent(start, event);
 		assert.equal(after.busy, false);
 		assert.equal((after.items[0] as { status: string }).status, 'failed');
-		assert.match(renderStudioItem(after.items[1]), /data-action="retry"/);
+		assert.match(renderStudioItem(after.items[1]), /data-action="retry"[^]*data-action="chooseModel"/);
 	}
 	assert.doesNotMatch(renderStudioItem(applyEvent({ ...start, busy: false }, { type: 'disconnected', message: 'x' }).items[1]), /retry/, 'nothing was being answered');
+});
+
+test('the first model is one that can do the work', () => {
+	const facts = new Map([
+		{ key: 'small', local: true, tools: true, sizeBytes: 3e9 }, { key: 'good', local: true, tools: true, sizeBytes: 9e9 }, { key: 'huge', local: true, tools: true, sizeBytes: 40e9 },
+		{ key: 'mute', local: true, tools: false, sizeBytes: 10e9 }, { key: 'cloud', local: false, tools: true }
+	].map(m => [m.key, { ...m, name: m.key, maxInputTokens: 1, maxOutputTokens: 1 }]));
+	const pick = (...ids: string[]) => preferredModel(ids.map(id => ({ providerID: id === 'claude' ? 'claude-agent' : 'cloudforge', id })), facts)?.id;
+	assert.equal(pick('mute', 'small', 'huge', 'good'), 'good');
+	assert.equal(pick('small', 'good', 'cloud'), 'cloud');
+	assert.equal(pick('cloud', 'claude'), 'claude');
+	assert.equal(pick('mute'), 'mute');
+	assert.equal(pick(), undefined);
+	assert.match(modelAdvice(facts.get('mute'))!, /cannot use tools/);
+	assert.match(modelAdvice(facts.get('small'))!, /small model/);
+	assert.equal(modelAdvice(facts.get('cloud')), undefined);
+	assert.equal(modelAdvice(undefined), undefined);
+});
+
+test('the engine hears thinking and is told to wait, and neither is taken for an answer', () => {
+	const stream = new BridgeStream('id', 'm', 1);
+	assert.match(stream.waiting(), /^: .*\n\n$/);
+	assert.match(stream.part({ kind: 'thinking', text: 'Hm' }), /"delta":\{"role":"assistant","reasoning_content":"Hm"\}/);
+	assert.match(JSON.stringify(bridgeCompletion('id', 'm', [{ kind: 'thinking', text: 'Hm' }, { kind: 'text', text: 'Yes' }])), /"content":"Yes"/);
 });
 
 test('the bridge reports how full the model is, and failures the engine can act on', () => {
@@ -281,4 +356,58 @@ test('the bridge reports how full the model is, and failures the engine can act 
 	assert.equal(status("This model's maximum context length is 8192 tokens"), 400);
 	assert.equal(status('No', 'NoPermissions'), 403);
 	assert.equal(status('Boom'), 502);
+});
+
+test('a request to build is told apart from a question about building', () => {
+	for (const text of ['Build me a web shop', 'please create a hub and spoke network', 'Hi, can you design a landing zone?', 'I want you to set up an app with a database', "let's build a data platform"]) { assert.ok(asksForDesign(text), text); }
+	for (const text of ['How do I build a VPN?', 'What is a subnet?', 'Create a quiz about networks', 'Make me a list of regions', 'My build fails', 'Buildings']) { assert.ok(!asksForDesign(text), text); }
+});
+
+test('changes: a bare yes or no is an answer, anything longer goes to the agent', () => {
+	for (const text of ['yes', 'Yes, please.', 'ok go ahead', 'apply it', 'Please apply the change', 'do it!', 'put it on the canvas']) { assert.equal(plainAnswer(text), 'yes', text); }
+	for (const text of ['no', 'No thanks', 'discard it', "don't apply this"]) { assert.equal(plainAnswer(text), 'no', text); }
+	for (const text of ['yes but make it bigger', 'no public IP', 'apply it to the web subnet', 'what does it take out?', '']) { assert.equal(plainAnswer(text), undefined, text); }
+	assert.equal(changeWarning({ removes: ['a.1', 'a.2', 'a.3', 'a.4', 'a.5'] }), 'It takes out a.1, a.2, a.3 and 2 more.');
+	assert.equal(changeWarning({}), '');
+});
+
+test('pictures come through the bridge, and their bytes are not counted as words', () => {
+	const uri = `data:image/png;base64,${'A'.repeat(40_000)}`;
+	const read = parseBridgeRequest({ model: 'k', messages: [{ role: 'user', content: [{ type: 'text', text: 'Build this' }, { type: 'image_url', image_url: { url: uri } }, { type: 'image_url', image_url: { url: 'https://example.com/x.png' } }] }] });
+	assert.ok(typeof read !== 'string');
+	const [message] = read.messages;
+	assert.ok(message.role === 'user' && message.text === 'Build this' && message.pictures?.length === 1 && message.pictures[0].mime === 'image/png', 'an address is never fetched');
+	const tokens = bridgeUsage(read, []).prompt_tokens;
+	assert.ok(tokens > 1000 && tokens < 2000, String(tokens));
+	const input = (pictures?: boolean) => (bridgeProviderConfig('http://x', [{ key: 'k', name: 'K', maxInputTokens: 8000, maxOutputTokens: 1000, pictures }]) as { cloudforge: { models: { k: { capabilities: { input: string[] } } } } }).cloudforge.models.k.capabilities.input;
+	assert.deepEqual([input(true), input()], [['text', 'image'], ['text']]);
+	const good = { uri: 'data:image/png;base64,AAAA', name: 'a' };
+	assert.deepEqual(parsePictures([good, { uri: 'data:image/svg+xml;base64,AAAA' }, { uri: 'file:///etc/hosts' }, { uri: 'data:image/png;base64,"><b>' }, 1]), [good]);
+	assert.equal(parsePictures(Array(9).fill(good)).length, 4);
+	const shown = { kind: 'user' as const, id: 'u', text: 'x', pictures: [{ uri: good.uri, name: '"><i>' }] };
+	assert.match(renderStudioItem(shown), /<img src="data:image\/png;base64,AAAA" alt="&quot;&gt;&lt;i&gt;"/);
+	assert.doesNotMatch(renderStudioItem(shown, true), /<img/);
+});
+
+test('finished steps in a row become one line, and what still runs or matters stays on its own', () => {
+	const tool = (id: string, name: string, status: 'done' | 'failed' | 'running' = 'done') => ({ kind: 'tool' as const, id, name, status });
+	const thinks = (id: string) => ({ kind: 'assistant' as const, id, text: '', reasoning: 'Hm.', thought: 26_400 });
+	const says = { kind: 'assistant' as const, id: 'a', text: 'Done.', reasoning: '' };
+	const grouped = groupSteps([thinks('r1'), tool('1', 'cloudforge_search'), thinks('r2'), tool('2', 'cloudforge_search'), tool('3', 'cloudforge_node', 'failed'), thinks('r3'), says, tool('4', 'read'), tool('5', 'read'), tool('6', 'read', 'running')]);
+	assert.deepEqual(grouped.map(item => `${item.kind}:${item.id}`), ['steps:r1', 'assistant:r3', 'assistant:a', 'tool:4', 'tool:5', 'tool:6']);
+	assert.ok(grouped[0].kind === 'steps' && stepsText(grouped[0].steps) === 'Searched the architecture 2 times, read a block');
+	assert.match(renderStudioItem(grouped[0]), /1 did not work[^]*Thought for 26 s/);
+	assert.deepEqual([thoughtText(undefined), thoughtText(1200), thoughtText(74_000)], ['Thinking', 'Thought for 1 s', 'Thought for 1 min 14 s']);
+	assert.equal(chatMarkdown('Hub', [{ kind: 'user', id: 'u', text: 'Hi' }, tool('1', 'read'), says]), '# Hub\n\n## You\n\nHi\n\n_Read a file_\n\n## CloudForge AI\n\nDone.\n');
+});
+
+test('"/" finds commands, and the title of a chat cannot add to the page', () => {
+	const names = (text: string, chat = true) => commandsFor(COMMANDS, text, chat)?.map(item => item.name);
+	assert.deepEqual(names('/re'), ['rename', 'rewind', 'review']);
+	assert.deepEqual(names('/earlier'), ['chats', 'rewind']);
+	assert.ok(names('/')!.includes('fork') && !names('/', false)!.includes('fork'));
+	assert.equal(names('/new thing'), undefined);
+	assert.equal(names('a/b'), undefined);
+	assert.equal(renderChatTitle(undefined), '');
+	assert.doesNotMatch(renderChatTitle({ id: '"><b>', title: '<b>x</b>', architecture: '<b>', busy: true }), /<b>/);
 });

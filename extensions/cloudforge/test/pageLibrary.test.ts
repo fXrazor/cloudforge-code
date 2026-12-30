@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mentionsOf, pageLibrary, readFile, slimPage } from '../src/documents/pageLibrary.ts';
+import { mentionsOf } from '../src/documents/pageAround.ts';
+import { pageLibrary, readFile, slimPage } from '../src/documents/pageLibrary.ts';
 import { firstProperties, definitionOf, pageTypes, typeOf, workStatus } from '../src/documents/pageTypes.ts';
 import { addMonths, blockersOf, boardColumns, isLate, monthDays, pageGraph, progressOf, searchPages, sortPages, timeline, workTotals } from '../src/documents/pageViews.ts';
 import { fromPage, pictureKind } from '../src/documents/pageProtocol.ts';
@@ -28,7 +29,7 @@ test('pages know their type, title and links', () => {
 	assert.deepEqual(page('Private endpoint').resources, ['azurerm_key_vault.main']); assert.deepEqual(page('Load test').resources, ['azurerm_linux_virtual_machine.app']); assert.deepEqual(page('Load test').links.length, 3);
 	assert.match(page('Launch').excerpt, /^The public launch\. See Restore the database and Not written\. One · Two/); assert.equal(slimPage(page('Launch')).excerpt, '');
 });
-test('a mention without a link is found, a link is not a mention', () => { assert.deepEqual(mentionsOf(page('Launch'), files, pages), ['docs/runbooks/restore.md']); assert.deepEqual(mentionsOf(page('2026-12-23'), files, pages), []); });
+test('a mention without a link is found, a link is not a mention', () => { assert.deepEqual(mentionsOf(page('Launch'), files, pages).map(item => item.page.path), ['docs/runbooks/restore.md']); assert.deepEqual(mentionsOf(page('2026-12-23'), files, pages), []); });
 test('the board has a column for every step, with odd words in the right one', () => {
 	const work = pages.filter(item => item.type === 'work'); const columns = boardColumns(work, 'status', 'work');
 	assert.deepEqual(columns.map(item => [item.value, item.pages.map(inside => inside.title)]), [['Backlog', ['Load test']], ['To do', ['Cost check']], ['In progress', ['Launch']], ['Done', ['Private endpoint']], ['Cancelled', ['Old idea']]]);
@@ -57,6 +58,7 @@ test('types: unknown ones work, status has the words of its type', () => {
 test('messages from a page are checked', () => {
 	assert.deepEqual(fromPage({ type: 'open', path: 'docs/a.md', extra: 1 }), { type: 'open', path: 'docs/a.md', beside: false }); assert.equal(fromPage({ type: 'open', path: '../secret.md' }), undefined); assert.equal(fromPage({ type: 'tick', path: 'a\\..\\b.md', line: 1, text: 'x', done: true }), undefined);
 	assert.equal(fromPage({ type: 'property', key: 'a: b\nc', value: 'x' }), undefined); assert.equal(fromPage({ type: 'property', key: 'due', value: { a: 1 } }), undefined); assert.deepEqual(fromPage({ type: 'property', key: 'due' }), { type: 'property', key: 'due' }); assert.equal(fromPage({ type: 'edit', rev: 1, body: 'x'.repeat(300_001) }), undefined);
+	assert.deepEqual(fromPage({ type: 'split', id: 'a', pageType: 'work', title: ' Restore ', body: 'Text' }), { type: 'split', id: 'a', pageType: 'work', title: 'Restore', body: 'Text' }); assert.equal(fromPage({ type: 'split', id: 'a', pageType: '../x', title: 'Restore', body: '' }), undefined);
 	assert.equal(fromPage({ type: 'resource', address: 'command:evil' }), undefined); assert.equal(fromPage({ type: 'create', pageType: '../x' }), undefined); assert.equal(fromPage({ type: 'constructor' }), undefined); assert.equal(fromPage(null), undefined);
 	assert.equal(pictureKind(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1])), 'png'); assert.equal(pictureKind(new TextEncoder().encode('<svg onload=')), undefined);
 });

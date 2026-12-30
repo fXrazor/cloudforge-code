@@ -4,6 +4,7 @@ import { identityIssues } from './identityReview.ts';
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { resourceRegion } from './resourceRegion.ts';
 import { listedRegion } from './regionMatch.ts';
 import type { Architecture, Resource } from './model.ts';
 import { checkDraft } from './model.ts';
@@ -11,16 +12,17 @@ import { resourceDefinition } from './fixture.ts';
 import { editableFields, fieldIssue, resourceFormIssues } from './formDefinition.ts';
 import { bindingKey, fieldTargetPath, hasRefBinding } from './fieldBindings.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
-import { containerConflicts, inheritedReferences, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
+import { containerConflicts, inheritedReferences, referencedResource, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
-import { extraFieldValue } from './additionalTerraform.ts';
+import { extraFieldValue, setOnlyInFile } from './additionalTerraform.ts';
 import { addressFindings, addressRanges, parentNetwork } from './networkAddressing.ts';
 import { providerFormFindings } from './providerFormRules.ts';
 import { retiredMessage } from './providerRules.ts';
 import { ID_IN_NAME_FIELD, idInNameFields } from './referenceRepairs.ts';
-import { isSensitiveExpression, isSensitiveProperty, type VariableValue } from './variables.ts';
+import { isPlainSecret, isSensitiveExpression, isSensitiveProperty, type VariableValue } from './variables.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 /** One place a diagnostic points at: a resource and, when known, the inspector field path. */
 export type DiagnosticTarget = {resourceId:string;path?:string};
@@ -57,7 +59,7 @@ export function effectiveLocation(architecture: Architecture, resource: Resource
 		if (value) { return value; }
 		current = current.parentId ? architecture.resources.find(item => item.id === current!.parentId) : undefined;
 	}
-	return resource.region ?? '';
+	return resourceRegion(architecture, resource);
 }
 
 /**
@@ -76,7 +78,7 @@ export function regionMismatchFindings(architecture: Architecture): { resourceId
 			if (parentLocation && regionKeyOf(parentLocation) !== regionKeyOf(ownLocation)) {
 				// Azure lets a resource live in another region than its group; a network's contents must share its region.
 				const grouped = resourceDefinition(parent).type === 'azurerm_resource_group';
-				findings.push({ resourceId: resource.id, path: 'location', message: `Location ${ownLocation} differs from parent ${parent.name} location ${parentLocation}. ${grouped ? 'Azure allows this for a resource group; check that it is intended.' : 'Resources in a container must share its region.'}` });
+				findings.push({ resourceId: resource.id, path: 'location', message: `Location ${ownLocation} differs from parent ${resourceTitle(parent, architecture)} location ${parentLocation}. ${grouped ? 'Azure allows this for a resource group; check that it is intended.' : 'Resources in a container must share its region.'}` });
 			}
 			continue;
 		}
@@ -102,8 +104,8 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		for(const message of resourceFormIssues(resource,architecture.variables,architecture,liveSchemas)){const at=message.indexOf(':');add(resource.id,'error',message,at>=0?message.slice(0,at).replace(/\[\d+\]/g,''):undefined);}
 		for (const field of idInNameFields(resource)) { add(resource.id, 'error', field + ' needs the other resource\'s name, but it reads its id. Azure rejects the id here.', field, { code: ID_IN_NAME_FIELD, remediation: 'End the reference in .name instead of .id.' }); }
 		for (const conflict of containerConflicts(architecture, resource)) {
-			const box = conflict.container.label || conflict.container.name;
-			const own = conflict.own.kind === 'reference' ? conflict.own.source.label || conflict.own.source.name : conflict.own.kind === 'value' ? '"' + conflict.own.value + '"' : 'another value';
+			const box = resourceTitle(conflict.container, architecture);
+			const own = conflict.own.kind === 'reference' ? resourceTitle(conflict.own.source, architecture) : conflict.own.kind === 'value' ? '"' + conflict.own.value + '"' : 'another value';
 			add(resource.id, 'warning', conflict.path + ' is set to ' + own + ', but the resource stands in ' + box + '. Terraform uses ' + own + '.', conflict.path, { code: CONTAINER_CONFLICT, remediation: 'Take the value from ' + box + (conflict.own.kind === 'reference' ? ', or move the resource into ' + own : '') + '. Nothing changes until you choose.', fixes: [{ label: 'Use ' + box, use: 'container' }, ...(conflict.own.kind === 'reference' ? [{ label: 'Move into ' + own, use: 'value' } as const] : [])] });
 		}
 		const inheritedPaths = new Set(inheritedReferences(architecture, resource).map(reference => reference.path.join('.')));
@@ -112,7 +114,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			const setting=Object.keys(resource.settings).find(name=>fieldTargetPath(resource,{kind:'setting',name}).join('.')===field.name);
 			const target=field.name==='location'||field.name==='region'?{kind:'region' as const}:{kind:'setting' as const,name:setting??field.name};
 			// A value configured in Terraform (an expression such as azurerm_resource_group.rg.name) is set, not missing.
-			if(extraFieldValue(resource,target)!==undefined){continue;}
+			if(extraFieldValue(resource,target)!==undefined||setOnlyInFile(resource,field.name)){continue;}
 			if(inheritedPaths.has(field.name)||resource.fieldBindings?.[bindingKey(target)]||hasRefBinding(resource.resourceRefs?.[bindingKey(target)])){continue;}
 			// A location the provider fixes (one allowed value, e.g. global) is written as that value, whatever the region.
 			let value=target.kind==='region'?(field.options?.length===1?field.options[0]:listedRegion(resource.region,field.options??[])):resource.settings[setting??field.name]??'';
@@ -142,7 +144,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 	for(const finding of policyDiagnostics(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of outputFindings(architecture,liveSchemas)){if(finding.resourceId){add(finding.resourceId,finding.severity,finding.message,'outputs');}}
 	const networks=architecture.resources.filter(resource=>['azurerm_virtual_network','aws_vpc'].includes(resourceDefinition(resource).type));
-	for(let index=0;index<networks.length;index++){for(const other of networks.slice(index+1)){const resource=networks[index];if(resource.provider!==other.provider){continue;}if(ranges(resource).some(a=>a.range&&ranges(other).some(b=>b.range&&a.range!.start<=b.range.end&&b.range.start<=a.range!.end))){const rangePath=(network:Resource)=>{const first=ranges(network)[0];return first?fieldTargetPath(network,{kind:'setting',name:first.name}).join('.'):'address_space';};const path=rangePath(resource);out.push({id:[resource.id,other.id,'overlap'].join(':'),resourceId:resource.id,severity:'warning',message:'Address ranges overlap with '+other.name+'. Review before connecting these networks.',path,source:'local',targets:[{resourceId:resource.id,path},{resourceId:other.id,path:rangePath(other)}]});}}}
+	for(let index=0;index<networks.length;index++){for(const other of networks.slice(index+1)){const resource=networks[index];if(resource.provider!==other.provider){continue;}if(ranges(resource).some(a=>a.range&&ranges(other).some(b=>b.range&&a.range!.start<=b.range.end&&b.range.start<=a.range!.end))){const rangePath=(network:Resource)=>{const first=ranges(network)[0];return first?fieldTargetPath(network,{kind:'setting',name:first.name}).join('.'):'address_space';};const path=rangePath(resource);out.push({id:[resource.id,other.id,'overlap'].join(':'),resourceId:resource.id,severity:'warning',message:'Address ranges overlap with '+resourceTitle(other, architecture)+'. Review before connecting these networks.',path,source:'local',targets:[{resourceId:resource.id,path},{resourceId:other.id,path:rangePath(other)}]});}}}
 	return [...new Map(out.map(item=>[[item.resourceId,item.severity,item.path,item.message.replace(/^.*?: /,'')].join('|'),item])).values()];
 }
 
@@ -189,6 +191,9 @@ function ruleValuesList(value: string | undefined): string[] {
 function linkedResourceId(architecture: Architecture, resource: Resource, field: string): string | undefined {
 	const direct = resource.resourceRefs?.[bindingKey({ kind: 'setting', name: field })]?.refs[0]?.resourceId;
 	if (direct) { return direct; }
+	// Files often keep the reference as written, such as azurerm_subnet.app.id.
+	const written = resource.terraformExtras?.attrs[field];
+	if (written !== undefined) { return referencedResource(architecture, written)?.source.id; }
 	return inheritedReferences(architecture, resource).find(ref => ref.path.join('.') === field)?.source.id;
 }
 
@@ -264,7 +269,7 @@ export function securityRuleFindings(architecture: Architecture): { resourceId: 
 					out.push({
 						resourceId: resource.id,
 						severity: 'error',
-						message: 'Azure does not allow associating a network security group with ' + subnet.name + '.',
+						message: 'Azure does not allow associating a network security group with ' + resourceTitle(subnet, architecture) + '.',
 						path: 'subnet_id',
 					});
 				}
@@ -406,7 +411,7 @@ export function securityRuleFindings(architecture: Architecture): { resourceId: 
 			const field = style.rules[resourceDefinition(other).type];
 			return !!field && !!other.resourceRefs?.[bindingKey({ kind: 'setting', name: field })]?.refs.some(ref => ref.resourceId === resource.id);
 		});
-		if (separate.length) { out.push({ resourceId: resource.id, severity: 'warning', message: 'Inline ' + style.inline.join('/') + ' blocks and ' + separate.length + ' separate rule resource' + (separate.length === 1 ? '' : 's') + ' (' + separate.map(other => other.name).join(', ') + ') both manage these rules. Terraform keeps overwriting one with the other: use one style.', path: style.inline[0] }); }
+		if (separate.length) { out.push({ resourceId: resource.id, severity: 'warning', message: 'Inline ' + style.inline.join('/') + ' blocks and ' + separate.length + ' separate rule resource' + (separate.length === 1 ? '' : 's') + ' (' + separate.map(other => resourceTitle(other, architecture)).join(', ') + ') both manage these rules. Terraform keeps overwriting one with the other: use one style.', path: style.inline[0] }); }
 	}
 	return out;
 }
@@ -512,6 +517,7 @@ export function securityPostureFindings(architecture: Architecture): SecurityPos
 			if (/_wo_version$/i.test(key) || !isSensitiveProperty(key)) { continue; }
 			if (isSettingBound(resource, key)) { continue; }
 			if (typeof value !== 'string' || !value.trim() || isSecretReferenceExpression(value)) { continue; }
+			if (isPlainSecret(resource, bindingKey({ kind: 'setting', name: key }), value)) { continue; }
 			const path = fieldTargetPath(resource, { kind: 'setting', name: key }).join('.');
 			out.push({
 				code: 'CF-SEC-002',

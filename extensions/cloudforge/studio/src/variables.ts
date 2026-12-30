@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import type { ValidationRule } from './variableValidation.ts';
 import { validationBlocks } from './variableValidation.ts';
-import type { Architecture, ResourceBlock } from './model.ts';
+import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { isSensitiveProperty } from '../../src/canvas/sensitiveNames.ts';
 import { parseHcl, HclError } from './cloudlab-core/hcl.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
@@ -44,6 +44,22 @@ export function variableError(variable: VariableDefinition, variables: VariableD
 	return undefined;
 }
 
+/** What an export, a share or a copy holds where a secret was. */
+export const OMITTED_SECRET = '<sensitive value omitted>';
+/** A secret that goes in the `.tf` file as it was typed, because the person chose that for this field. `key` as in `bindingKey`. */
+export const isPlainSecret = (resource: Pick<Resource, 'plainSecrets'>, key: string, text: string): boolean => !!text.trim() && text !== OMITTED_SECRET && !!resource.plainSecrets?.includes(key);
+/** The same architecture without the secrets that were typed into it, for a copy that is kept somewhere else than the `.tf` files. */
+export function withoutPlainSecrets(architecture: Architecture): Architecture {
+	if (!architecture.resources.some(resource => resource.plainSecrets?.length)) { return architecture; }
+	return { ...architecture, resources: architecture.resources.map(resource => {
+		const { plainSecrets, ...rest } = resource;
+		if (!plainSecrets?.length) { return resource; }
+		const kept = (values: Record<string, string>, key: (name: string) => string) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, plainSecrets.includes(key(name)) && !isSensitiveExpression(value) ? '' : value]));
+		const blocks = (items: ResourceBlock[]): ResourceBlock[] => items.map(block => ({ ...block, values: kept(block.values, name => JSON.stringify(['block', block.id, name])), blocks: blocks(block.blocks) }));
+		return { ...rest, settings: kept(rest.settings, name => JSON.stringify(['setting', name])), blocks: blocks(rest.blocks) };
+	}) };
+}
+
 /** Bounded preview discovery, not a Terraform parser or proof of reference validity. */
 export function variableUses(architecture: Architecture): Map<string, Set<string>> {
 	const uses = new Map<string, Set<string>>();
@@ -66,6 +82,11 @@ export function variableUses(architecture: Architecture): Map<string, Set<string
 		}
   const attrs = getDef(resourceDefinition(resource).type)?.attributes ?? [];
   for (const name of Object.keys(resource.settings)) {
+   // Only a value that Studio does not write itself becomes an input named after the field (see projectTerraform).
+   const key = JSON.stringify(['setting', name]); const ref = resource.resourceRefs?.[key];
+   if (resource.fieldBindings?.[key] || ref?.refs.length || ref?.items?.length || isSensitiveExpression(resource.settings[name])) { continue; }
+   // An empty field is not written, and neither is a secret that goes in the file as typed.
+   if (!resource.settings[name].trim() || isPlainSecret(resource, key, resource.settings[name])) { continue; }
    if (isSensitiveProperty(name, resource.catalogue?.fields.find(field => field.name === name)?.sensitive || attrs.find(attr => attr.name === name)?.sensitive)) {
     const localName = resource.terraformName ?? (/^[A-Za-z_]/.test(resource.name) ? resource.name.replace(/[^A-Za-z0-9_-]/g, '_') : '_' + resource.name.replace(/[^A-Za-z0-9_-]/g, '_'));
     const input = localName + '_' + name.toLowerCase().replace(/\s+/g, '_');
@@ -144,11 +165,12 @@ export function exportableArchitecture(architecture: Architecture): Architecture
 	const key = (name: string) => name.toLowerCase().replace(/\s+/g, '_');
 	const blocks = (items: ResourceBlock[], attrs: AttrDef[]): ResourceBlock[] => items.map(block => {
 		const fields = attrs.find(attr => attr.name === block.type)?.children ?? [];
-		return { ...block, values: Object.fromEntries(Object.entries(block.values).map(([name, value]) => [name, isSensitiveProperty(name, fields.find(field => field.name === key(name))?.sensitive) && !isSensitiveExpression(value) ? '<sensitive value omitted>' : value])), blocks: blocks(block.blocks, fields) };
+		return { ...block, values: Object.fromEntries(Object.entries(block.values).map(([name, value]) => [name, isSensitiveProperty(name, fields.find(field => field.name === key(name))?.sensitive) && !isSensitiveExpression(value) ? OMITTED_SECRET : value])), blocks: blocks(block.blocks, fields) };
 	});
 	return { ...architecture, resources: architecture.resources.map(resource => {
 		const attrs = getDef(resourceDefinition(resource).type)?.attributes ?? [];
-		return { ...resource, settings: Object.fromEntries(Object.entries(resource.settings).map(([name, value]) => [name, isSensitiveProperty(name, resource.catalogue?.fields.find(field => field.name === name)?.sensitive || attrs.find(attr => attr.name === key(name))?.sensitive) && !isSensitiveExpression(value) ? '<sensitive value omitted>' : value])), blocks: blocks(resource.blocks, attrs) };
+		const { plainSecrets: _typed, ...rest } = resource;
+		return { ...rest, settings: Object.fromEntries(Object.entries(resource.settings).map(([name, value]) => [name, isSensitiveProperty(name, resource.catalogue?.fields.find(field => field.name === name)?.sensitive || attrs.find(attr => attr.name === key(name))?.sensitive) && !isSensitiveExpression(value) ? OMITTED_SECRET : value])), blocks: blocks(resource.blocks, attrs) };
 	}), variables: architecture.variables?.map(variable => variable.sensitive ? { ...variable, defaultValue: undefined, value: undefined } : variable) };
 }
 

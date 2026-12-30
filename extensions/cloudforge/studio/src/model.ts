@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { isArrowHead, type ArrowHeadId } from './arrowHeads.ts';
+import { isArrowHead, isLinePattern, type ArrowHeadId, type LinePattern } from './arrowHeads.ts';
 import { followContainerField } from './containerFollow.ts';
 import { variableError, variableUses, type VariableDefinition } from './variables.ts';
 import { canConnect, canConnectEndpoints } from './designConnections.ts';
@@ -18,14 +18,17 @@ import type { SavedView } from './savedViews.ts';
 import type { ElementDoc } from './elementDocs.ts';
 import type { Swimlanes } from './swimlanes.ts';
 import type { Kanban } from './kanban.ts';
+import { settleTables, type DbTable, type Relation } from './schema.ts';
 import type { NoteTag } from './noteTags.ts';
 import type { ShapeId } from './shapes.ts';
+import { withPageTexts, type PageText } from './projectPages.ts';
 import { rebaseHistory } from './historyRebase.ts';
 import { describeEdit } from './stepLabels.ts';
 import { applyConflictResolutions, type SourceFieldConflict } from './sourceConflicts.ts';
 import { followResourceChanges } from './outputs.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
 import { pruneTerraformExtras } from './additionalTerraform.ts';
+import { withIdentifier } from './resourceNaming.ts';
 export type DesignMode = 'visual' | 'technical';
 export type ResourceKind = 'network' | 'subnet' | 'gateway' | 'cluster' | 'storage' | 'monitor' | 'group' | 'compute' | 'database' | 'module' | 'generic';
 export type Provider = 'azure' | 'aws' | 'gcp';
@@ -77,6 +80,14 @@ export interface Resource {
 	blocks: ResourceBlock[];
 	/** Sparse expressions/dynamic blocks which cannot be represented by ordinary form fields. */
 	terraformExtras?: TerraformExtraBody;
+	/**
+	 * Arguments and blocks the `.tf` file sets but the canvas cannot show: `dynamic` blocks and lines the service
+	 * hides because they look like a secret. Keys as in `bindingKey`. Only the checks read this, so that a field
+	 * the file sets is not called missing; it is never written to a file.
+	 */
+	setInFile?: readonly string[];
+	/** Secret fields whose typed value the person chose to write in the `.tf` file as it is. Keys as in `bindingKey`. */
+	plainSecrets?: readonly string[];
 	/** Terraform meta-arguments: count, for_each, depends_on and lifecycle. */
 	meta?: ResourceMeta;
 	positions: Record<DesignMode, Position>;
@@ -162,7 +173,7 @@ export interface DesignConnection {
 	points?: Position[];
 	stroke?: string;
 	width?: number;
-	pattern?: 'solid' | 'dashed' | 'dotted';
+	pattern?: LinePattern;
 	startArrow?: boolean;
 	endArrow?: boolean;
 	/** Which head an end has while its arrow is on; absent = a filled arrow. */
@@ -170,8 +181,12 @@ export interface DesignConnection {
 	endHead?: ArrowHeadId;
 	/** Hop over the lines it crosses; straight and elbow lines only. */
 	jumps?: boolean;
+	/** Between two database tables: the columns it joins. */
+	relation?: Relation;
 }
 
+/** The thickest line the menu offers. */
+export const MAX_LINE_WIDTH = 12;
 export interface BoardItem {
 	canvasLocked?: boolean;
 	italic?: boolean;
@@ -215,6 +230,8 @@ export interface BoardItem {
 	card?: true;
 	/** Shapes only: a Kanban board, with its columns and cards. */
 	kanban?: Kanban;
+	/** Shapes only: a database table, with its columns. */
+	table?: DbTable;
 	/** Frames only: split into titled lanes. */
 	lanes?: Swimlanes;
 	/** Text drawings only: a node of a mind map. */
@@ -246,6 +263,9 @@ export interface HistoryStepMeta {
 
 /** Live code edits to the same resources within this long of each other are one step. */
 export const LIVE_EDIT_JOIN_MS = 3000;
+
+/** Undo steps kept for one session; the oldest go first. */
+export const MAX_STEPS = 200;
 
 const UNNAMED_STEP: HistoryStepMeta = { label: 'Edited the canvas', at: 0 };
 
@@ -288,7 +308,7 @@ export type Edit =
 	| { type: 'deleteConnection'; id: string }
 	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width' | 'points' | 'waypoint'> }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
-	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras'>> }
+	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras' | 'fieldBindings' | 'resourceRefs'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
 	| { type: 'applyResourceCode'; resources: Resource[] }
 	| { type: 'add'; resource: Resource }
@@ -319,7 +339,13 @@ export type Edit =
 export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'replace'; architecture: Architecture }
 	/** Session step list: go to the state after step `index` (0 = before any step), undoing or redoing as needed. */
 	| { type: 'jumpTo'; index: number }
+	/** Session step list: takes back step `index` and forgets it with every step after it. */
+	| { type: 'dropSteps'; index: number }
+	/** Session step list: forgets every step. The canvas stays as it is. */
+	| { type: 'clearSteps' }
 	/** A live refresh of the same architecture: keeps undo/redo, rebased onto the refreshed state. */
+	/** The text of project pages. It is part of the page and its own history, so no step of the canvas. */
+	| { type: 'pageText'; pages: readonly PageText[] }
 	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string>; preserveConflicts?: boolean };
 
 export function createHistory(architecture: ArchitectureInput): History {
@@ -473,10 +499,10 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 					nextWaypoint = { x: Math.round(patch.waypoint.x * 10) / 10, y: Math.round(patch.waypoint.y * 10) / 10 };
 				}
 			}
-			if (patch.width !== undefined && (!Number.isFinite(patch.width) || patch.width < 1 || patch.width > 8)
+			if (patch.width !== undefined && (!Number.isFinite(patch.width) || patch.width < 1 || patch.width > MAX_LINE_WIDTH)
 				|| patch.stroke !== undefined && !/^#[0-9a-f]{6}$/i.test(patch.stroke)
 				|| patch.routing !== undefined && !['straight', 'elbow', 'curve'].includes(patch.routing)
-				|| patch.pattern !== undefined && !['solid', 'dashed', 'dotted'].includes(patch.pattern)
+				|| patch.pattern !== undefined && !isLinePattern(patch.pattern)
 				|| patch.labelFontSize !== undefined && (!Number.isFinite(patch.labelFontSize) || patch.labelFontSize < 10 || patch.labelFontSize > 32)
 				|| patch.labelColor !== undefined && !/^#[0-9a-f]{6}$/i.test(patch.labelColor)
 				|| patch.labelPosition !== undefined && !['above', 'center', 'below'].includes(patch.labelPosition)
@@ -502,7 +528,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 		}
 		case 'makeReal': {
 			const made = action.resources.filter(resource => architecture.items.some(item => item.id === resource.id && item.block && !item.canvasLocked)); if (!made.length) { return architecture; } const ids = new Set(made.map(item => item.id));
-			return fitResourceContainers({ ...architecture, items: architecture.items.filter(item => !ids.has(item.id)), resources: [...architecture.resources, ...made.map(resource => withoutBox(architecture, resource))] });
+			return fitResourceContainers({ ...architecture, items: architecture.items.filter(item => !ids.has(item.id)), resources: [...architecture.resources, ...made.reduce<Resource[]>((done, resource) => [...done, withoutBox(architecture, withIdentifier(resource, [...architecture.resources, ...done]))], [])] });
 		}
 		case 'setViews': { const { views: _views, ...rest } = architecture; return action.views.length ? { ...rest, views: action.views } : rest; }
 		case 'styleDependency': {
@@ -513,10 +539,10 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 			} else {
 				const patch = action.patch;
 				if (Object.keys(patch).some(key => !['routing', 'pattern', 'width', 'stroke'].includes(key))
-					|| patch.width !== undefined && (!Number.isFinite(patch.width) || patch.width < 1 || patch.width > 8)
+					|| patch.width !== undefined && (!Number.isFinite(patch.width) || patch.width < 1 || patch.width > MAX_LINE_WIDTH)
 					|| patch.stroke !== undefined && !/^#[0-9a-f]{6}$/i.test(patch.stroke)
 					|| patch.routing !== undefined && !['straight', 'elbow', 'curve'].includes(patch.routing)
-					|| patch.pattern !== undefined && !['solid', 'dashed', 'dotted'].includes(patch.pattern)) { return architecture; }
+					|| patch.pattern !== undefined && !isLinePattern(patch.pattern)) { return architecture; }
 				const current = styles[action.key] ?? {};
 				if (Object.entries(patch).every(([key, value]) => current[key as keyof DependencyStyle] === value)) { return architecture; }
 				styles[action.key] = { ...current, ...patch };
@@ -629,7 +655,7 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 				...(variables.length ? { variables } : {}), ...(groups.length ? { groups } : {}), ...(layerOrder ? { layerOrder } : {}) });
 		}
   case 'add':
-			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, withoutBox(architecture, action.resource)] });
+			return fitResourceContainers({ ...architecture, resources: [...architecture.resources, withoutBox(architecture, withIdentifier(action.resource, architecture.resources))] });
 		case 'delete':
 			return applyCanvasCommand(architecture, { kind: 'delete', ids: [action.id] });
 		case 'addItem':
@@ -674,6 +700,14 @@ function editArchitectureOnce(architecture: Architecture, action: Edit): Archite
 	}
 }
 
+/** An edit that only writes on a project page, as the new text of that page. */
+function pageWriting(architecture: Architecture, action: Action): readonly PageText[] | undefined {
+	if (action.type !== 'canvas' || action.command.kind !== 'doc') { return undefined; }
+	const { id, doc, title, unlink } = action.command; const element = architecture.resources.find(item => item.id === id) ?? architecture.items.find(item => item.id === id); const held = element?.doc;
+	if (!element || !held?.file || unlink || (title === undefined ? !doc : !('card' in element && element.card)) || doc?.file && doc.file !== held.file) { return undefined; }
+	return [{ file: held.file, body: title === undefined ? doc!.body : held.body, kind: held.kind, ...(title !== undefined ? { title } : 'card' in element && element.card ? { title: element.text } : {}) }];
+}
+
 export function historyReducer(history: History, action: Action): History {
 	if (action.type === 'replace') {
 		return createHistory(action.architecture);
@@ -690,6 +724,12 @@ export function historyReducer(history: History, action: Action): History {
 		);
 		return { ...rebased, steps: alignSteps(history.steps, rebased.past.length, rebased.future.length) };
 	}
+	if (action.type === 'pageText') {
+		const show = (architecture: Architecture) => withPageTexts(architecture, action.pages);
+		return { ...history, past: history.past.map(show), present: show(history.present), future: history.future.map(show) };
+	}
+	const pages = pageWriting(history.present, action);
+	if (pages) { return historyReducer(history, { type: 'pageText', pages }); }
 	if (action.type === 'jumpTo') {
 		const target = Math.max(0, Math.min(Math.trunc(action.index), history.past.length + history.future.length));
 		let moved = history;
@@ -698,6 +738,18 @@ export function historyReducer(history: History, action: Action): History {
 		return moved;
 	}
 	const steps = alignSteps(history.steps, history.past.length, history.future.length);
+	if (action.type === 'dropSteps') {
+		const count = history.past.length + history.future.length;
+		if (action.index < 1 || action.index > count) { return history; }
+		// A step that is already undone goes without moving the canvas.
+		const kept = historyReducer(history, { type: 'jumpTo', index: Math.min(history.past.length, action.index - 1) });
+		const undone = action.index - 1 - kept.past.length;
+		const names = alignSteps(kept.steps, kept.past.length, kept.future.length);
+		return { ...kept, future: kept.future.slice(0, undone), steps: { past: names.past, future: names.future.slice(0, undone) } };
+	}
+	if (action.type === 'clearSteps') {
+		return createHistory(history.present);
+	}
 	if (action.type === 'undo') {
 		const previous = history.past.at(-1);
 		return previous ? {
@@ -716,7 +768,7 @@ export function historyReducer(history: History, action: Action): History {
 			steps: { past: [...steps.past, steps.future[0]], future: steps.future.slice(1) },
 		} : history;
 	}
-	const next = settleMindMaps(history.present, followResourceChanges(history.present, editArchitecture(history.present, action)));
+	const next = settleTables(history.present, settleMindMaps(history.present, followResourceChanges(history.present, editArchitecture(history.present, action))));
 	if (next === history.present) {
 		return history;
 	}
@@ -728,7 +780,7 @@ export function historyReducer(history: History, action: Action): History {
 		return { ...history, present: next, future: [], steps: { past: [...steps.past.slice(0, -1), { ...last, at: now }], future: [] } };
 	}
 	const meta: HistoryStepMeta = { label: describeEdit(action, history.present), at: now, ...(key ? { key } : {}) };
-	return { past: [...history.past.slice(-99), history.present], present: next, future: [], steps: { past: [...steps.past.slice(-99), meta], future: [] } };
+	return { past: [...history.past.slice(1 - MAX_STEPS), history.present], present: next, future: [], steps: { past: [...steps.past.slice(1 - MAX_STEPS), meta], future: [] } };
 }
 
 export interface Finding {

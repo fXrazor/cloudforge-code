@@ -9,10 +9,12 @@
 
 import { canvasElements, selectionFragment } from './canvasOperations.ts';
 import { parseBundledArchitecture } from './projectBundle.ts';
+import { copiesReach } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
-import type { Architecture, DesignMode, Position, ResourceBlock } from './model.ts';
+import type { Architecture, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
 import { exportableArchitecture, type VariableDefinition } from './variables.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export interface Component {
 	readonly id: string;
@@ -29,7 +31,7 @@ const OMITTED = '<sensitive value omitted>';
 export function componentName(part: Architecture): string {
 	const inner = part.resources.filter(resource => !isResourceContainer(resource));
 	const lead = inner[0] ?? part.resources[0];
-	const text = lead ? lead.label || lead.name : part.items.find(item => item.text.trim())?.text.trim().split('\n')[0] ?? 'Drawing';
+	const text = lead ? resourceTitle(lead, part) : part.items.find(item => item.text.trim())?.text.trim().split('\n')[0] ?? 'Drawing';
 	const more = part.resources.length + part.items.length - 1;
 	return (text + (more > 0 ? ` + ${more} more` : '')).slice(0, MAX_COMPONENT_NAME);
 }
@@ -78,12 +80,17 @@ export function parseComponent(value: unknown): Component | undefined {
 	} catch { return undefined; }
 }
 
-/** Where everything in a component sits, in its own coordinates. */
+/** Where everything in a component sits, in its own coordinates. A block that repeats is as big as all its copies. */
 export function componentBoxes(part: Architecture): { id: string; x: number; y: number; width: number; height: number }[] {
 	return [
-		...part.resources.map(resource => ({ id: resource.id, ...resource.positions.visual, ...(isResourceContainer(resource) ? resourceDimensions(part, resource, 'visual') : { width: resourceIconSize(resource), height: resourceIconSize(resource) }) })),
+		...part.resources.map(resource => ({ id: resource.id, ...resource.positions.visual, ...(isResourceContainer(resource) ? resourceDimensions(part, resource, 'visual') : iconArea(part, resource)) })),
 		...part.items.map(item => ({ id: item.id, ...item.positions.visual, width: item.width, height: item.height })),
 	];
+}
+
+function iconArea(part: Architecture, resource: Resource): { width: number; height: number } {
+	const icon = resourceIconSize(resource); const reach = copiesReach(resource, part, icon);
+	return { width: icon + reach.x, height: icon + reach.y };
 }
 
 export function componentBounds(part: Architecture): { x: number; y: number; width: number; height: number } {

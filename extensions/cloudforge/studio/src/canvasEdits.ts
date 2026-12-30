@@ -16,6 +16,10 @@ import { clearSpot, componentBounds, componentBoxes, placeComponent } from './co
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { patternDrawing } from './designPatterns.ts';
 import { diagramDrawing } from './diagramTemplates.ts';
+import { designDrawing } from './designDrawings.ts';
+import type { DesignDrawing } from '../../src/canvas/drawingRequest.ts';
+import { listed } from './providerRules.ts';
+import { canvasFile } from '../../src/documents/canvasPages.ts';
 import { docCard, docLimit, type DocKind } from './elementDocs.ts';
 import { bindingKey, eligibleReferenceTargets, fieldDefinition, fieldPath, type FieldTarget } from './fieldBindings.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -31,10 +35,14 @@ import { regionAttribute } from './fieldBindings.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { inheritedReference, isResourceContainer, visualAncestors, visualDescendants } from './resourceHierarchy.ts';
 import { layoutSelection, type Alignment } from './selectionGeometry.ts';
+import { drawSchemaText, schemaOf, schemaSize, tableIn } from './schemaDrawing.ts';
+import { readSchema, schemaKind, writeSchema } from './schemaText.ts';
+import { columnFromText, settleTables, type DbColumn } from './schema.ts';
 import { shapeSize, type ShapeId } from './shapes.ts';
 import type { Swimlanes } from './swimlanes.ts';
 import { isSensitiveProperty } from './variables.ts';
 import type { HostCloudRegionsPayload } from './webviewBridge.ts';
+import { renameResource, resourceTitle } from './resourceNaming.ts';
 
 export interface EditSetup {
 	/** The element the request is about, called "this" in the edits. */
@@ -60,16 +68,16 @@ export function colourValue(value: string, use: 'fill' | 'line'): string | undef
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0].slice(0, 80);
-export const drawingName = (item: BoardItem) => item.mind ? 'mind map node' : item.card ? 'documentation card' : item.kanban ? 'Kanban board' : item.lanes ? 'swimlanes' : item.slide ? 'slide' : { note: 'sticky note', ink: 'pen stroke', icon: 'icon', frame: 'frame', text: 'text', shape: 'shape' }[item.kind];
+export const drawingName = (item: BoardItem) => item.mind ? 'mind map node' : item.card ? 'documentation card' : item.kanban ? 'Kanban board' : item.table ? item.table.values ? 'list of values' : 'database table' : item.lanes ? 'swimlanes' : item.slide ? 'slide' : { note: 'sticky note', ink: 'pen stroke', icon: 'icon', frame: 'frame', text: 'text', shape: 'shape' }[item.kind];
 /** What an element is called in a sentence. */
 export function elementName(architecture: Architecture, id: string): string {
-	const resource = architecture.resources.find(item => item.id === id); if (resource) { return resource.label || resource.name || resourceIdentity(resource); }
+	const resource = architecture.resources.find(item => item.id === id); if (resource) { return resourceTitle(resource, architecture) || resourceIdentity(resource); }
 	const item = architecture.items.find(entry => entry.id === id); return !item ? 'an element' : firstLine(item.text) || 'the ' + drawingName(item);
 }
 export function elementKind(architecture: Architecture, id: string): ElementKind {
 	const resource = architecture.resources.find(item => item.id === id); if (resource) { return isResourceContainer(resource) ? 'container' : 'resource'; }
 	const item = architecture.items.find(entry => entry.id === id);
-	return !item ? 'design' : item.mind ? 'mind' : item.card ? 'card' : item.kanban ? 'board' : item.kind === 'frame' || item.kind === 'note' || item.kind === 'text' ? item.kind : 'shape';
+	return !item ? 'design' : item.mind ? 'mind' : item.card ? 'card' : item.kanban ? 'board' : item.table ? 'table' : item.kind === 'frame' || item.kind === 'note' || item.kind === 'text' ? item.kind : 'shape';
 }
 
 /** The Terraform types that a list of edits adds, so that their catalogue and forms can be loaded first. */
@@ -88,7 +96,7 @@ class Editor {
 	name(id: string): string { return `“${elementName(this.architecture, id)}”`; }
 	say(text: string, terraform = false): void { this.lines.push(terraform ? { text, terraform: true } : { text }); }
 	/** Does one edit of the canvas; an edit that changes nothing is a problem. */
-	edit(action: Edit, unchanged: string): void { const next = editArchitecture(this.architecture, action); if (next === this.architecture) { fail(unchanged); } this.architecture = next; }
+	edit(action: Edit, unchanged: string): void { const next = settleTables(this.architecture, editArchitecture(this.architecture, action)); if (next === this.architecture) { fail(unchanged); } this.architecture = next; }
 	canvas(command: CanvasCommand, unchanged: string): void { this.edit({ type: 'canvas', command }, unchanged); }
 
 	find(wanted: string): string {
@@ -102,7 +110,7 @@ class Editor {
 		return fail(`Nothing here is called “${text}”.${near.length ? ` The closest are ${near.map(item => item.names[0]).join(', ')}.` : ''}`);
 	}
 	private elements(): { id: string; ref: string; names: string[] }[] {
-		return [...this.architecture.resources.map(item => ({ id: item.id, ref: resourceIdentity(item), names: [item.label, item.name].filter((name): name is string => !!name) })), ...this.architecture.items.map(item => ({ id: item.id, ref: item.id, names: item.text.trim() ? [firstLine(item.text), item.text.trim()] : [] }))];
+		return [...this.architecture.resources.map(item => ({ id: item.id, ref: resourceIdentity(item), names: [resourceTitle(item, this.architecture), item.label, item.name].filter((name): name is string => !!name) })), ...this.architecture.items.map(item => ({ id: item.id, ref: item.id, names: item.text.trim() ? [firstLine(item.text), item.text.trim()] : [] }))];
 	}
 	resource(id: string): Resource { return this.architecture.resources.find(item => item.id === id) ?? fail(`${this.name(id)} is a drawing, not a cloud resource.`); }
 	item(id: string): BoardItem { return this.architecture.items.find(item => item.id === id) ?? fail(`${this.name(id)} is a cloud resource, so this cannot be done to it.`); }
@@ -181,9 +189,9 @@ const runs: Readonly<Record<string, Run>> = {
 	rename(editor, { on, to }) {
 		const id = on as string; const name = (to as string).trim() || fail('The new name is empty.'); const before = editor.name(id); const resource = editor.architecture.resources.find(item => item.id === id);
 		if (resource) {
-			if (resource.canvasLocked) { fail(`${before} is locked.`); } if (name.length > 128 || /[\n"\\]|[$%]\{/.test(name)) { fail(`“${plain(name)}” cannot be the name of a resource.`); }
-			if (resource.fieldBindings?.[bindingKey({ kind: 'name' })]) { fail(`The name of ${before} comes from a variable. Change the variable instead.`); }
-			editor.edit({ type: 'update', id, patch: { name, ...(resource.label ? { label: name } : {}) } }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
+			if (resource.canvasLocked) { fail(`${before} is locked.`); }
+			const renamed = renameResource(resource, name, editor.architecture); if ('problem' in renamed) { return fail(`${before} was not renamed. ${renamed.problem}`); }
+			editor.edit({ type: 'update', id, patch: { ...renamed.patch, ...(resource.label ? { label: name } : {}) } }, `${before} already has that name.`); editor.say(`Rename ${before} to “${name}”. Clouds usually rebuild a resource when its name changes.`, true);
 		} else {
 			const item = editor.item(id); if (item.canvasLocked) { fail(`${before} is locked.`); }
 			if (item.card) { editor.canvas({ kind: 'doc', id, title: name }, 'The title is the same.'); } else { editor.edit({ type: 'updateItem', id, patch: { text: name } }, `${before} already says that.`); }
@@ -231,6 +239,7 @@ const runs: Readonly<Record<string, Run>> = {
 	},
 	resize(editor, { on, width, height }) {
 		const id = on as string; const box = editor.box(id); const position = { x: box.x, y: box.y }; const wide = Math.round(width as number); const high = Math.round(height as number ?? (box.height * wide / box.width)); const resource = editor.architecture.resources.find(item => item.id === id);
+		if (editor.architecture.items.find(item => item.id === id)?.mind) { fail(`${editor.name(id)} is a mind map node, which is as big as its text. Change the text size instead.`); }
 		if (!resource) { if (wide < 24 || high < 16 || wide > 10_000 || high > 10_000) { fail('That size is outside what the canvas allows.'); } editor.edit({ type: 'resizeItem', id, mode: 'visual', position, width: wide, height: high }, `${editor.name(id)} already has that size, or is locked.`); }
 		else if (isResourceContainer(resource)) { editor.edit({ type: 'resizeContainer', id, position, width: wide, height: high }, `${editor.name(id)} cannot have that size. A container is at least 280 by 180, and may be locked.`); }
 		else { editor.edit({ type: 'resizeResource', id, position, iconSize: wide }, `${editor.name(id)} cannot have that size. An icon is 24 to 160 wide.`); }
@@ -316,7 +325,42 @@ const runs: Readonly<Record<string, Run>> = {
 			case 'delete column': { const gone = columnCalled(column); run({ op: 'removeColumn', id: gone.id }); editor.say(`Delete the column “${plain(gone.title)}”${cardsIn(kanban, gone.id).length ? '; its cards go to the column beside it' : ''}`); break; }
 		}
 	},
-	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined; } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart or a mindmap.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
+	add_diagram(editor, { mermaid, near }) { const text = mermaid as string; let drawing; try { drawing = drawSchemaText(text, { x: 0, y: 0 }, () => editor.id())?.drawing ?? (isMermaid(text) ? diagramFromMermaid(text, { x: 0, y: 0 }, () => editor.id()) : undefined); } catch { drawing = undefined; } editor.place(drawing ?? fail('The Mermaid text could not be read. It must be a flowchart, a mindmap, a kanban or an erDiagram.'), near as string | undefined); editor.say(`Draw a diagram with ${drawing!.items.length} parts`); },
+	write_schema(editor, { schema, near }) {
+		const text = schema as string; const first = readSchema(text) ?? fail('No tables could be read. Write DBML, or SQL with CREATE TABLE.'); const all = editor.architecture.items.filter(item => item.table); const named = new Set(first.schema.tables.map(table => table.name.toLowerCase()));
+		// The tables that are left out are read along with the text, so that it can point at them.
+		const drawn = schemaOf(editor.architecture); const rest = { tables: drawn.tables.filter(table => !named.has(table.name.toLowerCase())), relations: drawn.relations.filter(relation => !named.has(relation.from.toLowerCase())), groups: [] }; const kind = schemaKind(text);
+		const reading = rest.tables.length ? readSchema(kind === 'mermaid' ? text + '\n' + writeSchema(rest, 'mermaid').replace(/^\s*erDiagram/, '') : writeSchema(rest, kind === 'dbml' ? 'dbml' : 'postgres') + '\n' + text) ?? first : first; if (reading.notes.length) { fail(reading.notes[0]); }
+		const fresh = reading.schema.tables.length - reading.schema.tables.filter(table => all.some(item => item.text.trim().toLowerCase() === table.name.toLowerCase())).length; const spot = editor.spot({ width: 700, height: 420 }, near as string | undefined); const before = new Set(editor.architecture.items.map(item => item.id));
+		editor.canvas({ kind: 'schema', schema: reading.schema, only: all.map(item => item.id), seed: editor.id(), at: { x: spot.x + 350, y: spot.y + 210 }, ...(kind === 'dbml' ? {} : { loose: true }) }, 'The tables already look like that, or are locked.');
+		for (const item of editor.architecture.items) { if (item.table && (!before.has(item.id) || named.has(item.text.trim().toLowerCase()))) { editor.touched.add(item.id); } }
+		const changed = first.schema.tables.length - fresh; editor.say([fresh ? `Draw ${schemaSize(fresh, 0)}: ${list(first.schema.tables.filter(table => !drawn.tables.some(entry => entry.name.toLowerCase() === table.name.toLowerCase())).map(table => table.name).slice(0, 12))}` : '', changed > 0 ? `${fresh ? 'change' : 'Change'} ${schemaSize(changed, 0)}` : ''].filter(Boolean).join(' and '));
+	},
+	edit_table(editor, { on, change, column, to, type, rules, default: normal, note, points_at, on_delete, colour }) {
+		const id = on as string; const table = editor.item(id).table ?? fail(`${editor.name(id)} is not a database table.`); const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+		if (change === 'change table') { editor.canvas({ kind: 'table', id, edit: { op: 'table', patch: { ...(note !== undefined ? { note: note as string } : {}), ...(colour ? { colour: colourValue(colour as string, 'line') } : {}) } } }, 'The table already looks like that, or is locked.'); editor.say(`Change the table ${editor.name(id)}`); return; }
+		const name = column as string ?? fail('The name of the column is missing.'); const known = table.columns.find(entry => same(entry.name, name)); if (change === 'add column' ? known : !known) { fail(known ? `${editor.name(id)} already has a column “${plain(name)}”.` : `There is no column “${plain(name)}”. The columns are ${list(table.columns.map(entry => entry.name))}.`); }
+		if (change === 'delete column') { editor.canvas({ kind: 'table', id, edit: { op: 'remove', id: known!.id } }, 'The column could not be deleted.'); editor.say(`Delete the column “${plain(name)}” of ${editor.name(id)}`); return; }
+		const said = rules === undefined ? {} : { pk: /primary|\bpk\b/i.test(rules as string), required: /not null|required/i.test(rules as string), unique: /unique/i.test(rules as string), auto: /auto|increment|identity/i.test(rules as string) };
+		const patch = { ...said, ...(type !== undefined ? { type: type as string } : {}), ...(normal !== undefined ? { default: normal as string } : {}), ...(note !== undefined ? { note: note as string } : {}), ...(to ? { name: to as string } : {}) }; const key = known?.id ?? editor.id(); const others = points_at !== undefined || on_delete !== undefined;
+		if (!known) { const made: DbColumn = columnFromText(name, key) ?? fail('The name of the column is missing.'); editor.canvas({ kind: 'table', id, edit: { op: 'add', columns: [{ ...made, name, ...patch } as DbColumn] } }, 'The column could not be added.'); editor.say(`Add the column “${plain(name)}” to ${editor.name(id)}`); }
+		else if (Object.keys(patch).length || !others) { editor.canvas({ kind: 'table', id, edit: { op: 'column', id: key, patch } }, 'The column already looks like that, or the table is locked.'); editor.say(`Change the column “${plain(name)}” of ${editor.name(id)}`); }
+		const line = () => editor.architecture.connections.find(entry => entry.relation?.from.includes(key) && endpointElementId(entry.source) === id);
+		if (points_at !== undefined) {
+			const now = line(); if (/^(?:nothing|none|)$/i.test((points_at as string).trim())) { if (now) { editor.edit({ type: 'deleteConnection', id: now.id }, 'The relation could not be removed.'); editor.say(`“${plain(name)}” no longer points at another table`); } }
+			else { const end = tableIn(editor.architecture, points_at as string) ?? fail(`There is no “${plain(points_at as string)}”. Write a table and a column, as customers.id.`); editor.canvas({ kind: 'relate', id: editor.id(), from: { table: id, column: key }, to: end, ...(now ? { instead: now.id } : {}) }, 'These columns are related already, or cannot be.'); editor.say(`“${plain(name)}” points at ${plain(points_at as string)}`); }
+		}
+		if (on_delete !== undefined) { const now = line() ?? fail(`“${plain(name)}” does not point at another table.`); editor.canvas({ kind: 'relation', id: now.id, patch: { onDelete: on_delete as 'cascade' } }, 'That is already the rule.'); editor.say(`When that row is deleted: ${on_delete}`); }
+	},
+	lay_out(editor, { on }) {
+		const ids = on as string[]; const names = list(ids.map(id => editor.name(id))); for (const id of ids) { editor.resource(id); }
+		editor.canvas({ kind: 'layOut', ids }, `${names} already ${ids.length > 1 ? 'stand' : 'stands'} like that, or something in it is locked.`); editor.say(`Lay out ${names} by what uses what`);
+	},
+	tidy_tables(editor, { on }) { const ids = on as string[] | undefined ?? editor.architecture.items.filter(item => item.table).map(item => item.id); editor.canvas({ kind: 'tidyTables', ids }, 'There are no two tables that need it.'); editor.say(`Lay out ${schemaSize(ids.length, 0)} by their relations`); },
+	draw_design(editor, { what, near }) {
+		const drawing = designDrawing(what as DesignDrawing, editor.architecture, () => editor.id()) ?? fail('The design has no resources yet.'); const count = editor.architecture.resources.length; editor.place(drawing, near as string | undefined);
+		editor.say(`Draw a ${what} of the design with ${count} ${count === 1 ? 'resource' : 'resources'}${drawing.left ? `; the last ${drawing.left} did not fit` : ''}`);
+	},
 	add_pattern(editor, { pattern, near }) { const drawing = patternDrawing(pattern as string, () => editor.id()) ?? diagramDrawing(pattern as string, () => editor.id()) ?? fail('There is no such template.'); editor.place(drawing, near as string | undefined); editor.say(`Add the template “${drawing.items[0].text}”`); },
 	add_block(editor, given) { const id = given.block as BlockId; const { id: _id, positions: _positions, members: _members, ...item } = blockItem(id, '', { x: 0, y: 0 }, given.name as string | undefined); editor.add(item, given); editor.say(`Add a ${blocks[id].label.toLowerCase()} block “${plain(item.text)}”`); },
 	make_real(editor, { on, cloud }) {
@@ -341,7 +385,7 @@ const runs: Readonly<Record<string, Run>> = {
 		if (inheritedReference(editor.architecture, resource, name.split('.'))) { fail(`“${name}” comes from the container it is in. Move it to another container instead.`); }
 		if (!['string', 'number', 'bool'].includes(field.type)) { fail(`“${name}” is a list or a block. Change it in the form.`); } if (/[$%]\{/.test(text) || text.length > 4_000) { fail(`The value for “${name}” must be a plain value, not an expression.`); }
 		if (field.type === 'number' && (!text.trim() || !Number.isFinite(Number(text)))) { fail(`“${name}” must be a number.`); } if (field.type === 'bool' && !/^(?:true|false)$/.test(text)) { fail(`“${name}” must be true or false.`); }
-		if (field.options?.length && !field.options.includes(text)) { fail(`“${name}” cannot be “${plain(text)}”. It can be ${field.options.slice(0, 12).join(', ')}${field.options.length > 12 ? ' and others' : ''}.`); }
+		if (field.options?.length && !listed(text, field.options, field.anyCase)) { fail(`“${name}” cannot be “${plain(text)}”. It can be ${field.options.slice(0, 12).join(', ')}${field.options.length > 12 ? ' and others' : ''}.`); }
 		const write = (blocks: Resource['blocks']): Resource['blocks'] => blocks.map(block => target.kind === 'block' && block.id === target.blockId ? { ...block, values: { ...block.values, [target.name]: text } } : { ...block, blocks: write(block.blocks) });
 		const before = target.kind === 'setting' ? resource.settings[target.name] : undefined; if (field.type === 'bool' && (before === 'Enabled' || before === 'Disabled')) { text = text === 'true' ? 'Enabled' : 'Disabled'; } if (before === text) { fail(`“${name}” is already ${plain(text)}.`); }
 		editor.edit({ type: 'update', id, patch: target.kind === 'setting' ? { settings: { ...resource.settings, [target.name]: text } } : { blocks: write(resource.blocks) } }, `“${name}” is already ${plain(text)}.`);
@@ -364,7 +408,11 @@ const runs: Readonly<Record<string, Run>> = {
 		const id = on as string; const before = canvasElements(editor.architecture).find(item => item.id === id)?.doc; const body = (add && before?.body ? before.body.trimEnd() + '\n\n' : '') + (markdown as string); if (body.length > docLimit) { fail('The page would be too long.'); }
 		editor.canvas({ kind: 'doc', id, doc: { kind: kind as DocKind ?? before?.kind ?? 'note', body } }, 'The page could not be written.'); editor.say(`${add && before?.body ? 'Add to' : before?.body ? 'Replace' : 'Write'} the page of ${editor.name(id)}`); editor.touched.add(id);
 	},
-	add_card(editor, given) { const card = docCard(given.kind as DocKind, '', { x: 0, y: 0 }, given.title as string, given.markdown as string | undefined); editor.add({ kind: 'shape', shape: 'rectangle', card: true, doc: card.doc, text: card.text, width: card.width, height: card.height }, given); editor.say(`Add the documentation card “${plain(card.text)}”`); },
+	add_card(editor, given) {
+		const file = given.file as string | undefined; if (file !== undefined && !canvasFile(file)) { fail('“file” must be a Markdown file of the project, such as docs/runbooks/Restore.md.'); }
+		// The canvas asks for the text of the file as soon as the card is there.
+		const card = docCard(given.kind as DocKind, '', { x: 0, y: 0 }, given.title as string, file === undefined ? given.markdown as string | undefined : '', file); editor.add({ kind: 'shape', shape: 'rectangle', card: true, doc: card.doc, text: card.text, width: card.width, height: card.height }, given); editor.say(`Add the documentation card “${plain(card.text)}”`);
+	},
 	add_branch(editor, { on, items }) { const lines = outlineFromText(items as string, () => editor.id(), 100); editor.mind({ op: 'outline', to: on as string, lines }, `${editor.name(on as string)} is not part of a mind map.`); lines.forEach(line => editor.call(line.id, line.text)); editor.say(`Add ${lines.length === 1 ? `“${plain(lines[0].text)}”` : lines.length + ' nodes'} below ${editor.name(on as string)}`); },
 	mind_move(editor, { on, to }) { const id = on as string; const name = editor.name(id); if (to) { editor.mind({ op: 'reparent', ids: [id], to: to as string }, `${name} cannot hang from that.`); editor.say(`Move the branch ${name} below ${editor.name(to as string)}`); } else { const box = componentBounds(editor.architecture); editor.mind({ op: 'detach', id, position: { x: box.x, y: box.y + box.height + 80 } }, `${name} is not a branch.`); editor.say(`Break ${name} off as a map of its own`); } },
 	mind_layout(editor, { on, layout, line, thickness, shape, colourful, tidy, fold }) {

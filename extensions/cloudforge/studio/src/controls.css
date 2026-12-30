@@ -41,3 +41,86 @@
 .plus-handle > svg > circle { fill: var(--panel-solid); stroke: color-mix(in srgb, var(--accent) 65%, var(--border)); transition: fill .14s ease; }
 .plus-handle:hover, .plus-handle:focus-visible { color: #fff; }
 .plus-handle:hover > svg > circle, .plus-handle:focus-visible > svg > circle { fill: var(--accent-solid); stroke: var(--accent-solid); }
+
+/* One look for the parts that several threads built apart */
+
+/* The chat bar keeps clear of the zoom buttons: beside them while there is room, above them on a narrow canvas. */
+.studio .canvas-shell { container: canvas / inline-size; }
+.command-bar { --bar: clamp(286px, calc(100% - 560px), 440px); --nav: 262px; left: min(50%, calc(100% - var(--nav) - var(--bar) / 2)); width: var(--bar); min-width: 0; transform: translateX(-50%); }
+.canvas-shell:has(.canvas-frames-nav) .command-bar { --nav: 310px; }
+.command-bar.is-chat:focus-within { width: var(--bar); }
+/* Four suggestions wrap rather than run under a panel. */
+.command-starts { flex-wrap: wrap; justify-content: center; max-width: calc(100cqw - 90px); }
+.command-row > .command-open { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container canvas (max-width: 760px) {
+	.command-starts { left: 0; justify-content: flex-start; transform: none; }
+}
+@container canvas (max-width: 620px) {
+	.command-bar, .command-bar:focus-within, .command-bar.is-chat:focus-within { left: calc(50% + 28px); bottom: 66px; width: min(440px, calc(100% - 84px)); transform: translateX(-50%); }
+	.command-starts { display: none; }
+	.studio-assistant.is-box { width: calc(100% - 24px); }
+}
+/* A menu opened on the canvas is never under the chat bar. */
+.connector-drop-menu { z-index: 15; }
+/* Messages stay clear of the bar and its suggestions. */
+.studio-action-status { bottom: 124px; }
+
+/* The dots of the selected element, above whatever covers them. */
+.ports-above > div { position: absolute; inset: 0; }
+.ports-above .react-flow__handle { pointer-events: all; }
+.ports-above.is-container .react-flow__handle-left, .ports-above.is-container .react-flow__handle-right { top: 22px; }
+
+/* Resource library */
+.studio .lib-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; padding: 4px 2px 12px; }
+.studio .lib-shortcuts > button { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; padding: 4px 6px; white-space: nowrap; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; cursor: pointer; }
+.studio .lib-shortcuts > button:hover { border-color: var(--accent); }
+.studio .lib-shortcuts svg { color: var(--accent); }
+.studio .lib-region-status { align-items: center; }
+.studio .lib-region-status .lib-docs { flex: 1; }
+.studio .lib-region-status .quiet-button { border: 0; background: transparent; }
+.studio .lib-region-status .quiet-button:hover:not(:disabled) { background: var(--accent-soft); }
+.studio .res-pick > :is(img, svg):first-child { width: 24px; height: 24px; }
+
+/* Side panel: the resource, its name and its buttons share one row. */
+.studio .inspector .inspector-title > .form-action-row { display: flex; gap: 2px; margin-left: auto; padding: 0; border: 0; min-height: 0; flex: none; }
+.studio .inspector .inspector-title > .form-action-row button { width: 30px; height: 30px; }
+.inspector-categories button { padding: 5px 9px; }
+.studio .resource-editor-appearance { flex-shrink: 0; margin: 0 12px 8px; }
+.editor-tools { display: inline-flex; gap: 5px; margin-left: auto; }
+.studio .editor-toolbar .editor-tools .btn { display: grid; place-items: center; width: 28px; padding: 3px 0; }
+.variable-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.studio .variable-actions .quiet-button { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Waiting. `aria-busy` is for a control that knows it, `data-working` comes from working.ts when a click takes a while.
+   The first icon turns into a ring, a refresh icon turns itself, and a control without an icon gets a moving line. */
+@keyframes cf-spin { to { rotate: 360deg; } }
+@keyframes cf-sweep { from { background-position: -60% 100%; } to { background-position: 160% 100%; } }
+@keyframes cf-shimmer { to { background-position: -200% 0; } }
+.spin { animation: cf-spin .8s linear infinite; }
+:is(button, summary, a, [role="menuitem"]):is([aria-busy="true"], [data-working]) { cursor: progress; }
+:is(button, summary):is([aria-busy="true"], [data-working]):disabled { opacity: .85; }
+:is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type:not(.spin) { animation: cf-spin .8s linear infinite; }
+:is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type:not(.spin, .lucide-refresh-cw, .lucide-rotate-cw) {
+	border-radius: 50%; background: conic-gradient(transparent 15%, currentColor);
+	mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+:is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type:not(.spin, .lucide-refresh-cw, .lucide-rotate-cw) > * { visibility: hidden; }
+:is(button, summary):is([aria-busy="true"], [data-working]):not(:has(> svg)) {
+	background-image: linear-gradient(90deg, transparent, currentColor, transparent); background-repeat: no-repeat; background-size: 45% 2px; animation: cf-sweep 1.1s ease-in-out infinite;
+}
+.working-line { position: fixed; inset: 0 0 auto; z-index: 10000; height: 3px; pointer-events: none; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat; background-size: 45% 100%; animation: cf-sweep 1.1s ease-in-out infinite, cf-fade .15s ease; }
+.loading-line { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.loading-line > svg { flex: none; color: var(--accent); }
+.loading-view { flex: 1; display: grid; place-items: center; min-height: 160px; animation: cf-fade .2s ease .15s backwards; }
+.page-editor[aria-busy="true"] { min-height: 96px; border-radius: 6px; background: repeating-linear-gradient(transparent 0 16px, var(--panel-solid, var(--surface)) 16px 28px), linear-gradient(90deg, var(--hover) 25%, color-mix(in srgb, var(--hover) 40%, transparent) 50%, var(--hover) 75%) 0 0 / 200% 100%; animation: cf-shimmer 1.4s linear infinite; }
+.canvas-context-item { transition: scale .12s cubic-bezier(.2, .8, .3, 1), background-color .1s ease; } .canvas-context-item:active { scale: .97; }
+label:has(> input:is([type="checkbox"], [type="radio"])):active > input { scale: .85; } input:is([type="checkbox"], [type="radio"]) { transition: scale .12s cubic-bezier(.2, .8, .3, 1); }
+/* Still, but clearly waiting: a slow fade instead of movement. */
+@media (prefers-reduced-motion: reduce) {
+	@keyframes cf-wait { 50% { opacity: .35; } }
+	.spin, .working-line, .page-editor[aria-busy="true"], :is(button, summary):is([aria-busy="true"], [data-working]), :is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type { animation: cf-wait 2s ease-in-out infinite !important; }
+	.canvas-context-item:active { scale: none; }
+	/* A small refresh icon still turns, slowly: fading, it looks like a flash and not like work. */
+	:is(button, summary):is([aria-busy="true"], [data-working]):has(> .lucide-refresh-cw, > .lucide-rotate-cw) { animation: none !important; }
+	:is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type:is(.lucide-refresh-cw, .lucide-rotate-cw) { animation: cf-spin 1.6s linear infinite !important; }
+}

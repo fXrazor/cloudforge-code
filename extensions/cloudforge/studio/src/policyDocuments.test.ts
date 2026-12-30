@@ -132,3 +132,17 @@ test('a catalogue default written as an interpolation reads as the policy it enc
 	assert.equal(read.state, 'json');
 	assert.deepEqual((read as unknown as { value: { Statement: { Principal: Json }[] } }).value.Statement[0].Principal, { Service: 'lambda.amazonaws.com' });
 });
+
+test('a policy that a form holds as plain text keeps its own variables', () => {
+	const read = readPolicy(make('b', 'aws_s3_bucket_policy', { settings: { policy: '{"Resource":"arn:aws:s3:::home/$${aws:username}/*"}' } }), 'policy');
+	assert.ok(read.state === 'json');
+	assert.match(jsonHcl(read.value), /home\/\$\$\{aws:username\}\/\*/);
+	assert.doesNotMatch(jsonHcl(read.value), /\$\$\$/);
+});
+
+test('a ready value with an expression is written as an expression, not as text', () => {
+	const role = make('r', 'aws_iam_role', { settings: { assume_role_policy: '${jsonencode({ Version = "2012-10-17" })}' } });
+	const code = terraformCode({ name: 'T', resources: [role], items: [], connections: [] } as unknown as Architecture, 'r');
+	assert.match(code, /assume_role_policy\s*=\s*(?:"\$\{)?jsonencode\(/);
+	assert.doesNotMatch(code, /\$\$\{/);
+});

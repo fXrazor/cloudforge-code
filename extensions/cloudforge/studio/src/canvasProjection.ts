@@ -18,12 +18,14 @@ import { shapeTextColor } from './shapes.ts';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { closedExtent, drawnDimensions, inheritedDependencies, isIconContainer, isResourceContainer, resourceById, visualChildren, visualDescendants, visualParentId } from './resourceHierarchy.ts';
 import { infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
+import { copiesView, sameCopies } from './copies.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { fieldDefinition, fieldExpression } from './fieldBindings.ts';
 import { isSensitiveProperty } from './variables.ts';
 import type { CostBadgeView } from './costBadges.ts';
 import type { CommentPinView } from './canvasComments.ts';
+import { resourceTitle } from './resourceNaming.ts';
 
 export interface CanvasProjectionInputs {
 	readonly dependencies?: ReturnType<typeof inheritedDependencies>;
@@ -82,7 +84,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 	const findingsFor = new Map<string, Diagnostic[]>();
 	for (const finding of diagnostics) { const list = findingsFor.get(finding.resourceId); if (list) { list.push(finding); } else { findingsFor.set(finding.resourceId, [finding]); } }
 	const dependencyNames = new Map<string, string[]>();
-	for (const edge of dependencies) { const name = resourceById(architecture, edge.source)?.name ?? edge.source; const list = dependencyNames.get(edge.target); if (list) { list.push(name); } else { dependencyNames.set(edge.target, [name]); } }
+	for (const edge of dependencies) { const from = resourceById(architecture, edge.source); const name = from ? resourceTitle(from, architecture) : edge.source; const list = dependencyNames.get(edge.target); if (list) { list.push(name); } else { dependencyNames.set(edge.target, [name]); } }
 	const inputsOf = new Map<string, Set<string>>(); const dependentsOf = new Map<string, Set<string>>();
 	for (const link of relationships) {
 		(inputsOf.get(link.target) ?? inputsOf.set(link.target, new Set()).get(link.target)!).add(link.source);
@@ -120,6 +122,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			boundName: fieldExpression(resource, { kind: 'name' }, architecture.variables, architecture),
 			boundRegion: fieldExpression(resource, { kind: 'region' }, architecture.variables, architecture),
 			settings, extent: isIconContainer(resource, mode) ? closedExtent(architecture, resource) : undefined,
+			copies: copiesView(resource, architecture, resourceIconSize(resource)),
 			cost: inputs.costs?.get(resource.id),
 			comment: inputs.comments?.get(resource.id),
 			onComment: inputs.onComment,
@@ -128,7 +131,7 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			id: resource.id, type: 'resource' as const, parentId: parent?.id,
 			style: container ? drawnDimensions(architecture, resource, mode) : mode === 'visual' ? { width: resourceIconSize(resource), height: resourceIconSize(resource), ...onFill(visualParentId(resource) ? undefined : textOn(frameOf.get(resource.id))) } : undefined,
 			position: { x: position.x - parentPosition.x, y: position.y - parentPosition.y },
-			data, ariaLabel: resource.name + ', ' + resourceDefinition(resource).label,
+			data, ariaLabel: resourceTitle(resource, architecture) + ', ' + resourceDefinition(resource).label + (data.copies ? '. ' + data.copies.title : ''),
 			selected: selected.has(resource.id),
 			draggable: mode === 'visual' && !(resource.canvasLocked || container && visualDescendants(architecture, resource.id).some(child => child.canvasLocked)),
 			connectable: mode === 'visual', deletable: mode === 'visual',
@@ -165,6 +168,7 @@ function sameData(a: CanvasNode, b: CanvasNode): boolean {
 	return x.resource === y.resource && x.mode === y.mode && x.dispatch === y.dispatch && x.onConnections === y.onConnections && x.onReview === y.onReview && x.variables === y.variables
 		&& x.origin.x === y.origin.x && x.origin.y === y.origin.y && x.childCount === y.childCount && x.extent?.x === y.extent?.x && x.extent?.y === y.extent?.y && x.extent?.width === y.extent?.width && x.extent?.height === y.extent?.height && x.incomingCount === y.incomingCount && x.outgoingCount === y.outgoingCount
 		&& x.boundName === y.boundName && x.boundRegion === y.boundRegion && sameArray(x.dependencies, y.dependencies)
+		&& sameCopies(x.copies, y.copies)
 		&& x.cost?.text === y.cost?.text && x.cost?.title === y.cost?.title
 		&& x.comment?.title === y.comment?.title && x.comment?.count === y.comment?.count && x.comment?.severity === y.comment?.severity && x.onComment === y.onComment
 		&& sameArray(x.findings, y.findings, (f, g) => f.id === g.id && f.message === g.message)
@@ -178,10 +182,12 @@ function sameNode(a: CanvasNode, b: CanvasNode): boolean {
 /**
  * An edited node keeps the size React Flow measured for it. Without one the node is hidden until it is
  * measured again, and everything anchored to it (the + handles, the selection bar) unmounts between
- * pointer down and up, so the first click after typing is lost. A node whose size was edited is measured again.
+ * pointer down and up, so the first click after typing is lost. A node whose size was edited has its new size.
  */
 export function keepMeasured(node: CanvasNode, current: CanvasNode | undefined): CanvasNode {
-	return current?.measured && current.type === node.type && current.data.mode === node.data.mode
-		&& current.style?.width === node.style?.width && current.style?.height === node.style?.height
-		? { ...node, measured: current.measured } : node;
+	if (!current?.measured || current.type !== node.type || current.data.mode !== node.data.mode) { return node; }
+	const { width, height } = node.style ?? {};
+	if (current.style?.width === width && current.style?.height === height) { return { ...node, measured: current.measured }; }
+	// An element with a size is exactly as big as its style says. Without a size it would be invisible until it is measured, which flickers while it is resized.
+	return typeof width === 'number' && typeof height === 'number' ? { ...node, measured: { width, height } } : node;
 }
