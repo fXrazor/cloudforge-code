@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	autoSaveFeedback,
+	autoSaveFeedback, needsSaveAttention,
 	beginAutoSave,
 	canBeginAutoSave,
 	createAutoSaveQueueState,
@@ -248,4 +248,16 @@ test('a blocked Terraform file does not starve another queued file', () => {
 	assert.equal(next.active?.request, second);
 	assert.deepEqual(next.pending, [first]);
 	assert.equal(beginAutoSave(queue, contents, () => false), queue);
+});
+
+test('routine saves stay out of the canvas while blocked and review actions remain available', () => {
+	const fileName = 'main.tf';
+	for (const state of ['waiting', 'saving', 'saved'] as const) {
+		assert.equal(needsSaveAttention({ fileName, state }), false);
+	}
+	for (const reason of ['invalid-buffer', 'dirty-buffer', 'conflicts'] as const) {
+		assert.equal(needsSaveAttention({ fileName, state: 'waiting', reason }), true);
+	}
+	assert.equal(needsSaveAttention({ fileName, state: 'saved', review: true }), true);
+	assert.equal(needsSaveAttention({ fileName, state: 'error' }), true);
 });

@@ -124,3 +124,20 @@ label:has(> input:is([type="checkbox"], [type="radio"])):active > input { scale:
 	:is(button, summary):is([aria-busy="true"], [data-working]):has(> .lucide-refresh-cw, > .lucide-rotate-cw) { animation: none !important; }
 	:is(button, summary):is([aria-busy="true"], [data-working]) > svg:first-of-type:is(.lucide-refresh-cw, .lucide-rotate-cw) { animation: cf-spin 1.6s linear infinite !important; }
 }
+
+
+/* A save stays out of layout, including in the expanded resource dialog. */
+.working-line.save-sweep {
+	height: 2px;
+	background: linear-gradient(90deg, transparent, #a78bfa 55%, #8b5cf6) no-repeat;
+	background-size: 22% 100%;
+	animation: cf-save-sweep 850ms ease-in-out infinite;
+}
+.resource-workspace .save-sweep { position: absolute; }
+@keyframes cf-save-sweep {
+	from { background-position: -29% 0; }
+	to { background-position: 129% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.working-line.save-sweep { animation: none !important; background: #8b5cf6; }
+}

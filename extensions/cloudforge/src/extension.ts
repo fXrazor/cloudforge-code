@@ -3301,12 +3301,10 @@ export function activate(context: ExtensionContext): void {
 					ok: true,
 					applied,
 					refreshedGraph: toCanvasSnapshot(refreshed, currentArchitectureName),
-					notice: {
+					notice: isLinkedArchitecture(call.target) ? {
 						kind: 'info' as const,
-						message: isLinkedArchitecture(call.target)
-							? l10n.t('Saved {0} ({1} bytes) into the linked repository, revision {2}. Review and commit it in Source Control.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8))
-							: l10n.t('Saved {0} ({1} bytes) and refreshed architecture to revision {2}.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8)),
-					},
+						message: l10n.t('Saved {0} ({1} bytes) into the linked repository, revision {2}. Review and commit it in Source Control.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8)),
+					} : undefined,
 				};
 			}
 			return { ok: true, applied };
@@ -3400,12 +3398,10 @@ export function activate(context: ExtensionContext): void {
 					ok: true,
 					applied,
 					refreshedGraph: toCanvasSnapshot(refreshed, currentArchitectureName),
-					notice: {
+					notice: isLinkedArchitecture(call.target) ? {
 						kind: 'info' as const,
-						message: isLinkedArchitecture(call.target)
-							? l10n.t('Saved {0} files into the linked repository, revision {1}. Review and commit them in Source Control.', applied.files.length, applied.newSourceRevision.slice(0, 8))
-							: l10n.t('Saved {0} files and refreshed architecture to revision {1}.', applied.files.length, applied.newSourceRevision.slice(0, 8)),
-					},
+						message: l10n.t('Saved {0} files into the linked repository, revision {1}. Review and commit them in Source Control.', applied.files.length, applied.newSourceRevision.slice(0, 8)),
+					} : undefined,
 				};
 			}
 			return { ok: true, applied };

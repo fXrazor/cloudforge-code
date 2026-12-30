@@ -72,7 +72,7 @@ import { CodePanel } from './CodePanel.tsx';
 import { StudioTheme, warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleRequest, type ModuleReference } from './ModuleImport.tsx';
 import { catalogueResource } from './newResource.ts';
-import { LoadingView, WorkingLine } from './Loading.tsx';
+import { DialogSaveLine, LoadingView, WorkingLine } from './Loading.tsx';
 import { whileWorking } from './working.ts';
 import { loadCatalogue, paletteEntries, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
@@ -132,7 +132,7 @@ import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { acknowledgeSaved, openConflicts, refreshConflicts, withUndecided, type SourceFieldConflict } from './sourceConflicts.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
-import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, noteAutoSaveFailed, noteAutoSaveReconnected, errorsFromEdit, findingKey, AUTO_SAVE_RETRIES, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
+import { autoSaveFeedback, needsSaveAttention, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, noteAutoSaveFailed, noteAutoSaveReconnected, errorsFromEdit, findingKey, AUTO_SAVE_RETRIES, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
 import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAction } from './nextStepGuidance.ts';
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, variableTerraformEdits, type ScaffoldInventory } from './projectFiles.ts';
@@ -1744,6 +1744,7 @@ export function Studio() {
 							autoSaveRetries.current = 0;
 							// Q03 / TF-04: wait for the acknowledged disk revision (or a later refresh if skipped) before draining.
 							updateAutoCodeSave(noteAutoSaveApplied(autoCodeSaveRef.current, incoming.result.applied.newSourceRevision, hostGraphRef.current?.sourceRevision));
+							if (!removalsLeft) { setSrMessage('Saved ' + savedFile); }
 							setAutoSaveOutcome({ fileName: savedFile, state: 'saved', scopeKey: activeReq.scopeKey, ...(removalsLeft ? { review: true, detail: 'What you deleted is still in the file. Review the draft to remove it.' } : {}) });
 						} else {
 							failAutoSaveRef.current(incoming.result.ok ? { code: 'STALE_SOURCE', message: 'The editor changed during save. Review the Terraform draft.' } : incoming.result.error);
@@ -1756,7 +1757,7 @@ export function Studio() {
 						setSavePreview(null);
 						setSaveError(null);
 						savedFilesRef.current = { state: draftCheckedRef.current ?? architectureRef.current, files: new Set([incoming.result.applied.fileName]) };
-						setMessage('Saved ' + incoming.result.applied.fileName + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
+						setSrMessage('Saved ' + incoming.result.applied.fileName + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
 					} else {
 						setSaveError(incoming.result.error);
 					}
@@ -1874,7 +1875,7 @@ export function Studio() {
 						const deferredSuffix = remaining.length > 0
 							? ` · ${remaining.length} pending for next Save (${remaining.join(', ')})`
 							: '';
-						setMessage('Saved ' + savedList + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8) + deferredSuffix);
+						(remaining.length ? setMessage : setSrMessage)('Saved ' + savedList + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8) + deferredSuffix);
 					} else {
 						setSaveAllError(incoming.result.error);
 						setSaveAllOpen(true);
@@ -1946,7 +1947,7 @@ export function Studio() {
 				case 'editorSaved':
 					directSaveFiles.current = undefined;
 					setSaving(false);
-					setMessage('Saved ' + incoming.fileName + ' in the editor.');
+					setSrMessage('Saved ' + incoming.fileName + ' in the editor.');
 					break;
 				case 'autoSaveSetting':
 					if (autoSaveMode.current !== incoming.mode) {
@@ -3587,9 +3588,13 @@ export function Studio() {
 		updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { fileName, scopeKey }));
 		startAutoCodeSave();
 	};
-	const saveFeedback = saveRows.length > 0 && <ul className="studio-live-save" aria-label="Terraform live save" aria-live="polite">
-		{saveRows.map(row => <li key={row.fileName}>
-			<strong>{row.state === 'saved' ? 'Saved to Terraform' : row.state === 'saving' ? 'Saving' : row.state === 'waiting' ? 'Waiting for' : 'Save paused'} <span>{row.fileName}</span></strong>
+	const savingTerraform = saving || saveRows.some(row => row.state === 'saving');
+	const attention = saveRows.filter(needsSaveAttention);
+	const saveFeedback = <>
+		{workspaceOpen && <DialogSaveLine saving={savingTerraform}/>}
+		{attention.length > 0 && <ul className="studio-live-save" aria-label="Terraform live save" aria-live="polite">
+		{attention.map(row => <li key={row.fileName}>
+			<strong>{row.review ? 'Review changes to' : row.state === 'waiting' ? 'Waiting for' : 'Save paused'} <span>{row.fileName}</span></strong>
 			{row.detail && <span>{row.detail}</span>}
 			{row.reason === 'conflicts' && <button type="button" className="quiet-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>}
 			{hostSnapshot && (row.reason === 'dirty-buffer' || row.reason === 'invalid-buffer') && <button type="button" className="quiet-button" onClick={() => hostBridge.post({ type: 'openSourceLocation', fileName: row.fileName, sourceRevision: hostSnapshot.sourceRevision })}>Open editor file</button>}
@@ -3598,11 +3603,12 @@ export function Studio() {
 			{(row.state === 'error' || row.review) && <button type="button" className="quiet-button" onClick={() => openDraftSave(row.fileName)}>Review draft</button>}
 			{(row.state === 'saved' || row.state === 'error') && <button type="button" className="quiet-button" onClick={() => setAutoSaveOutcome(undefined)}>Dismiss</button>}
 		</li>)}
-	</ul>;
+	</ul>}
+	</>;
 	const explainDesign = () => hostBridge.post({ type: 'runHostAction', action: 'explainDesign' });
 	return (
 		<StudioTheme.Provider value={theme}><InputContext.Provider value={studioInputs}>
-		<WorkingLine/><ExplainDesign.Provider value={hostBridge.isHosted && hostSnapshot ? explainDesign : undefined}><AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><LinkedPages.Provider value={pageStates}><PickProjectPage.Provider value={pickProjectPage}><KanbanContext.Provider value={kanbanHost}><TableContext.Provider value={tables ?? noTables}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<WorkingLine saving={savingTerraform && !workspaceOpen}/><ExplainDesign.Provider value={hostBridge.isHosted && hostSnapshot ? explainDesign : undefined}><AskAi.Provider value={askAi}><OpenComments.Provider value={hostBridge.isHosted && hostSnapshot ? openComments : undefined}><OpenDoc.Provider value={openPage}><LinkedPages.Provider value={pageStates}><PickProjectPage.Provider value={pickProjectPage}><KanbanContext.Provider value={kanbanHost}><TableContext.Provider value={tables ?? noTables}><MakeReal.Provider value={makeReal}><div className={'studio ' + mode + (canvasShown ? ' is-floating' : '') + (presenting ? ' is-presenting' : '') + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} current={architecture} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
 			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
