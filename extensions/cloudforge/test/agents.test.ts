@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import test from 'node:test';
 import { Agents, type AgentsArchitecture, type AgentsHost } from '../src/aiStudio/agents.ts';
 import { AGENT_COLOURS, agentCalls, agentColour, agentConfig, agentTaskLaunch, agentsLayout, buildSelectionContext, externalAgentChoices, externalAgentLabels, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, loopbackUrl, agentInFront, agentOf, canvasMarks, canvasPlayers, mcpServerName, mergeRoom, parseLiveRoom, parseReady, parseRuntime, serverArgs, serverEnvironment, EMPTY_ROOM, withWorking, type AgentsView, type LiveRoom } from '../src/aiStudio/agentsModel.ts';
-import { renderAgents, renderAgentsBar, renderAgentsUsage } from '../src/aiStudio/agentsView.ts';
+import { buildAgentsHtml, renderAgents, renderAgentsBar, renderAgentsUsage } from '../src/aiStudio/agentsView.ts';
 import { builtInOrca, localContexts, OrcaRun } from '../src/aiStudio/orca.ts';
 
 const HASH = 'a'.repeat(64);
@@ -457,6 +457,10 @@ test('agents: agent picker stays fresh-install-safe, rich selection context incl
 	assert.match(barHtml, /data-action="agentsSkills"/);
 	assert.match(barHtml, /data-action="agentsWorkspaces"/);
 	assert.match(barHtml, /data-action="agentsUsage"[^>]*>Usage · 28%/);
+	const page = buildAgentsHtml('n', 'vscode-resource:');
+	assert.match(page, /const chosenAgent = kept instanceof HTMLSelectElement \? kept\.value : '';/);
+	assert.match(page, /nextPick\.value = chosenAgent/);
+	for (const [, script] of page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) { assert.doesNotThrow(() => new Function(script)); }
 
 	assert.equal(renderAgentsUsage({ open: false, measuring: false, sessions: [] }), '');
 	const usageHtml = renderAgentsUsage({

@@ -287,7 +287,17 @@ ${PLACES_SCRIPT}	const themes = new MutationObserver(() => { if (frame) { frame.
 		}
 		if (m.type === 'agentsFrame') { openFrame(m); return; }
 		if (m.type !== 'agents') { return; }
-		if (m.place !== studio.place) { place.innerHTML = m.place; }
+		if (m.place !== studio.place) {
+			const kept = place.querySelector('[data-agent-pick]');
+			const chosenAgent = kept instanceof HTMLSelectElement ? kept.value : '';
+			const picking = document.activeElement === kept;
+			place.innerHTML = m.place;
+			const nextPick = place.querySelector('[data-agent-pick]');
+			if (nextPick instanceof HTMLSelectElement) {
+				if (chosenAgent && [...nextPick.options].some(option => option.value === chosenAgent)) { nextPick.value = chosenAgent; }
+				if (picking) { nextPick.focus(); }
+			}
+		}
 		if (m.html !== studio.html) {
 			const held = head.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
 			head.innerHTML = m.html;

@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Agents bar keeps the chosen agent, and comments listen once, 30 December 2026
+
+Draft on `fXrazor/fix-workbench-agent-picks`. Not merged. No installer.
+
+- A redraw of the CloudForge Agents bar (usage, pending changes, the selected block) no longer puts the quick-task agent back to CloudForge Agent. The page keeps the agent you picked, when that agent is still in the list.
+- Canvas comments in Workbench Chat attach their open/close listener once. A streaming reply no longer stacks another listener on the same list.
+- A side question already sends on Enter. That was left as it is.
+- Checked: `node --test test/agents.test.ts test/aiStudio.test.ts` from `extensions/cloudforge` (54 passed).
+- Not run: a live Studio window.
+
 ## Studio stays put, VM size stays a variable, and a failed apply can be planned again, 30 December 2026
 
 Merged to main on Dale's word. No installer.
