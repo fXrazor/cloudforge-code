@@ -2002,7 +2002,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async readParts(): Promise<void> {
 		const { layout } = locateEngine();
-		this.parts = { choices: await readChoices(this.dataRoot()), skills: layout ? await installedSkills(layout.plugin) : [], last: this.context.globalState.get<Measured>(MEASURED_KEY) };
+		let choices = await readChoices(this.dataRoot());
+		const configuredLiveRead = workspace.getConfiguration('cloudforge.ai').get<boolean>('allowLiveCloudRead', false);
+		if (Boolean(choices.allowLiveCloudRead) !== configuredLiveRead) {
+			await setLiveCloudRead(this.dataRoot(), configuredLiveRead).catch(() => undefined);
+			choices = { skillsOff: choices.skillsOff, toolsOff: choices.toolsOff, ...(configuredLiveRead ? { allowLiveCloudRead: true } : {}) };
+		}
+		this.parts = { choices, skills: layout ? await installedSkills(layout.plugin) : [], last: this.context.globalState.get<Measured>(MEASURED_KEY) };
 		this.alone = this.parts.choices.toolsOff.includes(ASK_TOOL);
 		if (!this.dead) { this.render(); }
 	}
@@ -4105,6 +4111,10 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 			}
 			if (e.affectsConfiguration(DOCS_SETTINGS)) {
 				void provider.docsChanged();
+			}
+			if (e.affectsConfiguration('cloudforge.ai.allowLiveCloudRead')) {
+				const allow = workspace.getConfiguration('cloudforge.ai').get<boolean>('allowLiveCloudRead', false);
+				void provider.setLiveCloudReadOption(allow);
 			}
 		}),
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
