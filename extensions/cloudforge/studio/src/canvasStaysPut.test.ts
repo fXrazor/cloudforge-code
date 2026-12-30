@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { viewToShow } from './fitCanvas.ts';
+import { holdViewport, viewToShow } from './fitCanvas.ts';
 import { planGlide, shownUnderNewIds } from './glide.ts';
 import { rebaseSnapshot } from './historyRebase.ts';
 import type { Architecture } from './model.ts';
@@ -83,6 +83,13 @@ test('undo after a refresh still takes a move back', () => {
 	const present = { ...baseline, resources: baseline.resources.map(resource => resource.name === 'store' ? { ...resource, positions: { visual: { x: resource.positions.visual.x + 40, y: resource.positions.visual.y }, technical: resource.positions.technical } } : resource) };
 	const { placed } = refresh(baseline, present, { ...first, sourceRevision: 'd'.repeat(64) });
 	assert.deepEqual(places(rebaseSnapshot(baseline, placed.base, placed.architecture, { preserveConflicts: true }), all), places(baseline, all));
+});
+
+test('widening the left panel keeps the drawing where it is', () => {
+	const view = { x: 120, y: 40, zoom: 1.15 };
+	assert.deepEqual(holdViewport(view, 80), { x: 40, y: 40, zoom: 1.15 });
+	assert.deepEqual(holdViewport(view, -30), { x: 150, y: 40, zoom: 1.15 });
+	assert.equal(holdViewport(view, 0), view);
 });
 
 test('the view stays when what was added can be seen, pans when it fits and zooms out only when it must', () => {

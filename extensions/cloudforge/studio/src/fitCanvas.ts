@@ -9,6 +9,11 @@ import type { Architecture } from './model.ts';
 
 /** Fit inside the floating chrome: tool rail (left), View options (top) and zoom controls (bottom). */
 export const canvasFitInsets = { top: 76, right: 28, bottom: 92, left: 84 };
+
+/** The pane moved sideways on screen. Shift the camera by the same amount so the drawing stays put. */
+export function holdViewport<V extends { readonly x: number }>(view: V, shift: number): V {
+	return shift ? { ...view, x: view.x - shift } : view;
+}
 export const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
 
 /** Anything smaller than this is shown at this size, so a single resource does not fill the screen. */

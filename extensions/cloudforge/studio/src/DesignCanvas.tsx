@@ -48,7 +48,7 @@ import { LineCapture } from './LineCapture.tsx';
 import { blockArrowBox, lineToolStyle, type LineTool } from './lineTools.ts';
 import { CanvasGrid } from './CanvasGrid.tsx';
 import { rememberCanvasView, storedCanvasView, type CanvasViewPreferences, type GridStyle } from './canvasView.ts';
-import { canvasFitInsets, canvasFitPadding } from './fitCanvas.ts';
+import { canvasFitInsets, canvasFitPadding, holdViewport } from './fitCanvas.ts';
 import { isReducedMotion } from './blockAdded.ts';
 import { ViewChoice, ViewSection, ViewToggle } from './CanvasViewControls.tsx';
 import type { CloudDriftView } from '../../src/deploy/cloudDrift.ts';
@@ -321,20 +321,35 @@ export const DesignCanvas = memo(function DesignCanvas({
 		return () => { window.removeEventListener('keydown', track, true); window.removeEventListener('keyup', track, true); window.removeEventListener('pointermove', track, true); };
 	}, []);
 	// An automatic first fit is redone when panels settle (e.g. the inspector opens on load), until the user moves the view.
+	// After that, widening the left panel pushes this box right. The camera shifts with that edge so the drawing stays put.
+	// The right panel only changes the width, so its edge does not move the drawing.
 	const autoFit = useRef<{ mode?: DesignMode; at: number }>({ at: 0 });
 	useEffect(() => {
 		const element = bounds.current; if (!element || !flow) { return; }
-		let frame = 0;
+		let fitFrame = 0; let holdFrame = 0;
+		let left = element.getBoundingClientRect().left; let pending = 0;
 		const observer = new ResizeObserver(() => {
-			if (autoFit.current.mode !== mode || performance.now() - autoFit.current.at > 2500) { return; }
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() => {
+			const next = element.getBoundingClientRect().left;
+			pending += next - left; left = next;
+			const settling = autoFit.current.mode === mode && performance.now() - autoFit.current.at <= 2500;
+			if (settling) { pending = 0; }
+			else if (Math.abs(pending) >= 0.5) {
+				cancelAnimationFrame(holdFrame);
+				holdFrame = requestAnimationFrame(() => {
+					if (Math.abs(pending) < 0.5) { return; }
+					const shift = pending; pending = 0;
+					void flow.setViewport(holdViewport(flow.getViewport(), shift), { duration: 0 });
+				});
+			}
+			if (!settling) { return; }
+			cancelAnimationFrame(fitFrame);
+			fitFrame = requestAnimationFrame(() => {
 				if (autoFit.current.mode !== mode) { return; }
 				void flow.fitView({ padding: canvasFitPadding, maxZoom: 1 }).then(() => { viewports.current[mode] = flow.getViewport(); setZoom(flow.getZoom()); });
 			});
 		});
 		observer.observe(element);
-		return () => { cancelAnimationFrame(frame); observer.disconnect(); };
+		return () => { cancelAnimationFrame(fitFrame); cancelAnimationFrame(holdFrame); observer.disconnect(); };
 	}, [flow, mode, viewports]);
 	useEffect(() => { if (selectedIds.length) { setSelectedConnectionId(''); } }, [selectedIds]);
 	const frames = useMemo(() => architecture.items.filter(item => item.kind === 'frame'), [architecture.items]);

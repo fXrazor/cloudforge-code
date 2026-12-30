@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## The left panel no longer drags the canvas, 30 December 2026
+
+Draft on `fXrazor/fix-canvas-left-panel-camera`. Not merged. No installer.
+
+- Widening the component list pushes the canvas box to the right, so the drawing moved with it. The camera now shifts by that same amount and the drawing stays where it was. The right panel only changes the canvas width, so it already left the drawing still.
+- Checked: the view-shift test. Not run: a live Studio window. The Studio bundle was not rebuilt.
+
 ## Windows x64 installer built from merged 30 December 2026 baseline (`2c05551`)
 
 Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #197 (`urchin-2`) and PR #194, `cloudforge-backend` PR #90, `cloudforge-agent` PR #47, and `cloudforge-orca` PR #12.
