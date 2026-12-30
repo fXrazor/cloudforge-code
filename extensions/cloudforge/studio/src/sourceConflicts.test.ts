@@ -294,3 +294,25 @@ test('a source value that is back to what it was before the edit is no conflict'
 	assert.equal(refreshConflicts(first.conflicts, studio, graph, base).conflicts.length, 0);
 	assert.equal(refreshConflicts(first.conflicts, studio, graph, makeArch([storageResource({ name: 'third' })])).conflicts[0].sourceValue, 'third');
 });
+
+test('template edits conflict by attribute and resolving one keeps independent expressions', () => {
+	const version = (name: string, region: string, group: string) => makeArch([storageResource({
+		terraformExtras: { attrs: { name: { $expr: name }, location: { $expr: region }, resource_group_name: { $expr: group } }, blocks: [] },
+	})]);
+	const base = version('var.original', 'var.region', 'var.group');
+	const studio = version('var.studio', 'var.local', 'var.group');
+	const source = version('var.native', 'var.region', 'var.shared');
+	const conflicts = detectRebaseConflicts(studio, base, source);
+	assert.deepEqual(conflicts.map(item => item.fieldPath), ['expression.name']);
+	const merged = rebaseSnapshot(studio, base, source, { preserveConflicts: true });
+	assert.deepEqual(merged.resources[0].terraformExtras, version('var.studio', 'var.local', 'var.shared').resources[0].terraformExtras);
+	const result = applyConflictResolutions(merged, conflicts);
+	assert.deepEqual(result.resources[0].terraformExtras, version('var.native', 'var.local', 'var.shared').resources[0].terraformExtras);
+	assert.equal(openConflicts(conflicts, result).length, 0);
+});
+
+test('template review shows Terraform and conceals sensitive values before formatting', () => {
+	const expression = { $expr: 'var.prefix' };
+	assert.equal(formatConflictValue(expression, false), 'var.prefix');
+	assert.equal(formatConflictValue(expression, true), '[Redacted sensitive value]');
+});

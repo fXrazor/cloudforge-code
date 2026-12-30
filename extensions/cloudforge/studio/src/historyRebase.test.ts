@@ -261,3 +261,14 @@ test('undo steps still share what they have in common after a refresh', () => {
 	for (const id of ['rg-1', 'rg-2', 'new-1']) { assert.equal(new Set(find(id)).size, 1, id + ' is one object in all steps'); }
 	assert.equal(new Set(find('vnet-1')).size, 4, 'the moved one differs in every step');
 });
+
+test('a new source edge for a saved parent follows Undo and Redo of the parent selection', () => {
+	const before = projectGraphSnapshotToArchitecture(snapshot([rg, vnet], 'a')).architecture;
+	const picked = { ...before, resources: before.resources.map(item => item.id === vnet.id ? { ...item, parentId: rg.id } : item) };
+	const edge = { id: 'rg->vnet', origin: { kind: 'service' as const, edgeKind: 'reference' as const }, source: elementEndpoint(rg.id), target: elementEndpoint(vnet.id) };
+	const incoming = { ...picked, connections: [edge] };
+	const saved = historyReducer({ ...createHistory(before), past: [before], present: picked }, { type: 'rebase', architecture: incoming, base: picked });
+	const undone = historyReducer(saved, { type: 'undo' });
+	assert.equal(undone.present.connections.length, 0);
+	assert.equal(historyReducer(undone, { type: 'redo' }).present.connections.length, 1);
+});

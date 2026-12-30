@@ -1532,6 +1532,9 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'editCommand';
 		readonly command: CanvasEditCommand;
 	}
+	| { readonly type: 'editorSaved'; readonly fileName: string }
+	| { readonly type: 'autoSaveSetting'; readonly mode: string; readonly delay: number; readonly adviceDismissed: boolean }
+	| { readonly type: 'autoSaveDue' }
 	| {
 		/** Ctrl+S / Cmd+S while the Studio has focus: save the canvas changes to the Terraform files. */
 		readonly type: 'requestSave';
@@ -1595,6 +1598,7 @@ export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'sshKey'; name: string; file?: undefined; revision?: undefined; value: SshKeyAlgorithm }
 	/** Saves the private half of a public key in the person's .ssh folder. The host asks for a passphrase. */
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'saveSshKey'; name: string; file?: undefined; revision?: undefined; value: string }
+	| { readonly type: 'dismissOrganiseAdvice' }
 	| { readonly type: 'ready' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
@@ -1622,10 +1626,11 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'canvasChecks'; readonly findings: readonly CanvasCheckFinding[] }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
+	| { readonly type: 'syncEditor'; readonly fileName: string; readonly contents: string; readonly baseContents: string; readonly sourceRevision: string }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true; readonly allowSecrets?: true }
 	/** `auto`: written by Studio Auto mode, so history groups a typing session into one revision. */
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
-	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
+	| { readonly type: 'requestSaveAllPreview'; readonly direct?: true; readonly files: readonly SaveAllFile[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
@@ -1852,7 +1857,7 @@ function isWindowsFolderName(value: string): boolean {
 const MAX_COLLAPSED_GROUPS = 256;
 const MAX_DRAFT_SAVE_CHARS = 512 * 1024;
 /** Mirrors the broker: 16 files, and the whole batch must fit one 2 MiB service request. */
-const MAX_SAVE_ALL_FILES = 16;
+export const MAX_SAVE_ALL_FILES = 16;
 /** Organise files: `resource`, `data` and `module` addresses moved to another top-level `.tf` file. */
 const MAX_BLOCK_MOVES = 256;
 const BLOCK_ADDRESS = /^(?:data\.|module\.)?[A-Za-z_][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,127})?$/;
@@ -2337,6 +2342,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		return undefined;
 	}
 	switch (value.type) {
+		case 'dismissOrganiseAdvice': return { type: 'dismissOrganiseAdvice' };
 		case 'ready':
 			return { type: 'ready' };
 		case 'openRestoreCenter':
@@ -2460,8 +2466,24 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (Array.isArray(value.files) && value.files.length === 0) {
 				return value.recovered === true ? { type: 'canvasBackup', files: [], recovered: true } : { type: 'canvasBackup', files: [] };
 			}
-			const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
-			return parsed?.type === 'requestSaveAllPreview' ? { type: 'canvasBackup', files: parsed.files } : undefined;
+			// A backup can span multiple review batches. Keep both the per-write
+			// cap and the aggregate text bound, and reject duplicates across batches.
+			if (!Array.isArray(value.files) || value.files.length > 256) { return undefined; }
+			const files: SaveAllFile[] = [];
+			const names = new Set<string>();
+			let total = 0;
+			for (let i = 0; i < value.files.length; i += MAX_SAVE_ALL_FILES) {
+				const batch = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files.slice(i, i + MAX_SAVE_ALL_FILES) });
+				if (batch?.type !== 'requestSaveAllPreview') { return undefined; }
+				for (const file of batch.files) {
+					total += file.contents.length + (file.baseContents?.length ?? 0);
+					const name = file.fileName.toLowerCase();
+					if (total > MAX_SAVE_ALL_CHARS || names.has(name) || file.allowSecrets) { return undefined; }
+					names.add(name);
+					files.push(file);
+				}
+			}
+			return { type: 'canvasBackup', files };
 		}
 		case 'canvasChecks': {
 			const findings = parseCanvasChecks(value.findings);
@@ -2482,6 +2504,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'cancelValidation':
 			return { type: 'cancelValidation' };
+		case 'syncEditor': {
+			const parsed = parseWebviewMessage({ ...value, type: 'requestDraftSavePreview' });
+			if (parsed?.type !== 'requestDraftSavePreview' || parsed.baseContents === undefined ||
+				typeof value.sourceRevision !== 'string' || value.sourceRevision.length > 128) { return undefined; }
+			return { type: 'syncEditor', sourceRevision: value.sourceRevision, fileName: parsed.fileName, contents: parsed.contents, baseContents: parsed.baseContents };
+		}
 		case 'requestDraftSavePreview':
 			if (!isValidTfFileName(value.fileName) || typeof value.contents !== 'string' || value.contents.length > MAX_DRAFT_SAVE_CHARS) {
 				return undefined;
@@ -2555,7 +2583,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (total > MAX_SAVE_ALL_CHARS) {
 				return undefined;
 			}
-			return { type: 'requestSaveAllPreview', files };
+			return { type: 'requestSaveAllPreview', files, ...(value.direct === true ? { direct: true } : {}) };
 		}
 		case 'saveAsNewArchitecture': {
 			const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { createHash } from 'crypto';
-import type { SaveAllFile } from './protocol';
+import { parseWebviewMessage, type SaveAllFile } from './protocol.ts';
 
 /**
  * Local backup of unsaved canvas edits, the canvas's answer to VS Code's backups of unsaved
@@ -20,7 +20,16 @@ export interface CanvasBackup {
 	readonly files: readonly SaveAllFile[];
 }
 
-/** The same cap the Save All message has, so a backup can always be sent back as one. */
+/** Service grants rotate after a restart. Never match by the display name alone
+ * or store the absolute project path in the recovery file. */
+export function localBackupScope(projectUri: string, name: string) {
+	return {
+		workspaceId: backupKey('local-project', projectUri),
+		architectureId: backupKey('architecture', name),
+	};
+}
+
+/** Bound the local record separately from the 16-file guarded review batch. */
 export const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
 
 export function backupKey(workspaceId: string, architectureId: string): string {
@@ -29,6 +38,7 @@ export function backupKey(workspaceId: string, architectureId: string): string {
 
 /** Checks a backup read back from disk. Anything unexpected is treated as no backup. */
 export function parseCanvasBackup(text: string, workspaceId: string, architectureId: string): CanvasBackup | undefined {
+	if (Buffer.byteLength(text, 'utf8') > MAX_BACKUP_BYTES) { return undefined; }
 	let value: unknown;
 	try {
 		value = JSON.parse(text);
@@ -43,7 +53,8 @@ export function parseCanvasBackup(text: string, workspaceId: string, architectur
 		|| typeof record.savedMs !== 'number' || !Array.isArray(record.files) || record.files.length === 0) {
 		return undefined;
 	}
-	const files = record.files.filter(file => file && typeof file.fileName === 'string' && typeof file.contents === 'string'
-		&& /^[A-Za-z0-9._-]+\.tf$/i.test(file.fileName) && !file.fileName.startsWith('.'));
-	return files.length === record.files.length ? { version: 1, workspaceId, architectureId, savedMs: record.savedMs, files } : undefined;
+	// A local file can have changed since Studio sent it. Reuse all bridge
+	// checks, including the duplicate, secret, path and aggregate size limits.
+	const parsed = parseWebviewMessage({ type: 'canvasBackup', files: record.files });
+	return parsed?.type === 'canvasBackup' ? { version: 1, workspaceId, architectureId, savedMs: record.savedMs, files: parsed.files } : undefined;
 }

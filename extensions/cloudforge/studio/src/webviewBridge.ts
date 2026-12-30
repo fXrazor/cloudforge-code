@@ -995,6 +995,9 @@ export type HostInboundMessage =
 	| { readonly type: 'requestTemplateLayout'; readonly requestId: string; readonly addresses?: readonly string[] }
 	| { readonly type: 'applyTemplateLayout'; readonly architectureId: string; readonly templateName: string; readonly layout: unknown; readonly remaps: Readonly<Record<string, string>>; readonly placement: 'beside' | 'asIs' }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
+	| { readonly type: 'editorSaved'; readonly fileName: string }
+	| { readonly type: 'autoSaveSetting'; readonly mode: string; readonly delay: number; readonly adviceDismissed: boolean }
+	| { readonly type: 'autoSaveDue' }
 	| { readonly type: 'requestSave' }
 	/** Chosen in the Edit menu of the workbench. */
 	| { readonly type: 'editCommand'; readonly command: CanvasEditCommand }
@@ -1050,6 +1053,7 @@ export type HostOutboundMessage =
 	/** Writes a reviewed import. Answered with `addTerraformResult`. */
 	| { readonly type: 'addCloudImport'; readonly requestId: string; readonly sourceRevision: string; readonly reviewId: string }
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'setMany' | 'clear' | 'store' | 'forget' | 'inventory' | 'claimState' | 'generate' | 'copy' | 'sshKey' | 'saveSshKey'; name: string; file?: string; revision?: string; value?: unknown; values?: Readonly<Record<string, unknown>> }
+	| { readonly type: 'dismissOrganiseAdvice' }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
@@ -1082,11 +1086,12 @@ export type HostOutboundMessage =
 	| { readonly type: 'viewState'; readonly state: HostViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
+	| { readonly type: 'syncEditor'; readonly fileName: string; readonly contents: string; readonly baseContents: string; readonly sourceRevision: string }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true; /** The person chose to write a secret in this file. */ readonly allowSecrets?: true }
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'saveAsNewArchitecture'; readonly files: readonly { readonly fileName: string; readonly contents: string }[]; readonly layout: unknown }
-	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly allowSecrets?: true }[] }
+	| { readonly type: 'requestSaveAllPreview'; readonly direct?: true; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly allowSecrets?: true }[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }

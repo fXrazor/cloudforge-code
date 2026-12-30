@@ -308,7 +308,7 @@ export type Edit =
 	| { type: 'deleteConnection'; id: string }
 	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint; style?: Pick<DesignConnection, 'routing' | 'endArrow' | 'stroke' | 'width' | 'points' | 'waypoint'> }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
-	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras' | 'fieldBindings' | 'resourceRefs'>> }
+	| { type: 'update'; id: string; typingGroup?: number; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras' | 'fieldBindings' | 'resourceRefs'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
 	| { type: 'applyResourceCode'; resources: Resource[] }
 	| { type: 'add'; resource: Resource }
@@ -773,9 +773,11 @@ export function historyReducer(history: History, action: Action): History {
 		return history;
 	}
 	const now = Date.now();
-	const key = action.type === 'applyResourceCode' ? 'code:' + action.resources.map(resource => resource.id).sort().join(',') : undefined;
+	const key = action.type === 'update' && action.typingGroup !== undefined
+		? 'field:' + action.id + ':' + action.typingGroup
+		: action.type === 'applyResourceCode' ? 'code:' + action.resources.map(resource => resource.id).sort().join(',') : undefined;
 	const last = steps.past.at(-1);
-	if (key && last?.key === key && now - last.at <= LIVE_EDIT_JOIN_MS && history.past.length > 0) {
+	if (key && history.future.length === 0 && last?.key === key && now - last.at <= LIVE_EDIT_JOIN_MS && history.past.length > 0) {
 		// Same resources still being typed: the step keeps its "before" state and moves its end forward.
 		return { ...history, present: next, future: [], steps: { past: [...steps.past.slice(0, -1), { ...last, at: now }], future: [] } };
 	}

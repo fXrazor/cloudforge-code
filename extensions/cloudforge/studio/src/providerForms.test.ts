@@ -363,6 +363,7 @@ test('inferred references on an imported-schema type survive file hydration', ()
 		const graph = {
 			workspaceId: 'ws', architectureId: 'arch', architectureName: architecture.name, sourceRevision: 'd'.repeat(64), status: 'complete' as const, edges: [], diagnostics: [],
 			nodes: [
+				{ id: group.id, kind: 'resource' as const, resourceType: 'azurerm_resource_group', name: groupAddress.split('.')[1], label: group.name, hasSource: true },
 				{ id: vm.id, kind: 'resource' as const, resourceType: type, name: 'legacy-vm', label: vm.name, hasSource: true },
 				{ id: nic.id, kind: 'resource' as const, resourceType: 'azurerm_network_interface', name: nicAddress.split('.')[1], label: nic.name, hasSource: true },
 			],
@@ -380,6 +381,17 @@ test('inferred references on an imported-schema type survive file hydration', ()
 			items: [{ kind: 'ref', resourceId: nic.id, attribute: 'id' }, { kind: 'value', value: '/subscriptions/x/nic2' }],
 		});
 		assert.equal(hydrated.terraformExtras?.attrs.network_interface_ids, undefined, 'the list is editable, not Configured in Terraform');
+
+		const groupKey = bindingKey({ kind: 'setting', name: 'resource_group_name' });
+		const parentBound = { ...vm, parentId: group.id };
+		const parentEcho = hydrateResourceValues({ ...architecture, resources: [...base.resources, parentBound] }, graph, [file]).resources.find(item => item.id === vm.id)!;
+		assert.equal(parentEcho.terraformExtras?.attrs.resource_group_name, undefined, 'an inherited reference stays attached only through the parent');
+		const picked = { refs: [{ resourceId: group.id, attribute: 'name' }] };
+		const bound = { ...vm, resourceRefs: { [groupKey]: picked } };
+		const withGroup = { ...architecture, resources: [...base.resources, bound] };
+		const acknowledged = hydrateResourceValues(withGroup, graph, [file]).resources.find(item => item.id === vm.id)!;
+		assert.deepEqual(acknowledged.resourceRefs?.[groupKey], picked);
+		assert.equal(acknowledged.terraformExtras?.attrs.resource_group_name, undefined, 'the save echo must not put the reference into older Undo steps');
 	} finally {
 		clearFormAttributes(type);
 	}

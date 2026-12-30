@@ -1651,7 +1651,7 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .provider-version-actions { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
 .provider-version-actions .quiet-button { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; }
 /* Quick add ("/" or double-click on the canvas) */
-.quick-add { position: absolute; z-index: 9; display: flex; flex-direction: column; width: 380px; max-height: 412px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: 0 12px 32px #0000002e; overflow: hidden; }
+.quick-add { position: absolute; z-index: 16; display: flex; flex-direction: column; width: 380px; max-height: 412px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: 0 12px 32px #0000002e; overflow: hidden; }
 .quick-add-search { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); color: var(--muted); }
 .quick-add-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
 .quick-add-providers { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); }

@@ -15,7 +15,7 @@ import { resourceTitle } from './resourceNaming.ts';
 import type { VariableDefinition } from './variables.ts';
 
 /** `deleted`: edited in Studio and no longer in the files. `baseValue` is then all of it, as the files last had it. */
-export type ConflictFieldScope = 'property' | 'setting' | 'binding' | 'deleted';
+export type ConflictFieldScope = 'property' | 'setting' | 'binding' | 'expression' | 'deleted';
 export type ConflictOwner = 'variable' | 'output';
 
 export interface SourceFieldConflict {
@@ -61,6 +61,9 @@ export function formatConflictValue(value: unknown, sensitive: boolean): string 
 	}
 	if (value === null) {
 		return 'null';
+	}
+	if (typeof value === 'object' && '$expr' in value && typeof value.$expr === 'string') {
+		return formatConflictValue(value.$expr, false);
 	}
 	if (typeof value === 'string') {
 		return value.length > 160 ? value.slice(0, 157) + '…' : value || '(empty string)';
@@ -130,6 +133,7 @@ function readConflictValue(resource: Resource, scope: ConflictFieldScope, key: s
 	if (scope === 'setting') {
 		return resource.settings[key];
 	}
+	if (scope === 'expression') { return resource.terraformExtras?.attrs[key]; }
 	if (scope === 'binding') {
 		return resource.fieldBindings?.[key];
 	}
@@ -234,6 +238,22 @@ export function detectRebaseConflicts(
 					...(sourceRevision ? { sourceRevision } : {}),
 				});
 			}
+		}
+
+		// Prefix/suffix templates and resource references are stored separately
+		// from the literal fields. Compare the original expressions, not their display names.
+		const attributes = new Set([before, mine, after].flatMap(item => Object.keys(item.terraformExtras?.attrs ?? {})));
+		for (const key of attributes) {
+			const baseValue = before.terraformExtras?.attrs[key];
+			const studioValue = mine.terraformExtras?.attrs[key];
+			const sourceValue = after.terraformExtras?.attrs[key];
+			if (same(baseValue, studioValue) || same(baseValue, sourceValue) || same(studioValue, sourceValue)) { continue; }
+			const fieldPath = 'expression.' + key;
+			conflicts.push({
+				id: mine.id + ':' + fieldPath, resourceId: mine.id, resourceLabel, resourceType, fieldPath, scope: 'expression', key,
+				baseValue: structuredClone(baseValue), studioValue: structuredClone(studioValue), sourceValue: structuredClone(sourceValue),
+				sensitive: isSensitiveConflictField(key), ...(sourceRevision ? { sourceRevision } : {}),
+			});
 		}
 
 		const bindingKeys = new Set([
@@ -460,6 +480,12 @@ export function applyConflictResolutions(
 				} else {
 					next.settings[item.key] = structuredClone(item.sourceValue) as Resource['settings'][string];
 				}
+			} else if (item.scope === 'expression') {
+				const attrs = { ...next.terraformExtras?.attrs };
+				if (item.sourceValue === undefined) { delete attrs[item.key]; }
+				else { attrs[item.key] = structuredClone(item.sourceValue) as typeof attrs[string]; }
+				const blocks = next.terraformExtras?.blocks ?? [];
+				next = { ...next, terraformExtras: Object.keys(attrs).length || blocks.length ? { attrs, blocks } : undefined };
 			} else if (item.scope === 'binding') {
 				const bindings: Record<string, VariableBinding> = { ...(next.fieldBindings ?? {}) };
 				if (item.sourceValue === undefined) {

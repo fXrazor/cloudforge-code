@@ -6,6 +6,7 @@
 import { isCloudName, parseCloudInventory, parseGeneratedImport, type CloudImportAnswer, type CloudImportRequest, type CloudInventory, type CloudName } from './canvas/cloudInventory';
 import { parseAzureExistingResourcesPayload, type AzureExistingResourcesPayload } from './canvas/existingCloudResources';
 import { randomBytes } from 'node:crypto';
+import { preservesEditorChanges, textDigest, verifiedEditorText } from './canvas/editorMirror.ts';
 import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
 import { draftIssueFile, issueAddress, issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND, type IssueNode } from './canvas/issueLinks';
@@ -98,6 +99,8 @@ import { explainResource } from './canvas/advisorRecipes';
 import { registerModuleLibrary } from './modules/library';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { hasFocusMode, parseFocusState } from './canvas/focusState';
+import { MAX_SAVE_ALL_FILES, type SaveAllFile } from './canvas/protocol';
+import { localBackupScope } from './canvas/canvasBackupModel';
 import { CanvasBackupStore } from './canvas/canvasBackup';
 import { registerRevisionTimeline, registerSessionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
 import { ComponentShelf } from './sketches/componentShelf';
@@ -919,9 +922,11 @@ export function activate(context: ExtensionContext): void {
 	const lostProjectLinkMessage = () => l10n.t('This canvas lost its link to the open project, usually because CloudForge reconnected to the project folder. Reopen the architecture from the CloudForge panel, then try again.');
 
 	/** Runs a save call, retrying once against the recovered target after a SCOPE_DENIED. */
-	async function callWritable(target: WritableTarget, call: WritableCall): Promise<{ readonly result: ServiceResult<unknown>; readonly target: WritableTarget }> {
+	async function callWritable(target: WritableTarget, call: WritableCall, previewOnly = false): Promise<{ readonly result: ServiceResult<unknown>; readonly target: WritableTarget }> {
 		const result = await call(target);
-		if (result.ok || result.error.code !== 'SCOPE_DENIED') {
+		// A restarted service can have no active project yet. Retry a read-only
+		// preview after reselecting the project, never replay an expired apply.
+		if (result.ok || (result.error.code !== 'SCOPE_DENIED' && !(previewOnly && result.error.code === 'INVALID_STATE'))) {
 			return { result, target };
 		}
 		const recovered = await recoverWritableTarget(target);
@@ -1272,6 +1277,19 @@ export function activate(context: ExtensionContext): void {
 		});
 	}
 
+	// Keep only the last clean text for an open Terraform document. Never
+	// persist it or send it to Studio. Rust must confirm its digest on each edit.
+	const cleanEditors = new WeakMap<TextDocument, string>();
+	function rememberCleanEditor(doc: TextDocument): void {
+		if (!doc.isDirty && doc.uri.scheme === 'file' && doc.uri.path.endsWith('.tf') && doc.lineCount <= 50000) {
+			const text = doc.getText();
+			if (text.length <= 1024 * 1024) { cleanEditors.set(doc, text); }
+			else { cleanEditors.delete(doc); }
+		}
+	}
+	workspace.textDocuments.forEach(rememberCleanEditor);
+	const mirrors = new WeakMap<TextDocument, { version: number; revision: string; original: string; independent: string; base: string; draft: string }>();
+	const syncGeneration = new WeakMap<TextDocument, number>();
 	function resolveActiveArchitectureRoot(graph: ArchitectureGraph): string | undefined {
 		const folder = workspace.workspaceFolders?.[0]?.uri;
 		if (!folder) {
@@ -2932,10 +2950,25 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
-	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
+	let backupWarningShown = false;
+	const canvasBackups = new CanvasBackupStore(context.globalStorageUri, () => {
+		if (backupWarningShown) { return; }
+		backupWarningShown = true;
+		void window.showWarningMessage(l10n.t('CloudForge cannot update local recovery files. Save your work before closing Studio.'));
+	});
+	function backupScope(graph: CanvasGraphSnapshot) {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const folder = controller?.projectFolder();
+		const entry = project?.workspaceId === graph.workspaceId && project.architectures.find(item => item.architectureId === graph.architectureId);
+		return folder && entry && entry.source === 'local' && isPathComponent(entry.displayName)
+			? localBackupScope(folder.toString(), entry.displayName) : graph;
+	}
 	const canvasPictures = new CanvasPictures(context.storageUri && Uri.joinPath(context.storageUri, 'canvas-pictures'));
 	context.subscriptions.push(canvasPictures);
 	const heldBackups = new Set<string>();
+	const warnedBackups = new Set<string>();
+	const recoveryTail = new Map<string, readonly SaveAllFile[]>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
 	const canvasReadyForBadges: { current?: () => void } = {};
 	// Quick sketches live in global storage, one file each. None reopens on its own: the start
@@ -3005,24 +3038,38 @@ export function activate(context: ExtensionContext): void {
 		},
 		onCanvasPicture: (graph, picture) => void canvasPictures.save(`name:${graph.architectureName}`, picture),
 		onCanvasBackup(graph, files, recovered) {
-			const key = graph.workspaceId + '|' + graph.architectureId;
+			const { workspaceId, architectureId } = backupScope(graph);
+			const key = workspaceId + '|' + architectureId;
 			if (heldBackups.has(key)) {
 				// A backup from an earlier session waits for the person: newer edits never replace it.
 				// It goes once its recovered changes are saved.
 				if (!recovered || files.length) {
+					if (files.length && !warnedBackups.has(key)) {
+						warnedBackups.add(key);
+						void window.showWarningMessage(l10n.t('An earlier draft is waiting for review. New edits to this canvas are not backed up. Save them before closing Studio.'));
+					}
+					return;
+				}
+				const pending = recoveryTail.get(key);
+				recoveryTail.delete(key);
+				if (pending?.length) {
+					void canvasBackups.update(workspaceId, architectureId, pending);
+					void window.showInformationMessage(l10n.t('Reopen this canvas to review the remaining {0} recovered files.', pending.length));
 					return;
 				}
 				heldBackups.delete(key);
 			}
-			void canvasBackups.update(graph.workspaceId, graph.architectureId, files);
+			void canvasBackups.update(workspaceId, architectureId, files);
 		},
 		async takeCanvasBackup(graph) {
-			const backup = await canvasBackups.read(graph.workspaceId, graph.architectureId);
+			const { workspaceId, architectureId } = backupScope(graph);
+			const backup = await canvasBackups.read(workspaceId, architectureId);
 			if (!backup) {
 				return undefined;
 			}
-			const key = graph.workspaceId + '|' + graph.architectureId;
+			const key = workspaceId + '|' + architectureId;
 			heldBackups.add(key);
+			warnedBackups.delete(key);
 			const names = backup.files.map(file => file.fileName).join(', ');
 			const review = l10n.t('Review and save');
 			const discard = l10n.t('Discard');
@@ -3030,13 +3077,15 @@ export function activate(context: ExtensionContext): void {
 				l10n.t('CloudForge kept unsaved canvas changes to {0} from {1}. Review them before saving, or discard them.', names, new Date(backup.savedMs).toLocaleString()),
 				review, discard);
 			if (choice === review) {
-				return backup;
+				recoveryTail.set(key, backup.files.slice(MAX_SAVE_ALL_FILES));
+				return { ...backup, files: backup.files.slice(0, MAX_SAVE_ALL_FILES) };
 			}
 			if (choice === discard) {
 				const sure = await window.showWarningMessage(l10n.t('Discard the unsaved canvas changes to {0}? They are not in history and cannot be brought back.', names), { modal: true }, discard);
 				if (sure === discard) {
 					heldBackups.delete(key);
-					await canvasBackups.discard(graph.workspaceId, graph.architectureId);
+					recoveryTail.delete(key);
+					await canvasBackups.discard(workspaceId, architectureId);
 				}
 			}
 			// Dismissed: the backup stays and is offered again next time the canvas opens.
@@ -3154,6 +3203,69 @@ export function activate(context: ExtensionContext): void {
 			return { handled: true };
 		},
 		onCancelValidation: cancelServiceValidation,
+		async onSaveMirror(graph, file) {
+			const active = provider.getGraph();
+			if (!active || active.workspaceId !== graph.workspaceId || active.architectureId !== graph.architectureId ||
+				active.sourceRevision !== graph.sourceRevision || file.allowSecrets || file.removeAddresses?.length ||
+				file.renames?.length || !/^[\w.-]+\.tf$/.test(file.fileName)) { return false; }
+			const root = resolveActiveArchitectureRoot(active);
+			if (!root) { return false; }
+			const uri = Uri.joinPath(Uri.file(root), file.fileName);
+			const doc = workspace.textDocuments.find(item => item.uri.toString() === uri.toString());
+			if (!doc || !doc.isDirty || doc.isClosed) { return false; }
+			let prior = mirrors.get(doc);
+			if (!prior || prior.version !== doc.version || prior.revision !== graph.sourceRevision) { return false; }
+			// Ctrl+S may arrive before the latest keystroke's debounce. Recheck
+			// the exact merged bytes and editor version before native Save.
+			if (prior.draft !== file.contents && file.baseContents !== undefined) {
+				await this.onSyncEditor?.(graph, file.fileName, file.contents, file.baseContents);
+				prior = mirrors.get(doc);
+			}
+			if (!prior || prior.version !== doc.version || prior.draft !== file.contents ||
+				doc.isClosed || provider.getGraph() !== active) { return false; }
+			return doc.save().then(saved => saved && !doc.isDirty, () => false);
+		},
+		async onSyncEditor(graph, fileName, contents, baseContents) {
+			const active = provider.getGraph();
+			if (!active || active.workspaceId !== graph.workspaceId || active.architectureId !== graph.architectureId ||
+				active.sourceRevision !== graph.sourceRevision || !/^[\w.-]+\.tf$/.test(fileName)) { return; }
+			const root = resolveActiveArchitectureRoot(active);
+			if (!root) { return; }
+			const uri = Uri.joinPath(Uri.file(root), fileName);
+			const doc = workspace.textDocuments.find(item => item.uri.toString() === uri.toString());
+			if (!doc || doc.isClosed || doc.getText().length > 1024 * 1024) { return; }
+			const version = doc.version;
+			const prior = mirrors.get(doc);
+			const owned = doc.isDirty && prior?.version === version && prior.revision === graph.sourceRevision;
+			const original = owned ? prior.original : doc.isDirty ? cleanEditors.get(doc) : doc.getText();
+			if (original === undefined) { return; }
+			const independent = owned ? prior.independent : doc.getText();
+			const generation = (syncGeneration.get(doc) ?? 0) + 1;
+			syncGeneration.set(doc, generation);
+			let text: string | undefined;
+			if (owned && prior.base === baseContents && contents === baseContents) {
+				text = original;
+			} else {
+				const call = await callWritable({ workspaceId: graph.workspaceId, architectureId: graph.architectureId },
+					target => callService<unknown>('previewFocusedSave', { ...target, expectedSourceRevision: graph.sourceRevision, fileName, contents, baseContents }));
+				const preview = call.result.ok && parseDraftSavePreview(call.result.value);
+				if (!preview || !preview.merge || preview.merge.skipped.length || preview.merge.removed.length || preview.findings.length ||
+					preview.beforeSha256 !== textDigest(original) || doc.version !== version || doc.isClosed ||
+					provider.getGraph() !== active || syncGeneration.get(doc) !== generation) { return; }
+				text = verifiedEditorText(original, baseContents, contents, preview.afterSha256);
+			}
+			const current = doc.getText();
+			if (text === undefined || text === current || !preservesEditorChanges(original, independent, text)) { return; }
+			let start = 0;
+			while (current[start] === text[start]) { start++; }
+			let tail = 0;
+			while (tail < Math.min(current.length, text.length) - start && current.at(-1 - tail) === text.at(-1 - tail)) { tail++; }
+			const edit = new WorkspaceEdit();
+			edit.replace(doc.uri, new Range(doc.positionAt(start), doc.positionAt(current.length - tail)), text.slice(start, text.length - tail));
+			if (await workspace.applyEdit(edit) && doc.version === version + 1 && doc.getText() === text) {
+				mirrors.set(doc, { version: doc.version, revision: graph.sourceRevision, original, independent, base: baseContents, draft: contents });
+			}
+		},
 		async onPreviewDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, removeAddresses, renames, baseContents, focusedOnly, allowSecrets) {
 			const dirtyError = dirtyBufferSaveError(workspaceId, architectureId, [fileName]);
 			if (dirtyError) {
@@ -3168,7 +3280,7 @@ export function activate(context: ExtensionContext): void {
 				...(renames?.length ? { renames: renames.map(({ from, to }) => ({ from, to })) } : {}),
 				...(baseContents !== undefined ? { baseContents } : {}),
 				...(allowSecrets ? { allowSecrets } : {}),
-			}));
+			}), true);
 			let result = focused.result;
 			if (!focusedOnly && !result.ok && (result.error.code === 'UNSUPPORTED_FORMAT' || result.error.code === 'INVALID_PARAMS')) {
 				result = await callService<unknown>('previewDraftSave', { ...focused.target, expectedSourceRevision, fileName, contents, ...(allowSecrets ? { allowSecrets } : {}) });
@@ -3216,12 +3328,10 @@ export function activate(context: ExtensionContext): void {
 					ok: true,
 					applied,
 					refreshedGraph: toCanvasSnapshot(refreshed, currentArchitectureName),
-					notice: {
+					notice: isLinkedArchitecture(call.target) ? {
 						kind: 'info' as const,
-						message: isLinkedArchitecture(call.target)
-							? l10n.t('Saved {0} ({1} bytes) into the linked repository, revision {2}. Review and commit it in Source Control.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8))
-							: l10n.t('Saved {0} ({1} bytes) and refreshed architecture to revision {2}.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8)),
-					},
+						message: l10n.t('Saved {0} ({1} bytes) into the linked repository, revision {2}. Review and commit it in Source Control.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8)),
+					} : undefined,
 				};
 			}
 			return { ok: true, applied };
@@ -3242,7 +3352,7 @@ export function activate(context: ExtensionContext): void {
 					...(file.baseContents !== undefined ? { baseContents: file.baseContents } : {}),
 					...(file.allowSecrets ? { allowSecrets: true } : {}),
 				})),
-			}));
+			}), true);
 			const result = call.result;
 			if (!result.ok) {
 				return { ok: false, error: draftSaveErrorMessage(result.error.code) };
@@ -3315,12 +3425,10 @@ export function activate(context: ExtensionContext): void {
 					ok: true,
 					applied,
 					refreshedGraph: toCanvasSnapshot(refreshed, currentArchitectureName),
-					notice: {
+					notice: isLinkedArchitecture(call.target) ? {
 						kind: 'info' as const,
-						message: isLinkedArchitecture(call.target)
-							? l10n.t('Saved {0} files into the linked repository, revision {1}. Review and commit them in Source Control.', applied.files.length, applied.newSourceRevision.slice(0, 8))
-							: l10n.t('Saved {0} files and refreshed architecture to revision {1}.', applied.files.length, applied.newSourceRevision.slice(0, 8)),
-					},
+						message: l10n.t('Saved {0} files into the linked repository, revision {1}. Review and commit them in Source Control.', applied.files.length, applied.newSourceRevision.slice(0, 8)),
+					} : undefined,
 				};
 			}
 			return { ok: true, applied };
@@ -4046,6 +4154,9 @@ export function activate(context: ExtensionContext): void {
 	context.subscriptions.push(
 		workspace.onDidChangeTextDocument(event => {
 			if (event.document.uri.scheme === 'file' && classifySourceBufferKind(event.document.uri.path)) {
+				// A reopened editor can deliver the first text delta before its
+				// dirty flag flips. Only a state-only event can mark it clean here.
+				if (!event.contentChanges.length) { rememberCleanEditor(event.document); }
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -4055,6 +4166,7 @@ export function activate(context: ExtensionContext): void {
 		}),
 		workspace.onDidOpenTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				rememberCleanEditor(doc);
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -4064,6 +4176,7 @@ export function activate(context: ExtensionContext): void {
 		}),
 		workspace.onDidCloseTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				cleanEditors.delete(doc); mirrors.delete(doc);
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -4075,6 +4188,7 @@ export function activate(context: ExtensionContext): void {
 		provider.onDidChangeGraph(() => restoreCenter?.refresh()),
 		workspace.onDidSaveTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				rememberCleanEditor(doc);
 				scheduleBufferStatusRefresh();
 				const active = provider.getGraph();
 				if (active) {
@@ -8803,7 +8917,13 @@ export function activate(context: ExtensionContext): void {
 			for (const counts of [architectureDiagnosticsById, lintDiagnosticsByArchId, canvasChecksByArchId]) {
 				counts.delete(scope.architectureId);
 			}
-			void canvasBackups.discard(scope.workspaceId, scope.architectureId);
+			if (project) {
+				const stable = localBackupScope(project.toString(), name);
+				heldBackups.delete(stable.workspaceId + '|' + stable.architectureId);
+				recoveryTail.delete(stable.workspaceId + '|' + stable.architectureId);
+				await canvasBackups.discard(stable.workspaceId, stable.architectureId);
+			}
+			await canvasBackups.discard(scope.workspaceId, scope.architectureId);
 			if (deletedId) {
 				await canvas.moveViewState([scope.architectureId, `name:${name}`], deletedId);
 				await canvasPictures.move(`name:${name}`, deletedId);

@@ -15,6 +15,7 @@ import { ChangeReviewProvenance } from './ChangeReviewProvenance.tsx';
 
 export interface SaveAllDialogProps {
 	readonly open: boolean;
+	readonly recovery?: readonly { readonly fileName: string; readonly contents: string }[];
 	/** The files the canvas changed, in the order they were sent (project files are listed separately). */
 	readonly fileNames: readonly string[];
 	/** Files exceeding the 16-file guarded batch limit that remain pending for a follow-up Save batch. */
@@ -42,7 +43,7 @@ const blockLabel = (key: string) => key === 'terraform' ? 'terraform block' : ke
  * on disk (focused, three-way) and holds the results under one preview token; Apply writes them
  * all, or none if the source changed meanwhile.
  */
-export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, preview, error, review, onRefreshPreview, onReviewConflicts, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
+export function SaveAllDialog({ open, recovery, fileNames, deferredFileNames = [], busy, preview, error, review, onRefreshPreview, onReviewConflicts, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
 
@@ -102,15 +103,15 @@ export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, p
 		>
 			<header className="draft-save-header">
 				<div>
-					<h2 id="save-all-title">Save canvas changes</h2>
+					<h2 id="save-all-title">{recovery ? 'Recover unsaved changes' : 'Save canvas changes'}</h2>
 					<p>{nothingOnDisk ? 'These files already match the canvas. Nothing will be written.' : <>{canvasFileCount ? `${canvasFileCount} Terraform file${canvasFileCount === 1 ? '' : 's'} changed on the canvas. ` : ''}Each file is merged into the file on disk; comments and fields the canvas does not show are kept.</>}</p>
 				</div>
-				<button type="button" className="quiet-button" aria-label="Close save preview" onClick={onClose}>
+				<button type="button" className="quiet-button" aria-label="Close save preview" disabled={busy && !!recovery} onClick={onClose}>
 					<X size={16} />
 				</button>
 			</header>
 			<div className="draft-save-body">
-				{projectFiles.length > 0 && onToggleProjectFiles && (
+				{!recovery && projectFiles.length > 0 && onToggleProjectFiles && (
 					<section className="save-project-files" aria-label="Missing project files">
 						<label>
 							<input type="checkbox" checked={includeProjectFiles} disabled={busy} onChange={event => onToggleProjectFiles(event.currentTarget.checked)} />
@@ -167,7 +168,9 @@ export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, p
 										<FileCode2 size={14} />
 										<strong>{file.fileName}</strong>
 										<span>{!file.changed ? 'no change' : file.created ? 'new file' : `+${file.addedLines} / -${file.removedLines} lines`}</span>
-										{fileNames.includes(file.fileName) && <button type="button" className="quiet-button" disabled={busy} onClick={() => onReviewFile(file.fileName)}>Review</button>}
+										{recovery ? <details><summary>Review recovered draft</summary>
+											<pre>{recovery.find(item => item.fileName === file.fileName)?.contents}</pre>
+										</details> : fileNames.includes(file.fileName) && <button type="button" className="quiet-button" disabled={busy} onClick={() => onReviewFile(file.fileName)}>Review</button>}
 									</div>
 									{file.merge && file.changed && (
 										<ul className="draft-save-merge">
@@ -192,7 +195,7 @@ export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, p
 			</div>
 			<footer className="draft-save-footer">
 				<button type="button" className="quiet-button" disabled={busy} onClick={onRefreshPreview}>Preview again</button>
-				<button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
+				<button type="button" className="quiet-button" disabled={busy && !!recovery} onClick={onClose}>Cancel</button>
 				<button type="button" className="primary-button" aria-busy={busy || undefined} disabled={busy || !preview || changed.length === 0 || (review !== undefined && !review.readiness.canSave)} onClick={onApply}>
 					<Save size={14} />
 					<span>{busy ? 'Saving…' : `Save ${changed.length} file${changed.length === 1 ? '' : 's'}`}</span>

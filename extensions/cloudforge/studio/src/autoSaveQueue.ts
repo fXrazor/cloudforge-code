@@ -158,6 +158,11 @@ export type AutoSaveApplyBlockReason = 'conflicts' | 'dirty-buffer' | 'invalid-b
 export type AutoSaveOutcome = { readonly fileName: string; readonly state: 'saved' | 'error'; readonly detail?: string; /** Something of this file waits for the person's review. */ readonly review?: boolean };
 export type AutoSaveFeedback = { readonly fileName: string; readonly state: 'saving' | 'waiting' | 'saved' | 'error'; readonly detail?: string; readonly review?: boolean; readonly reason?: AutoSaveApplyBlockReason };
 
+// Routine activity uses the thin progress line. Only interruptions need controls.
+export function needsSaveAttention(row: AutoSaveFeedback): boolean {
+	return row.state === 'error' || !!row.review || (row.state === 'waiting' && !!row.reason);
+}
+
 export function autoSaveFeedback<T extends AutoSaveRequestBase>(queue: AutoSaveQueueState<T>, outcome: AutoSaveOutcome | undefined, conditions: Omit<Parameters<typeof shouldBlockAutoSaveApply>[0], 'fileName'> & { readonly reviewing: boolean }): AutoSaveFeedback[] {
 	const rows = new Map<string, AutoSaveFeedback>();
 	if (outcome) { rows.set(outcome.fileName.toLowerCase(), outcome); }

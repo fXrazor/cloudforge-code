@@ -36,18 +36,26 @@ export interface ConfiguredValueProps {
 
 /** The editable end of a name such as "${var.prefix}-app", directly in the form. */
 export function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnType<typeof editableNameSuffix>>; onChange: (expression: string) => void }) {
-	const [draft, setDraft] = useState<string>();
 	const hintId = useId();
+	const [composition, setComposition] = useState<string>();
+	const [original, setOriginal] = useState<string>();
+	function change(value: string) {
+		setOriginal(previous => previous ?? suffix.value);
+		onChange(suffix.replace(value));
+	}
 	return <div className="expression-name-suffix">
 		<p id={hintId} className="sr-only">Terraform prefix <code>{suffix.prefix}</code></p>
-		<label>Name suffix<input spellCheck={false} aria-describedby={hintId} value={draft ?? suffix.value}
-			onChange={event => setDraft(event.target.value)}
-			onBlur={() => {
-				if (draft !== undefined && draft !== suffix.value) { onChange(suffix.replace(draft)); }
-			}}
+		<label>Name suffix<input spellCheck={false} aria-describedby={hintId} value={composition ?? suffix.value}
+			onCompositionStart={event => setComposition(event.currentTarget.value)}
+			onCompositionEnd={event => { setComposition(undefined); change(event.currentTarget.value); }}
+			onChange={event => composition === undefined ? change(event.target.value) : setComposition(event.target.value)}
+			onBlur={() => setOriginal(undefined)}
 			onKeyDown={event => {
 				if (event.nativeEvent.isComposing) { return; }
-				if (event.key === 'Escape') { event.stopPropagation(); setDraft(undefined); }
+				if (event.key === 'Escape') {
+					event.stopPropagation();
+					if (original !== undefined) { onChange(suffix.replace(original)); setOriginal(undefined); }
+				}
 				if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
 			}} /></label>
 	</div>;
