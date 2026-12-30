@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Deleting a resource no longer reloads Studio, 30 December 2026
+
+Branch `fXrazor/fix-cloudforge-studio-canvas`. Not merged. No installer.
+
+- Saving after a delete posts a new graph for the same architecture. Studio keeps the open forms, schemas, camera, theme and inspector. It still rebases the file onto the canvas and follows service ids that moved.
+- Opening a different architecture still rebuilds Studio and restores the saved view.
+- Codex's save work on `codex/live-editing-phase-1` edits the later resource-values rebase, the save handlers, and the editor mirror. This change does not touch those.
+- Checked: `node --test src/graphRefresh.test.ts` in `extensions/cloudforge/studio`. Not checked in the running Studio window.
+
 ## VM size variable and size list, 30 December 2026
 
 Branch `fXrazor/fix-cloudforge-studio-canvas`. Not merged. No installer.

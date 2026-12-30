@@ -109,6 +109,7 @@ import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
 import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
+import { openGraphRefresh } from './graphRefresh.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
 import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, pauseAutoSave, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
@@ -744,18 +745,21 @@ export function Studio() {
 			try {
 			switch (incoming.type) {
 				case 'graph': {
-					setStartContext(null);
-					setSketch(null);
-					setSetupOpen(false);
-					sourceValuesRef.current = undefined;
-					setScaffoldInventory(undefined);
-					setSourceValues(undefined);
-					setModuleInspections({});
-					clearFormAttributes();
-					setLiveSchemas({});
-					setSchemaPreviews({});
-					requestedSchemasRef.current.clear();
-					setIdentityReviewAction(undefined);
+					const refresh = openGraphRefresh(hostArchitectureIdRef.current, incoming.graph.architectureId);
+					if (refresh.rebuild) {
+						setStartContext(null);
+						setSketch(null);
+						setSetupOpen(false);
+						sourceValuesRef.current = undefined;
+						setScaffoldInventory(undefined);
+						setSourceValues(undefined);
+						setModuleInspections({});
+						clearFormAttributes();
+						setLiveSchemas({});
+						setSchemaPreviews({});
+						requestedSchemasRef.current.clear();
+						setIdentityReviewAction(undefined);
+					}
 					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId || continuesArchitecture(hostGraphRef.current, incoming.graph);
 					if (!sameArch) {
 						setWorkspaceOpen(false);
@@ -802,37 +806,47 @@ export function Studio() {
 					hostGraphRef.current = incoming.graph;
 					const rebaseBase = sameArch ? nativeProjectionBase.current ?? priorBaseline : null;
 					nativeProjectionBase.current = null;
-					liveFileValues.current = undefined;
-					const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
-					liveProjectionRef.current = resetLive;
-					setLiveProjection(resetLive);
-					setEnginePlanReport(null);
-					setEngineInitReport(null);
+					if (refresh.rebuild) {
+						liveFileValues.current = undefined;
+						const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
+						liveProjectionRef.current = resetLive;
+						setLiveProjection(resetLive);
+						setEnginePlanReport(null);
+						setEngineInitReport(null);
+					} else if (liveProjectionRef.current.diskSourceRevision !== incoming.graph.sourceRevision) {
+						const nextLive = { ...liveProjectionRef.current, diskSourceRevision: incoming.graph.sourceRevision };
+						liveProjectionRef.current = nextLive;
+						setLiveProjection(nextLive);
+					}
 					setHasSourceById(projected.hasSourceById);
 					setHostNotice(incoming.notice ?? null);
 					setSaveFileName(defaultTargetTfFile(projected.architecture, incoming.viewState?.selectedId ?? undefined));
-					if (incoming.viewState?.mode) {
-						setMode(incoming.viewState.mode);
-					}
-					if (incoming.viewState?.theme === 'light' || incoming.viewState?.theme === 'dark') {
-						setTheme(incoming.viewState.theme);
-					} else if (incoming.viewState?.theme === 'workbench') {
-						setTheme(detectInitialTheme(true));
-					}
-					if (typeof incoming.viewState?.inspectorOpen === 'boolean') {
-						setInspectorOpen(incoming.viewState.inspectorOpen);
-					}
-					const storedGraph = parseGraphPresentation(incoming.viewState?.graph);
-					if (storedGraph) {
-						presentGraph({ type: 'restore', state: storedGraph });
+					if (refresh.restoreView) {
+						if (incoming.viewState?.mode) {
+							setMode(incoming.viewState.mode);
+						}
+						if (incoming.viewState?.theme === 'light' || incoming.viewState?.theme === 'dark') {
+							setTheme(incoming.viewState.theme);
+						} else if (incoming.viewState?.theme === 'workbench') {
+							setTheme(detectInitialTheme(true));
+						}
+						if (typeof incoming.viewState?.inspectorOpen === 'boolean') {
+							setInspectorOpen(incoming.viewState.inspectorOpen);
+						}
+						const storedGraph = parseGraphPresentation(incoming.viewState?.graph);
+						if (storedGraph) {
+							presentGraph({ type: 'restore', state: storedGraph });
+						}
+						if (incoming.viewState?.viewports) {
+							viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
+						}
 					}
 					// Stored graph pins carry the ids of their last save; follow them by address like the canvas does.
-					const graphIdMap = new Map([...viewStateIdMap(incoming.graph.nodes, incoming.viewState?.addresses, incoming.renamed), ...idMap]);
+					const graphIdMap = refresh.restoreView
+						? new Map([...viewStateIdMap(incoming.graph.nodes, incoming.viewState?.addresses, incoming.renamed), ...idMap])
+						: idMap;
 					if (graphIdMap.size) {
 						presentGraph({ type: 'rekey', map: graphIdMap });
-					}
-					if (incoming.viewState?.viewports) {
-						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
 					if (sameArch && rebaseBase) {
 						const nextConflicts = reconcilePendingConflicts(
@@ -894,7 +908,7 @@ export function Studio() {
 					setWorkspaceResourceId(current => projected.idRemap[current] ?? current);
 					if (incoming.notice?.message) {
 						setMessage(incoming.notice.message);
-					} else if (!saved) {
+					} else if (refresh.announce && !saved) {
 						setMessage('Loaded ' + incoming.graph.architectureName + ' · rev ' + incoming.graph.sourceRevision.slice(0, 8));
 					}
 					break;
