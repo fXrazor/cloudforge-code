@@ -242,6 +242,8 @@ test('panel HTML escapes model and tool text', () => {
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
 	const page = buildStudioHtml('NONCE', 'vscode-resource:');
 	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
+	assert.match(page, /comments\.dataset\.watched = '1'/);
+	assert.match(page, /e\.target\.id === 'side-ask'/);
 	// The page is put together from several files: one name used twice stops all of it.
 	for (const [, script] of page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) { assert.doesNotThrow(() => new Function(script)); }
 });

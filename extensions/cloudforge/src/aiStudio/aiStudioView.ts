@@ -849,8 +849,9 @@ ${CHOICES_SCRIPT}
 			if (next) { next.tabIndex = -1; next.focus({preventScroll:true}); }
 		}
 		const comments = thread.querySelector('details.comments');
-		if (comments) {
+		if (comments && !comments.dataset.watched) {
 			if (commentsOpen !== undefined && !comments.querySelector('.focused')) { comments.open = commentsOpen; }
+			comments.dataset.watched = '1';
 			comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
 		}
 		const agentIs = m.agents.find(item => item.value === m.agentId) || m.agents[0]; agentNow = agentIs ? agentIs.value : ''; hasModels = !!m.models.length;
