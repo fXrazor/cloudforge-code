@@ -2,7 +2,7 @@
 
 ## Canvas minimap click, 30 December 2026
 
-Clicking the design canvas minimap moves the view to that point. The zoom stays as it is. Dragging the minimap still pans. Turn the minimap on from View, or from the map button beside the zoom controls. Reload the extension host to see it. No installer.
+Clicking the design canvas minimap moves the view to that point. The zoom stays as it is. Dragging the minimap still pans. Turn the minimap on from View, or from the map button beside the zoom controls. The running Studio uses the built webview, so this shows after that bundle is rebuilt. No installer.
 
 ## Wider chat model picker, 30 December 2026
 
