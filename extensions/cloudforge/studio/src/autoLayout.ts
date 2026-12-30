@@ -87,9 +87,11 @@ export function suggestVisualContainers(architecture: Architecture, pairs: reado
 	const byId = new Map(architecture.resources.map(resource => [resource.id, resource]));
 	const uses = new Map<string, string[]>();
 	const usedBy = new Map<string, number>();
+	const usedByList = new Map<string, string[]>();
 	for (const [before, after] of pairs) {
 		uses.set(after, [...(uses.get(after) ?? []), before]);
 		usedBy.set(before, (usedBy.get(before) ?? 0) + 1);
+		usedByList.set(before, [...(usedByList.get(before) ?? []), after]);
 	}
 	const parents = new Map<string, string | undefined>(architecture.resources.map(resource => [resource.id, visualParentId(resource)]));
 	const chain = (id: string | undefined): string[] => {
@@ -132,6 +134,23 @@ export function suggestVisualContainers(architecture: Architecture, pairs: reado
 		if (suggestions.has(resource.id)) { continue; }
 		const nics = (uses.get(resource.id) ?? []).filter(id => { const item = byId.get(id); return !!item && /network_interface$|_network_interface$/.test(typeOf(item)); });
 		if (nics.length === 1) { accept(resource, parents.get(nics[0])); }
+	}
+	// 2b. Disk attachments sit with their VM, and single-VM disks sit visually beside that VM
+	// inside the same resource group/VPC (refining visual placement only, never Terraform).
+	for (const resource of leaves) {
+		if (suggestions.has(resource.id)) { continue; }
+		if (!/(?:data_disk_attachment|volume_attachment|attached_disk)$/.test(typeOf(resource))) { continue; }
+		const containers = [...new Set((uses.get(resource.id) ?? []).map(id => parents.get(id)).filter((id): id is string => !!id && id !== parents.get(resource.id)))];
+		const deepest = containers.filter(c => !containers.some(other => other !== c && chain(other).includes(c)));
+		if (deepest.length === 1) { accept(resource, deepest[0]); }
+	}
+	const ATTACHED_DISK_TYPES = new Set(['azurerm_managed_disk', 'aws_ebs_volume', 'google_compute_disk']);
+	for (const resource of leaves) {
+		if (suggestions.has(resource.id) || !ATTACHED_DISK_TYPES.has(typeOf(resource))) { continue; }
+		const users = (usedByList.get(resource.id) ?? []).filter(id => byId.get(id)?.provider === resource.provider);
+		if (users.length !== 1) { continue; }
+		const targetContainer = parents.get(users[0]);
+		if (targetContainer && targetContainer !== parents.get(resource.id)) { accept(resource, targetContainer); }
 	}
 	// 3. Loose resources that configure another resource sit with it.
 	for (const resource of leaves) {

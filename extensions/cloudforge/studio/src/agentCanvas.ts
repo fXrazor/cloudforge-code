@@ -21,7 +21,7 @@ import { resourceIdentity } from './resourceIdentity.ts';
 import type { HostCanvasAgentMark } from './webviewBridge.ts';
 
 export interface CanvasViewport { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly zoom: number }
-export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown; /** Bring the result into view. */ readonly show?: unknown } }
+export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown; /** Bring the result into view. */ readonly show?: unknown; /** Attach a live WebP canvas screenshot for multimodal vision inspection. */ readonly picture?: unknown } }
 export interface AgentCanvasResult { readonly answer: Readonly<Record<string, unknown>>; /** The drawing afterwards, when something changed. */ readonly architecture?: Architecture; readonly note?: string; readonly touched?: readonly string[] }
 
 /** What fits in an answer to an agent. */

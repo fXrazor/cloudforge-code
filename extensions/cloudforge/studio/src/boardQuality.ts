@@ -71,18 +71,28 @@ export function boardProblems(architecture: Architecture): BoardProblem[] {
 	const boxes = new Map(shown.map(resource => [resource.id, box(resource)]));
 	const isBox = (resource: Resource) => isResourceContainer(resource) && !isIconContainer(resource, 'visual');
 
-	const siblings = new Map<string, Resource[]>();
+	const ancestors = new Map(shown.map(resource => [resource.id, new Set(visualAncestors(architecture, resource).map(parent => parent.id))]));
 	for (const resource of shown) {
 		const parent = visualParentId(resource) ?? '';
-		siblings.set(parent, [...siblings.get(parent) ?? [], resource]);
 		const outer = boxes.get(parent);
 		const own = boxes.get(resource.id)!;
 		if (!outer) { continue; }
 		if (!holds({ x: outer.x - SLACK, y: outer.y, width: outer.width + SLACK * 2, height: outer.height }, own)) { problems.push({ kind: 'outside', id: resource.id, with: parent }); }
 		else if (own.y < outer.y + TITLE) { problems.push({ kind: 'title', id: resource.id, with: parent }); }
 	}
-	for (const group of siblings.values()) {
-		group.forEach((a, i) => { for (const b of group.slice(i + 1)) { if (meet(boxes.get(a.id)!, boxes.get(b.id)!)) { problems.push({ kind: 'overlap', id: a.id, with: b.id }); } } });
+	// Sweep-line overlap detection across all non-ancestor resource pairs (catches overlapping sibling containers,
+	// VMs, and loose resources colliding with sibling subnets/containers without O(N^2) blowup at 2,000 blocks).
+	const byX = shown.map(resource => ({ id: resource.id, area: boxes.get(resource.id)! })).sort((a, b) => a.area.x - b.area.x);
+	for (let i = 0; i < byX.length; i++) {
+		const a = byX[i];
+		const aRight = a.area.x + a.area.width;
+		const aAnc = ancestors.get(a.id)!;
+		for (let j = i + 1; j < byX.length; j++) {
+			const b = byX[j];
+			if (b.area.x >= aRight) { break; }
+			if (aAnc.has(b.id) || ancestors.get(b.id)!.has(a.id)) { continue; }
+			if (meet(a.area, b.area)) { problems.push({ kind: 'overlap', id: a.id, with: b.id }); }
+		}
 	}
 
 	// Drawings: a note may lie in a network, but not on an icon or on another note. A frame goes around its members.

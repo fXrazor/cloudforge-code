@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOnCanvas } from './agentCanvas.ts';
+import { suggestVisualContainers } from './autoLayout.ts';
 import { boardProblems } from './boardQuality.ts';
 import { applyCanvasCommand } from './canvasOperations.ts';
 import { sampleArchitecture } from './fixture.ts';
@@ -66,4 +67,56 @@ test('an agent is told what is hard to read, with the edit that puts it right', 
 	const icons = sample.resources.filter(item => !isResourceContainer(item)); const over = ask({ op: 'edit', note: 'Oops', edits: [{ do: 'move', on: resourceIdentity(icons[0]), near: resourceIdentity(icons[1]), side: 'right' }, { do: 'move', on: resourceIdentity(icons[0]), right: -60 }] }, sample).answer.layout as Layout;
 	assert.ok(over.hardToRead >= 1); assert.match(over.note!, /one more edit/); const note: BoardItem = { id: 'note', kind: 'note', text: 'Hi', width: 100, height: 100, positions: at(place(sample, icons[0].id).x, place(sample, icons[0].id).y), members: [] };
 	assert.match(JSON.stringify(ask({ op: 'look', words: 'note' }, { ...sample, items: [note] }).answer.layout), /“Hi” \(note\) lies on/);
+
+	// Whole-canvas lay_out (`on: "all"`) fixes overlaps without needing a container address.
+	const allFixed = ask({ op: 'edit', note: 'Tidy all', edits: [{ do: 'lay_out', on: 'all' }] }, messy);
+	assert.equal(allFixed.answer.applied, true, JSON.stringify(allFixed.answer));
+	assert.equal(allFixed.answer.remainingHardToRead, 0);
+});
+
+test('data disks and attachments visually group into their VM subnet, and cross-container overlaps are caught', () => {
+	const mk = (id: string, type: string, name: string, parentId?: string, pos = { x: 0, y: 0 }, containerSize?: { width: number; height: number }): Resource => ({
+		id,
+		kind: (type === 'azurerm_resource_group' ? 'azure-resource-group' : type === 'azurerm_virtual_network' ? 'azure-vnet' : type === 'azurerm_subnet' ? 'azure-subnet' : 'azure-vm') as Resource['kind'],
+		catalogue: { type, label: name, service: '', category: '', icon: '', fields: [] },
+		provider: 'azure',
+		region: 'eastus',
+		name,
+		positions: { visual: pos, technical: pos },
+		settings: {},
+		blocks: [],
+		...(parentId ? { parentId } : {}),
+		...(containerSize ? { containerSize } : {})
+	});
+	const design: Architecture = {
+		...sample,
+		items: [],
+		connections: [],
+		resources: [
+			mk('rg', 'azurerm_resource_group', 'rg', undefined, { x: 0, y: 0 }, { width: 900, height: 600 }),
+			mk('vnet', 'azurerm_virtual_network', 'vnet', 'rg', { x: 30, y: 70 }, { width: 600, height: 420 }),
+			mk('snet', 'azurerm_subnet', 'snet', 'vnet', { x: 60, y: 140 }, { width: 420, height: 240 }),
+			mk('nic', 'azurerm_network_interface', 'nic1', 'rg', { x: 100, y: 200 }),
+			mk('vm', 'azurerm_linux_virtual_machine', 'vm1', 'rg', { x: 240, y: 200 }),
+			mk('attach', 'azurerm_virtual_machine_data_disk_attachment', 'attach1', undefined, { x: 240, y: 200 }),
+			mk('disk', 'azurerm_managed_disk', 'disk1', 'rg', { x: 760, y: 200 }),
+			// A loose resource in `rg` whose box collides directly with `snet` inside `vnet`.
+			mk('loose', 'azurerm_storage_account', 'st1', 'rg', { x: 110, y: 200 })
+		]
+	};
+	const pairs: [string, string][] = [
+		['snet', 'nic'],
+		['nic', 'vm'],
+		['vm', 'attach'],
+		['disk', 'attach']
+	];
+	const suggested = suggestVisualContainers(design, pairs);
+	assert.equal(suggested.get('nic'), 'snet');
+	assert.equal(suggested.get('vm'), 'snet');
+	assert.equal(suggested.get('attach'), 'snet');
+	assert.equal(suggested.get('disk'), 'snet');
+
+	// Cross-container overlap: `loose` (parent `rg`) colliding with `snet` (parent `vnet`) is flagged.
+	const overlaps = boardProblems(design).filter(p => p.kind === 'overlap');
+	assert.ok(overlaps.some(p => (p.id === 'loose' && p.with === 'snet') || (p.id === 'snet' && p.with === 'loose')), JSON.stringify(overlaps));
 });

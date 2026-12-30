@@ -3394,6 +3394,14 @@ export function Studio() {
 		if (result.touched?.length) { const design = result.architecture ?? architectureRef.current; const at = result.touched.map(id => agentRef(design, id)); setAgentDrew(drew => ({ ...drew, [call.agent]: { at, since: knownPlayers.find(player => player.agent === call.agent)?.at.join() ?? '' } })); }
 		// The person asked for this drawing, so bring it into view without jumping when it is already visible.
 		if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); showPart(flow, result.architecture, shown); }
+		if (call.request.picture === true && (call.request.op === 'look' || call.request.op === 'edit')) {
+			const design = result.architecture ?? architectureRef.current;
+			void canvasPicture(design, theme, undefined).then(
+				data => answer(data ? { ...result.answer, _image: { data, mimeType: 'image/webp' } } : result.answer),
+				() => answer(result.answer)
+			);
+			return;
+		}
 		answer(result.answer);
 	};
 	// The changes of a large design need the whole width, so the side panels step aside and come back afterwards.

@@ -96,7 +96,7 @@ export interface AgentCanvasCall {
 	readonly request: Readonly<Record<string, unknown>>;
 }
 /** The service refuses longer answers to an agent. */
-export const MAX_AGENT_CANVAS_ANSWER = 150 * 1024;
+export const MAX_AGENT_CANVAS_ANSWER = 480 * 1024;
 
 /** A comment written on the canvas, and what to ask the model about it. */
 export interface CanvasAsk {
