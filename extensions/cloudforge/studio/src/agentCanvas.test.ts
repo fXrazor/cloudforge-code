@@ -83,3 +83,23 @@ test('look returns deduplicated suggestedEdits for overlaps and partial frame co
 	assert.equal(fixed.applied, true);
 	assert.equal(typeof fixed.remainingHardToRead, 'number');
 });
+
+test('case-insensitive ref lookup, ref-based typo suggestions, and idempotent no-op lay_out', () => {
+	// Case-insensitive Terraform address works directly.
+	const moved = ask({ op: 'edit', note: 'Move by uppercase ref', edits: [{ do: 'move', on: address.toUpperCase(), right: 120 }] });
+	assert.equal(moved.answer.applied, true);
+
+	// Typo suggests exact Terraform ref rather than only display title.
+	const typo = ask({ op: 'edit', note: 'Typo', edits: [{ do: 'move', on: 'vm_application_typo', right: 10 }] });
+	assert.equal(typo.answer.applied, false);
+	const partial = ask({ op: 'edit', note: 'Partial', edits: [{ do: 'move', on: 'application_x', right: 10 }] });
+	assert.equal(partial.answer.applied, false);
+	const near = ask({ op: 'edit', note: 'Near', edits: [{ do: 'move', on: 'vm-app', right: 10 }] });
+	assert.match(String((near.answer.problems as string[])[0]), new RegExp(address.replace('.', '\\.')));
+
+	// Repeating lay_out on an already laid-out canvas returns applied: true, unchanged: true instead of failing.
+	const laid = ask({ op: 'edit', note: 'Tidy once', edits: [{ do: 'lay_out', on: 'all' }] });
+	const again = ask({ op: 'edit', note: 'Tidy twice', edits: [{ do: 'lay_out', on: 'all' }] }, laid.architecture ?? design);
+	assert.equal(again.answer.applied, true);
+	assert.equal(again.answer.unchanged, true);
+});

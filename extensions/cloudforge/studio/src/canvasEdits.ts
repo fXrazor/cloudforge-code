@@ -103,11 +103,13 @@ class Editor {
 		const text = wanted.trim().replace(/^["'“”‘’@]+|["'“”‘’]+$/g, ''); const lower = text.toLowerCase();
 		if (/^(?:this|it|selected|target)$/.test(lower)) { return this.setup.target && this.elements().some(item => item.id === this.setup.target) ? this.setup.target : fail('No element is selected, so “this” is not known.'); }
 		const named = this.names.get(lower); if (named) { return named; }
-		const exact = this.elements().filter(item => item.id === text || item.ref === text); if (exact.length === 1) { return exact[0].id; }
-		const same = this.elements().filter(item => item.names.some(name => name.toLowerCase() === lower)); if (same.length === 1) { return same[0].id; }
+		const all = this.elements();
+		const exact = all.filter(item => item.id === text || item.ref === text || item.ref.toLowerCase() === lower); if (exact.length === 1) { return exact[0].id; }
+		const same = all.filter(item => item.names.some(name => name.toLowerCase() === lower)); if (same.length === 1) { return same[0].id; }
 		if (same.length) { return fail(`More than one element is called “${text}”: ${same.slice(0, 4).map(item => item.ref).join(', ')}.`); }
-		const near = this.elements().filter(item => lower.length > 2 && item.names.some(name => name.toLowerCase().includes(lower))).slice(0, 3);
-		return fail(`Nothing here is called “${text}”.${near.length ? ` The closest are ${near.map(item => item.names[0]).join(', ')}.` : ''}`);
+		const near = all.filter(item => lower.length > 2 && (item.ref.toLowerCase().includes(lower) || item.names.some(name => name.toLowerCase().includes(lower)))).slice(0, 4);
+		const labelOf = (item: { ref: string; names: string[] }) => item.names[0] && item.names[0] !== item.ref ? `${item.names[0]} (${item.ref})` : item.ref;
+		return fail(`Nothing here is called “${text}”.${near.length ? ` The closest are ${near.map(labelOf).join(', ')}.` : ''}`);
 	}
 	private elements(): { id: string; ref: string; names: string[] }[] {
 		return [...this.architecture.resources.map(item => ({ id: item.id, ref: resourceIdentity(item), names: [resourceTitle(item, this.architecture), item.label, item.name].filter((name): name is string => !!name) })), ...this.architecture.items.map(item => ({ id: item.id, ref: item.id, names: item.text.trim() ? [firstLine(item.text), item.text.trim()] : [] }))];
