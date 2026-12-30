@@ -185,7 +185,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onSelectionChange: (ids: string[]) => void;
 	dispatch: Dispatch<Action>;
 	onSelect: (id: string) => void;
-	onOpen: (id: string) => void;
+	/** Opens the resource. The view moves only when `focus` is left on, which a list uses and a canvas click does not. */
+	onOpen: (id: string, focus?: boolean) => void;
 	onOpenDetails: (id: string) => void;
 	onInit: (instance: ReactFlowInstance<CanvasNode, DesignEdgeType>) => void;
 	viewports: RefObject<Partial<Record<DesignMode, Viewport>>>;
@@ -425,7 +426,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	/** The branch being dragged, where everything in it started, and where it would land. */
 	const mindStart = useRef<{ id: string; from: Position; below: Map<string, Position> }>(undefined);
 	const [mindDrag, setMindDrag] = useState<{ id: string; drop?: MindDrop }>();
-	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onComment: onCanvasComment, onMindAdd, cache: nodeCache.current }),
+	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen: id => onOpen(id, false), onOpenDetails, editRequest, costs, comments, onComment: onCanvasComment, onMindAdd, cache: nodeCache.current }),
 		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, comments, onCanvasComment, onMindAdd]);
 	useEffect(() => { nodeCache.current.remember(displayNodes); }, [displayNodes]);
 
@@ -809,11 +810,11 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const boxes = new Map(nodes.map(node => [node.id, { ...absolutePosition(node, current), width: node.measured?.width ?? (Number(node.style?.width) || 48), height: node.measured?.height ?? (Number(node.style?.height) || 48) }]));
 		return elementsAt(architecture, boxes, flow.screenToFlowPosition(client, { snapToGrid: false }));
 	}
-	/** Selects by click, as the click on a node does: with its group, added to the selection when asked. */
+	/** Selects by click, as the click on a node does: with its group, added to the selection when asked. The camera stays put. */
 	function pick(id: string, extend: boolean, open: boolean) {
 		const group = expandGroups(architecture, [id]);
 		if (extend) { onSelectionChange(selectedIds.includes(id) ? selectedIds.filter(entry => !group.includes(entry)) : [...new Set([...selectedIds, ...group])]); return; }
-		onSelectionChange(group); if (open && group.length === 1 && architecture.resources.some(item => item.id === id)) { onOpen(id); }
+		onSelectionChange(group); if (open && group.length === 1 && architecture.resources.some(item => item.id === id)) { onOpen(id, false); }
 	}
 	function containerAt(point:Position, movingId?:string) {
 		const excluded=new Set(movingId?[movingId,...visualDescendants(architecture,movingId).map(item=>item.id)]:[]);
@@ -1248,7 +1249,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				}}/>}
 				{minimap && <MiniMap<CanvasNode> pannable zoomable ariaLabel="Canvas minimap" style={{ width: 176, height: 112 }} nodeComponent={CanvasMinimapNode}
 					nodeClassName={minimapNodeClass} maskColor="color-mix(in srgb, var(--canvas) 45%, transparent)" maskStrokeColor="var(--muted)" />}
-				{!creatingConnection && !selectedConnection && selectedIds.some(id=>canvasElements(architecture).some(item=>item.id===id)) && <SelectionAnchor ids={selectedIds.filter(id=>canvasElements(architecture).some(item=>item.id===id))} canvas={bounds} offset={copyHandles ? 46 : 14}>{mode === 'visual' ? <SelectionControls onMindAdd={onMindAdd} architecture={architecture} ids={selectedIds} dispatch={dispatch} run={run} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} mode={mode} onInspect={onOpen} container={bounds.current}/> : <section className="selection-controls" aria-label="Graph inspection controls">{selectedIds.length === 1 && architecture.resources.some(resource => resource.id === selectedIds[0]) && <button onClick={() => onOpenDetails(selectedIds[0])}>Inspect resource</button>}<button onClick={() => run('fit')}>Focus selection</button><button onClick={() => run('clear')}>Clear selection</button></section>}</SelectionAnchor>}
+				{!creatingConnection && !selectedConnection && selectedIds.some(id=>canvasElements(architecture).some(item=>item.id===id)) && <SelectionAnchor ids={selectedIds.filter(id=>canvasElements(architecture).some(item=>item.id===id))} canvas={bounds} offset={copyHandles ? 46 : 14}>{mode === 'visual' ? <SelectionControls onMindAdd={onMindAdd} architecture={architecture} ids={selectedIds} dispatch={dispatch} run={run} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} mode={mode} onInspect={id => onOpen(id, false)} container={bounds.current}/> : <section className="selection-controls" aria-label="Graph inspection controls">{selectedIds.length === 1 && architecture.resources.some(resource => resource.id === selectedIds[0]) && <button onClick={() => onOpenDetails(selectedIds[0])}>Inspect resource</button>}<button onClick={() => run('fit')}>Focus selection</button><button onClick={() => run('clear')}>Clear selection</button></section>}</SelectionAnchor>}
 			</ReactFlow>
 			{selectedDependency && dependencyPick && mode === 'visual' && <DependencyTools architecture={architecture} dependency={selectedDependency} at={dependencyPick} dispatch={dispatch} onOpen={id => { setDependencyPick(undefined); onOpen(id); }} onClose={() => { setDependencyPick(undefined); bounds.current?.focus(); }}/>}
 			{connectorDrop && <ConnectorDropMenu at={connectorDrop} onClose={() => { setConnectorDrop(undefined); bounds.current?.focus(); }} onKeepLooseEnd={() => {

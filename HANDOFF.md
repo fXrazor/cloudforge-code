@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Clicking the canvas no longer moves it, 30 December 2026
+
+Draft on `fXrazor/fix-canvas-click-camera`. Not merged. No installer.
+
+- Clicking a resource on the canvas still selects it and opens it. The view stays where it is. Picking that same resource from Block view or the Resources list moves the view to it.
+- The scan button, history, issues, and the other "show me this" actions still move the view.
+- Checked by reading those paths. Not run: a live Studio window. The Studio bundle was not rebuilt.
+
 ## Windows x64 installer built from merged 30 December 2026 baseline (`2c05551`)
 
 Antigravity, built from clean staging worktrees under `E:\CFStage` after merging `cloudforge-code` PR #197 (`urchin-2`) and PR #194, `cloudforge-backend` PR #90, `cloudforge-agent` PR #47, and `cloudforge-orca` PR #12.
