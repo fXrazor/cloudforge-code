@@ -1937,8 +1937,13 @@ input.component-name { width: 100%; padding: 3px 6px; border: 1px solid var(--ac
 .is-floating .architecture-name > input { border-color: transparent; background: transparent; }
 .is-floating .architecture-name > input:hover, .is-floating .architecture-name > input:focus { background: var(--input); }
 .is-floating .topbar-history { display: none; }
-.is-floating .studio-body .resource-sidebar { margin: 64px 0 12px 10px; border-radius: 12px; }
-.is-floating .studio-body .inspector { margin: 64px 10px 12px 0; border: 1px solid var(--border); border-radius: 12px; }
+/* The canvas draws past its own edge, under these panels. They stay above that paint at every width.
+   A wide window already did. Below 800px the panels cover the canvas. The band between left them underneath, so the catalogue looked transparent. */
+.is-floating .studio-body .resource-sidebar { margin: 64px 0 12px 10px; border-radius: 12px; z-index: 6; background: var(--panel-solid); }
+.is-floating .studio-body .inspector { margin: 64px 10px 12px 0; border: 1px solid var(--border); border-radius: 12px; z-index: 7; background: var(--panel-solid); }
+@media (max-width: 800px) {
+	.is-floating .studio-body .resource-sidebar, .is-floating .studio-body .inspector { z-index: 15; }
+}
 .is-floating .canvas-options { top: 64px; }
 .is-floating .canvas-tools { left: 12px; top: 64px; bottom: 16px; height: fit-content; max-height: calc(100% - 80px); margin-block: auto; gap: 2px; border-radius: 12px; box-shadow: 0 2px 10px #14233714; background: var(--panel-solid); }
 /* The way back to a closed left panel: one square of the tool rail, above it. */

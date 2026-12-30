@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Catalogue stays solid while the canvas is resized, 30 December 2026
+
+Draft on `fXrazor/fix-canvas-panel-paint`. Not merged. No installer.
+
+- The canvas grid draws past the canvas, under the side panels. The catalogue and the inspector stay above that grid at every window width, with a solid background.
+- Before this, a window between 801px and 1100px wide left those panels under the grid, so the component list looked transparent. Wider and narrower windows were already fine.
+- Checked: a reduced page in headless Edge. Canvas paint that sticks past the canvas covers the component list when the list has no stacking level, and the list stays solid at the level a wide window already used. The rule is in `studio/src/styles.css`. The local Studio stylesheet this checkout loads was patched the same way. Not run: a live Studio window. The Studio bundle was not rebuilt from source.
+
 ## Studio stays put, VM size stays a variable, and a failed apply can be planned again, 30 December 2026
 
 Merged to main on Dale's word. No installer.
