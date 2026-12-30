@@ -68,3 +68,18 @@ test('look includes viewport bounds, marks inView elements, and filters by "in v
 	const picked = agentOnCanvas(design, { agent: 'Codex', request: { op: 'look', words: 'selected' } }, setup, [], [vm.id], vp).answer as { elements: { on: string }[] };
 	assert.deepEqual(picked.elements.map(el => el.on), [address]);
 });
+
+test('look returns deduplicated suggestedEdits for overlaps and partial frame collisions, and edit reports remainingHardToRead', () => {
+	const frameA = { id: 'f1', kind: 'frame' as const, text: 'Hub', width: 200, height: 150, positions: { visual: { x: 5000, y: 5000 }, technical: { x: 5000, y: 5000 } }, members: [] };
+	const frameB = { id: 'f2', kind: 'frame' as const, text: 'Spoke', width: 200, height: 150, positions: { visual: { x: 5120, y: 5040 }, technical: { x: 5120, y: 5040 } }, members: [] };
+	const nested = { id: 'f3', kind: 'frame' as const, text: 'Inner', width: 80, height: 60, positions: { visual: { x: 5010, y: 5020 }, technical: { x: 5010, y: 5020 } }, members: [] };
+	const crowded: Architecture = { ...design, items: [...design.items, frameA, frameB, nested] };
+	const looked = ask({ op: 'look', words: 'Hub Spoke' }, crowded).answer as { layout: { hardToRead: number; suggestedEdits?: Record<string, unknown>[] } };
+	assert.equal(looked.layout.hardToRead, 1, 'partial frame collision flagged, nested frame permitted');
+	assert.equal(looked.layout.suggestedEdits?.length, 1);
+	assert.equal(looked.layout.suggestedEdits?.[0].do, 'move');
+
+	const fixed = ask({ op: 'edit', note: 'Separate frames', edits: looked.layout.suggestedEdits! }, crowded).answer as { applied: boolean; remainingHardToRead: number };
+	assert.equal(fixed.applied, true);
+	assert.equal(typeof fixed.remainingHardToRead, 'number');
+});
