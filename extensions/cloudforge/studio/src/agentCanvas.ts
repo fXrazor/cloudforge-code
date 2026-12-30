@@ -21,7 +21,7 @@ import { resourceIdentity } from './resourceIdentity.ts';
 import type { HostCanvasAgentMark } from './webviewBridge.ts';
 
 export interface CanvasViewport { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly zoom: number }
-export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown; /** Bring the result into view. */ readonly show?: unknown } }
+export interface AgentCanvasCall { readonly agent: string; readonly request: { readonly op?: unknown; readonly words?: unknown; readonly note?: unknown; readonly edits?: unknown; /** Bring the result into view. */ readonly show?: unknown; /** Attach a live WebP canvas screenshot for multimodal vision inspection. */ readonly picture?: unknown } }
 export interface AgentCanvasResult { readonly answer: Readonly<Record<string, unknown>>; /** The drawing afterwards, when something changed. */ readonly architecture?: Architecture; readonly note?: string; readonly touched?: readonly string[] }
 
 /** What fits in an answer to an agent. */
@@ -66,6 +66,18 @@ function readable(architecture: Architecture, problems: readonly BoardProblem[],
 	const described = problems.slice(0, 8).map(problem => told(architecture, problem));
 	const seen = new Set<string>();
 	const suggestedEdits: Readonly<Record<string, unknown>>[] = [];
+	// When several resource layout problems span multiple places, lead with one whole-canvas lay_out so the agent fixes everything in a single call.
+	const resourceIds = new Set(architecture.resources.map(r => r.id));
+	const multiResourceProblems = problems.filter(p => p.kind !== 'crossed' && resourceIds.has(p.id));
+	const affectedParents = new Set(multiResourceProblems.map(p => {
+		const res = architecture.resources.find(r => r.id === p.id);
+		return res ? (visualAncestors(architecture, res)[0]?.id ?? 'root') : 'root';
+	}));
+	if (multiResourceProblems.length >= 3 && (affectedParents.size >= 2 || affectedParents.has('root'))) {
+		const whole = { do: 'lay_out', on: 'all' };
+		seen.add(JSON.stringify(whole));
+		suggestedEdits.push(whole);
+	}
 	for (const problem of problems.slice(0, 24)) {
 		const { edit } = told(architecture, problem);
 		if (!edit) { continue; }
@@ -121,12 +133,41 @@ export function agentOnCanvas(architecture: Architecture, call: AgentCanvasCall,
 		case 'edit': {
 			const edits = Array.isArray(call.request.edits) ? call.request.edits : []; if (!edits.length) { return refuse('There are no edits.'); }
 			const result = applyEdits(architecture, edits, setup);
-			if (result.problems.length) { return refuse('Nothing was changed, because some edits cannot be done.', result.problems); }
+			if (result.problems.length) {
+				if (result.problems.every(problem => /already (?:laid out|looks like that|stands? like that|lined up|fits|in that|aligned)/i.test(problem))) {
+					const existingProblems = boardProblems(architecture);
+					return {
+						answer: {
+							applied: true,
+							unchanged: true,
+							done: [],
+							touched: [],
+							remainingHardToRead: existingProblems.length,
+							...(existingProblems.length ? { layout: readable(architecture, existingProblems) } : {}),
+							note: 'The canvas already matches this layout — no further edits needed.'
+						}
+					};
+				}
+				return refuse('Nothing was changed, because some edits cannot be done.', result.problems);
+			}
 			const terraform = result.lines.find(line => line.terraform); if (terraform) { return refuse(`“${terraform.text}” changes Terraform. Use cloudforge_live_edit for that, and this tool for the drawing.`); }
 			const before = new Set([...architecture.resources, ...architecture.items].map(item => item.id)); const after = new Set([...result.architecture.resources, ...result.architecture.items].map(item => item.id));
 			const changed = [...result.touched, ...[...before].filter(id => !after.has(id))]; const holder = marks.find(mark => mark.state === 'working' && mark.agent !== call.agent && changed.some(id => agentRef(architecture, id) === mark.address));
 			if (holder) { return refuse(`${holder.agent} is working on ${holder.address}. Leave it where it is, or try again when it is released.`); }
-			if (result.architecture === architecture) { return refuse('It already looks like that.'); }
+			if (result.architecture === architecture) {
+				const existingProblems = boardProblems(architecture);
+				return {
+					answer: {
+						applied: true,
+						unchanged: true,
+						done: [],
+						touched: [],
+						remainingHardToRead: existingProblems.length,
+						...(existingProblems.length ? { layout: readable(architecture, existingProblems) } : {}),
+						note: 'The canvas already matches this layout — no further edits needed.'
+					}
+				};
+			}
 			const boxes = new Map(componentBoxes(result.architecture).map(box => [box.id, box])); const key = (problem: BoardProblem) => `${problem.kind} ${problem.id} ${problem.with}`; const known = new Set(boardProblems(architecture).map(key));
 			const afterProblems = boardProblems(result.architecture);
 			const worse = afterProblems.filter(problem => !known.has(key(problem)));

@@ -30,6 +30,15 @@ import { modelFacts } from '../ai/model.ts';
 import { listenToToolInput } from '../ai/toolInput.ts';
 import { DirectLane, type DirectCanvas } from './directBuild.ts';
 import {
+	AGUI_CALL_PATH,
+	AGUI_EVENTS_PATH,
+	AGUI_STATE_PATH,
+	formatSseEvent,
+	parseAgUiCanvasCall,
+	type AgUiCanvasCallPayload,
+	type AgUiCanvasHub
+} from './agUiCanvas.ts';
+import {
 	BridgeStream,
 	bearerMatches,
 	bridgeCompletion,
@@ -48,8 +57,14 @@ import {
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const SSE = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' };
 
+export interface AgUiBridgeHandler {
+	readonly hub: AgUiCanvasHub;
+	invoke(payload: AgUiCanvasCallPayload): Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }>;
+}
+
 export interface ModelBridge {
 	readonly baseURL: string;
+	readonly origin: string;
 	readonly key: string;
 	models(): Promise<{ readonly models: BridgeModel[]; readonly chats: ReadonlyMap<string, LanguageModelChat> }>;
 	close(): Promise<void>;
@@ -153,7 +168,7 @@ async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string,
 	return { models, chats };
 }
 
-export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean }, portFile?: string): Promise<ModelBridge> {
+export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean }, portFile?: string, agUi?: AgUiBridgeHandler): Promise<ModelBridge> {
 	const key = randomBytes(32).toString('base64url');
 	let cached: Promise<{ models: BridgeModel[]; chats: Map<string, LanguageModelChat> }> | undefined;
 	const lookup = () => (cached ??= listModels().catch(error => {
@@ -181,6 +196,34 @@ export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean
 				const answer = JSON.stringify(await direct.ask(await readBody(req), url.includes(`${BRIDGE_CHAT_PATH}/`)).catch(() => ({})));
 				res.writeHead(200, { 'content-type': 'application/json' });
 				res.end(answer);
+				return;
+			}
+			if (agUi && req.method === 'POST' && url === AGUI_CALL_PATH) {
+				const parsed = parseAgUiCanvasCall(await readBody(req).catch(() => undefined));
+				if (!parsed) {
+					fail(res, 400, 'Invalid AG-UI canvas call payload.');
+					return;
+				}
+				const result = await agUi.invoke(parsed);
+				res.writeHead(result.status, { 'content-type': 'application/json' });
+				res.end(JSON.stringify(result.body));
+				return;
+			}
+			if (agUi && req.method === 'GET' && url === AGUI_STATE_PATH) {
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end(JSON.stringify({ state: agUi.hub.state() ?? null }));
+				return;
+			}
+			if (agUi && req.method === 'GET' && url === AGUI_EVENTS_PATH) {
+				res.writeHead(200, SSE);
+				const unsubscribe = agUi.hub.subscribe(event => {
+					if (!res.writableEnded) { res.write(formatSseEvent(event)); }
+				});
+				const ping = setInterval(() => {
+					if (!res.writableEnded) { res.write(': ping\n\n'); }
+				}, 25_000);
+				ping.unref?.();
+				res.on('close', () => { clearInterval(ping); unsubscribe(); });
 				return;
 			}
 			if (req.method !== 'POST' || !url.endsWith('/chat/completions')) {
@@ -312,6 +355,7 @@ export async function startModelBridge(canvas?: DirectCanvas & { live(): boolean
 	}
 	return {
 		baseURL: `http://127.0.0.1:${port}/v1`,
+		origin: `http://127.0.0.1:${port}`,
 		key,
 		models: lookup,
 		close: () => new Promise<void>(resolve => {

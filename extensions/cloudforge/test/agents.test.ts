@@ -605,3 +605,49 @@ test('agents: switching architectures resets room state and never collides on ca
 		assert.deepEqual(createdSeen, [['A2'], ['B2']]);
 	} finally { await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
 });
+
+test('agents: watchActive answers Workbench own canvas edits without Agents open and retries failed answerLiveCanvas', async () => {
+	const b = bench();
+	try {
+		const arch = { workspaceId: 'w', architectureId: 'arch-wb', name: 'Workbench Arch' };
+		const host = (b.agents as unknown as { host: AgentsHost }).host;
+		const answers: { id: number; answer: unknown }[] = [];
+		let failFirstReply = true;
+		host.canvas = async (_a, { request }) => ({ applied: true, op: request.op });
+		const origCall = host.call;
+		host.call = async (method, params) => {
+			if (method === 'readLiveAgents') {
+				return {
+					ok: true,
+					value: {
+						sequence: 1,
+						agents: [],
+						events: [],
+						canvas: [
+							{ id: 1, agent: 'CloudForge AI Studio', own: true, request: { op: 'edit', note: 'Tidy', edits: [{ do: 'lay_out', on: 'azurerm_resource_group.rg' }] } },
+							{ id: 2, agent: 'Codex', own: false, request: { op: 'edit', note: 'External', edits: [{ do: 'lay_out', on: 'azurerm_resource_group.rg' }] } }
+						]
+					}
+				};
+			}
+			if (method === 'answerLiveCanvas') {
+				if (params.id === 1 && failFirstReply) {
+					failFirstReply = false;
+					return { ok: false, error: { code: 'METHOD_NOT_FOUND' } };
+				}
+				answers.push({ id: Number(params.id), answer: params.answer });
+				return { ok: true, value: { taken: true } };
+			}
+			return origCall(method, params);
+		};
+		// Never called show() or setLive(true): Workbench Chat still gets canvas look/edit answered.
+		b.agents.watchActive(arch);
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 40));
+		// Call 1 failed reply the first time so canvasTaken was cleared and retried on the next sync.
+		await b.agents.sync();
+		await new Promise(resolve => setTimeout(resolve, 40));
+		assert.deepEqual(answers.find(entry => entry.id === 1)?.answer, { applied: true, op: 'edit' });
+		assert.match(JSON.stringify(answers.find(entry => entry.id === 2)?.answer), /Live editing is off/);
+	} finally { b.agents.watchActive(undefined); await b.agents.stop(); rmSync(b.root, { recursive: true, force: true }); }
+});

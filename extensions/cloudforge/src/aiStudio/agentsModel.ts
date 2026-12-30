@@ -547,12 +547,12 @@ export function parseLiveRoom(value: unknown): LiveRoom | undefined {
 	};
 }
 
-export interface LiveCanvasCall extends AgentCanvasCall { readonly id: number }
+export interface LiveCanvasCall extends AgentCanvasCall { readonly id: number; readonly own?: boolean }
 
 /** What agents ask of the drawing and nobody has answered yet. */
 export function parseCanvasCalls(value: unknown): LiveCanvasCall[] {
 	const calls = isRecord(value) && Array.isArray(value.canvas) ? value.canvas : [];
-	return calls.filter(isRecord).slice(0, 16).flatMap(call => Number.isSafeInteger(call.id) && isRecord(call.request) ? [{ id: call.id as number, agent: text(call.agent, 80), request: call.request }] : []);
+	return calls.filter(isRecord).slice(0, 16).flatMap(call => Number.isSafeInteger(call.id) && isRecord(call.request) ? [{ id: call.id as number, agent: text(call.agent, 80), ...(call.own === true ? { own: true } : {}), request: call.request }] : []);
 }
 
 /** The room as it is now, with the new events after the ones already known. */

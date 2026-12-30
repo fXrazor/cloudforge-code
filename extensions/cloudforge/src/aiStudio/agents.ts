@@ -11,6 +11,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { choicesFile } from './agentParts.ts';
+import { agUiDiscoveryFile } from './agUiCanvas.ts';
 import { agentCalls, agentColour, agentConfig, agentTaskLaunch, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentChoices, externalAgentLabels, FIRST_START_CALLS, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentChoice, type AgentQuickTask, type AgentQuickTaskContext, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
@@ -82,6 +83,8 @@ export class Agents {
 	private generation = 0;
 	/** The architecture whose agents are on screen. */
 	private shown: AgentsArchitecture | undefined;
+	/** The architecture currently open in the workbench, watched for canvas calls even when Agents is closed. */
+	private active: AgentsArchitecture | undefined;
 	private worktree: string | undefined;
 	/** What CloudForge just brought to the front, and when. The page reports that back once, and it is not a choice of the person. */
 	private readonly brought = new Map<string, number>();
@@ -477,6 +480,7 @@ export class Agents {
 				env: {
 					...issued.launch.env,
 					CLOUDFORGE_AGENT_CHOICES_FILE: choicesFile(this.host.dataRoot),
+					CLOUDFORGE_AGUI_DISCOVERY_FILE: agUiDiscoveryFile(this.host.dataRoot),
 					...(engine ? { CLOUDFORGE_SKILLS_DIR: path.join(engine.plugin, 'skills') } : {})
 				}
 			};
@@ -551,21 +555,40 @@ export class Agents {
 		if (was) { this.draw(was); }
 	}
 
-	/** Gentle background watch so read-only canvas `look`/`how` calls are answered even before Live editing is enabled. */
+	/** Keeps the canvas bridge listening for the open architecture even when CloudForge Agents is closed (e.g. Workbench Chat). */
+	watchActive(architecture: AgentsArchitecture | undefined): void {
+		const same = this.active?.workspaceId === architecture?.workspaceId && this.active?.architectureId === architecture?.architectureId;
+		this.active = architecture;
+		if (!same && !this.live && !this.shown) {
+			this.known = EMPTY_ROOM;
+			this.renamed = [];
+			this.drawn = '';
+			this.canvasTaken.clear();
+		}
+		if (this.watched()) { this.scheduleWatch(); }
+		else { clearTimeout(this.timer); this.timer = undefined; }
+	}
+
+	private watched(): AgentsArchitecture | undefined {
+		return this.live ?? (this.host.canvas ? (this.shown ?? this.active) : undefined);
+	}
+
+	/** Gentle background watch so canvas `look`/`how` (and Workbench Chat `edit`) calls are answered even when Agents or Live editing is off. */
 	private scheduleWatch(): void {
 		clearTimeout(this.timer);
-		const target = this.live ?? this.shown;
-		if (!target || (!this.live && !this.host.canvas)) { return; }
+		const target = this.watched();
+		if (!target) { return; }
 		const delay = this.live || this.known.agents.length ? BUSY_POLL_MS : POLL_MS;
 		this.timer = setTimeout(() => { this.poll(); }, delay);
+		this.timer.unref?.();
 	}
 
 	private poll(): void {
 		clearTimeout(this.timer);
-		const target = this.live ?? (this.host.canvas ? this.shown : undefined);
+		const target = this.watched();
 		if (!target) { return; }
 		void this.sync().finally(() => {
-			if ((this.live ?? (this.host.canvas ? this.shown : undefined)) === target) {
+			if (this.watched() === target) {
 				this.scheduleWatch();
 			}
 		});
@@ -573,10 +596,10 @@ export class Agents {
 
 	/** Reads what agents did since the last time. The canvas waits for it before it shows files agents changed. */
 	async sync(): Promise<void> {
-		const target = this.live ?? (this.host.canvas ? this.shown : undefined);
+		const target = this.watched();
 		if (!target) { return; }
 		await this.host.call('readLiveAgents', { workspaceId: target.workspaceId, architectureId: target.architectureId, sinceSequence: this.known.sequence }).then(result => {
-			if ((this.live ?? (this.host.canvas ? this.shown : undefined)) !== target) { return; }
+			if (this.watched() !== target) { return; }
 			const next = result.ok ? parseLiveRoom(result.value) : undefined;
 			if (next) {
 				const beforeCount = this.known.agents.length;
@@ -600,7 +623,7 @@ export class Agents {
 	}
 
 	/** The canvas carries it out while this goes on listening. A call is taken once, however often it is seen. */
-	private onCanvas(architecture: AgentsArchitecture, { id, agent, request }: LiveCanvasCall): void {
+	private onCanvas(architecture: AgentsArchitecture, { id, agent, own, request }: LiveCanvasCall): void {
 		const { canvas } = this.host;
 		const key = `${architecture.architectureId}:${id}`;
 		if (!canvas || this.canvasTaken.has(key)) { return; }
@@ -611,19 +634,21 @@ export class Agents {
 		}
 		const isEdit = request.op === 'edit';
 		this.canvasTurn = this.canvasTurn.then(async () => {
-			if (isEdit && this.live !== architecture) {
-				await this.host.call('answerLiveCanvas', {
+			if (isEdit && this.live !== architecture && !own) {
+				const refused = await this.host.call('answerLiveCanvas', {
 					workspaceId: architecture.workspaceId,
 					architectureId: architecture.architectureId,
 					id,
 					answer: { applied: false, reason: 'Live editing is off for this architecture. Ask the person to switch it on in CloudForge Agents.' }
 				});
+				if (!refused.ok) { this.canvasTaken.delete(key); }
 				return;
 			}
-			if (this.live !== architecture && this.shown !== architecture) { return; }
+			if (this.live !== architecture && this.shown !== architecture && this.active !== architecture) { return; }
 			const answer = await canvas(architecture, { agent, request }).catch(() => undefined) ?? { applied: false, reason: 'The architecture is not open on the canvas. Ask the person to open it in CloudForge.' };
-			await this.host.call('answerLiveCanvas', { workspaceId: architecture.workspaceId, architectureId: architecture.architectureId, id, answer });
-		}).catch(() => undefined);
+			const replied = await this.host.call('answerLiveCanvas', { workspaceId: architecture.workspaceId, architectureId: architecture.architectureId, id, answer });
+			if (!replied.ok) { this.canvasTaken.delete(key); }
+		}).catch(() => { this.canvasTaken.delete(key); });
 	}
 
 	colourOf(agent: string): number { return agentColour(agent, this.colours); }

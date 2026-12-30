@@ -103,11 +103,13 @@ class Editor {
 		const text = wanted.trim().replace(/^["'“”‘’@]+|["'“”‘’]+$/g, ''); const lower = text.toLowerCase();
 		if (/^(?:this|it|selected|target)$/.test(lower)) { return this.setup.target && this.elements().some(item => item.id === this.setup.target) ? this.setup.target : fail('No element is selected, so “this” is not known.'); }
 		const named = this.names.get(lower); if (named) { return named; }
-		const exact = this.elements().filter(item => item.id === text || item.ref === text); if (exact.length === 1) { return exact[0].id; }
-		const same = this.elements().filter(item => item.names.some(name => name.toLowerCase() === lower)); if (same.length === 1) { return same[0].id; }
+		const all = this.elements();
+		const exact = all.filter(item => item.id === text || item.ref === text || item.ref.toLowerCase() === lower); if (exact.length === 1) { return exact[0].id; }
+		const same = all.filter(item => item.names.some(name => name.toLowerCase() === lower)); if (same.length === 1) { return same[0].id; }
 		if (same.length) { return fail(`More than one element is called “${text}”: ${same.slice(0, 4).map(item => item.ref).join(', ')}.`); }
-		const near = this.elements().filter(item => lower.length > 2 && item.names.some(name => name.toLowerCase().includes(lower))).slice(0, 3);
-		return fail(`Nothing here is called “${text}”.${near.length ? ` The closest are ${near.map(item => item.names[0]).join(', ')}.` : ''}`);
+		const near = all.filter(item => lower.length > 2 && (item.ref.toLowerCase().includes(lower) || item.names.some(name => name.toLowerCase().includes(lower)))).slice(0, 4);
+		const labelOf = (item: { ref: string; names: string[] }) => item.names[0] && item.names[0] !== item.ref ? `${item.names[0]} (${item.ref})` : item.ref;
+		return fail(`Nothing here is called “${text}”.${near.length ? ` The closest are ${near.map(labelOf).join(', ')}.` : ''}`);
 	}
 	private elements(): { id: string; ref: string; names: string[] }[] {
 		return [...this.architecture.resources.map(item => ({ id: item.id, ref: resourceIdentity(item), names: [resourceTitle(item, this.architecture), item.label, item.name].filter((name): name is string => !!name) })), ...this.architecture.items.map(item => ({ id: item.id, ref: item.id, names: item.text.trim() ? [firstLine(item.text), item.text.trim()] : [] }))];
@@ -166,7 +168,14 @@ function readInput(editor: Editor, name: string, input: AbilityInput, value: unk
 	const text = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : undefined;
 	switch (input.type) {
 		case 'element': return editor.find(text ?? fail(`“${name}” must name one element.`));
-		case 'elements': { const all = (Array.isArray(value) ? value : [value]).map(entry => typeof entry === 'string' ? editor.find(entry) : fail(`“${name}” must name elements.`)); return all.length ? [...new Set(all)] : fail(`“${name}” is empty.`); }
+		case 'elements': {
+			const entries = Array.isArray(value) ? value : [value];
+			if (entries.length === 1 && typeof entries[0] === 'string' && /^(?:all|everything|canvas|design|whole\s+(?:canvas|design))$/i.test(entries[0].trim())) {
+				return ['*'];
+			}
+			const all = entries.map(entry => typeof entry === 'string' ? editor.find(entry) : fail(`“${name}” must name elements.`));
+			return all.length ? [...new Set(all)] : fail(`“${name}” is empty.`);
+		}
 		case 'number': { const number = typeof value === 'number' ? value : Number((text ?? '').replace(/(?:px|°|deg)$/, '').trim() || NaN); return Number.isFinite(number) && Math.abs(number) <= 20_000 ? number : fail(`“${name}” must be a number.`); }
 		case 'yes-no': return value === true || /^(?:true|yes|on)$/i.test(text ?? '') ? true : value === false || /^(?:false|no|off)$/i.test(text ?? '') ? false : fail(`“${name}” must be true or false.`);
 		case 'choice': return input.choices!.find(choice => choice.toLowerCase() === (text ?? '').trim().toLowerCase()) ?? fail(`“${name}” cannot be “${plain(text ?? '')}”. It can be ${input.choices!.slice(0, 12).join(', ')}${input.choices!.length > 12 ? ' and others' : ''}.`);
@@ -353,8 +362,21 @@ const runs: Readonly<Record<string, Run>> = {
 		if (on_delete !== undefined) { const now = line() ?? fail(`“${plain(name)}” does not point at another table.`); editor.canvas({ kind: 'relation', id: now.id, patch: { onDelete: on_delete as 'cascade' } }, 'That is already the rule.'); editor.say(`When that row is deleted: ${on_delete}`); }
 	},
 	lay_out(editor, { on }) {
-		const ids = on as string[]; const names = list(ids.map(id => editor.name(id))); for (const id of ids) { editor.resource(id); }
-		editor.canvas({ kind: 'layOut', ids }, `${names} already ${ids.length > 1 ? 'stand' : 'stands'} like that, or something in it is locked.`); editor.say(`Lay out ${names} by what uses what`);
+		const raw = on as string[] | undefined;
+		const whole = !raw || (raw.length === 1 && raw[0] === '*');
+		const ids = whole
+			? editor.architecture.resources.filter(resource => visualAncestors(editor.architecture, resource).length === 0).map(resource => resource.id)
+			: raw;
+		if (!ids.length) { fail('There are no resources on the canvas to lay out.'); }
+		const names = whole ? 'the whole canvas' : list(ids.map(id => editor.name(id)));
+		for (const id of ids) { editor.resource(id); }
+		const before = new Map(editor.architecture.resources.map(r => [r.id, `${r.positions.visual.x},${r.positions.visual.y},${r.visualParentId ?? ''},${r.containerSize?.width ?? ''},${r.containerSize?.height ?? ''}`]));
+		editor.canvas({ kind: 'layOut', ids }, `${names} already ${!whole && ids.length > 1 ? 'stand' : 'stands'} like that, or something in it is locked.`);
+		for (const r of editor.architecture.resources) {
+			const after = `${r.positions.visual.x},${r.positions.visual.y},${r.visualParentId ?? ''},${r.containerSize?.width ?? ''},${r.containerSize?.height ?? ''}`;
+			if (before.get(r.id) !== after) { editor.touched.add(r.id); }
+		}
+		editor.say(`Lay out ${names} by what uses what`);
 	},
 	tidy_tables(editor, { on }) { const ids = on as string[] | undefined ?? editor.architecture.items.filter(item => item.table).map(item => item.id); editor.canvas({ kind: 'tidyTables', ids }, 'There are no two tables that need it.'); editor.say(`Lay out ${schemaSize(ids.length, 0)} by their relations`); },
 	draw_design(editor, { what, near }) {

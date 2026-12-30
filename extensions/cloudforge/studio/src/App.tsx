@@ -1003,8 +1003,12 @@ export function Studio() {
 						? withUndecided(saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current, pendingConflictsRef.current)
 						: null;
 					const previousBaseline = rekey(priorBaseline);
+					if (incoming.layoutRestored) {
+						pendingViewStateRef.current = null;
+						clearTimeout(viewMovedTimer.current);
+					}
 					let projected = projectGraphSnapshotToArchitecture(incoming.graph, {
-						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
+						previousArchitecture: sameArch && !incoming.layoutRestored ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
 						preferSnapshotName: sameArch && !!hostGraphRef.current && hostGraphRef.current.architectureName !== incoming.graph.architectureName,
 						viewState: incoming.viewState,
 					});
@@ -1017,7 +1021,7 @@ export function Studio() {
 					hostGraphRef.current = incoming.graph;
 					const standing = new Set(sameArch ? rekey(architectureRef.current)!.resources.map(resource => resource.id) : []);
 					justPlaced.current = new Set([...sameArch ? [...justPlaced.current].map(id => idMap.get(id) ?? id) : [], ...[...projected.unplaced].filter(id => !standing.has(id))]);
-					let rebaseBase = sameArch ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
+					let rebaseBase = sameArch && !incoming.layoutRestored ? nativeProjectionBase.current ? withUndecided(nativeProjectionBase.current, pendingConflictsRef.current) : priorBaseline : null;
 					nativeProjectionBase.current = null;
 					if (rebaseBase) {
 						const placed = placeOnCanvas(projected.architecture, rebaseBase, architectureRef.current, projected.unplaced, rekey);
@@ -3379,22 +3383,39 @@ export function Studio() {
 	};
 	agentCall.current = (call, waited = 0) => {
 		const answer = (value: Readonly<Record<string, unknown>>) => hostBridge.post({ type: 'agentCanvasAnswer', requestId: call.requestId, answer: value });
-		// A person who is moving something finishes first.
-		if (call.request.op === 'edit' && document.querySelector('.react-flow__node.dragging')) {
-			if (waited < 40) { setTimeout(() => agentCall.current?.(call, waited + 1), 150); } else { answer({ applied: false, reason: 'The person is moving something on the canvas now. Look again and retry.' }); }
-			return;
+		try {
+			// A person who is moving something finishes first.
+			if (call.request.op === 'edit' && document.querySelector('.react-flow__node.dragging')) {
+				if (waited < 40) { setTimeout(() => agentCall.current?.(call, waited + 1), 150); } else { answer({ applied: false, reason: 'The person is moving something on the canvas now. Look again and retry.' }); }
+				return;
+			}
+			const vp = flow?.getViewport();
+			const surface = document.querySelector('.react-flow')?.getBoundingClientRect();
+			const viewport = vp && surface && vp.zoom > 0 && surface.width > 0 && surface.height > 0
+				? { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, width: surface.width / vp.zoom, height: surface.height / vp.zoom, zoom: vp.zoom }
+				: undefined;
+			const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds, viewport);
+			if (result.architecture) { pendingAddActorRef.current = call.agent; dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}.`, { canUndo: true }); }
+			if (result.touched?.length) { const design = result.architecture ?? architectureRef.current; const at = result.touched.map(id => agentRef(design, id)); setAgentDrew(drew => ({ ...drew, [call.agent]: { at, since: knownPlayers.find(player => player.agent === call.agent)?.at.join() ?? '' } })); }
+			// The person asked for this drawing, so bring it into view without jumping when it is already visible.
+			if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); showPart(flow, result.architecture, shown); }
+			if (call.request.picture === true && (call.request.op === 'look' || call.request.op === 'edit')) {
+				const design = result.architecture ?? architectureRef.current;
+				let settled = false;
+				const finish = (data: string | undefined) => {
+					if (settled) { return; }
+					settled = true;
+					clearTimeout(timer);
+					answer(data ? { ...result.answer, _image: { data, mimeType: 'image/webp' } } : result.answer);
+				};
+				const timer = setTimeout(() => finish(undefined), 3500);
+				void canvasPicture(design, theme, undefined).then(finish, () => finish(undefined));
+				return;
+			}
+			answer(result.answer);
+		} catch (error) {
+			answer({ applied: false, reason: error instanceof Error ? error.message : 'The canvas could not process this request.' });
 		}
-		const vp = flow?.getViewport();
-		const surface = document.querySelector('.react-flow')?.getBoundingClientRect();
-		const viewport = vp && surface && vp.zoom > 0 && surface.width > 0 && surface.height > 0
-			? { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, width: surface.width / vp.zoom, height: surface.height / vp.zoom, zoom: vp.zoom }
-			: undefined;
-		const result = agentOnCanvas(architectureRef.current, call, editSetup, agentMarks, selectedIds, viewport);
-		if (result.architecture) { pendingAddActorRef.current = call.agent; dispatch({ type: 'applyContent', architecture: result.architecture, label: `${call.agent}: ${result.note}` }); setMessage(`${call.agent}: ${result.note}.`, { canUndo: true }); }
-		if (result.touched?.length) { const design = result.architecture ?? architectureRef.current; const at = result.touched.map(id => agentRef(design, id)); setAgentDrew(drew => ({ ...drew, [call.agent]: { at, since: knownPlayers.find(player => player.agent === call.agent)?.at.join() ?? '' } })); }
-		// The person asked for this drawing, so bring it into view without jumping when it is already visible.
-		if (result.architecture && call.request.show === true) { const shown = new Set(result.touched); setSelectedIds([...shown]); showPart(flow, result.architecture, shown); }
-		answer(result.answer);
 	};
 	// The changes of a large design need the whole width, so the side panels step aside and come back afterwards.
 	const panelsBefore = useRef<{ library: boolean; inspector: boolean }>(undefined);

@@ -86,12 +86,12 @@ export function straighten(before: Architecture, after: Architecture, ids: Reado
 	};
 }
 
-const samePlaces = (a: Architecture, b: Architecture) => a.resources.every((resource, index) => { const other = b.resources[index]; const from = resource.positions.visual; const to = other.positions.visual; return from.x === to.x && from.y === to.y && resource.containerSize?.width === other.containerSize?.width && resource.containerSize?.height === other.containerSize?.height; });
+const samePlaces = (a: Architecture, b: Architecture) => a.resources.every((resource, index) => { const other = b.resources[index]; const from = resource.positions.visual; const to = other.positions.visual; return from.x === to.x && from.y === to.y && resource.visualParentId === other.visualParentId && resource.containerSize?.width === other.containerSize?.width && resource.containerSize?.height === other.containerSize?.height; });
 
 /** One box: everything in it by what uses what, and the box around it. Notes and shapes keep their place, so the box keeps its size when there are any. */
 function inside(architecture: Architecture, box: Resource): Architecture {
 	const within = visualDescendants(architecture, box.id); const ids = new Set([box.id, ...within.map(resource => resource.id)]); const own = area(architecture, box);
-	const part = arrangeArchitecture({ ...architecture, resources: architecture.resources.filter(resource => ids.has(resource.id)) }, { origin: box.positions.visual, pairs: layoutPairs(architecture).filter(pair => pair.every(id => ids.has(id))) });
+	const part = arrangeArchitecture({ ...architecture, resources: architecture.resources.filter(resource => ids.has(resource.id)) }, { origin: box.positions.visual, refineContainers: 'attachments', pairs: layoutPairs(architecture).filter(pair => pair.every(id => ids.has(id))) });
 	const drawn = architecture.items.some(item => lies({ ...item.positions.visual, width: item.width, height: item.height }, own)); const placed = new Map(part.resources.map(resource => [resource.id, resource]));
 	const next = {
 		...architecture, resources: architecture.resources.map(resource => {

@@ -96,7 +96,7 @@ export interface AgentCanvasCall {
 	readonly request: Readonly<Record<string, unknown>>;
 }
 /** The service refuses longer answers to an agent. */
-export const MAX_AGENT_CANVAS_ANSWER = 60 * 1024;
+export const MAX_AGENT_CANVAS_ANSWER = 480 * 1024;
 
 /** A comment written on the canvas, and what to ask the model about it. */
 export interface CanvasAsk {
@@ -1239,6 +1239,11 @@ export type ExtensionToWebviewMessage =
 		 * keeps unsaved edits when something else changes the files.
 		 */
 		readonly historyCheckpoint?: boolean;
+		/**
+		 * True when Restore Center or Undo put a historical layout back onto an already-open tab,
+		 * so Studio adopts `viewState` in place instead of keeping the pre-restore positions or closing the tab.
+		 */
+		readonly layoutRestored?: boolean;
 		/** Addresses agents renamed in the files since the canvas last read them. */
 		readonly renamed?: CanvasAgents['renamed'];
 	}

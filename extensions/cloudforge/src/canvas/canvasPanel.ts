@@ -515,6 +515,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 
 	/** Set for the next graph post, then cleared so a later file refresh rebases again. */
 	private historyCheckpoint = false;
+	private layoutRestored = false;
+	/** Ignores stale in-flight `viewState` messages from the pre-restore canvas while an in-place layout restore lands. */
+	private suppressViewStateUntil = 0;
 	/** Architecture revision already reloaded after a stale background read. */
 	private staleReloadKey: string | undefined;
 
@@ -601,6 +604,21 @@ export class CloudForgeCanvasPanel implements Disposable {
 			this.pendingSelectFieldPath = undefined;
 		} else {
 			this.pendingSelectNodeId = nodeId;
+		}
+	}
+
+	/** Ignores stale in-flight `viewState` posts from the old layout for `ms` milliseconds during an in-place restore. */
+	suppressViewStateSaves(ms: number): void {
+		this.suppressViewStateUntil = Math.max(this.suppressViewStateUntil, Date.now() + ms);
+	}
+
+	/** Pushes a newly restored historical layout into the already-open tab without closing or reloading it. */
+	applyRestoredLayout(): void {
+		this.historyCheckpoint = true;
+		this.layoutRestored = true;
+		this.suppressViewStateSaves(300);
+		if (this.panel && this.ready && this.graph) {
+			this.postCurrentState();
 		}
 	}
 
@@ -1095,7 +1113,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'canvasPicture' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'canvasPicture' && message.type !== 'viewState' && message.type !== 'templateLayout' && message.type !== 'agentCanvasAnswer') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -1223,7 +1241,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			case 'viewState':
-				if (this.graph) {
+				if (this.graph && Date.now() >= this.suppressViewStateUntil) {
 					await this.saveViewState(this.graph, message.state);
 					this.host.onViewStateSaved?.(this.graph, message.state);
 				}
@@ -2354,9 +2372,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			viewState,
 			notice: this.notice,
 			...(this.historyCheckpoint ? { historyCheckpoint: true } : {}),
+			...(this.layoutRestored ? { layoutRestored: true } : {}),
 			...(this.agents.renamed.length ? { renamed: this.agents.renamed } : {}),
 		});
 		this.historyCheckpoint = false;
+		this.layoutRestored = false;
 		this.flushBundleLayout(this.graph.architectureId);
 		this.flushTemplateLayouts(this.graph.architectureId);
 		if (this.tab && !this.tab.isCurrent(this.graph)) {
@@ -2696,19 +2716,15 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	/**
-	 * Restore Center: puts a historical layout (positions, frames, notes, drawings, icons) back into
-	 * the saved view state, keeping presentation (theme, zoom, selection). An open tab of that
-	 * architecture is closed so it reopens from the restored layout instead of keeping the old one.
-	 * Returns true when a tab was closed and should be reopened.
+	 * Restore Center & Undo: puts a historical layout (positions, frames, notes, drawings, icons) back into
+	 * the saved view state, keeping presentation (theme, zoom, selection). An already-open tab updates
+	 * in place without closing or reloading.
+	 * Returns false (no tab is closed anymore).
 	 */
 	async restoreLayout(scope: ArchitectureScope, architectureName: string, layout: Record<string, unknown>): Promise<boolean> {
-		// Close the tab first, so a last save of its old layout cannot land on top of the restored one.
 		const entry = this.tabs.get(this.key(scope));
-		if (entry) {
-			this.tabs.delete(this.key(scope));
-			entry.panel.dispose();
-			await new Promise(resolve => setTimeout(resolve, 50));
-		}
+		// Block any stale debounced `viewState` from the pre-restore canvas while we write and push the restored layout.
+		entry?.panel.suppressViewStateSaves(300);
 		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
 		const previous = (current[scope.architectureId] ?? current[`name:${architectureName}`] ?? {}) as Record<string, unknown>;
 		const merged = restoredViewState(previous, layout);
@@ -2718,7 +2734,8 @@ export class CloudForgeCanvasTabs implements Disposable {
 		}
 		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
 		this.host.onLayoutSaved?.();
-		return entry !== undefined;
+		entry?.panel.applyRestoredLayout();
+		return false;
 	}
 
 	/** Shows a note of an open canvas, or makes a project page of it. */
