@@ -200,6 +200,127 @@ export const FIRST_START_CALLS: Readonly<Record<string, readonly RpcCall[]>> = {
 	'opens-chats': [{ method: 'settings.update', params: { agentDefaultSurface: 'chat' } }]
 };
 
+export type AgentQuickTask = 'review' | 'fixIssues' | 'tidyCanvas' | 'selectedBlock';
+
+export interface AgentChoice {
+	readonly id: string;
+	readonly label: string;
+}
+
+export interface AgentQuickTaskContext {
+	readonly architecture?: string;
+	readonly selected?: string;
+	/** Rich selection summary (type, file:line, connected neighbours) for Turn-1 context handoff. */
+	readonly selectionSummary?: string;
+	readonly issueCount?: number;
+	/** Optional agent override (defaults to CloudForge Agent `opencode2`). */
+	readonly agent?: string;
+}
+
+/** Builds a native Orca `agent.launch` call for a one-click CloudForge Agents task on the open architecture. */
+export function agentTaskLaunch(worktree: string, task: AgentQuickTask, context: AgentQuickTaskContext = {}): RpcCall | undefined {
+	const name = context.architecture?.trim() || 'this architecture';
+	const agent = context.agent?.trim() || AGENT;
+	let text: string;
+	let delivery: 'submit' | 'draft' = 'submit';
+	switch (task) {
+		case 'selectedBlock': {
+			const target = context.selected?.trim();
+			if (!target) { return undefined; }
+			const detail = context.selectionSummary?.trim();
+			text = detail ? `Working on ${detail} in ${name}: ` : `Working on ${target} in ${name}: `;
+			delivery = 'draft';
+			break;
+		}
+		case 'fixIssues': {
+			const many = context.issueCount && context.issueCount > 0 ? ` (${context.issueCount} reported)` : '';
+			text = `Inspect the current validation issues and warnings in ${name}${many} with cloudforge_explore, explain what needs fixing, and fix them cleanly in one cloudforge_build call.`;
+			break;
+		}
+		case 'tidyCanvas':
+			text = `Call cloudforge_live_canvas with op "look" to inspect ${name}'s layout, overlaps, and crossed lines. Summarize what can be improved, and if live editing is on, tidy the layout and add helpful framing notes.`;
+			break;
+		case 'review':
+			text = `Review ${name} for security risks, reliability gaps, and cost waste using cloudforge_explore. Give concrete, prioritized findings with exact Terraform addresses.`;
+			break;
+	}
+	return {
+		method: 'agent.launch',
+		params: {
+			agent,
+			target: { kind: 'existing', worktree },
+			surface: 'chat',
+			presentation: 'focused',
+			prompt: { text, delivery }
+		}
+	};
+}
+
+/** Compact context packet for a selected canvas node (address, file:line, connected neighbours) so an agent starts on Turn 1. */
+export function buildSelectionContext(
+	graph: {
+		readonly nodes: readonly { readonly id?: string; readonly kind?: string; readonly resourceType?: string | null; readonly name?: string; readonly sourceFile?: string; readonly sourceLine?: number }[];
+		readonly edges?: readonly { readonly fromId: string; readonly toId: string; readonly kind: string }[];
+	} | undefined,
+	nodeId: string | undefined
+): { readonly address: string; readonly summary: string } | undefined {
+	if (!graph || !nodeId) { return undefined; }
+	const addressOf = (node: typeof graph.nodes[number]): string | undefined => {
+		if (node.kind === 'module' && node.name) { return `module.${node.name}`; }
+		if (node.kind === 'data' && node.resourceType && node.name) { return `data.${node.resourceType}.${node.name}`; }
+		if (node.resourceType && node.name) { return `${node.resourceType}.${node.name}`; }
+		return undefined;
+	};
+	const node = graph.nodes.find(item => item.id === nodeId);
+	const address = node && addressOf(node);
+	if (!node || !address) { return undefined; }
+	const parts: string[] = [];
+	if (node.sourceFile) { parts.push(node.sourceLine ? `${node.sourceFile}:${node.sourceLine}` : node.sourceFile); }
+	const byId = new Map(graph.nodes.flatMap(item => {
+		const addr = addressOf(item);
+		return item.id && addr ? [[item.id, addr] as const] : [];
+	}));
+	const neighbours = new Set<string>();
+	for (const edge of graph.edges ?? []) {
+		if (edge.fromId === node.id && byId.has(edge.toId)) { neighbours.add(byId.get(edge.toId)!); }
+		if (edge.toId === node.id && byId.has(edge.fromId)) { neighbours.add(byId.get(edge.fromId)!); }
+		if (neighbours.size >= 6) { break; }
+	}
+	if (neighbours.size > 0) { parts.push(`connected to ${[...neighbours].join(', ')}`); }
+	return { address, summary: parts.length ? `${address} (${parts.join(', ')})` : address };
+}
+
+/** True when a configured Orca `workspaceDir` is empty or still points to standalone Orca's default `~/orca/workspaces`. */
+export function isDefaultOrcaWorkspaceDir(dir: string | undefined, homeDir: string): boolean {
+	const trimmed = dir?.trim();
+	if (!trimmed) { return true; }
+	const norm = (value: string) => path.resolve(value).replace(/[\\/]+$/, '').toLowerCase();
+	return norm(trimmed) === norm(path.join(homeDir, 'orca', 'workspaces'));
+}
+
+/**
+ * Safety guard before wiping a deleted agent worktree from disk:
+ * returns true ONLY when `targetPath` is strictly inside CloudForge's isolated `workspacesRoot`
+ * and never overlaps any protected real architecture/project folder.
+ */
+export function isIsolatedWorktreePath(targetPath: string, workspacesRoot: string, protectedFolders: readonly string[] = []): boolean {
+	if (!targetPath.trim() || !workspacesRoot.trim()) { return false; }
+	const norm = (value: string) => path.resolve(value).replace(/[\\/]+$/, '');
+	const key = (value: string) => process.platform === 'win32' ? norm(value).toLowerCase() : norm(value);
+	const target = key(targetPath);
+	const root = key(workspacesRoot);
+	const sep = path.sep;
+	if (target === root || !target.startsWith(`${root}${sep}`)) { return false; }
+	for (const folder of protectedFolders) {
+		if (!folder.trim()) { continue; }
+		const guarded = key(folder);
+		if (target === guarded || target.startsWith(`${guarded}${sep}`) || guarded.startsWith(`${target}${sep}`)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /** Puts an agent in front: the newest one of the workspace, or a new chat with CloudForge Agent. */
 export function agentInFront(worktree: string, tabs: readonly { readonly id: string; readonly type?: string; readonly launchAgent?: string; readonly isActive?: boolean }[]): RpcCall | undefined {
 	const agents = tabs.filter(tab => tab.type === 'agent-session' || tab.launchAgent);
@@ -229,19 +350,24 @@ const EXTERNAL_AGENT_NAMES: Readonly<Record<string, string>> = {
 	omp: 'OMP'
 };
 
-/** External CLI agents reported by CloudForge Agents, excluding CloudForge's bundled engine and Claude launch modes. */
-export function externalAgentLabels(raw: unknown): string[] {
-	if (!Array.isArray(raw)) { return []; }
-	const seen = new Set<string>();
-	const out: string[] = [];
+/** Built-in CloudForge Agent plus any external CLIs detected on this computer (never lists missing CLIs on fresh installs). */
+export function externalAgentChoices(raw: unknown): AgentChoice[] {
+	const seen = new Set<string>([AGENT]);
+	const out: AgentChoice[] = [{ id: AGENT, label: 'CloudForge Agent' }];
+	if (!Array.isArray(raw)) { return out; }
 	for (const item of raw) {
-		if (typeof item !== 'string' || !item || item === AGENT || item === 'claude-agent-teams') { continue; }
+		if (typeof item !== 'string' || !item || item === AGENT || item === 'claude-agent-teams' || seen.has(item)) { continue; }
 		const label = EXTERNAL_AGENT_NAMES[item] ?? item;
-		if (seen.has(label)) { continue; }
-		seen.add(label);
-		out.push(label);
+		if (out.some(existing => existing.label === label)) { continue; }
+		seen.add(item);
+		out.push({ id: item, label });
 	}
 	return out;
+}
+
+/** External CLI agents reported by CloudForge Agents, excluding CloudForge's bundled engine and Claude launch modes. */
+export function externalAgentLabels(raw: unknown): string[] {
+	return externalAgentChoices(raw).filter(choice => choice.id !== AGENT).map(choice => choice.label);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -281,6 +407,8 @@ export interface AgentsView {
 	readonly live: boolean;
 	/** Another CloudForge window started the server. */
 	readonly shared: boolean;
+	/** Number of agents currently active on the shown architecture. */
+	readonly activeAgents?: number;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -300,7 +428,7 @@ export interface LiveEvent {
 	readonly sequence: number;
 	readonly at: string;
 	readonly agent: string;
-	readonly kind: 'joined' | 'edited' | 'refused' | 'left';
+	readonly kind: 'joined' | 'edited' | 'refused' | 'left' | 'handoff' | 'created';
 	readonly text: string;
 	readonly addresses: readonly string[];
 	readonly renamed: readonly (readonly [string, string])[];
@@ -372,7 +500,7 @@ export function withWorking(room: LiveRoom, working: ReadonlyMap<string, { reado
 }
 
 export const EMPTY_ROOM: LiveRoom = { sequence: 0, agents: [], events: [] };
-const EVENT_KINDS = new Set(['joined', 'edited', 'refused', 'left']);
+const EVENT_KINDS = new Set(['joined', 'edited', 'refused', 'left', 'handoff', 'created']);
 const KEPT_EVENTS = 60;
 
 const text = (value: unknown, max: number): string => typeof value === 'string' ? value.slice(0, max) : '';

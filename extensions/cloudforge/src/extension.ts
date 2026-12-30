@@ -2954,6 +2954,8 @@ export function activate(context: ExtensionContext): void {
 	void context.globalState.update('cloudforge.openSketchId', undefined);
 	let canvasAsk: ((ask: import('./canvas/protocol').CanvasAsk) => Promise<import('./canvas/protocol').CanvasAnswer>) | undefined;
 	let selectedNode: string | undefined;
+	const selectionEmitter = new EventEmitter<string | undefined>();
+	context.subscriptions.push(selectionEmitter);
 	let studioRequest: ((message: import('./canvas/studioAi').StudioRequest) => void) | undefined;
 	async function searchModules(query: string): Promise<string[]> {
 		const result = await callService<{ externalModules?: { typeName: string }[] }>('recallLibrary', { query });
@@ -3043,6 +3045,7 @@ export function activate(context: ExtensionContext): void {
 		onSelectNode(nodeId) {
 			// Only for the AI Studio; native tree selection stays non-destructive.
 			selectedNode = nodeId ?? undefined;
+			selectionEmitter.fire(selectedNode);
 		},
 		onDirtyChanged(graph) {
 			workingChanged(graph?.architectureId);
@@ -9412,6 +9415,7 @@ export function activate(context: ExtensionContext): void {
 		addPapers: async (papers, architecture, replace) => await documents?.addPapers(papers, architecture, replace) ?? [],
 		withdrawPapers: async papers => await documents?.withdrawPapers(papers) ?? [],
 		selectedNode: () => selectedNode,
+		onDidChangeSelection: selectionEmitter.event,
 		showStudioState: (scope, message) => canvas.showStudioState(scope, message),
 		callService,
 		getGraph: () => provider.getGraph(),
@@ -9428,7 +9432,17 @@ export function activate(context: ExtensionContext): void {
 		setChangeAsks: data => canvas.setChangeAsks(data),
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
 		setCanvasAgents: (scope, data) => canvas.setCanvasAgents(scope, data),
-		agentCanvas: (scope, call) => canvas.agentCanvas(scope, call),
+		agentCanvas: async (scope, call) => {
+			// Auto-open the canvas quietly on read-only look/how calls so agents don't fail just because the canvas tab was closed.
+			const graph = provider.getGraph();
+			if ((call.request.op === 'look' || call.request.op === 'how') && !canvas.isOpenFor(scope) && graph && graph.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId) {
+				canvas.show(toCanvasSnapshot(graph, currentArchitectureName), true);
+				for (let waited = 0; waited < 2500 && !canvas.isOpenFor(scope); waited += 50) {
+					await new Promise(resolve => setTimeout(resolve, 50));
+				}
+			}
+			return canvas.agentCanvas(scope, call);
+		},
 		hasProject: () => !!templatesController.current,
 		onDidChangePlaces: templatesController.onDidChange,
 		places() {
@@ -9455,15 +9469,63 @@ export function activate(context: ExtensionContext): void {
 			return createGeneratedArchitecture(name, files, { templateName: name, layout, remaps: {}, placement: 'asIs' });
 		},
 		bindBeforeRefresh: ready => { beforeRefresh = ready; },
-		async revealCanvas() {
+		async revealCanvas(column?: ViewColumn) {
 			const graph = provider.getGraph();
 			if (!graph) {
 				return false;
 			}
-			canvas.show(toCanvasSnapshot(graph, currentArchitectureName), false);
+			const snapshot = toCanvasSnapshot(graph, currentArchitectureName);
+			if (column !== undefined) {
+				await canvas.openIn(column, graph, async () => {
+					canvas.show(snapshot, false);
+					return true;
+				});
+			} else {
+				canvas.show(snapshot, false);
+			}
 			// Let the tab become the active editor before it is moved.
 			await new Promise(resolve => setTimeout(resolve, 150));
 			return true;
+		},
+		async revealResource(addressOrId: string) {
+			const graph = provider.getGraph();
+			const wanted = addressOrId.trim();
+			if (!graph || !wanted) {
+				return false;
+			}
+			const addressOf = (node: typeof graph.nodes[number]): string | undefined => {
+				if (node.kind === 'module') { return `module.${node.name}`; }
+				if (node.kind === 'data' && node.resourceType) { return `data.${node.resourceType}.${node.name}`; }
+				if (node.resourceType) { return `${node.resourceType}.${node.name}`; }
+				return undefined;
+			};
+			const lower = wanted.toLowerCase();
+			const match = graph.nodes.find(node => node.id === wanted || addressOf(node) === wanted || addressOf(node)?.toLowerCase() === lower);
+			if (!match) {
+				return false;
+			}
+			canvas.revealNode(toCanvasSnapshot(graph, currentArchitectureName), match.id);
+			return true;
+		},
+		onArchitecturesCreated(names: readonly string[]) {
+			const controller = projectControllerRef.current;
+			if (!controller || names.length === 0) {
+				return;
+			}
+			void controller.refresh().then(async () => {
+				const first = names[0];
+				const openBtn = l10n.t('Open {0}', first);
+				const label = names.length === 1
+					? l10n.t('CloudForge Agents created architecture "{0}".', first)
+					: l10n.t('CloudForge Agents created {0} architectures: {1}.', names.length, names.join(', '));
+				const picked = await window.showInformationMessage(label, openBtn);
+				if (picked === openBtn) {
+					const found = controller.current?.architectures.find(a => a.displayName.toLowerCase() === first.toLowerCase());
+					if (found) {
+						await controller.openArchitectureCanvas(found.architectureId);
+					}
+				}
+			});
 		}
 	}));
 

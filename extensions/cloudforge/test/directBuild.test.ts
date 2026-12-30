@@ -33,10 +33,15 @@ test('a plain request for one resource names its type, anything more is for the 
 		plainRequest('add a redis cache', 'azurerm'),
 		plainRequest('add a bastion host', 'azurerm'),
 		plainRequest('add a nat gateway on aws', 'azurerm'),
+		plainRequest('add a load balancer', 'azurerm'),
+		plainRequest('add an acr', 'azurerm'),
+		plainRequest('add a firewall', 'azurerm'),
 		plainRequest('add a container registry', 'azurerm'),
+		plainRequest('add a redis cache on aws', undefined),
+		plainRequest('add an artifact registry on gcp', undefined),
 		plainRequest('add a cloud run', undefined),
 		plainRequest('add 3 linux ubuntu vms', 'azurerm')
-	], ['azurerm_redis_cache', 'azurerm_bastion_host', 'aws_nat_gateway', 'azurerm_container_registry', 'google_cloud_run_v2_service', 'azurerm_linux_virtual_machine']);
+	], ['azurerm_redis_cache', 'azurerm_bastion_host', 'aws_nat_gateway', 'azurerm_lb', 'azurerm_container_registry', 'azurerm_firewall', 'azurerm_container_registry', 'aws_elasticache_cluster', 'google_artifact_registry_repository', 'google_cloud_run_v2_service', 'azurerm_linux_virtual_machine']);
 	assert.equal(cloudOf(['aws_vpc', 'azurerm_subnet', 'azurerm_key_vault', null]), 'azurerm');
 });
 

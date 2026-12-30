@@ -69,7 +69,7 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
 		id: 'core', name: 'Reading and building', about: 'Reads your design, builds and changes it, and asks you when something is not clear.', where: 'chat', always: true,
 		tools: {
 			cloudforge_build: 850, cloudforge_explore: 340, question: 404, cloudforge_submit_proposal: 271, read: 254, cloudforge_search: 207, cloudforge_neighbors: 186, cloudforge_recall: 174, cloudforge_apply_change: 163,
-			cloudforge_impact: 135, cloudforge_node: 128, cloudforge_skill: 121, cloudforge_explain_resource: 112, cloudforge_brief: 85, cloudforge_path: 76, structured_output: 65
+			cloudforge_impact: 135, cloudforge_node: 128, cloudforge_skill: 121, cloudforge_knowledge: 195, cloudforge_explain_resource: 112, cloudforge_brief: 85, cloudforge_path: 76, structured_output: 65
 		}
 	}
 ];

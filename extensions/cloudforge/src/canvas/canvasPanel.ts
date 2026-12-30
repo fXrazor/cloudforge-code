@@ -560,7 +560,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 
 	/** Mirrors a selection from the native `CloudForge Graph` tree into the canvas. */
 	selectNode(nodeId: string | null): void {
-		if (!this.panel || !this.ready) {
+		if (!this.panel) {
+			if (nodeId) { this.pendingSelectNodeId = nodeId; }
+			return;
+		}
+		if (!this.ready) {
+			this.pendingSelectNodeId = nodeId ?? undefined;
 			return;
 		}
 		this.post({ type: 'selectNode', nodeId });

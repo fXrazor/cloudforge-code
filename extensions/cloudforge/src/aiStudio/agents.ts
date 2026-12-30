@@ -7,16 +7,17 @@
 // tests drive it with a real or a stand-in server.
 
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import * as path from 'node:path';
 import { choicesFile } from './agentParts.ts';
-import { agentCalls, agentColour, agentConfig, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentLabels, FIRST_START_CALLS, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
+import { agentCalls, agentColour, agentConfig, agentTaskLaunch, canvasMarks, canvasPlayers, CHANGED_MS, EMPTY_ROOM, externalAgentChoices, externalAgentLabels, FIRST_START_CALLS, isDefaultOrcaWorkspaceDir, isIsolatedWorktreePath, agentInFront, mcpServerName, mcpServerParams, mergeRoom, parseCanvasCalls, parseLiveRoom, withWorking, type AgentChoice, type AgentQuickTask, type AgentQuickTaskContext, type AgentScope, type AgentsLayout, type AgentsState, type AgentsView, type LiveCanvasCall, type LiveEvent, type LiveRoom } from './agentsModel.ts';
 import { callAll, linkEngine, startAgents, type AgentsServer } from './agentsServer.ts';
 import type { BridgeModel } from './aiStudioModel.ts';
 import { ownAgentsFolder } from './ownAgents.ts';
 import type { AgentCanvasCall, CanvasAgents } from '../canvas/protocol.ts';
 
-const POLL_MS = 2000;
+const POLL_MS = 1200;
 /** While agents are here they may be waiting for the canvas. */
 const BUSY_POLL_MS = 400;
 /** A server that ran this long and then stopped is started again, once in this time. */
@@ -62,6 +63,8 @@ export interface AgentsHost {
 	draw?(architecture: AgentsArchitecture, agents: CanvasAgents): void;
 	/** Lets an agent look at the drawing or change it; `undefined` when the canvas is not open. */
 	canvas?(architecture: AgentsArchitecture, call: AgentCanvasCall): Promise<Readonly<Record<string, unknown>> | undefined>;
+	/** Called when an agent creates one or more new architectures via `cloudforge_new_architecture`. */
+	onArchitecturesCreated?(names: readonly string[]): void;
 }
 
 /** One architecture that agents can reach. Kept on disk, so what a crash left behind is taken away at the next start. */
@@ -91,18 +94,24 @@ export class Agents {
 	/** Agents take turns on the canvas, in the order they asked. */
 	private canvasTurn: Promise<void> = Promise.resolve();
 	private readonly canvasTaken = new Set<number>();
+	private seenCreatedSeq = 0;
 	private startedAt = 0;
 	private detected: readonly string[] = [];
+	private choices: readonly AgentChoice[] = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly host: AgentsHost;
 
 	constructor(host: AgentsHost) { this.host = host; }
 
 	private get dataDir(): string { return path.join(this.host.dataRoot, 'agents'); }
+	/** Isolated directory for CloudForge Agents worktrees (separate from standalone Orca's ~/orca/workspaces and outside Terraform folders). */
+	get workspacesDir(): string { return path.join(this.dataDir, 'workspaces'); }
 	private file(name: string): string { return path.join(this.host.dataRoot, 'agents-setup', name); }
 
 	get view(): AgentsView {
 		const open = this.host.architecture();
+		const now = Date.now();
+		const busyHere = [...this.busy.values()].filter(work => work.architectureId === (this.shown ?? open)?.architectureId && now < work.until).length;
 		return {
 			state: this.state,
 			generation: this.generation,
@@ -111,7 +120,8 @@ export class Agents {
 			architecture: open?.name,
 			elsewhere: this.shown && open && this.shown.architectureId !== open.architectureId ? this.shown.name : undefined,
 			live: !!this.live,
-			shared: this.server?.owned === false
+			shared: this.server?.owned === false,
+			activeAgents: Math.max(this.known.agents.length, busyHere)
 		};
 	}
 
@@ -125,13 +135,18 @@ export class Agents {
 
 	get detectedAgents(): readonly string[] { return this.detected; }
 
+	get agentChoices(): readonly AgentChoice[] { return this.choices; }
+
 	/** Reads which external agent CLIs are installed on this computer without holding up startup. */
 	async refreshDetected(): Promise<void> {
 		const server = this.server;
 		if (!server) { return; }
-		const found = externalAgentLabels(await server.call<unknown>('preflight.detectAgents', {}).catch(() => []));
-		if (this.server !== server || JSON.stringify(found) === JSON.stringify(this.detected)) { return; }
+		const raw = await server.call<unknown>('preflight.detectAgents', {}).catch(() => []);
+		const found = externalAgentLabels(raw);
+		const choices = externalAgentChoices(raw);
+		if (this.server !== server || (JSON.stringify(found) === JSON.stringify(this.detected) && JSON.stringify(choices) === JSON.stringify(this.choices))) { return; }
 		this.detected = found;
+		this.choices = choices;
 		this.host.changed();
 	}
 
@@ -172,6 +187,7 @@ export class Agents {
 					await callAll(server, calls);
 					await writeFile(this.file(done), '', 'utf8');
 				}
+				await this.isolateWorkspaceDir(server).catch(() => undefined);
 			}
 			const renewing = setInterval(() => { void this.renewAll().catch(() => undefined); }, LOOK_AGAIN_MS);
 			renewing.unref();
@@ -204,6 +220,7 @@ export class Agents {
 		const used = !!this.shown;
 		this.server = undefined;
 		this.detected = [];
+		this.choices = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 		this.forgetLive();
 		this.shown = undefined;
 		this.worktree = undefined;
@@ -216,6 +233,45 @@ export class Agents {
 			this.message = (joined ? 'The CloudForge window that ran the agents was closed, so they were started again here.' : 'CloudForge Agents stopped by itself and was started again.') + ' Open a conversation to go on with it, and turn on live editing again if you need it.';
 			this.host.changed();
 		});
+	}
+
+	/** Keeps CloudForge Agents worktrees in CloudForge's own isolated folder instead of clashing with standalone Orca's ~/orca/workspaces. */
+	private async isolateWorkspaceDir(server: AgentsServer): Promise<void> {
+		if (existsSync(this.file('isolated-workspaces'))) { return; }
+		const current = await server.call<{ settings?: { workspaceDir?: string }; workspaceDir?: string }>('settings.get', {}).catch(() => undefined);
+		const dir = current?.settings?.workspaceDir ?? current?.workspaceDir;
+		if (isDefaultOrcaWorkspaceDir(dir, homedir())) {
+			await mkdir(this.workspacesDir, { recursive: true });
+			await server.call('settings.update', { workspaceDir: this.workspacesDir });
+		}
+		await writeFile(this.file('isolated-workspaces'), '', 'utf8');
+	}
+
+	/** Lists CloudForge Agents worktrees with their exact disk paths and whether they can safely be wiped from disk. */
+	async listWorktrees(protectedFolders: readonly string[] = []): Promise<readonly { readonly id: string; readonly name: string; readonly path: string; readonly canWipe: boolean }[]> {
+		const server = this.server ?? await this.start();
+		if (!server) { return []; }
+		const { worktrees } = await server.call<{ worktrees: { id: string; name?: string; displayName?: string; path?: string }[] }>('worktree.list', {}).catch(() => ({ worktrees: [] }));
+		return worktrees.filter(wt => typeof wt.path === 'string' && wt.path.length > 0).map(wt => ({
+			id: wt.id,
+			name: wt.displayName || wt.name || path.basename(wt.path!),
+			path: wt.path!,
+			canWipe: isIsolatedWorktreePath(wt.path!, this.workspacesDir, protectedFolders)
+		}));
+	}
+
+	/** Removes a CloudForge Agents worktree and, when it lives strictly inside CloudForge's isolated workspaces folder, wipes it from disk. */
+	async wipeWorktree(worktree: { readonly id: string; readonly path: string }, protectedFolders: readonly string[] = []): Promise<{ readonly removed: boolean; readonly wiped: boolean; readonly reason?: string }> {
+		if (!isIsolatedWorktreePath(worktree.path, this.workspacesDir, protectedFolders)) {
+			return { removed: false, wiped: false, reason: 'Refused: this folder is outside CloudForge Agents isolated workspaces or belongs to an active architecture.' };
+		}
+		const server = this.server;
+		if (server) {
+			await server.call('worktree.sleep', { worktree: `id:${worktree.id}` }).catch(() => undefined);
+			await server.call('worktree.rm', { worktree: `id:${worktree.id}`, force: true }).catch(() => undefined);
+		}
+		await rm(worktree.path, { recursive: true, force: true });
+		return { removed: true, wiped: !existsSync(worktree.path) };
 	}
 
 	// ----- CloudForge Agent
@@ -297,10 +353,26 @@ export class Agents {
 			await this.focus();
 			if (this.live && this.live.architectureId !== architecture.architectureId) { await this.setLive(false); }
 			this.shown = architecture;
+			if (!this.live && this.host.canvas) { this.scheduleWatch(); }
 		} catch (error) {
 			this.message = error instanceof Error ? error.message : String(error);
 		}
 		this.host.changed();
+	}
+
+	/** Launches a focused native Orca agent chat tab on the active architecture with a pre-built task prompt. */
+	async launchTask(task: AgentQuickTask, context: AgentQuickTaskContext = {}): Promise<boolean> {
+		if (!this.server || !this.worktree || !this.shown) {
+			await this.show();
+		}
+		if (!this.server || !this.worktree) { return false; }
+		const call = agentTaskLaunch(`id:${this.worktree}`, task, {
+			architecture: this.shown?.name ?? this.host.architecture()?.name,
+			...context
+		});
+		if (!call) { return false; }
+		await this.server.call(call.method, call.params);
+		return true;
 	}
 
 	/** The folder of a project that the person chose in the interface. Nothing when CloudForge itself brought it to the front. */
@@ -346,7 +418,16 @@ export class Agents {
 			// An entry that CloudForge no longer knows of, for example after a crash, would block the name for good.
 			const { servers } = await server.call<{ servers: { id: string; name: string }[] }>('mcpServers.list', {});
 			for (const left of servers.filter(entry => entry.name === name)) { await server.call('mcpServers.remove', { id: left.id }); }
-			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, issued.launch, repoId));
+			const engine = this.host.engine();
+			const launch = {
+				...issued.launch,
+				env: {
+					...issued.launch.env,
+					CLOUDFORGE_AGENT_CHOICES_FILE: choicesFile(this.host.dataRoot),
+					...(engine ? { CLOUDFORGE_SKILLS_DIR: path.join(engine.plugin, 'skills') } : {})
+				}
+			};
+			const added = await server.call<{ server: { id: string } }>('mcpServers.add', mcpServerParams(name, launch, repoId));
 			const shared: Shared = { name, serverId: added.server.id, grantId: issued.grantId, at: Date.now() };
 			await this.replace('shared.json', { ...await this.read<Shared>('shared.json'), [architecture.architectureId]: shared });
 			return shared;
@@ -401,6 +482,8 @@ export class Agents {
 		if (on) {
 			this.live = target;
 			this.poll();
+		} else if (this.shown && this.host.canvas) {
+			this.scheduleWatch();
 		}
 		this.host.changed();
 	}
@@ -411,29 +494,50 @@ export class Agents {
 		this.known = EMPTY_ROOM;
 		this.canvasTaken.clear();
 		clearTimeout(this.timer);
+		this.timer = undefined;
 		if (was) { this.draw(was); }
+	}
+
+	/** Gentle background watch so read-only canvas `look`/`how` calls are answered even before Live editing is enabled. */
+	private scheduleWatch(): void {
+		clearTimeout(this.timer);
+		const target = this.live ?? this.shown;
+		if (!target || (!this.live && !this.host.canvas)) { return; }
+		const delay = this.live || this.known.agents.length ? BUSY_POLL_MS : POLL_MS;
+		this.timer = setTimeout(() => { this.poll(); }, delay);
 	}
 
 	private poll(): void {
 		clearTimeout(this.timer);
-		const target = this.live;
+		const target = this.live ?? (this.host.canvas ? this.shown : undefined);
 		if (!target) { return; }
 		void this.sync().finally(() => {
-			if (this.live === target) { this.timer = setTimeout(() => this.poll(), this.known.agents.length ? BUSY_POLL_MS : POLL_MS); }
+			if ((this.live ?? (this.host.canvas ? this.shown : undefined)) === target) {
+				this.scheduleWatch();
+			}
 		});
 	}
 
 	/** Reads what agents did since the last time. The canvas waits for it before it shows files agents changed. */
 	async sync(): Promise<void> {
-		const target = this.live;
+		const target = this.live ?? (this.host.canvas ? this.shown : undefined);
 		if (!target) { return; }
 		await this.host.call('readLiveAgents', { workspaceId: target.workspaceId, architectureId: target.architectureId, sinceSequence: this.known.sequence }).then(result => {
-			if (this.live !== target) { return; }
+			if ((this.live ?? (this.host.canvas ? this.shown : undefined)) !== target) { return; }
 			const next = result.ok ? parseLiveRoom(result.value) : undefined;
 			if (next) {
+				const beforeCount = this.known.agents.length;
 				this.known = mergeRoom(this.known, next);
 				this.renamed = [...this.renamed, ...next.events.flatMap(e => e.renamed)].slice(-KEPT_RENAMES);
 				this.draw(target);
+				if (this.known.agents.length !== beforeCount) { this.host.changed(); }
+				const created = next.events
+					.filter(event => event.kind === 'created' && event.sequence > this.seenCreatedSeq)
+					.flatMap(event => {
+						this.seenCreatedSeq = Math.max(this.seenCreatedSeq, event.sequence);
+						return event.addresses;
+					});
+				if (created.length > 0) { this.host.onArchitecturesCreated?.([...new Set(created)]); }
 				for (const call of parseCanvasCalls(result.ok && result.value)) { this.onCanvas(target, call); }
 			}
 		}, () => undefined);
@@ -444,8 +548,18 @@ export class Agents {
 		const { canvas } = this.host;
 		if (!canvas || this.canvasTaken.has(id)) { return; }
 		this.canvasTaken.add(id);
+		const isEdit = request.op === 'edit';
 		this.canvasTurn = this.canvasTurn.then(async () => {
-			if (this.live !== architecture) { return; }
+			if (isEdit && this.live !== architecture) {
+				await this.host.call('answerLiveCanvas', {
+					workspaceId: architecture.workspaceId,
+					architectureId: architecture.architectureId,
+					id,
+					answer: { applied: false, reason: 'Live editing is off for this architecture. Ask the person to switch it on in CloudForge Agents.' }
+				});
+				return;
+			}
+			if (this.live !== architecture && this.shown !== architecture) { return; }
 			const answer = await canvas(architecture, { agent, request }).catch(() => undefined) ?? { applied: false, reason: 'The architecture is not open on the canvas. Ask the person to open it in CloudForge.' };
 			await this.host.call('answerLiveCanvas', { workspaceId: architecture.workspaceId, architectureId: architecture.architectureId, id, answer });
 		}).catch(() => undefined);
@@ -498,8 +612,11 @@ export class Agents {
 		const server = this.server;
 		if (!server) { this.set('off'); return; }
 		if (this.live) { await this.setLive(false); }
+		clearTimeout(this.timer);
+		this.timer = undefined;
 		this.server = undefined;
 		this.detected = [];
+		this.choices = [{ id: 'opencode2', label: 'CloudForge Agent' }];
 		this.shown = undefined;
 		this.worktree = undefined;
 		this.set('off');

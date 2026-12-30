@@ -107,7 +107,8 @@ import { agentsCandidates, mcpServerName } from './agentsModel.ts';
 import { diagramOf, papersEdits, papersGuidance, papersIn, papersWanted, unfinishedPaper, withoutPapers, type FiledPaper, type Paper, type PapersWanted } from './designPapers.ts';
 import { cloudOf, designNote, directBuild, examplesText, GOES_WITH, namedTypes, plainAmount, plainRequest, wholeDesignRequest, withCloud, type Cloud, type DirectCanvas } from './directBuild.ts';
 import { locateAgents } from './agentsServer.ts';
-import { buildAgentsHtml, renderAgents } from './agentsView.ts';
+import { buildAgentsHtml, renderAgents, renderAgentsBar, renderAgentsUsage, usagePercent } from './agentsView.ts';
+import { buildSelectionContext, type AgentQuickTask } from './agentsModel.ts';
 import { chosenPlace, placeNear, placeOfFolder, renderPlaces, type Place, type Places } from './placesView.ts';
 import { builtInOrca, localOrca } from './orca.ts';
 import { addComment, askAboutCanvas, canvasComments, commentsFileFor, dropEdits, nodeAddress, onlyDraws, readComments, replyToComment, resolveComment, takeQuiz, type StoredComment } from './canvasComments.ts';
@@ -221,6 +222,7 @@ export interface AiStudioHost {
 	getGraph(): GraphScope | undefined;
 	/** The graph id of the block selected on the canvas. */
 	selectedNode?(): string | undefined;
+	readonly onDidChangeSelection?: Event<string | undefined>;
 	architectureName(): string | undefined;
 	readonly onDidChangeGraph: Event<unknown>;
 	/** Draws comment pins on the canvas tab of this architecture, if one is open. */
@@ -233,8 +235,12 @@ export interface AiStudioHost {
 	readonly changes?: ChangeReview;
 	/** What must be known before changed files are drawn. */
 	bindBeforeRefresh?(ready: () => Promise<void>): void;
-	/** Shows the canvas of the open architecture and makes it the active editor. */
-	revealCanvas?(): Promise<boolean>;
+	/** Shows the canvas of the open architecture and makes it the active editor (optionally in a specific column). */
+	revealCanvas?(column?: ViewColumn): Promise<boolean>;
+	/** Opens/reveals the canvas, pans to the named Terraform resource address or node id, selects it, and pulses its highlight. */
+	revealResource?(addressOrId: string): Promise<boolean>;
+	/** Called when an agent creates new project architectures so the Explorer auto-refreshes. */
+	onArchitecturesCreated?(names: readonly string[]): void;
 	/** The open project with its architectures, and the projects opened before. */
 	places?(): Places;
 	readonly onDidChangePlaces?: Event<void>;
@@ -782,7 +788,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			},
 			changed: () => this.scheduleRender(),
 			draw: (architecture, agents) => this.host.setCanvasAgents?.(architecture, agents),
-			canvas: (architecture, call) => this.host.agentCanvas?.(architecture, call) ?? Promise.resolve(undefined)
+			canvas: (architecture, call) => this.host.agentCanvas?.(architecture, call) ?? Promise.resolve(undefined),
+			onArchitecturesCreated: names => this.host.onArchitecturesCreated?.(names)
 		});
 	}
 
@@ -859,7 +866,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async onAgentsMessage(message: unknown, from: Webview): Promise<void> {
 		if (typeof message !== 'object' || message === null) { return; }
-		const m = message as { type?: unknown; action?: unknown; text?: unknown };
+		const m = message as { type?: unknown; action?: unknown; text?: unknown; agent?: unknown };
+		const agent = typeof m.agent === 'string' && m.agent.trim() ? m.agent.trim() : undefined;
 		switch (m.type) {
 			// Also after the window moved: its page starts over.
 			case 'agentsHello': this.lastAgents = ''; return this.renderAgentsWindow();
@@ -877,13 +885,48 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			case 'agentsPlace': return typeof m.text === 'string' ? this.followAgents(m.text) : undefined;
 			case 'agentsOpen': return typeof m.text === 'string' ? this.openLink(m.text) : undefined;
+			case 'agentsReveal': return typeof m.text === 'string' ? this.revealAgentResource(m.text) : undefined;
+			case 'agentsTask': return typeof m.text === 'string' ? this.launchAgentsTask(m.text, agent) : undefined;
+			case 'agentsUsageSession': return typeof m.text === 'string' ? this.refreshAgentsUsage(m.text) : undefined;
 			case 'place': return this.goTo((message as { value?: unknown }).value, 'agents', from);
-			case 'action': return typeof m.action === 'string' ? this.agentsAction(m.action) : undefined;
+			case 'action': return typeof m.action === 'string' ? this.agentsAction(m.action, agent) : undefined;
 		}
 	}
 
 	private lastAgents = '';
 	private lastAgentKeys = '';
+	private agentsUsageOpen = false;
+	private agentsUsageMeasuring = false;
+	private agentsUsageSession?: string;
+	private agentsUsageSessions: readonly { readonly id: string; readonly title: string; readonly active?: boolean }[] = [];
+	private agentsUsageUse?: ContextUse;
+
+	/** Loads recent conversations and detailed OpenCode-style context usage for the top-right Agents popover. */
+	private async refreshAgentsUsage(selectedSession?: string): Promise<void> {
+		if (selectedSession) { this.agentsUsageSession = selectedSession; }
+		this.agentsUsageMeasuring = true;
+		this.renderAgentsWindow();
+		try {
+			const live = this.live ?? await this.ensure();
+			const rows = await live?.connection.history?.(undefined, false).catch(() => undefined) ?? [];
+			this.agentsUsageSessions = rows.slice(0, 20).map(row => ({
+				id: row.id,
+				title: row.title || l10n.t('Untitled chat'),
+				active: !!row.elsewhere
+			}));
+			const targetId = this.agentsUsageSession && this.agentsUsageSessions.some(s => s.id === this.agentsUsageSession)
+				? this.agentsUsageSession
+				: this.agentsUsageSessions.find(s => s.active)?.id ?? this.transcript.sessionID ?? this.agentsUsageSessions[0]?.id;
+			this.agentsUsageSession = targetId;
+			this.agentsUsageUse = targetId && live?.connection.context
+				? await live.connection.context(targetId).catch(() => undefined)
+				: undefined;
+		} finally {
+			this.agentsUsageMeasuring = false;
+			this.renderAgentsWindow();
+		}
+	}
+
 	private renderAgentsWindow(): void {
 		const view = this.agentStudio.view;
 		// The buttons in the window's tab row.
@@ -898,15 +941,132 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const title = [l10n.t('CloudForge Agents'), ...name ? [name] : [], ...keys.agentsLive ? [l10n.t('Live editing')] : []].join(' · ');
 		if (this.agentsPanel.title !== title) { this.agentsPanel.title = title; }
 		const places = this.host.places?.();
-		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>` : '';
-		const message = { type: 'agents', html: renderAgents(view), place, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
+		const graph = this.host.getGraph();
+		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
+		const selection = buildSelectionContext(graph, selectedId);
+		const percent = usagePercent(this.agentsUsageUse);
+		const bar = renderAgentsBar({
+			running,
+			live: view.live,
+			activeAgents: view.activeAgents ?? 0,
+			pendingChanges: this.waitingChanges.length,
+			issueCount: graph?.diagnostics.length ?? 0,
+			selected: selection?.address,
+			agents: this.agentStudio.agentChoices,
+			hasArchitecture: !!places?.open,
+			away: !!this.agentsAway,
+			usage: { open: this.agentsUsageOpen, percent }
+		});
+		const model = this.selectedModel();
+		const usage = renderAgentsUsage({
+			open: running && this.agentsUsageOpen,
+			measuring: this.agentsUsageMeasuring,
+			sessions: this.agentsUsageSessions,
+			selected: this.agentsUsageSession,
+			use: this.agentsUsageUse,
+			model: model && modelLabel(model)
+		});
+		const place = places ? `${renderPlaces(places)}<span class="muted" role="status">${places.open && this.agentsAway ? 'These agents work in another project. Choose it in this list to open its canvas.' : places.open ? `${places.project ? `${escapeHtml(places.project.name)} · ` : ''}Open on the canvas. Agents work here.` : 'Choose where the agents work.'}</span>${bar}` : '';
+		const message = { type: 'agents', html: renderAgents(view), place, usage, ready: view.state === 'ready', generation: view.generation, own: this.ownAgents };
 		const text = JSON.stringify(message);
 		if (text === this.lastAgents) { return; }
 		this.lastAgents = text;
 		void this.agentsPanel.webview.postMessage(message);
 	}
 
-	async agentsAction(action: string): Promise<void> {
+	private async launchAgentsTask(raw: string, agent?: string): Promise<void> {
+		if (raw !== 'review' && raw !== 'fixIssues' && raw !== 'tidyCanvas' && raw !== 'selectedBlock') { return; }
+		const graph = this.host.getGraph();
+		const selectedId = this.host.selectedNode?.() || this.canvasSelection;
+		const selection = buildSelectionContext(graph, selectedId);
+		await this.agentStudio.launchTask(raw as AgentQuickTask, {
+			architecture: this.host.architectureName() ?? graph?.architectureId,
+			selected: selection?.address,
+			selectionSummary: selection?.summary,
+			issueCount: graph?.diagnostics.length ?? 0,
+			...(agent ? { agent } : {})
+		});
+	}
+
+	/** Pans and highlights a Terraform resource clicked inside a CloudForge Agents reply, auto-opening the canvas if needed. */
+	private async revealAgentResource(address: string): Promise<void> {
+		const found = await this.host.revealResource?.(address);
+		if (!found) {
+			void window.showInformationMessage(l10n.t('Could not find {0} on the open architecture canvas.', address));
+		}
+	}
+
+	/** Docks Studio Canvas on the left (Column 1) and CloudForge Agents on the right (Column 2) for side-by-side collaboration. */
+	async splitWithCanvas(): Promise<void> {
+		const shown = await this.host.revealCanvas?.(ViewColumn.One);
+		if (!shown) {
+			void window.showInformationMessage(l10n.t('Open an architecture in CloudForge first.'));
+			return;
+		}
+		if (this.agentsPanel) {
+			this.agentsPanel.reveal(ViewColumn.Two, false);
+			return;
+		}
+		const panel = window.createWebviewPanel(AGENTS_PANEL_TYPE, l10n.t('CloudForge Agents'), { viewColumn: ViewColumn.Two, preserveFocus: false }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
+		this.fillAgents(panel);
+	}
+
+	/** Shows where CloudForge Agents stores worktrees on disk and lets the user safely wipe isolated agent worktrees. */
+	async manageWorkspaces(): Promise<void> {
+		const graph = this.host.getGraph();
+		const openFolder = graph ? await this.folderOf(graph) : undefined;
+		const projectFolder = this.host.places?.().project?.folder;
+		const protectedFolders = [openFolder, projectFolder].filter((p): p is string => !!p);
+		const worktrees = await this.agentStudio.listWorktrees(protectedFolders);
+		const dir = this.agentStudio.workspacesDir;
+		type Pick = { readonly label: string; readonly description?: string; readonly detail: string; readonly action: 'openDir' | 'worktree'; readonly worktree?: typeof worktrees[number] };
+		const items: Pick[] = [
+			{ label: '$(folder-opened) Open CloudForge Agents workspaces folder', description: 'Isolated from standalone Orca', detail: dir, action: 'openDir' },
+			...worktrees.map(wt => ({
+				label: `${wt.canWipe ? '$(trash)' : '$(lock)'} ${wt.name}`,
+				description: wt.canWipe ? 'Isolated agent worktree — click to delete & wipe from disk' : 'Protected architecture folder (never wiped)',
+				detail: wt.path,
+				action: 'worktree' as const,
+				worktree: wt
+			}))
+		];
+		const picked = await window.showQuickPick(items, {
+			title: l10n.t('CloudForge Agents Workspaces'),
+			placeHolder: l10n.t('Worktrees are stored under {0}', dir)
+		});
+		if (!picked) { return; }
+		if (picked.action === 'openDir') {
+			await mkdir(dir, { recursive: true });
+			await env.openExternal(Uri.file(dir));
+			return;
+		}
+		const wt = picked.worktree!;
+		if (!wt.canWipe) {
+			await env.openExternal(Uri.file(wt.path));
+			return;
+		}
+		const confirm = l10n.t('Delete and wipe from disk');
+		const choice = await window.showWarningMessage(
+			l10n.t('Delete worktree "{0}" and permanently wipe its files from disk?', wt.name),
+			{ modal: true, detail: wt.path },
+			confirm
+		);
+		if (choice !== confirm) { return; }
+		const result = await this.agentStudio.wipeWorktree(wt, protectedFolders);
+		if (result.wiped) {
+			void window.showInformationMessage(l10n.t('Deleted worktree "{0}" and wiped it from disk.', wt.name));
+		} else {
+			void window.showWarningMessage(result.reason ?? l10n.t('Removed worktree "{0}", but some files may still be in use on disk at {1}.', wt.name, wt.path));
+		}
+	}
+
+	/** Opens CloudForge Agents and starts a focused chat on the resource currently selected on the canvas. */
+	async handSelectedToAgents(): Promise<void> {
+		await this.openAgents();
+		await this.launchAgentsTask('selectedBlock');
+	}
+
+	async agentsAction(action: string, agent?: string): Promise<void> {
 		switch (action) {
 			case 'agentsWindow': return this.openAgents();
 			case 'agentsStart':
@@ -916,6 +1076,33 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'agentsLiveOn': return this.agentStudio.setLive(true);
 			case 'agentsLiveOff': return this.agentStudio.setLive(false);
 			case 'agentsDismiss': return this.agentStudio.dismiss();
+			case 'agentsSplit': return this.splitWithCanvas();
+			case 'agentsSkills':
+				await commands.executeCommand('cloudforge.openLearningStudio', 'parts');
+				return;
+			case 'agentsUsage':
+				this.agentsUsageOpen = !this.agentsUsageOpen;
+				if (this.agentsUsageOpen) { await this.refreshAgentsUsage(); } else { this.renderAgentsWindow(); }
+				return;
+			case 'agentsUsageRefresh':
+				await this.refreshAgentsUsage();
+				return;
+			case 'agentsUsageClose':
+				this.agentsUsageOpen = false;
+				this.renderAgentsWindow();
+				return;
+			case 'agentsWorkspaces': return this.manageWorkspaces();
+			case 'agentsCanvas':
+				await this.host.revealCanvas?.();
+				return;
+			case 'agentsReviewChanges': {
+				const shown = await this.host.revealCanvas?.();
+				if (!shown) { await commands.executeCommand('cloudforge.openLearningStudio', 'proposals'); }
+				return;
+			}
+			case 'agentsTaskSelected':
+				await this.launchAgentsTask('selectedBlock', agent);
+				return;
 		}
 	}
 
@@ -954,6 +1141,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.native = nativeModels.find(m => m.value === context.globalState.get(NATIVE_STATE_KEY));
 		this.choseBridge = !!this.model;
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
+		if (host.onDidChangeSelection) {
+			this.disposables.push(host.onDidChangeSelection(id => {
+				this.canvasSelection = id ?? '';
+				this.renderAgentsWindow();
+			}));
+		}
 		this.disposables.push(window.onDidChangeWindowState(state => {
 			if (state.focused) { this.refreshList(); }
 			if (!state.focused || this.agentsAway !== 'moved') { return; }
@@ -1215,6 +1408,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			offer: changes => {
 				this.waitingChanges = changes;
 				this.showAsks();
+				this.renderAgentsWindow();
 			},
 			// The agent waits for this in its own chat, so it goes on in the same answer.
 			carryOut: async change => {
@@ -3916,6 +4110,9 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart()),
 		commands.registerCommand('cloudforge.aiStudio.openInEditor', () => provider.openPanel()),
 		commands.registerCommand('cloudforge.aiStudio.agents', () => provider.openAgents()),
+		commands.registerCommand('cloudforge.aiStudio.handToAgents', () => provider.handSelectedToAgents()),
+		commands.registerCommand('cloudforge.aiStudio.splitWithCanvas', () => provider.splitWithCanvas()),
+		commands.registerCommand('cloudforge.aiStudio.manageWorkspaces', () => provider.manageWorkspaces()),
 		...['agentsShow', 'agentsLiveOn', 'agentsLiveOff', 'agentsStop'].map(action => commands.registerCommand(`cloudforge.aiStudio.${action}`, () => provider.agentsAction(action))),
 		commands.registerCommand('cloudforge.aiStudio.agentsLeave', () => provider.agentsAction('agentsStop')),
 		commands.registerCommand('cloudforge.aiStudio.detachWithCanvas', () => provider.detachWithCanvas()),
