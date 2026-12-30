@@ -554,6 +554,8 @@ export type StudioEvent =
 	| { readonly type: 'busy'; readonly sessionID: string }
 	| { readonly type: 'idle'; readonly sessionID: string }
 	| { readonly type: 'failed'; readonly sessionID: string; readonly message: string }
+	/** The engine scheduled a retry after a transient failure or rate limit. */
+	| { readonly type: 'retrying'; readonly sessionID: string; readonly attempt: number; readonly at: number; readonly message: string }
 	/** The engine sums up the start of the chat to make room. */
 	| { readonly type: 'compacting' | 'compacted'; readonly sessionID: string }
 	| { readonly type: 'compactionFailed'; readonly sessionID: string; readonly message: string }
@@ -738,6 +740,7 @@ export function applyEvent(transcript: Transcript, event: StudioEvent, now = Dat
 		case 'failed':
 			return { ...transcript, busy: false, items: [...settled(transcript.items), { kind: 'notice', id: `notice-${transcript.items.length}`, text: event.message, tone: 'error', retry: true }] };
 		case 'compacting':
+		case 'retrying':
 			return transcript;
 		case 'compacted':
 			return { ...transcript, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: 'The chat so far was summed up to make room. The AI still gets the design and your documents, but may not know every detail from before.', tone: 'info' }] };

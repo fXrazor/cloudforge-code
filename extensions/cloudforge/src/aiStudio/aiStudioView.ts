@@ -174,7 +174,7 @@ function renderQuestion(item: StudioItem & { kind: 'question' }): string {
 
 /** Shown while the model is silent. The page counts the seconds itself, so the Stop button is never redrawn under a click. */
 export function renderWaiting(text: string, since: number): string {
-	return `<div class="notice waiting"><span class="spin" aria-hidden="true"></span> <span role="status">${escapeHtml(text)}</span> <span class="muted" data-since="${since}" aria-hidden="true"></span> <button class="small-btn" data-action="stop">Stop</button></div>`;
+	return `<div class="notice waiting"><span class="spin" aria-hidden="true"></span> <span role="status">${escapeHtml(text)}</span> <span class="muted" data-since="${since}" aria-hidden="true"></span> <button class="small-btn" data-action="stop">Stop</button> <button class="small-btn" data-action="stopAndChooseModel">Change model</button></div>`;
 }
 
 /** What to do next with a pasted exam question. */
@@ -772,6 +772,8 @@ ${CHOICES_SCRIPT}
 		const action = target.getAttribute('data-action');
 		e.preventDefault();
 		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
+		if (action === 'stopAndChooseModel') { vscode.postMessage({...targetState,type:'stop'}); pickModel(); return; }
+		if (action === 'chooseModel' && hasModels && !guiding) { pickModel(); return; }
 		if (action === 'send') { submit(); return; }
 		const menu = target.closest('.meter, .menu'); if (menu) { menu.open = false; }
 		if (action === 'new') { showTab('chat'); }

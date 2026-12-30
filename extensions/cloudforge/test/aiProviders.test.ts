@@ -266,6 +266,8 @@ test('a provider failure says what the provider said, without the key', () => {
 
 test('a busy provider is asked again, a refusal or a long wait is not', () => {
 	assert.equal(retryAfterMs(429, '2', 0), 2000);
+	assert.equal(retryAfterMs(429, '1', 1), undefined);
+	assert.equal(retryAfterMs(429, '10', 0), undefined);
 	assert.equal(retryAfterMs(503, null, 1), 3000);
 	assert.equal(retryAfterMs(429, '3600', 0), undefined);
 	assert.equal(retryAfterMs(429, '1', 2), undefined);

@@ -953,11 +953,15 @@ export function modelFailure(name: string, status: number, body: string): string
 
 /** How long to wait before asking again, or undefined when asking again will not help. */
 export function retryAfterMs(status: number, retryAfter: string | null, attempt: number): number | undefined {
-	if (attempt >= 2 || ![408, 429, 500, 502, 503, 504, 529].includes(status)) { return undefined; }
+	if (![408, 429, 500, 502, 503, 504, 529].includes(status)) { return undefined; }
+	// Rate limits (especially free/shared tiers) rarely clear in seconds; try once quickly, then let the user switch models.
+	if (status === 429 && attempt >= 1) { return undefined; }
+	if (attempt >= 2) { return undefined; }
 	const seconds = Number(retryAfter);
 	const wait = retryAfter && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 1000 * 3 ** attempt;
+	const maxWait = status === 429 ? 3_000 : 5_000;
 	// A long wait is better told than sat through.
-	return wait <= 20_000 ? wait : undefined;
+	return wait <= maxWait ? wait : undefined;
 }
 
 /** An error the provider sent inside a stream that had already started. */

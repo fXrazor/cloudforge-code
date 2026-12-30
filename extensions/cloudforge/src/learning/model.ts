@@ -9,6 +9,7 @@
 
 import { AGENT_PARTS_STYLE, parseAgentSwitch, renderAgentParts, type AgentSwitch } from '../aiStudio/agentParts.ts';
 import { AI_CONNECTION_ACTIONS, type AiConnectionAction, type AiConnections } from '../aiStudio/aiConnections.ts';
+import { providerIconSvg } from '../aiStudio/chatPickers.ts';
 import { scanTerraformBlocks } from '../templates/hclScan.ts';
 import type {
 	AiApiFormat,
@@ -255,7 +256,6 @@ export type LearningStudioMessage =
 	| { readonly type: 'exportStudyGuide' }
 	| { readonly type: 'connectAiProvider'; readonly providerId: string }
 	| { readonly type: 'disconnectAiProvider'; readonly providerId: string }
-	| { readonly type: 'chooseOpenRouterModels' }
 	| { readonly type: 'scanLocalModels' }
 	| { readonly type: 'addCustomModel'; readonly id: string; readonly name: string; readonly providerId: string; readonly baseUrl: string; readonly apiFormat: AiApiFormat; readonly authKind: AiAuthKind; readonly maxInputTokens: number; readonly toolCalling: boolean }
 	| { readonly type: 'removeCustomModel'; readonly providerId: string; readonly modelId: string }
@@ -829,7 +829,6 @@ export function parseLearningStudioMessage(raw: unknown): LearningStudioMessage 
 			return providerId && /^[a-z0-9-]+$/.test(providerId) ? { type: raw.type, providerId } : undefined;
 		}
 		case 'scanLocalModels':
-		case 'chooseOpenRouterModels':
 			return { type: raw.type };
 		case 'openAiSettings':
 			return { type: 'openAiSettings' };
@@ -1083,7 +1082,7 @@ export function buildArchitectureStudyGuideMarkdown(input: StudyGuideInput): str
 export function renderAiConnections(state: AiConnections): string {
 	const button = (action: AiConnectionAction, label: string, primary = false) => `<button type="button" class="${primary ? 'primary-btn' : 'ghost-btn'}" data-action="aiConnection" data-id="${action}">${label}</button>`;
 	const badge = (label: string, colour: string) => `<span class="badge" style="--badge-color:${colour}">${label}</span>`;
-	const row = (title: string, detail: string, actions: string) => `<div class="provider-row"><div>${title}<div class="meta">${detail}</div></div><div class="row-actions-inline">${actions}</div></div>`;
+	const row = (title: string, detail: string, actions: string, iconKey?: string) => `<div class="provider-row"><div class="prov-main">${iconKey ? `<span class="prov-icon">${providerIconSvg(iconKey)}</span>` : ''}<div class="prov-copy"><div>${title}</div><div class="meta">${detail}</div></div></div><div class="row-actions-inline">${actions}</div></div>`;
 	const engine = state.engine;
 	const problem = engine.state === 'missing'
 		? row(`<strong>AI engine</strong> ${badge('Not installed', '#DC2626')}`, `It comes with the CloudForge installer. A development build finds it through <code>cloudforge.aiStudio.enginePath</code>. Looked in: ${engine.searched.map(place => `<code>${escapeHtml(place)}</code>`).join(', ')}`, button('openSettings', 'Open settings'))
@@ -1098,23 +1097,23 @@ export function renderAiConnections(state: AiConnections): string {
 		readonly connectLabel: string;
 		readonly detail: string;
 	}[] = [
-		{ id: 'claude', name: 'Claude Code', connectAction: 'claudeLogin', connectLabel: 'Sign in to Claude', detail: 'Found by itself when you are signed in to Claude Code on this computer.' },
-		{ id: 'chatgpt', name: 'Codex (ChatGPT)', connectAction: 'signInChatGPT', disconnectAction: 'disconnectChatGPT', connectLabel: 'Sign in with ChatGPT', detail: 'ChatGPT Plus/Pro or Codex sign-in on this computer.' },
-		{ id: 'google', name: 'Google AI Ultra plan', connectAction: 'signInGoogle', disconnectAction: 'disconnectGoogle', connectLabel: 'Sign in with Google', detail: 'Gemini Helium, Hydrogen, Neon and Carbon via your Google AI Ultra subscription.' },
-		{ id: 'copilot', name: 'GitHub Copilot', connectAction: 'signInCopilot', disconnectAction: 'disconnectCopilot', connectLabel: 'Sign in with Copilot', detail: 'AI models via GitHub.com or GitHub Enterprise Copilot.' },
-		{ id: 'opencode', name: 'OpenCode', connectAction: 'signInOpenCode', disconnectAction: 'disconnectOpenCode', connectLabel: 'Sign in with OpenCode', detail: 'OpenCode account (Zen / Go) models and workspace sign-in.' }
+		{ id: 'opencode', name: 'OpenCode', connectAction: 'signInOpenCode', disconnectAction: 'disconnectOpenCode', connectLabel: '+ Connect', detail: 'OpenCode account (Zen / Go) models and workspace sign-in.' },
+		{ id: 'claude', name: 'Claude Code', connectAction: 'claudeLogin', connectLabel: 'Sign in to Claude', detail: 'Found automatically when you are signed in to Claude Code on this computer.' },
+		{ id: 'chatgpt', name: 'Codex (ChatGPT)', connectAction: 'signInChatGPT', disconnectAction: 'disconnectChatGPT', connectLabel: '+ Connect', detail: 'ChatGPT Plus/Pro or Codex sign-in on this computer.' },
+		{ id: 'google', name: 'Google AI Ultra plan', connectAction: 'signInGoogle', disconnectAction: 'disconnectGoogle', connectLabel: '+ Connect', detail: 'Gemini Helium, Hydrogen, Neon and Carbon via your Google AI Ultra subscription.' },
+		{ id: 'copilot', name: 'GitHub Copilot', connectAction: 'signInCopilot', disconnectAction: 'disconnectCopilot', connectLabel: '+ Connect', detail: 'AI models via GitHub.com or GitHub Enterprise Copilot.' }
 	];
 	const signIns = signInCatalog.map(spec => {
 		const account = state.accounts.find(a => a.id === spec.id);
-		const signIn = button(spec.connectAction, spec.connectLabel, !account?.connected);
+		const signIn = button(spec.connectAction, spec.connectLabel, false);
 		if (account?.connected && !account.problem) {
 			const disconnect = spec.disconnectAction ? button(spec.disconnectAction, 'Disconnect') : '';
 			const note = account.label ? `Signed in as ${escapeHtml(account.label)}.` : '';
-			return row(`<strong>${spec.name}</strong> ${badge('Connected', '#16A34A')}`, note, disconnect);
+			return row(`<strong>${spec.name}</strong> ${badge('Connected', '#16A34A')}`, note, disconnect, spec.id);
 		}
 		return account?.problem
-			? row(`<strong>${spec.name}</strong> ${badge('Needs attention', '#D97706')}`, escapeHtml(account.problem.message), signIn)
-			: row(`<strong>${spec.name}</strong> ${badge('Not connected', '#6B7280')}`, spec.detail, signIn);
+			? row(`<strong>${spec.name}</strong> ${badge('Needs attention', '#D97706')}`, escapeHtml(account.problem.message), signIn, spec.id)
+			: row(`<strong>${spec.name}</strong> ${badge('Not connected', '#6B7280')}`, spec.detail, signIn, spec.id);
 	}).join('');
 	const ready = state.model ? `The chat uses <strong>${escapeHtml(state.model)}</strong>.` : engine.state === 'starting' ? 'The AI is starting.' : engine.state === 'off' ? 'The AI starts when you open a chat.' : 'No model is connected yet.';
 	const agentsBadge = state.agentsState === 'ready'
@@ -1129,17 +1128,20 @@ export function renderAiConnections(state: AiConnections): string {
 	const agentsDetail = state.detectedAgents?.length
 		? `Run CloudForge Agent alongside ${state.detectedAgents.map(escapeHtml).join(', ')} on the same architecture backend. External agent programs keep their own sign-in in the CloudForge Agents window.`
 		: 'Run several agents side by side (CloudForge Agent plus Claude Code, Codex, OpenCode or other CLIs installed on this computer). They all share this architecture&#39;s CloudForge backend.';
-	return `<section class="entry">
-		<div class="entry-head"><div><h3>Sign-ins on this computer</h3><div class="meta">${ready} Models connected on this page power Workbench AI, Canvas AI (Ask AI), and CloudForge Agent in the Agents window. CloudForge finds Claude Code and Codex by itself and never changes their sign-in.</div></div></div>
-		${problem}
-		${state.subscriptions ? signIns : row('<strong>Subscriptions are off</strong>', 'The setting <code>cloudforge.aiStudio.subscriptions</code> keeps CloudForge from using them.', button('openSettings', 'Open settings'))}
-		<div class="row-actions">${button('check', 'Check again')}${button('restart', 'Restart the AI')}</div>
+	return `<section class="entry surface-section">
+		<div class="section-head"><div><h3>Sign-ins on this computer</h3><div class="meta">${ready} Connected providers work across Workbench AI, Canvas AI, and CloudForge Agent.</div></div><div class="row-actions-inline">${button('check', 'Check again')}${button('restart', 'Restart AI')}</div></div>
+		<div class="surface-card">
+			${problem}
+			${state.subscriptions ? signIns : row('<strong>Subscriptions are off</strong>', 'The setting <code>cloudforge.aiStudio.subscriptions</code> keeps CloudForge from using them.', button('openSettings', 'Open settings'))}
+		</div>
 	</section>
-	<section class="entry">
-		<h3>Agents</h3>
-		${row(`<strong>CloudForge Agents (multi-agent window)</strong> ${agentsBadge}`, agentsDetail, button('openAgents', 'Open CloudForge Agents'))}
-		${row('<strong>Model for the other agents</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. It writes the parts of a whole project and works for the agents that take a part of the work. They work at the same time, so a faster model helps here.`, button('helperModel', 'Change'))}
-		${row('<strong>Your own agents</strong>', `${state.ownAgents?.length ? `${state.ownAgents.map(escapeHtml).join(', ')}.` : 'None yet.'} Each one is a Markdown file with instructions.`, button('addAgent', 'Add an agent') + button('agentsFolder', 'Open the folder'))}
+	<section class="entry surface-section">
+		<div class="section-head"><h3>Agents</h3></div>
+		<div class="surface-card">
+			${row(`<strong>CloudForge Agents (multi-agent window)</strong> ${agentsBadge}`, agentsDetail, button('openAgents', 'Open CloudForge Agents'))}
+			${row('<strong>Model for the other agents</strong>', `${state.helper ? escapeHtml(state.helper) : 'The model of the chat'}. It writes the parts of a whole project and works for the agents that take a part of the work. They work at the same time, so a faster model helps here.`, button('helperModel', 'Change'))}
+			${row('<strong>Your own agents</strong>', `${state.ownAgents?.length ? `${state.ownAgents.map(escapeHtml).join(', ')}.` : 'None yet.'} Each one is a Markdown file with instructions.`, button('addAgent', 'Add an agent') + button('agentsFolder', 'Open the folder'))}
+		</div>
 	</section>`;
 }
 
@@ -1185,10 +1187,17 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		: state.skills.filter(s => s.category === state.skillCategoryFilter);
 
 	const onAgents = AGENT_TABS.has(state.activeTab);
+	const navIcons: Readonly<Partial<Record<LearningStudioTab, string>>> = {
+		models: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="6" cy="6" r="1.2" fill="currentColor"/><circle cx="10" cy="6" r="1.2" fill="currentColor"/><circle cx="6" cy="10" r="1.2" fill="currentColor"/><circle cx="10" cy="10" r="1.2" fill="currentColor"/></svg>',
+		preferences: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.5" fill="var(--vscode-sideBar-background)" stroke="currentColor" stroke-width="1.2"/><circle cx="10.5" cy="8" r="1.5" fill="var(--vscode-sideBar-background)" stroke="currentColor" stroke-width="1.2"/><circle cx="7" cy="11.5" r="1.5" fill="var(--vscode-sideBar-background)" stroke="currentColor" stroke-width="1.2"/></svg>',
+		parts: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 13 5v6l-5 2.8L3 11V5l5-2.8Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 8v5.8M8 8 13 5M8 8 3 5" stroke="currentColor" stroke-width="1.2"/></svg>',
+		agents: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11" cy="6.2" r="1.7" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2 13c.4-2.1 1.7-3.2 3.5-3.2S8.6 10.9 9 13M9.5 12.8c.3-1.4 1.2-2.2 2.4-2.2 1 0 1.8.6 2.1 1.7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>'
+	};
 	const navItem = (tab: LearningStudioTab, label: string, count?: number): string => {
 		const active = state.activeTab === tab ? ' aria-current="page" class="nav-btn active"' : ' class="nav-btn"';
 		const pill = count ? `<span class="nav-count">${count}</span>` : '';
-		return `<button type="button" data-action="switchTab" data-tab="${tab}"${active}><span>${escapeHtml(label)}</span>${pill}</button>`;
+		const icon = navIcons[tab] ? `<span class="nav-icon">${navIcons[tab]}</span>` : '';
+		return `<button type="button" data-action="switchTab" data-tab="${tab}"${active}><span class="nav-label">${icon}<span>${escapeHtml(label)}</span></span>${pill}</button>`;
 	};
 
 	let bodyHtml = '';
@@ -1357,39 +1366,47 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 		const moreProviders = cloudProviders.filter(p => p.popular === false);
 		const connectedAccounts = (state.aiConnections?.accounts ?? []).filter(a => a.connected && !a.problem);
 		const connectedProviders = providers.filter(p => p.connected && (p.kind !== 'local' || p.modelCount > 0));
-		const renderProviderRow = (p: AiProviderView): string => {
+		const renderProviderRow = (p: AiProviderView, compact = false): string => {
 			const primaryLabel = p.authKind === 'none'
 				? 'Scan local models'
 				: p.authKind === 'githubOAuth'
-					? (p.connected ? 'Reconnect GitHub' : 'Sign in with GitHub')
+					? (p.connected ? 'Reconnect' : 'Sign in with GitHub')
 					: (p.connected ? 'Update API key' : '+ Connect');
 			const disconnectBtn = p.authKind === 'apiKey' && p.connected
 				? `<button type="button" class="ghost-btn" data-action="disconnectAiProvider" data-id="${escapeHtml(p.id)}">Disconnect</button>`
 				: '';
-			const chooseBtn = p.id === 'openrouter' && p.connected ? '<button type="button" class="ghost-btn" data-action="chooseOpenRouterModels">Choose models</button>' : '';
 			const authTag = p.authKind === 'none' ? 'Local' : p.authKind === 'githubOAuth' ? 'GitHub' : 'API key';
-			const statusBadgeHtml = p.connected
-				? `<span class="badge" style="--badge-color:#16A34A">Connected</span> <span class="badge" style="--badge-color:#6B7280">${authTag}</span>`
-				: `<span class="badge" style="--badge-color:#6B7280">Not connected</span>`;
+			const recommended = !p.connected && p.id === 'openrouter' ? ' <span class="soft-pill">Recommended</span>' : '';
+			const statusPill = p.connected
+				? ` <span class="soft-pill ok">${authTag}</span>${p.modelCount > 0 ? ` <span class="soft-pill">${p.modelCount} models</span>` : ''}`
+				: recommended;
+			const subtitle = compact
+				? escapeHtml(p.description)
+				: `${escapeHtml(p.description)}${p.connected && p.kind === 'local' ? ` · <code>${escapeHtml(p.baseUrl)}</code>` : ''}`;
 			return `
 				<div class="provider-row">
-					<div>
-						<strong>${escapeHtml(p.name)}</strong> ${statusBadgeHtml}
-						<div class="meta">${escapeHtml(p.description)}${p.connected && p.modelCount > 0 ? ` · ${p.modelCount} models` : ''}</div>
-						<div class="meta">${escapeHtml(p.authDetail)} · <code>${escapeHtml(p.baseUrl)}</code></div>
+					<div class="prov-main">
+						<span class="prov-icon">${providerIconSvg(p.id)}</span>
+						<div class="prov-copy">
+							<div><strong>${escapeHtml(p.name)}</strong>${statusPill}</div>
+							<div class="meta">${subtitle}</div>
+						</div>
 					</div>
 					<div class="row-actions-inline">
-						<button type="button" class="${p.connected ? 'ghost-btn' : 'primary-btn'}" data-action="connectAiProvider" data-id="${escapeHtml(p.id)}">${escapeHtml(primaryLabel)}</button>
-						${chooseBtn}${disconnectBtn}
+						<button type="button" class="ghost-btn" data-action="connectAiProvider" data-id="${escapeHtml(p.id)}">${escapeHtml(primaryLabel)}</button>
+						${disconnectBtn}
 					</div>
 				</div>`;
 		};
 		const connectedSummaryRows = [
 			...connectedAccounts.map(a => `
 				<div class="provider-row">
-					<div>
-						<strong>${escapeHtml(a.name)}</strong> <span class="badge" style="--badge-color:#16A34A">Account</span>
-						<div class="meta">${a.label ? `Signed in as ${escapeHtml(a.label)}` : 'Connected via sign-in'}</div>
+					<div class="prov-main">
+						<span class="prov-icon">${providerIconSvg(a.id)}</span>
+						<div class="prov-copy">
+							<div><strong>${escapeHtml(a.name)}</strong> <span class="soft-pill ok">Account</span></div>
+							<div class="meta">${a.label ? `Signed in as ${escapeHtml(a.label)}` : 'Connected via sign-in'}</div>
+						</div>
 					</div>
 					<div class="row-actions-inline">
 						${a.id === 'chatgpt' ? '<button type="button" class="ghost-btn" data-action="aiConnection" data-id="disconnectChatGPT">Disconnect</button>'
@@ -1399,62 +1416,63 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 							: ''}
 					</div>
 				</div>`),
-			...connectedProviders.map(renderProviderRow)
+			...connectedProviders.map(p => renderProviderRow(p, true))
 		];
 		const connectedCard = connectedSummaryRows.length > 0
-			? `<section class="entry">
-				<div class="entry-head">
-					<div>
-						<h3>Connected providers</h3>
-						<div class="meta">${connectedSummaryRows.length} active connection(s) ready across Workbench AI, Canvas AI, and CloudForge Agent.</div>
-					</div>
+			? `<section class="entry surface-section">
+				<div class="section-head">
+					<h3>Connected providers</h3>
 					<button type="button" class="ghost-btn" data-action="switchTab" data-tab="preferences">Preferences</button>
 				</div>
-				${connectedSummaryRows.join('')}
+				<div class="surface-card">${connectedSummaryRows.join('')}</div>
 			</section>`
 			: '';
 		const moreHtml = moreProviders.length > 0
 			? `<details id="more-providers" class="more-providers">
 				<summary class="more-link">Show more providers (${moreProviders.length})</summary>
-				<div class="more-list">${moreProviders.map(renderProviderRow).join('')}</div>
+				<div class="surface-card more-list">${moreProviders.map(p => renderProviderRow(p, true)).join('')}</div>
 			</details>`
 			: '';
 		const customListHtml = customModels.length === 0
-			? '<p class="muted">For vLLM, llama.cpp or any other address that speaks the OpenAI or Anthropic format.</p>'
+			? '<p class="muted" style="margin:0;padding:12px 14px">For vLLM, llama.cpp or any other address that speaks the OpenAI or Anthropic format.</p>'
 			: customModels.map(m => `
-				<div class="grant-row">
-					<div>
-						<strong>${escapeHtml(m.name)}</strong> (<code>${escapeHtml(m.id)}</code>)
-						<div class="meta">${escapeHtml(m.providerId)}${m.baseUrl ? ` · <code>${escapeHtml(m.baseUrl)}</code>` : ''} · ${m.maxInputTokens.toLocaleString()} ctx${m.toolCalling ? ' · tool calling' : ''}</div>
+				<div class="provider-row">
+					<div class="prov-main">
+						<span class="prov-icon">${providerIconSvg(m.providerId)}</span>
+						<div class="prov-copy">
+							<div><strong>${escapeHtml(m.name)}</strong> <code>${escapeHtml(m.id)}</code></div>
+							<div class="meta">${escapeHtml(m.providerId)}${m.baseUrl ? ` · <code>${escapeHtml(m.baseUrl)}</code>` : ''} · ${m.maxInputTokens.toLocaleString()} ctx${m.toolCalling ? ' · tool calling' : ''}</div>
+						</div>
 					</div>
 					<button type="button" class="ghost-btn danger" data-action="removeCustomModel" data-provider="${escapeHtml(m.providerId)}" data-id="${escapeHtml(m.id)}">Remove</button>
 				</div>`).join('');
 		bodyHtml = `
-			${connectedCard}
-			${state.aiConnections ? renderAiConnections(state.aiConnections) : ''}
-			<section class="entry">
-				<div class="entry-head">
-					<div>
-						<h3>Popular providers</h3>
-						<div class="meta">Connect with an API key or GitHub sign-in. Keys are stored encrypted on this computer.</div>
-					</div>
-					<button type="button" class="ghost-btn" data-action="openAiSettings">All AI settings</button>
+			<header class="page-head">
+				<div>
+					<h2>Providers</h2>
+					<p class="page-sub">Connect and manage model providers. Every connected model appears in the bottom chat picker with instant provider filtering.</p>
 				</div>
-				${popularProviders.map(renderProviderRow).join('')}
+				<button type="button" class="ghost-btn" data-action="openAiSettings">All AI settings</button>
+			</header>
+			${connectedCard}
+			<section class="entry surface-section">
+				<div class="section-head"><h3>Popular providers</h3></div>
+				<div class="surface-card">${popularProviders.map(p => renderProviderRow(p, true)).join('')}</div>
 				${moreHtml}
 			</section>
-			<section class="entry">
-				<div class="entry-head">
+			${state.aiConnections ? renderAiConnections(state.aiConnections) : ''}
+			<section class="entry surface-section">
+				<div class="section-head">
 					<h3>On this computer</h3>
 					<button type="button" class="ghost-btn" data-action="scanLocalModels" title="Looks for running Ollama and LM Studio models">Scan Ollama &amp; LM Studio</button>
 				</div>
-				${localProviders.map(renderProviderRow).join('')}
+				<div class="surface-card">${localProviders.map(p => renderProviderRow(p)).join('')}</div>
 			</section>
-			<section class="entry">
-				<h3>Added by hand</h3>
-				${customListHtml}
-				<details class="add-model"><summary>Add a model</summary>
-				<form id="custom-model-form" class="form-grid">
+			<section class="entry surface-section">
+				<div class="section-head"><h3>Custom endpoints</h3></div>
+				<div class="surface-card">${customListHtml}</div>
+				<details class="add-model"><summary class="more-link">+ Add custom model</summary>
+				<form id="custom-model-form" class="form-grid surface-card" style="padding:14px">
 					<label>Model ID<input name="id" type="text" maxlength="128" placeholder="e.g. qwen2.5-coder:14b or gpt-4.1" required></label>
 					<label>Display name<input name="name" type="text" maxlength="100" placeholder="e.g. Qwen 2.5 Coder 14B (Local)"></label>
 					<label class="full">Address (HTTPS, or HTTP on this computer)<input name="baseUrl" type="url" maxlength="512" value="http://127.0.0.1:11434/v1" required></label>
@@ -1486,36 +1504,45 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 				</select>
 			</div>`;
 		bodyHtml = `
-			<section class="entry">
-				<div class="entry-head">
-					<div>
-						<h3>Agent behavior</h3>
-						<div class="meta">How Workbench AI and Canvas AI act on your architecture and follow-up messages.</div>
-					</div>
-					<button type="button" class="ghost-btn" data-action="openAiSettings">All VS Code AI settings</button>
+			<header class="page-head">
+				<div>
+					<h2>Preferences</h2>
+					<p class="page-sub">Control how Workbench AI, Canvas AI, and background model discovery behave.</p>
 				</div>
-				${toggleRow('applyDirectly', 'Apply additive changes directly on canvas', 'Adds new blocks right away with an Undo card instead of pausing for confirmation. Removals and edits still ask first.', prefs.applyDirectly)}
-				${toggleRow('autoApprove', 'Auto-accept safe agent permissions', 'Lets read and build steps run without prompting on every tool call. Sensitive actions still require approval.', prefs.autoApprove)}
-				${selectRow('followUps', 'Follow-up behavior', 'What happens when you send another message while an agent is still working.', prefs.followUps, [['wait', 'Queue until current step finishes'], ['now', 'Steer immediately before next step']])}
-				${toggleRow('useDocuments', 'Include project documents as context', 'Searches your architecture notes and docs automatically when answering questions or building.', prefs.useDocuments)}
-				${toggleRow('documentDesigns', 'Generate architecture documentation pages', 'Lets the agent draft summary pages alongside newly built designs.', prefs.documentDesigns)}
+				<button type="button" class="ghost-btn" data-action="openAiSettings">All VS Code AI settings</button>
+			</header>
+			<section class="entry surface-section">
+				<div class="section-head"><h3>Agent behavior</h3></div>
+				<div class="surface-card">
+					${toggleRow('applyDirectly', 'Apply additive changes directly on canvas', 'Adds new blocks right away with an Undo card instead of pausing for confirmation. Removals and edits still ask first.', prefs.applyDirectly)}
+					${toggleRow('autoApprove', 'Auto-accept safe agent permissions', 'Lets read and build steps run without prompting on every tool call. Sensitive actions still require approval.', prefs.autoApprove)}
+					${selectRow('followUps', 'Follow-up behavior', 'What happens when you send another message while an agent is still working.', prefs.followUps, [['wait', 'Queue until current step finishes'], ['now', 'Steer immediately before next step']])}
+					${toggleRow('useDocuments', 'Include project documents as context', 'Searches your architecture notes and docs automatically when answering questions or building.', prefs.useDocuments)}
+					${toggleRow('documentDesigns', 'Generate architecture documentation pages', 'Lets the agent draft summary pages alongside newly built designs.', prefs.documentDesigns)}
+				</div>
 			</section>
-			<section class="entry">
-				<h3>Notifications &amp; interface</h3>
-				${toggleRow('notify', 'Agent notifications', 'Shows a notification when an agent finishes a build or needs an answer.', prefs.notify)}
-				${toggleRow('statusBar', 'Show AI status in the status bar', 'Displays the active AI model and quick status in the bottom bar.', prefs.statusBar)}
-				${toggleRow('titleBar', 'Show AI button in the title bar', 'Keeps the quick AI Studio toggle visible in the workbench title bar.', prefs.titleBar)}
+			<section class="entry surface-section">
+				<div class="section-head"><h3>Notifications &amp; interface</h3></div>
+				<div class="surface-card">
+					${toggleRow('notify', 'Agent notifications', 'Shows a notification when an agent finishes a build or needs an answer.', prefs.notify)}
+					${toggleRow('statusBar', 'Show AI status in the status bar', 'Displays the active AI model and quick status in the bottom bar.', prefs.statusBar)}
+					${toggleRow('titleBar', 'Show AI button in the title bar', 'Keeps the quick AI Studio toggle visible in the workbench title bar.', prefs.titleBar)}
+				</div>
 			</section>
-			<section class="entry">
-				<h3>Engine &amp; model discovery</h3>
-				${toggleRow('subscriptions', 'Allow subscription sign-ins', 'Enables Claude Code, ChatGPT (Codex), Google AI Ultra, GitHub Copilot, and OpenCode accounts.', prefs.subscriptions)}
-				${toggleRow('startInBackground', 'Keep AI engine warm in background', 'Starts the local AI engine when an architecture opens so your first chat responds immediately.', prefs.startInBackground)}
-				${toggleRow('autoDiscoverLocal', 'Auto-discover local Ollama &amp; LM Studio models', 'Scans 127.0.0.1:11434 and 127.0.0.1:1234 automatically for installed local models.', prefs.autoDiscoverLocal)}
+			<section class="entry surface-section">
+				<div class="section-head"><h3>Engine &amp; model discovery</h3></div>
+				<div class="surface-card">
+					${toggleRow('subscriptions', 'Allow subscription sign-ins', 'Enables Claude Code, ChatGPT (Codex), Google AI Ultra, GitHub Copilot, and OpenCode accounts.', prefs.subscriptions)}
+					${toggleRow('startInBackground', 'Keep AI engine warm in background', 'Starts the local AI engine when an architecture opens so your first chat responds immediately.', prefs.startInBackground)}
+					${toggleRow('autoDiscoverLocal', 'Auto-discover local Ollama &amp; LM Studio models', 'Scans 127.0.0.1:11434 and 127.0.0.1:1234 automatically for installed local models.', prefs.autoDiscoverLocal)}
+				</div>
 			</section>
-			<section class="entry">
-				<h3>OpenRouter</h3>
-				${selectRow('openRouterRouting', 'Provider routing', 'How OpenRouter picks between model hosts when several offer the same model.', prefs.openRouterRouting, [['balanced', 'Balanced (OpenRouter decides)'], ['fastest', 'Fastest throughput'], ['cheapest', 'Lowest price']])}
-				${toggleRow('openRouterPrivateOnly', 'Zero-data-retention providers only', 'Restricts OpenRouter requests to hosts that do not log or train on prompts.', prefs.openRouterPrivateOnly)}
+			<section class="entry surface-section">
+				<div class="section-head"><h3>OpenRouter</h3></div>
+				<div class="surface-card">
+					${selectRow('openRouterRouting', 'Provider routing', 'How OpenRouter picks between model hosts when several offer the same model.', prefs.openRouterRouting, [['balanced', 'Balanced (OpenRouter decides)'], ['fastest', 'Fastest throughput'], ['cheapest', 'Lowest price']])}
+					${toggleRow('openRouterPrivateOnly', 'Zero-data-retention providers only', 'Restricts OpenRouter requests to hosts that do not log or train on prompts.', prefs.openRouterPrivateOnly)}
+				</div>
 			</section>`;
 	} else if (state.activeTab === 'parts') {
 		bodyHtml = state.aiConnections?.parts ? renderAgentParts(state.aiConnections.parts) : '<p class="muted">Reading the list of skills and tools.</p>';
@@ -1771,6 +1798,25 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 	.check-btn { border: 0; background: transparent; color: var(--vscode-foreground); cursor: pointer; font-size: 14px; padding: 0 4px; }
 	.note-card { padding: 8px 0; border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.15)); }
 	.note-card h4 { margin: 0 0 4px; font-size: 13px; }
+	.nav-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+	.nav-icon { flex: none; width: 15px; height: 15px; display: grid; place-items: center; opacity: 0.78; }
+	.nav-icon svg { width: 15px; height: 15px; }
+	.nav-btn.active .nav-icon { opacity: 1; }
+	.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 22px; }
+	.page-head h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+	.page-sub { margin: 0; font-size: 13px; color: var(--vscode-descriptionForeground); max-width: 62ch; }
+	.surface-section { padding: 0; border-bottom: 0; margin-bottom: 22px; }
+	.section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+	.section-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--vscode-foreground); }
+	.surface-card { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.22)); border-radius: 10px; background: color-mix(in srgb, var(--vscode-foreground) 3%, var(--vscode-editor-background)); overflow: hidden; }
+	.surface-card .provider-row { padding: 12px 14px; border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.14)); }
+	.surface-card .provider-row:first-child { border-top: 0; }
+	.prov-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+	.prov-icon { flex: none; width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: color-mix(in srgb, var(--vscode-foreground) 7%, transparent); color: var(--vscode-foreground); }
+	.prov-icon svg { width: 16px; height: 16px; }
+	.prov-copy { min-width: 0; }
+	.soft-pill { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 500; background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent); color: var(--vscode-descriptionForeground); vertical-align: middle; }
+	.soft-pill.ok { background: color-mix(in srgb, #16A34A 18%, transparent); color: color-mix(in srgb, #16A34A 55%, var(--vscode-foreground)); }
 	.provider-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.15)); }
 	.row-actions-inline { display: flex; gap: 6px; flex-shrink: 0; }
 	.entry-head > .ghost-btn, .entry-head > h3 { flex-shrink: 0; }
@@ -1876,7 +1922,7 @@ export function buildLearningStudioHtml(state: LearningStudioViewState, nonce: s
 			vscode.postMessage({ type: 'exportStudyGuide' });
 		} else if (action === 'connectAiProvider' || action === 'disconnectAiProvider') {
 			vscode.postMessage({ type: action, providerId: target.getAttribute('data-id') });
-		} else if (action === 'scanLocalModels' || action === 'chooseOpenRouterModels') {
+		} else if (action === 'scanLocalModels') {
 			vscode.postMessage({ type: action });
 		} else if (action === 'aiConnection') {
 			vscode.postMessage({ type: 'aiConnection', action: target.getAttribute('data-id') });

@@ -439,8 +439,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 	}
 
 	private offeredOpenRouter(): OpenRouterModel[] {
-		const { chosen, privateOnly } = this.openRouterSettings();
-		return offeredModels(this.openRouter.models, chosen, privateOnly);
+		const { privateOnly } = this.openRouterSettings();
+		return offeredModels(this.openRouter.models, [], privateOnly);
 	}
 
 	/** Asks an older Ollama, whose model list has no capabilities, about each model. */
@@ -521,8 +521,8 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			const read = await this.readOpenRouter();
 			this.notifyChanged();
 			return read
-				? l10n.t('Connected OpenRouter. {0} models are in the model lists. Filter them with "Choose models".', this.offeredOpenRouter().length)
-				: l10n.t('The key is saved, but OpenRouter did not send its model list. Check the key and that this computer is online, then choose "Choose models".');
+				? l10n.t('Connected OpenRouter. {0} models are ready in the model picker.', this.offeredOpenRouter().length)
+				: l10n.t('The key is saved, but OpenRouter did not send its model list. Check the key and that this computer is online.');
 		}
 		this.notifyChanged();
 		return l10n.t('Connected {0}. Models are now available in VS Code Chat & Agent View.', provider.name);

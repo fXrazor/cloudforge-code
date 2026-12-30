@@ -538,6 +538,10 @@ test('providers view groups connected, popular, and more providers, and preferen
 	assert.match(html, /Show more providers \(1\)/);
 	assert.ok(html.includes('Vercel AI Gateway'));
 	assert.ok(html.includes('Groq'));
+	assert.ok(html.includes('class="surface-card"'));
+	assert.ok(html.includes('class="prov-icon"'));
+	assert.ok(!html.includes('chooseOpenRouterModels') && !html.includes('Choose models'));
+	assert.equal(parseLearningStudioMessage({ type: 'chooseOpenRouterModels' }), undefined);
 
 	const prefsHtml = buildLearningStudioHtml({
 		activeTab: 'preferences',

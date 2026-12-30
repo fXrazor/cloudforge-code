@@ -125,8 +125,13 @@ function fail(res: ServerResponse, status: number, message: string): void {
 		res.end();
 		return;
 	}
+	// CloudForge already retried transient 429s once in providerRuntime.ts; mark exhausted rate limits as
+	// insufficient_quota so OpenCode fails fast and shows "Change model" instead of looping 10 more times (~84s).
+	const error = status === 429
+		? { message, type: 'insufficient_quota', code: 'insufficient_quota' }
+		: { message, type: status === 401 ? 'authentication_error' : 'invalid_request_error' };
 	res.writeHead(status, { 'content-type': 'application/json' });
-	res.end(JSON.stringify({ error: { message, type: status === 401 ? 'authentication_error' : 'invalid_request_error' } }));
+	res.end(JSON.stringify({ error }));
 }
 
 async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string, LanguageModelChat> }> {

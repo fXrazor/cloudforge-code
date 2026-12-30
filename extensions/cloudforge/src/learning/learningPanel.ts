@@ -912,12 +912,6 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 						return refreshAiViewsAndRender();
 					});
 					break;
-				case 'chooseOpenRouterModels':
-					void aiManager.chooseOpenRouterModels().then(result => {
-						statusMessage = result ?? statusMessage;
-						return refreshAiViewsAndRender();
-					});
-					break;
 				case 'aiConnection':
 					void commands.executeCommand('cloudforge.aiStudio.connection', msg.action);
 					break;
@@ -1023,8 +1017,7 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 		commands.registerCommand('_cloudforge.otherOpenRouterModels', () => aiManager.otherOpenRouterModels()),
 		commands.registerCommand('_cloudforge.addOpenRouterModel', (id: string) => aiManager.addOpenRouterModel(id)),
 		commands.registerCommand('_cloudforge.connectAiProvider', async (providerId: string) => {
-			const provider = (await aiManager.getProviderViews()).find(view => view.id === providerId);
-			const result = await (provider?.id === 'openrouter' && provider.connected ? aiManager.chooseOpenRouterModels() : aiManager.connectProvider(providerId));
+			const result = await aiManager.connectProvider(providerId);
 			if (result) { void window.showInformationMessage(result); }
 			await refreshAiViewsAndRender();
 		}),
