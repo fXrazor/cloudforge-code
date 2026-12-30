@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Free stays visible on CloudForge models in Agents, 30 December 2026
+
+The Agents model list cuts off the end of a long name, and a CloudForge model name did not say when it was free. A free model is now sent to the Agents engine as `Free · AionLabs: Aion-3.0 (OpenRouter)`, so the word is at the front of the row. Paid prices are not added. The workbench model list is unchanged. The Agents row also keeps a Free chip that does not shrink, in `cloudforge-orca` on `fXrazor/agents-model-list-layout`. Restart CloudForge Agents to see the names. The chip and the wider list show after the next Agents build. No installer.
+
 ## Wider chat model picker, 30 December 2026
 
 The model control in chat was too narrow, so a name such as `opencode/Muse Ember 1.1 Free` was cut off before Free. The same width change is in AI Studio here and in CloudForge Agents (`cloudforge-orca`, branch `fXrazor/wider-model-picker`).

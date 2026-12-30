@@ -292,8 +292,13 @@ export function chosenAgent(wanted: string | undefined, agents: readonly { reado
 	return agents.find(agent => agent.id === 'architect')?.id ?? (settled ? agents[0]?.id : wanted ?? 'architect');
 }
 
+/** The name CloudForge Agents shows. Free stays at the front, because that list cuts off the end of a long name. */
+export function engineModelName(model: BridgeModel): string {
+	return model.price === 'Free' && !/\bfree\b/i.test(model.name) ? `Free · ${model.name}` : model.name;
+}
+
 /** The engine `providers` entry for the bridge. The engine only lists it once `BRIDGE_KEY_ENV` is set. */
-export function bridgeProviderConfig(baseURL: string, models: readonly BridgeModel[]): Record<string, unknown> {
+export function bridgeProviderConfig(baseURL: string, models: readonly BridgeModel[], options?: { readonly markFree?: boolean }): Record<string, unknown> {
 	return {
 		[BRIDGE_PROVIDER_ID]: {
 			name: 'CloudForge models',
@@ -301,7 +306,7 @@ export function bridgeProviderConfig(baseURL: string, models: readonly BridgeMod
 			package: '@opencode/ai/providers/openai-compatible',
 			settings: { baseURL },
 			models: Object.fromEntries(models.map(model => [model.key, {
-				name: model.name,
+				name: options?.markFree ? engineModelName(model) : model.name,
 				capabilities: { tools: model.tools !== false, input: model.pictures ? ['text', 'image'] : ['text'], output: ['text'] },
 				limit: { context: Math.max(model.maxInputTokens, 4096), output: Math.max(model.maxOutputTokens, 1024) }
 			}]))
