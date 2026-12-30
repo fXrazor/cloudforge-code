@@ -83,17 +83,21 @@ test('ag-ui: hub streams RUN_STARTED, TOOL_CALL_*, STATE_SNAPSHOT, STATE_DELTA, 
 	assert.ok(events.some(e => e.type === 'STATE_SNAPSHOT' && e.snapshot?.nodes['azurerm_managed_disk.d1']?.x === 600));
 	assert.ok(events.some(e => e.type === 'RUN_FINISHED'));
 
-	// Subsequent Workbench own `edit` emits incremental STATE_DELTA (not a full snapshot).
+	// Subsequent Workbench own `edit` emits incremental STATE_DELTA and strips base64 `_image` from SSE broadcasts.
 	events.length = 0;
 	const edited = await hub.executeCall(
-		{ agent: 'CloudForge AI Studio', own: true, live: false, archKey: 'hub', request: { op: 'edit', note: 'Move disk', edits: [{ do: 'move' }] } },
+		{ agent: 'CloudForge AI Studio', own: true, live: false, archKey: 'hub', request: { op: 'edit', note: 'Move disk', edits: [{ do: 'move' }], picture: true } },
 		async () => ({
 			applied: true,
 			remainingHardToRead: 0,
-			now: [{ on: 'azurerm_managed_disk.d1', x: 240, y: 120, width: 48, height: 48 }]
+			now: [{ on: 'azurerm_managed_disk.d1', x: 240, y: 120, width: 48, height: 48 }],
+			_image: { data: 'UklGRg==', mimeType: 'image/webp' }
 		})
 	);
 	assert.equal(edited.applied, true);
+	assert.deepEqual(edited._image, { data: 'UklGRg==', mimeType: 'image/webp' });
+	const toolResultEvent = events.find(e => e.type === 'TOOL_CALL_RESULT');
+	assert.ok(toolResultEvent && toolResultEvent.content?.includes('"hasImage":true') && !toolResultEvent.content?.includes('UklGRg=='));
 	const deltaEvent = events.find(e => e.type === 'STATE_DELTA');
 	assert.ok(deltaEvent && Array.isArray(deltaEvent.delta));
 	assert.ok(deltaEvent!.delta.some(op => typeof op !== 'string' && op.path === '/nodes/azurerm_managed_disk.d1' && op.op === 'replace'));
@@ -109,7 +113,7 @@ test('ag-ui: hub streams RUN_STARTED, TOOL_CALL_*, STATE_SNAPSHOT, STATE_DELTA, 
 	unsubLate();
 });
 
-test('ag-ui: discovery file supports multiple windows, path normalization, and payload validation', async () => {
+test('ag-ui: discovery file prunes dead PIDs, deduplicates by PID, and normalizes Windows paths', async () => {
 	assert.equal(sameFolderPath('\\\\?\\E:\\Projects\\Arch 2\\', 'e:/projects/arch 2'), true);
 	assert.equal(normalizeFolderPath('E:\\A\\B\\'), 'e:/a/b');
 	assert.equal(parseAgUiCanvasCall({ request: { op: 'invalid' } }), undefined);
@@ -118,25 +122,26 @@ test('ag-ui: discovery file supports multiple windows, path normalization, and p
 	const root = mkdtempSync(path.join(tmpdir(), 'cf-agui-'));
 	try {
 		const file = agUiDiscoveryFile(root);
+		// Register a dead PID first, then the current live PID: dead entry is pruned automatically.
 		await registerAgUiEndpoint(file, {
 			url: 'http://127.0.0.1:41001/ag-ui/canvas/call',
 			eventsUrl: 'http://127.0.0.1:41001/ag-ui/canvas/events',
 			stateUrl: 'http://127.0.0.1:41001/ag-ui/canvas/state',
-			token: 'token-window-one-123456',
-			pid: 1001,
-			folder: 'E:\\Proj\\Arch1'
+			token: 'token-dead-window-123456',
+			pid: 999999,
+			folder: 'E:\\Proj\\Dead'
 		});
 		await registerAgUiEndpoint(file, {
 			url: 'http://127.0.0.1:41002/ag-ui/canvas/call',
 			eventsUrl: 'http://127.0.0.1:41002/ag-ui/canvas/events',
 			stateUrl: 'http://127.0.0.1:41002/ag-ui/canvas/state',
-			token: 'token-window-two-123456',
-			pid: 1002,
+			token: 'token-live-window-123456',
+			pid: process.pid,
 			folder: 'E:\\Proj\\Arch2'
 		});
-		await unregisterAgUiEndpoint(file, 'token-window-one-123456');
 		assert.equal(existsSync(file), true);
-		await unregisterAgUiEndpoint(file, 'token-window-two-123456');
+		// Unregistering the only live PID removes the file because the dead PID was already pruned.
+		await unregisterAgUiEndpoint(file, 'token-live-window-123456');
 		assert.equal(existsSync(file), false);
 	} finally {
 		rmSync(root, { recursive: true, force: true });

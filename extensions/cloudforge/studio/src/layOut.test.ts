@@ -68,10 +68,11 @@ test('an agent is told what is hard to read, with the edit that puts it right', 
 	assert.ok(over.hardToRead >= 1); assert.match(over.note!, /one more edit/); const note: BoardItem = { id: 'note', kind: 'note', text: 'Hi', width: 100, height: 100, positions: at(place(sample, icons[0].id).x, place(sample, icons[0].id).y), members: [] };
 	assert.match(JSON.stringify(ask({ op: 'look', words: 'note' }, { ...sample, items: [note] }).answer.layout), /“Hi” \(note\) lies on/);
 
-	// Whole-canvas lay_out (`on: "all"`) fixes overlaps without needing a container address.
+	// Whole-canvas lay_out (`on: "all"`) fixes overlaps without needing a container address and reports touched coords for AG-UI deltas.
 	const allFixed = ask({ op: 'edit', note: 'Tidy all', edits: [{ do: 'lay_out', on: 'all' }] }, messy);
 	assert.equal(allFixed.answer.applied, true, JSON.stringify(allFixed.answer));
 	assert.equal(allFixed.answer.remainingHardToRead, 0);
+	assert.ok(Array.isArray(allFixed.answer.now) && (allFixed.answer.now as unknown[]).length > 0);
 });
 
 test('data disks and attachments visually group into their VM subnet, and cross-container overlaps are caught', () => {

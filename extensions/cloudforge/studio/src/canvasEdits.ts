@@ -368,7 +368,12 @@ const runs: Readonly<Record<string, Run>> = {
 		if (!ids.length) { fail('There are no resources on the canvas to lay out.'); }
 		const names = whole ? 'the whole canvas' : list(ids.map(id => editor.name(id)));
 		for (const id of ids) { editor.resource(id); }
+		const before = new Map(editor.architecture.resources.map(r => [r.id, `${r.positions.visual.x},${r.positions.visual.y},${r.visualParentId ?? ''},${r.containerSize?.width ?? ''},${r.containerSize?.height ?? ''}`]));
 		editor.canvas({ kind: 'layOut', ids }, `${names} already ${!whole && ids.length > 1 ? 'stand' : 'stands'} like that, or something in it is locked.`);
+		for (const r of editor.architecture.resources) {
+			const after = `${r.positions.visual.x},${r.positions.visual.y},${r.visualParentId ?? ''},${r.containerSize?.width ?? ''},${r.containerSize?.height ?? ''}`;
+			if (before.get(r.id) !== after) { editor.touched.add(r.id); }
+		}
 		editor.say(`Lay out ${names} by what uses what`);
 	},
 	tidy_tables(editor, { on }) { const ids = on as string[] | undefined ?? editor.architecture.items.filter(item => item.table).map(item => item.id); editor.canvas({ kind: 'tidyTables', ids }, 'There are no two tables that need it.'); editor.say(`Lay out ${schemaSize(ids.length, 0)} by their relations`); },

@@ -1260,7 +1260,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.startBridge().catch(() => undefined),
 			this.folderOf(graph).catch(() => undefined)
 		]);
-		if (this.dead || !bridge) { return; }
+		const live = this.host.getGraph();
+		if (this.dead || !bridge || !live || live.workspaceId !== graph.workspaceId || live.architectureId !== graph.architectureId) { return; }
 		this.agUiFolder = folder;
 		this.agUiToken = bridge.key;
 		await registerAgUiEndpoint(agUiDiscoveryFile(this.dataRoot()), {

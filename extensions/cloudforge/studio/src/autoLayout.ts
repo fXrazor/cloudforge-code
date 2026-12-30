@@ -83,7 +83,12 @@ const typeOf = (resource: Resource) => resourceDefinition(resource).type;
  * the containers it is already in, never across them. Only the visual container changes, never
  * Terraform inheritance.
  */
-export function suggestVisualContainers(architecture: Architecture, pairs: readonly LayoutPair[], movable: (resource: Resource) => boolean = resource => !resource.canvasLocked): Map<string, string> {
+export function suggestVisualContainers(
+	architecture: Architecture,
+	pairs: readonly LayoutPair[],
+	movable: (resource: Resource) => boolean = resource => !resource.canvasLocked,
+	onlyAttachments = false
+): Map<string, string> {
 	const byId = new Map(architecture.resources.map(resource => [resource.id, resource]));
 	const uses = new Map<string, string[]>();
 	const usedBy = new Map<string, number>();
@@ -118,22 +123,24 @@ export function suggestVisualContainers(architecture: Architecture, pairs: reado
 	};
 	const leaves = architecture.resources.filter(resource => !isResourceContainer(resource) && !typeOf(resource).startsWith('kubernetes_') && resource.visualParentId !== null && movable(resource));
 	const top = (id: string) => chain(id).at(-1);
-	// 1. Network attachment: subnets referenced directly. A loose resource (no resource group of its
-	// own) moves only when everything it uses sits under the same top container: a firewall rule that
-	// lists a spoke subnet's address range is not deployed into that subnet.
-	for (const resource of leaves) {
-		const used = uses.get(resource.id) ?? [];
-		const subnets = [...new Set(used.filter(id => { const item = byId.get(id); return !!item && SUBNET_TYPES.has(typeOf(item)) && item.provider === resource.provider; }))];
-		const target = subnets.length === 1 ? subnets[0] : subnets.length > 1 ? commonContainer(subnets) : undefined;
-		if (!target) { continue; }
-		if (!parents.get(resource.id) && used.some(id => parents.get(id) !== undefined || isResourceContainer(byId.get(id)!) ? top(id) !== top(target) : false)) { continue; }
-		accept(resource, target);
-	}
-	// 2. Attachment through a network interface (a VM next to its NIC).
-	for (const resource of leaves) {
-		if (suggestions.has(resource.id)) { continue; }
-		const nics = (uses.get(resource.id) ?? []).filter(id => { const item = byId.get(id); return !!item && /network_interface$|_network_interface$/.test(typeOf(item)); });
-		if (nics.length === 1) { accept(resource, parents.get(nics[0])); }
+	if (!onlyAttachments) {
+		// 1. Network attachment: subnets referenced directly. A loose resource (no resource group of its
+		// own) moves only when everything it uses sits under the same top container: a firewall rule that
+		// lists a spoke subnet's address range is not deployed into that subnet.
+		for (const resource of leaves) {
+			const used = uses.get(resource.id) ?? [];
+			const subnets = [...new Set(used.filter(id => { const item = byId.get(id); return !!item && SUBNET_TYPES.has(typeOf(item)) && item.provider === resource.provider; }))];
+			const target = subnets.length === 1 ? subnets[0] : subnets.length > 1 ? commonContainer(subnets) : undefined;
+			if (!target) { continue; }
+			if (!parents.get(resource.id) && used.some(id => parents.get(id) !== undefined || isResourceContainer(byId.get(id)!) ? top(id) !== top(target) : false)) { continue; }
+			accept(resource, target);
+		}
+		// 2. Attachment through a network interface (a VM next to its NIC).
+		for (const resource of leaves) {
+			if (suggestions.has(resource.id)) { continue; }
+			const nics = (uses.get(resource.id) ?? []).filter(id => { const item = byId.get(id); return !!item && /network_interface$|_network_interface$/.test(typeOf(item)); });
+			if (nics.length === 1) { accept(resource, parents.get(nics[0])); }
+		}
 	}
 	// 2b. Disk attachments sit with their VM, and single-VM disks sit visually beside that VM
 	// inside the same resource group/VPC (refining visual placement only, never Terraform).
@@ -152,13 +159,15 @@ export function suggestVisualContainers(architecture: Architecture, pairs: reado
 		const targetContainer = parents.get(users[0]);
 		if (targetContainer && targetContainer !== parents.get(resource.id)) { accept(resource, targetContainer); }
 	}
-	// 3. Loose resources that configure another resource sit with it.
-	for (const resource of leaves) {
-		if (parents.get(resource.id) || suggestions.has(resource.id)) { continue; }
-		const targets = (uses.get(resource.id) ?? []).map(id => byId.get(id)).filter((item): item is Resource => !!item && item.provider === resource.provider);
-		if (!targets.length) { continue; }
-		const target = [...targets].sort((a, b) => (usedBy.get(a.id) ?? 0) - (usedBy.get(b.id) ?? 0))[0];
-		accept(resource, isResourceContainer(target) ? target.id : parents.get(target.id));
+	if (!onlyAttachments) {
+		// 3. Loose resources that configure another resource sit with it.
+		for (const resource of leaves) {
+			if (parents.get(resource.id) || suggestions.has(resource.id)) { continue; }
+			const targets = (uses.get(resource.id) ?? []).map(id => byId.get(id)).filter((item): item is Resource => !!item && item.provider === resource.provider);
+			if (!targets.length) { continue; }
+			const target = [...targets].sort((a, b) => (usedBy.get(a.id) ?? 0) - (usedBy.get(b.id) ?? 0))[0];
+			accept(resource, isResourceContainer(target) ? target.id : parents.get(target.id));
+		}
 	}
 	return suggestions;
 }
@@ -401,8 +410,8 @@ export function arrangeTogether(architecture: Architecture, ids: readonly string
 export interface ArrangeOptions {
 	/** Top-left corner for the arranged diagram. Default: where the resources start now, or 60,60. */
 	readonly origin?: { x: number; y: number };
-	/** Also move resources into the subnets and containers they attach to (see suggestVisualContainers). */
-	readonly refineContainers?: boolean;
+	/** Also move resources into the subnets and containers they attach to (`'attachments'` refines only data disks & attachments). */
+	readonly refineContainers?: boolean | 'attachments';
 	/** Dependencies to arrange by. Default: from the architecture's lines and references. */
 	readonly pairs?: readonly LayoutPair[];
 }
@@ -416,7 +425,7 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 	const pairs = options.pairs ?? layoutPairs(architecture);
 	let resources = architecture.resources;
 	if (options.refineContainers) {
-		const suggestions = suggestVisualContainers(architecture, pairs);
+		const suggestions = suggestVisualContainers(architecture, pairs, undefined, options.refineContainers === 'attachments');
 		if (suggestions.size) { resources = resources.map(resource => suggestions.has(resource.id) ? { ...resource, visualParentId: suggestions.get(resource.id)! } : resource); }
 	}
 	const current: Architecture = { ...architecture, resources };

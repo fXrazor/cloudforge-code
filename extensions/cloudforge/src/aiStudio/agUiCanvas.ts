@@ -290,7 +290,9 @@ export class AgUiCanvasHub {
 			try {
 				const answer = await run({ agent: payload.agent, request: payload.request });
 				result = answer ?? { applied: false, reason: 'The architecture is not open on the canvas. Ask the person to open it in CloudForge.' };
-				this.emit({ type: 'TOOL_CALL_RESULT', timestamp: Date.now(), threadId, runId, toolCallId, content: JSON.stringify(result) });
+				// Keep SSE broadcasts lean: strip raw base64 screenshots while preserving them in the HTTP return value.
+				const sseSummary = '_image' in result ? { ...result, _image: undefined, hasImage: true } : result;
+				this.emit({ type: 'TOOL_CALL_RESULT', timestamp: Date.now(), threadId, runId, toolCallId, content: JSON.stringify(sseSummary) });
 				const prev = this.snapshot;
 				const updated = nextCanvasState(prev, op, result);
 				if (updated && updated !== prev) {
@@ -316,6 +318,12 @@ export class AgUiCanvasHub {
 	}
 }
 
+function isPidAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) { return false; }
+	try { process.kill(pid, 0); return true; }
+	catch (error) { return (error as NodeJS.ErrnoException)?.code === 'EPERM'; }
+}
+
 async function readDiscovery(file: string): Promise<AgUiDiscoveryEndpoint[]> {
 	try {
 		const raw: unknown = JSON.parse(await readFile(file, 'utf8'));
@@ -325,7 +333,7 @@ async function readDiscovery(file: string): Promise<AgUiDiscoveryEndpoint[]> {
 			isRecord(entry)
 			&& typeof entry.url === 'string' && entry.url.startsWith('http://127.0.0.1:')
 			&& typeof entry.token === 'string' && entry.token.length >= 16
-			&& typeof entry.pid === 'number'
+			&& typeof entry.pid === 'number' && isPidAlive(entry.pid)
 			&& typeof entry.updatedAt === 'number' && entry.updatedAt >= cutoff
 		);
 	} catch {
@@ -346,7 +354,7 @@ async function writeDiscovery(file: string, endpoints: readonly AgUiDiscoveryEnd
 
 /** Registers or refreshes this CloudForge window's loopback AG-UI canvas endpoint for Rust MCP processes. */
 export async function registerAgUiEndpoint(file: string, endpoint: Omit<AgUiDiscoveryEndpoint, 'updatedAt'>): Promise<void> {
-	const existing = (await readDiscovery(file)).filter(entry => entry.token !== endpoint.token);
+	const existing = (await readDiscovery(file)).filter(entry => entry.token !== endpoint.token && entry.pid !== endpoint.pid);
 	await writeDiscovery(file, [{ ...endpoint, updatedAt: Date.now() }, ...existing]);
 }
 
